@@ -53,7 +53,7 @@ const { createTaskStarters } = require("./tasks");
 const { createImportPipeline } = require("./pipeline");
 const { createTokenStore } = require("./tokens");
 const { createMediaAllowlist } = require("./media/allowlist");
-const { registerMediaProtocol } = require("./media/protocol");
+const { registerMediaProtocol, createTranscoder } = require("./media/protocol");
 const { createMediaHttpServer } = require("./media/httpServer");
 const { createAppShell } = require("./appShell");
 const { desktopCapabilities } = require("./capabilities");
@@ -316,6 +316,15 @@ ipcMain.handle("workspace:register-roots", (_event, rootType, paths) => register
 
 const dialogs = dialogsIpc.createDialogs({ dialog, BrowserWindow, readAppSettings, updateAppSettings });
 
+// HEIF, PSD and TIFF originals rendered to a full-size JPEG, cached under
+// userData (./media/protocol.js): what media:// serves in their place, and
+// what the MCP's crop_assets cuts from when sharp can't read them.
+const transcodeToJpeg = createTranscoder({
+  cacheDir: path.join(app.getPath("userData"), "transcode-cache"),
+  // No sips off macOS: the sidecar converts with Pillow + pillow-heif.
+  convert: process.platform === "darwin" ? undefined : (src, out, options) => sidecarCommands.transcodeImage(src, out, options),
+});
+
 // Everything a register(host) can reach — ./host.js lists it and says why it
 // is frozen. Built once, here, after every part above exists; the modules
 // below destructure what they use.
@@ -325,7 +334,7 @@ const host = createHost({
   getUserDataPath: () => app.getPath("userData"), t,
   getAppSettingsPath, readAppSettings, updateAppSettings, readCatalogSettings, updateCatalogSettings,
   catalog, commands: sidecarCommands, launchSidecarJob, registerRoots,
-  tasks, tokens, media, mediaHttp,
+  tasks, tokens, media, mediaHttp, transcodeToJpeg,
   getMainWindow, appShell, locale, agentBridge,
   dialogs, writeImageWithSourceMetadata,
   services,
@@ -439,12 +448,8 @@ app.whenReady().then(async () => {
   if (!isPackaged) addBaselineMediaDir(rootDir); // dev fixtures / demo assets
 
   // media:// (images; HEIF, PSD and TIFF originals rendered to JPEG on the
-  // fly, cached under userData) — see ./media/protocol.js.
-  registerMediaProtocol({
-    protocol, net, allowlist: media, cacheDir: path.join(app.getPath("userData"), "transcode-cache"),
-    // No sips off macOS: the sidecar converts with Pillow + pillow-heif.
-    convert: process.platform === "darwin" ? undefined : (src, out, options) => sidecarCommands.transcodeImage(src, out, options),
-  });
+  // fly by transcodeToJpeg above) — see ./media/protocol.js.
+  registerMediaProtocol({ protocol, net, allowlist: media, transcodeToJpeg });
   // Up to 0.5.14 the renders lived in the temp folder, which Windows never empties.
   fs.rm(path.join(os.tmpdir(), "afterframe-heic-cache"), { recursive: true, force: true }, () => {});
   // Compiled copies of the face, pet and depth models that the native helpers

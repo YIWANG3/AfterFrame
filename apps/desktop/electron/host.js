@@ -23,8 +23,9 @@ const HOST_KEYS = [
   "getAppSettingsPath", "readAppSettings", "updateAppSettings", "readCatalogSettings", "updateCatalogSettings",
   // The open catalog (./catalog.js) and the sidecar: verb layer, detached jobs, root registration
   "catalog", "commands", "launchSidecarJob", "registerRoots",
-  // Background tasks (./tasks.js), credentials (./tokens.js), media:// and the range server (./media)
-  "tasks", "tokens", "media", "mediaHttp",
+  // Background tasks (./tasks.js), credentials (./tokens.js), media:// and the range server (./media),
+  // and the JPEG renders media:// serves for HEIF, PSD and TIFF (./media/protocol.js)
+  "tasks", "tokens", "media", "mediaHttp", "transcodeToJpeg",
   // Window, menu, language, agent bridge (./appShell.js, ./locale.js, ./agentBridge.js)
   "getMainWindow", "appShell", "locale", "agentBridge",
   // Native dialogs (./ipc/dialogs.js createDialogs) and image write-back (./imageMetadata.js)

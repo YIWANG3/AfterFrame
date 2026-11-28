@@ -133,6 +133,31 @@ test("the saved file is upright for viewers too: no leftover orientation tag", a
   }
 });
 
+// crop_assets cuts a HEIC from its render and passes the original's EXIF
+// (../mcp/saveGeometry.js): merged over the render's own, and the orientation
+// it states never survives — the pixels are upright.
+test("an exif payload is merged over the source's, and the saved file stays upright", async (t) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-exif-merge-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+  const sourcePath = path.join(dir, "render.jpg");
+  await sharp(RAW_PIXELS, { raw: { width: 2, height: 3, channels: 1 } })
+    .withMetadata({ orientation: 6 })
+    .withExifMerge({ IFD0: { Software: "sips" } })
+    .jpeg({ quality: 100 })
+    .toFile(sourcePath);
+  const savePath = path.join(dir, "cut.jpg");
+  await processAndSave({
+    sourcePath,
+    savePath,
+    exif: { IFD0: { Orientation: "6", Make: "Canon", Model: "Canon EOS R6m2" }, IFD2: { DateTimeOriginal: "2025:10:04 17:34:08" } },
+  });
+  const meta = await sharp(savePath).metadata();
+  assert.equal(meta.orientation ?? 1, 1);
+  assert.deepEqual([meta.width, meta.height], [3, 2]); // turned by the render's own tag
+  const exif = meta.exif.toString("latin1");
+  for (const value of ["Canon EOS R6m2", "2025:10:04 17:34:08", "sips"]) assert.ok(exif.includes(value), value);
+});
+
 test("save-image asks for quality 92, never sharp's default 80", async () => {
   const handlers = new Map();
   const calls = [];

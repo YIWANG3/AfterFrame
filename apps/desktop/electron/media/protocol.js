@@ -5,9 +5,11 @@
 // or elsewhere with the `convert` main.js passes (the sidecar's Pillow) — and
 // cached under userData, keyed by path + mtime + size, the most recently used
 // kept within a byte budget. The render is what the lightbox's detail layer,
-// Compare and the editor's canvas get in the original's place, so it keeps
-// what the original had: JPEG 95, the ICC profile, the EXIF. Video goes
-// through ./httpServer.js instead (see there). Extracted from main.js
+// Compare and the editor's canvas get in the original's place, and what the
+// MCP's crop_assets cuts from when sharp can't read the original
+// (../mcp/saveGeometry.js), so it keeps what the original had: JPEG 95, the
+// ICC profile, the EXIF (sips; Pillow's keeps only the orientation). Video
+// goes through ./httpServer.js instead (see there). Extracted from main.js
 // (review 2026-09-16 §2).
 
 const path = require("node:path");
@@ -81,10 +83,10 @@ function createTranscoder({ cacheDir, convert = sipsToJpeg, quality = TRANSCODE_
   };
 }
 
-// Must run after app.whenReady(). `allowlist` is ./allowlist.js; `cacheDir`
-// must be under it.
-function registerMediaProtocol({ protocol, net, allowlist, cacheDir, convert }) {
-  const transcodeToJpeg = createTranscoder({ cacheDir, convert });
+// Must run after app.whenReady(). `allowlist` is ./allowlist.js;
+// `transcodeToJpeg` is createTranscoder's, its cacheDir under the allowlist.
+// main.js makes the one transcoder, which the MCP's crop_assets cuts from too.
+function registerMediaProtocol({ protocol, net, allowlist, transcodeToJpeg }) {
   protocol.handle("media", async (request) => {
     // Strip any ?query — the renderer appends a cache-bust token (?r=…) to force
     // an <img> reload after a preview file is regenerated in place; it's not part
