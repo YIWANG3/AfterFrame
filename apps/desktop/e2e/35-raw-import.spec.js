@@ -147,6 +147,14 @@ test("status scopes split paired from unpaired", async () => {
   expect(withoutRaw.assets.map((a) => a.asset_id)).toEqual(expect.arrayContaining(unmatched.map((r) => r.asset_id)));
   const options = await ctx.window.evaluate(() => window.mediaWorkspace.getFacetValues({ status: "all" }));
   expect(options.has_raw).toEqual([{ value: "true", count: 1 }, { value: "false", count: expect.any(Number) }]);
+  // On the bar: a yes / no dropdown, its first row "Any", not "Any Paired RAW".
+  const bar = ctx.window.locator("[data-filter-bar]");
+  if (!await bar.isVisible()) await ctx.window.getByRole("button", { name: "Filters" }).click();
+  await bar.getByRole("button", { name: "Paired RAW", exact: true }).click();
+  const panel = ctx.window.locator("[data-popover-panel]");
+  await expect(panel.getByRole("button", { name: "Any", exact: true })).toBeVisible();
+  await expect(panel.getByRole("checkbox", { name: /^Has paired RAW/ })).toBeVisible();
+  await ctx.window.keyboard.press("Escape");
 });
 
 test("raw_pairing lists the ambiguous match; confirm_match settles it and links the assets", async () => {

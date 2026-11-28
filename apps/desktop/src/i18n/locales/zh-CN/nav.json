@@ -296,14 +296,13 @@
       "false": "没有配对 RAW"
     },
     "missing": {
-      "label": "原文件",
-      "true": "缺失",
-      "false": "在磁盘上"
+      "label": "文件缺失",
+      "false": "文件在磁盘上"
     },
     "noneHere": "暂无",
     "unavailable": {
       "default": "这里的照片没有可选的{{label}}",
-      "missing": "没有缺失的原文件",
+      "missing": "没有缺失的文件",
       "has_raw": "这里的照片都没有配对 RAW",
       "color": "还没有照片分析过颜色",
       "in_collection": "还没有合集"
@@ -316,6 +315,7 @@
     "max": "最大",
     "reset": "重置",
     "any": "任意{{label}}",
+    "anyValue": "不限",
     "searchPlaceholder": "搜索{{label}}…",
     "clear": "清除 {{count}}",
     "ratingAtLeast": "评分 ≥ {{n}}",

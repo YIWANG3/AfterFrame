@@ -42,14 +42,14 @@ test("untick a facet and it leaves the bar; tick it back", async () => {
 });
 
 test("a ticked facet with nothing to offer here is marked None here under Add filter", async () => {
-  // Nothing in the sample library is missing from disk: Original is ticked
-  // but has no chip, and its row says why.
-  await expect(chip("Original")).toHaveCount(0);
+  // Nothing in the sample library is missing from disk: Missing files is
+  // ticked but not on the bar, and its row says why.
+  await expect(chip("Missing files")).toHaveCount(0);
   await openChooser();
   await expect(slot("missing")).toHaveAttribute("aria-checked", "true");
   await expect(slot("missing")).toHaveAttribute("data-unavailable", "true");
   await expect(slot("missing")).toContainText("None here");
-  await expect(slot("missing")).toHaveAttribute("title", "No originals are missing");
+  await expect(slot("missing")).toHaveAttribute("title", "No files are missing");
   // A facet that is on the bar is not marked.
   await expect(slot("lens")).not.toHaveAttribute("data-unavailable", "true");
   await expect(slot("lens")).not.toContainText("None here");

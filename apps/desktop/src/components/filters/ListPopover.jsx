@@ -8,8 +8,9 @@ import { TextInput } from "../../ui";
 // Multi-select list. Ticking several options means "any of these"; the popover
 // stays open so they can be ticked in a row. `modes` / `mode` / `onMode` add
 // the switch above the options (see MatchModes); in "exclude" the chip reads
-// `excludeKey` ("Camera is not X").
-export default function ListPopover({ label, value, options, onSelect, searchable, onSearch, modes, mode, onMode, excludeKey = "filter.excluded", labelOf = String }) {
+// `excludeKey` ("Camera is not X"). `anyLabel` names the "no condition" row
+// where "Any <label>" reads wrong (a yes / no facet: "Any").
+export default function ListPopover({ label, value, options, onSelect, searchable, onSearch, modes, mode, onMode, excludeKey = "filter.excluded", labelOf = String, anyLabel }) {
   const { t } = useTranslation("nav");
   const [q, setQ] = useState("");
   const [remote, setRemote] = useState(null);
@@ -71,7 +72,7 @@ export default function ListPopover({ label, value, options, onSelect, searchabl
           onClick={() => onSelect(undefined)}
         >
           <span className="flex h-3 w-3 items-center justify-center">{picked.length === 0 && <Check className="h-3 w-3 text-accent" />}</span>
-          {t("filter.any", { label })}
+          {anyLabel || t("filter.any", { label })}
         </button>
         {shown.map((opt) => {
           const on = isPicked(opt.value);

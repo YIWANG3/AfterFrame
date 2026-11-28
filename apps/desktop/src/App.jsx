@@ -1200,7 +1200,7 @@ export default function App() {
   const activeSmartCollection = workspace.activeSmartCollectionId
     ? (workspace.collections || []).find((c) => c.collection_id === workspace.activeSmartCollectionId) || null
     : null;
-  // A view of missing originals (the filter bar's Original: Missing, in any
+  // A view of missing originals (the filter bar's Missing files, in any
   // place, or a smart collection saved with it): its bar relinks or removes
   // them in bulk.
   const missingView = viewMode === "assets" && workspace.showsMissingOnly;

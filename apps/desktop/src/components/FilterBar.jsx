@@ -2,7 +2,7 @@ import { formatLabel } from "../../shared/formats.mjs";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import api from "../api";
 import { useTranslation } from "react-i18next";
-import { X, ScanFace, Sparkles, Map as MapIcon, Split, ListChecks, PawPrint } from "lucide-react";
+import { X, ScanFace, Sparkles, Map as MapIcon, Split, ListChecks, PawPrint, FileX } from "lucide-react";
 import { activeFilterCount, isEmptyValue } from "../hooks/workspaceLogic";
 import { usePref } from "../hooks/usePref";
 import { ACTION_CHIP } from "./filters/Popover";
@@ -24,6 +24,10 @@ import { adoptLegacyPref } from "../utils/prefs";
 // Collapsible facet filter bar under the Toolbar. Reads options/ranges from
 // `facetValues` and emits a structured `filters` object matching the sidecar's
 // browse-exports --filters. The popovers live in ./filters.
+
+// The words a yes / no facet's value may be stored as (db/facets.py has_raw_value).
+const YES_WORDS = new Set(["true", "yes", "1", "with"]);
+const NO_WORDS = new Set(["false", "no", "0", "without"]);
 
 // How mainland Chinese apps word these three in their own country/region
 // pickers; the platform's names are either formal (中国香港特别行政区) or,
@@ -54,6 +58,16 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
   const rawOptions = facetValues?.has_raw || [];
   // Missing from disk / on disk; empty while nothing is missing.
   const missingOptions = facetValues?.missing || [];
+  // What the missing facet asks: the files that are gone ("missing"), or,
+  // only from a rule an agent wrote, the ones still there ("onDisk").
+  const missingAsked = (() => {
+    const wanted = new Set(toList(f.missing).map((value) => {
+      const word = String(value).trim().toLowerCase();
+      return YES_WORDS.has(word) ? true : NO_WORDS.has(word) ? false : null;
+    }).filter((value) => value !== null));
+    if (wanted.size !== 1) return null;
+    return wanted.has(true) ? "missing" : "onDisk";
+  })();
   const countries = facetValues?.countries || [];
   const cities = facetValues?.cities || [];
   // Places are stored by their canonical value (ISO code, English city name)
@@ -145,7 +159,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
   const offered = (id) => offers[id] ?? true;
   const shows = (id) => slotActive(id) || (!hidden.includes(id) && offered(id));
   // "Add filter" says which facets have nothing to offer here, so a ticked one
-  // missing from the bar is not a mystery (it would be, say, Original in a
+  // missing from the bar is not a mystery (it would be, say, Missing files in a
   // library with nothing missing). Not while the counts are still coming.
   const unavailable = facetsReady ? FACET_SLOTS.map((slot) => slot.id).filter((id) => !offered(id) && !slotActive(id)) : [];
   const slotLabel = (id) => ({
@@ -239,16 +253,25 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
           </button>
         </span>
       )}
-      {/* Original: offered only while something is missing, and first, so the
-          view File ▸ Verify Files opens says what it is without scrolling. */}
+      {/* Missing files: one switch, since "the files still there" is not a
+          question anyone asks. Offered only while something is missing, and
+          first, so the view File ▸ Verify Files opens says what it is
+          without scrolling. A rule asking for files on disk shows as such,
+          and the switch takes it off. */}
       {shows("missing") && api.can("fileSystem") && (
-        <ListPopover
-          label={t("filter.missing.label")}
-          value={f.missing}
-          options={missingOptions}
-          labelOf={(value) => t(`filter.missing.${value}`, { defaultValue: String(value) })}
-          onSelect={(v) => onChange(setFacet("missing", "missing", v))}
-        />
+        <button
+          type="button"
+          data-testid="filter-missing"
+          aria-pressed={!!missingAsked}
+          onClick={() => onChange(setFacet("missing", "missing", missingAsked || !isEmptyValue(f.missing) ? undefined : true))}
+          className={[
+            "flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] transition-colors",
+            missingAsked ? "border-accent/50 bg-accent/10 text-text" : "border-border/70 bg-app text-muted hover:border-border hover:text-text",
+          ].join(" ")}
+        >
+          <FileX className="h-3 w-3" />
+          {missingAsked === "onDisk" ? t("filter.missing.false") : t("filter.missing.label")}
+        </button>
       )}
       {shows("camera") && (
         <ListPopover label={t("filter.camera")} value={f.camera} options={cameras} {...exclusion("camera")} onSelect={(v) => onChange(setFacet("camera", "camera", v))} />
@@ -388,6 +411,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
           value={f.has_raw}
           options={rawOptions}
           labelOf={(value) => t(`filter.hasRaw.${value}`, { defaultValue: String(value) })}
+          anyLabel={t("filter.anyValue")}
           onSelect={(v) => onChange(setFacet("has_raw", "has_raw", v))}
         />
       )}
