@@ -2,7 +2,7 @@ import { ChevronLeft, ChevronRight, Flag, FlagOff, ImageOff, Info, Minus, Pencil
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { clamp, displaySize, fileName, localFileUrl, httpMediaUrl } from "../utils/format";
-import { buildLightboxSources, resolveLightboxLogicalSize } from "./lightboxView";
+import { LIGHTBOX_ZOOM_STEP, buildLightboxSources, resolveLightboxLogicalSize, wheelZoomFactor } from "./lightboxView";
 import { useOnDemandHdPreview } from "../hooks/useOnDemandHdPreviews";
 import { usePref } from "../hooks/usePref";
 import { bool } from "../utils/prefs";
@@ -15,7 +15,6 @@ import { browserDecodesOriginal } from "../../shared/formats.mjs";
 
 const MAX_SCALE = 8;
 const MIN_SCALE = 0.02;
-const WHEEL_ZOOM_SENSITIVITY = 0.014;
 const DETAIL_SETTLE_DELAY_MS = 180;
 const CONTROLS_HIDE_DELAY_MS = 500;
 
@@ -523,7 +522,7 @@ export default function Lightbox({
       const rect = viewport.getBoundingClientRect();
       const mx = event.clientX - rect.left;
       const my = event.clientY - rect.top;
-      const factor = Math.exp(-event.deltaY * WHEEL_ZOOM_SENSITIVITY);
+      const factor = wheelZoomFactor(event, rect.height);
       const nextScale = clamp(current.scale * factor, MIN_SCALE, MAX_SCALE);
       if (Math.abs(nextScale - current.scale) < 0.0001) return;
       const ratio = nextScale / current.scale;
@@ -929,7 +928,7 @@ export default function Lightbox({
             type="button"
             className="pointer-events-auto flex h-7 w-7 items-center justify-center rounded-md text-white/60 transition-colors hover:bg-white/10 hover:text-white"
             onClick={() => {
-              zoomFromCenter((viewRef.current?.scale || 1) / 1.35);
+              zoomFromCenter((viewRef.current?.scale || 1) / LIGHTBOX_ZOOM_STEP);
             }}
           >
             <Minus className="h-3.5 w-3.5" />
@@ -949,7 +948,7 @@ export default function Lightbox({
             type="button"
             className="pointer-events-auto flex h-7 w-7 items-center justify-center rounded-md text-white/60 transition-colors hover:bg-white/10 hover:text-white"
             onClick={() => {
-              zoomFromCenter((viewRef.current?.scale || 1) * 1.35);
+              zoomFromCenter((viewRef.current?.scale || 1) * LIGHTBOX_ZOOM_STEP);
             }}
           >
             <Plus className="h-3.5 w-3.5" />
