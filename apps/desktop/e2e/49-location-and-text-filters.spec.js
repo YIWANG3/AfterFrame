@@ -32,7 +32,7 @@ test("location: GPS, none, or either — with counts that add up to the library"
 
   await showFacet(ctx.window, "location_source");
   await showFacet(ctx.window, "text");
-  await bar().getByRole("button", { name: "Location", exact: true }).click();
+  await bar().getByRole("button", { name: "Location source", exact: true }).click();
   // Options carry human labels, not the stored codes.
   await expect(option("none")).toContainText("No location");
   await expect(option("none")).toHaveAttribute("data-facet-count", String(none));
@@ -72,7 +72,7 @@ test("path contains narrows by folder, and is one field only", async () => {
 });
 
 test("'no location' saves as a smart collection: the photos that still need a place", async () => {
-  await bar().getByRole("button", { name: "Location", exact: true }).click();
+  await bar().getByRole("button", { name: "Location source", exact: true }).click();
   await option("none").click();
   await ctx.window.keyboard.press("Escape");
   await ctx.window.getByRole("button", { name: "Save as smart collection" }).click();

@@ -314,10 +314,11 @@
     "lens": "Lens",
     "tag": "Tag",
     "format": "Format",
-    "people": "Has faces",
-    "annotated": "AI annotated",
-    "notAnnotated": "Not annotated",
-    "annotatedHint": "Filter by AI annotation presence — click to cycle with / without / off",
+    "annotated": "AI annotation",
+    "annotatedValue": {
+      "with": "AI annotated",
+      "without": "Not annotated"
+    },
     "hasRaw": {
       "label": "Paired RAW",
       "true": "Has paired RAW",
@@ -336,7 +337,8 @@
       "in_collection": "No collections yet",
       "iso": "Photos here share one ISO, or have none recorded",
       "aperture": "Photos here share one aperture, or have none recorded",
-      "focal": "Photos here share one focal length, or have none recorded"
+      "focal": "Photos here share one focal length, or have none recorded",
+      "annotated": "No photo has an AI annotation yet"
     },
     "section": {
       "organize": "Organize",
@@ -358,6 +360,20 @@
     "clear": "Clear {{count}}",
     "ratingAtLeast": "Rating ≥ {{n}}",
     "person": "Person or pet",
+    "personSection": {
+      "faces": "Faces",
+      "pets": "Pets",
+      "who": "Who"
+    },
+    "peopleValue": {
+      "with_faces": "Has faces",
+      "without_faces": "No faces"
+    },
+    "petsValue": {
+      "cat": "Cats",
+      "dog": "Dogs",
+      "none": "No cats or dogs"
+    },
     "noNamedPeople": "No named people yet — name them on the People page first.",
     "mapArea": "Visible map area",
     "mapAreaRemove": "Remove map area filter",
@@ -380,7 +396,7 @@
       "byGroup": "By group"
     },
     "locationSource": {
-      "label": "Location",
+      "label": "Location source",
       "exif": "GPS",
       "ai": "AI guess",
       "manual": "Set by hand",
@@ -448,11 +464,7 @@
     "tagMore_other": "{{count}} more",
     "ungrouped": "Ungrouped",
     "anyInGroup": "Any tag of this group",
-    "clearFileNames": "Remove this list",
-    "pets": "Pets",
-    "petsCat": "Cats",
-    "petsDog": "Dogs",
-    "petsHint": "Photos with a cat or dog: click to cycle pets / cats / dogs / off"
+    "clearFileNames": "Remove this list"
   },
   "activity": {
     "title": "Background Activity",

@@ -13,7 +13,7 @@ import sqlite3
 # that the WHERE builder, the rules validation and the option counts all read.
 from .. import formats
 from .collection_scope import members_join, members_subquery, scope_collection_ids
-from .facets import _LOCATION_OWNER, LOCATION_SOURCES, _facet_clauses, _values
+from .facets import _LOCATION_OWNER, ANNOTATION_SQL, LOCATION_SOURCES, PERSON_FACES_SQL, _facet_clauses, _values, pet_sql
 from .facets import FACET_OWN_KEYS as _FACET_OWN_KEYS
 from .raw_pairs import HIDDEN_RAW_CLAUSE, MERGED_RAW_ID_SQL
 from .tags import list_tag_groups
@@ -613,10 +613,25 @@ def get_facet_values(
     ).fetchall()
     missing_counts = {r["v"]: r["c"] for r in missing_rows}
 
+    # The yes / no facets the bar asks as checkbox rows (faces, cats and
+    # dogs, AI annotation): how many photos in view answer each way, each
+    # counted without its own condition. A row with no photo is left out.
+    def answers(facet: str, conditions: dict[str, str]) -> list[dict[str, object]]:
+        where, params = scope_for(facet)
+        sums = ", ".join(f"COALESCE(SUM(CASE WHEN {sql} THEN 1 ELSE 0 END), 0)" for sql in conditions.values())
+        row = connection.execute(f"SELECT {sums} {_FACET_FROM} WHERE {where}", params).fetchone()
+        return [{"value": value, "count": int(count)} for value, count in zip(conditions, row, strict=True) if count]
+
+
     return {
         "location_sources": [{"value": v, "count": source_counts[v]} for v in LOCATION_SOURCES if source_counts.get(v)],
         "has_raw": [{"value": v, "count": raw_counts[v]} for v in ("true", "false") if raw_counts.get(v)] if raw_counts.get("true") else [],
         "missing": [{"value": v, "count": missing_counts[v]} for v in ("true", "false") if missing_counts.get(v)] if missing_counts.get("true") else [],
+        # Only once something was found: without a face or an annotation
+        # anywhere, "without" would just count every photo.
+        "people": answers("people", {"with_faces": PERSON_FACES_SQL, "without_faces": f"NOT {PERSON_FACES_SQL}"}) if connection.execute("SELECT 1 FROM asset_faces WHERE subject = 'person' LIMIT 1").fetchone() else [],
+        "pets": answers("pets", {"cat": pet_sql("cat"), "dog": pet_sql("dog")}),
+        "annotated": answers("annotated", {"with": ANNOTATION_SQL, "without": f"NOT {ANNOTATION_SQL}"}) if connection.execute("SELECT 1 FROM asset_ai_annotations LIMIT 1").fetchone() else [],
         "countries": [_country_option(r["v"], r["c"]) for r in country_rows],
         # The colour filter takes any colour, so it has no options to count;
         # the bar only needs to know whether any photo has colours yet.

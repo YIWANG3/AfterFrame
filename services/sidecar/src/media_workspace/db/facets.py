@@ -286,13 +286,25 @@ def _tag_group(filters: dict) -> list[Clause]:
     )]
 
 
+# A face the people model found, a cat or a dog the pet model found, an AI
+# annotation: the conditions behind the yes / no facets, shared with the
+# counts the bar shows beside them (browse.get_facet_values).
+PERSON_FACES_SQL = "EXISTS (SELECT 1 FROM asset_faces AS face WHERE face.asset_id = assets.asset_id AND face.subject = 'person')"
+ANNOTATION_SQL = "EXISTS (SELECT 1 FROM asset_ai_annotations AS ann WHERE ann.asset_id = assets.asset_id)"
+
+
+def pet_sql(subject: str) -> str:
+    """A cat or a dog (`subject`, trusted: "cat" or "dog") on the photo."""
+    return f"EXISTS (SELECT 1 FROM asset_faces AS pet WHERE pet.asset_id = assets.asset_id AND pet.subject = '{subject}')"
+
+
 def _people(filters: dict) -> list[Clause]:
-    faces = "EXISTS (SELECT 1 FROM asset_faces AS face WHERE face.asset_id = assets.asset_id AND face.subject = 'person')"
-    if filters.get("people") == "with_faces":
-        return [(faces, [])]
-    if filters.get("people") == "without_faces":
-        return [(f"NOT {faces}", [])]
-    return []
+    wanted = set(_values(filters.get("people"))) & {"with_faces", "without_faces"}
+    if wanted == {"with_faces"}:
+        return [(PERSON_FACES_SQL, [])]
+    if wanted == {"without_faces"}:
+        return [(f"NOT {PERSON_FACES_SQL}", [])]
+    return []  # none given, or both: no condition
 
 
 _PET_VALUES = {"any": ("cat", "dog"), "cat": ("cat",), "dog": ("dog",)}
@@ -301,10 +313,11 @@ _PET_VALUES = {"any": ("cat", "dog"), "cat": ("cat",), "dog": ("dog",)}
 def _pets(filters: dict) -> list[Clause]:
     """Photos with a cat or dog the pet model found (any / cat / dog), or
     none. Detection alone: the animal needn't be in a group or named."""
-    value = filters.get("pets")
-    if value == "none":
+    values = [str(value) for value in _values(filters.get("pets"))]
+    if values == ["none"]:
         return [("NOT EXISTS (SELECT 1 FROM asset_faces AS pet WHERE pet.asset_id = assets.asset_id AND pet.subject IN ('cat', 'dog'))", [])]
-    subjects = _PET_VALUES.get(str(value)) if value else None
+    # Several picked (the bar's "Cats" and "Dogs") are any of them.
+    subjects = sorted({subject for value in values for subject in _PET_VALUES.get(value, ())})
     if not subjects:
         return []
     cond, params = _in("pet.subject", list(subjects))
@@ -312,12 +325,12 @@ def _pets(filters: dict) -> list[Clause]:
 
 
 def _annotated(filters: dict) -> list[Clause]:
-    annotation = "EXISTS (SELECT 1 FROM asset_ai_annotations AS ann WHERE ann.asset_id = assets.asset_id)"
-    if filters.get("annotated") == "with":
-        return [(annotation, [])]
-    if filters.get("annotated") == "without":
-        return [(f"NOT {annotation}", [])]
-    return []
+    wanted = set(_values(filters.get("annotated"))) & {"with", "without"}
+    if wanted == {"with"}:
+        return [(ANNOTATION_SQL, [])]
+    if wanted == {"without"}:
+        return [(f"NOT {ANNOTATION_SQL}", [])]
+    return []  # none given, or both: no condition
 
 
 # A photo with its RAW file bound to it: the export Add RAW Sources matched

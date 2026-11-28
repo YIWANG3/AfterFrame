@@ -1,7 +1,8 @@
 // Cats and dogs beside people (docs/pet-recognition-design.md): one wall
 // renamed People & Pets, pet tiles with a paw and an All / People / Pets
 // switch, a named pet opening its photos, corrections that never mix species,
-// the Pets filter, the Inspector listing a photo's pet, the Recognize pets
+// the Person or pet filter's faces / cats / dogs rows, the Inspector listing
+// a photo's pet, the Recognize pets
 // setting (off by default, with the built-in model ready), and the one-time
 // prompt for a library analyzed before pets once pets are on.
 //
@@ -115,25 +116,37 @@ test("a named pet opens its photos", async () => {
   await expect(galleryCards(ctx.window)).toHaveCount(2);
 });
 
-test("the Pets filter cycles pets, cats and dogs", async () => {
+test("the Person or pet chip asks faces, cats and dogs as rows; cats and dogs both ticked is any pet", async () => {
   await nav().getByRole("button", { name: /All Assets/i }).first().click();
   // Leaving Mochi's photos clears that refinement as the place changes; wait
   // for the whole library before filtering, or the clear lands after the click.
   await expect.poll(() => galleryCards(ctx.window).count()).toBeGreaterThan(4);
   const everything = await galleryCards(ctx.window).count();
-  await showFacet(ctx.window, "pets");
-  const chip = ctx.window.getByTestId("filter-pets");
-  await chip.click();
-  await expect(chip).toHaveText("Pets");
+  await showFacet(ctx.window, "person_group");
+  const bar = ctx.window.locator("[data-filter-bar]");
+  await bar.getByRole("button", { name: "Person or pet", exact: true }).click();
+  const panel = ctx.window.locator("[data-popover-panel]");
+  const row = (value) => panel.locator(`[data-facet-option='${value}']`);
+  await expect(row("cat")).toContainText("2");
+  await expect(row("dog")).toContainText("2");
+  await expect(row("with_faces")).toContainText("2");
+
+  await row("cat").click();
+  await expect(galleryCards(ctx.window)).toHaveCount(2);
+  await expect(bar.getByRole("button", { name: "Cats", exact: true })).toBeVisible();
+  await row("dog").click();
   await expect(galleryCards(ctx.window)).toHaveCount(4);
-  await chip.click();
-  await expect(chip).toHaveText("Cats");
+  await expect(bar.getByRole("button", { name: "Cats +1", exact: true })).toBeVisible();
+  await row("cat").click();
   await expect(galleryCards(ctx.window)).toHaveCount(2);
-  await chip.click();
-  await expect(chip).toHaveText("Dogs");
-  await expect(galleryCards(ctx.window)).toHaveCount(2);
-  await chip.click();
+  await row("dog").click();
   await expect(galleryCards(ctx.window)).toHaveCount(everything);
+
+  await row("with_faces").click();
+  await expect(galleryCards(ctx.window)).toHaveCount(2);
+  await panel.getByRole("button", { name: "Any", exact: true }).click();
+  await expect(galleryCards(ctx.window)).toHaveCount(everything);
+  await ctx.window.keyboard.press("Escape");
 });
 
 test("the Inspector lists a photo's pet with its species", async () => {
