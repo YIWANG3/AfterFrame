@@ -5,9 +5,10 @@
 //  • native — the untouched source file is still on disk (no Apply yet): the
 //    main process cuts the region once and slices it (processAndSavePanels),
 //    full source resolution, EXIF carried over.
-//  • canvas — the working source is a baked canvas (after Apply), or a LUT
-//    is chosen: slice a transformed full-resolution canvas here (graded once
-//    when there is a LUT) and save each panel blob.
+//  • canvas — the working source is a baked canvas (after Apply), a LUT is
+//    chosen, or sharp cannot read the original (a HEIC, a PSD): slice a transformed
+//    full-resolution canvas here (graded once when there is a LUT) and save
+//    each panel blob.
 // Text/sticker/border layers are not supported (P1): the caller blocks export.
 
 import { useRef, useState } from "react";
@@ -20,7 +21,22 @@ import { panelBoundaries, regionToPixels } from "../splitMath";
 import { pathSeparator } from "../../../utils/format";
 import { parentDir, pathParts } from "../pathParts";
 import { pad2 } from "../../../utils/math";
-import { exportExtension } from "../../../../shared/formats.mjs";
+import { exportExtension, formatFor } from "../../../../shared/formats.mjs";
+
+// The format families sharp in the main process has no decoder for, though
+// the app renders them to a JPEG for the browser: HEIF (sharp's libvips has
+// no HEVC) and Photoshop. sharp reads TIFF, so a TIFF that fails failed for
+// another reason.
+const SHARP_UNREADABLE_FAMILIES = new Set(["heif", "psd"]);
+
+// Whether a split whose native export failed may be cut on the canvas
+// instead: only for an original sharp cannot read, and only from the
+// full-size picture (the app's JPEG render of it). Otherwise the failure is
+// reported, not turned into panels cut from a picture that may be smaller
+// than the photo (useEditorImage marks the preview-size one `downsampled`).
+export function canvasFallbackAllowed(sourcePath, sourceImage) {
+  return SHARP_UNREADABLE_FAMILIES.has(formatFor(sourcePath)?.family) && !sourceImage?.downsampled;
+}
 
 
 // The panels take the original's format where the browser can encode it,
@@ -104,24 +120,31 @@ export function useSplitExport({
     setExporting(true);
     setProgress({ done: 0, total: count });
     try {
-      let results;
+      let results = null;
       const nativeSource = nativeSaveSourcePathRef.current;
       const grade = getGrader?.() || null; // sharp has no 3D LUT: canvas path
       if (nativeSource && !grade && api.has("processAndSavePanels")) {
-        results = await api.processAndSavePanels({
-          sourcePath: nativeSource,
-          savePaths,
-          region,
-          quarterTurns: s.quarterTurns,
-          freeAngle: s.freeAngle,
-          flipX: s.flipX,
-          flipY: s.flipY,
-          quality: 92,
-        });
-        setProgress({ done: count, total: count });
-      } else {
-        results = await exportCanvasPanels({ region, count, savePaths, grade });
+        // sharp cannot read every original the editor opens (a HEIC: no
+        // HEVC decoder). Then the canvas path cuts the panels from the
+        // picture the editor shows, as the single-image save does.
+        try {
+          results = await api.processAndSavePanels({
+            sourcePath: nativeSource,
+            savePaths,
+            region,
+            quarterTurns: s.quarterTurns,
+            freeAngle: s.freeAngle,
+            flipX: s.flipX,
+            flipY: s.flipY,
+            quality: 92,
+          });
+          setProgress({ done: count, total: count });
+        } catch (nativeError) {
+          if (!canvasFallbackAllowed(nativeSource, sourceImageRef.current)) throw nativeError;
+          console.warn("[split] sharp cannot read the original, cutting the panels on the canvas:", nativeError?.message || nativeError);
+        }
       }
+      if (!results) results = await exportCanvasPanels({ region, count, savePaths, grade });
       // Catalog registration is best-effort, like the single-image save.
       const assetIds = [];
       for (const panel of results) {

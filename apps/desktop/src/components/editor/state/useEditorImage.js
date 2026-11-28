@@ -111,6 +111,9 @@ export function useEditorImage({
           canvas.height = bitmap.height;
           canvas.naturalWidth = bitmap.width;
           canvas.naturalHeight = bitmap.height;
+          // Not the photo's own size: what saves from this picture must not
+          // pass it off as the full photo (useSplitExport).
+          canvas.downsampled = true;
           const ctx = canvas.getContext("2d");
           ctx.drawImage(bitmap, 0, 0);
           bitmap.close();
