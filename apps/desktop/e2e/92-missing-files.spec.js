@@ -1,5 +1,5 @@
 // Missing originals, handled in bulk: photos whose files were moved or
-// deleted in Finder are a filter (Original: Missing on the filter bar, offered
+// deleted in Finder are a filter (the Missing files switch on the filter bar, offered
 // while something is missing), which File ▸ Verify Files' toast and the stats
 // page's "Missing from disk" row open on the library. It works in any place,
 // a collection too. A view of missing photos has a bar to relink them from a
@@ -33,8 +33,8 @@ test.describe("the Missing Originals view", () => {
   const cardById = (id) => w().locator(`[data-gallery-item='true'][data-asset-id='${id}']`);
   const bar = () => w().getByTestId("missing-files-bar");
   const filterBar = () => w().locator("[data-filter-bar]");
-  // The Original chip, showing what is picked: "Missing".
-  const missingChip = () => filterBar().getByRole("button", { name: "Missing", exact: true });
+  // The Missing files switch on the filter bar.
+  const missingChip = () => filterBar().getByRole("button", { name: "Missing files", exact: true });
   const verifyFiles = () => ctx.app.evaluate(({ Menu, BrowserWindow }) => {
     const file = Menu.getApplicationMenu()?.items.find((item) => item.label === "File");
     const item = file?.submenu?.items.find((entry) => entry.label === "Verify Files");
@@ -108,13 +108,24 @@ test.describe("the Missing Originals view", () => {
     await expect(w().getByText("6 files missing")).toBeVisible({ timeout: 15_000 });
     await w().getByRole("button", { name: "View", exact: true }).click();
 
-    // Not a place of its own: All Assets, with Original: Missing on the bar.
+    // Not a place of its own: All Assets, with Missing files switched on.
     await expect(w().getByTestId("gallery-title")).toHaveText("All Assets");
     await expect(missingChip()).toBeInViewport();
+    await expect(missingChip()).toHaveAttribute("aria-pressed", "true");
     await expectShowing(["a", "b", "c", "d", "e", "f"]);
     await expect(cardById(ids.a).locator("[title='Original file moved or deleted']")).toHaveCount(1);
     await expect(bar()).toContainText("Relink All from Folder…");
     await expect(bar()).toContainText("Remove All from Library…");
+  });
+
+  test("Add filter lists File without None here once something is missing", async () => {
+    await filterBar().getByRole("button", { name: "Add filter", exact: true }).click();
+    const row = w().locator("[data-facet-slot='missing']");
+    await expect(row).toHaveAttribute("aria-checked", "true");
+    await expect(row).not.toHaveAttribute("data-unavailable", "true");
+    await expect(row).not.toContainText("None here");
+    await w().keyboard.press("Escape");
+    await expect(missingChip()).toHaveAttribute("aria-pressed", "true");
   });
 
   test("Relink All from Folder links what matches by name and content, and says what it couldn't", async () => {
@@ -174,7 +185,7 @@ test.describe("the Missing Originals view", () => {
 
     await expect(w().getByTestId("stats-view")).toHaveCount(0);
     await expect(w().getByTestId("gallery-title")).toHaveText("All Assets");
-    await expect(missingChip()).toBeVisible();
+    await expect(missingChip()).toHaveAttribute("aria-pressed", "true");
     await expectShowing(["c"]);
     await bar().getByRole("button", { name: "Remove All from Library…" }).click();
     await w().getByRole("button", { name: "Remove", exact: true }).click();
@@ -209,7 +220,7 @@ test.describe("the Missing Originals view", () => {
     expect((await callToolOk(ctx.mcpPort, "search_assets", { missing: true })).assets).toEqual([]);
   });
 
-  test("Original: Missing narrows any place: in a collection, to its missing photos, and the bar acts on those", async () => {
+  test("Missing files narrows any place: in a collection, to its missing photos, and the bar acts on those", async () => {
     // Nothing is missing now, so the bar has nothing to offer.
     expect(await missingOptions()).toEqual([]);
     // The collection holds a and b; a goes missing again.
@@ -226,12 +237,11 @@ test.describe("the Missing Originals view", () => {
     await expectShowing(["a", "b"]);
     await expect(bar()).toHaveCount(0);
     if (!await filterBar().isVisible()) await w().getByRole("button", { name: "Filters" }).click();
-    await filterBar().getByRole("button", { name: "Original", exact: true }).click();
-    await w().locator("[data-facet-option='true']").click();
-    await w().keyboard.press("Escape");
+    await expect(missingChip()).toHaveAttribute("aria-pressed", "false");
+    await missingChip().click();
 
     await expect(w().getByTestId("gallery-title")).toHaveText("Missing");
-    await expect(missingChip()).toBeVisible();
+    await expect(missingChip()).toHaveAttribute("aria-pressed", "true");
     await expectShowing(["a"]);
     await bar().getByRole("button", { name: "Remove All from Library…" }).click();
     await expect(w().getByText("Remove this missing photo from the library?")).toBeVisible();
