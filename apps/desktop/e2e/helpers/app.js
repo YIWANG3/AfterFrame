@@ -450,7 +450,21 @@ async function closeEditor(window) {
   await expect(window.getByRole("button", { name: /^Save$/i })).toHaveCount(0);
 }
 
+// The filter bar shows eight facets out of the box (src/components/filters/
+// barLayout.js); a spec using another one ticks it under Add filter first,
+// as a user would. Opens the bar if it is hidden.
+async function showFacet(window, id) {
+  const bar = window.locator("[data-filter-bar]");
+  if (!(await bar.isVisible())) await window.getByRole("button", { name: "Filters" }).click();
+  await bar.getByRole("button", { name: "Add filter", exact: true }).click();
+  const slot = window.locator(`[data-facet-slot="${id}"]`);
+  if ((await slot.getAttribute("aria-checked")) !== "true") await slot.click();
+  await window.keyboard.press("Escape");
+  await expect(bar.locator(`[data-facet-chip="${id}"]`)).toBeVisible();
+}
+
 module.exports = {
+  showFacet,
   launchApp, closeApp, collectCoverage, waitForEditor, openEditorOn, closeEditor, mcpCall, callTool, callToolOk, waitForMcp, lacks, onMacOS14,
   byImagePath, galleryCards, importThroughToolbar,
 };

@@ -3,15 +3,15 @@ import { Check, Split } from "lucide-react";
 import api from "../../api";
 import Popover from "./Popover";
 import { TEXT_FACETS } from "./TextContainsPopover";
+import { FACET_GROUPS } from "./barLayout";
 
-// Which facets sit on the bar is the user's choice: every one is listed
-// under "Add filter", and the unticked ones are kept out of the way. The
-// choice is stored as the HIDDEN set, so a facet added in a later version
-// shows up for everyone. A hidden facet that is filtering (a smart
-// collection's rule, a person picked from the wall) still shows: what is
-// narrowing the grid must always be on the bar. A facet with nothing to
-// offer in this view (no camera data, nothing missing) is off the bar
-// whatever the choice, so its row says so instead of looking ticked and lost.
+// Every facet the bar can show: the filter keys it owns and the capability
+// it needs. What sits on the bar is the user's list (barLayout.js), picked
+// here under "Add filter" in the groups' order; a facet that is filtering
+// (a smart collection's rule, a person picked from the wall) shows whether
+// ticked or not: what narrows the grid must always be on the bar. A row
+// marked None here has nothing to offer in this view; ticked, its chip is
+// still on the bar and says the same when opened.
 export const FACET_SLOTS = [
   { id: "missing", keys: ["missing"], capability: "fileSystem" },
   { id: "camera", keys: ["camera"] },
@@ -38,41 +38,59 @@ export const FACET_SLOTS = [
   { id: "flag", keys: ["flag"] },
 ];
 
-export default function FacetChooser({ hidden, unavailable = [], onToggle, slotLabel, label, onAddGroups }) {
+export default function FacetChooser({ shown, unavailable = [], onToggle, slotLabel, label, onAddGroups }) {
   const { t } = useTranslation("nav");
+  const available = (id) => {
+    const slot = FACET_SLOTS.find((entry) => entry.id === id);
+    return !!slot && (!slot.capability || api.can(slot.capability));
+  };
+  const row = (id) => {
+    const on = shown.includes(id);
+    const none = unavailable.includes(id);
+    return (
+      <button
+        key={id}
+        type="button"
+        role="checkbox"
+        aria-checked={on}
+        data-facet-slot={id}
+        data-unavailable={none ? "true" : undefined}
+        title={none ? t(`filter.unavailable.${id}`, { defaultValue: t("filter.unavailable.default", { label: slotLabel(id) }) }) : undefined}
+        onClick={() => onToggle(id)}
+        className={[
+          "flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[11px] hover:bg-hover",
+          on && !none ? "text-text" : "text-muted",
+        ].join(" ")}
+      >
+        <span className={[
+          "flex h-3 w-3 shrink-0 items-center justify-center rounded-[3px] border",
+          on ? "border-accent/70 bg-accent/15" : "border-border",
+        ].join(" ")}
+        >
+          {on && <Check className="h-2.5 w-2.5 text-accent" />}
+        </span>
+        <span className="truncate">{slotLabel(id)}</span>
+        {none && <span className="ml-auto shrink-0 pl-2 text-[10px] text-muted2">{t("filter.noneHere")}</span>}
+      </button>
+    );
+  };
+  const groups = FACET_GROUPS.map((group) => ({ ...group, slots: group.slots.filter(available) })).filter((group) => group.slots.length > 0);
+  // Two columns, so the whole list fits without scrolling: Organize and
+  // Capture on the left, the rest on the right.
+  const columns = [groups.filter((group) => group.id === "organize" || group.id === "capture"), groups.filter((group) => group.id !== "organize" && group.id !== "capture")];
   return (
-    <Popover label={label || t("filter.addFacet")} width={200}>
-      <div className="popover-scroll -mr-2 max-h-[320px] overflow-y-auto pr-1" data-facet-chooser="true">
-        {FACET_SLOTS.filter((slot) => !slot.capability || api.can(slot.capability)).map((slot) => {
-          const on = !hidden.includes(slot.id);
-          const none = unavailable.includes(slot.id);
-          return (
-            <button
-              key={slot.id}
-              type="button"
-              role="checkbox"
-              aria-checked={on}
-              data-facet-slot={slot.id}
-              data-unavailable={none ? "true" : undefined}
-              title={none ? t(`filter.unavailable.${slot.id}`, { defaultValue: t("filter.unavailable.default", { label: slotLabel(slot.id) }) }) : undefined}
-              onClick={() => onToggle(slot.id)}
-              className={[
-                "flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[11px] hover:bg-hover",
-                on && !none ? "text-text" : "text-muted",
-              ].join(" ")}
-            >
-              <span className={[
-                "flex h-3 w-3 shrink-0 items-center justify-center rounded-[3px] border",
-                on ? "border-accent/70 bg-accent/15" : "border-border",
-              ].join(" ")}
-              >
-                {on && <Check className="h-2.5 w-2.5 text-accent" />}
-              </span>
-              <span className="truncate">{slotLabel(slot.id)}</span>
-              {none && <span className="ml-auto shrink-0 pl-2 text-[10px] text-muted2">{t("filter.noneHere")}</span>}
-            </button>
-          );
-        })}
+    <Popover label={label || t("filter.addFacet")} width={340}>
+      <div className="popover-scroll -mr-2 grid max-h-[420px] grid-cols-2 gap-x-2 overflow-y-auto pr-1" data-facet-chooser="true">
+        {columns.map((column, index) => (
+          <div key={index} className="min-w-0">
+            {column.map((group) => (
+              <div key={group.id} data-facet-group={group.id} className="mb-1">
+                <div className="px-2 pb-0.5 pt-1 text-[10px] text-muted2">{t(`filter.section.${group.id}`)}</div>
+                {group.slots.map(row)}
+              </div>
+            ))}
+          </div>
+        ))}
       </div>
       {onAddGroups && (
         <button

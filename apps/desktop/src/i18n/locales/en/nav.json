@@ -333,7 +333,17 @@
       "missing": "No files are missing",
       "has_raw": "No photo here has a paired RAW",
       "color": "No photo has had its colours analysed yet",
-      "in_collection": "No collections yet"
+      "in_collection": "No collections yet",
+      "iso": "Photos here share one ISO, or have none recorded",
+      "aperture": "Photos here share one aperture, or have none recorded",
+      "focal": "Photos here share one focal length, or have none recorded"
+    },
+    "section": {
+      "organize": "Organize",
+      "capture": "Capture",
+      "content": "Content",
+      "place": "Place",
+      "library": "Library"
     },
     "iso": "ISO",
     "aperture": "Aperture",

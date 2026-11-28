@@ -4,7 +4,7 @@
 // group may hold. Every expected number is asked of the catalog.
 
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, mcpCall, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, mcpCall, galleryCards, showFacet } = require("./helpers/app");
 
 let ctx;
 let folderId;
@@ -86,6 +86,7 @@ test("a camera can be excluded, and a photo with no camera is not that camera ei
 });
 
 test("not in a folder saves as a smart collection that follows the folder", async () => {
+  await showFacet(ctx.window, "in_collection");
   await bar().getByRole("button", { name: "Collection", exact: true }).click();
   await option(folderId).click();
   await ctx.window.locator("[data-facet-mode='exclude']").click();

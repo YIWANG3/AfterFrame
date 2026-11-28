@@ -12,7 +12,7 @@
 const path = require("path");
 const { execFileSync } = require("child_process");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, lacks, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, lacks, galleryCards, showFacet } = require("./helpers/app");
 
 test.skip(lacks("people"), "people and pet recognition are macOS-only for now (electron/capabilities.js)");
 
@@ -121,7 +121,7 @@ test("the Pets filter cycles pets, cats and dogs", async () => {
   // for the whole library before filtering, or the clear lands after the click.
   await expect.poll(() => galleryCards(ctx.window).count()).toBeGreaterThan(4);
   const everything = await galleryCards(ctx.window).count();
-  if (!await ctx.window.getByTestId("filter-pets").isVisible()) await ctx.window.getByRole("button", { name: "Filters" }).click();
+  await showFacet(ctx.window, "pets");
   const chip = ctx.window.getByTestId("filter-pets");
   await chip.click();
   await expect(chip).toHaveText("Pets");

@@ -3,7 +3,7 @@
 // the expected numbers come from the catalog, not from this file.
 
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, mcpCall, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, mcpCall, galleryCards, showFacet } = require("./helpers/app");
 
 let ctx;
 let facets;
@@ -43,6 +43,8 @@ test("pick a country, then a city inside it", async () => {
   const inCountry = await browseLength({ country: country.value });
   expect(inCountry).toBe(country.count);
 
+  await showFacet(ctx.window, "country");
+  await showFacet(ctx.window, "city");
   await bar().getByRole("button", { name: "Country/Region", exact: true }).click();
   await expect(option(country.value)).toContainText(country.label_en);
   await expect(option(country.value)).toHaveAttribute("data-facet-count", String(inCountry));
