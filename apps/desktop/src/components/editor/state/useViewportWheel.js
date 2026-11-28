@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { clampImagePlacement, MAX_IMAGE_ZOOM } from "../imageMath";
+import { wheelZoomFactor } from "../../../utils/wheelZoom";
 
 const MIN_CROP_SIZE = 48;
 
@@ -71,7 +72,8 @@ export function useViewportWheel({
 
       if (isZoom) {
         // Workspace zoom anchored to crop box center.
-        const factor = event.deltaY > 0 ? 0.94 : 1.06;
+        const factor = wheelZoomFactor(event, el.clientHeight);
+        if (factor === 1) return;
         const proposedCropW = current.cropRect.width * factor;
         const proposedCropH = current.cropRect.height * factor;
         if (proposedCropW < MIN_CROP_SIZE || proposedCropH < MIN_CROP_SIZE) return;

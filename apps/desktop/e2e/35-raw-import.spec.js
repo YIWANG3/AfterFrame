@@ -316,11 +316,12 @@ test("Compare shows RAWs decoded — two RAWs, and a RAW beside a JPEG — and z
   await expect(images().nth(0)).toHaveAttribute("alt", "B0000333.dng");
   await expect(images().nth(1)).toHaveAttribute("alt", "B0000333 (1).dng");
 
-  // One wheel turn zooms both, around the same point; switching layout keeps them decoded.
+  // One wheel notch zooms both one step (utils/wheelZoom.js), around the same
+  // point; switching layout keeps them decoded.
   await images().first().hover();
   await ctx.window.mouse.wheel(0, -120);
   const transforms = () => images().evaluateAll((els) => els.map((img) => img.style.transform));
-  await expect.poll(async () => (await transforms())[0]).toMatch(/scale\(1\.0[0-9]+\)/);
+  await expect.poll(async () => Number(/scale\(([^)]+)\)/.exec((await transforms())[0])?.[1])).toBeCloseTo(1.35, 3);
   const [first, second] = await transforms();
   expect(second).toBe(first);
   await ctx.window.getByTestId("compare-layout-controls").getByRole("button").nth(1).click();

@@ -95,8 +95,10 @@ test("the wheel is a workspace zoom: crop and photo scale together about the cro
   const before = await geometry();
   const centre = before.page(before.r.x + before.r.width / 2, before.r.y + before.r.height / 2);
   await ctx.window.mouse.move(centre.x, centre.y);
-  await ctx.window.mouse.wheel(0, -240);
-  await expect.poll(async () => (await state()).imageZoom, { timeout: 5_000 }).toBeGreaterThan(before.s.imageZoom + 0.05);
+  // A small turn (deltaY 20 is about x1.06): the tests after this one drag the
+  // crop's handles, which a full notch (x1.35) pushes out of a small window.
+  await ctx.window.mouse.wheel(0, -20);
+  await expect.poll(async () => (await state()).imageZoom, { timeout: 5_000 }).toBeGreaterThan(before.s.imageZoom * 1.05);
   const after = await geometry();
   const factor = after.s.imageZoom / before.s.imageZoom;
   expect(after.r.width / before.r.width).toBeCloseTo(factor, 2);

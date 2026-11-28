@@ -290,9 +290,10 @@ test.describe("Batch collage", () => {
     await expect(window.getByText("14 images · 7 per collage · 2 collages")).toBeVisible();
     const panned = await canvasHash(1, ...region);
 
-    // Wheel over the cell → zoom
+    // Wheel over the cell → zoom. A small one (deltaY 20 is about ×1.06): the
+    // next test counts on the 22px pan still leaving the cell's left edge bare.
     await window.mouse.move(cx, cy);
-    await window.mouse.wheel(0, -240);
+    await window.mouse.wheel(0, -20);
     await expect.poll(() => canvasHash(1, ...region), { timeout: 2000 }).not.toBe(panned);
 
     // Swap this (panned+zoomed) image with page 1 / cell 0. Pan/zoom is keyed
