@@ -231,6 +231,11 @@ test("a key released on the focused zoom slider keeps the redo steps", async () 
   await ctx.window.evaluate(() => window.__afterframeTest.undo());
   await ctx.window.evaluate(() => window.__afterframeTest.undo());
   await expect.poll(async () => (await state()).flipX).toBe(false);
+  // getState() reads the refs, a render ahead of the screen. The crop tool
+  // re-fits the photo when the rendered flip changes, so the undone flip has
+  // to be rendered before the redo: with no render between, the screen never
+  // sees the flip change and nothing is re-fitted (Windows CI).
+  await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
   await ctx.window.evaluate(() => window.__afterframeTest.redo());
   await expect.poll(async () => (await state()).flipX).toBe(true);
   // The redone flip was recorded at zoom 1; the crop tool raises the turned
