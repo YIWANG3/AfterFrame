@@ -30,16 +30,32 @@ async function feed(page, point, events) {
   }, { point, events });
 }
 
+const frames = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+// A view paints a zoom on the next frame, and a slow machine can be a frame
+// behind: read once two reads a couple of frames apart agree.
+async function stable(page, read) {
+  let last = await read();
+  await expect.poll(async () => {
+    await frames(page);
+    const now = await read();
+    const same = now === last;
+    last = now;
+    return same;
+  }).toBe(true);
+  return last;
+}
+
 // Zooms by each gesture from a reset view and returns the factors.
 async function zoomFactors(page, { point, read, reset, settled = async () => {} }) {
   const factors = {};
   for (const [key, events] of Object.entries({ notch: NOTCH, trackpad: TRACKPAD, pinch: PINCH })) {
     await reset();
-    const before = await read();
+    const before = await stable(page, read);
     await feed(page, await point(), events);
     await settled();
     await expect.poll(read).not.toBe(before);
-    factors[key] = (await read()) / before;
+    factors[key] = (await stable(page, read)) / before;
   }
   await reset();
   return factors;
@@ -148,13 +164,16 @@ test("editor: the workspace zooms by the same rule", async () => {
         return { x: b.x + r.x + r.width / 2, y: b.y + r.y + r.height / 2 };
       },
       read: async () => (await state()).imageZoom,
-      // A gesture becomes one history entry 160 ms after its last event; undo
-      // takes it back.
+      // A gesture becomes a history entry 160 ms after its last event. A slow
+      // machine can pause that long mid-gesture and make it two, so undo until
+      // the zoom is back.
       settled: () => w.waitForTimeout(300),
       reset: async () => {
-        if (Math.abs((await state()).imageZoom - base) < 1e-9) return;
-        await w.evaluate(() => window.__afterframeTest.undo());
-        await expect.poll(async () => (await state()).imageZoom).toBeCloseTo(base, 9);
+        for (let i = 0; i < 5 && Math.abs((await state()).imageZoom - base) >= 1e-9; i += 1) {
+          await w.evaluate(() => window.__afterframeTest.undo());
+          await w.waitForTimeout(50);
+        }
+        expect((await state()).imageZoom).toBeCloseTo(base, 9);
       },
     });
     expect(factors.notch).toBeCloseTo(EXPECTED.notch, 3);

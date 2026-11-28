@@ -54,19 +54,33 @@ test.describe("Lightbox progressive zoom", () => {
     const viewport = window.locator("[data-lightbox-viewport='true']");
     const preview = viewport.locator("[data-lightbox-layer='preview']");
     const scale = () => preview.evaluate((image) => Number(/scale\(([^)]+)\)/.exec(image.style.transform)?.[1] || 0));
+    // The view paints on the next frame, so right after the reset above the
+    // transform can still be the zoomed one: read once two reads agree.
+    const frames = () => window.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const settledScale = async () => {
+      let last = await scale();
+      await expect.poll(async () => {
+        await frames();
+        const now = await scale();
+        const same = now === last;
+        last = now;
+        return same;
+      }).toBe(true);
+      return last;
+    };
     await expect.poll(scale).toBeGreaterThan(0);
-    const fitted = await scale();
+    const fitted = await settledScale();
 
     // A Windows notch (deltaY 100) zooms by the + button's step, not four times over.
     await viewport.dispatchEvent("wheel", { deltaY: -100, clientX: 500, clientY: 350 });
     await expect.poll(scale).not.toBe(fitted);
-    const notch = await scale();
+    const notch = await settledScale();
     expect(notch / fitted).toBeCloseTo(1.35, 2);
 
     // A fast spin coalesced into one big delta zooms no further than one notch.
     await viewport.dispatchEvent("wheel", { deltaY: -1000, clientX: 500, clientY: 350 });
     await expect.poll(scale).not.toBe(notch);
-    expect((await scale()) / notch).toBeCloseTo(1.35, 2);
+    expect((await settledScale()) / notch).toBeCloseTo(1.35, 2);
 
     await clickLightboxControl(window, window.getByTitle(/reset to fit/i));
     await expect.poll(scale).toBeCloseTo(fitted, 5);
