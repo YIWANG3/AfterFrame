@@ -79,23 +79,3 @@ export function resolveLightboxLogicalSize(naturalWidth, naturalHeight, metaWidt
   }
   return { width: sourceLongEdge * naturalRatio, height: sourceLongEdge };
 }
-
-// The + / − buttons' step, and the most one wheel event may zoom.
-export const LIGHTBOX_ZOOM_STEP = 1.35;
-// A mouse-wheel notch is a deltaY of about 100 on Windows and 40 on a Mac
-// (more when the wheel is spun fast); a trackpad scroll is a stream of small
-// deltas. 0.003 makes a Windows notch one button step.
-const WHEEL_ZOOM_PER_PIXEL = 0.003;
-// A trackpad pinch comes as ctrlKey wheel events of a few pixels each.
-const PINCH_ZOOM_PER_PIXEL = 0.014;
-const LINE_HEIGHT_PX = 33;
-
-// The factor a wheel event zooms the lightbox by: proportional to the delta,
-// so a trackpad stays smooth, but never more than one button step per event,
-// so a notch, a fast spin or ctrl + wheel doesn't leap.
-export function wheelZoomFactor({ deltaY = 0, deltaMode = 0, ctrlKey = false } = {}, pageHeight = 800) {
-  const pixels = deltaMode === 1 ? deltaY * LINE_HEIGHT_PX : deltaMode === 2 ? deltaY * pageHeight : deltaY;
-  const perPixel = ctrlKey ? PINCH_ZOOM_PER_PIXEL : WHEEL_ZOOM_PER_PIXEL;
-  const maxStep = Math.log(LIGHTBOX_ZOOM_STEP);
-  return Math.exp(Math.min(maxStep, Math.max(-maxStep, -pixels * perPixel)));
-}

@@ -2,6 +2,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useSta
 import { Z } from "../../ui";
 import { useTranslation } from "react-i18next";
 import { localFileUrl } from "../../utils/format";
+import { wheelZoomFactor } from "../../utils/wheelZoom";
 import { cellImageRect, computeCellRects, drawCollageCells, getPixelAlignedStrokeRect, roundRectPath, uncoveredStrips } from "./collageRender";
 
 const MIN_ZOOM = 0.5;
@@ -499,17 +500,11 @@ const CollageCanvas = forwardRef(function CollageCanvas(
       // even if cursor drifts. Fall back to hit-test.
       const idx = !isBatch && selectedIdx >= 0 ? selectedIdx : hitTest(px, py);
       if (idx < 0) return;
-      // Mac trackpad pinch fires wheel with ctrlKey=true and small deltaY.
-      // Use exponential factor for smooth, proportional response.
-      const isPinch = e.ctrlKey;
-      let factor;
-      if (isPinch) {
-        factor = Math.exp(-e.deltaY * 0.01);
-      } else if (e.shiftKey) {
-        factor = e.deltaY > 0 ? 0.985 : 1.015;
-      } else {
-        factor = e.deltaY > 0 ? 0.94 : 1.06;
-      }
+      // Shift is the fine zoom, a quarter of the usual rate. macOS turns
+      // shift + mouse wheel into a horizontal scroll, so read deltaX then.
+      const factor = e.shiftKey && !e.ctrlKey
+        ? wheelZoomFactor({ deltaY: e.deltaY || e.deltaX, deltaMode: e.deltaMode }, rect.height) ** 0.25
+        : wheelZoomFactor(e, rect.height);
       const state = getState(idx);
       const newZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, state.zoom * factor));
       setState(idx, { ...state, zoom: newZoom });

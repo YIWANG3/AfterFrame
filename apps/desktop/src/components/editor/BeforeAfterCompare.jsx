@@ -5,6 +5,7 @@ import { Modal, cx } from "../../ui";
 import { localFileUrl } from "../../utils/format";
 import { usePref } from "../../hooks/usePref";
 import { oneOf } from "../../utils/prefs";
+import { wheelZoomFactor } from "../../utils/wheelZoom";
 
 // Side by side or top/bottom: one choice for every compare (the gallery's and
 // the editor's), remembered (utils/prefs.js). A caller that holds no layout
@@ -99,7 +100,7 @@ export default function BeforeAfterCompare({ beforePath, afterPath, layout: layo
     const px = ((e.clientX - rect.left) / rect.width) * 100;
     const py = ((e.clientY - rect.top) / rect.height) * 100;
     setOriginPct({ x: px, y: py });
-    const factor = e.deltaY > 0 ? 0.92 : 1.08;
+    const factor = wheelZoomFactor(e, rect.height);
     setZoom((z) => Math.max(0.2, Math.min(20, z * factor)));
   }, []);
 

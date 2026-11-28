@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { LIGHTBOX_ZOOM_STEP, buildLightboxSources, compareSource, resolveLightboxLogicalSize, wheelZoomFactor } from "./lightboxView";
+import { buildLightboxSources, compareSource, resolveLightboxLogicalSize } from "./lightboxView";
 
 describe("lightbox source selection", () => {
   it("uses the 512px preview for interaction and reserves the original for detail", () => {
@@ -108,33 +108,5 @@ describe("compareSource", () => {
     expect(compareSource({ asset_type: "image", image_path: "/p/b.tif", image_preview_path: "/c/previews/b.jpg" })).toBe("/p/b.tif");
     expect(compareSource({ asset_type: "image", image_path: "/p/d.jpg", exists_on_disk: false, image_preview_path: "/c/previews/d.jpg" })).toBe("/c/previews/d.jpg");
     expect(compareSource(null)).toBeNull();
-  });
-});
-
-describe("lightbox wheel zoom", () => {
-  it("zooms a mouse notch by at most one button step", () => {
-    // Windows: one notch is deltaY 100.
-    expect(wheelZoomFactor({ deltaY: -100 })).toBeCloseTo(LIGHTBOX_ZOOM_STEP, 2);
-    expect(wheelZoomFactor({ deltaY: 100 })).toBeCloseTo(1 / LIGHTBOX_ZOOM_STEP, 2);
-    // Mac: one slow notch is deltaY 40.
-    expect(wheelZoomFactor({ deltaY: -40 })).toBeCloseTo(Math.exp(0.12), 5);
-  });
-
-  it("caps a fast spin and ctrl + wheel at one button step", () => {
-    expect(wheelZoomFactor({ deltaY: -1000 })).toBeCloseTo(LIGHTBOX_ZOOM_STEP, 5);
-    expect(wheelZoomFactor({ deltaY: 1000 })).toBeCloseTo(1 / LIGHTBOX_ZOOM_STEP, 5);
-    expect(wheelZoomFactor({ deltaY: -100, ctrlKey: true })).toBeCloseTo(LIGHTBOX_ZOOM_STEP, 5);
-  });
-
-  it("follows a trackpad scroll and pinch in proportion", () => {
-    expect(wheelZoomFactor({ deltaY: -4 })).toBeCloseTo(Math.exp(0.012), 5);
-    expect(wheelZoomFactor({ deltaY: -4, ctrlKey: true })).toBeCloseTo(Math.exp(0.056), 5);
-    expect(wheelZoomFactor({ deltaY: 0 })).toBe(1);
-  });
-
-  it("reads line and page deltas as pixels", () => {
-    // Firefox: one notch is three lines.
-    expect(wheelZoomFactor({ deltaY: -3, deltaMode: 1 })).toBeCloseTo(Math.exp(3 * 33 * 0.003), 5);
-    expect(wheelZoomFactor({ deltaY: 1, deltaMode: 2 }, 800)).toBeCloseTo(1 / LIGHTBOX_ZOOM_STEP, 5);
   });
 });
