@@ -52,6 +52,21 @@ function composeOrientations(steps) {
   return steps.reduce((acc, step) => composeOrientation(step, acc), IDENTITY_ORIENT);
 }
 
+// The box sharp turns a width × height raster into for a free angle: the
+// photo's bounding box, rounded the way libvips rounds it (saveFile.test.js
+// checks this against sharp's real output). It has to be computed —
+// `metadata()` on a pipeline that rotates still reports the INPUT size, and
+// cutting the crop out of a box that size put it in the wrong place.
+function rotatedBounds(width, height, angle) {
+  const rad = (angle * Math.PI) / 180;
+  const cos = Math.abs(Math.cos(rad));
+  const sin = Math.abs(Math.sin(rad));
+  return {
+    width: Math.round(width * cos + height * sin),
+    height: Math.round(width * sin + height * cos),
+  };
+}
+
 // dialogs: ipc/dialogs.js createDialogs() — the open / save helpers that
 // make a dialog modal to the asking window where the platform wants that.
 function register({
@@ -152,9 +167,7 @@ function register({
       const sin = Math.sin(rad);
       pipeline = sharp(data, { raw: { width: w0, height: h0, channels: info.channels }, limitInputPixels: false })
         .rotate(freeAngle, { background: { r: 0, g: 0, b: 0, alpha: 0 } });
-      const rotMeta = await pipeline.clone().metadata();
-      const bw = rotMeta.width;
-      const bh = rotMeta.height;
+      const { width: bw, height: bh } = rotatedBounds(w0, h0, freeAngle);
       // Crop box in the stage-1 basis (default: the whole photo, corners cut).
       const box = crop
         ? { x: crop.x * w0, y: crop.y * h0, width: crop.width * w0, height: crop.height * h0 }
@@ -257,4 +270,4 @@ function register({
   return { processAndSave };
 }
 
-module.exports = { register };
+module.exports = { register, rotatedBounds };

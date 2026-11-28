@@ -17,7 +17,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 
-const { register } = require("./saveFile");
+const { register, rotatedBounds } = require("./saveFile");
 
 // register() only needs ipcMain.handle to exist; we call the returned functions
 // directly rather than going through IPC.
@@ -148,4 +148,73 @@ test("save-image asks for quality 92, never sharp's default 80", async () => {
   assert.equal(calls.length, 1);
   const [target, buffer, source, options] = calls[0];
   assert.deepEqual([target, [...buffer], source, options], ["/tmp/out/collage.jpg", [1, 2, 3], "/photos/a.jpg", { quality: 92 }]);
+});
+
+// A free angle: sharp turns the photo into its bounding box and the crop is
+// cut from that box. metadata() on the rotating pipeline reports the size
+// BEFORE the turn, so the box has to be computed, rounded like libvips.
+test("rotatedBounds is the box sharp really turns a photo into", async () => {
+  for (const [width, height] of [[600, 400], [601, 399], [333, 777], [4032, 3024], [37, 53], [1000, 1]]) {
+    for (const angle of [0.1, 0.5, 2.37, 5, -5, 12.5, -12.5, 30, 44.9, 45, -45]) {
+      const raw = Buffer.alloc(width * height, 128);
+      const { info } = await sharp(raw, { raw: { width, height, channels: 1 } })
+        .rotate(angle, { background: { r: 0, g: 0, b: 0, alpha: 0 } })
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      assert.deepEqual(rotatedBounds(width, height, angle), { width: info.width, height: info.height }, `${width}x${height} at ${angle}°`);
+    }
+  }
+});
+
+// The editor turns the photo under the crop box about the box's centre, so a
+// mark at the box's centre stays at the centre of the saved file, and a box
+// inside the turned photo has no empty corner. The save used to cut the box
+// from a bounding box the size of the unturned photo: off by half the
+// growth, with an empty wedge in one corner.
+test("a straightened save keeps the crop centred and has no empty corner", async (t) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-straighten-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+  const W = 600;
+  const H = 400;
+  // Each box with the angles it still fits inside the turned photo at (the
+  // editor keeps it so: clampImagePlacement).
+  const cases = [
+    { crop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 }, angles: [5, -5] },
+    { crop: { x: 0.3, y: 0.25, width: 0.5, height: 0.5 }, angles: [5, -5, 12.5] },
+  ];
+  for (const [i, { crop, angles }] of cases.entries()) {
+    // Grey photo, red mark at the crop box's centre.
+    const mx = Math.round((crop.x + crop.width / 2) * W);
+    const my = Math.round((crop.y + crop.height / 2) * H);
+    const pixels = Buffer.alloc(W * H * 3, 120);
+    for (let y = my - 6; y < my + 6; y++) {
+      for (let x = mx - 6; x < mx + 6; x++) {
+        const p = (y * W + x) * 3;
+        pixels[p] = 255; pixels[p + 1] = 0; pixels[p + 2] = 0;
+      }
+    }
+    const sourcePath = path.join(dir, `mark${i}.png`);
+    await sharp(pixels, { raw: { width: W, height: H, channels: 3 } }).png().toFile(sourcePath);
+
+    for (const freeAngle of angles) {
+      const label = `crop ${i} at ${freeAngle}°`;
+      const savePath = path.join(dir, `out${i}_${freeAngle}.png`);
+      const result = await processAndSave({ sourcePath, savePath, freeAngle, crop });
+      assert.deepEqual([result.width, result.height], [Math.round(crop.width * W), Math.round(crop.height * H)], label);
+
+      const { data, info } = await sharp(savePath).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      let sx = 0, sy = 0, n = 0, empty = 0;
+      for (let y = 0; y < info.height; y++) {
+        for (let x = 0; x < info.width; x++) {
+          const p = (y * info.width + x) * 4;
+          if (data[p + 3] < 255 || data[p] + data[p + 1] + data[p + 2] < 100) empty++;
+          if (data[p] > 200 && data[p + 1] < 80 && data[p + 2] < 80) { sx += x; sy += y; n++; }
+        }
+      }
+      assert.equal(empty, 0, `${label}: ${empty} empty pixels`);
+      assert.ok(n > 50, `${label}: the mark is missing`);
+      assert.ok(Math.abs(sx / n + 0.5 - info.width / 2) <= 1.5, `${label}: mark at x ${(sx / n).toFixed(1)} of ${info.width}`);
+      assert.ok(Math.abs(sy / n + 0.5 - info.height / 2) <= 1.5, `${label}: mark at y ${(sy / n).toFixed(1)} of ${info.height}`);
+    }
+  }
 });
