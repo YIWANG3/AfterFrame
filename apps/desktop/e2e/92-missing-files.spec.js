@@ -117,6 +117,16 @@ test.describe("the Missing Originals view", () => {
     await expect(bar()).toContainText("Remove All from Library…");
   });
 
+  test("Add filter lists Original without None here once something is missing", async () => {
+    await filterBar().getByRole("button", { name: "Add filter", exact: true }).click();
+    const row = w().locator("[data-facet-slot='missing']");
+    await expect(row).toHaveAttribute("aria-checked", "true");
+    await expect(row).not.toHaveAttribute("data-unavailable", "true");
+    await expect(row).not.toContainText("None here");
+    await w().keyboard.press("Escape");
+    await expect(missingChip()).toBeVisible();
+  });
+
   test("Relink All from Folder links what matches by name and content, and says what it couldn't", async () => {
     await stubFolderPicker(moved);
     await bar().getByRole("button", { name: "Relink All from Folder…" }).click();

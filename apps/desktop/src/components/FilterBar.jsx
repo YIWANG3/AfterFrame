@@ -11,7 +11,7 @@ import TextContainsPopover from "./filters/TextContainsPopover";
 import ListPopover from "./filters/ListPopover";
 import TagGroupPopover from "./filters/TagGroupPopover";
 import { tagMatchMode, tagMatchModes } from "./tags/tagGroups";
-import RangePopover from "./filters/RangePopover";
+import RangePopover, { rangeOffers } from "./filters/RangePopover";
 import DateRangePopover from "./filters/DateRangePopover";
 import PersonFilterPopover from "./filters/PersonFilterPopover";
 import RatingFilter from "./filters/RatingFilter";
@@ -122,7 +122,32 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
   });
   const tagModes = tagMatchModes(toList(f.tag).length);
   const tagMode = tagMatchMode({ excluded: excludedFacets.includes("tag"), tagMatch: f.tag_match, pickedCount: toList(f.tag).length });
-  const shows = (id) => !hidden.includes(id) || slotActive(id);
+  // Whether a facet has anything to offer in this view; the ones not listed
+  // always do. One with nothing is left off the bar unless it is filtering:
+  // counts follow the other filters, so its options can run out while its
+  // own pick is still in force, and that pick must stay reachable.
+  const offers = {
+    missing: missingOptions.length > 0,
+    camera: cameras.length > 0,
+    lens: lenses.length > 0,
+    tag: tags.length > 0,
+    extension: extensions.length > 0,
+    location_source: locationSources.length > 0,
+    country: countries.length > 0,
+    city: cities.length > 0,
+    color: (facetValues?.colors_analyzed || 0) > 0,
+    has_raw: rawOptions.length > 0,
+    in_collection: folders.length > 0,
+    iso: rangeOffers(facetValues?.iso),
+    aperture: rangeOffers(facetValues?.aperture),
+    focal: rangeOffers(facetValues?.focal),
+  };
+  const offered = (id) => offers[id] ?? true;
+  const shows = (id) => slotActive(id) || (!hidden.includes(id) && offered(id));
+  // "Add filter" says which facets have nothing to offer here, so a ticked one
+  // missing from the bar is not a mystery (it would be, say, Original in a
+  // library with nothing missing). Not while the counts are still coming.
+  const unavailable = facetsReady ? FACET_SLOTS.map((slot) => slot.id).filter((id) => !offered(id) && !slotActive(id)) : [];
   const slotLabel = (id) => ({
     camera: t("filter.camera"), lens: t("filter.lens"), tag: t("filter.tag"), extension: t("filter.format"),
     location_source: t("filter.locationSource.label"), country: t("filter.country"), city: t("filter.city"),
@@ -214,12 +239,9 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
           </button>
         </span>
       )}
-      {/* A facet with nothing to offer is hidden — unless it is filtering: counts
-          follow the other filters, so its options can run out while its own
-          pick is still in force, and that pick must stay reachable. */}
       {/* Original: offered only while something is missing, and first, so the
           view File ▸ Verify Files opens says what it is without scrolling. */}
-      {shows("missing") && api.can("fileSystem") && (missingOptions.length > 0 || toList(f.missing).length > 0) && (
+      {shows("missing") && api.can("fileSystem") && (
         <ListPopover
           label={t("filter.missing.label")}
           value={f.missing}
@@ -228,13 +250,13 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
           onSelect={(v) => onChange(setFacet("missing", "missing", v))}
         />
       )}
-      {shows("camera") && (cameras.length > 0 || toList(f.camera).length > 0) && (
+      {shows("camera") && (
         <ListPopover label={t("filter.camera")} value={f.camera} options={cameras} {...exclusion("camera")} onSelect={(v) => onChange(setFacet("camera", "camera", v))} />
       )}
-      {shows("lens") && (lenses.length > 0 || toList(f.lens).length > 0) && (
+      {shows("lens") && (
         <ListPopover label={t("filter.lens")} value={f.lens} options={lenses} {...exclusion("lens")} onSelect={(v) => onChange(setFacet("lens", "lens", v))} />
       )}
-      {shows("tag") && (tags.length > 0 || toList(f.tag).length > 0 || toList(f.tag_group).length > 0) && (
+      {shows("tag") && (
         <TagGroupPopover
           value={f.tag}
           groupValue={f.tag_group}
@@ -255,7 +277,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
           excluded={excludedFacets.includes("tag")}
         />
       )}
-      {shows("extension") && (extensions.length > 0 || toList(f.extension).length > 0) && (
+      {shows("extension") && (
         <ListPopover
           label={t("filter.format")}
           value={f.extension}
@@ -269,7 +291,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
       )}
       {shows("orientation") && <OrientationFilter filters={f} onChange={onChange} />}
 
-      {shows("location_source") && (locationSources.length > 0 || toList(f.location_source).length > 0) && (
+      {shows("location_source") && (
         <ListPopover
           label={t("filter.locationSource.label")}
           value={f.location_source}
@@ -279,7 +301,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
           onSelect={(v) => onChange(setFacet("location_source", "location_source", v))}
         />
       )}
-      {shows("country") && (countries.length > 0 || toList(f.country).length > 0) && (
+      {shows("country") && (
         <ListPopover
           label={t("filter.country")}
           value={f.country}
@@ -290,7 +312,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
           onSelect={(v) => onChange(setFacet("country", "country", v))}
         />
       )}
-      {shows("city") && (cities.length > 0 || toList(f.city).length > 0) && (
+      {shows("city") && (
         <ListPopover
           label={t("filter.city")}
           value={f.city}
@@ -304,7 +326,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
       {shows("text") && <TextContainsPopover filters={f} onChange={onChange} />}
       {/* Shown once any photo has colours (the catch-up job runs on open); a
           saved colour rule keeps it on the bar regardless. */}
-      {shows("color") && api.can("colors") && ((facetValues?.colors_analyzed || 0) > 0 || toList(f.color).length > 0) && (
+      {shows("color") && api.can("colors") && (
         <ColorPopover filters={f} onChange={onChange} />
       )}
 
@@ -360,7 +382,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
         </button>
       )}
 
-      {shows("has_raw") && (rawOptions.length > 0 || toList(f.has_raw).length > 0) && (
+      {shows("has_raw") && (
         <ListPopover
           label={t("filter.hasRaw.label")}
           value={f.has_raw}
@@ -382,7 +404,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
         />
       )}
 
-      {shows("in_collection") && (folders.length > 0 || toList(f.in_collection).length > 0) && (
+      {shows("in_collection") && (
         <ListPopover
           label={t("filter.folder")}
           value={f.in_collection}
@@ -435,6 +457,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
 
       <FacetChooser
         hidden={hidden}
+        unavailable={unavailable}
         onToggle={toggleFacet}
         slotLabel={slotLabel}
         label={embedded ? t("filter.groups.addCondition") : undefined}

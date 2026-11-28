@@ -300,6 +300,14 @@
       "true": "缺失",
       "false": "在磁盘上"
     },
+    "noneHere": "暂无",
+    "unavailable": {
+      "default": "这里的照片没有可选的{{label}}",
+      "missing": "没有缺失的原文件",
+      "has_raw": "这里的照片都没有配对 RAW",
+      "color": "还没有照片分析过颜色",
+      "in_collection": "还没有合集"
+    },
     "iso": "ISO",
     "aperture": "光圈",
     "focal": "焦距",

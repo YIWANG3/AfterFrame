@@ -1,5 +1,7 @@
 // The user chooses which facets sit on the filter bar. A hidden facet that
-// is filtering still shows; the choice survives a relaunch.
+// is filtering still shows; one with nothing to offer in the view is off the
+// bar however it is ticked, and Add filter says so; the choice survives a
+// relaunch.
 
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, mcpCall, collectCoverage, galleryCards } = require("./helpers/app");
@@ -39,6 +41,21 @@ test("untick a facet and it leaves the bar; tick it back", async () => {
   await expect(chip("Format")).toHaveCount(0);
 });
 
+test("a ticked facet with nothing to offer here is marked None here under Add filter", async () => {
+  // Nothing in the sample library is missing from disk: Original is ticked
+  // but has no chip, and its row says why.
+  await expect(chip("Original")).toHaveCount(0);
+  await openChooser();
+  await expect(slot("missing")).toHaveAttribute("aria-checked", "true");
+  await expect(slot("missing")).toHaveAttribute("data-unavailable", "true");
+  await expect(slot("missing")).toContainText("None here");
+  await expect(slot("missing")).toHaveAttribute("title", "No originals are missing");
+  // A facet that is on the bar is not marked.
+  await expect(slot("lens")).not.toHaveAttribute("data-unavailable", "true");
+  await expect(slot("lens")).not.toContainText("None here");
+  await ctx.window.keyboard.press("Escape");
+});
+
 test("a hidden facet that is filtering shows anyway", async () => {
   const tool = async (name, args) => JSON.parse((await mcpCall(ctx.mcpPort, "tools/call", { name, arguments: args })).content[0].text);
   await tool("manage_collections", { action: "create", name: "JPEGs", rules: { extension: "jpg" } });
@@ -52,6 +69,36 @@ test("a hidden facet that is filtering shows anyway", async () => {
   await bar().getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(rule).toHaveCount(0);
   await expect(chip("Format")).toHaveCount(0);
+});
+
+test("a range rule over photos all at one value stays on the bar; without a rule ISO is None here", async () => {
+  const tool = async (name, args) => JSON.parse((await mcpCall(ctx.mcpPort, "tools/call", { name, arguments: args })).content[0].text);
+  // The sample library has one photo from the 6D, at ISO 3200.
+  await tool("manage_collections", { action: "create", name: "6D high ISO", rules: { camera: "Canon EOS 6D", iso_min: 1600 } });
+  const row = ctx.window.locator("[data-smart-collection]").filter({ hasText: "6D high ISO" });
+  await expect(row).toBeVisible();
+  await row.click({ button: "right" });
+  await ctx.window.locator("[data-menu-item='edit-rules']").click();
+  // ISO has no range to slide over here, but the rule narrows the grid: it stays.
+  const isoRule = bar().getByRole("button", { name: /^ISO 1600/ });
+  await expect(isoRule).toBeVisible();
+  await isoRule.click();
+  // One photo, one ISO: nothing to slide, only Reset.
+  const panel = ctx.window.locator("[data-popover-panel]");
+  await expect(panel.getByRole("button", { name: "Reset", exact: true })).toBeVisible();
+  await expect(panel.getByRole("slider")).toHaveCount(0);
+  await ctx.window.keyboard.press("Escape");
+  await bar().getByRole("button", { name: "Cancel", exact: true }).click();
+
+  // In the collection, with no ISO refinement, ISO is off the bar and says why.
+  await row.click();
+  await expect(galleryCards(ctx.window)).toHaveCount(1, { timeout: 15_000 });
+  await expect(bar().getByRole("button", { name: /^ISO/ })).toHaveCount(0);
+  await openChooser();
+  await expect(slot("iso")).toHaveAttribute("data-unavailable", "true");
+  await expect(slot("iso")).toHaveAttribute("title", "Nothing to pick from the photos here");
+  await ctx.window.keyboard.press("Escape");
+  await ctx.window.getByRole("button", { name: /^All Assets/ }).first().click();
 });
 
 test("the choice survives a relaunch", async () => {

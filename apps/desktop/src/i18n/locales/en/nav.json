@@ -328,6 +328,14 @@
       "true": "Missing",
       "false": "On disk"
     },
+    "noneHere": "None here",
+    "unavailable": {
+      "default": "Nothing to pick from the photos here",
+      "missing": "No originals are missing",
+      "has_raw": "No photo here has a paired RAW",
+      "color": "No photo has had its colours analysed yet",
+      "in_collection": "No collections yet"
+    },
     "iso": "ISO",
     "aperture": "Aperture",
     "focal": "Focal",
