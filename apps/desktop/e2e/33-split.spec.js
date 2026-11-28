@@ -16,6 +16,7 @@ const H = 800;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-split-"));
 const fixturePath = path.join(tmp, "pano-fixture.jpg");
 const outDir = path.join(tmp, "pano-fixture_split");
+const HEIC_FIXTURE = path.resolve(__dirname, "fixtures", "heic", "iphone-style.heic");
 const splitState = (window) => window.evaluate(() => window.__afterframeTest.getSplitState());
 
 async function writeFixture() {
@@ -205,5 +206,85 @@ test.describe("Seamless split", () => {
       expect(m.height).toBe(results[0].height);
     }
     expect(Math.max(...widths) - Math.min(...widths)).toBeLessThanOrEqual(1);
+  });
+
+  // The canvas fallback is for an original sharp cannot read (below). Any
+  // other native failure is reported as before, not turned into panels cut
+  // from the picture in the editor, which may be a smaller one.
+  test("a JPEG whose native export fails reports it instead of cutting the panels on the canvas", async () => {
+    const away = `${fixturePath}.away`;
+    fs.renameSync(fixturePath, away);
+    try {
+      const failedDir = path.join(tmp, "failed");
+      const results = await window.evaluate((dir) => window.__afterframeTest.exportSplit(dir), failedDir);
+      expect(results).toBeNull();
+      await expect(window.getByTestId("toast-card").filter({ hasText: "Split export failed" })).toHaveCount(1);
+      expect(fs.existsSync(failedDir)).toBe(false);
+    } finally {
+      fs.renameSync(away, fixturePath);
+    }
+  });
+
+  // Last: it swaps the shared editor's photo. sharp in the main process cannot
+  // decode HEVC, so the native export of a HEIC failed and no panel was
+  // written. It falls back to the canvas path, like the single-image save,
+  // which draws the photo from the JPEG the app renders a HEIC to.
+  test("a HEIC splits too", async () => {
+    const heic = path.join(tmp, "IMG_4021.HEIC");
+    fs.copyFileSync(HEIC_FIXTURE, heic);
+    await window.evaluate((p) => window.mediaWorkspace.quickRegister(p, null), heic);
+    await expect.poll(
+      () => window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p).then((d) => d?.asset_id || null), heic),
+      { timeout: 15_000 },
+    ).toBeTruthy();
+    await window.evaluate(() => window.__afterframeTest.closeEditor());
+    await expect.poll(() => window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(false);
+    await window.evaluate((p) => window.__afterframeTest.openEditor(p), heic);
+    await waitForEditor(window, { preview: true });
+    await window.getByTestId("tool-split").click();
+    await expect.poll(async () => (await splitState(window)).rect, { timeout: 10_000 }).toBeTruthy();
+    // Narrow panels, so the region (two 9:16 panels, 600 of the 800 px) sits
+    // off the photo's left edge and a slice cut from the wrong place shows.
+    await window.getByRole("button", { name: "9:16" }).click();
+    await expect.poll(async () => (await splitState(window)).rect.x).toBeGreaterThan(0.1);
+    const s = await splitState(window);
+    const heicOut = path.join(tmp, "IMG_4021_split");
+    await expect(window.getByTestId("split-output-dir")).toHaveAttribute("data-path", heicOut);
+
+    // The earlier exports' toasts stay 20 s and cover the Export button. One
+    // may expire as it is clicked: the loop counts again.
+    const toasts = window.getByTestId("toast-card");
+    for (let n = await toasts.count(); n > 0; n = await toasts.count()) {
+      await toasts.first().getByRole("button", { name: "Dismiss" }).click({ timeout: 2_000 }).catch(() => {});
+    }
+    await window.getByTestId("split-export").click();
+    await expect(toasts).toHaveCount(1, { timeout: 30_000 });
+    await expect(toasts).toContainText(`Exported ${s.count} panels`);
+    const files = fs.readdirSync(heicOut).sort();
+    expect(files).toEqual(Array.from({ length: s.count }, (_, i) => `IMG_4021_split_0${i + 1}.jpg`));
+    let width = 0;
+    for (const file of files) {
+      const m = await sharp(path.join(heicOut, file)).metadata();
+      expect(m.height).toBe(Math.round(s.rect.height * 533));
+      width += m.width;
+    }
+    expect(Math.abs(width - Math.round(s.rect.width * 800))).toBeLessThanOrEqual(1);
+
+    // And they are the photo: each panel matches its slice of the JPEG the
+    // app rendered the HEIC to (sips on macOS, Pillow elsewhere).
+    const cache = path.join(userDataDir, "transcode-cache");
+    const renders = fs.readdirSync(cache).filter((f) => f.endsWith(".jpg") && !f.startsWith("."));
+    expect(renders).toHaveLength(1); // the spec's other photo is a JPEG, never rendered
+    const reference = path.join(cache, renders[0]);
+    expect((await sharp(reference).metadata()).width).toBe(800);
+    let left = Math.round(s.rect.x * 800);
+    const top = Math.round(s.rect.y * 533);
+    for (const file of files) {
+      const m = await sharp(path.join(heicOut, file)).metadata();
+      const panel = await sharp(path.join(heicOut, file)).removeAlpha().raw().toBuffer();
+      const slice = await sharp(reference).removeAlpha().extract({ left, top, width: m.width, height: m.height }).raw().toBuffer();
+      expect(await meanAbsDiff(panel, slice)).toBeLessThan(6);
+      left += m.width;
+    }
   });
 });
