@@ -7,7 +7,7 @@
 // choice and the order survive a relaunch.
 
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, mcpCall, collectCoverage, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, mcpCall, collectCoverage, galleryCards, lacks } = require("./helpers/app");
 
 // One app across the file: each test starts from where the last one left the bar.
 test.describe.configure({ mode: "serial" });
@@ -18,6 +18,9 @@ const chip = (name) => bar().getByRole("button", { name, exact: true });
 const slot = (id) => ctx.window.locator(`[data-facet-slot="${id}"]`);
 const openChooser = () => bar().getByRole("button", { name: "Add filter", exact: true }).click();
 const chipOrder = () => bar().locator("[data-facet-chip]").evaluateAll((els) => els.map((el) => el.dataset.facetChip));
+// Person or pet needs people recognition, which is macOS-only for now: on
+// Windows the default is the other seven.
+const withPeople = (ids) => (lacks("people") ? ids.filter((id) => id !== "person_group") : ids);
 const tool = async (name, args) => JSON.parse((await mcpCall(ctx.mcpPort, "tools/call", { name, arguments: args })).content[0].text);
 
 // Drag one chip and drop it on the left half of another (it lands before it).
@@ -43,7 +46,7 @@ test.afterAll(async () => {
 });
 
 test("out of the box the bar shows eight facets, and Add filter lists all of them in five groups", async () => {
-  await expect.poll(chipOrder).toEqual(["rating", "flag", "tag", "date", "camera", "lens", "extension", "person_group"]);
+  await expect.poll(chipOrder).toEqual(withPeople(["rating", "flag", "tag", "date", "camera", "lens", "extension", "person_group"]));
   await openChooser();
   const groups = ctx.window.locator("[data-facet-group]");
   await expect(groups).toHaveCount(5);
@@ -76,7 +79,7 @@ test("untick a facet and it leaves the bar; tick it back and it comes back at th
 
 test("drag a chip along the bar to reorder it; a short press still opens it", async () => {
   await dragChip("camera", "rating");
-  await expect.poll(chipOrder).toEqual(["camera", "rating", "flag", "tag", "date", "lens", "person_group"]);
+  await expect.poll(chipOrder).toEqual(withPeople(["camera", "rating", "flag", "tag", "date", "lens", "person_group"]));
   // The drop is not a click: no panel opened.
   await expect(ctx.window.locator("[data-popover-panel]")).toHaveCount(0);
   await chip("Camera").click();
