@@ -151,6 +151,11 @@ export default function EditorOverlay({
   const nativeSaveSourcePathRef = useRef(null);
   const quickSavePathRef = useRef(null);
   const carryLutRef = useRef(null);
+  // Set once the image scale slider has moved the photo in this gesture: its
+  // release records a step only then. The slider reports a release on every
+  // key up and click, Cmd and Shift included, and recording the live state
+  // there could cut off the redo steps.
+  const zoomSliderMovedRef = useRef(false);
   // Unified undo/redo: ONE timeline over both the transform state AND the layer
   // stack, so Cmd+Z and every panel Undo button reverse the same last action.
   const {
@@ -402,8 +407,19 @@ export default function EditorOverlay({
     applyState({ ...s, canvas: { ...s.canvas, photo } });
   }
 
+  // The zoom slider's gesture so far, as a step of its own: at its release,
+  // and before an undo or redo that comes while it is still going (Cmd+Z
+  // with an arrow key held, or the mouse still down), which would otherwise
+  // drop it and undo the step before it as well.
+  function flushZoomSlider() {
+    if (!zoomSliderMovedRef.current) return;
+    zoomSliderMovedRef.current = false;
+    commitCurrent();
+  }
+
   function handleUndo() {
     flushWheelCommit?.(); // land a pending wheel edit as its own step first (F8)
+    flushZoomSlider();
     const oldCanvas = editorStateRef.current.canvas || BASE_STATE.canvas;
     rawHandleUndo();
     // viewTransform isn't in the transform history; refit when the undo crossed a
@@ -413,6 +429,7 @@ export default function EditorOverlay({
 
   function handleRedo() {
     flushWheelCommit?.(); // F8
+    flushZoomSlider();
     const oldCanvas = editorStateRef.current.canvas || BASE_STATE.canvas;
     rawHandleRedo();
     if (!canvasShapeEquals(oldCanvas, editorStateRef.current.canvas || BASE_STATE.canvas)) resetViewToFit();
@@ -558,6 +575,7 @@ export default function EditorOverlay({
     quickSavePathRef.current = null;
     nativeSaveSourcePathRef.current = sourcePath;
     flushLayerCommit(); // drop any pending layer scrub before wiping history
+    zoomSliderMovedRef.current = false; // a slider drag cut off by closing does not carry over
     syncHistory([], -1);
     applyState(BASE_STATE);
     setViewTransform(IDENTITY_VIEW_TRANSFORM); // review F7: don't carry a stale fit across photos
@@ -1358,15 +1376,22 @@ export default function EditorOverlay({
                 onCommitTransform={commitTransform}
                 imageZoom={imageZoom}
                 minZoom={getMinZoomForCrop(cropRect, transformedPreview, placement, freeAngle)}
+                // Live while the slider drags, one undo step when it is let
+                // go (or a key press ends): recording every step filled the
+                // 80-step history in one drag.
                 onZoomChange={(value) => {
                   if (!transformedPreview || !placement) return;
-                  const next = clampImagePlacement(
+                  if (!zoomSliderMovedRef.current) {
+                    flushWheelCommit?.(); // a pending wheel zoom is its own step (F8)
+                    zoomSliderMovedRef.current = true;
+                  }
+                  applyState(clampImagePlacement(
                     { ...editorStateRef.current, imageZoom: value },
                     transformedPreview,
                     placement,
-                  );
-                  recordState(next);
+                  ));
                 }}
+                onZoomCommit={flushZoomSlider}
                 onReset={handleReset}
                 canReset={loadState === "ready"}
                 onUndo={handleUndo}
