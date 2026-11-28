@@ -14,6 +14,7 @@ const { launchApp, closeApp, waitForEditor } = require("./helpers/app");
 const { ensureFixture } = require("./fixtures/make-fixture");
 
 let ctx;
+let fixturePath;
 const state = () => ctx.window.evaluate(() => window.__afterframeTest.getState());
 const viewport = () => ctx.window.locator("[data-editor-viewport='true']");
 
@@ -41,7 +42,7 @@ async function drag(from, to, steps = 12) {
 }
 
 test.beforeAll(async () => {
-  const fixturePath = await ensureFixture();
+  fixturePath = await ensureFixture();
   ctx = await launchApp({ testName: "crop-mouse" });
   await ctx.window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
   await expect(ctx.window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
@@ -170,3 +171,182 @@ test("the export honours a mouse-made crop", async () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+// The image scale slider moves the photo live while it drags and records one
+// undo step when it is let go. It used to record every step of the drag:
+// one drag filled the 80-step history, and Undo could no longer reach the
+// edits made before it.
+test("a zoom slider drag is one undo step, and Undo goes back to before it", async () => {
+  const slider = ctx.window.getByRole("slider", { name: /image scale/i });
+  const box = await slider.boundingBox();
+  const y = box.y + box.height / 2;
+  const before = await state();
+  await ctx.window.mouse.move(box.x + 4, y);
+  await ctx.window.mouse.down();
+  await ctx.window.mouse.move(box.x + box.width * 0.3, y, { steps: 15 });
+  // Mid-drag: the photo has zoomed, nothing is recorded yet.
+  await expect.poll(async () => (await state()).imageZoom).toBeGreaterThan(before.imageZoom + 0.1);
+  expect((await state()).historyIndex).toBe(before.historyIndex);
+  await ctx.window.mouse.move(box.x + box.width * 0.6, y, { steps: 15 });
+  await ctx.window.mouse.up();
+  await expect.poll(async () => (await state()).imageZoom).toBeGreaterThan(before.imageZoom + 0.5);
+  const after = await state();
+  expect(after.historyIndex).toBe(before.historyIndex + 1);
+  expect(after.historyLength).toBe(before.historyIndex + 2);
+
+  await ctx.window.evaluate(() => window.__afterframeTest.undo());
+  await expect.poll(async () => (await state()).imageZoom).toBeCloseTo(before.imageZoom, 3);
+
+  // A key press on the slider is a step of its own. It steps from the value
+  // the slider shows, which the undo's render sets a task later than the
+  // state: wait for it.
+  await slider.focus();
+  await expect.poll(() => slider.evaluate((el) => Number(el.value))).toBeCloseTo(before.imageZoom, 2);
+  const keyed = await state();
+  const shown = await slider.evaluate((el) => Number(el.value));
+  await ctx.window.keyboard.press("ArrowRight");
+  await ctx.window.keyboard.press("ArrowRight");
+  await expect.poll(async () => (await state()).historyIndex).toBe(keyed.historyIndex + 2);
+  expect((await state()).imageZoom).toBeCloseTo(shown + 0.02, 3);
+});
+
+// A key released on the focused slider without moving it records nothing.
+// The slider reports every key up as the end of a gesture, and recording the
+// live state there cut off the redo steps: after a redo the crop tool can
+// adjust the zoom of a turned photo without recording it, so the live state
+// differs from the step it restored.
+test("a key released on the focused zoom slider keeps the redo steps", async () => {
+  const slider = ctx.window.getByRole("slider", { name: /image scale/i });
+  expect(Math.abs((await state()).freeAngle)).toBeGreaterThan(1); // turned by the angle ruler test
+  await ctx.window.getByRole("button", { name: "Flip H" }).click();
+  await expect.poll(async () => (await state()).flipX).toBe(true);
+  const box = await slider.boundingBox();
+  const y = box.y + box.height / 2;
+  await ctx.window.mouse.move(box.x + 4, y);
+  await ctx.window.mouse.down();
+  await ctx.window.mouse.move(box.x + box.width * 0.6, y, { steps: 10 });
+  await ctx.window.mouse.up();
+  const zoomed = await state();
+
+  await ctx.window.evaluate(() => window.__afterframeTest.undo());
+  await ctx.window.evaluate(() => window.__afterframeTest.undo());
+  await expect.poll(async () => (await state()).flipX).toBe(false);
+  // getState() reads the refs, a render ahead of the screen. The crop tool
+  // re-fits the photo when the rendered flip changes, so the undone flip has
+  // to be rendered before the redo: with no render between, the screen never
+  // sees the flip change and nothing is re-fitted (Windows CI).
+  await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
+  await ctx.window.evaluate(() => window.__afterframeTest.redo());
+  await expect.poll(async () => (await state()).flipX).toBe(true);
+  // The redone flip was recorded at zoom 1; the crop tool raises the turned
+  // photo to its minimum zoom an effect later, without recording it. Only
+  // then does the live state differ from the step, which this test needs.
+  await expect.poll(async () => (await state()).imageZoom).toBeGreaterThan(1.01);
+  const redone = await state();
+  expect(redone.historyLength).toBe(zoomed.historyLength);
+
+  await slider.focus();
+  await ctx.window.keyboard.press("Shift");
+  await ctx.window.keyboard.press("Meta");
+  const released = await state();
+  expect([released.historyIndex, released.historyLength]).toEqual([redone.historyIndex, redone.historyLength]);
+  await ctx.window.evaluate(() => window.__afterframeTest.redo());
+  await expect.poll(async () => (await state()).imageZoom).toBeCloseTo(zoomed.imageZoom, 3);
+});
+
+// Undo while the slider is still being dragged: the drag so far becomes a
+// step and is what Undo takes back. Before, the zoom was dropped and the
+// step before it undone as well.
+test("Undo in the middle of a zoom slider drag undoes the drag, not the step before it", async () => {
+  const slider = ctx.window.getByRole("slider", { name: /image scale/i });
+  const before = await state();
+  await ctx.window.getByRole("button", { name: "Flip H" }).click();
+  await expect.poll(async () => (await state()).flipX).toBe(!before.flipX);
+  const flipped = await state();
+  expect(flipped.historyIndex).toBe(before.historyIndex + 1);
+
+  const box = await slider.boundingBox();
+  const y = box.y + box.height / 2;
+  await ctx.window.mouse.move(box.x + 4, y);
+  await ctx.window.mouse.down();
+  await ctx.window.mouse.move(box.x + box.width * 0.5, y, { steps: 10 });
+  await expect.poll(async () => (await state()).imageZoom).toBeGreaterThan(3);
+  await ctx.window.keyboard.press("ControlOrMeta+z");
+  await ctx.window.mouse.up();
+
+  await expect.poll(async () => (await state()).imageZoom).toBeLessThan(2);
+  const undone = await state();
+  expect(undone.flipX).toBe(flipped.flipX);
+  expect(undone.historyIndex).toBe(flipped.historyIndex);
+  await ctx.window.evaluate(() => window.__afterframeTest.redo());
+  await expect.poll(async () => (await state()).imageZoom).toBeGreaterThan(3);
+});
+
+// Redo while the slider is still being dragged: the drag so far becomes a
+// step first, which leaves nothing to redo. Before, the redo restored the
+// step it held and the drag was lost.
+test("Redo in the middle of a zoom slider drag keeps the drag", async () => {
+  const slider = ctx.window.getByRole("slider", { name: /image scale/i });
+  const before = await state();
+  await ctx.window.getByRole("button", { name: "Flip H" }).click();
+  await expect.poll(async () => (await state()).flipX).toBe(!before.flipX);
+  await ctx.window.evaluate(() => window.__afterframeTest.undo());
+  await expect.poll(async () => (await state()).flipX).toBe(before.flipX);
+  const waiting = await state();
+  expect(waiting.historyLength).toBe(waiting.historyIndex + 2); // the flip, to redo
+
+  const box = await slider.boundingBox();
+  const y = box.y + box.height / 2;
+  await ctx.window.mouse.move(box.x + 4, y);
+  await ctx.window.mouse.down();
+  // Somewhere the zoom has not been yet (the drags above went to 0.5), so
+  // the drag is an edit of its own.
+  await ctx.window.mouse.move(box.x + box.width * 0.7, y, { steps: 10 });
+  await expect.poll(async () => (await state()).imageZoom).toBeGreaterThan(waiting.imageZoom + 1);
+  const dragged = await state();
+  await ctx.window.keyboard.press("ControlOrMeta+Shift+z");
+  await ctx.window.mouse.up();
+
+  const after = await state();
+  expect(after.imageZoom).toBeCloseTo(dragged.imageZoom, 3);
+  expect(after.flipX).toBe(before.flipX);
+  expect(after.historyIndex).toBe(waiting.historyIndex + 1);
+  expect(after.historyLength).toBe(after.historyIndex + 1);
+});
+
+// Last: it closes and reopens the editor. A drag cut off by Esc (the editor
+// closes before the slider sees the mouse let go) leaves nothing behind for
+// the next photo. And a wheel zoom still waiting to be recorded (160 ms) when
+// the slider moves is recorded as its own step first, so the slider step
+// after it can be undone alone.
+test("a slider drag cut off by closing leaves nothing behind, and a wheel zoom just before a slider step stays its own step", async () => {
+  const slider = ctx.window.getByRole("slider", { name: /image scale/i });
+  let box = await slider.boundingBox();
+  await ctx.window.mouse.move(box.x + 4, box.y + box.height / 2);
+  await ctx.window.mouse.down();
+  await ctx.window.mouse.move(box.x + box.width * 0.3, box.y + box.height / 2, { steps: 5 });
+  await ctx.window.keyboard.press("Escape");
+  await ctx.window.mouse.up();
+  await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(false);
+
+  await ctx.window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
+  await expect(ctx.window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+  await waitForEditor(ctx.window, { preview: true });
+  await ctx.window.evaluate(() => window.__afterframeTest.setTool("crop"));
+  await expect(slider).toBeVisible();
+
+  const g = await geometry();
+  const centre = g.page(g.r.x + g.r.width / 2, g.r.y + g.r.height / 2);
+  await slider.focus();
+  await ctx.window.mouse.move(centre.x, centre.y);
+  await ctx.window.mouse.wheel(0, -240);
+  await expect.poll(async () => (await state()).imageZoom).toBeGreaterThan(g.s.imageZoom + 0.05);
+  const wheeled = await state();
+  await ctx.window.keyboard.press("ArrowRight");
+  // Two steps, the wheel's and the key's. With the wheel left pending, the
+  // key's release recorded both as one and the timer found nothing left.
+  await expect.poll(async () => (await state()).historyIndex).toBe(g.s.historyIndex + 2);
+  await ctx.window.evaluate(() => window.__afterframeTest.undo());
+  await expect.poll(async () => (await state()).imageZoom).toBeCloseTo(wheeled.imageZoom, 3);
+});
+

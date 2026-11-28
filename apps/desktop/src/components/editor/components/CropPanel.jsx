@@ -60,7 +60,7 @@ export default function CropPanel({
   t,
   aspectKey, onCommitAspect,
   quarterTurns, flipX, flipY, onCommitTransform,
-  imageZoom, minZoom, onZoomChange,
+  imageZoom, minZoom, onZoomChange, onZoomCommit,
   onReset, canReset,
   onUndo, canUndo,
   onRedo, canRedo,
@@ -137,6 +137,7 @@ export default function CropPanel({
             min={minZoom} max={MAX_IMAGE_ZOOM} step={0.01}
             value={imageZoom}
             onChange={onZoomChange}
+            onCommit={onZoomCommit}
             ariaLabel={t("overlay.imageScale")}
           />
         </div>

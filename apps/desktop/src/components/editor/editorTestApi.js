@@ -24,7 +24,7 @@ import { layersEqual } from "./state/useEditorHistory";
 // rendered transform and layer state equal the refs, on two checks in a row
 // so a commit made by an effect of that render is waited for too. Pictures
 // those layers load (a new sticker's decode, a font) are not waited for.
-async function renderCaughtUp(latest, timeoutMs = 5000) {
+async function renderCaughtUp(latest, caller, timeoutMs = 5000) {
   const caughtUp = () => {
     const h = latest();
     return stateEquals(h.editorState, h.editorStateRef.current) && layersEqual(h.layers, h.layersRef.current);
@@ -34,7 +34,7 @@ async function renderCaughtUp(latest, timeoutMs = 5000) {
     inARow = caughtUp() ? inARow + 1 : 0;
     if (inARow === 2) return;
     // A save of an older state would fail the way the race did; say why.
-    if (performance.now() > deadline) throw new Error(`saveAs: the editor had not rendered its latest state after ${timeoutMs} ms`);
+    if (performance.now() > deadline) throw new Error(`${caller}: the editor had not rendered its latest state after ${timeoutMs} ms`);
     await nextTask();
   }
 }
@@ -63,7 +63,7 @@ function buildEditorTestApi(h, latest) {
     // The save runs the latest executeSave (executeSaveRef) once the render
     // has caught up with the edits before it (renderCaughtUp).
     saveAs: async (path) => {
-      await renderCaughtUp(latest);
+      await renderCaughtUp(latest, "saveAs");
       return latest().executeSaveRef.current?.(path);
     },
     // Preview decoded. 18-editor-transform polls this while it deliberately
@@ -171,6 +171,11 @@ function buildEditorTestApi(h, latest) {
     selectLayers: (ids) => h.selectLayers(ids),
     undo: () => h.undo(),
     redo: () => h.redo(),
+    // For a spec that needs what a render does between two backdoor calls:
+    // after an undo, the crop tool re-fits a turned photo only once the undone
+    // flip is rendered, so an undo and a redo with no render between leave the
+    // live zoom where the redone step put it (40-crop-mouse, Windows CI).
+    waitForRender: () => renderCaughtUp(latest, "waitForRender"),
     // LUT tool (docs/lut-plan.md): getLutState, refreshLuts — the hook's own.
     ...h.lutTool.testApi,
     // The preview as drawn (graded at the current strength), 0..1 coords.
