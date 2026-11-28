@@ -9,7 +9,8 @@
 //   deps                 assembled in server.js from the host (../host.js): the
 //                        agent bridge (revealAssetsInApp, askRenderer,
 //                        getCurrentSelection, broadcastCatalogChanged), task
-//                        starters, the watcher, annotation / save-file apis
+//                        starters, the watcher, annotation / save-file apis,
+//                        the media:// transcoder (transcodeToJpeg)
 //   commands             sidecar verb layer
 //   getCatalogState      catalog.state
 //   port                 the server's port, for thumbnail URLs

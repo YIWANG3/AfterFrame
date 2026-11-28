@@ -188,8 +188,11 @@ function register({
   // source's native resolution. Used by the editor when there are no overlay
   // layers (just rotate/flip/crop on the original image), and by the MCP
   // crop_assets tool's rect/rotate mode (hence the named function).
+  // `exif` ({ IFD0, IFD2, IFD3 }, ../exif.js buildExifPayload) is merged over
+  // the source's own: crop_assets passes the original's when `sourcePath` is
+  // a render of it (../mcp/saveGeometry.js).
   async function processAndSave(options) {
-    const { sourcePath, savePath, quality = 92 } = options || {};
+    const { sourcePath, savePath, quality = 92, exif } = options || {};
     if (!sourcePath || !savePath) throw new Error("Missing source or save path");
 
     const t0 = Date.now();
@@ -200,6 +203,7 @@ function register({
     // orientation tag (6 on every portrait phone shot) makes each viewer turn
     // the saved file a second time.
     pipeline = pipeline.keepMetadata().withMetadata({ orientation: 1 });
+    if (exif) pipeline = pipeline.withExifMerge({ ...exif, IFD0: { ...exif.IFD0, Orientation: "1" } });
 
     const format = exportFormatForTarget(savePath);
     if (format === "png") pipeline = pipeline.png();

@@ -5,6 +5,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { thumbnailUrl } = require("./shared");
 const { removeFromLibrary } = require("../../derivedFiles");
+const { buildExifPayload } = require("../../exif");
+const { saveGeometry } = require("../saveGeometry");
 const { EXPORT_FORMATS, EXPORT_FORMAT_NAMES, exportFormatForTarget } = require("../../../shared/formats.mjs");
 
 module.exports = (ctx) => {
@@ -221,7 +223,12 @@ module.exports = (ctx) => {
                 `${path.basename(src).replace(/\.[^.]+$/, "")}_edit_${Date.now()}${ext}`,
               );
               const rect = args.rect;
-              await deps.processAndSave({
+              // A HEIC or PSD is cut from the render the editor works on.
+              await saveGeometry({
+                processAndSave: deps.processAndSave,
+                transcodeToJpeg: deps.transcodeToJpeg,
+                readSourceExif: async (file) => buildExifPayload(await commands.readImageMetadata(file)),
+              }, {
                 sourcePath: src,
                 savePath,
                 quarterTurns: Number(args.quarter_turns) || 0,

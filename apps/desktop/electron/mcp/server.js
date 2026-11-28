@@ -105,6 +105,9 @@ function createMcpServer(host, { port = DEFAULT_PORT } = {}) {
     // last, after all of them; they are still read at call time.
     startAnnotationTask: (...args) => services.annotation.startAnnotationTask(...args),
     processAndSave: (...args) => services.saveFile.processAndSave(...args),
+    // The JPEG media:// shows for a HEIF / PSD / TIFF, which crop_assets cuts
+    // from when sharp can't read the original (./saveGeometry.js).
+    transcodeToJpeg: host.transcodeToJpeg,
     startPeopleIndex: (options) => services.people?.startPeopleIndex(options),
     watcher: services.watcher,
   };

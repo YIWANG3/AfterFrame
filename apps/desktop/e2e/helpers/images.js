@@ -65,6 +65,15 @@ function tagPhotos(photos) {
   return photos.map(({ file }) => file);
 }
 
+// Turns a HEIF a quarter clockwise the way an iPhone does, without touching
+// its pixels: the container's `irot` says so, and the EXIF orientation (6)
+// repeats it. Viewers follow the irot. Returns the file.
+function turnHeifClockwise(file) {
+  const [command, ...script] = EXIFTOOL;
+  execFileSync(command, [...script, "-QuickTime:Rotation=90", "-IFD0:Orientation#=6", "-q", "-overwrite_original", file]);
+  return file;
+}
+
 // A minimal DNG whose embedded preview is smaller than its raw image: the
 // shape of a Fuji GFX or Hasselblad file (a 4000 px JPEG inside an 11648 px
 // RAW), at a size a test can afford. Uncompressed 16-bit RGGB data, a JPEG
@@ -208,4 +217,4 @@ async function writeUnknownCameraArw(file, { width = 2400, height = 1600, orient
   return file;
 }
 
-module.exports = { TINY_JPEG, makeImportDir, writeUniqueJpeg, tagPhotos, writeSyntheticDng, writeUnknownCameraArw };
+module.exports = { TINY_JPEG, makeImportDir, writeUniqueJpeg, tagPhotos, turnHeifClockwise, writeSyntheticDng, writeUnknownCameraArw };
