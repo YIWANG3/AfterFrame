@@ -49,4 +49,26 @@ test.describe("Lightbox progressive zoom", () => {
     await clickLightboxControl(window, window.getByTitle(/reset to fit/i));
     await expect(detail).toHaveCSS("visibility", "visible", { timeout: 5_000 });
   });
+
+  test("a wheel notch zooms one button step, however fast the wheel turns", async () => {
+    const viewport = window.locator("[data-lightbox-viewport='true']");
+    const preview = viewport.locator("[data-lightbox-layer='preview']");
+    const scale = () => preview.evaluate((image) => Number(/scale\(([^)]+)\)/.exec(image.style.transform)?.[1] || 0));
+    await expect.poll(scale).toBeGreaterThan(0);
+    const fitted = await scale();
+
+    // A Windows notch (deltaY 100) zooms by the + button's step, not four times over.
+    await viewport.dispatchEvent("wheel", { deltaY: -100, clientX: 500, clientY: 350 });
+    await expect.poll(scale).not.toBe(fitted);
+    const notch = await scale();
+    expect(notch / fitted).toBeCloseTo(1.35, 2);
+
+    // A fast spin coalesced into one big delta zooms no further than one notch.
+    await viewport.dispatchEvent("wheel", { deltaY: -1000, clientX: 500, clientY: 350 });
+    await expect.poll(scale).not.toBe(notch);
+    expect((await scale()) / notch).toBeCloseTo(1.35, 2);
+
+    await clickLightboxControl(window, window.getByTitle(/reset to fit/i));
+    await expect.poll(scale).toBeCloseTo(fitted, 5);
+  });
 });
