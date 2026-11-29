@@ -207,7 +207,7 @@ test("a canvas JPEG keeps its pixels; its metadata segments are byte for byte th
   assert.equal(full.Model, "TestCam X1 Mark II");
   assert.equal(full.LensModel, "50mm F1.8");
   assert.ok(Math.abs(full.latitude - 40.7484) < 1e-4);
-  assert.match((await sharp(path.join(dir, "canvas-0.jpg")).metadata()).xmp.toString("utf8"), /xmp:Rating="4"/);
+  assert.match((await sharp(fs.readFileSync(path.join(dir, "canvas-0.jpg"))).metadata()).xmp.toString("utf8"), /xmp:Rating="4"/);
 });
 
 test("anything but a plain sRGB canvas JPEG for a JPEG target is re-encoded as before", async (t) => {
@@ -231,7 +231,8 @@ test("anything but a plain sRGB canvas JPEG for a JPEG target is re-encoded as b
   for (const format of ["png", "webp"]) {
     const target = path.join(dir, `canvas.${format}`);
     await writeImageWithSourceMetadata(target, canvas, sourcePath, { quality: 92 });
-    assert.equal((await sharp(target).metadata()).format, format);
+    // From a buffer: on Windows, sharp holding a WebP file open stops the cleanup deleting it.
+    assert.equal((await sharp(fs.readFileSync(target)).metadata()).format, format);
     assert.ok(fs.readFileSync(target).equals(await reencodeAsBefore(canvas, parts, format)), `${format}: not the re-encode`);
   }
 });
