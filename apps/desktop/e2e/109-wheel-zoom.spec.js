@@ -111,6 +111,11 @@ test("collage: a cell zooms by the same rule, and shift zooms finer", async () =
     await w.getByText(/^Collage$/).click();
     const canvas = w.getByTestId("collage-canvas");
     await expect(canvas).toBeVisible({ timeout: 10_000 });
+    // The canvas mounts a frame before the overlay hands it the photos and the
+    // layout (an effect sets them), and a click in that frame selects nothing:
+    // CI clicked 13 ms after opening and the zoom slider never came. The image
+    // list fills in the same render as the layout, so wait for it.
+    await expect(w.getByTestId("collage-image-list").locator("> *")).toHaveCount(2);
     const box = await canvas.boundingBox();
     const cell = { x: box.x + box.width * 0.25, y: box.y + box.height * 0.25 };
     await w.mouse.click(cell.x, cell.y);
