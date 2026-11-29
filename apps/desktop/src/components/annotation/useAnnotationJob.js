@@ -14,6 +14,7 @@ import {
   refreshProviders,
   getHasProvider,
 } from "./annotationStore";
+import { chatgptErrorMessage } from "../../utils/chatgptError";
 
 export default function useAnnotationJob(pushToast, pokeJobs) {
   const { t } = useTranslation("annotation");
@@ -57,7 +58,7 @@ export default function useAnnotationJob(pushToast, pokeJobs) {
       // a duplicate notification would just stack on top of it.
       pokeJobs?.(status?.jobId ? { jobId: status.jobId, jobType: "annotation" } : undefined);
     } catch (e) {
-      pushToast?.({ title: t("job.startFailed"), message: e?.message || t("job.startFailedMsg"), ttl: 6000, tone: "error" });
+      pushToast?.({ title: t("job.startFailed"), message: chatgptErrorMessage(t, e?.message) || t("job.startFailedMsg"), ttl: 6000, tone: "error" });
     }
   }, [pushToast, pokeJobs, t]);
 

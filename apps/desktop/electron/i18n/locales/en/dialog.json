@@ -19,5 +19,8 @@
   "networkCatalogChooseOther": "Choose Another Location",
   "networkCatalogCreateAnyway": "Create Here Anyway",
   "networkCatalogCancel": "Cancel",
-  "networkCatalogOpenAnyway": "Open Anyway"
+  "networkCatalogOpenAnyway": "Open Anyway",
+  "chatgptCallbackDone": "You can close this tab and go back to AfterFrame.",
+  "chatgptCallbackDeclined": "AfterFrame was not allowed to use your ChatGPT plan. You can close this tab.",
+  "chatgptCallbackFailed": "AfterFrame couldn’t finish signing in to ChatGPT. Go back to AfterFrame and try again."
 }

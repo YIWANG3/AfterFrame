@@ -89,7 +89,17 @@
     "deleteConfirm": "Delete provider \"{{name}}\"?",
     "typeGroupFirstParty": "First-party APIs",
     "typeGroupOther": "Other (OpenAI-compatible)",
-    "typeCustomEndpoint": "Custom endpoint…"
+    "typeCustomEndpoint": "Custom endpoint…",
+    "typeChatgpt": "ChatGPT account",
+    "chatgptAccount": "Account",
+    "chatgptHint": "Uses your ChatGPT Plus or Pro plan instead of an API key.",
+    "chatgptContinue": "Continue with ChatGPT",
+    "chatgptWaiting": "Finish signing in in your browser…",
+    "chatgptSignedInAs": "Signed in as {{email}}",
+    "chatgptNoPlan": "Signed in as {{email}}, without permission to use the plan",
+    "chatgptAllow": "Allow Plan Use",
+    "chatgptSignOut": "Sign Out",
+    "chatgptUsage": "Usage Limits"
   },
   "library": {
     "currentCatalog": "Current catalog",

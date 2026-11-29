@@ -92,7 +92,7 @@ const CASES = [
     builder: "annotationJob",
     minimal: { jobId: "j1", provider: "anthropic", model: "m" },
     full: {
-      jobId: "j1", provider: "anthropic", model: "m", apiKey: "k", baseUrl: "https://x", reannotate: true,
+      jobId: "j1", provider: "anthropic", model: "m", apiKey: "k", apiKeyFile: "/tmp/k", baseUrl: "https://x", reannotate: true,
       assetIds: ["a", "b"], collectionId: "c", includeDescendants: true, importJobIds: ["import-1", "import-2"],
       settings: { languages: ["en", "zh"], maxTags: 5, maxCaptionChars: 100, customInstructions: "ci", videoFrameInterval: 2, maxWorkers: 4 },
     },

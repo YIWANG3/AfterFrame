@@ -8,6 +8,7 @@ Providers:
     - openai               (GPT-4o family)
     - google               (Gemini vision)
     - openai_compatible    (Ollama or any OpenAI-compatible /v1 endpoint)
+    - chatgpt              (the user's ChatGPT plan, Responses API, see call_chatgpt)
 
 Schema written:
     asset_ai_annotations   one row per asset, latest only
@@ -23,6 +24,7 @@ import re
 import shutil
 import sqlite3
 import tempfile
+import threading
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Sequence
@@ -293,6 +295,170 @@ def call_openai_compatible(
     return choices[0].get("message", {}).get("content", "")
 
 
+# ── ChatGPT plan adapter (Sign in with ChatGPT, plan usage) ──────────────────
+# The user's ChatGPT plan pays, through the OAuth access token the main
+# process holds (electron/chatgptAccount.js); the sidecar never sees the
+# refresh token. OpenAI's rules for this route: the public Responses API only,
+# `store: false` and `stream: true` on every request, the system prompt as
+# `instructions` (a system-role message is rejected), and no temperature or
+# max_output_tokens. Success is the `response.completed` event, nothing less.
+
+CHATGPT_API_BASE = "https://api.openai.com/v1"
+
+
+class ChatGPTPlanError(RuntimeError):
+    """A failure that every following request would hit too, so a batch
+    stops instead of running through its queue. `code` is what the app shows
+    the user a sentence for (src/i18n …/annotation.json errors.*)."""
+
+    code = "chatgpt_error"
+
+    def __init__(self, message: str) -> None:
+        super().__init__(f"{self.code}: {message}")
+
+
+class ChatGPTUsageLimitError(ChatGPTPlanError):
+    """The plan, or the share of it the user gave AfterFrame, is used up for now."""
+
+    code = "chatgpt_usage_limit"
+
+
+class ChatGPTAuthError(ChatGPTPlanError):
+    """The token was refused: signed out, disconnected in ChatGPT, or expired."""
+
+    code = "chatgpt_signed_out"
+
+
+class ChatGPTNotEligibleError(ChatGPTPlanError):
+    """The account's plan can't be used by other apps (or not in this region)."""
+
+    code = "chatgpt_not_eligible"
+
+
+def _chatgpt_error(status: int | None, code: str | None, message: str) -> RuntimeError:
+    code = code or ""
+    if code == "subscription_sharing_usage_limit_exceeded":
+        return ChatGPTUsageLimitError(message or code)
+    if code == "subscription_sharing_user_not_eligible":
+        return ChatGPTNotEligibleError(message or code)
+    if status == 401 or code in ("subscription_sharing_invalid_user", "invalid_api_key", "token_expired"):
+        return ChatGPTAuthError(message or code or "unauthorized")
+    label = f"HTTP {status}" if status else "stream"
+    return RuntimeError(f"ChatGPT {label}: {code or message or 'request failed'}")
+
+
+def _chatgpt_http_error(status: int, body: bytes, request_id: str | None) -> RuntimeError:
+    text = body.decode("utf-8", errors="replace")
+    code, message = None, text[:300]
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError:
+        payload = None
+    if isinstance(payload, dict):
+        error = payload.get("error")
+        if isinstance(error, dict):
+            code, message = error.get("code"), str(error.get("message") or "")
+        elif isinstance(payload.get("detail"), str):
+            # Direct-route admission answers {"detail": "..."} before a stream opens.
+            message = payload["detail"]
+    if request_id:
+        message = f"{message} (request {request_id})"
+    return _chatgpt_error(status, code, message)
+
+
+def _chatgpt_event_error(event: dict[str, Any]) -> RuntimeError:
+    raw_response = event.get("response")
+    response: dict[str, Any] = raw_response if isinstance(raw_response, dict) else {}
+    error = response.get("error") or event.get("error") or event
+    if not isinstance(error, dict):
+        error = {}
+    if event.get("type") == "response.incomplete":
+        reason = (response.get("incomplete_details") or {}).get("reason") or "incomplete"
+        return RuntimeError(f"ChatGPT response incomplete: {reason}")
+    return _chatgpt_error(None, error.get("code"), str(error.get("message") or ""))
+
+
+def call_chatgpt(
+    *,
+    access_token: str,
+    model: str,
+    system_prompt: str,
+    images: list[tuple[str, str]],
+    prompt_text: str = "Annotate this image as instructed.",
+    base_url: str | None = None,
+) -> str:
+    content: list[dict[str, Any]] = [
+        {"type": "input_image", "image_url": f"data:{mime};base64,{b64}"}
+        for (b64, mime) in images
+    ]
+    content.append({"type": "input_text", "text": prompt_text})
+    body = {
+        "model": model,
+        "instructions": system_prompt,
+        "input": [{"role": "user", "content": content}],
+        # Describing a photo needs no deliberation; low is the cheapest level
+        # every plan model lists, and it keeps the plan's usage down.
+        "reasoning": {"effort": "low"},
+        "store": False,
+        "stream": True,
+    }
+    url = f"{(base_url or CHATGPT_API_BASE).rstrip('/')}/responses"
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode("utf-8"),
+        headers={
+            "authorization": f"Bearer {access_token}",
+            "content-type": "application/json",
+            "accept": "text/event-stream",
+        },
+        method="POST",
+    )
+    try:
+        resp = urllib.request.urlopen(req, timeout=HTTP_TIMEOUT)
+    except urllib.error.HTTPError as e:
+        with e:  # the error holds the response open until closed
+            error_body = e.read() if e.fp else b""
+            request_id = e.headers.get("x-request-id") if e.headers else None
+        raise _chatgpt_http_error(e.code, error_body, request_id) from None
+
+    parts: list[str] = []
+    completed = False
+    with resp:
+        for raw in resp:
+            line = raw.decode("utf-8", errors="replace").strip()
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if not data or data == "[DONE]":
+                continue
+            try:
+                event = json.loads(data)
+            except json.JSONDecodeError:
+                continue
+            kind = event.get("type")
+            if kind == "response.output_text.delta":
+                parts.append(str(event.get("delta") or ""))
+            elif kind == "response.completed":
+                completed = True
+            elif kind in ("response.failed", "response.incomplete", "error"):
+                raise _chatgpt_event_error(event)
+    if not completed:
+        raise RuntimeError("ChatGPT stream ended before response.completed")
+    return "".join(parts)
+
+
+def read_api_key_file(path: Path) -> str:
+    """The current key from a file the app keeps fresh (a ChatGPT access token
+    lasts an hour; a batch can run longer). Read per request, never cached."""
+    try:
+        key = path.read_text(encoding="utf-8").strip()
+    except OSError as e:
+        raise ChatGPTAuthError(f"token file unreadable: {e.strerror or e}") from e
+    if not key:
+        raise ChatGPTAuthError("token file is empty")
+    return key
+
+
 # ── Response parsing ─────────────────────────────────────────────────────────
 
 JSON_OBJ_RE = re.compile(r"\{.*\}", re.DOTALL)
@@ -428,6 +594,11 @@ def annotate(
     elif provider in ("openai", "openai_compatible"):
         url = base_url or "https://api.openai.com/v1"
         text = call_openai_compatible(base_url=url, api_key=api_key, model=model, system_prompt=system, images=images, prompt_text=prompt_text)
+    elif provider == "chatgpt":
+        if not api_key:
+            raise ChatGPTAuthError("not signed in to ChatGPT")
+        text = call_chatgpt(access_token=api_key, model=model, system_prompt=system, images=images,
+                            prompt_text=prompt_text, base_url=base_url)
     else:
         raise RuntimeError(f"Unsupported provider for annotation: {provider}")
 
@@ -595,13 +766,17 @@ def annotate_batch(
     video_frame_interval: float = 0.0,
     progress_callback: Callable[[dict[str, int]], None] | None = None,
     max_workers: int = 3,
+    api_key_file: Path | None = None,
 ) -> dict[str, Any]:
     """Annotate many assets concurrently.
 
     Mirrors PreviewService.generate_batch: the network-bound annotate() runs in
     worker threads (no DB access), while every DB write (save_annotation) happens
     on the calling thread as futures complete — keeps the sqlite connection
-    single-threaded. Per-asset failures are collected, not fatal.
+    single-threaded. Per-asset failures are collected, not fatal, except a
+    ChatGPTPlanError (usage limit, signed out): every queued request would
+    fail the same way, so the batch stops there and raises it, keeping what
+    it saved. `api_key_file` replaces `api_key` and is read per asset.
     """
     total = len(assets)
     succeeded = 0
@@ -626,7 +801,20 @@ def annotate_batch(
     if total == 0:
         return {"total": 0, "succeeded": 0, "failed": 0, "errors": []}
 
-    def work(row: sqlite3.Row) -> AnnotationResult:
+    # Set by the first plan-wide failure, so workers stop picking up queued
+    # photos at once rather than when the main thread gets round to cancelling.
+    plan_failed = threading.Event()
+
+    def work(row: sqlite3.Row) -> AnnotationResult | None:
+        if plan_failed.is_set():
+            return None
+        try:
+            return annotate_row(row)
+        except ChatGPTPlanError:
+            plan_failed.set()
+            raise
+
+    def annotate_row(row: sqlite3.Row) -> AnnotationResult:
         keys = row.keys() if hasattr(row, "keys") else []
         is_video = "asset_type" in keys and str(row["asset_type"]) == "video"
         tmp_dir: str | None = None
@@ -646,7 +834,7 @@ def annotate_batch(
             return annotate(
                 image_paths=image_paths,
                 provider=provider,
-                api_key=api_key,
+                api_key=read_api_key_file(api_key_file) if api_key_file else api_key,
                 model=model,
                 base_url=base_url,
                 languages=languages,
@@ -664,6 +852,7 @@ def annotate_batch(
     # All futures are submitted upfront; if the progress callback raises
     # (cooperative job cancellation) cancel the queued API calls before
     # unwinding so the executor's exit handler doesn't run the whole batch.
+    stopped: ChatGPTPlanError | None = None
     with ThreadPoolExecutor(max_workers=max(1, max_workers)) as pool:
         futures = {pool.submit(work, row): row for row in assets}
         try:
@@ -671,8 +860,13 @@ def annotate_batch(
                 row = futures[future]
                 try:
                     result = future.result()
+                    if result is None:  # skipped after a plan-wide failure
+                        continue
                     save_annotation(connection, str(row["asset_id"]), result)
                     succeeded += 1
+                except ChatGPTPlanError as exc:
+                    stopped = exc
+                    break
                 except Exception as exc:  # noqa: BLE001 — one bad asset must not kill the batch
                     failed += 1
                     if len(errors) < 50:
@@ -682,7 +876,12 @@ def annotate_batch(
         except BaseException:
             pool.shutdown(wait=False, cancel_futures=True)
             raise
+        if stopped is not None:
+            # Requests already in flight finish (and are dropped); queued ones never start.
+            pool.shutdown(wait=False, cancel_futures=True)
 
+    if stopped is not None:
+        raise stopped
     return {"total": total, "succeeded": succeeded, "failed": failed, "errors": errors}
 
 

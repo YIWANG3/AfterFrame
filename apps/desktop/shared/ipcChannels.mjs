@@ -141,6 +141,11 @@ export const CORE_IPC_METHODS = [
   ["getAnnotationKey", "workspace:get-annotation-key", 1],
   ["setAnnotationKey", "workspace:set-annotation-key", 2],
   ["deleteAnnotationKey", "workspace:delete-annotation-key", 1],
+  // The ChatGPT account annotation can run on (electron/chatgptAccount.js)
+  ["getChatgptStatus", "workspace:chatgpt-status", 0],
+  ["signInChatgpt", "workspace:chatgpt-sign-in", 0],
+  ["cancelChatgptSignIn", "workspace:chatgpt-cancel-sign-in", 0],
+  ["signOutChatgpt", "workspace:chatgpt-sign-out", 0],
   ["annotateAsset", "workspace:annotate-asset", 1],
   ["startAnnotationJob", "workspace:annotation-start", 1],
   ["getAnnotationJobStatus", "workspace:annotation-status", 0],

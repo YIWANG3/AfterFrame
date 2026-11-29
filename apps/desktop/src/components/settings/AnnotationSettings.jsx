@@ -1,6 +1,8 @@
 // AI tab — Auto-annotation. Multiple saved provider configs; one is active.
 // Each provider is { id, name, type, baseUrl?, model } and the API key is
-// stored separately, namespaced by the provider's id.
+// stored separately, namespaced by the provider's id. The "chatgpt" type has
+// no key: it runs on the ChatGPT account signed in here (one per app, kept by
+// the main process, electron/chatgptAccount.js).
 //
 // Settings shape:
 //   settings.aiAnnotation = {
@@ -13,6 +15,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, AlertCircle, RefreshCw, Plus, Pencil, Trash2, X } from "lucide-react";
 import { Button, cx, Modal, TextArea } from "../../ui";
+import { chatgptErrorMessage } from "../../utils/chatgptError";
 import {
   Group, FieldRow, Toggle, TextInput, NumberInput, Select,
   Chip, SecondaryButton, Callout, ActiveRadio, IconActionButton,
@@ -28,6 +31,8 @@ const PROVIDER_TYPES = [
     options: [
       { value: "anthropic", label: "Anthropic (Claude)" },
       { value: "openai", label: "OpenAI", desktopOnly: true },
+      // Sign-in needs a loopback callback and the system browser.
+      { value: "chatgpt", label: "ChatGPT account", desktopOnly: true },
       { value: "google", label: "Google (Gemini)" },
     ],
   },
@@ -42,6 +47,7 @@ const PROVIDER_TYPES = [
 const PROVIDER_TYPE_LABEL = {
   anthropic: "Anthropic",
   openai: "OpenAI",
+  chatgpt: "ChatGPT",
   google: "Google",
   ollama: "Ollama",
   openai_compatible: "Custom",
@@ -50,6 +56,8 @@ const PROVIDER_TYPE_LABEL = {
 const DEFAULT_MODEL = {
   anthropic: "claude-sonnet-4-5",
   openai: "gpt-4o",
+  // The account's own list decides (its visual model is preferred).
+  chatgpt: "",
   google: "gemini-2.5-flash",
   ollama: "llava:latest",
   openai_compatible: "",
@@ -69,6 +77,7 @@ const IS_LOCAL_OR_CUSTOM = (t) => t === "ollama" || t === "openai_compatible";
 // for future-proofing but currently sent through openai_compatible.
 const SIDECAR_PROVIDER = (t) => {
   if (t === "anthropic") return "anthropic";
+  if (t === "chatgpt") return "chatgpt";
   if (t === "openai" || t === "openai_compatible" || t === "ollama") return "openai_compatible";
   return "openai_compatible";
 };
@@ -396,7 +405,9 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
       .filter((o) => !o.desktopOnly || !api.capabilities.web)
       .map((o) => (o.value === "openai_compatible"
         ? { ...o, label: t("annotation.typeCustomEndpoint") }
-        : o)),
+        : o.value === "chatgpt"
+          ? { ...o, label: t("annotation.typeChatgpt") }
+          : o)),
   })), [t]);
   const [draft, setDraft] = useState(initial);
   const [keyValue, setKeyValue] = useState("");
@@ -406,6 +417,9 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
   const [fetchedModels, setFetchedModels] = useState([]);
   const [fetchingModels, setFetchingModels] = useState(false);
   const [fetchModelsError, setFetchModelsError] = useState(null);
+  const isChatgpt = draft.type === "chatgpt";
+  const [account, setAccount] = useState(null); // ChatGPT: { signedIn, email, planUsage, signingIn }
+  const accountReady = isChatgpt && !!account?.signedIn && !!account?.planUsage;
 
   // Load existing key for this provider id.
   useEffect(() => {
@@ -480,10 +494,10 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
       if (result?.ok && Array.isArray(result.models)) {
         setFetchedModels(result.models);
         if (result.models.length > 0 && !result.models.some((m) => m.id === draft.model)) {
-          update({ model: result.models[0].id });
+          update({ model: (result.models.find((m) => m.preferred) || result.models[0]).id });
         }
       } else {
-        setFetchModelsError(result?.error || t("annotation.fetchModelsFailed"));
+        setFetchModelsError(chatgptErrorMessage(t, result?.code) || result?.error || t("annotation.fetchModelsFailed"));
       }
     } catch (e) {
       setFetchModelsError(e?.message || t("annotation.fetchModelsFailed"));
@@ -491,6 +505,14 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
       setFetchingModels(false);
     }
   }
+
+  // A ChatGPT account that can annotate lists its models straight away.
+  useEffect(() => {
+    if (accountReady) void handleFetchModels();
+    // handleFetchModels reads the draft it was rendered with; only a newly
+    // ready account should trigger it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accountReady]);
 
   function handleSubmit() {
     const cleaned = {
@@ -554,6 +576,13 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
         </FieldRow>
       )}
 
+      {isChatgpt && (
+        <FieldRow label={t("annotation.chatgptAccount")} hint={t("annotation.chatgptHint")} stack>
+          <ChatgptAccount onStatus={setAccount} />
+        </FieldRow>
+      )}
+
+      {!isChatgpt && (
       <FieldRow
         label={t("annotation.apiKey")}
         hint={isLocal ? t("annotation.apiKeyHintLocal") : t("annotation.apiKeyHint")}
@@ -600,6 +629,7 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
           )}
         </div>
       </FieldRow>
+      )}
 
       <FieldRow
         label={t("annotation.model")}
@@ -624,7 +654,7 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
         <button
           type="button"
           onClick={handleFetchModels}
-          disabled={fetchingModels}
+          disabled={fetchingModels || (isChatgpt && !accountReady)}
           title={fetchingModels ? t("annotation.fetching") : (fetchedModels.length > 0 ? t("annotation.refreshModelList") : t("annotation.fetchModelList"))}
           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-app text-muted transition-colors hover:bg-hover hover:text-text disabled:cursor-not-allowed disabled:opacity-50"
         >
@@ -650,5 +680,94 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
         <Button variant="secondary" onClick={onCancel}>{t("annotation.cancel")}</Button>
       </div>
     </Modal>
+  );
+}
+
+/* ─── ChatGPT account (the "chatgpt" provider type) ──────────────────── */
+
+// Sign-in happens in the system browser; the call resolves when OpenAI
+// sends it back (or on Cancel). The button's wording is OpenAI's.
+function ChatgptAccount({ onStatus }) {
+  const { t } = useTranslation("settings");
+  const [status, setStatus] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+
+  const show = useCallback((next) => {
+    setStatus(next);
+    onStatus?.(next);
+  }, [onStatus]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void api.getChatgptStatus().then((next) => { if (!cancelled) show(next); });
+    return () => { cancelled = true; };
+  }, [show]);
+
+  async function signIn() {
+    setError(null);
+    setStatus((s) => ({ ...(s || {}), signingIn: true }));
+    const result = await api.signInChatgpt();
+    show(result);
+    if (!result?.ok && result?.code !== "chatgpt_sign_in_cancelled") {
+      setError(chatgptErrorMessage(t, result?.code || "chatgpt_sign_in_failed"));
+    }
+  }
+
+  async function signOut() {
+    setBusy(true);
+    setError(null);
+    try {
+      show(await api.signOutChatgpt());
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!status) return <div className="h-7" />;
+
+  let body;
+  if (status.signingIn) {
+    body = (
+      <div className="flex items-center gap-2">
+        <span className="text-[12px] text-muted">{t("annotation.chatgptWaiting")}</span>
+        <SecondaryButton onClick={() => api.cancelChatgptSignIn()}>{t("annotation.cancel")}</SecondaryButton>
+      </div>
+    );
+  } else if (status.signedIn) {
+    body = (
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="min-w-0 truncate text-[12px] text-text" data-testid="chatgpt-account">
+          {status.planUsage
+            ? t("annotation.chatgptSignedInAs", { email: status.email || "" })
+            : t("annotation.chatgptNoPlan", { email: status.email || "" })}
+        </span>
+        {!status.planUsage && (
+          <SecondaryButton onClick={signIn}>{t("annotation.chatgptAllow")}</SecondaryButton>
+        )}
+        {status.planUsage && (
+          <SecondaryButton onClick={() => api.openExternal("https://chatgpt.com/settings/usage")}>
+            {t("annotation.chatgptUsage")}
+          </SecondaryButton>
+        )}
+        <SecondaryButton onClick={signOut} disabled={busy}>{t("annotation.chatgptSignOut")}</SecondaryButton>
+      </div>
+    );
+  } else {
+    body = (
+      <SecondaryButton onClick={signIn}>{t("annotation.chatgptContinue")}</SecondaryButton>
+    );
+  }
+
+  return (
+    <div>
+      {body}
+      {error && (
+        <div className="mt-2 inline-flex items-center gap-1 text-[11px] text-error">
+          <AlertCircle className="h-3 w-3 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+    </div>
   );
 }

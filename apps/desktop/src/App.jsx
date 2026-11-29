@@ -70,6 +70,7 @@ import useDiskFolders from "./hooks/useDiskFolders";
 import { folderName } from "./components/diskFolderTree";
 import ManagerTabs from "./components/ManagerTabs";
 import { DiskFoldersPage, SmartCollectionsPage } from "./components/ManagerPages";
+import { chatgptErrorMessage } from "./utils/chatgptError";
 
 function hasSelfDragMarkers() {
   return window.__mediaWorkspaceDraggingAssetIds != null
@@ -561,7 +562,7 @@ export default function App() {
       } else if (fin.status === "cancelled") {
         pushToast?.({ title: t("annotationCancelled"), message: t("annotationKept"), ttl: 4000 });
       } else if (fin.status === "failed") {
-        pushToast?.({ title: t("annotationFailed"), message: fin.error || t("jobFailed"), ttl: 7000, tone: "error" });
+        pushToast?.({ title: t("annotationFailed"), message: chatgptErrorMessage(t, fin.error) || t("jobFailed"), ttl: 7000, tone: "error" });
       }
     } else if (fin.status === "failed" && fin.jobType !== "ai_repaint") {
       // Generic failure surfacing for the other job types (the editor handles
