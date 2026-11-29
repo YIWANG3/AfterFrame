@@ -197,4 +197,54 @@ test.describe("Save pipeline", () => {
     expect(exif.ISO).toBe(expected.ISO);
     expect(exif.FNumber).toBe(expected.FNumber);
   });
+
+  // The editor's canvas save sends a 0.92 JPEG for a JPEG target. Main puts
+  // the source's metadata in front of it instead of decoding it and encoding
+  // it again, so the pixels on disk are the ones the renderer encoded.
+  test("a canvas JPEG is written as the renderer encoded it, the source's EXIF spliced in", async () => {
+    const source = REAL_IMAGE_PATHS[0];
+    const expected = await exifr.parse(source);
+    const out = path.join(tmpDir, "canvas-jpeg.jpg");
+    const encoded = Buffer.from(await window.evaluate(async ({ p, src }) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 96;
+      canvas.height = 64;
+      const ctx = canvas.getContext("2d");
+      const gradient = ctx.createLinearGradient(0, 0, 96, 64);
+      gradient.addColorStop(0, "#c33");
+      gradient.addColorStop(1, "#39c");
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, 96, 64);
+      ctx.fillStyle = "#fff";
+      ctx.fillText("AfterFrame", 8, 36);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
+      const bytes = await blob.arrayBuffer();
+      await window.mediaWorkspace.saveImage(p, bytes, src);
+      return [...new Uint8Array(bytes)];
+    }, { p: out, src: source }));
+
+    expect(withoutAppSegments(fs.readFileSync(out)).equals(withoutAppSegments(encoded))).toBe(true);
+    const exif = await exifr.parse(out, { translateValues: false });
+    expect(exif.Make).toBe(expected.Make);
+    expect(exif.Model).toBe(expected.Model);
+    expect(exif.Orientation).toBe(1);
+    expect([exif.ExifImageWidth, exif.ExifImageHeight]).toEqual([96, 64]);
+    const meta = await sharp(out).metadata();
+    expect([meta.width, meta.height]).toEqual([96, 64]);
+    expect(meta.icc).toBeTruthy();
+  });
 });
+
+// A JPEG minus its APPn segments (JFIF, EXIF, XMP, ICC): what is left is the
+// encoder's own output, its tables and the scan.
+function withoutAppSegments(jpeg) {
+  const parts = [jpeg.subarray(0, 2)];
+  let i = 2;
+  while (jpeg[i] === 0xff && jpeg[i + 1] !== 0xda) {
+    const end = i + 2 + jpeg.readUInt16BE(i + 2);
+    if (jpeg[i + 1] < 0xe0 || jpeg[i + 1] > 0xef) parts.push(jpeg.subarray(i, end));
+    i = end;
+  }
+  parts.push(jpeg.subarray(i));
+  return Buffer.concat(parts);
+}

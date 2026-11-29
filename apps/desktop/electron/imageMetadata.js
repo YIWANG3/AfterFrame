@@ -13,36 +13,100 @@ const fs = require("node:fs");
 const sharp = require("sharp");
 
 const { buildExifPayload } = require("./exif");
+const {
+  MARKER,
+  readJpegHeader,
+  hasOnlyCanvasSegments,
+  replaceAppSegments,
+  iccDescribesSrgb,
+  setExifPixelDimensions,
+} = require("./jpegSegments");
 const { exportFormatForTarget } = require("../shared/formats.mjs");
+
+// The source's EXIF (as a withExif payload) and XMP packet, each null when
+// there is none or it can't be read.
+async function readSourceParts(readSourceMetadata, sourceMetadataPath) {
+  if (!sourceMetadataPath) return { exif: null, xmp: null };
+  // Settled independently: a source sharp can't open (HEIC, most RAW) still
+  // gets its EXIF, and a sidecar failure still keeps the XMP.
+  const [structured, sourceSharpMeta] = await Promise.allSettled([
+    Promise.resolve().then(() => readSourceMetadata(sourceMetadataPath)),
+    sharp(sourceMetadataPath, { limitInputPixels: false }).metadata(),
+  ]);
+  let exif = null;
+  let xmp = null;
+  if (structured.status === "fulfilled") {
+    exif = buildExifPayload(structured.value) || null;
+  } else {
+    console.warn("[save-image] failed to read source EXIF:", structured.reason);
+  }
+  if (sourceSharpMeta.status === "fulfilled") {
+    xmp = sourceSharpMeta.value.xmp ? sourceSharpMeta.value.xmp.toString("utf8") : null;
+  } else {
+    console.warn("[save-image] failed to read source XMP:", sourceSharpMeta.reason);
+  }
+  return { exif, xmp };
+}
+
+// The metadata every save writes: Orientation 1 (the pixels are upright), the
+// sRGB profile withMetadata adds, the source's EXIF and XMP when there are any.
+function withSourceMetadata(pipeline, { exif, xmp }, extra = {}) {
+  let out = pipeline.withMetadata({ orientation: 1, ...extra });
+  if (exif) out = out.withExif(exif);
+  if (xmp) out = out.withXmp(xmp);
+  return out;
+}
+
+// The renderer's JPEG with the metadata put in front of its pixels, or null
+// when it isn't the plain sRGB JPEG a canvas writes (then it is re-encoded).
+// The segments come from sharp itself: a 1 × 1 JPEG encoded with the same
+// metadata calls as the re-encode, so they are the ones it would write, byte
+// for byte, once the two values libvips takes from the image itself match the
+// photo's: the density (passed in) and the pixel size (patched in after).
+async function spliceIntoJpeg(buffer, parts) {
+  const header = readJpegHeader(buffer);
+  if (!header || !hasOnlyCanvasSegments(header)) return null;
+  // Header only: no pixels are decoded. One sharp can't read goes on to the
+  // re-encode, which reports it as it always has.
+  const info = await sharp(buffer, { limitInputPixels: false }).metadata().catch(() => null);
+  if (info?.format !== "jpeg" || info.space !== "srgb" || info.channels !== 3) return null;
+  if (!info.density || (info.resolutionUnit && info.resolutionUnit !== "inch")) return null;
+  if (info.icc && !iccDescribesSrgb(info.icc)) return null;
+
+  const stub = sharp({ create: { width: 1, height: 1, channels: 3, background: "#000" } });
+  const carrier = await withSourceMetadata(stub, parts, { density: info.density }).jpeg().toBuffer();
+  const carrierHeader = readJpegHeader(carrier);
+  if (!carrierHeader) return null;
+  const appSegments = [];
+  for (const segment of carrierHeader.segments) {
+    if (segment.marker < MARKER.APP0 || segment.marker > MARKER.APP15) continue;
+    const isExif = segment.marker === MARKER.APP1 && segment.payload.subarray(0, 6).toString("latin1") === "Exif\0\0";
+    if (isExif && !setExifPixelDimensions(segment.payload, info.width, info.height)) return null;
+    appSegments.push(segment.bytes);
+  }
+  return replaceAppSegments(buffer, header, appSegments);
+}
 
 async function writeImageWithSourceMetadata(readSourceMetadata, targetPath, outputBuffer, sourceMetadataPath, { quality } = {}) {
   const format = exportFormatForTarget(targetPath);
-  let pipeline = sharp(outputBuffer, { limitInputPixels: false }).withMetadata({ orientation: 1 });
+  const parts = await readSourceParts(readSourceMetadata, sourceMetadataPath);
+  await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
 
-  if (sourceMetadataPath) {
-    // Settled independently: a source sharp can't open (HEIC, most RAW) still
-    // gets its EXIF, and a sidecar failure still keeps the XMP.
-    const [structured, sourceSharpMeta] = await Promise.allSettled([
-      Promise.resolve().then(() => readSourceMetadata(sourceMetadataPath)),
-      sharp(sourceMetadataPath, { limitInputPixels: false }).metadata(),
-    ]);
-    if (structured.status === "fulfilled") {
-      const exif = buildExifPayload(structured.value);
-      if (exif) {
-        pipeline = pipeline.withExif(exif);
-      }
-    } else {
-      console.warn("[save-image] failed to read source EXIF:", structured.reason);
-    }
-    if (sourceSharpMeta.status === "fulfilled") {
-      if (sourceSharpMeta.value.xmp) {
-        pipeline = pipeline.withXmp(sourceSharpMeta.value.xmp.toString("utf8"));
-      }
-    } else {
-      console.warn("[save-image] failed to read source XMP:", sourceSharpMeta.reason);
+  // A JPEG for a JPEG target (the editor's canvas save, a split panel cut by
+  // canvas) is written as the renderer encoded it, the metadata spliced in:
+  // decoding it and encoding it again took 0.4 s and 250 MB for 45 MP, and
+  // cost the photo a second lossy generation.
+  if (format === "jpeg") {
+    const spliced = await spliceIntoJpeg(outputBuffer, parts);
+    if (spliced) {
+      await fs.promises.writeFile(targetPath, spliced);
+      return { path: targetPath };
     }
   }
 
+  // Everything else is encoded here: a PNG for a PNG target stays lossless, a
+  // collage's lossless PNG for a JPEG target gets its one lossy pass.
+  let pipeline = withSourceMetadata(sharp(outputBuffer, { limitInputPixels: false }), parts);
   if (format === "png") {
     pipeline = pipeline.png();
   } else if (format === "webp") {
@@ -50,8 +114,6 @@ async function writeImageWithSourceMetadata(readSourceMetadata, targetPath, outp
   } else {
     pipeline = pipeline.jpeg(quality ? { quality } : undefined);
   }
-
-  await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
   await pipeline.toFile(targetPath);
   return { path: targetPath };
 }
