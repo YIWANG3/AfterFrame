@@ -55,8 +55,37 @@ export async function ensureArchive({ cacheDir, name, url, sha256, log = () => {
     fs.rmSync(partial, { force: true });
     throw new Error(`${name} SHA-256 is ${actual}, expected ${sha256}`);
   }
-  fs.renameSync(partial, file);
+  await renameWithRetry(partial, file);
   return file;
+}
+
+// Windows refuses to rename a directory while any file in it is open, with
+// EPERM (EACCES and EBUSY are its other spellings of "in use"). The Windows
+// CI hit it three times in a day, on the rename of an unpacked model
+// (2026-11-28): pathDigest had hashed it and resolved at its last read's
+// "end", before that file was closed (it now waits for the close). Something
+// outside can hold a file just as well, an antivirus scan of what tar wrote.
+// So retry those codes a few times with a growing pause, as graceful-fs
+// does, and throw anything else, or the last attempt's error, as it is. On
+// macOS and Linux these codes mean a real permission problem: it fails the
+// same way, a few seconds later.
+export const RENAME_RETRY_DELAYS_MS = [50, 100, 200, 400, 800, 1600, 3200];
+const IN_USE = new Set(["EPERM", "EACCES", "EBUSY"]);
+
+export async function renameWithRetry(from, to, {
+  rename = fs.renameSync,
+  delays = RENAME_RETRY_DELAYS_MS,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+} = {}) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      rename(from, to);
+      return;
+    } catch (error) {
+      if (!IN_USE.has(error?.code) || attempt >= delays.length) throw error;
+      await sleep(delays[attempt]);
+    }
+  }
 }
 
 // Run `build(staging, assembled)` with a fresh staging directory under
@@ -71,7 +100,7 @@ export async function installFromStaging({ cacheDir, target, build }) {
     fs.rmSync(assembled, { recursive: true, force: true });
     const result = (await build(staging, assembled)) || assembled;
     fs.rmSync(target, { recursive: true, force: true });
-    fs.renameSync(result, target);
+    await renameWithRetry(result, target);
   } finally {
     fs.rmSync(staging, { recursive: true, force: true });
     fs.rmSync(assembled, { recursive: true, force: true });
