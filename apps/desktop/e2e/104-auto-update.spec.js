@@ -102,7 +102,14 @@ test("a new version the app finds by itself is said once, and leads to Settings 
   // the time: tasks of 2 to 3 s, re-rendering, while the arm64 build has none
   // over 50 ms. The 12 s toast came and went before Playwright could see it,
   // let alone click it. The arm64 build and a dev run test it.
-  const appArch = await ctx.app.evaluate(() => process.arch);
+  //
+  // The app's arch comes from the page (the arch About shows), not from
+  // ctx.app.evaluate: this runs about when the first check starts, and that
+  // check loads electron-updater, which keeps main busy for a moment. A
+  // main-process evaluate that lands then can fail with V8's "Promise was
+  // collected", reported as "Execution context was destroyed"; an IPC call
+  // just waits.
+  const { arch: appArch } = await ctx.window.evaluate(() => window.mediaWorkspace.getUpdateState());
   test.skip(process.platform === "darwin" && process.arch === "arm64" && appArch === "x64", "the Intel build under Rosetta is too slow for a 12 s toast");
   const w = ctx.window;
   // Nothing asked: the check a moment after launch found it.
