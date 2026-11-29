@@ -17,6 +17,7 @@ import { clipToPhoto, drawCanvasBackground, drawPhotoShadow } from "./frameBackd
 import { loadMockupImage } from "../mockups";
 import { mockupOutputScale } from "./mockupLayout";
 import { drawMockup, mockupHidesPhoto } from "./mockupRender";
+import { loadLayerFonts } from "./drawLayers";
 
 // Catalog registration is a nice-to-have — if it fails (no catalog loaded,
 // sidecar down) we still consider the save successful.
@@ -96,6 +97,9 @@ export async function saveEditedImage(ctx) {
   if (!sourceImage || !transformedPreview) {
     throw new Error("Image not loaded");
   }
+  // Text in its own font, not the fallback a canvas draws while the font
+  // loads: nothing on screen may have loaded it (loadLayerFonts).
+  await loadLayerFonts(layers.filter(isLayerRenderable));
 
   const { width: sourceWidth, height: sourceHeight } = getSourceDimensions(sourceImage);
   // Quarter turns + flips only: that is the basis the preview, the crop rect and

@@ -1,5 +1,6 @@
 // Layer renderer — turns layer state (text + sticker) into pixels on a canvas
-// context. Pure: takes everything it needs as args, no React, no globals.
+// context. Pure: takes everything it needs as args, no React, no globals
+// (loadLayerFonts, which a caller awaits before drawing, reads document.fonts).
 // Used by both the inline-apply path and the export-to-disk path.
 
 import { drawScrim, hexToRgba } from "./canvasHelpers";
@@ -118,15 +119,52 @@ function drawStickerLayer(ctx, scale, px, py, canvasWidth, layer, stickerImageCa
   ctx.restore();
 }
 
+// What drawLayersOnCanvas draws as text: every layer but overlays and stickers.
+const isDrawnAsText = (layer) => layer?.type !== "overlay" && layer?.type !== "sticker";
+
+// The canvas font a text layer is drawn with, at `fontSize` px.
+function layerFont(layer, fontSize) {
+  const fontStyle = layer.italic ? "italic" : "normal";
+  const fontWeight = layer.fontWeight ?? (layer.bold ? 700 : 400);
+  return `${fontStyle} ${fontWeight} ${fontSize}px "${layer.fontFamily}", sans-serif`;
+}
+
+/**
+ * Load the font faces the text layers need, for their own characters, before
+ * they are drawn. A canvas draws text whose face has not loaded in a system
+ * fallback and only starts the load: a save straight after adding text on the
+ * Crop tool (no layer on screen to load the font) or an agent's edit_asset
+ * render came out in the fallback font (2026-11-29). Settles even when a face
+ * fails to load; gives up after `timeoutMs` (a font on a network that hangs)
+ * and the text is drawn with what has loaded, as before.
+ * @param {Array} layers
+ * @param {{ timeoutMs?: number }} [opts]
+ */
+export async function loadLayerFonts(layers, { timeoutMs = 5000 } = {}) {
+  const fonts = typeof document !== "undefined" ? document.fonts : null;
+  if (!fonts?.load) return;
+  const jobs = [];
+  for (const layer of layers || []) {
+    if (!isDrawnAsText(layer)) continue;
+    const text = applyTextCase(layer.text, layer.textCase) || " ";
+    try {
+      jobs.push(fonts.load(layerFont(layer, 16), text).catch(() => {}));
+    } catch { /* a family name the font syntax can't take: drawn as before */ }
+  }
+  if (jobs.length === 0) return;
+  let timer;
+  const timeout = new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); });
+  await Promise.race([Promise.all(jobs), timeout]);
+  clearTimeout(timer);
+}
+
 function drawTextLayer(ctx, scale, px, py, layer) {
   ctx.save();
   ctx.translate(px, py);
   if (layer.rotation) ctx.rotate((layer.rotation * Math.PI) / 180);
 
-  const fontStyle = layer.italic ? "italic" : "normal";
-  const fontWeight = layer.fontWeight ?? (layer.bold ? 700 : 400);
   const fontSize = layer.fontSize * scale;
-  ctx.font = `${fontStyle} ${fontWeight} ${fontSize}px "${layer.fontFamily}", sans-serif`;
+  ctx.font = layerFont(layer, fontSize);
   ctx.textAlign = layer.align;
   ctx.textBaseline = "middle";
   // Optional tracking (em fraction). Chromium canvas supports letterSpacing;
