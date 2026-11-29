@@ -21,7 +21,7 @@ import {
   buildTransformedCanvas,
   bgToCss,
 } from "./editor/render/canvasHelpers";
-import { drawLayersOnCanvas } from "./editor/render/drawLayers";
+import { drawLayersOnCanvas, loadLayerFonts } from "./editor/render/drawLayers";
 import { bgUsesPhoto, photoPalette, photoStyleCss } from "./editor/render/frameBackdrop";
 import FrameBackgroundCanvas from "./editor/components/FrameBackgroundCanvas";
 import MockupCanvas from "./editor/components/MockupCanvas";
@@ -151,6 +151,10 @@ export default function EditorOverlay({
   const nativeSaveSourcePathRef = useRef(null);
   const quickSavePathRef = useRef(null);
   const carryLutRef = useRef(null);
+  // Still open, for work that goes on after an await (the Text Apply waits
+  // for fonts).
+  const openRef = useRef(open);
+  openRef.current = open;
   // Set once the image scale slider has moved the photo in this gesture: its
   // release records a step only then. The slider reports a release on every
   // key up and click, Cmd and Shift included, and recording the live state
@@ -480,18 +484,29 @@ export default function EditorOverlay({
   }
 
 
-  function handleTextApply() {
+  async function handleTextApply() {
     flushLayerCommit();
-    const renderable = layers.filter((l) => isTextLayer(l) || isStickerLayer(l) || isOverlayLayer(l));
-    if (!sourceImage || renderable.length === 0) return;
-    const { width: sw, height: sh } = getSourceDimensions(sourceImage);
+    const head = layersRef.current;
+    const source = sourceImageRef.current;
+    const state = editorStateRef.current;
+    const renderable = head.filter((l) => isTextLayer(l) || isStickerLayer(l) || isOverlayLayer(l));
+    if (!source || renderable.length === 0) return;
+    // Text in its own fonts, not the fallback a canvas draws while a font
+    // loads (loadLayerFonts).
+    await loadLayerFonts(renderable);
+    // While they loaded the editor may have moved on: an edit, an undo, a
+    // second Apply, another photo, closed. Bake what this Apply was for or
+    // nothing (every change of layers or state is a new snapshot).
+    if (!openRef.current || layersRef.current !== head || sourceImageRef.current !== source
+      || editorStateRef.current !== state) return;
+    const { width: sw, height: sh } = getSourceDimensions(source);
     const composite = document.createElement("canvas");
     composite.width = sw;
     composite.height = sh;
     const ctx = composite.getContext("2d");
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(sourceImage, 0, 0, sw, sh);
+    ctx.drawImage(source, 0, 0, sw, sh);
 
     // Composite layers with depth-mask awareness — must match the export path
     // in saveImage.js, otherwise Apply bakes text in front of foreground objects
@@ -993,7 +1008,7 @@ export default function EditorOverlay({
   // e2e backdoor (editorTestApi.js): the handles are passed fresh each render.
   useEditorTestApi(open, {
     executeSaveRef, previewReady: !!previewSource, resetItemRef, itemKey, baseSnapshotRef, sourceImageRef,
-    addTextLayer, commitLayers, loadDepthFromPath, layers, tool, setTool,
+    addTextLayer, applyText: handleTextApply, commitLayers, loadDepthFromPath, layers, tool, setTool,
     editorState, editorStateRef, layersRef, cropRect, displayLayers, selectedIds, historyIndexRef, historyRef,
     imageRect, screenOutputRect, screenOutputView, viewTransform, placement, viewportSize,
     commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef,

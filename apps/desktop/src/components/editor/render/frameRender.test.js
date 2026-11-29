@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { coveredFieldsFromLogoVariants, fitLogoBounds, geometry, layoutRef, onPhotoPixels, resolveTokens } from "./frameRender";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  coveredFieldsFromLogoVariants, fitLogoBounds, formatExif, frameTextLayers, geometry, layoutRef, onPhotoPixels, resolveTokens,
+} from "./frameRender";
 import { FRAME_TEMPLATES, MOCKUP_TEMPLATE_ID } from "../frameTemplates";
 import { mockupById } from "../mockups";
 import { resolveCanvasPad } from "../imageMath";
@@ -179,5 +181,22 @@ describe("camera mockup frame", () => {
     const userPad = Object.fromEntries(Object.entries(tpl.canvas.pad).map(([edge, v]) => [edge, v * k]));
     const editor = resolveCanvasPad({ pad: userPad, mockup: settled.canvas.mockup }, photo.width, photo.height);
     for (const edge of ["top", "right", "bottom", "left"]) expect(editor[edge] * short).toBeCloseTo(g.padPx[edge]);
+  });
+});
+
+describe("frameTextLayers", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is the text a preset draws on the photo, in its fonts, with nothing drawn", () => {
+    // A canvas to measure with and nothing else: there is nothing to draw on.
+    vi.stubGlobal("document", { createElement: () => ({ getContext: () => ({ measureText: (s) => ({ width: String(s).length * 10 }) }) }) });
+    const exif = { camera_model: "Canon EOS R5", focal_length: 50, aperture: 8, shutter_speed: 0.004, iso: 100 };
+    const template = FRAME_TEMPLATES.find((t) => t.id === "mag-cover");
+    const layers = frameTextLayers({ photo: { width: 3000, height: 2000 }, exif, template, registry: { match: {}, byId: new Map() } });
+    // The camera name in Outfit Light, the EXIF row in Outfit; not the logo.
+    expect(layers.map((l) => [l.type, l.text, l.fontFamily, l.fontWeight, l.italic])).toEqual([
+      ["text", "Canon EOS R5", "Outfit", 300, false],
+      ["text", formatExif(["focal", "aperture", "shutter", "iso"], exif), "Outfit", 400, false],
+    ]);
   });
 });

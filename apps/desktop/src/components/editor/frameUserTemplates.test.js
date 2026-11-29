@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  dropEditedSources, layersFromTemplate, outputGeometry, templateFromLayers, tokenSourceOf,
+  dropEditedSources, layersFromTemplate, outputGeometry, templateFromLayers, templateTextLayers, tokenSourceOf,
 } from "./frameUserTemplates";
 
 // Monospace stand-in for the DOM measure: half an em per character.
@@ -107,6 +107,15 @@ describe("user frame templates", () => {
     const { template } = save([{ ...caption, text: "", tokenSource: { content: "© {author}" } }]);
     const [signed] = layersFromTemplate(template, { geom: landscape, exif, profile: { author: "Yi" }, measure, logoFor });
     expect(signed.text).toBe("© Yi");
+  });
+
+  it("its text layers with this photo's words, for loading their fonts", () => {
+    const lens = { ...caption, id: "t3", text: "", tokenSource: { content: "{lens_model}" } };
+    const { template } = save([model, logo, caption, lens, { type: "overlay", mode: "solid" }]);
+    // A Sony's α stays: the face that draws one has to load before the render
+    // can tell whether the font has it.
+    const layers = templateTextLayers(template, { exif: { camera_model: "Sony α7C II" }, profile: {} });
+    expect(layers.map((l) => [l.text, l.fontFamily, l.fontWeight])).toEqual([["Sony α7C II", "Outfit", 400], ["Tokyo", "Outfit", 400]]);
   });
 
   it("retyping a token's text drops its source; other edits keep it", () => {

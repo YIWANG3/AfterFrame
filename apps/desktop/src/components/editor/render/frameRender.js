@@ -589,3 +589,22 @@ export function renderFrame({ photo: given, exif = {}, profile = {}, template: a
 
   return canvas;
 }
+
+/**
+ * The text layers renderFrame draws on `photo`, without drawing anything:
+ * the same words in the same fonts, laid out on the photo's own size. A
+ * caller loads their fonts with them (drawLayers loadLayerFonts) before the
+ * render, which measures the text to place it and draws it in one go, both
+ * in a fallback while a font has not loaded.
+ */
+export function frameTextLayers({ photo, exif = {}, profile = {}, template: asGiven, registry, logoImages = new Map(), adjust, logoColor }) {
+  const width = photo.naturalWidth || photo.width;
+  const height = photo.naturalHeight || photo.height;
+  const template = withMockupFor(asGiven, exif, width, height);
+  const adj = { text: adjust?.text ?? 1, margin: adjust?.margin ?? 1 };
+  const g = geometry({ width, height }, template, adj);
+  return buildFrameLayers(null, {
+    template, exif, profile, geom: g, adjust: adj, factor: g.wref / g.outW,
+    registry, logoImages, logoColor, isOverlay: onPhotoPixels(template),
+  }).filter((layer) => layer.type === "text");
+}
