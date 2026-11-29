@@ -292,6 +292,48 @@ test.describe("Camera mockup frame", () => {
     expect(texts.length).toBeGreaterThan(0);
     expect(texts.some((t) => /Canon/.test(t))).toBe(false);
   });
+  // The Canon photo again. The signature is dark ink on the template's
+  // off-white; on a black background it turns light, and stays light when
+  // another camera, the way it is held or a ratio lays the frame out again
+  // (which builds the template's layers anew, in its own dark ink).
+  test("on a black background the signature turns light, and stays light when the frame is laid out again", async () => {
+    await window.evaluate(() => window.__afterframeTest.closeEditor());
+    const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 })
+      .then((rows) => rows.find((r) => r.stem === "0Y1A6707-9"))); // Canon R6 Mark II
+    await openEditorOn(window, row, "frame");
+    await window.evaluate(() => window.__afterframeTest.applyFramePreset("camera-screen"));
+    await expect.poll(async () => (await state()).canvasMockup?.id).toBe("canon-eos-r6-ii");
+    const model = async () => (await state()).layers.find((l) => l.fromPreset && l.text === "Canon EOS R6 Mark II")?.fillColor;
+    await expect.poll(model).toBe("#1a1a1a");
+
+    await window.locator('[data-bg-color="#000000"]').click();
+    await expect.poll(async () => (await state()).canvasBg?.color).toBe("#000000");
+    await expect.poll(model).toBe("#f4f4f4");
+
+    await window.locator("[data-frame-mockup-camera]").selectOption("canon-eos-r1");
+    await expect.poll(async () => (await state()).canvasMockup?.id).toBe("canon-eos-r1");
+    await expect.poll(model).toBe("#f4f4f4");
+    await window.screenshot({ path: path.join(SHOTS, "black-other-camera.png") });
+
+    await window.locator("[data-frame-mockup-controls]").getByRole("button", { name: "Upright" }).click();
+    await expect.poll(async () => (await state()).canvasMockup?.rotation).toBe(-90);
+    await expect.poll(model).toBe("#f4f4f4");
+
+    await window.locator("[data-frame-aspect]").getByRole("button", { name: "4:5" }).click();
+    await expect.poll(async () => (await state()).canvasAspect).toBe("4:5");
+    await expect.poll(model).toBe("#f4f4f4");
+    // The background stays the user's black throughout.
+    expect((await state()).canvasBg?.color).toBe("#000000");
+
+    // The same for a template without a camera.
+    await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
+    await expect.poll(model).toBe("#1a1a1a");
+    await window.locator('[data-bg-color="#000000"]').click();
+    await expect.poll(model).toBe("#f4f4f4");
+    await window.locator("[data-frame-aspect]").getByRole("button", { name: "1:1" }).click();
+    await expect.poll(async () => (await state()).canvasAspect).toBe("1:1");
+    await expect.poll(model).toBe("#f4f4f4");
+  });
   // Still on the Canon photo: its EXIF gives the template text.
   test("a ratio laid over a template keeps its text on the canvas", async () => {
     await clearToasts();
