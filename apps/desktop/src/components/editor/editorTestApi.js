@@ -23,8 +23,9 @@ import { lastEncode } from "./render/encodeCanvas";
 // could save a frame early: an undone rotation still rotated, a 1:1 crop
 // uncropped (18-editor-transform on CI, 2026-11-24 and 11-27). Wait until the
 // rendered transform and layer state equal the refs, on two checks in a row
-// so a commit made by an effect of that render is waited for too. Pictures
-// those layers load (a new sticker's decode, a font) are not waited for.
+// so a commit made by an effect of that render is waited for too. A new
+// sticker's decode is not waited for; a text layer's font is, by the save
+// itself (loadLayerFonts).
 async function renderCaughtUp(latest, caller, timeoutMs = 5000) {
   const caughtUp = () => {
     const h = latest();
