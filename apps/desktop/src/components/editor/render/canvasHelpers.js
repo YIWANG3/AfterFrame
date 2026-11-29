@@ -369,6 +369,12 @@ export function inferMimeType(filePath) {
   return mimeForExport(filePath);
 }
 
+// The quality the editor encodes at: none for PNG (lossless), 0.92 otherwise.
+// One place for toBlob here and the worker encode (encodeCanvas.js).
+export function encodeQuality(mimeType) {
+  return mimeType === "image/png" ? undefined : 0.92;
+}
+
 export function canvasToBlob(canvas, mimeType) {
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {
@@ -377,6 +383,6 @@ export function canvasToBlob(canvas, mimeType) {
         return;
       }
       reject(new Error("Failed to encode canvas"));
-    }, mimeType, mimeType === "image/png" ? undefined : 0.92);
+    }, mimeType, encodeQuality(mimeType));
   });
 }

@@ -14,6 +14,7 @@ import { getStageBounds } from "./imageMath";
 import { resolveSplitOutputDir } from "./state/useSplitExport";
 import { stateEquals } from "./state/editorStateModel";
 import { layersEqual } from "./state/useEditorHistory";
+import { lastEncode } from "./render/encodeCanvas";
 
 // An edit lands in editorStateRef / layersRef at once and in the rendered
 // state a render later, and a save reads the rendered state (EditorOverlay's
@@ -176,6 +177,9 @@ function buildEditorTestApi(h, latest) {
     // flip is rendered, so an undo and a redo with no render between leave the
     // live zoom where the redone step put it (40-crop-mouse, Windows CI).
     waitForRender: () => renderCaughtUp(latest, "waitForRender"),
+    // Canvas saves encoded so far, and how the last one was: { count, path:
+    // "worker" | "main" } (encodeCanvas).
+    getLastEncode: () => lastEncode(),
     // LUT tool (docs/lut-plan.md): getLutState, refreshLuts — the hook's own.
     ...h.lutTool.testApi,
     // The preview as drawn (graded at the current strength), 0..1 coords.

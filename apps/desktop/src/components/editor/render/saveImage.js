@@ -8,10 +8,10 @@ import {
   buildTransformedCanvas, cutRotatedCrop,
   buildDepthAlphaMask,
   drawScrim,
-  canvasToBlob,
   inferMimeType,
   releaseCanvasImage,
 } from "./canvasHelpers";
+import { encodeCanvas } from "./encodeCanvas";
 import { canvasActive, canvasMockupAsset, getOutputDimensions, resolveCanvasPad } from "../imageMath";
 import { clipToPhoto, drawCanvasBackground, drawPhotoShadow } from "./frameBackdrop";
 import { loadMockupImage } from "../mockups";
@@ -98,18 +98,32 @@ export async function saveEditedImage(ctx) {
   }
 
   const { width: sourceWidth, height: sourceHeight } = getSourceDimensions(sourceImage);
+  // The editor shows a preview, so by the time of a save the browser has
+  // usually dropped the full-size photo's decoded pixels, and the first draw
+  // below would decode them again on the main thread: 140 to 160 ms for 45 MP
+  // on the first save after opening. decode() does it off the main thread.
+  if (typeof HTMLImageElement !== "undefined" && sourceImage instanceof HTMLImageElement) {
+    await sourceImage.decode().catch(() => {});
+  }
   // Quarter turns + flips only: that is the basis the preview, the crop rect and
   // the layers are expressed in. The free angle is applied when the crop is cut
   // (photo turns under the axis-aligned crop box, about the box's centre).
-  const transformedFull = buildTransformedCanvas(
-    sourceImage, sourceWidth, sourceHeight, quarterTurns * 90, flipX, flipY,
-  );
+  // With no turn, no flip and no free angle the crop is a plain 1:1 copy of
+  // photo pixels, so it is cut straight from the photo, without a full-size
+  // copy of it first: the same bytes come out. A free angle resamples, and
+  // Chromium resamples a picture a little differently from a canvas copy of
+  // it, so a straightened photo still goes through the copy.
+  const direct = ((quarterTurns % 4) + 4) % 4 === 0 && !flipX && !flipY && !freeAngle;
+  const transformedFull = direct
+    ? null
+    : buildTransformedCanvas(sourceImage, sourceWidth, sourceHeight, quarterTurns * 90, flipX, flipY);
+  const basis = transformedFull || sourceImage;
 
-  const fullW = transformedFull.width;
-  const fullH = transformedFull.height;
+  const fullW = transformedFull ? transformedFull.width : sourceWidth;
+  const fullH = transformedFull ? transformedFull.height : sourceHeight;
   const isSticker = (layer) => layer?.type === "sticker";
 
-  // The photo region cut out of `transformedFull` — the crop when one is
+  // The photo region cut out of the basis — the crop when one is
   // active, else the whole photo. Rounded exactly like the preview basis
   // (getOutputDimensions/getContentDims) so both pipelines share pixels.
   const contentSrc = normalizedCrop
@@ -120,7 +134,9 @@ export async function saveEditedImage(ctx) {
         height: Math.max(1, Math.round(normalizedCrop.height * fullH)),
       }
     : { x: 0, y: 0, width: fullW, height: fullH };
-  let content = cutRotatedCrop(transformedFull, contentSrc, freeAngle);
+  let content = cutRotatedCrop(basis, contentSrc, freeAngle);
+  // The turned copy was only there to cut from.
+  releaseCanvasImage(transformedFull);
   // The LUT grades the photo only: margins, washes and layers go on after.
   if (gradeContent) {
     const graded = await gradeContent(content);
@@ -133,7 +149,7 @@ export async function saveEditedImage(ctx) {
   //  • else       → output = the crop rect
   // Layers are STORED in full-photo coords; a single mapLayer (below) projects
   // them into whichever output shape this is — no per-shape branching.
-  const outputCanvas = document.createElement("canvas");
+  let outputCanvas;
   let compW, compH, outCtx, contentRect;
   // The output's px per photo px: 1, except around a camera, where a big
   // photo plays back at the camera picture's resolution (mockupOutputScale).
@@ -154,6 +170,7 @@ export async function saveEditedImage(ctx) {
       width: contentSrc.width * outScale,
       height: contentSrc.height * outScale,
     };
+    outputCanvas = document.createElement("canvas");
     outputCanvas.width = compW;
     outputCanvas.height = compH;
     outCtx = outputCanvas.getContext("2d");
@@ -183,16 +200,35 @@ export async function saveEditedImage(ctx) {
       );
       outCtx.restore();
     }
-  } else {
+    // Composed: nothing below reads the photo again.
+    releaseCanvasImage(content);
+  } else if (!gradeContent) {
+    // The output is the crop itself: the layers go straight onto the cut
+    // instead of onto a same-size copy of it. Its context still holds the
+    // cut's turn, so start from the identity, as a new canvas would.
     compW = contentSrc.width;
     compH = contentSrc.height;
     contentRect = { x: 0, y: 0, width: compW, height: compH };
+    outputCanvas = content;
+    outCtx = outputCanvas.getContext("2d");
+    outCtx.setTransform(1, 0, 0, 1, 0, 0);
+    outCtx.imageSmoothingEnabled = true;
+    outCtx.imageSmoothingQuality = "high";
+  } else {
+    // A graded photo is a CPU canvas (gradeCanvas reads and writes its
+    // pixels); the layers are drawn on a new canvas, as before, so they come
+    // out the same as on an ungraded save.
+    compW = contentSrc.width;
+    compH = contentSrc.height;
+    contentRect = { x: 0, y: 0, width: compW, height: compH };
+    outputCanvas = document.createElement("canvas");
     outputCanvas.width = compW;
     outputCanvas.height = compH;
     outCtx = outputCanvas.getContext("2d");
     outCtx.imageSmoothingEnabled = true;
     outCtx.imageSmoothingQuality = "high";
     outCtx.drawImage(content, 0, 0, content.width, content.height, 0, 0, compW, compH);
+    releaseCanvasImage(content);
   }
 
   // Project a full-photo-coord layer into the output canvas: the photo content
@@ -289,11 +325,12 @@ export async function saveEditedImage(ctx) {
     releaseCanvasImage(tmp);
   }
 
-  const blob = await canvasToBlob(outputCanvas, inferMimeType(savePath));
-  await api.saveImage(savePath, await blob.arrayBuffer(), sourcePath);
-  releaseCanvasImage(transformedFull);
+  // Encoded off the main thread (encodeCanvas.js); the canvases go as soon as
+  // the file's bytes exist, not after the write.
+  const bytes = await encodeCanvas(outputCanvas, inferMimeType(savePath));
   releaseCanvasImage(content);
   releaseCanvasImage(outputCanvas);
+  await api.saveImage(savePath, bytes, sourcePath);
 
   return { assetId: await registerSaved(savePath, originPath) };
 }
