@@ -157,6 +157,41 @@ class PetStoreTest(unittest.TestCase):
         self.assertEqual(matching({"pets": "dog"}), {"dog"})
         self.assertEqual(matching({"pets": "none"}), {"person", "nothing"})
 
+    def test_yes_no_facets_take_both_answers_and_count_each(self) -> None:
+        """The filter bar asks faces, cats and dogs, and AI annotation as
+        checkbox rows: several picks are a list, and each row has a count."""
+        from media_workspace.db.browse import get_facet_values
+
+        for asset_id in ("person", "cat", "dog", "nothing"):
+            self._asset(asset_id)
+        self._face("person")
+        self._pets("cat", [animal("cat", unit({0: 1.0}, PET_DIMENSIONS))])
+        self._pets("dog", [animal("dog", unit({0: 1.0}, PET_DIMENSIONS))])
+
+        def matching(filters: dict) -> set[str]:
+            return {str(row["asset_id"]) for row in list_image_assets(self.connection, status="all", filters=filters)}
+
+        everything = {"person", "cat", "dog", "nothing"}
+        self.assertEqual(matching({"pets": ["cat", "dog"]}), {"cat", "dog"})
+        self.assertEqual(matching({"pets": ["cat"]}), {"cat"})
+        self.assertEqual(matching({"people": ["with_faces", "without_faces"]}), everything)
+        self.assertEqual(matching({"people": ["with_faces"]}), {"person"})
+
+        values = get_facet_values(self.connection, status="all")
+        self.assertEqual(values["people"], [{"value": "with_faces", "count": 1}, {"value": "without_faces", "count": 3}])
+        self.assertEqual(values["pets"], [{"value": "cat", "count": 1}, {"value": "dog", "count": 1}])
+        # Nothing annotated anywhere: no rows, not "without: every photo".
+        self.assertEqual(values["annotated"], [])
+        # Counted without their own condition, within the others.
+        narrowed = get_facet_values(self.connection, status="all", filters={"people": "with_faces", "pets": "cat"})
+        self.assertEqual(narrowed["people"], [{"value": "without_faces", "count": 1}])  # the cat photo has no face
+        self.assertEqual(narrowed["pets"], [])
+
+        self.connection.execute("INSERT INTO asset_ai_annotations (asset_id, provider, model, caption) VALUES ('cat', 'x', 'x', 'a cat')")
+        self.assertEqual(get_facet_values(self.connection, status="all")["annotated"], [{"value": "with", "count": 1}, {"value": "without", "count": 3}])
+        self.assertEqual(matching({"annotated": ["with", "without"]}), everything)
+        self.assertEqual(matching({"annotated": "without"}), {"person", "dog", "nothing"})
+
     def test_cats_and_dogs_never_share_a_group_and_groups_know_their_species(self) -> None:
         # The same vector for a cat and a dog: identical by the model, still
         # two groups, because the detector already said which species.

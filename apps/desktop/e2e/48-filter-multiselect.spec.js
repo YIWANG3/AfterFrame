@@ -3,7 +3,7 @@
 // every expected number asked of the catalog rather than hard-coded.
 
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, mcpCall, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, mcpCall, galleryCards, showFacet } = require("./helpers/app");
 
 let ctx;
 const cards = () => galleryCards(ctx.window);
@@ -161,4 +161,31 @@ test("an agent can pass a list too", async () => {
   expect(one.count).toBe(await browseLength({ camera: CANON }));
   const both = await tool("search_assets", { tag: ["night", "neon"], tag_match: "all", limit: 100 });
   expect(both.count).toBe(1);
+});
+
+test("AI annotation asks has and has not as two rows; both ticked is every photo", async () => {
+  const annotated = await browseLength({ annotated: "with" });
+  const all = await browseLength({});
+  expect(annotated).toBeGreaterThan(0);
+  // Out of the smart collection the earlier test left open for editing.
+  const cancel = bar().getByRole("button", { name: "Cancel", exact: true });
+  if (await cancel.isVisible()) await cancel.click();
+  await ctx.window.getByRole("button", { name: /^All Assets/ }).first().click();
+  await expect(cards()).toHaveCount(all);
+  await showFacet(ctx.window, "annotated");
+  await bar().getByRole("button", { name: "AI annotation", exact: true }).click();
+  const panel = ctx.window.locator("[data-popover-panel]");
+  await expect(panel.getByRole("button", { name: "Any", exact: true })).toBeVisible();
+  expect(await optionCounts()).toEqual({ with: annotated, without: all - annotated });
+
+  await option("with").click();
+  await expect(cards()).toHaveCount(annotated);
+  await expect(bar().getByRole("button", { name: "AI annotated", exact: true })).toBeVisible();
+  await option("without").click();
+  await expect(cards()).toHaveCount(all);
+  await option("with").click();
+  await expect(cards()).toHaveCount(all - annotated);
+  await panel.getByRole("button", { name: "Any", exact: true }).click();
+  await expect(cards()).toHaveCount(all);
+  await ctx.window.keyboard.press("Escape");
 });

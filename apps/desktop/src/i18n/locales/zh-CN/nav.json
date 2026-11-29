@@ -286,10 +286,11 @@
     "lens": "镜头",
     "tag": "标签",
     "format": "格式",
-    "people": "含人脸",
-    "annotated": "有 AI 标注",
-    "notAnnotated": "无 AI 标注",
-    "annotatedHint": "按是否有 AI 标注筛选，点击在 有 / 无 / 关闭 之间切换",
+    "annotated": "AI 标注",
+    "annotatedValue": {
+      "with": "有 AI 标注",
+      "without": "没有 AI 标注"
+    },
     "hasRaw": {
       "label": "配对 RAW",
       "true": "有配对 RAW",
@@ -308,7 +309,8 @@
       "in_collection": "还没有合集",
       "iso": "这里的照片 ISO 都一样，或者没有记录",
       "aperture": "这里的照片光圈都一样，或者没有记录",
-      "focal": "这里的照片焦距都一样，或者没有记录"
+      "focal": "这里的照片焦距都一样，或者没有记录",
+      "annotated": "还没有照片做过 AI 标注"
     },
     "section": {
       "organize": "整理",
@@ -330,6 +332,20 @@
     "clear": "清除 {{count}}",
     "ratingAtLeast": "评分 ≥ {{n}}",
     "person": "人物与宠物",
+    "personSection": {
+      "faces": "人脸",
+      "pets": "宠物",
+      "who": "是谁"
+    },
+    "peopleValue": {
+      "with_faces": "有人脸",
+      "without_faces": "没有人脸"
+    },
+    "petsValue": {
+      "cat": "猫",
+      "dog": "狗",
+      "none": "没有猫狗"
+    },
     "noNamedPeople": "还没有已命名的人物，先在人物页给他们起名。",
     "mapArea": "当前地图范围",
     "mapAreaRemove": "移除地图范围筛选",
@@ -352,7 +368,7 @@
       "byGroup": "按组"
     },
     "locationSource": {
-      "label": "位置",
+      "label": "位置来源",
       "exif": "GPS",
       "ai": "AI 推测",
       "manual": "手动设置",
@@ -420,11 +436,7 @@
     "tagMore_other": "还有 {{count}} 个",
     "ungrouped": "未分组",
     "anyInGroup": "有这组里任意一个标签",
-    "clearFileNames": "移除这份清单",
-    "pets": "含宠物",
-    "petsCat": "含猫",
-    "petsDog": "含狗",
-    "petsHint": "按猫狗筛选，点击在 宠物 / 猫 / 狗 / 关闭 之间切换"
+    "clearFileNames": "移除这份清单"
   },
   "activity": {
     "title": "后台活动",

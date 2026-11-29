@@ -118,13 +118,15 @@ test.describe("pet recognition with the bundled pet model", () => {
     await expect(row.getByTestId("inspector-pet-species")).toHaveText("Cat");
   });
 
-  test("sea lions aren't dogs: the Pets filter shows only the cats and the dog", async () => {
+  test("sea lions aren't dogs: cats and dogs under Person or pet show only the cats and the dog", async () => {
     await ctx.window.getByRole("navigation").getByRole("button", { name: /All Assets/i }).first().click();
     await expect.poll(() => cards().count()).toBeGreaterThan(8);
-    await showFacet(ctx.window, "pets");
-    const chip = ctx.window.getByTestId("filter-pets");
-    await chip.click();
-    await expect(chip).toHaveText("Pets");
+    await showFacet(ctx.window, "person_group");
+    await ctx.window.locator("[data-filter-bar]").getByRole("button", { name: "Person or pet", exact: true }).click();
+    const panel = ctx.window.locator("[data-popover-panel]");
+    await panel.locator("[data-facet-option='cat']").click();
+    await panel.locator("[data-facet-option='dog']").click();
+    await ctx.window.keyboard.press("Escape");
     await expect(cards()).toHaveCount(7);
     const shown = await cards().evaluateAll((els) => els.map((el) => el.dataset.imagePath.split("/").pop()));
     expect(shown.sort()).toEqual(["bo_01.jpg", "bo_02.jpg", "larry_01.jpg", "mimi_01.jpg", "mimi_02.jpg", "mimi_03.jpg", "mimi_04.jpg"]);
