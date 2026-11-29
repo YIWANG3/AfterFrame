@@ -9,6 +9,7 @@ import {
   editScopeFromRules,
   facetScopeOf,
   filterItemsByQuery,
+  filtersWith,
   hasRefinement,
   refinementCount,
   rejectedFilters,
@@ -183,6 +184,22 @@ describe("rejectedFilters", () => {
   it("stops excluding the flag, and only the flag", () => {
     expect(rejectedFilters({ flag: "reject", exclude: ["flag"] })).toEqual({ flag: "reject" });
     expect(rejectedFilters({ tag: "x", exclude: ["flag", "tag"] })).toEqual({ tag: "x", flag: "reject", exclude: ["tag"] });
+  });
+});
+
+describe("filtersWith: a tag or colour clicked outside the filter bar", () => {
+  it("becomes that facet's one value; the other conditions stay", () => {
+    expect(filtersWith({ camera: "X", tag: ["night", "neon"] }, "tag", "dusk")).toEqual({ camera: "X", tag: "dusk" });
+    expect(filtersWith(undefined, "color", "#336699")).toEqual({ color: "#336699" });
+  });
+
+  it("is included even where the bar excluded the facet, and a tag drops any / all", () => {
+    expect(filtersWith({ tag: "neon", exclude: ["tag"] }, "tag", "night")).toEqual({ tag: "night" });
+    expect(filtersWith({ tag: ["a", "b"], tag_match: "all", camera: "X", exclude: ["camera", "tag"] }, "tag", "night"))
+      .toEqual({ tag: "night", camera: "X", exclude: ["camera"] });
+    // A colour keeps its tolerance: that tunes how close, not which colour.
+    expect(filtersWith({ color: "#000000", color_tolerance: "loose", exclude: "color" }, "color", "#ffffff"))
+      .toEqual({ color: "#ffffff", color_tolerance: "loose" });
   });
 });
 
