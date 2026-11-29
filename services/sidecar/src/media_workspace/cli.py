@@ -689,7 +689,7 @@ def build_parser() -> argparse.ArgumentParser:
     annotate_p = subparsers.add_parser("annotate-asset", parents=[common])
     annotate_p.add_argument("--asset-id", required=True)
     annotate_p.add_argument("--image", type=Path, required=True)
-    annotate_p.add_argument("--provider", choices=["anthropic", "openai", "openai_compatible"], required=True)
+    annotate_p.add_argument("--provider", choices=["anthropic", "openai", "openai_compatible", "chatgpt"], required=True)
     annotate_p.add_argument("--model", required=True)
     annotate_p.add_argument("--api-key")
     annotate_p.add_argument("--base-url")
@@ -701,10 +701,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     run_annotation_job_parser = subparsers.add_parser("run-annotation-job", parents=[common])
     run_annotation_job_parser.add_argument("--job-id", required=True)
-    run_annotation_job_parser.add_argument("--provider", choices=["anthropic", "openai", "openai_compatible"], required=True)
+    run_annotation_job_parser.add_argument("--provider", choices=["anthropic", "openai", "openai_compatible", "chatgpt"], required=True)
     run_annotation_job_parser.add_argument("--model", required=True)
     run_annotation_job_parser.add_argument("--api-key")
     run_annotation_job_parser.add_argument("--base-url")
+    run_annotation_job_parser.add_argument("--api-key-file", type=Path,
+                                           help="Read the key from this file before each request (the app refreshes it)")
     run_annotation_job_parser.add_argument("--asset-type", choices=["raw", "image"], default="image")
     # only-missing defaults ON ("annotate all" skips already-annotated); pass
     # --reannotate to overwrite existing annotations.
@@ -1145,6 +1147,7 @@ def _cmd_run_annotation_job(args, connection, catalog, parser):
         job_id=args.job_id,
         provider=args.provider,
         api_key=args.api_key,
+        api_key_file=args.api_key_file,
         model=args.model,
         base_url=args.base_url,
         asset_type=args.asset_type,

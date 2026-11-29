@@ -103,7 +103,7 @@ function textImageJob({
 // maxCaptionChars, customInstructions, videoFrameInterval, maxWorkers); unset
 // or out-of-range fields fall through to the sidecar's argparse defaults.
 function annotationJob({
-  jobId, provider, model, apiKey, baseUrl, reannotate, assetIds, collectionId, includeDescendants, importJobIds, settings,
+  jobId, provider, model, apiKey, apiKeyFile, baseUrl, reannotate, assetIds, collectionId, includeDescendants, importJobIds, settings,
 }) {
   const argv = [
     "run-annotation-job",
@@ -112,6 +112,9 @@ function annotationJob({
     "--model", String(model ?? ""),
   ];
   pushIf(argv, "--api-key", apiKey);
+  // A key that changes while the job runs (a ChatGPT access token, refreshed
+  // by ../chatgptAccount.js): the runner re-reads the file before each photo.
+  pushIf(argv, "--api-key-file", apiKeyFile);
   pushIf(argv, "--base-url", baseUrl);
   if (reannotate === true) argv.push("--reannotate");
   if (Array.isArray(assetIds) && assetIds.length) argv.push("--asset-ids", assetIds.map(String).join(","));

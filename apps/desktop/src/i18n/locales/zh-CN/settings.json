@@ -89,7 +89,17 @@
     "deleteConfirm": "删除服务商「{{name}}」?",
     "typeGroupFirstParty": "第一方 API",
     "typeGroupOther": "其他(OpenAI 兼容)",
-    "typeCustomEndpoint": "自定义端点…"
+    "typeCustomEndpoint": "自定义端点…",
+    "typeChatgpt": "ChatGPT 账号",
+    "chatgptAccount": "账号",
+    "chatgptHint": "用你的 ChatGPT Plus 或 Pro 套餐，不用 API key。",
+    "chatgptContinue": "使用 ChatGPT 继续",
+    "chatgptWaiting": "请在浏览器里完成登录…",
+    "chatgptSignedInAs": "已登录 {{email}}",
+    "chatgptNoPlan": "已登录 {{email}}，但没有允许使用套餐",
+    "chatgptAllow": "允许使用套餐",
+    "chatgptSignOut": "退出登录",
+    "chatgptUsage": "用量上限"
   },
   "library": {
     "currentCatalog": "当前图库",

@@ -1,13 +1,19 @@
 // LLM auto-annotation IPC — settings, single-asset trigger, fetch, tag list.
 // Provider keys reuse the same token store as AI Repaint (different provider
-// namespace) so users only ever have one place to think about keys.
+// namespace) so users only ever have one place to think about keys. The
+// "chatgpt" provider type has no key: it runs on the user's ChatGPT plan
+// through the account in ../chatgptAccount.js, one per app.
 
 const jobArgv = require("../sidecar/jobArgv");
+const { createChatgptAccount } = require("../chatgptAccount");
 const { withCatalog, catalogRequired, jobStatusHandler } = require("./guard");
 const { PRIORITY } = require("../tasks");
 
 function register({
   ipcMain,
+  shell,
+  getUserDataPath,
+  t,
   commands,
   catalog: { state: getCatalogState },
   readAppSettings,
@@ -17,6 +23,32 @@ function register({
   tasks: { createJob, latestJobStatus, formatJobStatus },
 }) {
   const guarded = (fallback, fn) => withCatalog(getCatalogState, fallback, fn);
+
+  const chatgpt = createChatgptAccount({
+    shell,
+    tokens: { getStoredProviderConfigWithMigration, setStoredProviderConfig, deleteStoredProviderConfig },
+    readAppSettings,
+    updateAppSettings,
+    userDataDir: getUserDataPath(),
+    translate: (key) => t()(key),
+  });
+  // The token keeper's question: is this batch still alive (queued, running
+  // or paused)? Without a catalog no batch is.
+  async function annotationJobActive(jobId) {
+    try {
+      const job = await latestJobStatus("annotation");
+      return !!job?.active && job.jobId === jobId;
+    } catch {
+      return false;
+    }
+  }
+  chatgpt.adoptJobTokens(annotationJobActive);
+  // ChatGPT failures cross IPC as their code in the message ("chatgpt_signed_out: …"),
+  // which is all of an Error that survives ipcMain.handle; the renderer
+  // shows its own sentence for the code.
+  const coded = (error) => (error?.code && !String(error.message).startsWith(error.code)
+    ? Object.assign(new Error(`${error.code}: ${error.message}`), { code: error.code })
+    : error);
   // Where a provider's key is stored: the repaint token store, under the
   // annotation namespace keyed by the provider instance (its id), falling
   // back to the provider type for single-config callers.
@@ -35,6 +67,14 @@ function register({
     const providers = Array.isArray(settings.providers) ? settings.providers : [];
     const active = providers.find((p) => p.id === settings.activeProviderId) || providers[0];
     if (!active) throw new Error("No AI provider configured. Open Settings → AI to add one.");
+
+    if (active.type === "chatgpt") {
+      // Status only, no network: hasProvider asks this on every import.
+      const account = await chatgpt.status();
+      if (!account.signedIn) throw new Error("chatgpt_signed_out: Sign in to ChatGPT in Settings → AI.");
+      if (!account.planUsage) throw new Error("chatgpt_no_plan_permission: Allow AfterFrame to use your ChatGPT plan in Settings → AI.");
+      return { settings, active, sidecarProvider: "chatgpt", apiKey: null, baseUrl: chatgpt.apiBase };
+    }
 
     const sidecarProvider = active.type === "anthropic" ? "anthropic" : "openai_compatible";
     const ns = tokenNamespace(active.id || active.type);
@@ -81,7 +121,18 @@ function register({
     if (!opts.provider) throw new Error("provider is required");
     if (!opts.model) throw new Error("model is required");
 
-    const apiKey = opts.apiKey || await storedToken(opts) || null;
+    let apiKey;
+    let baseUrl = opts.baseUrl;
+    if (opts.provider === "chatgpt") {
+      try {
+        apiKey = await chatgpt.accessToken();
+      } catch (error) {
+        throw coded(error);
+      }
+      baseUrl = chatgpt.apiBase;
+    } else {
+      apiKey = opts.apiKey || await storedToken(opts) || null;
+    }
 
     return await commands.annotateAsset({
       assetId: opts.assetId,
@@ -89,7 +140,7 @@ function register({
       provider: opts.provider,
       model: opts.model,
       apiKey,
-      baseUrl: opts.baseUrl,
+      baseUrl,
       languages: opts.languages,
       maxTags: opts.maxTags,
       maxCaptionChars: opts.maxCaptionChars,
@@ -122,6 +173,16 @@ function register({
     const includeDescendants = !!collectionId && opts.includeDescendants === true;
     const importJobIds = Array.isArray(opts.importJobIds) ? opts.importJobIds.filter(Boolean).map(String) : [];
 
+    // A ChatGPT batch needs a live session: find out before the job exists,
+    // so a signed-out account is an error here and not a failed job.
+    if (sidecarProvider === "chatgpt") {
+      try {
+        await chatgpt.accessToken({ minValiditySec: 40 * 60 });
+      } catch (error) {
+        throw coded(error);
+      }
+    }
+
     const job = await createJob("annotation", {
       provider: sidecarProvider,
       model: active.model,
@@ -132,11 +193,16 @@ function register({
       ...(importJobIds.length ? { import_job_ids: importJobIds } : {}),
     }, { priority: opts.auto === true ? PRIORITY.auto : PRIORITY.user });
 
+    // Its token lasts an hour; the batch may not. The file is kept fresh
+    // for as long as the job is alive and read before every photo.
+    const apiKeyFile = sidecarProvider === "chatgpt" ? await chatgpt.startJobToken(job.job_id, annotationJobActive) : null;
+
     launchSidecarJob(jobArgv.annotationJob({
       jobId: job.job_id,
       provider: sidecarProvider,
       model: active.model || "",
       apiKey,
+      apiKeyFile,
       baseUrl,
       reannotate: !onlyMissing,
       assetIds,
@@ -239,6 +305,14 @@ function register({
   ipcMain.handle("workspace:test-annotation-connection", async (_event, options) => {
     const opts = options || {};
     if (!opts.provider) return { ok: false, error: "provider is required" };
+    if (opts.provider === "chatgpt") {
+      try {
+        const models = await chatgpt.listModels();
+        return { ok: true, info: `Signed in. ${models.length} models take photos.` };
+      } catch (error) {
+        return { ok: false, code: error?.code, error: error?.message || String(error) };
+      }
+    }
 
     const apiKey = opts.apiKey || await storedToken(opts) || "";
 
@@ -252,6 +326,13 @@ function register({
   ipcMain.handle("workspace:list-annotation-models", async (_event, options) => {
     const opts = options || {};
     if (!opts.provider) return { ok: false, error: "provider is required", models: [] };
+    if (opts.provider === "chatgpt") {
+      try {
+        return { ok: true, models: await chatgpt.listModels() };
+      } catch (error) {
+        return { ok: false, code: error?.code, error: error?.message || String(error), models: [] };
+      }
+    }
 
     const apiKey = opts.apiKey || await storedToken(opts) || "";
 
@@ -262,6 +343,24 @@ function register({
       return { ok: false, error: err?.message || String(err), models: [] };
     }
   });
+
+  // ── ChatGPT account (Settings → AI) ────────────────────────────────────
+  // Sign-in opens the system browser and resolves when OpenAI calls back
+  // (or the user cancels, or ten minutes pass). Failures come back as
+  // { ok: false, code } for the renderer to word.
+  ipcMain.handle("workspace:chatgpt-status", () => chatgpt.status());
+  ipcMain.handle("workspace:chatgpt-sign-in", async () => {
+    try {
+      return { ok: true, ...(await chatgpt.signIn()) };
+    } catch (error) {
+      return { ok: false, code: error?.code || "chatgpt_sign_in_failed", error: error?.message || String(error), ...(await chatgpt.status()) };
+    }
+  });
+  ipcMain.handle("workspace:chatgpt-cancel-sign-in", () => {
+    chatgpt.cancelSignIn();
+    return true;
+  });
+  ipcMain.handle("workspace:chatgpt-sign-out", async () => ({ ok: true, ...(await chatgpt.signOut()) }));
 
   return { startAnnotationTask, hasProvider };
 }

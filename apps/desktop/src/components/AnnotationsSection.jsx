@@ -19,6 +19,7 @@ import {
   fetchAnnotation as fetchAnnotationFromStore,
 } from "./annotation/annotationStore";
 import { setCachedTags } from "./annotation/tagStore";
+import { chatgptErrorMessage } from "../utils/chatgptError";
 
 function SectionLabel({ title, badge }) {
   return (
@@ -136,9 +137,10 @@ export default function AnnotationsSection({
       if (!active) {
         throw new Error(t("noProviderError"));
       }
-      // Sidecar adapters only know two: anthropic + openai_compatible. OpenAI
-      // and Google route through openai_compatible (URL inferred at the sidecar).
-      const sidecarProvider = active.type === "anthropic" ? "anthropic" : "openai_compatible";
+      // The sidecar's adapters: anthropic, chatgpt (the signed-in ChatGPT
+      // plan), and openai_compatible, which OpenAI and Google route through
+      // (URL inferred at the sidecar).
+      const sidecarProvider = active.type === "anthropic" || active.type === "chatgpt" ? active.type : "openai_compatible";
       const result = await api.annotateAsset({
         assetId,
         imagePath,
@@ -160,7 +162,7 @@ export default function AnnotationsSection({
       onLocationChanged?.();
       pushToast?.({ title: t("toast.annotatedTitle"), message: t("toast.annotatedMsg"), ttl: 3500 });
     } catch (e) {
-      const msg = e?.message || t("toast.failedMsg");
+      const msg = chatgptErrorMessage(t, e?.message) || t("toast.failedMsg");
       setError(msg);
       pushToast?.({ title: t("toast.failedTitle"), message: msg, ttl: 6000, tone: "error" });
     } finally {

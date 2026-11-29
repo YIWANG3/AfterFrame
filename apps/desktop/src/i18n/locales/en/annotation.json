@@ -107,5 +107,18 @@
     "unpin": "Unpin",
     "rename": "Rename…",
     "remove": "Remove from this photo"
+  },
+  "chatgpt": {
+    "errors": {
+      "chatgpt_usage_limit": "AfterFrame has used up its share of your ChatGPT plan for now. The photos annotated so far are kept; run it again later for the rest.",
+      "chatgpt_signed_out": "Signed out of ChatGPT. Sign in again in Settings → AI.",
+      "chatgpt_not_eligible": "This ChatGPT account’s plan can’t be used in other apps.",
+      "chatgpt_no_plan_permission": "AfterFrame isn’t allowed to use your ChatGPT plan. Allow it in Settings → AI.",
+      "chatgpt_declined": "AfterFrame wasn’t allowed to use your ChatGPT plan.",
+      "chatgpt_sign_in_timeout": "Signing in to ChatGPT took too long. Try again.",
+      "chatgpt_sign_in_failed": "Couldn’t sign in to ChatGPT. Try again.",
+      "chatgpt_refresh_failed": "Couldn’t reach ChatGPT to renew the sign-in. Check the connection and try again.",
+      "chatgpt_models_failed": "Couldn’t load the models your ChatGPT plan offers."
+    }
   }
 }

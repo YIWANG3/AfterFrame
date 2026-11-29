@@ -107,5 +107,18 @@
     "unpin": "取消置顶",
     "rename": "重命名…",
     "remove": "从这张照片移除"
+  },
+  "chatgpt": {
+    "errors": {
+      "chatgpt_usage_limit": "AfterFrame 能用的 ChatGPT 套餐额度暂时用完了。已经标好的照片都保留着，过一阵再跑一次，接着标剩下的。",
+      "chatgpt_signed_out": "ChatGPT 已退出登录。请在 设置 → AI 里重新登录。",
+      "chatgpt_not_eligible": "这个 ChatGPT 账号的套餐不能在其他 App 里使用。",
+      "chatgpt_no_plan_permission": "AfterFrame 还没有获准使用你的 ChatGPT 套餐。请在 设置 → AI 里允许。",
+      "chatgpt_declined": "没有允许 AfterFrame 使用你的 ChatGPT 套餐。",
+      "chatgpt_sign_in_timeout": "ChatGPT 登录等太久了，请再试一次。",
+      "chatgpt_sign_in_failed": "ChatGPT 登录没有成功，请再试一次。",
+      "chatgpt_refresh_failed": "连不上 ChatGPT，没能续上登录。请检查网络后再试。",
+      "chatgpt_models_failed": "没能读取你的 ChatGPT 套餐提供的模型。"
+    }
   }
 }

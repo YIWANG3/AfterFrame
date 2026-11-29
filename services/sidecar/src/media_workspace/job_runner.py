@@ -1450,6 +1450,7 @@ def run_annotation_job(
     video_frame_interval: float = 0.0,
     limit: int | None = None,
     max_workers: int = 3,
+    api_key_file: Path | None = None,
 ) -> dict[str, Any]:
     from . import annotation as _annotation
     from .db import list_assets_for_annotation
@@ -1482,6 +1483,7 @@ def run_annotation_job(
             video_frame_interval=video_frame_interval,
             progress_callback=progress,
             max_workers=max_workers,
+            api_key_file=api_key_file,
         )
 
     return _run_single_phase_job(
