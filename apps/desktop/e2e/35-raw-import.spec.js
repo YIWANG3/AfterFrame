@@ -22,7 +22,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, mcpCall, waitForEditor, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, mcpCall, waitForEditor, galleryCards, showFacet } = require("./helpers/app");
 const { writeSyntheticDng, writeUnknownCameraArw } = require("./helpers/images");
 
 const RAW_FIXTURES = path.resolve(__dirname, "fixtures", "raw");
@@ -149,7 +149,7 @@ test("status scopes split paired from unpaired", async () => {
   expect(options.has_raw).toEqual([{ value: "true", count: 1 }, { value: "false", count: expect.any(Number) }]);
   // On the bar: a yes / no dropdown, its first row "Any", not "Any Paired RAW".
   const bar = ctx.window.locator("[data-filter-bar]");
-  if (!await bar.isVisible()) await ctx.window.getByRole("button", { name: "Filters" }).click();
+  await showFacet(ctx.window, "has_raw");
   await bar.getByRole("button", { name: "Paired RAW", exact: true }).click();
   const panel = ctx.window.locator("[data-popover-panel]");
   await expect(panel.getByRole("button", { name: "Any", exact: true })).toBeVisible();

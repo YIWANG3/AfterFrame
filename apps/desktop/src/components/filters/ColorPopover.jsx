@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
-import Popover, { ACTION_CHIP } from "./Popover";
+import Popover, { ACTION_CHIP, EmptyNote } from "./Popover";
 import { setOrDelete, toList, fromList } from "./filterValues";
 import { TextInput } from "../../ui";
 
@@ -19,7 +19,7 @@ export const isHex = (value) => /^#?[0-9a-fA-F]{6}$/.test(String(value || "").tr
 
 export const normalizeHex = (value) => `#${String(value).trim().replace(/^#/, "").toLowerCase()}`;
 
-export default function ColorPopover({ filters, onChange }) {
+export default function ColorPopover({ filters, onChange, emptyNote }) {
   const { t } = useTranslation("nav");
   const picked = toList(filters.color).map(normalizeHex);
   const tolerance = filters.color_tolerance || "normal";
@@ -38,6 +38,7 @@ export default function ColorPopover({ filters, onChange }) {
   ) : undefined;
   return (
     <Popover label={t("filter.color")} active={picked.length > 0} summary={summary} width={236}>
+      <EmptyNote>{emptyNote}</EmptyNote>
       <div className="grid grid-cols-8 gap-1" data-color-presets="true">
         {COLOR_PRESETS.map((hex) => {
           const on = picked.includes(hex);

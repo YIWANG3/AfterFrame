@@ -7,7 +7,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronDown, Pin } from "lucide-react";
-import Popover, { MatchModes } from "./Popover";
+import Popover, { EmptyNote, MatchModes } from "./Popover";
 import { toList, fromList, sameOption } from "./filterValues";
 import { TextInput } from "../../ui";
 import { groupLabel, tagLabel } from "../annotation/tagStore";
@@ -45,7 +45,7 @@ function OptionRow({ on, label, count, pinned, muted, onClick, testValue }) {
 
 export default function TagGroupPopover({
   value, groupValue, options, groups, ungroupedCount = 0,
-  onSearch, onSelect, onSelectGroups, modes, mode, onMode, excluded,
+  onSearch, onSelect, onSelectGroups, modes, mode, onMode, excluded, emptyNote,
 }) {
   const { t, i18n } = useTranslation("nav");
   const [q, setQ] = useState("");
@@ -107,6 +107,7 @@ export default function TagGroupPopover({
           <span className="flex h-3 w-3 items-center justify-center">{activeCount === 0 && <Check className="h-3 w-3 text-accent" />}</span>
           {t("filter.any", { label: t("filter.tag") })}
         </button>
+        {!searching && options.length === 0 && picked.length === 0 && pickedGroups.length === 0 && <EmptyNote>{emptyNote}</EmptyNote>}
 
         {searching ? (
           (remote || []).map((opt) => (

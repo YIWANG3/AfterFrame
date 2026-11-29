@@ -19,7 +19,9 @@ import { OrientationFilter, FlagFilter } from "./filters/OrientationFlagFilters"
 import SmartCollectionControls from "./filters/SmartCollectionControls";
 import ColorPopover from "./filters/ColorPopover";
 import FacetChooser, { FACET_SLOTS } from "./filters/FacetChooser";
-import { adoptLegacyPref } from "../utils/prefs";
+import { barOrder, checkShown, moveShown, shownFromHidden, toggleShown } from "./filters/barLayout";
+import useChipDrag from "./filters/useChipDrag";
+import { adoptLegacyPref, readPref } from "../utils/prefs";
 
 // Collapsible facet filter bar under the Toolbar. Reads options/ranges from
 // `facetValues` and emits a structured `filters` object matching the sidecar's
@@ -34,14 +36,22 @@ const NO_WORDS = new Set(["false", "no", "0", "without"]);
 // for TW, just the island's name.
 const ZH_REGION_LABELS = { TW: "中国台湾", HK: "中国香港", MO: "中国澳门" };
 
+// The facets on the bar, in the user's order (filters/barLayout.js). Until
+// 2026-11 the bar kept the hidden ones instead, everything else on: that
+// choice is read once to start the list, and the list is written only when
+// the user changes it, so an untouched bar follows the app's default.
+const SHOWN_FACETS_PREF = "filterBar.shown";
 const HIDDEN_FACETS_PREF = "filterBar.hidden";
-// The choice lived under a bare localStorage key until 2026-10; carried over once.
+// The hidden set lived under a bare localStorage key until 2026-10; carried over once.
 adoptLegacyPref("afterframe.filterBar.hidden", HIDDEN_FACETS_PREF, JSON.parse);
 
 const SLOT_IDS = new Set(FACET_SLOTS.map((slot) => slot.id));
-
-// A facet that no longer exists is dropped (utils/prefs.js).
 const checkHiddenFacets = (value) => (Array.isArray(value) ? value.filter((id) => SLOT_IDS.has(id)) : undefined);
+const slotById = new Map(FACET_SLOTS.map((slot) => [slot.id, slot]));
+const capable = (id) => {
+  const slot = slotById.get(id);
+  return !!slot && (!slot.capability || api.can(slot.capability));
+};
 
 // `embedded`: one group inside the condition-groups dialog. It starts with
 // only its active facets showing ("Add condition" reveals the rest), keeps no
@@ -102,16 +112,16 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
   // A client's list of picks, applied from "Find by List…" (FindByListDialog).
   const names = toList(f.name_contains);
 
-  const slotActive = (id) => FACET_SLOTS.find((slot) => slot.id === id).keys.some((key) => !isEmptyValue(f[key]));
-  // The main bar's hidden facets are remembered; a group's dialog (embedded)
-  // starts with every idle facet hidden and keeps its own choice for the dialog.
-  const [rememberedHidden, setRememberedHidden] = usePref(HIDDEN_FACETS_PREF, [], checkHiddenFacets);
-  const [dialogHidden, setDialogHidden] = useState(() => (embedded ? FACET_SLOTS.map((slot) => slot.id).filter((id) => !slotActive(id)) : []));
-  const hidden = embedded ? dialogHidden : rememberedHidden;
-  const toggleFacet = (id) => {
-    const next = hidden.includes(id) ? hidden.filter((h) => h !== id) : [...hidden, id];
-    (embedded ? setDialogHidden : setRememberedHidden)(next);
-  };
+  const slotActive = (id) => slotById.get(id).keys.some((key) => !isEmptyValue(f[key]));
+  // The main bar's list is remembered; a group's dialog (embedded) starts with
+  // only its active facets and keeps its own list for the dialog.
+  const [rememberedShown, setRememberedShown] = usePref(SHOWN_FACETS_PREF, null, checkShown);
+  const [dialogShown, setDialogShown] = useState(() => (embedded ? FACET_SLOTS.map((slot) => slot.id).filter(slotActive) : []));
+  const shown = embedded ? dialogShown : (rememberedShown ?? shownFromHidden(readPref(HIDDEN_FACETS_PREF, undefined, checkHiddenFacets)));
+  const setShown = embedded ? setDialogShown : setRememberedShown;
+  const toggleFacet = (id) => setShown(toggleShown(shown, id));
+  const activeIds = FACET_SLOTS.map((slot) => slot.id).filter(slotActive);
+  const order = barOrder(shown, activeIds);
   // A group in the dialog must not change which person the main bar shows.
   const [ownPerson, setOwnPerson] = useState(null);
   const shownPerson = embedded ? ownPerson : personGroup;
@@ -157,11 +167,14 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
     focal: rangeOffers(facetValues?.focal),
   };
   const offered = (id) => offers[id] ?? true;
-  const shows = (id) => slotActive(id) || (!hidden.includes(id) && offered(id));
-  // "Add filter" says which facets have nothing to offer here, so a ticked one
-  // missing from the bar is not a mystery (it would be, say, Missing files in a
-  // library with nothing missing). Not while the counts are still coming.
+  // A ticked facet is on the bar whether or not the view offers it anything
+  // (what you tick is what you see); "Add filter" marks the ones with nothing
+  // here as None here, and the chip's panel says why. Not while the counts
+  // are still coming.
   const unavailable = facetsReady ? FACET_SLOTS.map((slot) => slot.id).filter((id) => !offered(id) && !slotActive(id)) : [];
+  const emptyNote = (id) => (facetsReady && !offered(id)
+    ? t(`filter.unavailable.${id}`, { defaultValue: t("filter.unavailable.default", { label: slotLabel(id) }) })
+    : undefined);
   const slotLabel = (id) => ({
     camera: t("filter.camera"), lens: t("filter.lens"), tag: t("filter.tag"), extension: t("filter.format"),
     location_source: t("filter.locationSource.label"), country: t("filter.country"), city: t("filter.city"),
@@ -171,6 +184,11 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
   })[id];
 
   const scrollRef = useRef(null);
+  // The user's own chips can be dragged along the main bar to reorder them;
+  // the ones there only because they are filtering cannot.
+  const draggable = embedded ? [] : order.filter((id) => shown.includes(id) && capable(id));
+  const lastDraggable = draggable[draggable.length - 1];
+  const drag = useChipDrag({ ids: draggable, rowRef: scrollRef, enabled: !embedded, onMove: (id, beforeId) => setShown(moveShown(shown, id, beforeId)) });
   const [moreRight, setMoreRight] = useState(false);
   const measureMore = () => {
     const el = scrollRef.current;
@@ -186,7 +204,197 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
     observer.observe(el);
     for (const child of el.children) observer.observe(child);
     return () => observer.disconnect();
-  }, [activeCount, f.geo?.label, hidden]);
+  }, [activeCount, f.geo?.label, shown]);
+
+
+  // One facet's control on the bar.
+  const slotNode = (id) => {
+    switch (id) {
+      // Missing files: one switch, since "the files still there" is not a
+      // question anyone asks. Switching it on checks the whole library first
+      // (the sidecar, for any browse that asks for it). A rule asking for
+      // files on disk shows as such, and the switch takes it off.
+      case "missing": return (
+        <button
+          type="button"
+          data-testid="filter-missing"
+          aria-pressed={!!missingAsked}
+          onClick={() => onChange(setFacet("missing", "missing", missingAsked || !isEmptyValue(f.missing) ? undefined : true))}
+          className={[
+            "flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] transition-colors",
+            missingAsked ? "border-accent/50 bg-accent/10 text-text" : "border-border/70 bg-app text-muted hover:border-border hover:text-text",
+          ].join(" ")}
+        >
+          <FileX className="h-3 w-3" />
+          {missingAsked === "onDisk" ? t("filter.missing.false") : t("filter.missing.label")}
+        </button>
+      );
+      case "camera": return <ListPopover label={t("filter.camera")} value={f.camera} options={cameras} emptyNote={emptyNote("camera")} {...exclusion("camera")} onSelect={(v) => onChange(setFacet("camera", "camera", v))} />;
+      case "lens": return <ListPopover label={t("filter.lens")} value={f.lens} options={lenses} emptyNote={emptyNote("lens")} {...exclusion("lens")} onSelect={(v) => onChange(setFacet("lens", "lens", v))} />;
+      case "tag": return (
+        <TagGroupPopover
+          value={f.tag}
+          groupValue={f.tag_group}
+          options={tags}
+          groups={facetValues?.tag_groups || []}
+          ungroupedCount={facetValues?.ungrouped_tag_count || 0}
+          emptyNote={emptyNote("tag")}
+          onSearch={(q, group) => api.searchFacet({ field: "tag", q, group, limit: 60, ...(facetScope || {}) })}
+          // A match mode only means something with several tags; a single pick drops it.
+          onSelect={(v) => onChange(setOrDelete(setFacet("tag", "tag", v), "tag_match", Array.isArray(v) ? f.tag_match : undefined))}
+          // "Any tag of the group" shares the chip and the exclude switch with the tags.
+          onSelectGroups={(v) => onChange(setFacet("tag_group", "tag_group", v))}
+          modes={tagModes}
+          mode={tagMode}
+          onMode={(mode) => onChange(setOrDelete(
+            withExcluded(withExcluded(f, "tag", mode === "exclude"), "tag_group", mode === "exclude" && toList(f.tag_group).length > 0),
+            "tag_match", mode === "all" || mode === "by_group" ? mode : undefined,
+          ))}
+          excluded={excludedFacets.includes("tag")}
+        />
+      );
+      case "extension": return (
+        <ListPopover
+          label={t("filter.format")}
+          value={f.extension}
+          // Families ("jpeg", "heif"), labelled by the registry; a rule saved by
+          // an agent, or before the families, may name one extension ("jpg").
+          options={extensions.map((e) => ({ value: e.value, label: e.label, count: e.count }))}
+          labelOf={(value, opt) => opt?.label || formatLabel(value)}
+          emptyNote={emptyNote("extension")}
+          {...exclusion("extension")}
+          onSelect={(v) => onChange(setFacet("extension", "extension", v))}
+        />
+      );
+      case "orientation": return <OrientationFilter filters={f} onChange={onChange} />;
+      case "location_source": return (
+        <ListPopover
+          label={t("filter.locationSource.label")}
+          value={f.location_source}
+          options={locationSources}
+          labelOf={(value) => t(`filter.locationSource.${value}`, { defaultValue: String(value) })}
+          emptyNote={emptyNote("location_source")}
+          {...exclusion("location_source")}
+          onSelect={(v) => onChange(setFacet("location_source", "location_source", v))}
+        />
+      );
+      case "country": return (
+        <ListPopover
+          label={t("filter.country")}
+          value={f.country}
+          options={countries}
+          searchable
+          labelOf={countryLabel}
+          emptyNote={emptyNote("country")}
+          {...exclusion("country")}
+          onSelect={(v) => onChange(setFacet("country", "country", v))}
+        />
+      );
+      case "city": return (
+        <ListPopover
+          label={t("filter.city")}
+          value={f.city}
+          options={cities}
+          onSearch={(q) => api.searchFacet({ field: "city", q, limit: 60, ...(facetScope || {}) })}
+          labelOf={cityLabel}
+          emptyNote={emptyNote("city")}
+          {...exclusion("city")}
+          onSelect={(v) => onChange(setFacet("city", "city", v))}
+        />
+      );
+      case "text": return <TextContainsPopover filters={f} onChange={onChange} />;
+      // Colours come from the catch-up job that runs on open.
+      case "color": return <ColorPopover filters={f} onChange={onChange} emptyNote={emptyNote("color")} />;
+      case "people": return (
+        <button
+          type="button"
+          onClick={() => onChange(setOrDelete(f, "people", f.people === "with_faces" ? undefined : "with_faces"))}
+          className={[
+            "flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] transition-colors",
+            f.people === "with_faces" ? "border-accent/50 bg-accent/10 text-text" : "border-border/70 bg-app text-muted hover:border-border hover:text-text",
+          ].join(" ")}
+        >
+          <ScanFace className="h-3 w-3" />
+          {t("filter.people")}
+        </button>
+      );
+      // Cats and dogs the pet model found — cycles off → pets → cats → dogs → off.
+      case "pets": return (
+        <button
+          type="button"
+          data-testid="filter-pets"
+          onClick={() => onChange(setOrDelete(f, "pets",
+            f.pets === "any" ? "cat" : f.pets === "cat" ? "dog" : f.pets === "dog" ? undefined : "any"))}
+          title={t("filter.petsHint")}
+          className={[
+            "flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] transition-colors",
+            f.pets ? "border-accent/50 bg-accent/10 text-text" : "border-border/70 bg-app text-muted hover:border-border hover:text-text",
+          ].join(" ")}
+        >
+          <PawPrint className="h-3 w-3" />
+          {f.pets === "cat" ? t("filter.petsCat") : f.pets === "dog" ? t("filter.petsDog") : t("filter.pets")}
+        </button>
+      );
+      // AI annotation presence — cycles off → with → without → off.
+      case "annotated": return (
+        <button
+          type="button"
+          onClick={() => onChange(setOrDelete(f, "annotated",
+            f.annotated === "with" ? "without" : f.annotated === "without" ? undefined : "with"))}
+          title={t("filter.annotatedHint")}
+          className={[
+            "flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] transition-colors",
+            f.annotated ? "border-accent/50 bg-accent/10 text-text" : "border-border/70 bg-app text-muted hover:border-border hover:text-text",
+          ].join(" ")}
+        >
+          <Sparkles className="h-3 w-3" />
+          {f.annotated === "without" ? t("filter.notAnnotated") : t("filter.annotated")}
+        </button>
+      );
+      case "has_raw": return (
+        <ListPopover
+          label={t("filter.hasRaw.label")}
+          value={f.has_raw}
+          options={rawOptions}
+          labelOf={(value) => t(`filter.hasRaw.${value}`, { defaultValue: String(value) })}
+          anyLabel={t("filter.anyValue")}
+          emptyNote={emptyNote("has_raw")}
+          onSelect={(v) => onChange(setFacet("has_raw", "has_raw", v))}
+        />
+      );
+      case "person_group": return (
+        <PersonFilterPopover
+          value={f.person_group}
+          personGroup={shownPerson}
+          {...exclusion("person_group")}
+          onSelect={(group) => {
+            pickPerson?.(group || null);
+            onChange(setFacet("person_group", "person_group", group?.group_id));
+          }}
+        />
+      );
+      case "in_collection": return (
+        <ListPopover
+          label={t("filter.folder")}
+          value={f.in_collection}
+          options={folders.map((c) => ({ value: c.collection_id }))}
+          searchable
+          labelOf={folderLabel}
+          emptyNote={emptyNote("in_collection")}
+          {...exclusion("in_collection")}
+          excludeKey="filter.excludedFolder"
+          onSelect={(v) => onChange(setFacet("in_collection", "in_collection", v))}
+        />
+      );
+      case "iso": return <RangePopover label={t("filter.iso")} bounds={facetValues?.iso} step={50} minKey="iso_min" maxKey="iso_max" filters={f} onChange={onChange} emptyNote={emptyNote("iso")} />;
+      case "aperture": return <RangePopover label={t("filter.aperture")} bounds={facetValues?.aperture} step={0.1} minKey="aperture_min" maxKey="aperture_max" filters={f} onChange={onChange} prefix="ƒ/" decimals={1} emptyNote={emptyNote("aperture")} />;
+      case "focal": return <RangePopover label={t("filter.focal")} bounds={facetValues?.focal} step={1} minKey="focal_min" maxKey="focal_max" filters={f} onChange={onChange} suffix="mm" emptyNote={emptyNote("focal")} />;
+      case "date": return <DateRangePopover captureRange={facetValues?.capture_time} filters={f} onChange={onChange} />;
+      case "rating": return <RatingFilter filters={f} onChange={onChange} />;
+      case "flag": return <FlagFilter filters={f} onChange={onChange} />;
+      default: return null;
+    }
+  };
 
   return (
     // Two parts: the facets scroll sideways when they do not fit; the actions
@@ -253,202 +461,24 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
           </button>
         </span>
       )}
-      {/* Missing files: one switch, since "the files still there" is not a
-          question anyone asks. Offered only while something is missing, and
-          first, so the view File ▸ Verify Files opens says what it is
-          without scrolling. A rule asking for files on disk shows as such,
-          and the switch takes it off. */}
-      {shows("missing") && api.can("fileSystem") && (
-        <button
-          type="button"
-          data-testid="filter-missing"
-          aria-pressed={!!missingAsked}
-          onClick={() => onChange(setFacet("missing", "missing", missingAsked || !isEmptyValue(f.missing) ? undefined : true))}
-          className={[
-            "flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] transition-colors",
-            missingAsked ? "border-accent/50 bg-accent/10 text-text" : "border-border/70 bg-app text-muted hover:border-border hover:text-text",
-          ].join(" ")}
-        >
-          <FileX className="h-3 w-3" />
-          {missingAsked === "onDisk" ? t("filter.missing.false") : t("filter.missing.label")}
-        </button>
-      )}
-      {shows("camera") && (
-        <ListPopover label={t("filter.camera")} value={f.camera} options={cameras} {...exclusion("camera")} onSelect={(v) => onChange(setFacet("camera", "camera", v))} />
-      )}
-      {shows("lens") && (
-        <ListPopover label={t("filter.lens")} value={f.lens} options={lenses} {...exclusion("lens")} onSelect={(v) => onChange(setFacet("lens", "lens", v))} />
-      )}
-      {shows("tag") && (
-        <TagGroupPopover
-          value={f.tag}
-          groupValue={f.tag_group}
-          options={tags}
-          groups={facetValues?.tag_groups || []}
-          ungroupedCount={facetValues?.ungrouped_tag_count || 0}
-          onSearch={(q, group) => api.searchFacet({ field: "tag", q, group, limit: 60, ...(facetScope || {}) })}
-          // A match mode only means something with several tags; a single pick drops it.
-          onSelect={(v) => onChange(setOrDelete(setFacet("tag", "tag", v), "tag_match", Array.isArray(v) ? f.tag_match : undefined))}
-          // "Any tag of the group" shares the chip and the exclude switch with the tags.
-          onSelectGroups={(v) => onChange(setFacet("tag_group", "tag_group", v))}
-          modes={tagModes}
-          mode={tagMode}
-          onMode={(mode) => onChange(setOrDelete(
-            withExcluded(withExcluded(f, "tag", mode === "exclude"), "tag_group", mode === "exclude" && toList(f.tag_group).length > 0),
-            "tag_match", mode === "all" || mode === "by_group" ? mode : undefined,
-          ))}
-          excluded={excludedFacets.includes("tag")}
-        />
-      )}
-      {shows("extension") && (
-        <ListPopover
-          label={t("filter.format")}
-          value={f.extension}
-          // Families ("jpeg", "heif"), labelled by the registry; a rule saved by
-          // an agent, or before the families, may name one extension ("jpg").
-          options={extensions.map((e) => ({ value: e.value, label: e.label, count: e.count }))}
-          labelOf={(value, opt) => opt?.label || formatLabel(value)}
-          {...exclusion("extension")}
-          onSelect={(v) => onChange(setFacet("extension", "extension", v))}
-        />
-      )}
-      {shows("orientation") && <OrientationFilter filters={f} onChange={onChange} />}
-
-      {shows("location_source") && (
-        <ListPopover
-          label={t("filter.locationSource.label")}
-          value={f.location_source}
-          options={locationSources}
-          labelOf={(value) => t(`filter.locationSource.${value}`, { defaultValue: String(value) })}
-          {...exclusion("location_source")}
-          onSelect={(v) => onChange(setFacet("location_source", "location_source", v))}
-        />
-      )}
-      {shows("country") && (
-        <ListPopover
-          label={t("filter.country")}
-          value={f.country}
-          options={countries}
-          searchable
-          labelOf={countryLabel}
-          {...exclusion("country")}
-          onSelect={(v) => onChange(setFacet("country", "country", v))}
-        />
-      )}
-      {shows("city") && (
-        <ListPopover
-          label={t("filter.city")}
-          value={f.city}
-          options={cities}
-          onSearch={(q) => api.searchFacet({ field: "city", q, limit: 60, ...(facetScope || {}) })}
-          labelOf={cityLabel}
-          {...exclusion("city")}
-          onSelect={(v) => onChange(setFacet("city", "city", v))}
-        />
-      )}
-      {shows("text") && <TextContainsPopover filters={f} onChange={onChange} />}
-      {/* Shown once any photo has colours (the catch-up job runs on open); a
-          saved colour rule keeps it on the bar regardless. */}
-      {shows("color") && api.can("colors") && (
-        <ColorPopover filters={f} onChange={onChange} />
-      )}
-
-      {/* Face/annotation-backed filters need their data pipelines (People
-          indexing, AI annotation) — hidden where the bridge declares those
-          capabilities off (web build). */}
-      {shows("people") && api.can("people") && (
-        <button
-          type="button"
-          onClick={() => onChange(setOrDelete(f, "people", f.people === "with_faces" ? undefined : "with_faces"))}
-          className={[
-            "flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] transition-colors",
-            f.people === "with_faces" ? "border-accent/50 bg-accent/10 text-text" : "border-border/70 bg-app text-muted hover:border-border hover:text-text",
-          ].join(" ")}
-        >
-          <ScanFace className="h-3 w-3" />
-          {t("filter.people")}
-        </button>
-      )}
-
-      {/* Cats and dogs the pet model found — cycles off → pets → cats → dogs → off. */}
-      {shows("pets") && api.can("people") && (
-        <button
-          type="button"
-          data-testid="filter-pets"
-          onClick={() => onChange(setOrDelete(f, "pets",
-            f.pets === "any" ? "cat" : f.pets === "cat" ? "dog" : f.pets === "dog" ? undefined : "any"))}
-          title={t("filter.petsHint")}
-          className={[
-            "flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] transition-colors",
-            f.pets ? "border-accent/50 bg-accent/10 text-text" : "border-border/70 bg-app text-muted hover:border-border hover:text-text",
-          ].join(" ")}
-        >
-          <PawPrint className="h-3 w-3" />
-          {f.pets === "cat" ? t("filter.petsCat") : f.pets === "dog" ? t("filter.petsDog") : t("filter.pets")}
-        </button>
-      )}
-
-      {/* AI annotation presence — cycles off → with → without → off. */}
-      {shows("annotated") && api.can("annotation") && (
-        <button
-          type="button"
-          onClick={() => onChange(setOrDelete(f, "annotated",
-            f.annotated === "with" ? "without" : f.annotated === "without" ? undefined : "with"))}
-          title={t("filter.annotatedHint")}
-          className={[
-            "flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] transition-colors",
-            f.annotated ? "border-accent/50 bg-accent/10 text-text" : "border-border/70 bg-app text-muted hover:border-border hover:text-text",
-          ].join(" ")}
-        >
-          <Sparkles className="h-3 w-3" />
-          {f.annotated === "without" ? t("filter.notAnnotated") : t("filter.annotated")}
-        </button>
-      )}
-
-      {shows("has_raw") && (
-        <ListPopover
-          label={t("filter.hasRaw.label")}
-          value={f.has_raw}
-          options={rawOptions}
-          labelOf={(value) => t(`filter.hasRaw.${value}`, { defaultValue: String(value) })}
-          anyLabel={t("filter.anyValue")}
-          onSelect={(v) => onChange(setFacet("has_raw", "has_raw", v))}
-        />
-      )}
-
-      {shows("person_group") && api.can("people") && (
-        <PersonFilterPopover
-          value={f.person_group}
-          personGroup={shownPerson}
-          {...exclusion("person_group")}
-          onSelect={(group) => {
-            pickPerson?.(group || null);
-            onChange(setFacet("person_group", "person_group", group?.group_id));
-          }}
-        />
-      )}
-
-      {shows("in_collection") && (
-        <ListPopover
-          label={t("filter.folder")}
-          value={f.in_collection}
-          options={folders.map((c) => ({ value: c.collection_id }))}
-          searchable
-          labelOf={folderLabel}
-          {...exclusion("in_collection")}
-          excludeKey="filter.excludedFolder"
-          onSelect={(v) => onChange(setFacet("in_collection", "in_collection", v))}
-        />
-      )}
-
-      {shows("iso") && <RangePopover label={t("filter.iso")} bounds={facetValues?.iso} step={50} minKey="iso_min" maxKey="iso_max" filters={f} onChange={onChange} />}
-      {shows("aperture") && <RangePopover label={t("filter.aperture")} bounds={facetValues?.aperture} step={0.1} minKey="aperture_min" maxKey="aperture_max" filters={f} onChange={onChange} prefix="ƒ/" decimals={1} />}
-      {shows("focal") && <RangePopover label={t("filter.focal")} bounds={facetValues?.focal} step={1} minKey="focal_min" maxKey="focal_max" filters={f} onChange={onChange} suffix="mm" />}
-
-      {shows("date") && <DateRangePopover captureRange={facetValues?.capture_time} filters={f} onChange={onChange} />}
-
-      {shows("rating") && <RatingFilter filters={f} onChange={onChange} />}
-      {shows("flag") && <FlagFilter filters={f} onChange={onChange} />}
+      {order.filter(capable).map((id) => {
+        const dragging = drag.draggingId === id;
+        const dropBefore = drag.beforeId === id && !dragging;
+        const dropAfter = drag.draggingId && drag.beforeId == null && id === lastDraggable && !dragging;
+        return (
+          <span
+            key={id}
+            className="flex shrink-0 rounded-md"
+            style={{
+              opacity: dragging ? 0.5 : undefined,
+              boxShadow: dropBefore ? "-4px 0 0 -1px rgb(var(--accent-color))" : dropAfter ? "4px 0 0 -1px rgb(var(--accent-color))" : undefined,
+            }}
+            {...drag.bind(id)}
+          >
+            {slotNode(id)}
+          </span>
+        );
+      })}
 
       {/* Location chip — created by moving the map, removable here. Removing
           it only drops filters.geo; the map drawer stays open. */}
@@ -480,7 +510,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
       )}
 
       <FacetChooser
-        hidden={hidden}
+        shown={shown}
         unavailable={unavailable}
         onToggle={toggleFacet}
         slotLabel={slotLabel}

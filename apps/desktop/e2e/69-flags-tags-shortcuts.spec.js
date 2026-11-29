@@ -12,7 +12,7 @@ const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, collectCoverage, mcpCall, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, collectCoverage, mcpCall, galleryCards, showFacet } = require("./helpers/app");
 const { revealLightboxControl } = require("./helpers/lightbox");
 const { devPython } = require("../electron/sidecar/transport");
 
@@ -432,7 +432,7 @@ test("the orientation filter finds a camera's upright shot as portrait", async (
     }, { timeout: 30_000 }).toEqual(["portrait", "landscape"]);
 
     const shown = () => cards().evaluateAll((els) => els.map((el) => el.getAttribute("data-image-path").split(/[\\/]/).pop()));
-    if (!(await ctx.window.locator("[data-facet-orientation='true']").isVisible())) await ctx.window.keyboard.press("Backslash");
+    await showFacet(ctx.window, "orientation");
     const portrait = ctx.window.locator("[data-facet-orientation='true'] [data-orientation-option='portrait']");
     await expect.poll(shown, { timeout: 15_000 }).toEqual(expect.arrayContaining(["upright-shot.jpg", "wide-shot.jpg"]));
     await portrait.click();

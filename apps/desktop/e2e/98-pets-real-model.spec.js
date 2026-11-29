@@ -15,7 +15,7 @@ const { test, expect } = require("@playwright/test");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { launchApp, closeApp, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, galleryCards, showFacet } = require("./helpers/app");
 
 const NATIVE = path.resolve(__dirname, "..", "native");
 const MODELS = ["FaceEmbedding.mlpackage", "PetEmbedding.mlpackage"].map((name) => path.join(NATIVE, name, "Manifest.json"));
@@ -121,7 +121,7 @@ test.describe("pet recognition with the bundled pet model", () => {
   test("sea lions aren't dogs: the Pets filter shows only the cats and the dog", async () => {
     await ctx.window.getByRole("navigation").getByRole("button", { name: /All Assets/i }).first().click();
     await expect.poll(() => cards().count()).toBeGreaterThan(8);
-    if (!await ctx.window.getByTestId("filter-pets").isVisible()) await ctx.window.getByRole("button", { name: "Filters" }).click();
+    await showFacet(ctx.window, "pets");
     const chip = ctx.window.getByTestId("filter-pets");
     await chip.click();
     await expect(chip).toHaveText("Pets");

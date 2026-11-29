@@ -2,7 +2,7 @@
 // filters, through the real filter bar. Expected numbers come from the catalog.
 
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, mcpCall, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, mcpCall, galleryCards, showFacet } = require("./helpers/app");
 
 let ctx;
 const cards = () => galleryCards(ctx.window);
@@ -30,6 +30,8 @@ test("location: GPS, none, or either — with counts that add up to the library"
   expect(withGps).toBeGreaterThan(0);
   expect(none).toBeGreaterThan(0);
 
+  await showFacet(ctx.window, "location_source");
+  await showFacet(ctx.window, "text");
   await bar().getByRole("button", { name: "Location", exact: true }).click();
   // Options carry human labels, not the stored codes.
   await expect(option("none")).toContainText("No location");

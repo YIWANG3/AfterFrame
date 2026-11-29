@@ -5,7 +5,7 @@
 const path = require("path");
 const { execFileSync } = require("child_process");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, mcpCall, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, mcpCall, galleryCards, showFacet } = require("./helpers/app");
 
 let ctx;
 const cards = () => galleryCards(ctx.window);
@@ -46,6 +46,7 @@ test("a gradient photo is found by its own colour, and not by a far one", async 
 });
 
 test("pick a preset, type a hex, widen the tolerance", async () => {
+  await showFacet(ctx.window, "color");
   await bar().getByRole("button", { name: "Colour", exact: true }).click();
   await ctx.window.locator("[data-color-option='#5e35b1']").click(); // a preset purple
   await expect(cards()).toHaveCount(await browseLength({ color: "#5e35b1" }));

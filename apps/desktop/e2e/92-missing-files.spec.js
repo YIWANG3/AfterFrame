@@ -1,7 +1,7 @@
 // Missing originals, handled in bulk: photos whose files were moved or
-// deleted in Finder are a filter (the Missing files switch on the filter bar, offered
-// while something is missing), which File ▸ Verify Files' toast and the stats
-// page's "Missing from disk" row open on the library. It works in any place,
+// deleted in Finder are a filter (the Missing files switch, one tick away
+// under Add filter), which File ▸ Verify Files' toast and the stats page's
+// "Missing from disk" row turn on in the library. It works in any place,
 // a collection too. A view of missing photos has a bar to relink them from a
 // folder (each original looked for by name, linked only when its content
 // matches, the record kept: same id, rating, folder) or remove them from the
@@ -17,7 +17,7 @@ const { test, expect } = require("@playwright/test");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { launchApp, closeApp, byImagePath, importThroughToolbar, galleryCards, callToolOk, waitForMcp } = require("./helpers/app");
+const { launchApp, closeApp, byImagePath, importThroughToolbar, galleryCards, callToolOk, waitForMcp, showFacet } = require("./helpers/app");
 const { writeUniqueJpeg } = require("./helpers/images");
 
 test.describe("the Missing Originals view", () => {
@@ -118,10 +118,11 @@ test.describe("the Missing Originals view", () => {
     await expect(bar()).toContainText("Remove All from Library…");
   });
 
-  test("Add filter lists File without None here once something is missing", async () => {
+  test("Add filter lists Missing files without None here once something is missing", async () => {
     await filterBar().getByRole("button", { name: "Add filter", exact: true }).click();
     const row = w().locator("[data-facet-slot='missing']");
-    await expect(row).toHaveAttribute("aria-checked", "true");
+    // Not ticked: it is on the bar because it is filtering.
+    await expect(row).toHaveAttribute("aria-checked", "false");
     await expect(row).not.toHaveAttribute("data-unavailable", "true");
     await expect(row).not.toContainText("None here");
     await w().keyboard.press("Escape");
@@ -236,7 +237,7 @@ test.describe("the Missing Originals view", () => {
     await expect(w().getByTestId("gallery-title")).toHaveText("Missing");
     await expectShowing(["a", "b"]);
     await expect(bar()).toHaveCount(0);
-    if (!await filterBar().isVisible()) await w().getByRole("button", { name: "Filters" }).click();
+    await showFacet(w(), "missing");
     await expect(missingChip()).toHaveAttribute("aria-pressed", "false");
     await missingChip().click();
 

@@ -105,3 +105,11 @@ export function MatchModes({ modes, mode, onMode }) {
 // These are the facet chips' classes, which is also what the skin hangs the
 // glass pill on (index.css: `.flex-wrap.border-b button.rounded-md.border`).
 export const ACTION_CHIP = "flex h-6 items-center gap-1 rounded border border-border/70 bg-app px-2 text-[11px] text-muted transition-colors hover:border-border hover:text-text";
+
+// What a facet's panel says when the photos in view give it nothing to offer
+// (no camera data, a single ISO): its chip stays on the bar, ticked, and this
+// is the answer to opening it.
+export function EmptyNote({ children }) {
+  if (!children) return null;
+  return <div className="px-2 py-1 text-[11px] text-muted2" data-facet-empty="true">{children}</div>;
+}

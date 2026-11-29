@@ -1,7 +1,7 @@
 // A numeric facet: min + max sliders with editable value boxes.
 
 import { useTranslation } from "react-i18next";
-import Popover from "./Popover";
+import Popover, { EmptyNote } from "./Popover";
 import { SliderRow } from "../../ui";
 import { setOrDelete, fmtNum } from "./filterValues";
 
@@ -14,14 +14,14 @@ export const rangeOffers = (bounds) => {
 };
 
 // Min + Max sliders for a numeric facet. A value at a bound clears that side.
-// Without a range in view the facet is off the bar, unless it is filtering
-// (a smart collection's ISO rule over photos all shot at one ISO): then the
-// chip stays, with only Reset, so what narrows the grid can be seen and undone.
-export default function RangePopover({ label, bounds, step, minKey, maxKey, filters, onChange, prefix = "", suffix = "", decimals = 0 }) {
+// Without a range in view there is nothing to slide: filtering (a smart
+// collection's ISO rule over photos all shot at one ISO), the chip offers
+// only Reset, so what narrows the grid can be seen and undone.
+// Ticked on the bar but idle, it opens on `emptyNote` alone.
+export default function RangePopover({ label, bounds, step, minKey, maxKey, filters, onChange, prefix = "", suffix = "", decimals = 0, emptyNote }) {
   const { t } = useTranslation("nav");
   const active = filters[minKey] != null || filters[maxKey] != null;
   const spread = rangeOffers(bounds);
-  if (!spread && !active) return null;
   const lo = Number(bounds?.min);
   const hi = Number(bounds?.max);
   const vMin = filters[minKey] ?? lo;
@@ -37,6 +37,7 @@ export default function RangePopover({ label, bounds, step, minKey, maxKey, filt
 
   return (
     <Popover label={label} active={active} summary={summary} width={260}>
+      {!spread && !active && <EmptyNote>{emptyNote}</EmptyNote>}
       {spread && <div className="flex flex-col gap-2.5">
         <SliderRow compact label={t("filter.min")} labelClassName="w-7 shrink-0 uppercase tracking-wider" inputClassName="w-14"
           min={lo} max={hi} step={step} value={vMin} prefix={prefix} suffix={suffix} decimals={decimals}
