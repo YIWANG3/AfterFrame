@@ -206,15 +206,23 @@ export const scopeShowsMissingOnly = (scope) => !!scope && (
   (!scope.collectionId && scope.status === "missing") || filtersAskMissing(scope.filters) || rulesAskMissing(scope.base)
 );
 
-// The filters that find the rejected photos of a view: the view's own, with
-// the flag condition replaced by "rejected" (and no longer excluded).
-export function rejectedFilters(filters) {
-  const next = { ...(filters || {}), flag: "reject" };
-  const excluded = listOf(next.exclude).filter((name) => name !== "flag");
+// One facet set to one value, in the place the user is: the other conditions
+// stay, this facet becomes exactly the value, included (no longer excluded)
+// and, for a tag, on its own ("all of these" no longer applies). What a tag
+// or colour clicked outside the filter bar does (Inspector, lightbox, Tags
+// page, the search box's suggestions).
+export function filtersWith(filters, key, value) {
+  const next = { ...(filters || {}), [key]: value };
+  const excluded = listOf(next.exclude).filter((name) => name !== key);
   if (excluded.length) next.exclude = excluded;
   else delete next.exclude;
+  if (key === "tag") delete next.tag_match;
   return next;
 }
+
+// The filters that find the rejected photos of a view: the view's own, with
+// the flag condition replaced by "rejected".
+export const rejectedFilters = (filters) => filtersWith(filters, "flag", "reject");
 
 // Opening a smart collection: its rules become the base set, and the filter
 // bar starts EMPTY — picking a format in there narrows the collection, it does

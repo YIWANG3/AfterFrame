@@ -103,6 +103,30 @@ test("tags: any of the picked ones by default, all of them on request", async ()
   await expect(cards()).toHaveCount(2);
 });
 
+test("a tag clicked in the Inspector becomes the tag condition, included, though the bar was excluding one", async () => {
+  // Leave out the photos tagged neon.
+  await bar().getByRole("button", { name: "night", exact: true }).click();
+  await option("night").click();
+  await option("neon").click();
+  await ctx.window.locator("[data-facet-mode='exclude']").click();
+  await ctx.window.keyboard.press("Escape");
+  await expect(bar().getByRole("button", { name: "Without tag neon", exact: true })).toBeVisible();
+  await expect(cards()).toHaveCount((await browseLength({})) - 2);
+
+  // The photo tagged night alone is still in the grid; its night tag in the Inspector.
+  const nightOnly = await ctx.window.evaluate(async () => {
+    const bridge = window.mediaWorkspace;
+    const neon = new Set((await bridge.browseImages({ status: "all", filters: { tag: "neon" }, limit: 100 })).map((r) => r.asset_id));
+    return (await bridge.browseImages({ status: "all", filters: { tag: "night" }, limit: 100 })).find((r) => !neon.has(r.asset_id)).asset_id;
+  });
+  await ctx.window.locator(`[data-gallery-item='true'][data-asset-id='${nightOnly}']`).click();
+  await ctx.window.locator("[data-inspector-variant='panel']").getByTitle('Filter by "night"').click();
+  // Not "Without tag night": the photos tagged night.
+  await expect(bar().getByRole("button", { name: "night", exact: true })).toBeVisible();
+  await expect(bar().getByRole("button", { name: /^Without tag/ })).toHaveCount(0);
+  await expect(cards()).toHaveCount(await browseLength({ tag: "night" }));
+});
+
 test("a multi-value filter saves into a smart collection and comes back as one", async () => {
   await ctx.window.getByRole("button", { name: /^Clear/ }).click();
   await bar().getByRole("button", { name: "Camera", exact: true }).click();
