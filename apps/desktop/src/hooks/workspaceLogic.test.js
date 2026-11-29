@@ -11,6 +11,7 @@ import {
   filterItemsByQuery,
   filtersWith,
   hasRefinement,
+  refinementCount,
   rejectedFilters,
   scopeSelectsByFlag,
   scopeSelectsByTag,
@@ -384,6 +385,13 @@ describe("smart collections v2: exclude, rating, any-of groups", () => {
     expect(activeFilterCount({ rating_max: 0 })).toBe(1); // unrated is a condition, 0 is not "empty"
     expect(activeFilterCount({ any_of: [{ camera: "X" }, { tag: "night" }] })).toBe(1);
     expect(hasRefinement(scope({ filters: { exclude: "camera" } }))).toBe(false);
+  });
+
+  it("the search text is one more way of narrowing, counted beside the conditions", () => {
+    expect(refinementCount(scope({ query: "  " }))).toBe(0);
+    expect(refinementCount(scope({ query: "dusk" }))).toBe(1);
+    expect(refinementCount(scope({ query: "dusk", filters: { camera: "X", tag: ["a", "b"], tag_match: "all" } }))).toBe(3);
+    expect(hasRefinement(scope({ query: "dusk" }))).toBe(true);
   });
 
   it("saves groups without their empty members", () => {

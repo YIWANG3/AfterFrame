@@ -132,6 +132,30 @@ test("changing place clears the refinement, and the count follows the library", 
   await expect.poll(() => rowCount("Five stars")).toBe(before + 1);
 });
 
+test("the search is a condition too: the Filters button counts it, and Clear empties the search box with the filters", async () => {
+  const search = window.getByPlaceholder("Search", { exact: true });
+  const badge = window.locator("[data-filter-count]");
+  // One photo's file name narrows the grid without emptying it.
+  const term = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 1 })
+    .then((rows) => rows[0].image_path.split(/[\\/]/).pop().replace(/\.[^.]+$/, "")));
+  const found = await window.evaluate((q) => window.mediaWorkspace.browseImages({ status: "all", search: q, limit: 1000 }).then((rows) => rows.length), term);
+  const all = await browseCount({});
+  expect(found).toBeGreaterThan(0);
+  expect(found).toBeLessThan(all);
+  await search.fill(term);
+  await expect(cards()).toHaveCount(found);
+  await expect(badge).toHaveText("1");
+  await expect(actions().getByRole("button", { name: "Clear 1", exact: true })).toBeVisible();
+  // A condition on top: two.
+  await window.getByTitle("Rating ≥ 5").click();
+  await expect(badge).toHaveText("2");
+  await actions().getByRole("button", { name: "Clear 2", exact: true }).click();
+  await expect(search).toHaveValue("");
+  await expect(badge).toHaveCount(0);
+  await expect(actions()).toHaveCount(0);
+  await expect(cards()).toHaveCount(all);
+});
+
 test("inside a smart collection the filter bar starts empty and only narrows the view", async () => {
   await smartRow("Five stars").click();
   const all = await holds("Five stars");

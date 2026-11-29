@@ -56,7 +56,9 @@ const capable = (id) => {
 // `embedded`: one group inside the condition-groups dialog. It starts with
 // only its active facets showing ("Add condition" reveals the rest), keeps no
 // preferences, and has no actions, map chip or groups of its own.
-export default function FilterBar({ facetValues, facetsReady = true, filters, onChange, personGroup, onPersonGroup, facetScope, smart, folders = [], onEditGroups, onEditNames, embedded = false }) {
+// `searching`: the toolbar's search box narrows the view too, so Clear counts
+// it as one more condition and `onClear` empties it along with the filters.
+export default function FilterBar({ facetValues, facetsReady = true, filters, onChange, searching = false, onClear, personGroup, onPersonGroup, facetScope, smart, folders = [], onEditGroups, onEditNames, embedded = false }) {
   const { t, i18n } = useTranslation("nav");
   const f = filters || {};
   const cameras = facetValues?.cameras || [];
@@ -109,6 +111,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
     return folder?.path || folder?.name || String(value);
   };
   const activeCount = activeFilterCount(f);
+  const clearCount = activeCount + (searching && !embedded ? 1 : 0);
   // A client's list of picks, applied from "Find by List…" (FindByListDialog).
   const names = toList(f.name_contains);
 
@@ -519,16 +522,16 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
       />
       </div>
 
-      {!embedded && (activeCount > 0 || smart?.canSave || smart?.editing) && (
+      {!embedded && (clearCount > 0 || smart?.canSave || smart?.editing) && (
         <div data-filter-actions="true" className="filter-bar-actions flex shrink-0 items-center gap-1.5">
-          {activeCount > 0 && (
+          {clearCount > 0 && (
             <button
               type="button"
-              onClick={() => onChange({})}
+              onClick={() => (onClear ? onClear() : onChange({}))}
               className={ACTION_CHIP}
             >
               <X className="h-2.5 w-2.5" />
-              <span>{t("filter.clear", { count: activeCount })}</span>
+              <span>{t("filter.clear", { count: clearCount })}</span>
             </button>
           )}
           <SmartCollectionControls smart={smart} />
