@@ -109,11 +109,15 @@ async function pathDigest(targetPath) {
     if (!stat.isFile()) throw new Error("Model package contains an unsupported filesystem entry.");
     hash.update(`file:${relativePath}:${stat.size}\n`);
     totalBytes += stat.size;
+    // Done once the file is closed, not at "end", which comes first: the
+    // directory read here is often renamed next (fetch-models installs the
+    // model it has just hashed), and Windows refuses to rename a directory
+    // while a file in it is open.
     await new Promise((resolve, reject) => {
       const stream = fs.createReadStream(currentPath);
       stream.on("data", (chunk) => hash.update(chunk));
       stream.on("error", reject);
-      stream.on("end", resolve);
+      stream.on("close", resolve);
     });
   }
 

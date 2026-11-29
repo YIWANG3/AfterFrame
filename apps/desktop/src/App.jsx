@@ -38,7 +38,7 @@ import CollageOverlay from "./components/CollageOverlay";
 import DiscoverView, { prefetchDiscover } from "./components/DiscoverView";
 import FilterBar from "./components/FilterBar";
 import FilterGroupsDialog from "./components/FilterGroupsDialog";
-import { activeFilterCount } from "./hooks/workspaceLogic";
+import { activeFilterCount, filtersWith } from "./hooks/workspaceLogic";
 import MapDrawer from "./components/map/MapDrawer";
 import MapResizeHandle from "./components/map/MapResizeHandle";
 // The feature modules' library views (features/<id>/manifest.mjs
@@ -1437,12 +1437,12 @@ export default function App() {
     pushToast,
     onTagFilter: (tag) => {
       if (!tag) return;
-      workspace.setFilters({ ...(workspace.filters || {}), tag });
+      workspace.setFilters(filtersWith(workspace.filters, "tag", tag));
       setShowFilters(true);
     },
     onColorFilter: (hex) => {
       if (!hex) return;
-      workspace.setFilters({ ...(workspace.filters || {}), color: hex });
+      workspace.setFilters(filtersWith(workspace.filters, "color", hex));
       setShowFilters(true);
     },
   };
@@ -1565,8 +1565,7 @@ export default function App() {
               catalogRevision={workspace.catalogRevision}
               onOpenTag={(tag) => {
                 goToGallery();
-                clearPeopleGroupFilter();
-                workspace.setFilters({ ...(workspace.filters || {}), tag });
+                workspace.setFilters(filtersWith(clearPeopleGroupFilter(), "tag", tag));
                 setShowFilters(true);
               }}
               pushToast={pushToast}
@@ -1624,7 +1623,7 @@ export default function App() {
                 onFindByList={() => setFindListOpen(true)}
                 onPickTag={(tag) => {
                   workspace.setQuery("");
-                  workspace.setFilters({ ...(workspace.filters || {}), tag });
+                  workspace.setFilters(filtersWith(workspace.filters, "tag", tag));
                   setShowFilters(true);
                 }}
                 sort={workspace.sort}
