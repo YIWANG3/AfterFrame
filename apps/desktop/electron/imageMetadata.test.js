@@ -7,6 +7,8 @@ const sharp = require("sharp");
 const exifr = require("exifr");
 
 const { createImageMetadataWriter } = require("./imageMetadata");
+const { buildExifPayload } = require("./exif");
+const { MARKER, readJpegHeader } = require("./jpegSegments");
 
 const XMP = '<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>'
   + '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
@@ -123,4 +125,114 @@ test("a lossless render is encoded once: exact pixels as PNG, one JPEG pass at t
   const oncePass = await sharp(render).jpeg({ quality: 92 }).toBuffer();
   assert.ok((await decode(jpg)).equals(await decode(oncePass)), "not a single JPEG pass at quality 92");
   assert.equal((await exifr.parse(jpg)).Make, "TestMake");
+});
+
+// ── A canvas JPEG for a JPEG target: spliced, not re-encoded ────────────────
+
+const FULL_FIELDS = {
+  ...SOURCE_FIELDS,
+  camera_model: "TestCam X1 Mark II",
+  lens_model: "50mm F1.8",
+  capture_time: "2026-11-01T10:20:30",
+  gps_latitude: 40.7484,
+  gps_longitude: -73.9857,
+};
+
+function noise(width, height) {
+  return Buffer.from(Array.from({ length: width * height * 3 }, (_, i) => (i * 7919 + (i >> 5) * 31) % 251));
+}
+
+// What the editor's canvas hands over for a JPEG target. Chrome writes a JFIF
+// header (1:1 and no units, unless `jfif` says otherwise) and its sRGB profile
+// in front of the pixels; sharp writes no JFIF, so one is put in.
+async function canvasJpeg({ width = 64, height = 48, icc = "srgb", jfif = [0, 1, 1], extra = (p) => p } = {}) {
+  let pipeline = sharp(noise(width, height), { raw: { width, height, channels: 3 } });
+  if (icc) pipeline = pipeline.withIccProfile(icc);
+  const jpeg = await extra(pipeline).jpeg({ quality: 92 }).toBuffer();
+  const [units, x, y] = jfif;
+  const app0 = Buffer.from([0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, units, x >> 8, x & 255, y >> 8, y & 255, 0, 0]);
+  return Buffer.concat([jpeg.subarray(0, 2), app0, jpeg.subarray(2)]);
+}
+
+// The save as it was before the splice, and still is for everything else.
+function reencodeAsBefore(input, { exif, xmp }, format = "jpeg") {
+  let pipeline = sharp(input).withMetadata({ orientation: 1 });
+  if (exif) pipeline = pipeline.withExif(exif);
+  if (xmp) pipeline = pipeline.withXmp(xmp);
+  // A PNG has no quality: given one, sharp would quantise it to a palette.
+  return pipeline[format](format === "png" ? undefined : { quality: 92 }).toBuffer();
+}
+
+const isApp = (marker) => marker >= MARKER.APP0 && marker <= MARKER.APP15;
+const appSegments = (jpeg) => readJpegHeader(jpeg).segments.filter((s) => isApp(s.marker)).map((s) => s.bytes.toString("hex"));
+// Everything but the APPn segments: the tables, the frame header and the scan.
+function pixelData(jpeg) {
+  const header = readJpegHeader(jpeg);
+  return Buffer.concat([...header.segments.filter((s) => !isApp(s.marker)).map((s) => s.bytes), jpeg.subarray(header.scanStart)]);
+}
+const decode = async (input) => (await sharp(input).raw().toBuffer({ resolveWithObject: true })).data;
+
+test("a canvas JPEG keeps its pixels; its metadata segments are byte for byte the re-encode's", async (t) => {
+  const dir = tempDir(t);
+  t.mock.method(console, "warn", () => {});
+  const withXmp = await sourceWithXmp(dir);
+  const withoutXmp = path.join(dir, "plain-source.jpg");
+  await sharp({ create: { width: 8, height: 6, channels: 3, background: "#404040" } }).jpeg().toFile(withoutXmp);
+  const cases = [
+    { name: "EXIF with GPS, and XMP", source: withXmp, read: async () => FULL_FIELDS, exif: buildExifPayload(FULL_FIELDS), xmp: XMP },
+    { name: "EXIF, no XMP", source: withoutXmp, read: async () => SOURCE_FIELDS, exif: buildExifPayload(SOURCE_FIELDS), xmp: null },
+    { name: "sidecar failed: XMP only", source: withXmp, read: async () => { throw new Error("stopped"); }, exif: null, xmp: XMP },
+    { name: "no source: Orientation only", source: null, read: async () => FULL_FIELDS, exif: null, xmp: null },
+    { name: "a 300 dpi JFIF", source: withXmp, read: async () => FULL_FIELDS, exif: buildExifPayload(FULL_FIELDS), xmp: XMP, jfif: [1, 300, 300] },
+    { name: "no ICC profile", source: withXmp, read: async () => FULL_FIELDS, exif: buildExifPayload(FULL_FIELDS), xmp: XMP, icc: null },
+  ];
+  for (const [i, c] of cases.entries()) {
+    const input = await canvasJpeg({ width: 70 + i, height: 50, jfif: c.jfif, icc: c.icc === undefined ? "srgb" : c.icc });
+    const { writeImageWithSourceMetadata } = createImageMetadataWriter({ readSourceMetadata: c.read });
+    const target = path.join(dir, `canvas-${i}.jpg`);
+    await writeImageWithSourceMetadata(target, input, c.source, { quality: 92 });
+    const saved = fs.readFileSync(target);
+
+    assert.ok(pixelData(saved).equals(pixelData(input)), `${c.name}: the pixels were re-encoded`);
+    assert.ok((await decode(saved)).equals(await decode(input)), c.name);
+    const before = await reencodeAsBefore(input, c);
+    assert.deepEqual(appSegments(saved), appSegments(before), `${c.name}: metadata differs from the re-encode's`);
+    const exif = await exifr.parse(saved, { translateValues: false });
+    assert.equal(exif.Orientation, 1, c.name);
+    assert.equal(exif.ExifImageWidth, 70 + i, c.name);
+    assert.equal(exif.ExifImageHeight, 50, c.name);
+    assert.ok((await sharp(saved).metadata()).icc, `${c.name}: no ICC profile`);
+  }
+  const full = await exifr.parse(path.join(dir, "canvas-0.jpg"));
+  assert.equal(full.Model, "TestCam X1 Mark II");
+  assert.equal(full.LensModel, "50mm F1.8");
+  assert.ok(Math.abs(full.latitude - 40.7484) < 1e-4);
+  assert.match((await sharp(fs.readFileSync(path.join(dir, "canvas-0.jpg"))).metadata()).xmp.toString("utf8"), /xmp:Rating="4"/);
+});
+
+test("anything but a plain sRGB canvas JPEG for a JPEG target is re-encoded as before", async (t) => {
+  const dir = tempDir(t);
+  const sourcePath = await sourceWithXmp(dir);
+  const parts = { exif: buildExifPayload(SOURCE_FIELDS), xmp: XMP };
+  const { writeImageWithSourceMetadata } = createImageMetadataWriter({ readSourceMetadata: async () => SOURCE_FIELDS });
+  const jpegCases = {
+    "its own EXIF": await canvasJpeg({ extra: (p) => p.withExif({ IFD0: { Make: "Renderer" } }) }),
+    "its own XMP": await canvasJpeg({ extra: (p) => p.withXmp(XMP) }),
+    "a Display P3 profile": await canvasJpeg({ icc: "p3" }),
+    "CMYK": await canvasJpeg({ icc: null, extra: (p) => p.toColourspace("cmyk") }),
+    "a JFIF density in dots per cm": await canvasJpeg({ jfif: [2, 118, 118] }),
+  };
+  for (const [name, input] of Object.entries(jpegCases)) {
+    const target = path.join(dir, `${name}.jpg`);
+    await writeImageWithSourceMetadata(target, input, sourcePath, { quality: 92 });
+    assert.ok(fs.readFileSync(target).equals(await reencodeAsBefore(input, parts)), `${name}: not the re-encode`);
+  }
+  const canvas = await canvasJpeg();
+  for (const format of ["png", "webp"]) {
+    const target = path.join(dir, `canvas.${format}`);
+    await writeImageWithSourceMetadata(target, canvas, sourcePath, { quality: 92 });
+    // From a buffer: on Windows, sharp holding a WebP file open stops the cleanup deleting it.
+    assert.equal((await sharp(fs.readFileSync(target)).metadata()).format, format);
+    assert.ok(fs.readFileSync(target).equals(await reencodeAsBefore(canvas, parts, format)), `${format}: not the re-encode`);
+  }
 });

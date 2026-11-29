@@ -103,10 +103,11 @@ function register({
     if (!targetPath) throw new Error("Missing target path");
     addAllowedMediaDir?.(path.dirname(targetPath));
     const output = Buffer.from(arrayBuffer);
-    // sharp encodes to the target's format to add the metadata; without a
-    // quality it would use its default 80. Collages send a lossless PNG, so
-    // this is their only lossy pass (and a .png target stays lossless); the
-    // editor's canvas save still sends a 0.92 JPEG for a JPEG target.
+    // The editor's canvas save sends a 0.92 JPEG for a JPEG target: that is
+    // written as it is, the metadata spliced in. Anything else is encoded to
+    // the target's format at this quality (sharp's default would be 80).
+    // Collages send a lossless PNG, so this is their only lossy pass, and a
+    // .png target stays lossless.
     return await writeImageWithSourceMetadata(targetPath, output, sourceMetadataPath, { quality: 92 });
   });
 
