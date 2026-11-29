@@ -38,7 +38,7 @@ import CollageOverlay from "./components/CollageOverlay";
 import DiscoverView, { prefetchDiscover } from "./components/DiscoverView";
 import FilterBar from "./components/FilterBar";
 import FilterGroupsDialog from "./components/FilterGroupsDialog";
-import { activeFilterCount, filtersWith } from "./hooks/workspaceLogic";
+import { filtersWith, refinementCount } from "./hooks/workspaceLogic";
 import MapDrawer from "./components/map/MapDrawer";
 import MapResizeHandle from "./components/map/MapResizeHandle";
 // The feature modules' library views (features/<id>/manifest.mjs
@@ -1651,7 +1651,7 @@ export default function App() {
                 onToggleMap={mapDrawer.toggleMap}
                 showFilters={filterBarVisible}
                 onToggleFilters={() => setShowFilters((v) => !v)}
-                filterCount={activeFilterCount(workspace.filters)}
+                filterCount={refinementCount({ filters: workspace.filters, query: workspace.query })}
                 activityJobs={workspace.jobs}
                 lastFinishedJob={workspace.lastFinishedJob}
                 onCancelJob={workspace.cancelJob}
@@ -1664,6 +1664,8 @@ export default function App() {
                   facetsReady={workspace.facetsReady}
                   filters={workspace.filters}
                   onChange={workspace.setFilters}
+                  searching={!!workspace.query.trim()}
+                  onClear={workspace.clearRefinement}
                   personGroup={peopleGroup}
                   onPersonGroup={setPeopleGroup}
                   facetScope={workspace.facetScope}

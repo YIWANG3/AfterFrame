@@ -69,9 +69,13 @@ const FILTER_MODIFIER_KEYS = new Set(["tag_match", "color_tolerance", "in_collec
 export const activeFilterCount = (filters) => Object.entries(filters || {})
   .filter(([key, value]) => !FILTER_MODIFIER_KEYS.has(key) && !isEmptyValue(value)).length;
 
+// How many ways the user is narrowing the place they are in: each condition,
+// and the search text as one more. The toolbar's Filters button shows it, and
+// the filter bar's Clear clears all of it.
+export const refinementCount = (scope) => activeFilterCount(scope.filters) + (scope.query.trim() ? 1 : 0);
 // Is the user narrowing the place they are in? Drives "the filter bar cannot be
 // hidden while it is filtering" and which actions the bar offers.
-export const hasRefinement = (scope) => !!scope.query.trim() || activeFilterCount(scope.filters) > 0;
+export const hasRefinement = (scope) => refinementCount(scope) > 0;
 
 // Is the grid showing less than the whole library — another view, a folder, a
 // smart collection, a search or a filter? Then a photo found here can be shown

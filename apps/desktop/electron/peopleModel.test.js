@@ -137,6 +137,26 @@ test("pathDigest covers names and contents, and refuses symlinks", async (t) => 
   await assert.rejects(pathDigest(model), /symbolic links/);
 });
 
+// A read stream emits "end" before its file is closed. pathDigest waits for
+// the close: fetch-models renames the directory it has just hashed, and
+// Windows refuses that while a file in it is open (CI, 2026-11-28). Each
+// close here is held back 30 ms, so a digest that resolved at "end" would
+// resolve with a file still open.
+test("pathDigest resolves only once every file it read is closed", async (t) => {
+  const model = fakeModel(path.join(tempDir(t), "A.mlpackage"));
+  fs.mkdirSync(path.join(model, "Data"));
+  fs.writeFileSync(path.join(model, "Data", "weights.bin"), "weights");
+  const realClose = fs.close;
+  const open = new Set();
+  t.mock.method(fs, "close", (fd, callback) => {
+    open.add(fd);
+    setTimeout(() => realClose(fd, (error) => { open.delete(fd); callback?.(error); }), 30);
+  });
+  await pathDigest(model);
+  assert.ok(fs.close.mock.callCount() >= 2, "every file read is closed through fs.close");
+  assert.equal(open.size, 0, "a file was still open when pathDigest resolved");
+});
+
 test("with no model chosen, the bundled one is active", (t) => {
   const people = registerPeople(t);
   const state = people.state();

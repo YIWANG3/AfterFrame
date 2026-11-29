@@ -26,6 +26,11 @@ const SLICE_LIMIT = 400;
 const MEMORY_LIMIT = 12;
 const PLACE_MIN_PHOTOS = 5;
 
+// 有配对 RAW is the filter bar's Paired RAW: yes, so it counts a camera's
+// RAW+JPG shown as one photo as well as a RAW added as a source (status
+// "matched" knew only the latter).
+const RAW_PAIRS = { has_raw: true };
+
 // ── Page data cache ──
 // The view is unmounted on every switch away, so without this each visit
 // re-ran the sidecar's place clustering (~1s) and three cover queries. Keyed
@@ -49,10 +54,14 @@ async function loadPageData() {
       .catch(() => ({ places: [], memories: [] })),
     // Pinned covers: newest import for 最近添加 / 有配对 RAW, the best-rated photo
     // for 已评分 — the tile should show the library's favourite, not the last one.
-    Promise.all([["recent", undefined], ["rated", "rating-desc"], ["matched", undefined]].map(([status, sort]) =>
-      api.browseImages({ status, limit: 1, offset: 0, sort })
-        .then((rows) => [status, Array.isArray(rows) ? rows[0] || null : null])
-        .catch(() => [status, null]),
+    Promise.all([
+      ["recent", { status: "recent" }],
+      ["rated", { status: "rated", sort: "rating-desc" }],
+      ["raw", { status: "all", sort: "imported-desc", filters: RAW_PAIRS }],
+    ].map(([key, query]) =>
+      api.browseImages({ ...query, limit: 1, offset: 0 })
+        .then((rows) => [key, Array.isArray(rows) ? rows[0] || null : null])
+        .catch(() => [key, null]),
     )).then(Object.fromEntries),
   ]);
   let months = [];
@@ -227,7 +236,7 @@ export default function DiscoverView({
   const pinned = [
     { key: "recent", label: t("discover.recentTitle"), cover: thumb(pinnedCovers.recent), onClick: () => onOpen?.({ status: "recent" }) },
     { key: "rated", label: t("discover.pinRated"), cover: thumb(pinnedCovers.rated), onClick: () => onOpen?.({ status: "rated" }) },
-    { key: "raw", label: t("discover.pinRaw"), cover: thumb(pinnedCovers.matched), onClick: () => onOpen?.({ status: "matched" }) },
+    { key: "raw", label: t("discover.pinRaw"), cover: thumb(pinnedCovers.raw), onClick: () => onOpen?.({ filters: RAW_PAIRS }) },
   ].filter((tile) => tile.cover);
 
   const openMemory = (m) => onOpen?.({ filters: { date_from: m.date_from, date_to: m.date_to, geo: geoFilterFor(m, nameOf(m)) } });

@@ -816,6 +816,14 @@ export default function useWorkspace({ pushToast, onShowMissing } = {}) {
     updateScope({ filters: nextFilters && typeof nextFilters === "object" ? nextFilters : {} });
   }
 
+  // The filter bar's Clear: every condition and the search text, in one scope
+  // change (one browse), with a search still debouncing called off.
+  function clearRefinement() {
+    clearTimeout(searchTimerRef.current);
+    setTypedQuery("");
+    updateScope({ filters: {}, query: "" });
+  }
+
   // Status/summary/roots/tasks/collections, then the gallery. `scope` is
   // explicit when the caller has just changed it (switchCatalog) — the
   // rendered value would still be the old one. Every browse supersedes the
@@ -984,6 +992,7 @@ export default function useWorkspace({ pushToast, onShowMissing } = {}) {
     setQuery: setTypedQuery,
     filters: scope.filters,
     setFilters: applyFilters,
+    clearRefinement,
     activeCollectionId: scope.collectionId,
     activeFolderPath: scope.folderPath || null,
     openFolder,
