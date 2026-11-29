@@ -126,6 +126,22 @@ test("rating the photo rates the RAW too; the Inspector names the RAW file, with
   await ctx.window.getByRole("button", { name: /All Assets/i }).first().click();
 });
 
+test("Discover's Has Paired RAW counts the pair: it opens All Assets with Paired RAW, and the pair is in it", async () => {
+  const rows = await shoot();
+  const jpg = rows.get("DSC_0001.JPG");
+  await ctx.window.getByRole("navigation").first().getByRole("button", { name: "Discover" }).click();
+  const tile = ctx.window.getByRole("button", { name: "Has Paired RAW", exact: true });
+  await expect(tile).toBeVisible({ timeout: 10_000 });
+  await tile.click();
+  // The filter bar's condition, not a place of its own.
+  await expect(ctx.window.getByTestId("gallery-title")).toHaveText("All Assets");
+  const bar = ctx.window.locator("[data-filter-bar]");
+  await expect(bar.getByRole("button", { name: "Has paired RAW", exact: true })).toBeVisible();
+  await expect(card(jpg.asset_id)).toBeVisible({ timeout: 10_000 });
+  await expect(card(rows.get("DSC_0002.DNG").asset_id)).toHaveCount(0);
+  await bar.getByRole("button", { name: /^Clear/ }).click();
+});
+
 test("shown separately, both photos are there with their stars, and merging folds them again", async () => {
   const { pair_raw_asset_id: rawId, asset_id: jpgId } = (await shoot()).get("DSC_0001.JPG");
   await setMergedInSettings(false);
