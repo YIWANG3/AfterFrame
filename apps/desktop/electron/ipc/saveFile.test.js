@@ -243,3 +243,39 @@ test("a straightened save keeps the crop centred and has no empty corner", async
     }
   }
 });
+
+// The save and folder dialogs speak the app's language: a caller may name its
+// own title or button (the collage's "Save Collage"), and the rest come from
+// the main-process dictionary (../i18n), not English literals.
+test("pick-save-path and pick-directory label their dialogs in the app's language", async () => {
+  const handlers = {};
+  const shown = [];
+  register({
+    ipcMain: { handle(name, fn) { handlers[name] = fn; } },
+    dialogs: {
+      showSaveDialogFor: async (_event, options) => { shown.push(options); return { canceled: true }; },
+      showOpenDialogFor: async (_event, options) => { shown.push(options); return { canceled: true }; },
+    },
+    rootDir: os.tmpdir(),
+    writeImageWithSourceMetadata: async () => {},
+    media: { addAllowedMediaDir: () => {} },
+    t: () => (key) => `zh:${key}`,
+  });
+
+  await handlers["workspace:pick-save-path"]({}, { defaultPath: "a.jpg" });
+  await handlers["workspace:pick-save-path"]({}, { defaultPath: "b.jpg", title: "保存拼图" });
+  await handlers["workspace:pick-directory"]({}, {});
+  assert.deepEqual(shown.map(({ title, buttonLabel }) => [title, buttonLabel]), [
+    ["zh:dialog.saveImageTitle", "zh:dialog.saveImageButton"],
+    ["保存拼图", "zh:dialog.saveImageButton"],
+    ["zh:dialog.exportFolderTitle", "zh:dialog.exportFolderButton"],
+  ]);
+});
+
+test("every dialog label the save IPC asks for is in both dictionaries", () => {
+  const keys = ["saveImageTitle", "saveImageButton", "exportFolderTitle", "exportFolderButton"];
+  for (const locale of ["en", "zh-CN"]) {
+    const dictionary = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "i18n", "locales", locale, "dialog.json"), "utf-8"));
+    for (const key of keys) assert.ok(dictionary[key], `${locale}/dialog.json lacks ${key}`);
+  }
+});

@@ -547,7 +547,8 @@ const CollageCanvas = forwardRef(function CollageCanvas(
     };
   }, [template, gap, padding, exportWidth, selectedIdx, snapGuides.x, snapGuides.y, mode, getState, setState, emitSelectedState, redraw]);
 
-  // Keyboard: arrows nudge selected cell pan, esc deselects
+  // Keyboard: arrows nudge selected cell pan. Esc is the collage layer's: it
+  // deselects through deselect() once nothing is open above the canvas.
   useEffect(() => {
     if (selectedIdx < 0) return;
     function onKey(e) {
@@ -555,10 +556,6 @@ const CollageCanvas = forwardRef(function CollageCanvas(
       // Arrows in the panel's number fields step the field, not the photo.
       const tag = e.target?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || e.target?.isContentEditable) return;
-      if (e.key === "Escape") {
-        setSelectedIdx(-1);
-        return;
-      }
       const step = e.shiftKey ? 1 : 8;
       let dx = 0, dy = 0;
       if (e.key === "ArrowLeft") dx = -step;

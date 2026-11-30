@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import TEMPLATES, { getAllTemplateCounts, getTemplatesForCount } from "./collageTemplates";
+import en from "../../i18n/locales/en/collage.json";
+import zh from "../../i18n/locales/zh-CN/collage.json";
 
 // The layout engine tiles the canvas with rectangles and nothing else: every
 // template must have exactly `count` cells that cover the canvas once, with
@@ -77,5 +79,21 @@ describe("collage templates", () => {
     expect(getTemplatesForCount(13)).toBe(TEMPLATES[12]);
     expect(getTemplatesForCount(0)).toBe(TEMPLATES[2]);
     expect(getTemplatesForCount(7)).toBe(TEMPLATES[7]);
+  });
+});
+
+// A layout's name is its tooltip in the panels: every template has one in
+// both languages. The English one is the template's own `name` (what the MCP
+// lists to agents), so the two cannot drift apart.
+describe("collage template names", () => {
+  const all = Object.values(TEMPLATES).flat();
+
+  it("are in the English and Chinese locales, English matching the template", () => {
+    for (const tmpl of all) {
+      expect(en.templates[tmpl.id], tmpl.id).toBe(tmpl.name);
+      expect(zh.templates[tmpl.id], tmpl.id).toBeTruthy();
+    }
+    expect(Object.keys(en.templates).sort()).toEqual(all.map((t) => t.id).sort());
+    expect(Object.keys(zh.templates).sort()).toEqual(all.map((t) => t.id).sort());
   });
 });

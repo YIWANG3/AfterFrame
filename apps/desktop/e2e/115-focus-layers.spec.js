@@ -206,7 +206,7 @@ test("in the editor, Escape closes the color picker and not the editor", async (
   const layer = await window.evaluate(() => window.__afterframeTest.addTextLayer("Focus"));
   await window.evaluate((id) => window.__afterframeTest.selectLayers([id]), layer.id);
   await window.getByTitle("Edit color").first().click();
-  const picker = window.getByTestId("color-picker");
+  const picker = window.getByTestId("color-picker-popover");
   await expect(picker).toBeVisible();
 
   await window.keyboard.press("Escape");
@@ -238,6 +238,8 @@ test("in the collage, Escape closes the cell menu and not the collage", async ()
   await expect(menu).toHaveCount(0);
   await expect(canvas).toBeVisible();
 
-  await window.keyboard.press("Escape");
+  // Then one step at a time (45-collage-single has the steps): a selected
+  // cell, and only then the collage.
+  for (let i = 0; i < 3 && (await canvas.count()); i++) await window.keyboard.press("Escape");
   await expect(canvas).toHaveCount(0);
 });

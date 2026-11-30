@@ -17,7 +17,8 @@ export const ASPECT_OPTIONS = [
   { value: 3 / 2, label: "3:2" },
   { value: 16 / 9, label: "16:9" },
   { value: 9 / 16, label: "9:16" },
-  { value: 9 / 19.5, label: "Full" },
+  // A phone screen's shape: named, not numbered (collage.json ratioFull).
+  { value: 9 / 19.5, label: "Full", labelKey: "ratioFull" },
 ];
 
 const BG_PRESETS = [
@@ -37,7 +38,8 @@ export const MAX_SPACING_PX = 2000;
  * a long selection doesn't push the rest of the panel out of reach.
  */
 // `onShuffle`: a random order of the pool; the button shows from two images.
-export function ImagesSection({ images, onRemove, onAdd, onShuffle = null, maxListHeight = 264 }) {
+// `drawnCount`: rows past it are photos the layout leaves out, shown dimmed.
+export function ImagesSection({ images, onRemove, onAdd, onShuffle = null, drawnCount = Infinity, maxListHeight = 264, children = null }) {
   const { t } = useTranslation("collage");
   const shuffle = onShuffle && images.length > 1 ? (
     <button
@@ -57,19 +59,21 @@ export function ImagesSection({ images, onRemove, onAdd, onShuffle = null, maxLi
         {images.map((item, i) => {
           const src = item.preview_path || item.image_preview_path || item.image_path;
           const name = fileName(item.image_path || item.stem || "");
+          const leftOut = i >= drawnCount;
           return (
             <div
               key={item.asset_id || i}
+              data-left-out={leftOut || undefined}
               className="group flex items-center gap-2 rounded-md px-1.5 py-1 hover:bg-hover/60"
             >
               {src && (
                 <img
                   src={localFileUrl(src)}
                   alt=""
-                  className="h-8 w-8 shrink-0 rounded object-cover"
+                  className={cx("h-8 w-8 shrink-0 rounded object-cover", leftOut && "opacity-40")}
                 />
               )}
-              <span className="min-w-0 flex-1 truncate text-[11px] text-muted">{name}</span>
+              <span className={cx("min-w-0 flex-1 truncate text-[11px]", leftOut ? "text-muted2" : "text-muted")}>{name}</span>
               <button
                 type="button"
                 className="rounded p-0.5 text-muted2 opacity-0 transition-opacity group-hover:opacity-100 hover:text-text"
@@ -82,6 +86,7 @@ export function ImagesSection({ images, onRemove, onAdd, onShuffle = null, maxLi
           );
         })}
       </div>
+      {children}
       <button
         type="button"
         className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-border/60 py-2 text-[11px] text-muted transition-colors hover:border-border hover:text-text"
@@ -157,6 +162,7 @@ function TemplateThumb({ tmpl, ratio = 1, isActive }) {
 }
 
 export function TemplateGrid({ templates, activeId, ratio, onSelect }) {
+  const { t } = useTranslation("collage");
   return (
     <div className="grid grid-cols-5 gap-0.5">
       {templates.map((tmpl) => (
@@ -165,7 +171,7 @@ export function TemplateGrid({ templates, activeId, ratio, onSelect }) {
           type="button"
           className="flex items-center justify-center h-10 w-10 hover:opacity-70 transition-opacity"
           onClick={() => onSelect(tmpl)}
-          title={tmpl.name}
+          title={t(`templates.${tmpl.id}`, { defaultValue: tmpl.name })}
         >
           <TemplateThumb tmpl={tmpl} ratio={ratio} isActive={tmpl.id === activeId} />
         </button>
@@ -224,7 +230,7 @@ export function CanvasSection({ canvas, exportWidth }) {
                 on={Math.abs(canvasRatio - opt.value) < 0.01}
                 onClick={() => { onCanvasRatioChange(opt.value); setCustomRatioW(""); setCustomRatioH(""); }}
               >
-                {opt.label}
+                {opt.labelKey ? t(opt.labelKey) : opt.label}
               </Chip>
             ))}
           </div>
@@ -308,11 +314,14 @@ export function CanvasSection({ canvas, exportWidth }) {
             </button>
           </div>
           {showColorPicker && (
+            // The background is drawn opaque (the export is a JPEG, or a PNG
+            // with no alpha), so the picker has no opacity to offer.
             <ColorPickerPopover
               color={bgColor}
               onChange={onBgColorChange}
               onClose={() => setShowColorPicker(false)}
               anchorEl={customColorBtnRef.current}
+              showOpacity={false}
             />
           )}
         </div>

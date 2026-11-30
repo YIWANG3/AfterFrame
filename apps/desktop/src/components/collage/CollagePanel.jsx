@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Plus, X, Crosshair, RotateCcw, Minus } from "lucide-react";
 import { Button, SliderRow } from "../../ui";
 import { getTemplatesForCount } from "./collageTemplates";
+import { MAX_TEMPLATE_COUNT } from "./collageBatch";
 import { PanelLabel, Section, TemplateGrid, CanvasSection, CoverageCheck, ExportWidthChips, ImagesSection } from "./PanelControls";
 
 export default function CollagePanel({
@@ -22,6 +23,9 @@ export default function CollagePanel({
   onCenterSelected,
   onResetSelected,
   onDeselect,
+  // Photos past the largest layout's cells: not drawn, not exported.
+  leftOut = 0,
+  onSwitchToBatch,
 }) {
   const { t } = useTranslation("collage");
   const templates = useMemo(() => getTemplatesForCount(images.length), [images.length]);
@@ -38,7 +42,21 @@ export default function CollagePanel({
         onRemove={(_item, i) => removeImage(i)}
         onAdd={onAddImages}
         onShuffle={onShuffle}
-      />
+        drawnCount={images.length - leftOut}
+      >
+        {leftOut > 0 && (
+          <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-warn" data-testid="collage-single-limit">
+            <span className="min-w-0">{t("singleLimit", { max: MAX_TEMPLATE_COUNT })}</span>
+            <button
+              type="button"
+              className="shrink-0 rounded px-1.5 py-0.5 text-text transition-colors hover:bg-hover"
+              onClick={onSwitchToBatch}
+            >
+              {t("switchToBatch")}
+            </button>
+          </div>
+        )}
+      </ImagesSection>
 
       {selectedCellIdx >= 0 && (
         <div className="border-b border-border/60 bg-app/40 px-4 py-3">
