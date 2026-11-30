@@ -1,7 +1,8 @@
 // Pure collage-rendering primitives, shared by the interactive CollageCanvas
-// and the agent render bridge (MCP render_collage). Extracted so both paths
-// draw with EXACTLY the same code — the UI's export and an agent's export of
-// the same inputs are pixel-identical.
+// and the agent render bridge (MCP render_collage), so both paths lay out and
+// draw with the same code. What each cell is drawn FROM is each caller's
+// choice: the canvas's export reads an original only where the HD preview is
+// too small (./collageExportSources.js), render_collage reads originals.
 
 function getDrawSize(img, cellW, cellH, zoom) {
   const imgAspect = img.naturalWidth / img.naturalHeight;
@@ -73,6 +74,20 @@ export function getImageRect(img, cellRect, pan, zoom) {
   return { x: x + (w - drawW) / 2 + pan.x, y: y + (h - drawH) / 2 + pan.y, w: drawW, h: drawH };
 }
 
+// Draws `img` to fill `draw`. An export may hand in a region image instead
+// (./collageExportSources.js): `source` is only the part of the photo that
+// shows, at `region` (fractions of the photo), and `naturalWidth` /
+// `naturalHeight` are those of the image it stands in for, so the geometry
+// is that image's.
+function drawSource(ctx, img, draw) {
+  const r = img.region;
+  if (!r) {
+    ctx.drawImage(img, draw.x, draw.y, draw.w, draw.h);
+    return;
+  }
+  ctx.drawImage(img.source, draw.x + r.x * draw.w, draw.y + r.y * draw.h, r.w * draw.w, r.h * draw.h);
+}
+
 export function drawCellImage(ctx, img, cellRect, pan, zoom, borderRadius) {
   const { x, y, w, h } = cellRect;
   ctx.save();
@@ -84,8 +99,7 @@ export function drawCellImage(ctx, img, cellRect, pan, zoom, borderRadius) {
     ctx.rect(x, y, w, h);
     ctx.clip();
   }
-  const draw = getImageRect(img, cellRect, pan, zoom);
-  ctx.drawImage(img, draw.x, draw.y, draw.w, draw.h);
+  drawSource(ctx, img, getImageRect(img, cellRect, pan, zoom));
   ctx.restore();
 }
 
@@ -148,8 +162,7 @@ function weightedCell(img, reach, state, sx, sy, quality) {
   g.imageSmoothingEnabled = true;
   g.imageSmoothingQuality = quality;
   g.setTransform(sx, 0, 0, sy, -devX, -devY);
-  const draw = getImageRect(img, reach, state.pan, state.zoom);
-  g.drawImage(img, draw.x, draw.y, draw.w, draw.h);
+  drawSource(g, img, getImageRect(img, reach, state.pan, state.zoom));
   // The weight: alpha 0 at a shared edge, 1 a ramp in, kept at 1 to an
   // outer edge. Two ramps on one axis that would cross are shortened to
   // meet (a blend wider than the cell). Both neighbours evaluate their ramp

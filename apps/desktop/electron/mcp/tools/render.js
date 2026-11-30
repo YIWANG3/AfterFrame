@@ -23,7 +23,8 @@ module.exports = (ctx) => {
     {
       name: "render_collage",
       description:
-        "Compose photos into collage pages — the same renderer as the app's collage tool, pixel-identical. " +
+        "Compose photos into collage pages with the app's collage renderer: the same layouts and drawing as its " +
+        "collage tool. Each cell is drawn from the photo's original file (a RAW from its HD preview). " +
         "Without per_page: ONE page from all asset_ids (2-12). With per_page: batch mode — assets are chunked " +
         "into pages of that size. template_id (see get_editor_capabilities) must match the per-page photo " +
         "count; omit it for the default layout. Each page is saved as a new catalog asset linked to its " +

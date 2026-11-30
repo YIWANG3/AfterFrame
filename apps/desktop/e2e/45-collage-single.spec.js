@@ -583,3 +583,155 @@ test("a collage made inside a folder joins that folder while the box is ticked",
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// Deterministic noise in 2 × 2 blocks: detail the HD preview, a third of the
+// photo's size, can't keep. Rendered to pixels first: in one sharp pipeline a
+// rotate runs before the resize, whatever the order of the calls.
+async function noisePhoto(seed, width, height) {
+  const w = width / 2;
+  const h = height / 2;
+  const buf = Buffer.alloc(w * h * 3);
+  let s = seed >>> 0;
+  for (let i = 0; i < buf.length; i++) {
+    s ^= s << 13; s >>>= 0;
+    s ^= s >>> 17;
+    s ^= s << 5; s >>>= 0;
+    buf[i] = 40 + (s % 176);
+  }
+  const pixels = await sharp(buf, { raw: { width: w, height: h, channels: 3 } }).resize(width, height, { kernel: "nearest" }).raw().toBuffer();
+  return sharp(pixels, { raw: { width, height, channels: 3 } });
+}
+
+// How close two same-size RGB buffers are, in dB.
+function psnr(a, b) {
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) {
+    const d = a[i] - b[i];
+    sum += d * d;
+  }
+  return 10 * Math.log10((255 * 255) / (sum / a.length));
+}
+
+// Mean step between horizontal neighbours: how much fine detail there is.
+function detail(buf, width) {
+  let sum = 0;
+  let n = 0;
+  for (let i = 3; i < buf.length; i++) {
+    if ((i / 3) % width < 1) continue;
+    sum += Math.abs(buf[i] - buf[i - 3]);
+    n++;
+  }
+  return sum / n;
+}
+
+// The export drew every cell from its HD preview, 2000 px on the long edge:
+// a 4096 Left / Right stretched it three times over. A cell the preview
+// leaves short is drawn from the original now, framed as on screen and
+// upright; a photo whose original has gone still exports, from its preview.
+test("a 4096 export draws each cell its preview leaves short from the original, and from the preview once the original is gone", async () => {
+  test.setTimeout(240_000);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-collage-originals-"));
+  // A photo stored on its side (EXIF orientation 6, as a phone writes it) and
+  // an upright one, both 6400 × 4096 as shown: in a 2048 × 4096 cell each is
+  // drawn at exactly its own size, at x = -2176, so the cell is the original's
+  // pixels one to one, where its 2000 × 1280 HD preview is stretched 3.2 times.
+  const turned = path.join(dir, "turned-original.jpg");
+  const upright = path.join(dir, "upright-original.jpg");
+  const gone = `${turned}.away`;
+  const logs = [];
+  const onConsole = (msg) => { if (msg.text().startsWith("[Collage]")) logs.push(msg.text()); };
+  ctx.window.on("console", onConsole);
+  try {
+    await (await noisePhoto(7, 6400, 4096)).rotate(270).withMetadata({ orientation: 6 }).jpeg({ quality: 95 }).toFile(turned);
+    await (await noisePhoto(11, 6400, 4096)).jpeg({ quality: 95 }).toFile(upright);
+    expect(await sharp(turned).metadata()).toMatchObject({ width: 4096, height: 6400, orientation: 6 });
+    const assetId = (file) => ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p).then((d) => d?.asset_id || null), file);
+    const ids = [];
+    for (const file of [turned, upright]) {
+      await ctx.window.evaluate((p) => window.mediaWorkspace.quickRegister(p, null), file);
+      await expect.poll(() => assetId(file), { timeout: 15_000 }).toBeTruthy();
+      ids.push(await assetId(file));
+    }
+    await ctx.window.getByTitle("New collection").click();
+    const nameInput = ctx.window.getByRole("navigation").locator("input");
+    await nameInput.fill("Big originals");
+    await nameInput.press("Enter");
+    await expect(ctx.window.getByRole("button", { name: /^Big originals/ })).toBeVisible();
+    await ctx.window.evaluate(async (assetIds) => {
+      const bridge = window.mediaWorkspace;
+      const folder = (await bridge.listCollections()).find((c) => c.name === "Big originals");
+      await bridge.collectionAddItems(folder.collection_id, assetIds);
+    }, ids);
+    await ctx.window.getByRole("button", { name: /^Big originals/ }).click();
+    await expect(cards()).toHaveCount(2);
+    await openSingleCollage();
+    await ctx.window.getByTitle("Left / Right", { exact: true }).click();
+    await expect(ctx.window.getByTestId("collage-canvas-reset")).toHaveCount(0);
+    const order = await imageRows().allInnerTexts();
+    const files = order.map((text) => [turned, upright].find((f) => text.includes(path.basename(f))));
+    expect(files.every(Boolean)).toBe(true);
+
+    const exportPng = async (name) => {
+      const out = path.join(dir, name);
+      await ctx.app.evaluate(({ dialog }, filePath) => {
+        dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+      }, out);
+      await expect(ctx.window.getByRole("button", { name: "Export", exact: true })).toBeEnabled();
+      await ctx.window.getByRole("button", { name: "Export", exact: true }).click();
+      await expect(exportedToast(out)).toBeVisible({ timeout: 60_000 });
+      const { data, info } = await sharp(out).raw().toBuffer({ resolveWithObject: true });
+      expect([info.width, info.height, info.channels]).toEqual([4096, 4096, 3]);
+      return data;
+    };
+    // A cell of the export, and the same cell cut from the original (sharp,
+    // upright) and from its HD preview stretched to the original's size.
+    // Compared away from the cell's edges.
+    const inner = { left: 128, top: 256, width: 2048 - 256, height: 4096 - 512 };
+    const cellOf = (png, i) => sharp(png, { raw: { width: 4096, height: 4096, channels: 3 } })
+      .extract({ left: i * 2048 + inner.left, top: inner.top, width: inner.width, height: inner.height }).raw().toBuffer();
+    const drawnFrom = (source) => sharp(source).rotate().resize(6400, 4096).extract({ left: 2176, top: 0, width: 2048, height: 4096 })
+      .raw().toBuffer().then((buf) => sharp(buf, { raw: { width: 2048, height: 4096, channels: 3 } }).extract(inner).raw().toBuffer());
+    const hdOf = (file) => ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p).then((d) => d.image_preview_hd_path || d.preview_hd_path), file);
+    const report = [];
+    const refs = [];
+    const judge = async (png, i, label) => {
+      const cell = await cellOf(png, i);
+      const scores = {
+        vsOriginal: psnr(cell, refs[i].original), vsHd: psnr(cell, refs[i].hd),
+        detail: detail(cell, inner.width) / detail(refs[i].original, inner.width),
+      };
+      report.push(`${label} cell ${i} (${path.basename(files[i])}): ${scores.vsOriginal.toFixed(1)} dB vs original, ${scores.vsHd.toFixed(1)} dB vs HD, detail ${scores.detail.toFixed(2)}`);
+      return scores;
+    };
+
+    const first = await exportPng("from-originals.png");
+    expect(logs, logs.join("\n")).toContainEqual(expect.stringContaining("cells 0, 1 drawn from originals"));
+    // The HD previews exist now: the export waited for them.
+    for (const file of files) refs.push({ original: await drawnFrom(file), hd: await drawnFrom(await hdOf(file)) });
+    for (const i of [0, 1]) {
+      const s = await judge(first, i, "originals");
+      // The original's own pixels, upright, where the photo lands on screen.
+      expect(s.vsOriginal, report.join("\n")).toBeGreaterThan(40);
+      expect(s.vsOriginal, report.join("\n")).toBeGreaterThan(s.vsHd + 10);
+      expect(s.detail, report.join("\n")).toBeGreaterThan(0.95);
+    }
+
+    // The sideways photo's original is gone (an external drive unplugged):
+    // that cell exports from its preview, the other still from its original.
+    fs.renameSync(turned, gone);
+    const missing = files.indexOf(turned);
+    const mark = logs.length;
+    const second = await exportPng("original-gone.png");
+    expect(logs.slice(mark), logs.join("\n")).toContainEqual(expect.stringContaining(`cells ${1 - missing} drawn from originals`));
+    const fromPreview = await judge(second, missing, "gone");
+    expect(fromPreview.vsHd, report.join("\n")).toBeGreaterThan(fromPreview.vsOriginal + 10);
+    expect(fromPreview.detail, report.join("\n")).toBeLessThan(0.5);
+    const kept = await judge(second, 1 - missing, "gone");
+    expect(kept.vsOriginal, report.join("\n")).toBeGreaterThan(40);
+  } finally {
+    ctx.window.off("console", onConsole);
+    if (fs.existsSync(gone)) fs.renameSync(gone, turned);
+    await ctx.window.keyboard.press("Escape");
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
