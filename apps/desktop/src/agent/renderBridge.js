@@ -25,6 +25,7 @@ import { exifFromItem } from "../components/editor/state/useFrameTool";
 import { isUserTemplate, logoElementOf, renderUserTemplate, templateTextLayers } from "../components/editor/frameUserTemplates";
 import { prepareMockup } from "../components/editor/render/mockupRender";
 import { ensurePersonalLogos, isPersonalLogoRef, personalLogoKey } from "../components/editor/render/personalLogos";
+import { FRAME_RATIOS, frameCameras, hasFrameOptions, withFrameOptions } from "./frameOptions";
 import api from "../api";
 
 function loadImage(filePath) {
@@ -205,13 +206,20 @@ const userFrameTemplates = async () => (await api.listFrameTemplates?.().catch((
 // user template (saved from the editor) is its layers placed on this photo
 // (frameUserTemplates.renderUserTemplate), the same placement the editor uses.
 async function handleFrame(payload) {
-  const { imagePath, templateId, exifItem, savePath } = payload;
+  const { imagePath, templateId, exifItem, savePath, options } = payload;
   const mine = await userFrameTemplates();
-  const found = FRAME_TEMPLATES.find((t) => t.id === templateId) || mine.find((t) => t.id === templateId);
+  const builtIn = FRAME_TEMPLATES.find((t) => t.id === templateId);
+  const found = builtIn || mine.find((t) => t.id === templateId);
   if (!found) {
     const valid = [...FRAME_TEMPLATES, ...mine].map((t) => t.id).join(", ");
     throw new Error(`unknown frame template '${templateId}' — valid: ${valid}`);
   }
+  // Options change a built-in's canvas (frameOptions.js); a template the user
+  // saved is the look they made, and is applied as it is.
+  if (hasFrameOptions(options) && !builtIn) {
+    throw new Error(`'${templateId}' is a template the user saved: it is applied as saved, without background, ratio, photo or camera options.`);
+  }
+  const chosen = builtIn ? withFrameOptions(builtIn, options) : found;
   const photo = await loadImage(imagePath);
   const profile = (await api.getWatermarkProfile?.().catch(() => null)) || {};
   // Built-in marks with the user's choice of logo for each brand; frame text
@@ -220,7 +228,7 @@ async function handleFrame(payload) {
   const { registry, svgs } = logos;
   const exif = labelledExif(exifFromItem(exifItem || {}), logos);
   // A camera mockup: the photo's own camera, its picture loaded.
-  const template = await prepareMockup(found, exif, photo.naturalWidth, photo.naturalHeight);
+  const template = await prepareMockup(chosen, exif, photo.naturalWidth, photo.naturalHeight);
   const logoImages = new Map();
   // A user template asks for its logos by logoRef: the needs of a template
   // made of just those logo elements.
@@ -263,7 +271,9 @@ async function handleFrame(payload) {
   const buffer = await canvasToBuffer(canvas);
   await api.saveImage(savePath, buffer, imagePath);
   const asset = await api.quickRegister(savePath, imagePath);
-  return { saved_path: savePath, template_id: template.id, width: canvas.width, height: canvas.height, asset };
+  // The camera a mockup settled on ("auto" became the photo's own).
+  const camera = template.canvas?.mockup?.id || undefined;
+  return { saved_path: savePath, template_id: template.id, camera, width: canvas.width, height: canvas.height, asset };
 }
 
 // What an agent can ask for — enumerations for edit_asset / apply_frame /
@@ -285,6 +295,10 @@ async function handleCapabilities() {
     collage_group_sizes: GROUP_SIZE_OPTIONS,
     collage_max_per_page: MAX_TEMPLATE_COUNT,
     edit_layer_types: ["text", "sticker"],
+    // apply_frame's options: the canvas ratios the frame tool offers (any W:H
+    // works) and the cameras a mockup template can show.
+    frame_ratios: FRAME_RATIOS,
+    frame_cameras: frameCameras(),
   };
 }
 

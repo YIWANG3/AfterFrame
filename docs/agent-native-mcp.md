@@ -1,5 +1,7 @@
 # AfterFrame Agent Native 设计：内嵌 MCP Server
 
+> 状态：2026-11-30 补上最近几个功能的 MCP 缺口 —— 40 tools。新增 `get_library_stats`（统计页 #296：sidecar `catalog-stats`，条件同 search_assets 的 `filters` 加 `folder`，`sections` 只取需要的部分；query / status / geo 统计页不认，直接报错）、`find_by_list`（按清单找图 #274：sidecar `find-by-keywords`，逐个编号给命中数，汇总 `asset_ids` / `not_found` / `several` / `too_broad`；范围是 status、手动或智能合集、磁盘文件夹之一）。`apply_frame` 加 `background`（blur / palette / #rrggbb）、`background_blur`、`ratio`（W:H 或 none）、`photo_corner`、`photo_shadow`、`camera`（只给机模模板），用法同编辑器边框工具（#320 #334 #335）；换成纯色底时边上的字和机身 logo 按编辑器同一条规则（logoPlacement.readableTextColor）改成看得清的颜色，模板原本就在自己底色上选的浅灰保留；用户自己存的模板不收这些选项。`get_editor_capabilities` 多了 `frame_ratios`、`frame_cameras`。实现在 `src/agent/frameOptions.js`。
+
 > 状态：2026-11-28 `delete_assets`：AfterFrame 自己在图库 `derived/` 里生成的文件（编辑、拼图、边框）随记录一起移到废纸篓，和界面上的「从图库移除」一样；导入的原文件仍然不动（`electron/derivedFiles.js`，docs/review/2026-11-27-磁盘只增不减.md）。
 
 > 状态：2026-11-27 「缺失的原文件」从单独的位置改为筛选项：search_assets 与 manage_collections 的 rules 加 `missing`（true / false；sidecar facet `missing`，db/facets.py，按 `assets.exists_on_disk`；带它的浏览第一页先校验整个图库），status "missing" 仍可用。

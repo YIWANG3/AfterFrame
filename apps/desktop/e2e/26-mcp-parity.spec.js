@@ -147,6 +147,50 @@ test.describe("MCP parity — assets, geo, maintenance", () => {
     await callToolOk(ctx.mcpPort, "update_assets", { asset_ids: [assets[0].asset_id], remove_tags: ["mcp-parity-tag"] });
   });
 
+  test("get_library_stats answers the Statistics page, narrowed and cut to sections", async () => {
+    const all = await callToolOk(ctx.mcpPort, "search_assets", { limit: 500 });
+    const stats = await callToolOk(ctx.mcpPort, "get_library_stats", {});
+    // The same set the gallery pages through: every photo and video.
+    expect(stats.overview.total).toBe(all.count);
+    expect(stats.overview.photos + stats.overview.videos).toBe(stats.overview.total);
+    for (const section of ["gear", "exposure", "formats", "culling", "places", "rhythm", "storage"]) {
+      expect(stats, `section ${section}`).toHaveProperty(section);
+    }
+
+    const videos = await callToolOk(ctx.mcpPort, "get_library_stats", { filters: { asset_type: "video" }, sections: ["overview"] });
+    expect(Object.keys(videos)).toEqual(["overview"]);
+    expect(videos.overview.total).toBe(all.assets.filter((a) => a.asset_type === "video").length);
+    expect(videos.overview.photos).toBe(0);
+
+    const asked = await mcpCall(ctx.mcpPort, "tools/call", { name: "get_library_stats", arguments: { filters: { query: "sunset" } } });
+    expect(asked.isError).toBe(true);
+    expect(asked.content[0].text).toContain("search_assets");
+  });
+
+  test("find_by_list says per number what it found, and looks only where it is told", async () => {
+    const { assets } = await callToolOk(ctx.mcpPort, "search_assets", { asset_type: "image", sort: "name-asc", limit: 3 });
+    const [first, second] = assets;
+    const list = [first.stem, second.stem.toUpperCase(), "zz-no-such-file-404"];
+
+    const found = await callToolOk(ctx.mcpPort, "find_by_list", { keywords: list });
+    expect(found.keywords).toBe(3);
+    expect(found.found).toBe(2);
+    expect(found.not_found).toEqual(["zz-no-such-file-404"]);
+    // In the list's order; names match case-insensitively.
+    expect(found.asset_ids.slice(0, 2)).toEqual([first.asset_id, second.asset_id]);
+    expect(found.results.map((r) => r.keyword)).toEqual(list);
+
+    // Only the first photo is in the collection: the second is not found there.
+    const created = await callToolOk(ctx.mcpPort, "manage_collections", { action: "create", name: "Client picks" });
+    await callToolOk(ctx.mcpPort, "manage_collections", { action: "add_items", collection_id: created.collection_id, asset_ids: [first.asset_id] });
+    const inCollection = await callToolOk(ctx.mcpPort, "find_by_list", { keywords: list, collection_id: created.collection_id });
+    expect(inCollection.asset_ids).toEqual([first.asset_id]);
+    expect(inCollection.not_found).toEqual([second.stem.toUpperCase(), "zz-no-such-file-404"]);
+
+    const both = await mcpCall(ctx.mcpPort, "tools/call", { name: "find_by_list", arguments: { keywords: list, collection_id: created.collection_id, folder: "/tmp" } });
+    expect(both.isError).toBe(true);
+  });
+
   test("raw_pairing list_pending responds", async () => {
     const pending = await callToolOk(ctx.mcpPort, "raw_pairing", { action: "list_pending" });
     expect(Array.isArray(pending.pending)).toBe(true);

@@ -153,6 +153,40 @@ test.describe("MCP render bridge tools", () => {
     expect(Math.max(meta.width, meta.height)).toBeLessThan(4000);
   });
 
+  test("apply_frame options: a white bar on black, at 1:1, the photo rounded", async () => {
+    const caps = await callToolOk(ctx.mcpPort, "get_editor_capabilities", {});
+    expect(caps.frame_ratios).toContain("1:1");
+    const out = await callToolOk(ctx.mcpPort, "apply_frame", {
+      asset_ids: [photoIds[1]], template: "bar-id", background: "#000000", ratio: "1:1", photo_corner: 20,
+    });
+    const result = out.results[0];
+    expect(result.error, JSON.stringify(out)).toBeUndefined();
+    const meta = await imageMeta(result.path);
+    // The ratio widens the margins until the canvas is square.
+    expect(Math.abs(meta.width - meta.height)).toBeLessThanOrEqual(2);
+    // The margin is the black asked for, not the template's white.
+    const sharp = require("sharp");
+    const { data } = await sharp(result.path).extract({ left: 2, top: 2, width: 4, height: 4 }).raw().toBuffer({ resolveWithObject: true });
+    expect(Math.max(...data)).toBeLessThan(24);
+  });
+
+  test("apply_frame options: a mockup shows the camera asked for, and only a mockup takes one", async () => {
+    const caps = await callToolOk(ctx.mcpPort, "get_editor_capabilities", {});
+    expect(caps.frame_cameras.length).toBeGreaterThan(10);
+    const auto = await callToolOk(ctx.mcpPort, "apply_frame", { asset_ids: [photoIds[1]], template: "camera-screen" });
+    const own = auto.results[0].camera;
+    expect(own, JSON.stringify(auto)).toBeTruthy();
+    const other = caps.frame_cameras.find((c) => c.id !== own);
+    const picked = await callToolOk(ctx.mcpPort, "apply_frame", { asset_ids: [photoIds[1]], template: "camera-screen", camera: other.id });
+    expect(picked.results[0].error, JSON.stringify(picked)).toBeUndefined();
+    expect(picked.results[0].camera).toBe(other.id);
+
+    const wrong = await callToolOk(ctx.mcpPort, "apply_frame", { asset_ids: [photoIds[1]], template: "bar-id", camera: other.id });
+    expect(wrong.results[0].error).toContain("mockup");
+    const badRatio = await callToolOk(ctx.mcpPort, "apply_frame", { asset_ids: [photoIds[1]], template: "bar-id", ratio: "tall" });
+    expect(badRatio.results[0].error).toContain("W:H");
+  });
+
   test("apply_frame rejects an unknown template with the valid ids", async () => {
     const out = await callToolOk(ctx.mcpPort, "apply_frame", { asset_ids: [photoIds[0]], template: "nope" });
     expect(out.results[0].error).toContain("unknown frame template");

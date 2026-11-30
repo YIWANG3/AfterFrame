@@ -10,7 +10,8 @@ module.exports = (ctx) => {
     {
       name: "get_editor_capabilities",
       description:
-        "Enumerations for the rendering tools: frame template ids (apply_frame), collage template ids per " +
+        "Enumerations for the rendering tools: frame template ids, canvas ratios (frame_ratios) and the cameras a " +
+        "mockup template can show (frame_cameras) for apply_frame, collage template ids per " +
         "photo count (render_collage), available fonts and layer types (edit_asset). Call before using those " +
         "tools when you need valid values.",
       inputSchema: { type: "object", properties: {} },
@@ -176,16 +177,26 @@ module.exports = (ctx) => {
     {
       name: "apply_frame",
       description:
-        "Apply a photo frame / EXIF watermark template (the app's Frame presets: white borders with camera, " +
-        "lens and exposure text plus brand logo — e.g. classic bottom bar, polaroid, overlay captions). " +
+        "Apply a photo frame / EXIF watermark template (the app's Frame presets: borders and bars with camera, " +
+        "lens and exposure text plus brand logo, polaroid, captions over the photo; margins made from the photo blurred or " +
+        "its colours (family photo-bg); the photo played back on a camera's screen (family mockup)). " +
         "template ids come from get_editor_capabilities frame_templates, which also lists the user's own " +
         "templates saved in the editor (user: true); their text and logo follow each photo. EXIF is read from the photo " +
-        "automatically. Non-destructive: each result is a new derived version. Requires the app window to be open.",
+        "automatically. A built-in template takes options the way the editor's frame tool changes it: background, " +
+        "background_blur, ratio, photo_corner, photo_shadow and, for a mockup template, camera; text and logos in the " +
+        "margin turn light or dark to read on the background chosen. A user's saved template is applied as saved. " +
+        "Non-destructive: each result is a new derived version. Requires the app window to be open.",
       inputSchema: {
         type: "object",
         properties: {
           asset_ids: { type: "array", items: { type: "string" } },
           template: { type: "string", description: "Frame template id" },
+          background: { type: "string", description: "The margin: 'blur' (the photo blurred), 'palette' (a gradient of the photo's colours) or a colour as #rrggbb. Default: the template's" },
+          background_blur: { type: "number", description: "With background 'blur': how blurred, 0-100 as on the editor's slider (default 50, or the template's)" },
+          ratio: { type: "string", description: "Canvas ratio W:H, the margins widening to fill it (get_editor_capabilities frame_ratios: 1:1, 4:5, 3:4, 9:16; any W:H works), or 'none' for the photo's own shape. Default: the template's" },
+          photo_corner: { type: "number", description: "The photo's corner rounding, 0-100 as on the editor's slider (0 square)" },
+          photo_shadow: { type: "number", description: "The photo's drop shadow, 0-100 as on the editor's slider (0 none)" },
+          camera: { type: "string", description: "Mockup templates only: the camera whose screen shows the photo, an id from get_editor_capabilities frame_cameras. Default 'auto': the photo's own camera, else its maker's" },
         },
         required: ["asset_ids", "template"],
       },
@@ -194,6 +205,11 @@ module.exports = (ctx) => {
         if (!deps.askRenderer) throw new Error("Render bridge unavailable.");
         const ids = (args.asset_ids || []).map(String).filter(Boolean);
         if (!ids.length) throw new Error("asset_ids is empty.");
+        // The renderer checks them against the template (src/agent/frameOptions.js).
+        const options = {
+          background: args.background, backgroundBlur: args.background_blur, ratio: args.ratio,
+          photoCorner: args.photo_corner, photoShadow: args.photo_shadow, camera: args.camera,
+        };
         const derivedDir = derivedOutputDir();
         const results = [];
         for (const id of ids) {
@@ -207,11 +223,13 @@ module.exports = (ctx) => {
               templateId: String(args.template),
               exifItem: { image_metadata: detail.image_metadata, raw_metadata: detail.raw_metadata },
               savePath,
+              options,
             });
             rememberPreview(out.asset?.asset_id, null, null);
             results.push({
               source_asset_id: id,
               new_asset_id: out.asset?.asset_id,
+              camera: out.camera,
               width: out.width,
               height: out.height,
               path: out.saved_path,
