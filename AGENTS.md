@@ -37,12 +37,15 @@ repository. People: start with [CONTRIBUTING.md](CONTRIBUTING.md).
 npm run check                    # lint + unit tests + build (repository root)
 npm test                         # unit tests only
 cd apps/desktop && npm run build && npx playwright test e2e/<spec>.spec.js
-npm run test:e2e                 # the whole e2e suite (~30 min)
+npm run test:e2e                 # the whole e2e suite, one worker (~30 min)
+cd apps/desktop && npm run build && npx playwright test --workers=3   # the same in ~9 min
 ```
 
 The specs launch the built renderer (`apps/desktop/dist/`), so rebuild after
-every renderer change before running them. They run one at a time and each
-launches its own Electron app with a throwaway user-data directory.
+every renderer change before running them. Each launches its own Electron app
+with a throwaway user-data directory and MCP port, so they can run side by
+side (`--workers=3`); the ones that use the system clipboard run one at a
+time in their own project (`playwright.config.js`).
 
 ## Gotchas
 

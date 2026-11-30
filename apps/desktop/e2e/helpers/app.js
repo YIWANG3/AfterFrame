@@ -5,6 +5,7 @@
 const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
+const net = require("node:net");
 const { execFileSync } = require("node:child_process");
 const { _electron: electron, expect } = require("@playwright/test");
 const { devPython } = require("../../electron/sidecar/transport");
@@ -108,8 +109,22 @@ const SEEDED_PEOPLE_CATALOG = path.resolve(__dirname, "..", "fixtures", "people-
  */
 // Each launch gets its own MCP port: the dev app holds the default 41706, and
 // a port collision is silently swallowed by the server (EADDRINUSE → no MCP),
-// which would make MCP-dependent specs flake in confusing ways.
-let nextMcpPort = 42100 + (Number(process.env.TEST_WORKER_INDEX) || 0) * 50;
+// which would make MCP-dependent specs flake in confusing ways. The port is
+// one the system has free at launch, not one counted up from a fixed base:
+// two runs at once (two worktrees, or workers) both started at 42100, and a
+// spec's MCP calls reached the other run's app until it quit (ECONNREFUSED,
+// 103-import-followups, 2026-11-30).
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+}
 
 // Coverage run (npm run coverage / e2e:coverage): the renderer is an istanbul build
 // (vite.config.js), the main process writes V8 coverage on exit, and the dev
@@ -149,7 +164,7 @@ async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = fal
     throw new Error("Only an isolated E2E userData directory can be reused");
   }
   const userDataDir = reuseUserDataDir || fs.mkdtempSync(path.join(os.tmpdir(), `afterframe-e2e-${testName}-`));
-  const mcpPort = nextMcpPort++;
+  const mcpPort = await freePort();
 
   const env = {
     ...process.env,
