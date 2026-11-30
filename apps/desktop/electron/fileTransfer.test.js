@@ -9,7 +9,9 @@ const path = require("node:path");
 const { transferFiles, targetNames } = require("./fileTransfer");
 
 function scene(t) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "af-transfer-")));
+  // The real path as the code compares it: .native, which on Windows also
+  // turns the temp dir's 8.3 short name (RUNNER~1) into the long one.
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "af-transfer-")));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const catalogPath = path.join(root, "main.afcatalog");
   fs.mkdirSync(path.join(catalogPath, "derived"), { recursive: true });
