@@ -113,7 +113,8 @@ test("a subfolder is made from a row; the tree opens and closes", async () => {
   // A row's actions are in its right-click menu, and nowhere on the row.
   await expect(row("Kyoto").locator("button")).toHaveCount(0);
   await row("Kyoto").click({ button: "right" });
-  await expect(w().getByTestId("sidebar-folder-menu").locator("[data-menu-item]")).toHaveCount(4);
+  // New Subcollection, Copy Files To…, Move Files To…, Annotate, Rename, Delete.
+  await expect(w().getByTestId("sidebar-folder-menu").locator("[data-menu-item]")).toHaveCount(6);
   await w().keyboard.press("Escape");
   await expect(w().getByTestId("sidebar-folder-menu")).toHaveCount(0);
   expect(tree.Japan.parent_collection_id).toBe(tree.Trips.collection_id);

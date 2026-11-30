@@ -3,6 +3,7 @@
 
 const { withCatalog } = require("./guard");
 const { removeFromLibrary } = require("../derivedFiles");
+const { transferFiles } = require("../fileTransfer");
 
 function register({ ipcMain, shell, dialog, BrowserWindow, commands, media: { addAllowedMediaDir }, catalog: { state: getCatalogState }, getUserDataPath, t }) {
   const fs = require("node:fs");
@@ -77,6 +78,53 @@ function register({ ipcMain, shell, dialog, BrowserWindow, commands, media: { ad
       addAllowedMediaDir(dir);
     }
     return outcome;
+  }));
+
+  // Copy Files To… / Move Files To… on a collection (../fileTransfer.js):
+  // asks for the folder unless `folder` says, then copies or moves the files
+  // of its photos there, telling the window how far it got. Returns the
+  // counts, {status:"cancelled"}, {status:"empty"} (nothing to take) or
+  // {status:"inside_catalog"} (a folder inside the library).
+  ipcMain.handle("workspace:transfer-collection-files", withCatalog(getCatalogState, null, async (event, options) => {
+    const opts = options || {};
+    const mode = opts.mode === "move" ? "move" : "copy";
+    if (!opts.collectionId) return null;
+    const entries = await commands.collectionFiles(opts.collectionId);
+    if (!entries?.length) return { status: "empty" };
+    let folder = opts.folder;
+    if (!folder) {
+      const translate = tr();
+      const result = await dialog.showOpenDialog(BrowserWindow.getFocusedWindow(), {
+        title: translate(mode === "move" ? "dialog.moveFilesTitle" : "dialog.copyFilesTitle"),
+        buttonLabel: translate(mode === "move" ? "dialog.moveFilesButton" : "dialog.copyFilesButton"),
+        properties: ["openDirectory", "createDirectory"],
+      });
+      if (result.canceled || !result.filePaths?.length) return { status: "cancelled" };
+      folder = result.filePaths[0];
+    }
+    let last = 0;
+    try {
+      const outcome = await transferFiles({
+        entries,
+        dest: folder,
+        mode,
+        catalogPath: getCatalogState().currentCatalogPath,
+        relinkMoved: (moves) => commands.relinkMoved(moves),
+        onProgress: (progress) => {
+          // A few times a second is enough for a toast.
+          const now = Date.now();
+          if (progress.done < progress.total && now - last < 150) return;
+          last = now;
+          if (!event.sender.isDestroyed()) event.sender.send("workspace:transfer-progress", progress);
+        },
+      });
+      // The moved originals load from their new folder right away.
+      if (mode === "move") addAllowedMediaDir(outcome.dest);
+      return { status: "done", ...outcome };
+    } catch (err) {
+      if (err?.code === "INSIDE_CATALOG") return { status: "inside_catalog" };
+      throw err;
+    }
   }));
 
   // Folders on disk (docs/collections-and-folders-design.md §5): the tree,

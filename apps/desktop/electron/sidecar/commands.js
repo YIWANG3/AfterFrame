@@ -228,6 +228,15 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
       return callJson(["raw-pair-files", ...ids.flatMap((id) => ["--asset-id", String(id)])]);
     },
 
+    // Copy Files To… / Move Files To… (../fileTransfer.js, db/transfer.py).
+    collectionFiles(collectionId) {
+      return callJson(["collection-files", "--collection-id", String(collectionId)]);
+    },
+
+    relinkMoved(moves) {
+      return callJson(["relink-moved", "--moves-json", JSON.stringify(moves || [])]);
+    },
+
     relinkAsset({ assetId, newPath, force = false } = {}) {
       const argv = ["relink-asset", "--asset-id", String(assetId), "--new-path", String(newPath)];
       if (force) argv.push("--force");
