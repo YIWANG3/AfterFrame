@@ -1953,6 +1953,7 @@ export default function App() {
           await workspace.refreshAll?.({ preserveView: true });
           if (savePath) {
             pushToast({
+              key: "saved",
               title: t("saved"),
               message: toastPathLabel(savePath),
               ttl: 20_000,
@@ -1988,6 +1989,7 @@ export default function App() {
           await workspace.refreshAll?.();
           if (savePath) {
             pushToast({
+              key: "collage-exported",
               title: t("collageExported"),
               message: toastPathLabel(savePath),
               ttl: 20_000,

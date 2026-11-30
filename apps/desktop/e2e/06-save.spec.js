@@ -177,6 +177,24 @@ test.describe("Save pipeline", () => {
     expect(meta.height).toBe(before.width);
   });
 
+  // Every save put up a "Saved" card for 20 s, and they stacked: after four
+  // saves the stack covered the Crop panel's buttons in the corner below it,
+  // and a click there waited for the cards to go (111-canvas-save-worker spent
+  // 20 s a test on it). A save now replaces the card the last one put up.
+  test("saves in a row leave one Saved card, for the latest file, clear of the editor's buttons", async () => {
+    await saveTo(window, path.join(tmpDir, "again-1.jpg"));
+    await saveTo(window, path.join(tmpDir, "again-2.jpg"));
+    const saved = window.getByTestId("toast-card").filter({ hasText: /^Saved/ });
+    await expect(saved).toHaveCount(1);
+    await expect(saved).toContainText("again-2.jpg");
+    const turn = window.getByRole("button", { name: /90° L/ });
+    const box = await turn.boundingBox();
+    const hit = await window.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest("button")?.textContent ?? null, {
+      x: box.x + box.width / 2, y: box.y + box.height / 2,
+    });
+    expect(hit).toMatch(/90° L/);
+  });
+
   // Canvas exports (frame, text, collage, split) hand main the pixels plus the
   // original's path; main re-attaches its EXIF through the resident sidecar.
   // Packaged builds once read it with a `python3 -c` import of sidecar source
