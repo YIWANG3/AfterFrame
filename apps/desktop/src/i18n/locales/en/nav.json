@@ -236,7 +236,9 @@
     "more": "More",
     "sortBy": "Sort by",
     "openInManager": "Open in Manager",
-    "hideSection": "Hide in Sidebar"
+    "hideSection": "Hide in Sidebar",
+    "copyFilesTo": "Copy Files To…",
+    "moveFilesTo": "Move Files To…"
   },
   "people": {
     "title": "People & Pets",
