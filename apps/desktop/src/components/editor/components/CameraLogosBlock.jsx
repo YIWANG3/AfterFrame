@@ -13,6 +13,7 @@ import { ChevronDown, Plus } from "lucide-react";
 import { localFileUrl } from "../../../utils/format";
 import { loadPersonalLogos, subscribePersonalLogos } from "../render/personalLogos";
 import LogoPicker, { LOGO_TILE, LogoPreview } from "./LogoPicker";
+import { insideRefs, useLayer } from "../../../ui/layers";
 
 const markOf = (logo) => ({ id: null, src: localFileUrl(logo.path), tintable: logo.tintable });
 
@@ -30,23 +31,15 @@ export default function CameraLogosBlock({ cameraLogo, onPlace, onChoose }) {
     return () => { alive = false; unsubscribe(); };
   }, []);
 
-  // The chooser closes on a click elsewhere or Esc (which then does not also
-  // close the editor).
+  // The chooser closes on a click elsewhere or Esc. It is a layer over the
+  // editor (ui/layers.js): Esc closes it and not the editor.
+  useLayer(!!choosing, { kind: "popover", onEscape: () => setChoosing(null), contains: insideRefs(rootRef) });
   useEffect(() => {
     if (!choosing) return undefined;
     const onPointer = (event) => { if (!rootRef.current?.contains(event.target)) setChoosing(null); };
-    const onKey = (event) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      setChoosing(null);
-    };
-    document.addEventListener("pointerdown", onPointer);
-    window.addEventListener("keydown", onKey, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPointer);
-      window.removeEventListener("keydown", onKey, true);
-    };
+    // Capture: a canvas layer's pointerdown stops propagation.
+    document.addEventListener("pointerdown", onPointer, true);
+    return () => document.removeEventListener("pointerdown", onPointer, true);
   }, [choosing]);
 
   if (!cameraLogo) return null;

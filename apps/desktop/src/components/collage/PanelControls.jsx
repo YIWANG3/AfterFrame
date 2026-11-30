@@ -2,7 +2,6 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus, RotateCcw, Shuffle, X } from "lucide-react";
 import ColorPickerPopover from "./ColorPickerPopover";
-import { useCollageEscape } from "./collageEscape";
 import { Checkbox, Chip, SliderRow, cx } from "../../ui";
 import { fileName, localFileUrl } from "../../utils/format";
 
@@ -201,7 +200,6 @@ export function CanvasSection({ canvas, exportWidth }) {
   const [customRatioW, setCustomRatioW] = useState(() => ratioParts(canvasRatio)[0]);
   const [customRatioH, setCustomRatioH] = useState(() => ratioParts(canvasRatio)[1]);
   const [showColorPicker, setShowColorPicker] = useState(false);
-  useCollageEscape(showColorPicker, () => setShowColorPicker(false));
   const customColorBtnRef = useRef(null);
 
   // These are remembered for the next collage; shown only when something

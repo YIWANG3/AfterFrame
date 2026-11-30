@@ -41,7 +41,7 @@ function SortDropdown({ sort, setSort }) {
   const { t } = useTranslation("nav");
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
-  useDismiss(ref, () => setOpen(false), { enabled: open });
+  useDismiss(ref, () => setOpen(false), { enabled: open, z: Z.dropdown });
   return (
     <div ref={ref} className="relative ml-1 shrink-0">
       <button

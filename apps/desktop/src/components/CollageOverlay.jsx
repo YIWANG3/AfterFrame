@@ -11,15 +11,14 @@ import { TemplateGrid } from "./collage/PanelControls";
 import { getTemplatesForCount } from "./collage/collageTemplates";
 import { computeGroups, orderImages, shuffleImages, MAX_TEMPLATE_COUNT } from "./collage/collageBatch";
 import { ensureHdInChunks, needsCollageHd } from "./collage/collageHd";
-import { CollageEscapeContext, createEscapeStack, useCollageEscape } from "./collage/collageEscape";
 import { hdPreviews } from "../hooks/useOnDemandHdPreviews";
-import { topLayerOpen } from "../utils/topLayer";
 import { useAddToFolder } from "../hooks/useAddToFolder";
 import { usePref } from "../hooks/usePref";
 import { bool, hexColor, intIn, numberIn, oneOf, readPref, recordOf, text, writePref } from "../utils/prefs";
 import { EXPORT_WIDTHS, MAX_SPACING_PX } from "./collage/PanelControls";
 import { Button, Checkbox, Z, cx } from "../ui";
 import useDismiss from "../ui/useDismiss";
+import { LayerScope, insideRefs, useLayer } from "../ui/layers";
 import { parentDir } from "./editor/pathParts";
 import { saveFilters } from "../../shared/formats.mjs";
 
@@ -35,6 +34,8 @@ const PICKER_OVERSCAN_PX = 600;
 const PICKER_PRELOAD_PX = 1200;
 
 // Fields Esc leaves rather than closing the collage from: what takes typing.
+// (A step of the collage layer's Esc; docs/focus-design.md rule 3 will make
+// it the rule everywhere.)
 // A slider, checkbox or button does not, so Esc there goes on to close.
 const TEXT_INPUT_TYPES = new Set(["text", "search", "number", "email", "url", "tel", "password"]);
 function isTextField(element) {
@@ -212,13 +213,13 @@ function ImagePickerModal({ excludeIds, collections, summary, onAdd, onClose, re
     return () => observer.disconnect();
   }, []);
 
-  // Close dropdowns on outside click. Esc is the overlay's: it closes an open
-  // dropdown first, then the picker (collageEscape.js).
-  useDismiss(dropdownRef, () => setShowDropdown(false), { enabled: showDropdown, escape: false });
-  useDismiss(sortDropdownRef, () => setShowSortDropdown(false), { enabled: showSortDropdown, escape: false });
-  useCollageEscape(true, onClose);
-  useCollageEscape(showDropdown, () => setShowDropdown(false));
-  useCollageEscape(showSortDropdown, () => setShowSortDropdown(false));
+  // The picker is a modal layer over the collage (ui/layers.js): Escape
+  // closes an open dropdown first, then the picker, then the collage's own
+  // steps; the canvas's arrows stand aside while it is open.
+  const pickerRef = useRef(null);
+  const pickerLayer = useLayer(true, { kind: "modal", z: Z.overlayTop, onEscape: () => onClose?.(), contains: insideRefs(pickerRef) });
+  useDismiss(dropdownRef, () => setShowDropdown(false), { enabled: showDropdown });
+  useDismiss(sortDropdownRef, () => setShowSortDropdown(false), { enabled: showSortDropdown });
 
   // Items already on the canvas stay VISIBLE but disabled (grayed + check) —
   // hiding them read as "photos missing" rather than "already added".
@@ -304,7 +305,8 @@ function ImagePickerModal({ excludeIds, collections, summary, onAdd, onClose, re
   const showingTotalLabel = sourceTotal > 0 ? sourceTotal : hasMore ? `${sourceItems.length}+` : sourceItems.length;
 
   return (
-    <div className="fixed inset-0 flex items-center justify-center bg-black/35 backdrop-blur-[2px]" style={{ zIndex: Z.overlayTop }}>
+    <LayerScope layer={pickerLayer}>
+    <div ref={pickerRef} className="fixed inset-0 flex items-center justify-center bg-black/35 backdrop-blur-[2px]" style={{ zIndex: Z.overlayTop }}>
       <div className="flex h-[70vh] w-full max-w-[500px] flex-col overflow-hidden rounded-xl border border-border/60 bg-panel text-text shadow-overlay">
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3">
@@ -534,6 +536,7 @@ function ImagePickerModal({ excludeIds, collections, summary, onAdd, onClose, re
         </div>
       </div>
     </div>
+    </LayerScope>
   );
 }
 
@@ -569,9 +572,6 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
   const [replaceIndex, setReplaceIndex] = useState(-1);
   const [selectedCellIdx, setSelectedCellIdx] = useState(-1);
   const [selectedCellState, setSelectedCellState] = useState({ pan: { x: 0, y: 0 }, zoom: 1 });
-  // The menus and popovers open inside the collage, for Esc to close the
-  // top one first (collageEscape.js).
-  const [escapeLayers] = useState(createEscapeStack);
 
   // Batch mode
   const [mode, setMode] = useState("single");
@@ -780,38 +780,33 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
     if (imageCount) ensureTemplateForCount(imageCount);
   }, [imageCount]);
 
-  // Esc takes one step back: the menu, popover or picker on top, then out of
-  // a text field (focus back to the page, the way Enter leaves one), then
-  // the selected cell, and only then the collage itself.
-  const onEscape = useEffectEvent(() => {
-    if (escapeLayers.closeTop()) return;
-    const focused = document.activeElement;
-    if (isTextField(focused)) {
-      focused.blur();
-      return;
-    }
-    if (mode === "single" && selectedCellIdx >= 0) {
-      canvasRef.current?.deselect();
-      return;
-    }
-    onClose?.();
+  // A surface layer (ui/layers.js). Esc takes one step back: what is open
+  // inside the collage (the cell menu, a colour picker, a picker dropdown,
+  // the image picker) is a layer above this one and closes first; then this
+  // layer's own steps: the batch layout popover, out of a text field (focus
+  // back to the page, the way Enter leaves one), the selected cell, and only
+  // then the collage itself. Settings or a confirm over the collage take Esc
+  // before any of it.
+  const collageLayer = useLayer(open, {
+    kind: "surface",
+    z: Z.overlay,
+    onEscape: () => {
+      if (mode === "batch" && layoutPopoverPage >= 0) {
+        setLayoutPopoverPage(-1);
+        return;
+      }
+      const focused = document.activeElement;
+      if (isTextField(focused)) {
+        focused.blur();
+        return;
+      }
+      if (mode === "single" && selectedCellIdx >= 0) {
+        canvasRef.current?.deselect();
+        return;
+      }
+      onClose?.();
+    },
   });
-  useEffect(() => {
-    if (!open) return undefined;
-    function onKey(e) {
-      if (e.key !== "Escape" || topLayerOpen()) return; // Settings is over the collage: its keys
-      e.preventDefault();
-      e.stopPropagation();
-      onEscape();
-    }
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [open]);
-
-  // The per-page layout popover lives in this component, so it registers here.
-  useEffect(() => (mode === "batch" && layoutPopoverPage >= 0
-    ? escapeLayers.push(() => setLayoutPopoverPage(-1))
-    : undefined), [mode, layoutPopoverPage, escapeLayers]);
 
   async function handleExport() {
     if (!canvasRef.current) return;
@@ -1314,5 +1309,5 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
       )}
     </div>
   );
-  return <CollageEscapeContext value={escapeLayers}>{content}</CollageEscapeContext>;
+  return <LayerScope layer={collageLayer}>{content}</LayerScope>;
 }

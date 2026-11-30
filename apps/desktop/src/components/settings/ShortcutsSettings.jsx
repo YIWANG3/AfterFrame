@@ -60,8 +60,10 @@ function KeyRecorder({ onRecord, onCancel }) {
       onBlur={onCancel}
       onKeyDown={(event) => {
         // Every key is the recorder's: Settings must not close on Escape or
-        // its own key, and Space/Enter must not click this button.
+        // its own key (⌘, is App's: stop it here), and Space/Enter must not
+        // click this button.
         event.preventDefault();
+        event.stopPropagation();
         const native = event.nativeEvent;
         if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
           onCancel();
@@ -77,6 +79,7 @@ function KeyRecorder({ onRecord, onCancel }) {
       }}
       onKeyUp={(event) => {
         event.preventDefault();
+        event.stopPropagation();
         const binding = eventBinding(event.nativeEvent, shortcutPlatform(), { partial: true });
         setHeld(binding?.endsWith("+") ? binding : "");
       }}

@@ -65,6 +65,7 @@ import { invalidateAnnotations } from "./components/annotation/annotationStore";
 import { invalidateTags } from "./components/annotation/tagStore";
 import WindowTitleBar from "./components/WindowTitleBar";
 import { shouldIgnoreKey } from "./components/editor/keys";
+import { keyOwner, keyPressesControl, setAppShortcuts } from "./ui/layers";
 import { Z } from "./ui";
 import useDiskFolders from "./hooks/useDiskFolders";
 import { folderName } from "./components/diskFolderTree";
@@ -81,6 +82,10 @@ function clearSelfDragMarkers() {
   window.__mediaWorkspaceDraggingAssetId = null;
   window.__mediaWorkspaceDraggingAssetIds = null;
 }
+
+// ⌘, and ⌘/ open Settings over anything, a dialog included: the layers let
+// them past a modal (ui/layers.js).
+setAppShortcuts((event) => !!matchShortcut(event, ["global"]));
 
 export default function App() {
   // Toasts must exist before useWorkspace so menu actions (e.g. Verify Files)
@@ -1354,10 +1359,15 @@ export default function App() {
         return;
       }
     }
-    // The rest belong to the grid and the lightbox: not while the editor,
-    // a compare, a collage or a dialog is over them.
-    if (editorItem || viewMode === "people" || compareState || collageItems || tagDialog || findListOpen) return;
+    // The rest belong to the grid and the lightbox: not while anything else
+    // is open over them (ui/layers.js): the editor, a compare, a collage,
+    // Settings, a dialog, a menu. The people view has keys of its own.
+    const owner = keyOwner();
+    if (owner && owner.options.name !== "lightbox") return;
+    if (viewMode === "people") return;
     if (event.defaultPrevented || typing) return;
+    // Space or Return on a button the keyboard focused presses that button.
+    if (keyPressesControl(event)) return;
 
     if (featureView) {
       if (matchShortcut(event, ["library"])?.id === "lightbox.toggle") {
@@ -1388,17 +1398,10 @@ export default function App() {
       return;
     }
 
-    // The fixed keys: Esc leaves proof, then the lightbox; the arrows move.
+    // The fixed keys: the arrows move. (Escape is the lightbox layer's: it
+    // leaves proof, then the lightbox.)
     if (event.metaKey || event.ctrlKey || event.altKey) return;
-    if (event.key === "Escape") {
-      if (!lightboxOpen) return;
-      event.preventDefault();
-      if (proofMode) {
-        setProofMode(false);
-      } else {
-        setLightboxOpen(false);
-      }
-    } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+    if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
       event.preventDefault();
       selectByDirection(event.key === "ArrowLeft" ? "left" : "up");
     } else if (event.key === "ArrowRight" || event.key === "ArrowDown") {
@@ -1866,6 +1869,7 @@ export default function App() {
         onToggleProof={featureView ? undefined : (() => setProofMode((current) => !current))}
         onEdit={featureView ? undefined : openEditor}
         onClose={closeLightbox}
+        onEscape={() => (proofMode && !featureView ? setProofMode(false) : closeLightbox())}
         onIndexChange={featureView ? featureViewState.onLightboxIndexChange : selectByIndex}
         // A feature view (stickers, discover) has a pane of its own kind.
         // What leads out of the lightbox (a tag's photos, the map) closes it.

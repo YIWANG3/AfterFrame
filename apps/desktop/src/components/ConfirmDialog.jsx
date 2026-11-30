@@ -26,14 +26,13 @@ export default function ConfirmDialog({
 }) {
   if (!open) return null;
 
-  // Escape is taken in the capture phase, before the view below (the editor,
-  // the lightbox) can read it as its own.
+  // A modal layer (ui/layers.js): Escape cancels this and nothing under it
+  // (the editor, the lightbox, Settings).
   return (
     <Modal
       {...{ [TOP_LAYER_ATTR]: "true" }}
       z="confirm"
       backdrop="app"
-      escape="capture"
       portal
       onClose={onCancel}
       size="w-[320px] max-w-[90vw]"

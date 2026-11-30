@@ -1,6 +1,7 @@
-import { useEffect } from "react";
+import { useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
 import cx from "./cx";
+import { LayerScope, useLayer } from "./layers";
 import { Z } from "./zIndex";
 
 // Shared overlay shell: fixed backdrop + centered card + Escape/backdrop
@@ -10,9 +11,11 @@ import { Z } from "./zIndex";
 //   z          key into the Z ladder (default "overlayTop") or a number
 //   backdrop   "dim" (black/45 + slight blur) | "app" (app-tinted: settings,
 //              confirm, dialogs) | "none" (the child paints the whole screen)
-//   escape     true: Escape closes (bubbling, on document) | "capture": the
-//              listener runs first, on window, for a shell that must win over
-//              the view below (confirm, compare) | false: the caller owns Escape
+//   escape     true (or "capture", which used to mean the same over the view
+//              below): Escape closes | false: the caller owns Escape. The
+//              shell is a modal layer (ui/layers.js): Escape goes to the top
+//              layer only, and keys aimed behind it don't reach the views
+//              there.
 //   portal     render into document.body, so the shell is compared with the
 //              body-portaled popovers rather than with its parent's layer
 //   card       false to render children bare (caller draws its own surface)
@@ -45,28 +48,28 @@ export default function Modal({
   rootClassName = "",
   cardProps,
   children,
+  ref,
   ...rest
 }) {
-  useEffect(() => {
-    if (!escape) return undefined;
-    const capture = escape === "capture";
-    const target = capture ? window : document;
-    function onKey(event) {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose?.();
-      }
-    }
-    target.addEventListener("keydown", onKey, capture);
-    return () => target.removeEventListener("keydown", onKey, capture);
-  }, [onClose, escape]);
-
+  const rootRef = useRef(null);
   const zIndex = typeof z === "number" ? z : Z[z] ?? Z.overlayTop;
+  const layer = useLayer(true, {
+    kind: "modal",
+    z: zIndex,
+    onEscape: escape ? () => onClose?.() : null,
+    contains: (target) => !!rootRef.current?.contains(target),
+  });
+  const setRoot = useCallback((node) => {
+    rootRef.current = node;
+    if (typeof ref === "function") ref(node);
+    else if (ref) ref.current = node;
+  }, [ref]);
+
   const node = (
     <div
       data-layer={typeof z === "string" ? z : undefined}
       {...rest}
+      ref={setRoot}
       className={cx("fixed inset-0 flex items-center justify-center px-5", BACKDROPS[backdrop] ?? BACKDROPS.dim, rootClassName)}
       style={{ zIndex }}
       onMouseDown={(event) => {
@@ -85,5 +88,5 @@ export default function Modal({
       )}
     </div>
   );
-  return portal ? createPortal(node, document.body) : node;
+  return <LayerScope layer={layer}>{portal ? createPortal(node, document.body) : node}</LayerScope>;
 }

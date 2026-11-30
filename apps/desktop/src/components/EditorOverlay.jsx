@@ -63,6 +63,7 @@ import { useSceneDepth } from "./editor/state/useSceneDepth";
 import { useAddToFolder } from "../hooks/useAddToFolder";
 import { usePref } from "../hooks/usePref";
 import { Z } from "../ui";
+import { LayerScope, keyPressesControl, ownsKeys, useLayer } from "../ui/layers";
 import { bool, text } from "../utils/prefs";
 import { matchShortcut } from "../shortcuts/store";
 import { shouldIgnoreKey } from "./editor/keys";
@@ -147,6 +148,7 @@ export default function EditorOverlay({
   const folderJoin = useAddToFolder({ open, collections, sourceCollectionId, onAddToCollection });
   const fileSaveFolder = api.can("fileSystem") ? folderJoin.folder : null;
   const imageCanvasRef = useRef(null);
+  const editorRootRef = useRef(null);
   const depthOverlayCanvasRef = useRef(null);
   const nativeSaveSourcePathRef = useRef(null);
   const quickSavePathRef = useRef(null);
@@ -1040,16 +1042,21 @@ export default function EditorOverlay({
     applyLayers(bakedLayers); // history was just wiped; initial-snapshot effect will record it
   }
 
+  // A surface layer (ui/layers.js): Escape closes the editor unless a field
+  // has the focus or something is open over the editor (a dialog, a picker,
+  // Settings), and then the editor's shortcuts stand aside too.
+  const editorLayer = useLayer(open, { kind: "surface", z: Z.editor, escapeFromFields: false, onEscape: () => onClose?.() });
+
   // Shortcut handlers are effect events: they read whatever state is current
   // when a key arrives, while the listener itself is bound once per open.
   const onEditorKeyDown = useEffectEvent((event) => {
     if (event.defaultPrevented) return;
+    if (!ownsKeys(editorLayer)) return;
     if (shouldIgnoreKey(event)) return;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      onClose?.();
-      return;
-    }
+    // Space or Return on a button the keyboard focused presses that button:
+    // not Apply, and no hand tool. Only a button in the editor: focus left
+    // behind it on the page is not where the user is.
+    if (keyPressesControl(event, editorRootRef.current)) return;
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
       event.preventDefault();
       if (event.shiftKey) handleRedo();
@@ -1146,7 +1153,9 @@ export default function EditorOverlay({
   };
 
   return (
+    <LayerScope layer={editorLayer}>
     <div
+      ref={editorRootRef}
       className="fixed inset-0 flex flex-col bg-app text-text"
       style={{ zIndex: Z.editor }}
       data-layer="editor"
@@ -1605,5 +1614,6 @@ export default function EditorOverlay({
         />
       ) : null}
     </div>
+    </LayerScope>
   );
 }

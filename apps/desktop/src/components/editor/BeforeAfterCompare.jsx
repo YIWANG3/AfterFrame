@@ -128,10 +128,10 @@ export default function BeforeAfterCompare({ beforePath, afterPath, layout: layo
 
   const cellProps = { zoom, pan, originPct, onWheel, onPointerDown, onPointerMove, onPointerUp };
 
-  // A full-screen surface, not a card: Escape is taken in the capture phase,
-  // before the editor or the lightbox below can read it as its own.
+  // A full-screen surface, not a card. A modal layer (ui/layers.js): Escape
+  // closes the compare and not the editor or the lightbox below.
   return (
-    <Modal z="overlay" backdrop="none" card={false} escape="capture" onClose={onClose}>
+    <Modal z="overlay" backdrop="none" card={false} onClose={onClose}>
       <div className="absolute inset-0 flex flex-col bg-[rgb(8,8,8)]">
         {/* Header */}
         <div
