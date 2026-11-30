@@ -44,10 +44,12 @@ test("tools/list exposes the full tool surface", async () => {
     "find_similar", "list_lookalikes", "index_lookalikes",
     // Tag groups (coverage in 80-tag-groups.spec.js)
     "manage_tags",
+    // The Statistics page and Find by List (coverage in 26-mcp-parity.spec.js)
+    "get_library_stats", "find_by_list",
   ]) {
     expect(names).toContain(expected);
   }
-  expect(tools.length).toBe(38);
+  expect(tools.length).toBe(40);
 });
 
 test("search_assets returns the seeded catalog with thumbnail urls", async () => {

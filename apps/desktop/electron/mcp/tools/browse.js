@@ -7,6 +7,10 @@ const { ANY_OF_ARG, EXCLUDE_ARG, ONE_OR_MANY, compactAsset, facetFiltersFrom, ne
 const VIEW_MAX_ASSETS = 8;
 const VIEW_EDGE_PX = 384;
 const VIEW_TIME_BUDGET_MS = 20000;
+// The parts of the Statistics page's answer (services/sidecar db/stats.py).
+const STATS_SECTIONS = ["overview", "gear", "exposure", "orientation", "formats", "culling", "places", "rhythm", "storage"];
+// The sidecar reads at most this many keywords (db/browse.py FIND_KEYWORD_LIMIT).
+const FIND_KEYWORD_MAX = 500;
 
 module.exports = (ctx) => {
   const { commands, port, requireCatalog, rememberPreview, resolvePreviewPaths, sharp } = ctx;
@@ -259,6 +263,126 @@ module.exports = (ctx) => {
           limit: args.limit || 5000,
         });
         return { count: points.length, points };
+      },
+    },
+    {
+      name: "get_library_stats",
+      description:
+        "The library's statistics, as the app's Statistics page shows them: overview (photos, videos, capture span, " +
+        "picks and rejects, countries and cities, bytes), gear (cameras and lenses with counts), exposure (focal length, " +
+        "aperture, shutter and ISO histograms), orientation, formats, culling (ratings and flags), places, rhythm (photos " +
+        "per capture day, per hour) and storage. One call answers 'which lens do I use most', 'how many keepers this year', " +
+        "'where did I shoot'. Narrow it with filters (the conditions search_assets takes) and/or a folder; `sections` keeps " +
+        "the answer short. Read-only.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          filters: {
+            type: "object",
+            description: "Conditions, AND-combined, with the same names and meanings as search_assets: camera, lens, date_from, date_to, " +
+              "date_within_days, rating_min, rating_max, flag, tag, tag_group, person_id, pets, country, city, asset_type, extension, has_raw, " +
+              "collection_id (+ include_descendants), exclude, any_of and the rest. Free-text query, status and geo are search_assets' alone.",
+          },
+          folder: { type: "string", description: "Only photos in this folder on disk (a maintain_library list_folders path) and the folders under it" },
+          folder_descendants: { type: "boolean", description: "With folder: false for the photos right in it only. Default true." },
+          sections: {
+            type: "array",
+            items: { type: "string", enum: STATS_SECTIONS },
+            description: "Only these parts of the answer; default all. rhythm lists every capture day, so leave it out unless needed.",
+          },
+        },
+      },
+      async handler(args) {
+        requireCatalog();
+        const given = args.filters && typeof args.filters === "object" ? args.filters : {};
+        const searchOnly = ["query", "status", "geo", "similar_to"].filter((key) => given[key] !== undefined);
+        if (searchOnly.length) {
+          throw new Error(`filters: ${searchOnly.join(", ")} cannot narrow statistics (the Statistics page counts by conditions alone); use search_assets for those.`);
+        }
+        const filters = facetFiltersFrom(given);
+        if (args.folder) {
+          filters.in_folder = String(args.folder);
+          filters.in_folder_descendants = args.folder_descendants !== false;
+        }
+        const stats = await commands.catalogStats({ filters });
+        const wanted = (args.sections || []).filter((name) => STATS_SECTIONS.includes(name));
+        if (!wanted.length) return stats;
+        return Object.fromEntries(wanted.filter((name) => name in (stats || {})).map((name) => [name, stats[name]]));
+      },
+    },
+    {
+      name: "find_by_list",
+      description:
+        "Look up a client's list of picks (file numbers like 1723, or file names) the way the app's Find by List does: each " +
+        "keyword is matched on its own against file names (the photo's, or its paired RAW's), case-insensitively, and the " +
+        "answer says per keyword how many photos it found. `not_found` are the keywords no photo holds (typos, or photos " +
+        "not in the library), `several` those naming more than one photo, `too_broad` those matching more than `limit` " +
+        "photos (left out of asset_ids). `asset_ids` are the photos found, each once, in the list's order: pass them to " +
+        "manage_collections add_items, update_assets or show_in_app. Split the client's message into its numbers yourself. " +
+        "Where to look: the whole library (default), a status, a collection (manual or smart) or a folder on disk.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          keywords: { type: "array", items: { type: "string" }, description: `File numbers or names, up to ${FIND_KEYWORD_MAX}` },
+          status: { type: "string", enum: ["all", "rated", "recent", "missing"], description: "Look only among these photos; default all" },
+          collection_id: { type: "string", description: "Look only in this collection (manual or smart)" },
+          include_descendants: { type: "boolean", description: "With a manual collection_id: the collections under it too" },
+          folder: { type: "string", description: "Look only in this folder on disk (a maintain_library list_folders path) and the folders under it" },
+          folder_descendants: { type: "boolean", description: "With folder: false for the photos right in it only. Default true." },
+        },
+        required: ["keywords"],
+      },
+      async handler(args) {
+        requireCatalog();
+        const keywords = (Array.isArray(args.keywords) ? args.keywords : [args.keywords])
+          .map((k) => String(k ?? "").trim()).filter(Boolean);
+        if (!keywords.length) throw new Error("keywords is empty.");
+        if (keywords.length > FIND_KEYWORD_MAX) throw new Error(`At most ${FIND_KEYWORD_MAX} keywords per call (got ${keywords.length}).`);
+        if (args.collection_id && args.folder) throw new Error("Pass collection_id or folder, not both.");
+        const place = { keywords };
+        if (args.collection_id) {
+          const id = String(args.collection_id);
+          const collection = (await commands.listCollections()).find((c) => c.collection_id === id);
+          if (!collection) throw new Error(`No collection ${id}.`);
+          // A smart collection has no members: its saved filter is the place.
+          if (collection.kind === "smart") {
+            if (!collection.rules) throw new Error("This smart collection's rules cannot be read by this version of AfterFrame.");
+            place.base = collection.rules;
+          } else {
+            place.collectionId = id;
+            place.includeDescendants = args.include_descendants === true;
+          }
+        } else if (args.folder) {
+          place.base = { status: "all", filters: { in_folder: String(args.folder), in_folder_descendants: args.folder_descendants !== false } };
+        } else {
+          place.status = args.status || "all";
+        }
+        const result = await commands.findByKeywords(place);
+        const limit = result?.limit || 50;
+        const entries = result?.keywords || [];
+        const notFound = [], several = [], tooBroad = [];
+        const assetIds = [];
+        const seen = new Set();
+        for (const entry of entries) {
+          if (!entry.count) { notFound.push(entry.keyword); continue; }
+          if (entry.count > limit) { tooBroad.push(entry.keyword); continue; }
+          if (entry.count > 1) several.push(entry.keyword);
+          for (const match of entry.matches || []) {
+            if (seen.has(match.asset_id)) continue;
+            seen.add(match.asset_id);
+            assetIds.push(match.asset_id);
+          }
+        }
+        return {
+          keywords: entries.length,
+          found: entries.length - notFound.length - tooBroad.length,
+          limit,
+          asset_ids: assetIds,
+          not_found: notFound,
+          several: several.length ? several : undefined,
+          too_broad: tooBroad.length ? tooBroad : undefined,
+          results: entries,
+        };
       },
     },
   ];
