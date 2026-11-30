@@ -6,8 +6,11 @@
 // presses that button again, and :focus-within keeps hover-only controls up.
 //
 //  1. A button-like control the pointer focused gives the focus up once the
-//     click has been handled. A control focused from the keyboard keeps it,
-//     so Tab users stay where they are; [data-keep-focus] opts a control out.
+//     click has been handled, and before the next key or press is: a busy
+//     renderer runs input ahead of timers, so a key right after the click
+//     could otherwise reach the button first. A control focused from the
+//     keyboard keeps it, so Tab users stay where they are; [data-keep-focus]
+//     opts a control out.
 //  2. Anything else the pointer focuses (list rows that read arrow keys while
 //     focused, text fields) keeps the focus, marked [data-pointer-focus] until
 //     it loses it. index.css draws no focus ring on a marked element.
@@ -23,15 +26,31 @@ let pressed = false;
 // focused on mousedown, not one a handler focused afterwards.
 let pressFocused = null;
 
+// The control a click is giving its focus up from, until that has happened.
+let giving = null;
+
 function release() {
   pressed = false;
   pressFocused = null;
 }
 
+function giveUp() {
+  const control = giving;
+  giving = null;
+  if (control && document.activeElement === control) control.blur();
+}
+
 document.addEventListener("pointerdown", () => {
+  giveUp();
   pressed = true;
   pressFocused = null;
 }, true);
+
+// Chromium's scheduler runs input before timers: on a busy renderer (CI's
+// VMs) the keys pressed right after a click came ahead of the timer below
+// and found the button still focused (Space pressed it again). Whatever key
+// comes first, the click's focus is given up before it is handled.
+document.addEventListener("keydown", giveUp, true);
 
 document.addEventListener("focusin", (event) => {
   if (!pressed || !(event.target instanceof Element)) return;
@@ -53,9 +72,8 @@ document.addEventListener("pointerup", (event) => {
   // The click is dispatched after pointerup in the same task: let it and its
   // handlers run first. A handler that moved the focus on purpose (opened a
   // field or a menu) keeps it, and nothing sees a focusout mid-click.
-  setTimeout(() => {
-    if (document.activeElement === control) control.blur();
-  }, 0);
+  giving = control;
+  setTimeout(giveUp, 0);
 }, true);
 
 document.addEventListener("pointercancel", release, true);

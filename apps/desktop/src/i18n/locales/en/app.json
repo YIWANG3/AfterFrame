@@ -184,5 +184,37 @@
   "update": {
     "available": "AfterFrame {{version}} is available",
     "show": "Details"
+  },
+  "transfer": {
+    "copying": "Copying files…",
+    "moving": "Moving files…",
+    "progress": "{{done}} of {{total}}",
+    "copied_one": "Copied {{count}} photo to “{{folder}}”",
+    "copied_other": "Copied {{count}} photos to “{{folder}}”",
+    "moved_one": "Moved {{count}} photo to “{{folder}}”",
+    "moved_other": "Moved {{count}} photos to “{{folder}}”",
+    "copiedNone": "Nothing copied",
+    "movedNone": "Nothing moved",
+    "files_one": "{{count}} file, RAWs included",
+    "files_other": "{{count}} files, RAWs included",
+    "renamed_one": "{{count}} name was taken, numbered",
+    "renamed_other": "{{count}} names were taken, numbered",
+    "alreadyThere_one": "{{count}} file already in that folder",
+    "alreadyThere_other": "{{count}} files already in that folder",
+    "missing_one": "{{count}} file missing",
+    "missing_other": "{{count}} files missing",
+    "copiedInstead_one": "{{count}} made by AfterFrame stays in the library, copied",
+    "copiedInstead_other": "{{count}} made by AfterFrame stay in the library, copied",
+    "relinkFailed_one": "{{count}} file moved but not relinked: find it under Missing",
+    "relinkFailed_other": "{{count}} files moved but not relinked: find them under Missing",
+    "copyFailed_one": "{{count}} file couldn't be copied: {{error}}",
+    "copyFailed_other": "{{count}} files couldn't be copied: {{error}}",
+    "moveFailed_one": "{{count}} file couldn't be moved: {{error}}",
+    "moveFailed_other": "{{count}} files couldn't be moved: {{error}}",
+    "empty": "This collection has no photos",
+    "insideCatalog": "Choose a folder outside the library",
+    "busy": "Files are still being copied or moved",
+    "copyError": "Couldn't copy the files",
+    "moveError": "Couldn't move the files"
   }
 }

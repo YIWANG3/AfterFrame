@@ -474,6 +474,13 @@ def build_parser() -> argparse.ArgumentParser:
     relink_asset_p.add_argument("--force", action="store_true",
                                 help="Relink even if the new file's fingerprint differs from the original")
 
+    # Copy Files To… / Move Files To… on a collection (db/transfer.py): the
+    # files to copy or move, and the records following a move.
+    col_files_p = subparsers.add_parser("collection-files", parents=[common])
+    col_files_p.add_argument("--collection-id", required=True)
+    relink_moved_p = subparsers.add_parser("relink-moved", parents=[common])
+    relink_moved_p.add_argument("--moves-json", required=True, help="JSON array of {asset_id, new_path}")
+
     relink_folder_p = subparsers.add_parser("relink-from-folder", parents=[common])
     relink_folder_p.add_argument("--folder", type=Path, required=True)
     relink_folder_p.add_argument("--asset-id", action="append",
@@ -2050,6 +2057,21 @@ def _cmd_relink_asset(args, connection, catalog, parser):
     return 0
 
 
+def _cmd_collection_files(args, connection, catalog, parser):
+    from .db.transfer import collection_files
+    print(json.dumps(collection_files(connection, args.collection_id), ensure_ascii=False))
+    return 0
+
+
+def _cmd_relink_moved(args, connection, catalog, parser):
+    from .db.transfer import relink_moved
+    moves = json.loads(args.moves_json)
+    if not isinstance(moves, list):
+        parser.error("--moves-json must be a JSON array")
+    print(json.dumps(relink_moved(connection, moves), ensure_ascii=False))
+    return 0
+
+
 def _cmd_relink_from_folder(args, connection, catalog, parser):
     payload = relink_assets_from_folder(connection, args.folder, args.asset_id)
     print(json.dumps(payload, indent=2))
@@ -2343,6 +2365,8 @@ COMMAND_HANDLERS = {
     "verify-assets": _cmd_verify_assets,
     "relink-asset": _cmd_relink_asset,
     "relink-from-folder": _cmd_relink_from_folder,
+    "collection-files": _cmd_collection_files,
+    "relink-moved": _cmd_relink_moved,
     "list-folders": _cmd_list_folders,
     "locate-folder": _cmd_locate_folder,
     "delete-image-assets": _cmd_delete_image_assets,
