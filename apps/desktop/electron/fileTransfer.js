@@ -1,0 +1,149 @@
+// Copy Files To… / Move Files To… on a collection: the originals of its
+// photos (and of the collections under it) go to a folder on disk the user
+// picks. The sidecar says which files (`collection-files`, db/transfer.py);
+// this copies or moves them, here in the main process so a shoot of RAWs
+// doesn't hold up the resident sidecar; after a move the sidecar points the
+// records at the new paths (`relink-moved`), so a moved photo keeps its
+// rating, tags, collections and versions.
+//
+// The rules:
+// - A photo's paired RAW goes with it: a pair is one photo.
+// - Nothing is overwritten. A name already taken in the folder (or by an
+//   earlier file of the same run) gets " 2", " 3", … as Finder does, the
+//   same number for a photo and its RAW, so they still pair by name.
+// - A file already in that folder stays as it is; a missing one is counted.
+// - Move leaves a file AfterFrame made inside the catalog (an edit, a crop,
+//   a collage: <catalog>/derived/) where the app keeps it and copies it
+//   instead, as Remove from Library and the rest of the app count on that.
+// - Across volumes a move is a copy, then the original removed once copied.
+
+const fs = require("node:fs");
+const path = require("node:path");
+const { isDerivedFile } = require("./derivedFiles");
+
+const RELINK_CHUNK = 200;
+
+function realDir(dir) {
+  try {
+    return fs.realpathSync.native(dir);
+  } catch {
+    return path.resolve(dir);
+  }
+}
+
+function inside(child, parent) {
+  const rel = path.relative(parent, child);
+  return rel === "" || (rel.split(path.sep)[0] !== ".." && !path.isAbsolute(rel));
+}
+
+// The names `files` take in `dest`: each its own, or, when any of them is
+// taken, every one with the same smallest free " n". `taken` holds the names
+// (lower-cased) earlier files of this run took.
+function targetNames(files, dest, taken, exists = fs.existsSync) {
+  const free = (names) => names.every((name) => !taken.has(name.toLowerCase()) && !exists(path.join(dest, name)));
+  const named = (n) => files.map((file) => {
+    const ext = path.extname(file);
+    const stem = path.basename(file, ext);
+    return n === 1 ? `${stem}${ext}` : `${stem} ${n}${ext}`;
+  });
+  for (let n = 1; ; n += 1) {
+    const names = named(n);
+    if (free(names)) {
+      for (const name of names) taken.add(name.toLowerCase());
+      return { names, renamed: n > 1 };
+    }
+  }
+}
+
+async function copyKeepingTimes(src, dst) {
+  await fs.promises.copyFile(src, dst, fs.constants.COPYFILE_EXCL);
+  const stat = await fs.promises.stat(src);
+  await fs.promises.utimes(dst, stat.atime, stat.mtime);
+}
+
+async function moveFile(src, dst) {
+  try {
+    await fs.promises.rename(src, dst);
+  } catch (err) {
+    if (err?.code !== "EXDEV") throw err;
+    await copyKeepingTimes(src, dst);
+    await fs.promises.unlink(src);
+  }
+}
+
+// entries: the sidecar's collection-files rows, {asset_id, path, exists, raw}.
+// mode: "copy" | "move". relinkMoved(moves) → {relinked, failed}: the
+// sidecar's relink-moved. onProgress({done, total}) after each file.
+async function transferFiles({ entries, dest, mode, catalogPath, relinkMoved, onProgress = () => {} }) {
+  if (mode !== "copy" && mode !== "move") throw new Error(`unknown mode: ${mode}`);
+  const destDir = realDir(dest);
+  if (catalogPath && inside(destDir, realDir(catalogPath))) {
+    const error = new Error("the folder is inside the library");
+    error.code = "INSIDE_CATALOG";
+    throw error;
+  }
+  await fs.promises.mkdir(destDir, { recursive: true });
+
+  const result = {
+    mode,
+    dest: destDir,
+    photos: 0,
+    files: 0,
+    renamed: 0,
+    missing: 0,
+    alreadyThere: 0,
+    copiedInstead: 0,
+    failed: [],
+    relinkFailed: 0,
+  };
+  const groups = (entries || []).map((entry) => [entry, entry.raw].filter(Boolean));
+  const total = groups.reduce((sum, group) => sum + group.length, 0);
+  const taken = new Set();
+  const moves = [];
+  let done = 0;
+
+  for (const group of groups) {
+    const present = group.filter((file) => file.exists !== false && fs.existsSync(file.path));
+    result.missing += group.length - present.length;
+    const going = present.filter((file) => realDir(path.dirname(file.path)) !== destDir);
+    result.alreadyThere += present.length - going.length;
+    done += group.length - going.length;
+    if (!going.length) {
+      onProgress({ done, total });
+      continue;
+    }
+    const { names, renamed } = targetNames(going.map((file) => file.path), destDir, taken);
+    let moved = 0;
+    for (let i = 0; i < going.length; i += 1) {
+      const file = going[i];
+      const target = path.join(destDir, names[i]);
+      try {
+        if (mode === "move" && !isDerivedFile(file.path, catalogPath)) {
+          await moveFile(file.path, target);
+          moves.push({ asset_id: file.asset_id, new_path: target });
+        } else {
+          await copyKeepingTimes(file.path, target);
+          if (mode === "move") result.copiedInstead += 1;
+        }
+        moved += 1;
+        result.files += 1;
+      } catch (err) {
+        result.failed.push({ path: file.path, error: err?.message || String(err) });
+      }
+      done += 1;
+      onProgress({ done, total });
+    }
+    if (moved) {
+      result.photos += 1;
+      if (renamed) result.renamed += 1;
+    }
+  }
+
+  for (let i = 0; i < moves.length; i += RELINK_CHUNK) {
+    const outcome = await relinkMoved(moves.slice(i, i + RELINK_CHUNK));
+    result.relinkFailed += outcome?.failed?.length || 0;
+  }
+  return result;
+}
+
+module.exports = { transferFiles, targetNames };

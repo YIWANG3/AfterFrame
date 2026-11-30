@@ -28,7 +28,12 @@ export function useToasts() {
     return id;
   }, []);
 
-  return { toasts, pushToast, dismissToast };
+  // A toast that stays (ttl 0) and says how far something got.
+  const updateToast = useCallback((id, patch) => {
+    setToasts((list) => list.map((t) => (t.id === id ? { ...t, ...patch } : t)));
+  }, []);
+
+  return { toasts, pushToast, dismissToast, updateToast };
 }
 
 // `inline` skips the fixed positioning so the stack can live inside a shared

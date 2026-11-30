@@ -10,7 +10,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Check, ChevronDown, CornerDownRight, FolderCog, FolderPlus, LayoutGrid, List, MoreHorizontal, Pencil, Plus, Search, SlidersHorizontal, Sparkles, Trash2, X, Album,
+  Check, ChevronDown, Copy, CornerDownRight, FolderCog, FolderInput, FolderPlus, LayoutGrid, List, MoreHorizontal, Pencil, Plus, Search, SlidersHorizontal, Sparkles, Trash2, X, Album,
 } from "lucide-react";
 import { createPortal } from "react-dom";
 import api from "../api";
@@ -173,6 +173,9 @@ export default function FoldersView({
   // (ids) → asks, deletes, and resolves true when they are gone (App.jsx deleteFolders).
   onDeleteFolders,
   onAnnotateFolder,
+  // (collectionId, "copy" | "move"): its photos' files to a folder on disk
+  // (hooks/useCollectionTransfer.js). Absent where there is no file system.
+  onTransferFolder,
   // ({ paths, parentId }): import what was dragged in from Finder and file it
   // (App.jsx importIntoFolders). Absent where there is no file system.
   onImportInto,
@@ -315,6 +318,10 @@ export default function FoldersView({
         { key: "subfolder", icon: FolderPlus, label: t("folders.newSubfolder"), onClick: () => { setCreating({ parentId: folder.collection_id }); scrollRef.current?.scrollTo({ top: 0 }); } },
       ] : []),
       ...(onMoveFolder ? [{ key: "move", icon: CornerDownRight, label: t("folders.moveTo"), onClick: () => setMoveMenu({ sourceIds: targets, x: menu?.x || 0, y: menu?.y || 0 }) }] : []),
+      ...(single && onTransferFolder ? [
+        { key: "copy-files", icon: Copy, label: t("sidebar.copyFilesTo"), onClick: () => void onTransferFolder(folder.collection_id, "copy") },
+        { key: "move-files", icon: FolderInput, label: t("sidebar.moveFilesTo"), onClick: () => void onTransferFolder(folder.collection_id, "move") },
+      ] : []),
       ...(canAnnotate ? [{ key: "annotate", icon: Sparkles, label: single ? t("folders.annotateFolder") : t("folders.annotateHint"), onClick: () => annotateFolders(targets) }] : []),
       { key: "delete", icon: Trash2, label: single ? t("folders.delete") : t("folders.deleteConfirmActionMany", { count: targets.length }), danger: true, onClick: () => void deleteFolders(targets) },
     ];

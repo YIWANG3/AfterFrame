@@ -1,0 +1,142 @@
+// Copy Files To… / Move Files To… (fileTransfer.js): a pair travels together,
+// nothing is overwritten, a move tells the sidecar where each file went.
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { transferFiles, targetNames } = require("./fileTransfer");
+
+function scene(t) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "af-transfer-")));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const catalogPath = path.join(root, "main.afcatalog");
+  fs.mkdirSync(path.join(catalogPath, "derived"), { recursive: true });
+  const write = (rel, body = rel) => {
+    const file = path.join(root, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, body);
+    return file;
+  };
+  const entry = (id, rel, raw = null) => ({ asset_id: id, path: path.join(root, rel), exists: true, raw });
+  const relinks = [];
+  const relinkMoved = async (moves) => { relinks.push(...moves); return { relinked: moves.length, failed: [] }; };
+  return { root, catalogPath, write, entry, relinks, relinkMoved, dest: path.join(root, "Delivered") };
+}
+
+test("copy puts every file and its paired RAW in the folder and leaves the originals", async (t) => {
+  const { root, write, entry, relinks, relinkMoved, catalogPath, dest } = scene(t);
+  write("Shoot/DSC_1.JPG", "jpg");
+  write("Shoot/DSC_1.dng", "raw");
+  write("Shoot/solo.jpg");
+  const pair = entry("p", "Shoot/DSC_1.JPG", { asset_id: "r", path: path.join(root, "Shoot/DSC_1.dng"), exists: true });
+  const progress = [];
+  const result = await transferFiles({
+    entries: [pair, entry("s", "Shoot/solo.jpg")], dest, mode: "copy", catalogPath, relinkMoved,
+    onProgress: (p) => progress.push(p),
+  });
+  assert.deepEqual(fs.readdirSync(dest).sort(), ["DSC_1.JPG", "DSC_1.dng", "solo.jpg"]);
+  assert.equal(fs.readFileSync(path.join(dest, "DSC_1.dng"), "utf8"), "raw");
+  assert.ok(fs.existsSync(pair.path), "the original stays");
+  assert.equal(relinks.length, 0, "a copy is not a move");
+  assert.equal(result.photos, 2);
+  assert.equal(result.files, 3);
+  assert.deepEqual(progress.at(-1), { done: 3, total: 3 });
+});
+
+test("copy keeps the file's modified time", async (t) => {
+  const { write, entry, relinkMoved, catalogPath, dest } = scene(t);
+  const src = write("Shoot/a.jpg");
+  const when = new Date("2024-05-01T10:00:00Z");
+  fs.utimesSync(src, when, when);
+  await transferFiles({ entries: [entry("a", "Shoot/a.jpg")], dest, mode: "copy", catalogPath, relinkMoved });
+  assert.equal(fs.statSync(path.join(dest, "a.jpg")).mtime.getTime(), when.getTime());
+});
+
+test("move moves the files and hands the sidecar where each one went", async (t) => {
+  const { root, write, entry, relinks, relinkMoved, catalogPath, dest } = scene(t);
+  write("Shoot/DSC_1.JPG");
+  write("Shoot/DSC_1.dng");
+  const pair = entry("p", "Shoot/DSC_1.JPG", { asset_id: "r", path: path.join(root, "Shoot/DSC_1.dng"), exists: true });
+  const result = await transferFiles({ entries: [pair], dest, mode: "move", catalogPath, relinkMoved });
+  assert.equal(fs.existsSync(path.join(root, "Shoot/DSC_1.JPG")), false);
+  assert.equal(fs.existsSync(path.join(root, "Shoot/DSC_1.dng")), false);
+  assert.deepEqual(relinks, [
+    { asset_id: "p", new_path: path.join(dest, "DSC_1.JPG") },
+    { asset_id: "r", new_path: path.join(dest, "DSC_1.dng") },
+  ]);
+  assert.equal(result.files, 2);
+  assert.equal(result.photos, 1);
+});
+
+test("a name already taken gets a number, the same one for a photo and its RAW", async (t) => {
+  const { root, write, entry, relinkMoved, catalogPath, dest } = scene(t);
+  write("Delivered/DSC_1.dng", "already there");
+  write("Shoot/DSC_1.JPG");
+  write("Shoot/DSC_1.dng");
+  write("Other/DSC_1.JPG", "second camera");
+  const pair = entry("p", "Shoot/DSC_1.JPG", { asset_id: "r", path: path.join(root, "Shoot/DSC_1.dng"), exists: true });
+  const result = await transferFiles({ entries: [pair, entry("o", "Other/DSC_1.JPG")], dest, mode: "copy", catalogPath, relinkMoved });
+  assert.deepEqual(fs.readdirSync(dest).sort(), ["DSC_1 2.JPG", "DSC_1 2.dng", "DSC_1.JPG", "DSC_1.dng"]);
+  assert.equal(fs.readFileSync(path.join(dest, "DSC_1.dng"), "utf8"), "already there", "never overwritten");
+  assert.equal(fs.readFileSync(path.join(dest, "DSC_1.JPG"), "utf8"), "second camera");
+  assert.equal(result.renamed, 1);
+});
+
+test("names compare without case, as the Mac's disk does", () => {
+  const taken = new Set(["a.jpg"]);
+  assert.deepEqual(targetNames(["/x/A.JPG"], "/nowhere", taken, () => false), { names: ["A 2.JPG"], renamed: true });
+  assert.ok(taken.has("a 2.jpg"));
+});
+
+test("a file already in the folder stays, a missing one is counted", async (t) => {
+  const { write, entry, relinks, relinkMoved, catalogPath, dest } = scene(t);
+  write("Delivered/here.jpg");
+  const result = await transferFiles({
+    entries: [entry("h", "Delivered/here.jpg"), { ...entry("g", "Shoot/gone.jpg"), exists: false }],
+    dest, mode: "move", catalogPath, relinkMoved,
+  });
+  assert.deepEqual(fs.readdirSync(dest), ["here.jpg"]);
+  assert.equal(result.alreadyThere, 1);
+  assert.equal(result.missing, 1);
+  assert.equal(result.files, 0);
+  assert.equal(relinks.length, 0);
+});
+
+test("move copies a file AfterFrame made in the catalog instead of taking it out", async (t) => {
+  const { write, entry, relinks, relinkMoved, catalogPath, dest } = scene(t);
+  write("main.afcatalog/derived/a_crop_1.jpg");
+  const result = await transferFiles({ entries: [entry("c", "main.afcatalog/derived/a_crop_1.jpg")], dest, mode: "move", catalogPath, relinkMoved });
+  assert.ok(fs.existsSync(path.join(catalogPath, "derived", "a_crop_1.jpg")));
+  assert.ok(fs.existsSync(path.join(dest, "a_crop_1.jpg")));
+  assert.equal(result.copiedInstead, 1);
+  assert.equal(relinks.length, 0);
+});
+
+test("a folder inside the library is refused", async (t) => {
+  const { write, entry, relinkMoved, catalogPath } = scene(t);
+  write("Shoot/a.jpg");
+  await assert.rejects(
+    transferFiles({ entries: [entry("a", "Shoot/a.jpg")], dest: path.join(catalogPath, "out"), mode: "move", catalogPath, relinkMoved }),
+    { code: "INSIDE_CATALOG" },
+  );
+});
+
+// Windows has no read-only folders to make the copy fail with.
+test("a file that can't be written is reported and the rest go on", { skip: process.platform === "win32" }, async (t) => {
+  const { write, entry, relinkMoved, catalogPath, dest } = scene(t);
+  write("Shoot/a.jpg");
+  write("Shoot/b.jpg");
+  // The folder turns read-only after the first file.
+  const entries = [entry("a", "Shoot/a.jpg"), entry("b", "Shoot/b.jpg")];
+  const progress = [];
+  const result = await transferFiles({
+    entries, dest, mode: "copy", catalogPath, relinkMoved,
+    onProgress: (p) => { progress.push(p); if (p.done === 1) fs.chmodSync(dest, 0o500); },
+  });
+  fs.chmodSync(dest, 0o700);
+  assert.equal(result.files, 1);
+  assert.equal(result.failed.length, 1);
+  assert.equal(path.basename(result.failed[0].path), "b.jpg");
+});
