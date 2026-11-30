@@ -12,14 +12,14 @@ import { getTemplatesForCount } from "../components/collage/collageTemplates";
 import { renderCollagePage } from "../components/collage/collageRender";
 import { GROUP_SIZE_OPTIONS, MAX_TEMPLATE_COUNT } from "../components/collage/collageBatch";
 import { saveEditedImage } from "../components/editor/render/saveImage";
-import { drawLayersOnCanvas } from "../components/editor/render/drawLayers";
+import { drawLayersOnCanvas, loadLayerFonts } from "../components/editor/render/drawLayers";
 import { isTextLayer, isStickerLayer, isOverlayLayer } from "../components/editor/layerStack";
 import { createDefaultLayer, createStickerLayer, FONT_OPTIONS, measureTextWidthDOM } from "../components/editor/textState";
 import { FRAME_TEMPLATES } from "../components/editor/frameTemplates";
 import { labelledExif, loadLogoRegistry, prepareLogoNeed } from "../components/editor/render/brandLogos";
-import { renderFrame, collectLogoNeeds } from "../components/editor/render/frameRender";
+import { renderFrame, collectLogoNeeds, frameTextLayers } from "../components/editor/render/frameRender";
 import { exifFromItem } from "../components/editor/state/useFrameTool";
-import { isUserTemplate, logoElementOf, renderUserTemplate } from "../components/editor/frameUserTemplates";
+import { isUserTemplate, logoElementOf, renderUserTemplate, templateTextLayers } from "../components/editor/frameUserTemplates";
 import { prepareMockup } from "../components/editor/render/mockupRender";
 import { ensurePersonalLogos, isPersonalLogoRef, personalLogoKey } from "../components/editor/render/personalLogos";
 import api from "../api";
@@ -219,9 +219,6 @@ async function handleFrame(payload) {
   // A camera mockup: the photo's own camera, its picture loaded.
   const template = await prepareMockup(found, exif, photo.naturalWidth, photo.naturalHeight);
   const logoImages = new Map();
-  if (typeof document !== "undefined" && document.fonts?.ready) {
-    try { await document.fonts.ready; } catch { /* fonts are best-effort */ }
-  }
   // A user template asks for its logos by logoRef: the needs of a template
   // made of just those logo elements.
   const userLogo = (ref) => collectLogoNeeds({ elements: [logoElementOf(ref)] }, exif, registry, { outH: photo.naturalHeight })[0];
@@ -232,6 +229,13 @@ async function handleFrame(payload) {
     const img = await prepareLogoNeed(need, svgs);
     if (img) logoImages.set(need.key, img);
   }
+  // The text in its own fonts: the render measures and draws it at once, in a
+  // fallback while a font loads, and a font nothing on screen has shown has
+  // not started to (document.fonts.ready only waits for loads under way).
+  // After the logos: a preset leaves out text a logo already says.
+  await loadLayerFonts(isUserTemplate(template)
+    ? templateTextLayers(template, { exif, profile })
+    : frameTextLayers({ photo, exif, profile, template, registry, logoImages }));
   let canvas;
   if (isUserTemplate(template)) {
     const stickerImages = new Map();

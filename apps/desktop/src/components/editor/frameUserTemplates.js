@@ -251,6 +251,24 @@ export function layersFromTemplate(tpl, { geom, exif, profile, measure, logoFor 
 }
 
 /**
+ * A user template's text layers with the words this photo gives them, not
+ * placed: for loading their fonts (drawLayers loadLayerFonts) before
+ * renderUserTemplate, which measures the text to place it and draws it in one
+ * go, both in a fallback while a font has not loaded. A camera name keeps
+ * its α, so the face that has one loads too: whether the font draws it or
+ * the Latin a (frameGlyphs) is only known once that face is in.
+ */
+export function templateTextLayers(tpl, { exif, profile }) {
+  const layers = [];
+  for (const saved of tpl?.layers || []) {
+    if (saved.type === "overlay" || saved.type === "sticker") continue;
+    const text = saved.tokenSource ? resolveSource(saved.tokenSource, exif, profile) : saved.text;
+    if (text) layers.push({ ...saved, text });
+  }
+  return layers;
+}
+
+/**
  * Compose a photo with a user template: background, photo, then its layers.
  * Used for the panel thumbnails and by the agent's apply_frame. Library
  * stickers must already be in `stickerImages` (keyed by path); logos are added
