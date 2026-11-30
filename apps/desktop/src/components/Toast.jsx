@@ -16,10 +16,13 @@ export function useToasts() {
     setToasts((list) => list.filter((t) => t.id !== id));
   }, []);
 
+  // A toast with a `key` replaces the one already up under that key, with a
+  // fresh ttl: four saves in a row left four "Saved" cards stacked for 20 s,
+  // tall enough to cover the editor's controls in the corner.
   const pushToast = useCallback((toast) => {
     const id = ++_seq;
     const ttl = toast.ttl ?? 20_000;
-    setToasts((list) => [...list, { id, ...toast }]);
+    setToasts((list) => [...(toast.key ? list.filter((t) => t.key !== toast.key) : list), { id, ...toast }]);
     if (ttl > 0) {
       setTimeout(() => {
         setToasts((list) => list.filter((t) => t.id !== id));
