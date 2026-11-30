@@ -42,10 +42,23 @@ jobs:
       - name: Audit production dependencies
         run: npm audit --omit=dev --prefix apps/desktop
 
-  electron-e2e:
+  electron-e2e-shard:
     # macOS 15+: the Swift helpers use current AVFoundation APIs and carry no
     # old-SDK compatibility branches. The Windows build has its own job below.
+    #
+    # The suite runs in four shards side by side (playwright --shard): one
+    # runner took 29 to 42 minutes for it (2026-11-30), four take about a
+    # quarter of that plus each one's three minutes of setup. Every spec
+    # launches its own app with a throwaway user-data directory, so a shard
+    # depends on nothing another one ran. Playwright cuts the suite by test
+    # count, in file order, not by time. The check branch protection asks for
+    # is `electron-e2e` below, which reports the shards together.
+    name: electron-e2e (${{ matrix.shard }}/4)
     runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -117,15 +130,24 @@ jobs:
       # ever running it. The nightly (e2e-nightly.yml) runs the same suite
       # with coverage and the people model.
       - name: Run Electron E2E
-        run: npm run e2e:only --prefix apps/desktop
+        run: npm run e2e:only --prefix apps/desktop -- --shard=${{ matrix.shard }}/4
       - name: Upload E2E failure diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: electron-e2e-failure
+          name: electron-e2e-failure-${{ matrix.shard }}
           path: apps/desktop/e2e/.artifacts/
           include-hidden-files: true
           retention-days: 7
+
+  electron-e2e:
+    # The required check: green only when every shard above passed.
+    if: always()
+    needs: electron-e2e-shard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every shard passed
+        run: test "${{ needs.electron-e2e-shard.result }}" = success
 
   windows:
     # The unit suites, lint and the build on Windows (docs/windows-support-plan.md).
@@ -205,15 +227,20 @@ jobs:
           FFMPEG_PATH: ${{ github.workspace }}\apps\desktop\native\ffmpeg
         run: python -m unittest discover -s tests
 
-  windows-e2e:
+  windows-e2e-shard:
     # The whole Electron E2E suite on Windows, as electron-e2e runs it on the
     # Mac. Until this job, the specs ran on Windows only by hand on a dev box,
     # so a change that broke them there (#198's Ctrl+, against the specs'
-    # Meta+,, fixed in #208) went unseen for days. Informational, like the
-    # windows job: it reports and doesn't gate merges.
+    # Meta+,, fixed in #208) went unseen for days. In three shards, as the Mac
+    # suite is in four (about 23 minutes on one runner, 2026-11-30); the check
+    # is `windows-e2e` below.
+    name: windows-e2e (${{ matrix.shard }}/3)
     runs-on: windows-latest
-    continue-on-error: true
     timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     env:
       PYTHONUTF8: "1"
     steps:
@@ -277,12 +304,24 @@ jobs:
       # slower here than on the Mac runner, and a spec timed to the Mac can
       # miss by seconds. A spec that passes on its retry is listed as flaky.
       - name: Run Electron E2E
-        run: npm run e2e:only --prefix apps/desktop -- --retries=1
+        run: npm run e2e:only --prefix apps/desktop -- --retries=1 --shard=${{ matrix.shard }}/3
       - name: Upload E2E failure diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: windows-e2e-failure
+          name: windows-e2e-failure-${{ matrix.shard }}
           path: apps/desktop/e2e/.artifacts/
           include-hidden-files: true
           retention-days: 7
+
+  windows-e2e:
+    # The shards together, as electron-e2e does for the Mac. continue-on-error
+    # sits here, where it sat on the single job before: a failure still marks
+    # this check red without failing the workflow.
+    if: always()
+    needs: windows-e2e-shard
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - name: Every shard passed
+        run: test "${{ needs.windows-e2e-shard.result }}" = success

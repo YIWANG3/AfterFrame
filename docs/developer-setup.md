@@ -55,8 +55,10 @@ npm run test:coverage       # unit suites + e2e, reported side by side
 
 The root commands set the sidecar `PYTHONPATH` automatically. Every PR runs the
 whole Electron suite (`.github/workflows/quality.yml`) on macOS (`electron-e2e`)
-and on Windows (`windows-e2e`, informational, one retry): a new
-`e2e/*.spec.js` is in CI on both as soon as it exists. A spec for a feature a
+and on Windows (`windows-e2e`, informational, one retry), in shards (four on
+the Mac, three on Windows; each check waits for its shards): a new
+`e2e/*.spec.js` is in CI on both as soon as it exists. To rerun one shard's
+part locally: `npx playwright test --shard=2/4` in `apps/desktop`. A spec for a feature a
 build locks (macOS-only for now, or off in the macOS 12 builds) skips there with
 `test.skip(lacks("feature"), "why")` from `e2e/helpers/app.js`. A spec that
 cannot run on the GitHub VMs (no GPU/WebGL, fs-watch timing) opts out in the
