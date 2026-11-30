@@ -225,7 +225,7 @@ export default function BorderControls({
           <div className="flex items-center gap-1.5">
             {["#ffffff", "#000000", "#f2f2f2"].map((c) => (
               <button
-                key={c} type="button"
+                key={c} type="button" data-bg-color={c}
                 onClick={() => onBg({ mode: "solid", color: c })}
                 className={`h-[18px] w-[18px] rounded-full border transition ${
                   !photoBg && bgMode === "solid" && bgColor.toLowerCase() === c ? "border-[rgb(var(--accent-color))] ring-1 ring-[rgb(var(--accent-color))]" : "border-border/70 hover:border-muted"

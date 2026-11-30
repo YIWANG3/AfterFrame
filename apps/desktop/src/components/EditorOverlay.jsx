@@ -924,16 +924,21 @@ export default function EditorOverlay({
     setTool("frame");
   }
 
-  async function applyFramePreset(tpl) {
-    const res = await frameToolRef.current?.generatePresetLayers?.(tpl);
-    if (!res) return;
-    // The template's colours, where they would not read on its background
-    // (a saved template's dark text on a dark blurred photo), as one step
-    // with the template.
+  // A template's layers with its colours changed where they would not read on
+  // the background it is laid out on (a saved template's dark text on a dark
+  // blurred photo, a built-in's dark ink on the black the user picked), so
+  // they land in the same step as the template.
+  async function withReadableColors(res) {
     const adapted = await adaptFrameColors(res.layers, {
       pad: res.pad, bg: res.bg, aspect: keptCanvas(res, "aspect"), photo: keptCanvas(res, "photo"), mockup: res.mockup ?? null,
     });
-    setCanvasPreset(adapted ? { ...res, layers: adapted } : res);
+    return adapted ? { ...res, layers: adapted } : res;
+  }
+
+  async function applyFramePreset(tpl) {
+    const res = await frameToolRef.current?.generatePresetLayers?.(tpl);
+    if (!res) return;
+    setCanvasPreset(await withReadableColors(res));
   }
 
   function clearFramePreset() {
@@ -950,8 +955,9 @@ export default function EditorOverlay({
   // The canvas changing shape under a template (another ratio, camera, fit,
   // way of holding it): its text and logos are laid out again on the new
   // canvas, with the margins, background and photo style as they are now, so
-  // nothing is left off it. Edits made to those layers go with the old
-  // layout. Without a template, just the change.
+  // nothing is left off it, in colours that read on that background. Edits
+  // made to those layers go with the old layout. Without a template, just
+  // the change.
   async function relayoutCanvas(patch) {
     const s = editorStateRef.current;
     const tpl = currentPreset();
@@ -976,7 +982,7 @@ export default function EditorOverlay({
         ...(tpl.canvas?.mockup && canvas.mockup ? { mockup: canvas.mockup } : {}),
       },
     });
-    if (res) setCanvasPreset(res, { relayout: true });
+    if (res) setCanvasPreset(await withReadableColors(res), { relayout: true });
     else recordCanvas(patch);
   }
 
