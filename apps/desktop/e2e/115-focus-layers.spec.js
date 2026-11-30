@@ -13,6 +13,12 @@ const lightbox = () => window.locator("[data-layer='lightbox']");
 const confirmDialog = () => window.locator("[data-layer='confirm']");
 const selectedIndex = () => window.evaluate(() => [...document.querySelectorAll("[data-gallery-item='true']")]
   .findIndex((card) => card.getAttribute("data-selected") === "true"));
+// What has the focus, named so a failure says: BODY, or the element.
+const focused = () => window.evaluate(() => {
+  const el = document.activeElement;
+  if (!el || el === document.body) return "BODY";
+  return `${el.tagName.toLowerCase()} "${(el.getAttribute("aria-label") || el.textContent || "").trim().slice(0, 40)}"${el.hasAttribute("data-pointer-focus") ? " (pointer)" : ""}`;
+});
 
 test.describe.configure({ mode: "serial" });
 
@@ -33,13 +39,17 @@ test("Escape closes a dialog opened in Settings, and Settings only with the next
   await window.keyboard.press("Escape");
   await expect(provider).toHaveCount(0);
   await expect(window.getByText("Auto-annotation providers")).toBeVisible();
+  // Opened with the mouse, the dialog left no focus on a button behind it.
+  expect(await focused()).toBe("BODY");
 
-  // Keys pressed in Settings reach no view below it.
+  // Keys pressed in Settings reach no view below it, and press nothing in it.
   const before = await selectedIndex();
   await window.keyboard.press("ArrowRight");
   await window.keyboard.press("Space");
   expect(await selectedIndex()).toBe(before);
   await expect(lightbox()).toHaveCount(0);
+  await expect(provider).toHaveCount(0);
+  expect(await focused()).toBe("BODY");
 
   await window.keyboard.press("Escape");
   await expect(window.getByText("Auto-annotation providers")).toHaveCount(0);
