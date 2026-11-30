@@ -5,6 +5,7 @@ import { localFileUrl } from "../../utils/format";
 import { wheelZoomFactor } from "../../utils/wheelZoom";
 import { cellImageRect, computeCellRects, drawCollageCells, getPixelAlignedStrokeRect, roundRectPath, uncoveredStrips } from "./collageRender";
 import { useCollageEscape } from "./collageEscape";
+import { exportCellImages } from "./collageExportSources";
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 5;
@@ -152,15 +153,17 @@ const CollageCanvas = forwardRef(function CollageCanvas(
     setSelectedIdx((current) => (current >= count ? -1 : current));
   }, [template, images]);
 
-  // Best already-decoded image for a cell (HD if ready, else thumbnail…).
-  const getLoadedImage = useCallback((item) => {
+  // Best already-decoded image for a cell (HD if ready, else thumbnail…),
+  // and the path it was loaded from.
+  const getLoadedSource = useCallback((item) => {
     const map = loadedImgsRef.current;
     for (const src of getPreviewCandidates(item)) {
       const img = map.get(src);
-      if (isReady(img)) return img;
+      if (isReady(img)) return { src, img };
     }
     return null;
   }, []);
+  const getLoadedImage = useCallback((item) => getLoadedSource(item)?.img || null, [getLoadedSource]);
 
   // paint() reads the latest props/selection through its render closure;
   // redraw / scheduleRedraw are the stable handles effects and handlers
@@ -635,28 +638,50 @@ const CollageCanvas = forwardRef(function CollageCanvas(
         if (img && !isReady(img)) await waitFor(img);
       }));
 
-      const exportImages = cellRects.map((_, i) => getLoadedImage(imgs[i]));
+      const loaded = cellRects.map((_, i) => getLoadedSource(imgs[i]));
       for (let i = 0; i < cellRects.length; i++) {
         // Silent degradation is what makes "some cells are blurry" so hard to
         // trace after the fact — leave a breadcrumb when a cell exports from
         // anything other than its best (HD) candidate.
-        const img = exportImages[i];
+        const img = loaded[i]?.img;
         const best = getPreviewCandidates(imgs[i])[0];
         if (img && best && map.get(best) !== img) {
           console.warn(`[Collage] cell ${i} exported from a lower-res source (${img.naturalWidth}x${img.naturalHeight}); best candidate not ready: ${best}`);
         }
       }
-      drawCollageCells(ctx, {
-        cells: tmpl.cells, cellRects, images: exportImages,
-        states: cellRects.map((_, i) => { const st = getState(i); return { pan: { x: st.pan.x * panScale, y: st.pan.y * panScale }, zoom: st.zoom }; }),
-        gap: g, borderRadius: br, edgeBlend: eb || 0, pageW: targetWidth, pageH: targetH,
+      const states = cellRects.map((_, i) => { const st = getState(i); return { pan: { x: st.pan.x * panScale, y: st.pan.y * panScale }, zoom: st.zoom }; });
+      // A cell the on-screen image would leave short of pixels draws from the
+      // photo's original instead, in the same place (collageExportSources).
+      const started = performance.now();
+      const sources = await exportCellImages({
+        items: imgs.slice(0, cellRects.length),
+        images: loaded.map((l) => l?.img || null),
+        sourcePaths: loaded.map((l) => l?.src || null),
+        cells: tmpl.cells, cellRects, states, gap: g, edgeBlend: eb || 0,
       });
-      // Lossless: the format is chosen after this, in the save dialog, and
-      // saveImage encodes once to it (JPEG at 92). A JPEG here was encoded a
-      // second time on save, and a PNG save kept its artifacts.
-      return new Promise((resolve) => offscreen.toBlob(resolve, "image/png"));
+      const readMs = Math.round(performance.now() - started);
+      try {
+        drawCollageCells(ctx, {
+          cells: tmpl.cells, cellRects, images: sources.images, states,
+          gap: g, borderRadius: br, edgeBlend: eb || 0, pageW: targetWidth, pageH: targetH,
+        });
+        // Lossless: the format is chosen after this, in the save dialog, and
+        // saveImage encodes once to it (JPEG at 92). A JPEG here was encoded a
+        // second time on save, and a PNG save kept its artifacts.
+        const blob = await new Promise((resolve) => offscreen.toBlob(resolve, "image/png"));
+        if (sources.fromOriginal.length) {
+          console.info(`[Collage] ${targetWidth}x${targetH} export: cells ${sources.fromOriginal.join(", ")} drawn from originals (read in ${readMs} ms)`);
+        }
+        return blob;
+      } finally {
+        // A batch exports page after page: each page's originals and its
+        // full-size canvas go before the next is drawn.
+        sources.release();
+        offscreen.width = 0;
+        offscreen.height = 0;
+      }
     },
-  }), [selectedIdx, getState, setState, emitSelectedState, getLoadedImage, redraw]);
+  }), [selectedIdx, getState, setState, emitSelectedState, getLoadedSource, redraw]);
 
   // Close context menu on click outside
   useEffect(() => {

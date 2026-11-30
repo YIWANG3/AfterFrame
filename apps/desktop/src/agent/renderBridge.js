@@ -1,7 +1,10 @@
 // Renderer side of the agent render bridge (see electron/agentBridge.js).
 // Handlers run the SAME rendering code the UI uses — collageRender for
 // collages, saveEditedImage for edit recipes, renderFrame for frame presets —
-// so agent output is pixel-identical to what the user would export by hand.
+// so agent output is laid out and drawn as the user's own export would be. A
+// collage here reads every original; the collage tool's export reads one only
+// where the HD preview is too small for the cell (collageExportSources), so
+// the two can differ in fine detail, never in framing.
 //
 // Handlers are pure with respect to UI state: they never touch React state
 // except through the injected `deps` (used only by open_view).
@@ -61,7 +64,7 @@ function findCollageTemplate(count, templateId) {
 
 // ---- Handlers ---------------------------------------------------------------
 
-// One collage page: load sources (HD preview falls back to original), render
+// One collage page: load sources (the original, else its preview), render
 // via the shared collageRender module, save + register like CollageOverlay.
 async function handleCollage(payload) {
   const { files, templateId, canvasRatio, gap, padding, borderRadius, edgeBlend, bgColor, width, savePath, sourceAssetIds } = payload;
