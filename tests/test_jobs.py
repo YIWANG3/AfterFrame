@@ -194,6 +194,36 @@ class JobsTest(unittest.TestCase):
         self.assertTrue(all(kind == "preview" and asset_type is None for kind, asset_type, *_ in batches))
 
 
+    def test_the_e2e_delay_paces_an_import_file_by_file_outside_transactions(self) -> None:
+        # AFTERFRAME_E2E_IMPORT_FILE_DELAY_MS keeps an import running for the
+        # end-to-end specs: a wait after each file, never with the write lock held.
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            catalog = ensure_catalog(root / "demo.afcatalog")
+            photos = root / "trip"
+            photos.mkdir()
+            more = root / "more"
+            more.mkdir()
+            for index in range(4):
+                Image.new("RGB", (64, 48), (index * 40, 90, 160)).save(photos / f"IMG_{index:04d}.jpg", "JPEG")
+                Image.new("RGB", (64, 48), (90, index * 40, 160)).save(more / f"IMG_{index:04d}.jpg", "JPEG")
+            connection = connect(catalog.db_path)
+            init_db(connection)
+            set_catalog_path(connection, catalog.root)
+            waits: list[tuple[float, bool]] = []
+
+            def run(folder: Path, env: dict[str, str]) -> None:
+                job = create_job(connection, "import", payload={})
+                with patch.dict("os.environ", env), \
+                        patch("media_workspace.job_runner.time.sleep", side_effect=lambda s: waits.append((s, connection.in_transaction))):
+                    run_import_job(connection, catalog.root, job["job_id"], [], [folder], mode="processed_only", generate_hd=False)
+
+            run(photos, {})
+            self.assertEqual(waits, [])
+            run(more, {"AFTERFRAME_E2E_IMPORT_FILE_DELAY_MS": "50"})
+            connection.close()
+        self.assertEqual(waits, [(0.05, False)] * 4)
+
     def test_the_thumbnail_phase_counts_what_the_batches_made(self) -> None:
         # The batches make the thumbnails as they index; the import's result
         # still says it made them, rather than "skipped, already there".

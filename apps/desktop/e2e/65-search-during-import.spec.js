@@ -18,12 +18,14 @@ const { launchApp, closeApp, importThroughToolbar, galleryCards } = require("./h
 const { TINY_JPEG } = require("./helpers/images");
 
 const RAW_FIXTURE = path.resolve(__dirname, "fixtures", "raw", "luna-morning.dng");
-// Files per background import: long enough for several of the gallery's
-// refreshes (tiny files import at about 2 ms each locally, 5 ms on the Mac
-// CI, 27 ms on the Windows one, where a quarter of them last as long).
-const BULK = process.platform === "win32" ? 1500 : 6000;
+// Files per background import, each one followed by a wait (the sidecar's
+// AFTERFRAME_E2E_IMPORT_FILE_DELAY_MS): at least 20 s on any machine, several
+// of the gallery's refreshes. This took 6000 files (1500 on Windows) and up
+// to 80 s a test before the wait existed.
+const BULK = 200;
+const FILE_DELAY_MS = 100;
 // The name of a file that arrives `fraction` of the way through an import
-// (files import in name order): bulk_2000_… of 6000.
+// (files import in name order): bulk_0067_… of 200.
 const at = (fraction, suffix) => `${String(Math.round(BULK * fraction)).padStart(4, "0")}_${suffix}`;
 const QUERY = "DSC08452";
 
@@ -98,7 +100,7 @@ function duplicates(cards) {
 }
 
 test.beforeAll(async () => {
-  ctx = await launchApp({ testName: "search-during-import" });
+  ctx = await launchApp({ testName: "search-during-import", env: { AFTERFRAME_E2E_IMPORT_FILE_DELAY_MS: String(FILE_DELAY_MS) } });
   await expect(galleryCards(ctx.window).first()).toBeVisible({ timeout: 15_000 });
   const targets = writeTargets();
   await importThroughToolbar(ctx.app, ctx.window, [targets]);
