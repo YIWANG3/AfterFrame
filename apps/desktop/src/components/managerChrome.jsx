@@ -15,7 +15,7 @@ export function ToolbarIconButton({ className = "", ...props }) {
 export function ToolbarSortDropdown({ value, onChange, options, title, testId }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
-  useDismiss(ref, () => setOpen(false), { enabled: open });
+  useDismiss(ref, () => setOpen(false), { enabled: open, z: Z.dropdown });
   const current = options.find((option) => option.value === value) || options[0];
   return (
     <div ref={ref} className="relative ml-1">

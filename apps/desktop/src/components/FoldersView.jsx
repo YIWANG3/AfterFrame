@@ -25,6 +25,7 @@ import Popover, { ACTION_CHIP } from "./filters/Popover";
 import RangePopover from "./filters/RangePopover";
 import DateRangePopover, { RELATIVE_DAY_PRESETS } from "./filters/DateRangePopover";
 import { setOrDelete } from "./filters/filterValues";
+import { ownsKeys } from "../ui/layers";
 import {
   DEFAULT_FOLDER_PAGE_SORT,
   FOLDER_PAGE_SORTS,
@@ -269,14 +270,15 @@ export default function FoldersView({
   }
 
   // Esc clears; ⌘A selects what the page shows; Enter opens a lone selection;
-  // Delete / Backspace asks about the selection. Not while typing in a field.
+  // Delete / Backspace asks about the selection. Not while typing in a field,
+  // nor while anything is open over the page: a menu (Escape closes it),
+  // Settings, a confirm (ui/layers.js).
   useEffect(() => {
     function onKey(event) {
+      if (!ownsKeys(null)) return;
       const target = event.target;
       const typing = target instanceof HTMLElement && (target.closest("input, textarea, [contenteditable]"));
       if (event.key === "Escape") {
-        if (moveMenu) { setMoveMenu(null); return; }
-        if (menu) { setMenu(null); return; }
         if (!typing && selected.length) { event.preventDefault(); clearSelection(); }
         return;
       }

@@ -1,10 +1,10 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { Z } from "../../ui";
+import { useLayer, useOwnsKeys } from "../../ui/layers";
 import { useTranslation } from "react-i18next";
 import { localFileUrl } from "../../utils/format";
 import { wheelZoomFactor } from "../../utils/wheelZoom";
 import { cellImageRect, computeCellRects, drawCollageCells, getPixelAlignedStrokeRect, roundRectPath, uncoveredStrips } from "./collageRender";
-import { useCollageEscape } from "./collageEscape";
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 5;
@@ -83,6 +83,9 @@ const CollageCanvas = forwardRef(function CollageCanvas(
   ref,
 ) {
   const { t } = useTranslation("collage");
+  // The canvas's keys are the collage's: not while the picker, Settings or a
+  // confirm is over it (ui/layers.js).
+  const ownsKeys = useOwnsKeys();
   const canvasRef = useRef(null);
   const loadedImgsRef = useRef(new Map());
   // Per-image pan/zoom, keyed by image identity (not cell index) so the state
@@ -372,7 +375,6 @@ const CollageCanvas = forwardRef(function CollageCanvas(
   const onCellDragOutRef = useRef(onCellDragOut);
   onCellDragOutRef.current = onCellDragOut;
   const [ctxMenu, setCtxMenu] = useState(null);
-  useCollageEscape(!!ctxMenu, () => setCtxMenu(null));
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -545,11 +547,12 @@ const CollageCanvas = forwardRef(function CollageCanvas(
     };
   }, [template, gap, padding, exportWidth, selectedIdx, snapGuides.x, snapGuides.y, mode, getState, setState, emitSelectedState, redraw]);
 
-  // Keyboard: arrows nudge selected cell pan. Esc is the overlay's: it
+  // Keyboard: arrows nudge selected cell pan. Esc is the collage layer's: it
   // deselects through deselect() once nothing is open above the canvas.
   useEffect(() => {
     if (selectedIdx < 0) return;
     function onKey(e) {
+      if (!ownsKeys()) return;
       // Arrows in the panel's number fields step the field, not the photo.
       const tag = e.target?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || e.target?.isContentEditable) return;
@@ -568,7 +571,7 @@ const CollageCanvas = forwardRef(function CollageCanvas(
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedIdx, getState, setState, emitSelectedState, redraw]);
+  }, [selectedIdx, ownsKeys, getState, setState, emitSelectedState, redraw]);
 
   // Export at target resolution + cell controls for panel
   useImperativeHandle(ref, () => ({
@@ -657,6 +660,10 @@ const CollageCanvas = forwardRef(function CollageCanvas(
       return new Promise((resolve) => offscreen.toBlob(resolve, "image/png"));
     },
   }), [selectedIdx, getState, setState, emitSelectedState, getLoadedImage, redraw]);
+
+  // The cell menu is a layer over the collage (ui/layers.js): Escape closes
+  // the menu, not the collage, and the arrows don't nudge under it.
+  useLayer(!!ctxMenu, { kind: "popover", onEscape: () => setCtxMenu(null) });
 
   // Close context menu on click outside
   useEffect(() => {

@@ -14,6 +14,7 @@ import api from "../../../src/api";
 import { SliderRow, Spinner, TextInput } from "../../../src/ui";
 import FaceMenu from "../../../src/components/FaceMenu";
 import { formatBytes } from "../../../src/utils/format";
+import { insideRefs, useLayer, useOwnsKeys } from "../../../src/ui/layers";
 
 function LogBadge({ t }) {
   return (
@@ -101,16 +102,14 @@ function LutCell({ entry, groupKey, selected, current, error, thumb, aspect, scr
 function AddLutsMenu({ t, importing, onImport, onAddFolder }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
+  // A layer over the editor (ui/layers.js): Escape closes the menu alone, and
+  // the arrows stop stepping through the LUTs while it is open.
+  useLayer(open, { kind: "popover", onEscape: () => setOpen(false), contains: insideRefs(ref) });
   useEffect(() => {
     if (!open) return undefined;
     const down = (e) => { if (!ref.current?.contains(e.target)) setOpen(false); };
-    const key = (e) => { if (e.key === "Escape") { e.stopPropagation(); setOpen(false); } };
     document.addEventListener("pointerdown", down);
-    document.addEventListener("keydown", key, true);
-    return () => {
-      document.removeEventListener("pointerdown", down);
-      document.removeEventListener("keydown", key, true);
-    };
+    return () => document.removeEventListener("pointerdown", down);
   }, [open]);
   // What each way does to the files is the hover hint, not text under it.
   const item = (testId, Icon, title, hint, onClick) => (
@@ -228,6 +227,9 @@ export default function LutPanel({
   // search box keeps its arrows.
   const columns = view.columns;
   const stepRef = useRef(null);
+  // The arrows are the editor's: not while a menu, a dialog or Settings is
+  // over it (ui/layers.js).
+  const ownsKeys = useOwnsKeys();
   stepRef.current = (key) => {
     const rows = [];
     for (const g of groups) {
@@ -258,13 +260,14 @@ export default function LutPanel({
     const onKey = (event) => {
       if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (!ownsKeys()) return;
       const target = event.target;
       if (target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return;
       if (stepRef.current(event.key)) event.preventDefault();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [ownsKeys]);
 
   const menuItems = menu ? [
     menu.entry.favorite

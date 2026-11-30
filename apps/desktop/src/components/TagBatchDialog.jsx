@@ -139,7 +139,8 @@ export default function TagBatchDialog({ assetIds = [], count, mode: initialMode
                     else void apply();
                   } else if (event.key === "Backspace" && !text && tags.length) {
                     setTags((current) => current.slice(0, -1));
-                  } else if (event.key === "," || event.key === "，") {
+                  } else if ((event.key === "," || event.key === "，") && !event.metaKey && !event.ctrlKey && !event.altKey) {
+                    // A bare comma: ⌘, is Settings.
                     event.preventDefault();
                     addTag();
                   }

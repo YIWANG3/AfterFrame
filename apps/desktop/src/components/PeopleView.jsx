@@ -8,6 +8,7 @@ import FaceMenu from "./FaceMenu";
 import LibraryToolbar from "./LibraryToolbar";
 import NamePersonPopover from "./NamePersonPopover";
 import { confirm } from "./confirm";
+import { ownsKeys } from "../ui/layers";
 
 // Unnamed groups this small sort behind the frequent faces — the two-face
 // fragments are reachable by scrolling, but the people worth naming lead.
@@ -234,7 +235,9 @@ export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalo
   // move the ring, Enter opens the person's photos, Escape drops selection.
   useEffect(() => {
     function onKey(event) {
-      if (naming) return;
+      // Not while anything is open over the wall: a menu, the namer, Settings,
+      // a confirm (ui/layers.js).
+      if (naming || !ownsKeys(null)) return;
       const target = event.target;
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target?.isContentEditable) return;
       if (!visible.length) return;

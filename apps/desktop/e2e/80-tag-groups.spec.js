@@ -153,13 +153,15 @@ test("the picker lists the library's tags by group; a click puts one on the phot
   await expect(picker).toHaveCount(0);
   expect(await tagsOf(id)).toEqual([]);
 
-  // Enter adds what was typed and the picker stays closed: focus is back on
-  // Add, which the same keystroke must not press.
+  // Enter adds what was typed and the picker stays closed. Opened with the
+  // mouse, the focus goes to the page, not back to Add (docs/focus-design.md
+  // rule 5; 115-focus-layers has the keyboard's way back to Add), so the same
+  // keystroke cannot press Add again.
   await add.click();
   await input.fill("city");
   await input.press("Enter");
   await expect(tags.locator("[data-tag='city']")).toBeVisible();
-  await expect(add).toBeFocused();
+  await expect.poll(() => ctx.window.evaluate(() => document.activeElement === document.body)).toBe(true);
   await expect(add).toHaveAttribute("aria-expanded", "false");
   await expect(picker).toHaveCount(0);
 
