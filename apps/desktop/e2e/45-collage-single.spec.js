@@ -59,8 +59,8 @@ test("single mode opens with the selection and offers the two-image templates", 
   // the top and at the bottom of the canvas hit different cells.
   const top = await openCellMenu(0.5, 0.2);
   await expect(top).toContainText("Replace");
-  // Close the cell menu with a left click on the canvas — Escape would close
-  // the whole overlay ("Close (Esc)"), and any text match could land outside it.
+  // A left click on the canvas closes the cell menu too (Esc does as well,
+  // tested below with the rest of what Esc closes).
   await canvas().click({ position: { x: 4, y: 4 } });
   await expect(top).toHaveCount(0);
   await expect(ctx.window.getByRole("button", { name: "Single", exact: true })).toBeVisible();
@@ -168,6 +168,38 @@ test("the cell menu replaces one image through the picker; the image list remove
   await lastRow.getByTitle("Remove", { exact: true }).click();
   await expect(imageRows()).toHaveCount(2);
   await expect(ctx.window.getByTitle("Left / Right", { exact: true })).toBeVisible();
+});
+
+// Esc closed the Replace picker but left it aimed at the cell, so the next
+// Add images opened as Replace and the photo picked there overwrote that cell.
+test("a Replace picker closed with Esc leaves Add images adding, not replacing", async () => {
+  const names = () => imageRows().locator("span").allTextContents();
+  await ctx.window.getByTitle("Top / Bottom", { exact: true }).click();
+  const before = await names();
+  expect(before).toHaveLength(2);
+
+  const menu = await openCellMenu(0.5, 0.25);
+  await menu.getByRole("button", { name: "Replace", exact: true }).click();
+  await expect(ctx.window.getByText(/^Replace Image/)).toBeVisible();
+  await ctx.window.keyboard.press("Escape");
+  await expect(ctx.window.getByText(/^Replace Image/)).toHaveCount(0);
+  await expect(ctx.window.getByRole("button", { name: "Single", exact: true })).toBeVisible();
+
+  await ctx.window.getByRole("button", { name: "Add images", exact: true }).click();
+  await expect(ctx.window.getByText(/^Add Images/)).toBeVisible();
+  const candidate = ctx.window.locator("[data-picker-item]:not([disabled])").filter({ visible: true }).first();
+  await expect(candidate).toBeVisible({ timeout: 10_000 });
+  await candidate.click({ force: true });
+  await ctx.window.getByRole("button", { name: /^Add 1$/ }).click();
+  // Added after the two, neither of them replaced.
+  await expect(imageRows()).toHaveCount(3);
+  expect((await names()).slice(0, 2)).toEqual(before);
+
+  const lastRow = imageRows().last();
+  await lastRow.hover();
+  await lastRow.getByTitle("Remove", { exact: true }).click();
+  await expect(imageRows()).toHaveCount(2);
+  expect(await names()).toEqual(before);
 });
 
 test("Shuffle trades the two images' places", async () => {
@@ -413,7 +445,78 @@ test("Export as PNG is a lossless render", async () => {
   }
 });
 
-test("Escape closes the overlay", async () => {
+// The layouts' names (their tooltips), the Full ratio and the save dialog
+// were English whatever the app's language.
+test("in Chinese the layouts, the Full ratio and the save dialog are Chinese", async () => {
+  test.setTimeout(60_000);
+  await ctx.window.evaluate(() => window.__afterframeTest.setLocale("zh-CN"));
+  try {
+    await expect(ctx.window.getByTitle("左右", { exact: true })).toBeVisible({ timeout: 5_000 });
+    await expect(ctx.window.getByTitle("上下", { exact: true })).toBeVisible();
+    await expect(ctx.window.getByRole("button", { name: "全屏", exact: true })).toBeVisible();
+    // The native dialog is stubbed to cancel, keeping what it was asked to show.
+    await ctx.app.evaluate(({ dialog }) => {
+      globalThis.__collageSaveDialog = null;
+      dialog.showSaveDialog = async (...args) => {
+        globalThis.__collageSaveDialog = args.at(-1);
+        return { canceled: true };
+      };
+    });
+    const exportButton = ctx.window.getByRole("button", { name: "导出", exact: true });
+    await exportButton.click();
+    await expect.poll(() => ctx.app.evaluate(() => {
+      const shown = globalThis.__collageSaveDialog;
+      return shown && [shown.title, shown.buttonLabel];
+    }), { timeout: 30_000 }).toEqual(["保存拼图", "保存图片"]);
+    await expect(exportButton).toBeEnabled();
+  } finally {
+    await ctx.window.evaluate(() => window.__afterframeTest.setLocale("en"));
+  }
+  await expect(ctx.window.getByTitle("Left / Right", { exact: true })).toBeVisible({ timeout: 5_000 });
+});
+
+// Esc used to close the whole collage whatever was open in it, so "Deselect
+// (Esc)" never deselected. Now it takes one step back at a time.
+test("Esc closes the menu, then the colour picker, leaves a field, deselects, and only then the collage", async () => {
+  const single = ctx.window.getByRole("button", { name: "Single", exact: true });
+  await expect(ctx.window.getByTitle("Left / Right", { exact: true })).toBeVisible();
+  await ctx.window.getByTitle("Left / Right", { exact: true }).click();
+
+  const menu = await openCellMenu(0.25, 0.5);
+  await ctx.window.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(single).toBeVisible();
+
+  // The background picker, with no opacity: the background is drawn opaque.
+  await ctx.window.getByTitle("Custom color", { exact: true }).click();
+  const picker = ctx.window.getByTestId("color-picker-popover");
+  await expect(picker).toBeVisible();
+  await expect(picker.getByTestId("color-picker-opacity")).toHaveCount(0);
+  await expect(picker.getByTestId("color-picker-opacity-slider")).toHaveCount(0);
+  await expect(picker.getByText("%", { exact: true })).toHaveCount(0);
+  await ctx.window.keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+  await expect(single).toBeVisible();
+
+  // In a field Esc leaves the field; the collage stays.
+  const gap = ctx.window.getByTestId("collage-gap-input");
+  await gap.click();
+  await expect(gap).toBeFocused();
+  await ctx.window.keyboard.press("Escape");
+  await expect(gap).not.toBeFocused();
+  await expect(single).toBeVisible();
+
+  // A selected cell: Esc deselects, as its button says.
+  const size = await canvas().boundingBox();
+  await canvas().click({ position: { x: size.width * 0.25, y: size.height * 0.5 } });
+  const deselect = ctx.window.getByTitle("Deselect (Esc)");
+  await expect(deselect).toBeVisible();
+  await ctx.window.keyboard.press("Escape");
+  await expect(deselect).toHaveCount(0);
+  await expect(single).toBeVisible();
+});
+
+test("Escape closes the overlay once nothing in it is open or selected", async () => {
   await ctx.window.keyboard.press("Escape");
   await expect(ctx.window.getByRole("button", { name: "Single", exact: true })).toHaveCount(0);
 });

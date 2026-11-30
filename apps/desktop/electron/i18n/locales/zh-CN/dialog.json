@@ -22,5 +22,9 @@
   "networkCatalogOpenAnyway": "仍然打开",
   "chatgptCallbackDone": "可以关掉这个页面，回到 AfterFrame 了。",
   "chatgptCallbackDeclined": "没有允许 AfterFrame 使用你的 ChatGPT 套餐。可以关掉这个页面了。",
-  "chatgptCallbackFailed": "AfterFrame 没能完成 ChatGPT 登录。回到 AfterFrame 再试一次。"
+  "chatgptCallbackFailed": "AfterFrame 没能完成 ChatGPT 登录。回到 AfterFrame 再试一次。",
+  "saveImageTitle": "保存编辑后的图片",
+  "saveImageButton": "保存图片",
+  "exportFolderTitle": "选择导出文件夹",
+  "exportFolderButton": "导出到这里"
 }

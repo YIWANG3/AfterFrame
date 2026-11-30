@@ -9,7 +9,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const { execFileSync } = require("node:child_process");
 const sharp = require("sharp");
-const { launchApp, closeApp, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, callTool, galleryCards } = require("./helpers/app");
 
 // Real catalogs have HD previews off by default; the collage generates them
 // lazily and patches them into the open canvases. The fixture ships with HD
@@ -39,11 +39,11 @@ async function settled(read) {
 test.describe.configure({ mode: "serial" });
 
 test.describe("Batch collage", () => {
-  let app, window, userDataDir;
+  let app, window, userDataDir, mcpPort;
   const exportDir = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-collage-out-"));
 
   test.beforeAll(async () => {
-    ({ app, window, userDataDir } = await launchApp({ testName: "collage-batch", prepareCatalog: stripHdPreviews }));
+    ({ app, window, userDataDir, mcpPort } = await launchApp({ testName: "collage-batch", prepareCatalog: stripHdPreviews }));
   });
   test.afterAll(async () => {
     await closeApp(app, userDataDir);
@@ -364,6 +364,38 @@ test.describe("Batch collage", () => {
     await expect.poll(listNames).not.toEqual([...before].sort());
   });
 
+  // Esc in the file-name field used to close the whole collage.
+  test("Esc in the file-name field leaves the field, and the folder dialog follows the app's language", async () => {
+    const naming = window.locator("[data-testid='batch-panel'] input[placeholder='collage']");
+    await naming.click();
+    await expect(naming).toBeFocused();
+    await window.keyboard.press("Escape");
+    await expect(naming).not.toBeFocused();
+    await expect(window.getByText("14 images · 7 per collage · 2 collages")).toBeVisible();
+
+    await window.evaluate(() => window.__afterframeTest.setLocale("zh-CN"));
+    try {
+      // The panel's layouts for seven photos, by their Chinese names.
+      await expect(window.locator("[data-testid='batch-panel']").getByTitle("上 3 + 下 4", { exact: true })).toBeVisible({ timeout: 5_000 });
+      // Stubbed to cancel, keeping what it was asked to show.
+      await app.evaluate(({ dialog }) => {
+        globalThis.__collageFolderDialog = null;
+        dialog.showOpenDialog = async (...args) => {
+          globalThis.__collageFolderDialog = args.at(-1);
+          return { canceled: true, filePaths: [] };
+        };
+      });
+      await window.getByRole("button", { name: /导出 2 张到文件夹/ }).click();
+      await expect.poll(() => app.evaluate(() => {
+        const shown = globalThis.__collageFolderDialog;
+        return shown && [shown.title, shown.buttonLabel];
+      })).toEqual(["选择导出文件夹", "导出到这里"]);
+    } finally {
+      await window.evaluate(() => window.__afterframeTest.setLocale("en"));
+    }
+    await expect(window.getByText("14 images · 7 per collage · 2 collages")).toBeVisible({ timeout: 5_000 });
+  });
+
   test("export to folder writes one JPEG per page and registers them", async () => {
     // Stub the native directory picker (register() holds a reference to the
     // same dialog module object, so mutating it here reaches the handler).
@@ -413,5 +445,44 @@ test.describe("Batch collage", () => {
     await expect(window.getByText("14 images · 7 per collage · 2 collages")).not.toBeVisible();
     await window.getByRole("button", { name: "Batch", exact: true }).click();
     await expect(window.locator("[data-testid='batch-page-card']")).toHaveCount(2);
+  });
+
+  // Single mode draws twelve photos at most. The 13th on were neither drawn
+  // nor exported, without a word, yet recorded as the collage's sources.
+  test("single mode past twelve photos says so, and the export's sources are the twelve drawn", async () => {
+    test.setTimeout(90_000);
+    await window.getByRole("button", { name: "Single", exact: true }).click();
+    const notice = window.getByTestId("collage-single-limit");
+    await expect(notice).toContainText("Single holds up to 12 photos");
+    const rows = window.getByTestId("collage-image-list").locator("> *");
+    await expect(rows).toHaveCount(14);
+    await expect(window.locator("[data-testid='collage-image-list'] > [data-left-out]")).toHaveCount(2);
+    await expect(rows.nth(11)).not.toHaveAttribute("data-left-out");
+    await expect(rows.nth(12)).toHaveAttribute("data-left-out", "true");
+    const names = await rows.locator("span").allTextContents();
+
+    const out = path.join(exportDir, "single14_collage.jpg");
+    await app.evaluate(({ dialog }, filePath) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+    }, out);
+    await window.getByRole("button", { name: "Export", exact: true }).click();
+    await expect(window.getByTestId("toast-card").filter({ hasText: "Collage exported" }).filter({ hasText: "single14_collage" }))
+      .toBeVisible({ timeout: 30_000 });
+    let found;
+    await expect.poll(async () => {
+      found = await callTool(mcpPort, "search_assets", { query: "single14_collage", limit: 5 });
+      return found.count;
+    }, { timeout: 15_000 }).toBe(1);
+    const detail = await callTool(mcpPort, "get_asset", { asset_id: found.assets[0].asset_id });
+    // By stem: the seeded video's source row carries no image_path.
+    const stem = (name) => name.replace(/\.[^.]+$/, "");
+    const sources = detail.collage_sources.map((src) => src.stem);
+    expect(sources).toHaveLength(12);
+    expect(sources.sort()).toEqual(names.slice(0, 12).map(stem).sort());
+
+    // The notice's button is the way to use them all.
+    await notice.getByRole("button", { name: "Switch to Batch", exact: true }).click();
+    await expect(window.locator("[data-testid='batch-page-card']")).toHaveCount(2);
+    await expect(notice).toHaveCount(0);
   });
 });

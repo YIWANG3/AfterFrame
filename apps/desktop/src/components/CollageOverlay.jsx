@@ -11,6 +11,7 @@ import { TemplateGrid } from "./collage/PanelControls";
 import { getTemplatesForCount } from "./collage/collageTemplates";
 import { computeGroups, orderImages, shuffleImages, MAX_TEMPLATE_COUNT } from "./collage/collageBatch";
 import { ensureHdInChunks, needsCollageHd } from "./collage/collageHd";
+import { CollageEscapeContext, createEscapeStack, useCollageEscape } from "./collage/collageEscape";
 import { hdPreviews } from "../hooks/useOnDemandHdPreviews";
 import { topLayerOpen } from "../utils/topLayer";
 import { useAddToFolder } from "../hooks/useAddToFolder";
@@ -32,6 +33,15 @@ const PICKER_GAP = 4;
 const PICKER_HORIZONTAL_PADDING = 24;
 const PICKER_OVERSCAN_PX = 600;
 const PICKER_PRELOAD_PX = 1200;
+
+// Fields Esc leaves rather than closing the collage from: what takes typing.
+// A slider, checkbox or button does not, so Esc there goes on to close.
+const TEXT_INPUT_TYPES = new Set(["text", "search", "number", "email", "url", "tel", "password"]);
+function isTextField(element) {
+  if (!(element instanceof HTMLElement)) return false;
+  if (element.isContentEditable || element.tagName === "TEXTAREA") return true;
+  return element.tagName === "INPUT" && TEXT_INPUT_TYPES.has(element.type);
+}
 
 // Remembered across sessions (utils/prefs.js): the canvas, the export width
 // and folder, the batch grouping and naming, and the layout last picked for
@@ -202,9 +212,13 @@ function ImagePickerModal({ excludeIds, collections, summary, onAdd, onClose, re
     return () => observer.disconnect();
   }, []);
 
-  // Close dropdowns on outside click (Escape is the overlay's own).
+  // Close dropdowns on outside click. Esc is the overlay's: it closes an open
+  // dropdown first, then the picker (collageEscape.js).
   useDismiss(dropdownRef, () => setShowDropdown(false), { enabled: showDropdown, escape: false });
   useDismiss(sortDropdownRef, () => setShowSortDropdown(false), { enabled: showSortDropdown, escape: false });
+  useCollageEscape(true, onClose);
+  useCollageEscape(showDropdown, () => setShowDropdown(false));
+  useCollageEscape(showSortDropdown, () => setShowSortDropdown(false));
 
   // Items already on the canvas stay VISIBLE but disabled (grayed + check) —
   // hiding them read as "photos missing" rather than "already added".
@@ -555,6 +569,9 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
   const [replaceIndex, setReplaceIndex] = useState(-1);
   const [selectedCellIdx, setSelectedCellIdx] = useState(-1);
   const [selectedCellState, setSelectedCellState] = useState({ pan: { x: 0, y: 0 }, zoom: 1 });
+  // The menus and popovers open inside the collage, for Esc to close the
+  // top one first (collageEscape.js).
+  const [escapeLayers] = useState(createEscapeStack);
 
   // Batch mode
   const [mode, setMode] = useState("single");
@@ -608,6 +625,10 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
     setMode(items.length > MAX_TEMPLATE_COUNT ? "batch" : "single");
     setPageOverrides({});
     setLayoutPopoverPage(-1);
+    // A picker left open by the last collage (and its replace target) is not
+    // this one's.
+    setShowPicker(false);
+    setReplaceIndex(-1);
     return () => {
       // Closed, or reopened on other photos: HD chunks still queued for this
       // session are never sent, and results still to come are dropped.
@@ -759,26 +780,38 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
     if (imageCount) ensureTemplateForCount(imageCount);
   }, [imageCount]);
 
-  // Keyboard
+  // Esc takes one step back: the menu, popover or picker on top, then out of
+  // a text field (focus back to the page, the way Enter leaves one), then
+  // the selected cell, and only then the collage itself.
+  const onEscape = useEffectEvent(() => {
+    if (escapeLayers.closeTop()) return;
+    const focused = document.activeElement;
+    if (isTextField(focused)) {
+      focused.blur();
+      return;
+    }
+    if (mode === "single" && selectedCellIdx >= 0) {
+      canvasRef.current?.deselect();
+      return;
+    }
+    onClose?.();
+  });
   useEffect(() => {
-    if (!open) return;
+    if (!open) return undefined;
     function onKey(e) {
-      if (topLayerOpen()) return; // Settings is over the collage: its keys
-      if (e.key === "Escape") {
-        if (showPicker) {
-          setShowPicker(false);
-        } else if (mode === "batch" && layoutPopoverPage >= 0) {
-          setLayoutPopoverPage(-1);
-        } else {
-          onClose?.();
-        }
-        e.preventDefault();
-        e.stopPropagation();
-      }
+      if (e.key !== "Escape" || topLayerOpen()) return; // Settings is over the collage: its keys
+      e.preventDefault();
+      e.stopPropagation();
+      onEscape();
     }
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [open, showPicker, onClose, mode, layoutPopoverPage]);
+  }, [open]);
+
+  // The per-page layout popover lives in this component, so it registers here.
+  useEffect(() => (mode === "batch" && layoutPopoverPage >= 0
+    ? escapeLayers.push(() => setLayoutPopoverPage(-1))
+    : undefined), [mode, layoutPopoverPage, escapeLayers]);
 
   async function handleExport() {
     if (!canvasRef.current) return;
@@ -788,15 +821,18 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
       const blob = await canvasRef.current?.exportToBlob(exportWidth);
       if (!blob) return;
 
-      // Derive filename from source images
-      const sourceAssetIds = images.map((img) => img.asset_id).filter(Boolean);
-      const firstStem = images[0]?.stem || fileName(images[0]?.image_path).replace(/\.[^.]+$/, "") || "collage";
-      const allSameSet = images.length > 1 && images.every((img) => img.resource_set_id && img.resource_set_id === images[0].resource_set_id);
-      const baseStem = allSameSet ? (images[0].primary_stem || firstStem) : firstStem;
+      // Derive filename from source images: the ones drawn, which past
+      // the largest layout is not all of them.
+      const drawn = images.slice(0, template?.cells?.length ?? images.length);
+      const sourceAssetIds = drawn.map((img) => img.asset_id).filter(Boolean);
+      const firstStem = drawn[0]?.stem || fileName(drawn[0]?.image_path).replace(/\.[^.]+$/, "") || "collage";
+      const allSameSet = drawn.length > 1 && drawn.every((img) => img.resource_set_id && img.resource_set_id === drawn[0].resource_set_id);
+      const baseStem = allSameSet ? (drawn[0].primary_stem || firstStem) : firstStem;
       const defaultName = `${baseStem}_collage.jpg`;
       const lastDir = await rememberedExportDir();
 
       const savePath = await api.pickSavePath({
+        title: t("saveDialogTitle"),
         defaultPath: lastDir ? `${lastDir}${pathSeparator(lastDir)}${defaultName}` : defaultName,
         filters: saveFilters(["jpeg", "png"]),
       });
@@ -805,7 +841,7 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
       if (savedDir) writePref("collage.exportDir", savedDir);
 
       const buffer = await blob.arrayBuffer();
-      const firstSrc = images[0]?.image_path || null;
+      const firstSrc = drawn[0]?.image_path || null;
       await api.saveImage(savePath, buffer, firstSrc);
       const registered = await api.quickRegister(savePath, firstSrc, sourceAssetIds);
       await joinSourceFolder([registered?.asset_id]);
@@ -827,11 +863,26 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
     return images.findIndex((img) => img.asset_id && img.asset_id === item.asset_id);
   }
 
-  function beginReplace(item) {
-    const idx = imageIndexOf(item);
+  // The picker replaces the photo at replaceIndex, or adds when it is -1.
+  // However it closes (X, Esc, a pick), it goes back to adding.
+  function openReplacePicker(idx) {
     if (idx < 0) return;
     setReplaceIndex(idx);
     setShowPicker(true);
+  }
+
+  function openAddPicker() {
+    setReplaceIndex(-1);
+    setShowPicker(true);
+  }
+
+  function closePicker() {
+    setShowPicker(false);
+    setReplaceIndex(-1);
+  }
+
+  function beginReplace(item) {
+    openReplacePicker(imageIndexOf(item));
   }
 
   function removeBatchImage(item) {
@@ -964,7 +1015,11 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
 
   if (!open) return null;
 
-  return (
+  // Single mode lays out at most the largest template's cells; the photos
+  // past them are not drawn, exported or recorded as sources.
+  const leftOut = mode === "single" ? Math.max(0, images.length - MAX_TEMPLATE_COUNT) : 0;
+
+  const content = (
     <div className="fixed inset-0 flex flex-col bg-app text-text" style={{ zIndex: Z.overlay }} data-layer="overlay">
       {/* Header */}
       <div className="flex h-10 shrink-0 items-center justify-between border-b border-border/60 bg-chrome px-4">
@@ -1172,10 +1227,7 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
                   return next;
                 });
               }}
-              onReplace={(idx) => {
-                setReplaceIndex(idx);
-                setShowPicker(true);
-              }}
+              onReplace={openReplacePicker}
               // The cell under the pointer goes; the side list's Remove is the
               // same operation, but there the row has to be matched to a cell first.
               onRemove={(idx) => setImages((prev) => prev.filter((_, i) => i !== idx))}
@@ -1211,7 +1263,7 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
               onNamePrefixChange={setNamePrefix}
               images={orderedImages}
               onRemoveImage={removeBatchImage}
-              onAddImages={() => setShowPicker(true)}
+              onAddImages={openAddPicker}
               onShuffle={shuffleOrder}
             />
           ) : (
@@ -1224,8 +1276,10 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
             coverage={coverage}
             exportWidth={exportWidth}
             onExportWidthChange={setExportWidth}
-            onAddImages={() => setShowPicker(true)}
+            onAddImages={openAddPicker}
             onShuffle={shuffleOrder}
+            leftOut={leftOut}
+            onSwitchToBatch={() => setMode("batch")}
             selectedCellIdx={selectedCellIdx}
             selectedCellZoom={selectedCellState.zoom}
             onSelectedZoomChange={(z) => canvasRef.current?.setSelectedZoom(z)}
@@ -1253,12 +1307,12 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
             } else {
               setImages((prev) => [...prev, ...pickedItems]);
             }
-            setShowPicker(false);
-            setReplaceIndex(-1);
+            closePicker();
           }}
-          onClose={() => { setShowPicker(false); setReplaceIndex(-1); }}
+          onClose={closePicker}
         />
       )}
     </div>
   );
+  return <CollageEscapeContext value={escapeLayers}>{content}</CollageEscapeContext>;
 }

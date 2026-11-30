@@ -157,6 +157,7 @@ function OpacitySlider({ hue, sat, val, opacity, onChange }) {
   return (
     <div
       ref={ref}
+      data-testid="color-picker-opacity-slider"
       className="relative cursor-pointer rounded-full"
       style={{
         width: 208,
@@ -191,6 +192,9 @@ export default function ColorPickerPopover({
   // and onGradientChange receives the whole gradient ({ stops, angle, from/to
   // kept in sync }). Off by default: text-layer paint stores only two stops.
   multiStop = false,
+  // Off for a colour that is always drawn opaque (the collage background):
+  // no opacity slider or percentage field to change what nothing reads.
+  showOpacity = true,
 }) {
   const { t } = useTranslation("collage");
   const popoverRef = useRef(null);
@@ -271,7 +275,7 @@ export default function ColorPickerPopover({
   const [localOpacity, setLocalOpacity] = useState(effectiveOpacity);
   const [pos, setPos] = useState(null);
 
-  const opacity = effectiveOpacity != null ? effectiveOpacity : localOpacity;
+  const opacity = !showOpacity ? 1 : effectiveOpacity != null ? effectiveOpacity : localOpacity;
 
   function emitColorChange(hex) {
     if (stops && onGradientChange) {
@@ -311,7 +315,7 @@ export default function ColorPickerPopover({
     if (!anchorEl) return;
     const rect = anchorEl.getBoundingClientRect();
     const popW = 240;
-    const popH = isGradient ? (multiStop ? 430 : 400) : 310;
+    const popH = (isGradient ? (multiStop ? 430 : 400) : 310) - (showOpacity ? 0 : 24);
     const m = 8; // viewport margin
     const vw = window.innerWidth;
     const vh = window.innerHeight;
@@ -338,7 +342,7 @@ export default function ColorPickerPopover({
       };
     }
     setPos(chosen);
-  }, [anchorEl, isGradient, multiStop]);
+  }, [anchorEl, isGradient, multiStop, showOpacity]);
 
   // Click outside — delay registration by one frame to avoid catching the opening click
   useEffect(() => {
@@ -423,6 +427,7 @@ export default function ColorPickerPopover({
   return createPortal(
     <div
       ref={popoverRef}
+      data-testid="color-picker-popover"
       className="fixed rounded-lg border border-border bg-panel p-3 shadow-overlay"
       style={{ top: pos.top, left: pos.left, width: 240, zIndex: Z.overlayPopover }}
     >
@@ -504,9 +509,11 @@ export default function ColorPickerPopover({
 
         <SatBrightArea hue={hsv.h} sat={hsv.s} val={hsv.v} onChange={onSBChange} />
         <HueSlider hue={hsv.h} onChange={onHueChange} />
-        <OpacitySlider hue={hsv.h} sat={hsv.s} val={hsv.v} opacity={opacity} onChange={setOpacity} />
+        {showOpacity && (
+          <OpacitySlider hue={hsv.h} sat={hsv.s} val={hsv.v} opacity={opacity} onChange={setOpacity} />
+        )}
 
-        {/* Hex + Opacity input row */}
+        {/* Hex (+ opacity) input row */}
         <div className="flex items-center gap-1.5">
           {/* Preview swatch with checkerboard behind for transparency */}
           <div
@@ -525,14 +532,17 @@ export default function ColorPickerPopover({
             maxLength={6}
             spellCheck={false}
           />
-          <NumberInput
-            drag
-            min={0} max={100}
-            value={Math.round(opacity * 100)}
-            onChange={(v) => setOpacity(v / 100)}
-            className="w-11"
-            suffix="%"
-          />
+          {showOpacity && (
+            <NumberInput
+              drag
+              min={0} max={100}
+              value={Math.round(opacity * 100)}
+              onChange={(v) => setOpacity(v / 100)}
+              className="w-11"
+              suffix="%"
+              testId="color-picker-opacity"
+            />
+          )}
           {window.EyeDropper && (
             <button
               type="button"
