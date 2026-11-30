@@ -119,5 +119,36 @@ test.describe("Keyboard focus", () => {
     expect(keyed.pointer).toBe(false);
     expect(keyed.visible).toBe(true);
     expect(keyed.outline).toBe("solid");
+    await row.evaluate((el) => el.blur());
+  });
+
+  // The click's focus is given up once its handlers have run, in a timer. A
+  // busy renderer runs input ahead of timers (Chromium's scheduler): on CI's
+  // VMs the keys right after a click came first, found the clicked button
+  // still focused, and Space pressed it again. Zero-delay timers are held
+  // back here to make that happen on a fast machine too.
+  test("a key that comes before the click's focus is given up still finds it given up", async () => {
+    await window.keyboard.press("ControlOrMeta+,");
+    await expect(window.getByText("Appearance")).toBeVisible({ timeout: 5_000 });
+    await window.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "AI Annotation" }).click();
+    await expect.poll(async () => (await focus()).onBody).toBe(true);
+    await window.evaluate(() => {
+      window.__setTimeout = window.setTimeout;
+      window.setTimeout = (fn, ms, ...rest) => window.__setTimeout(fn, ms || 3000, ...rest);
+    });
+    try {
+      await window.getByRole("button", { name: "Add new provider" }).click();
+      const provider = window.getByText("New Provider", { exact: true });
+      await expect(provider).toBeVisible();
+      await window.keyboard.press("Escape");
+      await expect(provider).toHaveCount(0);
+      expect((await focus()).onBody).toBe(true);
+      await window.keyboard.press("Space");
+      await expect(provider).toHaveCount(0);
+    } finally {
+      await window.evaluate(() => { window.setTimeout = window.__setTimeout; });
+    }
+    await window.keyboard.press("Escape");
+    await expect(window.getByText("Auto-annotation providers")).toHaveCount(0);
   });
 });
