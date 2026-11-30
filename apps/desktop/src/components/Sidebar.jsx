@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, Fragment } from "react";
 import { useTranslation } from "react-i18next";
 import api from "../api";
-import { Images, Clock, Star, Copy, FolderPlus, FolderCog, Trash2, Pencil, Sparkles, UsersRound, Image as ImageIcon, List, Compass, Search, ChevronDown, ChevronRight, X, Tags, BarChart3, Album, EyeOff, Settings2, Plus } from "lucide-react";
+import { Images, Clock, Star, Copy, FolderInput, FolderPlus, FolderCog, Trash2, Pencil, Sparkles, UsersRound, Image as ImageIcon, List, Compass, Search, ChevronDown, ChevronRight, X, Tags, BarChart3, Album, EyeOff, Settings2, Plus } from "lucide-react";
 import { DesktopHint, LOCKED_HINT_KEY } from "./DesktopOnly";
 import { baseName, browseCount, formatTimestamp, navItems, localFileUrl } from "../utils/format";
 import SmartCollections from "./SmartCollections";
@@ -64,6 +64,7 @@ export default function Sidebar({
   onRenameCollection,
   onDeleteCollection,
   onAnnotateCollection,
+  onTransferCollection,
   onAddToCollection,
   // ({ paths, parentId }) → files and folders dragged in from Finder: imported,
   // each folder on disk as a folder here (inside `parentId`, or at the top level).
@@ -311,6 +312,9 @@ export default function Sidebar({
       },
     },
     onAnnotateCollection && { key: "annotate", icon: Sparkles, label: t("sidebar.annotateFolder"), onClick: () => onAnnotateCollection(col.collection_id) },
+    // The files of its photos, to a folder on disk (electron/fileTransfer.js).
+    onTransferCollection && { key: "copy-files", icon: Copy, label: t("sidebar.copyFilesTo"), onClick: () => void onTransferCollection(col.collection_id, "copy") },
+    onTransferCollection && { key: "move-files", icon: FolderInput, label: t("sidebar.moveFilesTo"), onClick: () => void onTransferCollection(col.collection_id, "move") },
     { key: "rename", icon: Pencil, label: t("sidebar.rename"), onClick: () => setEditingId(col.collection_id) },
     { key: "delete", icon: Trash2, label: t("sidebar.delete"), danger: true, onClick: () => void deleteFolder(col) },
   ].filter(Boolean);

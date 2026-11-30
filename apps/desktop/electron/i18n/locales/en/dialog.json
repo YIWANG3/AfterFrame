@@ -26,5 +26,9 @@
   "saveImageTitle": "Save edited image",
   "saveImageButton": "Save Image",
   "exportFolderTitle": "Choose export folder",
-  "exportFolderButton": "Export Here"
+  "exportFolderButton": "Export Here",
+  "copyFilesTitle": "Copy Files To",
+  "copyFilesButton": "Copy Here",
+  "moveFilesTitle": "Move Files To",
+  "moveFilesButton": "Move Here"
 }
