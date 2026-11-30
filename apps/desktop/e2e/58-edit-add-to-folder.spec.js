@@ -41,12 +41,11 @@ async function saveVia(button, fileName) {
   await ctx.app.evaluate(({ dialog }, filePath) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath });
   }, out);
-  // The toast comes after the folder step. Earlier toasts linger for 20 s:
-  // wait for one more, not for a unique one.
-  const toasts = ctx.window.getByText("Saved", { exact: true });
-  const before = await toasts.count();
+  // The toast comes after the folder step. A save replaces the card the last
+  // one put up, so there is never one more: wait for the card naming this file.
+  const toast = ctx.window.getByTestId("toast-card").filter({ hasText: /^Saved/ }).filter({ hasText: fileName });
   await button.click();
-  await expect(toasts).toHaveCount(before + 1, { timeout: 30_000 });
+  await expect(toast).toHaveCount(1, { timeout: 30_000 });
   // Registered either way; only the folder membership depends on the box.
   expect(await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p).then((d) => d?.asset_id || null), out))
     .toBeTruthy();
