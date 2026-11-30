@@ -38,6 +38,7 @@ const api = {
   onMenuAction: (...args) => invoke("onMenuAction", ...args),
   onWatchedImport: (...args) => invoke("onWatchedImport", ...args),
   onWatchedPresent: (...args) => invoke("onWatchedPresent", ...args),
+  onTransferProgress: (...args) => invoke("onTransferProgress", ...args),
   getInitialLocale: (...args) => invoke("getInitialLocale", ...args),
 };
 

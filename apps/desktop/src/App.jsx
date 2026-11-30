@@ -68,6 +68,7 @@ import { shouldIgnoreKey } from "./components/editor/keys";
 import { keyOwner, keyPressesControl, setAppShortcuts } from "./ui/layers";
 import { Z } from "./ui";
 import useDiskFolders from "./hooks/useDiskFolders";
+import useCollectionTransfer from "./hooks/useCollectionTransfer";
 import { folderName } from "./components/diskFolderTree";
 import ManagerTabs from "./components/ManagerTabs";
 import { DiskFoldersPage, SmartCollectionsPage } from "./components/ManagerPages";
@@ -90,7 +91,7 @@ setAppShortcuts((event) => !!matchShortcut(event, ["global"]));
 export default function App() {
   // Toasts must exist before useWorkspace so menu actions (e.g. Verify Files)
   // can report their result.
-  const { toasts, pushToast, dismissToast } = useToasts();
+  const { toasts, pushToast, dismissToast, updateToast } = useToasts();
   const { t } = useTranslation("app");
   const { t: tNav } = useTranslation("nav");
   const { t: tInspector } = useTranslation("inspector");
@@ -108,6 +109,16 @@ export default function App() {
   // Folders on disk: the tree the sidebar mirrors, asked again whenever the
   // library's counts change (an import, a relink, a removal).
   const diskFolders = useDiskFolders({ workspaceRef, pushToast, refreshKey: workspace.summary });
+  // Copy Files To… / Move Files To… on a collection. A move changes paths,
+  // not counts, so the gallery and the folders on disk are asked again here.
+  const collectionTransfer = useCollectionTransfer({
+    pushToast, updateToast, dismissToast,
+    onMoved: async () => {
+      await workspaceRef.current.refreshAll({ preserveView: true });
+      await diskFolders.refresh();
+    },
+  });
+  const transferCollection = collectionTransfer.available ? collectionTransfer.transfer : undefined;
   const managerCounts = {
     smart: (workspace.collections || []).filter((c) => c.kind === "smart").length,
     collections: (workspace.collections || []).filter((c) => c.kind === "manual").length,
@@ -1488,6 +1499,7 @@ export default function App() {
           onRenameCollection={workspace.renameCollection}
           onDeleteCollection={(id) => deleteFolders([id], { quiet: true })}
           onAnnotateCollection={(collectionId) => runAnnotation(null, { scope: "collection", collectionId, onlyMissing: true })}
+          onTransferCollection={transferCollection}
           onAddToCollection={workspace.addToCollection}
           onImportInto={api.can("fileSystem") ? importIntoFolders : undefined}
           diskFolders={api.has("listFolders") ? diskFolders : null}
@@ -1611,6 +1623,7 @@ export default function App() {
               onDeleteFolders={deleteFolders}
               onImportInto={api.can("fileSystem") ? importIntoFolders : undefined}
               onAnnotateFolder={(collectionId) => runAnnotation(null, { scope: "collection", collectionId, onlyMissing: true })}
+              onTransferFolder={transferCollection}
               pushToast={pushToast}
             />
           ) : (

@@ -82,6 +82,12 @@ contextBridge.exposeInMainWorld("mediaWorkspace", {
     ipcRenderer.on("workspace:watched-present", listener);
     return () => ipcRenderer.removeListener("workspace:watched-present", listener);
   },
+  // Copy Files To… / Move Files To… under way: {done, total}.
+  onTransferProgress: (callback) => {
+    const listener = (_event, progress) => callback(progress);
+    ipcRenderer.on("workspace:transfer-progress", listener);
+    return () => ipcRenderer.removeListener("workspace:transfer-progress", listener);
+  },
   getMediaServerPort: () => { try { return ipcRenderer.sendSync("app:get-media-port"); } catch { return 0; } },
   // i18n: synchronous so the first render is already in the right language.
   getInitialLocale: () => { try { return ipcRenderer.sendSync("app:get-locale"); } catch { return "en"; } },
