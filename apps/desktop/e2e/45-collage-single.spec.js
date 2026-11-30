@@ -637,14 +637,14 @@ test("a 4096 export draws each cell its preview leaves short from the original, 
   // pixels one to one, where its 2000 × 1280 HD preview is stretched 3.2 times.
   const turned = path.join(dir, "turned-original.jpg");
   const upright = path.join(dir, "upright-original.jpg");
-  await (await noisePhoto(7, 6400, 4096)).rotate(270).withMetadata({ orientation: 6 }).jpeg({ quality: 95 }).toFile(turned);
-  await (await noisePhoto(11, 6400, 4096)).jpeg({ quality: 95 }).toFile(upright);
-  expect(await sharp(turned).metadata()).toMatchObject({ width: 4096, height: 6400, orientation: 6 });
   const gone = `${turned}.away`;
   const logs = [];
   const onConsole = (msg) => { if (msg.text().startsWith("[Collage]")) logs.push(msg.text()); };
   ctx.window.on("console", onConsole);
   try {
+    await (await noisePhoto(7, 6400, 4096)).rotate(270).withMetadata({ orientation: 6 }).jpeg({ quality: 95 }).toFile(turned);
+    await (await noisePhoto(11, 6400, 4096)).jpeg({ quality: 95 }).toFile(upright);
+    expect(await sharp(turned).metadata()).toMatchObject({ width: 4096, height: 6400, orientation: 6 });
     const assetId = (file) => ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p).then((d) => d?.asset_id || null), file);
     const ids = [];
     for (const file of [turned, upright]) {
