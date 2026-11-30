@@ -19,17 +19,13 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { isDerivedFile } = require("./derivedFiles");
+const { isDerivedFile, realOrResolved } = require("./derivedFiles");
 
 const RELINK_CHUNK = 200;
 
-function realDir(dir) {
-  try {
-    return fs.realpathSync.native(dir);
-  } catch {
-    return path.resolve(dir);
-  }
-}
+// A folder's real path, symlinks and Windows' short names resolved, also
+// for one that doesn't exist yet (by its nearest existing parent).
+const realDir = (dir) => realOrResolved(dir);
 
 function inside(child, parent) {
   const rel = path.relative(parent, child);
@@ -76,13 +72,13 @@ async function moveFile(src, dst) {
 // sidecar's relink-moved. onProgress({done, total}) after each file.
 async function transferFiles({ entries, dest, mode, catalogPath, relinkMoved, onProgress = () => {} }) {
   if (mode !== "copy" && mode !== "move") throw new Error(`unknown mode: ${mode}`);
-  const destDir = realDir(dest);
-  if (catalogPath && inside(destDir, realDir(catalogPath))) {
+  if (catalogPath && inside(realDir(dest), realDir(catalogPath))) {
     const error = new Error("the folder is inside the library");
     error.code = "INSIDE_CATALOG";
     throw error;
   }
-  await fs.promises.mkdir(destDir, { recursive: true });
+  await fs.promises.mkdir(dest, { recursive: true });
+  const destDir = realDir(dest);
 
   const result = {
     mode,
