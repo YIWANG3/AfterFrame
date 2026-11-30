@@ -26,5 +26,9 @@
   "saveImageTitle": "保存编辑后的图片",
   "saveImageButton": "保存图片",
   "exportFolderTitle": "选择导出文件夹",
-  "exportFolderButton": "导出到这里"
+  "exportFolderButton": "导出到这里",
+  "copyFilesTitle": "拷贝文件到",
+  "copyFilesButton": "拷贝到这里",
+  "moveFilesTitle": "移动文件到",
+  "moveFilesButton": "移动到这里"
 }

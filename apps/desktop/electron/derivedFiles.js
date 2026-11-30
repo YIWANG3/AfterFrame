@@ -51,4 +51,4 @@ async function removeFromLibrary({ commands, assetIds, catalogPath, trashItem })
   return rows;
 }
 
-module.exports = { isDerivedFile, removeFromLibrary };
+module.exports = { isDerivedFile, realOrResolved, removeFromLibrary };

@@ -171,5 +171,27 @@
   "update": {
     "available": "AfterFrame {{version}} 已发布",
     "show": "查看"
+  },
+  "transfer": {
+    "copying": "正在拷贝文件…",
+    "moving": "正在移动文件…",
+    "progress": "{{done}} / {{total}}",
+    "copied_other": "已把 {{count}} 张照片拷贝到「{{folder}}」",
+    "moved_other": "已把 {{count}} 张照片移动到「{{folder}}」",
+    "copiedNone": "没有拷贝任何文件",
+    "movedNone": "没有移动任何文件",
+    "files_other": "含配对的 RAW，共 {{count}} 个文件",
+    "renamed_other": "{{count}} 张重名，加了编号",
+    "alreadyThere_other": "{{count}} 个文件本来就在这个文件夹",
+    "missing_other": "{{count}} 个文件缺失",
+    "copiedInstead_other": "{{count}} 张 AfterFrame 做的照片留在图库里，拷贝了一份",
+    "relinkFailed_other": "{{count}} 个文件已移动但没接回图库，可在「缺失」里重新连接",
+    "copyFailed_other": "{{count}} 个文件没能拷贝：{{error}}",
+    "moveFailed_other": "{{count}} 个文件没能移动：{{error}}",
+    "empty": "这个合集里没有照片",
+    "insideCatalog": "请选一个图库以外的文件夹",
+    "busy": "还有文件在拷贝或移动",
+    "copyError": "拷贝文件失败",
+    "moveError": "移动文件失败"
   }
 }
