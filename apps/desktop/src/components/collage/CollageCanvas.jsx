@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { localFileUrl } from "../../utils/format";
 import { wheelZoomFactor } from "../../utils/wheelZoom";
 import { cellImageRect, computeCellRects, drawCollageCells, getPixelAlignedStrokeRect, roundRectPath, uncoveredStrips } from "./collageRender";
+import { useCollageEscape } from "./collageEscape";
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 5;
@@ -371,6 +372,7 @@ const CollageCanvas = forwardRef(function CollageCanvas(
   const onCellDragOutRef = useRef(onCellDragOut);
   onCellDragOutRef.current = onCellDragOut;
   const [ctxMenu, setCtxMenu] = useState(null);
+  useCollageEscape(!!ctxMenu, () => setCtxMenu(null));
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -543,17 +545,14 @@ const CollageCanvas = forwardRef(function CollageCanvas(
     };
   }, [template, gap, padding, exportWidth, selectedIdx, snapGuides.x, snapGuides.y, mode, getState, setState, emitSelectedState, redraw]);
 
-  // Keyboard: arrows nudge selected cell pan, esc deselects
+  // Keyboard: arrows nudge selected cell pan. Esc is the overlay's: it
+  // deselects through deselect() once nothing is open above the canvas.
   useEffect(() => {
     if (selectedIdx < 0) return;
     function onKey(e) {
       // Arrows in the panel's number fields step the field, not the photo.
       const tag = e.target?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || e.target?.isContentEditable) return;
-      if (e.key === "Escape") {
-        setSelectedIdx(-1);
-        return;
-      }
       const step = e.shiftKey ? 1 : 8;
       let dx = 0, dy = 0;
       if (e.key === "ArrowLeft") dx = -step;

@@ -69,18 +69,23 @@ function rotatedBounds(width, height, angle) {
 
 // dialogs: ipc/dialogs.js createDialogs() — the open / save helpers that
 // make a dialog modal to the asking window where the platform wants that.
+// t: returns a translator for the app's language (../i18n). A caller names
+// its own title or button (the collage's "Save Collage"); the rest are these
+// defaults, in that language.
 function register({
   ipcMain,
   dialogs,
   rootDir,
   writeImageWithSourceMetadata,
   media: { addAllowedMediaDir },
+  t,
 }) {
   ipcMain.handle("workspace:pick-save-path", async (event, options) => {
+    const translate = t();
     const result = await dialogs.showSaveDialogFor(event, {
-      title: "Save edited image",
+      title: options?.title || translate("dialog.saveImageTitle"),
       defaultPath: options?.defaultPath || path.join(rootDir, "data", "edited-image.jpg"),
-      buttonLabel: "Save Image",
+      buttonLabel: options?.buttonLabel || translate("dialog.saveImageButton"),
       filters: Array.isArray(options?.filters) ? options.filters : undefined,
     });
     if (result.canceled || !result.filePath) return null;
@@ -89,10 +94,11 @@ function register({
 
   // Directory picker for batch export (e.g. batch collage → N files).
   ipcMain.handle("workspace:pick-directory", async (event, options) => {
+    const translate = t();
     const result = await dialogs.showOpenDialogFor(event, {
-      title: options?.title || "Choose export folder",
+      title: options?.title || translate("dialog.exportFolderTitle"),
       defaultPath: options?.defaultPath || undefined,
-      buttonLabel: options?.buttonLabel || "Export Here",
+      buttonLabel: options?.buttonLabel || translate("dialog.exportFolderButton"),
       properties: ["openDirectory", "createDirectory"],
     });
     if (result.canceled || !result.filePaths?.length) return null;
