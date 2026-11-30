@@ -11,18 +11,18 @@ const { TINY_JPEG, makeImportDir } = require("./helpers/images");
 
 let ctx;
 
-// Files per import: the job has to outlast the dock's first poll (see below).
-// Fewer on Windows, as in e2e/65: the GitHub Windows runner imports tiny
-// files at 27 ms each on a good day and 60 ms on a bad one (2026-10-16, 3000
-// files still matching RAW after the 180 s wait below), and once the catalog
-// holds a RAW (the cancelled-import test's DNG) every later import also
-// matches sources, which is slower again.
-const IMPORT_SIZE = process.platform === "win32" ? 1500 : 3000;
+// Files per import, each one followed by a wait (FILE_DELAY_MS, the sidecar's
+// AFTERFRAME_E2E_IMPORT_FILE_DELAY_MS): an import lasts at least 8 s on any
+// machine, long enough to outlast the dock's first poll and the clicks below.
+// These tests used to import 3000 files (1500 on Windows) to the same end,
+// and the suite's slowest file took five minutes for it.
+const IMPORT_SIZE = 80;
+const FILE_DELAY_MS = 100;
 
 const callTool = (name, args) => mcpTool(ctx.mcpPort, name, args);
 
 test.beforeAll(async () => {
-  ctx = await launchApp({ testName: "jobs" });
+  ctx = await launchApp({ testName: "jobs", env: { AFTERFRAME_E2E_IMPORT_FILE_DELAY_MS: String(FILE_DELAY_MS) } });
   await waitForMcp(ctx.mcpPort);
   await expect(galleryCards(ctx.window).first()).toBeVisible({ timeout: 15_000 });
 });
@@ -32,14 +32,9 @@ test.afterAll(async () => {
 });
 
 test("agent-started import shows a JobDock card and self-dismisses", async () => {
-  // The 1500 files take 40–90 s on the GitHub Windows runner.
-  const follow = process.platform === "win32" ? 180_000 : 60_000;
+  const follow = 60_000;
   test.setTimeout(60_000 + follow);
-  // Big enough that the job is still running when the dock's first poll
-  // lands (about 2 s in). Previews no longer spawn a process per file, so
-  // tiny files import at about 1.6 ms each locally and about 5 ms on CI: 300,
-  // the size this once used, finished 0.6 s after the card showed locally
-  // and before it on CI. 3000 run about 6.5 s locally and 15 s on CI.
+  // Still running when the dock's first poll lands (about 2 s in).
   const dir = makeImportDir("dock", IMPORT_SIZE);
   try {
     // Fire and don't await — import_directory blocks until the job ends
@@ -56,8 +51,8 @@ test("agent-started import shows a JobDock card and self-dismisses", async () =>
       return { background: css.backgroundColor, radius: css.borderRadius, shadow: css.boxShadow };
     });
 
-    // import_directory returns after 25 s even if the job is still running
-    // (the CI VM can take that long); then follow the job to its end.
+    // import_directory returns after 25 s even if the job is still running;
+    // then follow the job to its end.
     let result = await importPromise;
     if (result.status === "running") {
       // get_job_status answers with jobId, not job_id: keep the id from here.
@@ -72,8 +67,7 @@ test("agent-started import shows a JobDock card and self-dismisses", async () =>
     // Dock self-dismisses once nothing is running
     await expect(ctx.window.getByText(/^Import( ·|$)/)).toHaveCount(0, { timeout: 15_000 });
     // Real agent notification uses exactly the same surface as progress.
-    // Read the id once the gallery shows the import (newest first): an older
-    // first card ends up thousands of photos down, past what a reveal scans.
+    // Read the id once the gallery shows the import (newest first).
     const firstCard = galleryCards(ctx.window).first();
     await expect(firstCard).toHaveAttribute("data-image-path", /dock_\d+\.jpg$/, { timeout: 15_000 });
     const assetId = await firstCard.getAttribute("data-asset-id");
@@ -156,7 +150,7 @@ test("JobDock Cancel cooperatively cancels an agent-started import", async () =>
 // committed stays, the second fills in the rest, and no file ends up in the
 // catalog twice or without a thumbnail.
 test("an import cancelled part-way keeps what it indexed, and importing the folder again fills in the rest exactly once", async () => {
-  test.setTimeout(240_000);
+  test.setTimeout(120_000);
   const dir = fs.realpathSync(makeImportDir("retry", IMPORT_SIZE));
   fs.writeFileSync(path.join(dir, "retry_raw.dng"), Buffer.concat([
     fs.readFileSync(path.resolve(__dirname, "fixtures", "raw", "luna-morning.dng")), Buffer.alloc(96),
@@ -179,8 +173,8 @@ test("an import cancelled part-way keeps what it indexed, and importing the fold
 
     // Again, the way a user does it: toolbar + › Import, the folder picked.
     await importThroughToolbar(ctx.app, ctx.window, [dir]);
-    await expect.poll(async () => (await inCatalog()).length, { timeout: 180_000, intervals: [1_000] }).toBe(expected.length);
-    await expect.poll(() => ctx.window.evaluate(() => window.mediaWorkspace.getImportStatus().then((s) => s.status)), { timeout: 120_000 })
+    await expect.poll(async () => (await inCatalog()).length, { timeout: 60_000, intervals: [1_000] }).toBe(expected.length);
+    await expect.poll(() => ctx.window.evaluate(() => window.mediaWorkspace.getImportStatus().then((s) => s.status)), { timeout: 60_000 })
       .toBe("succeeded");
     const status = await ctx.window.evaluate(() => window.mediaWorkspace.getImportStatus());
     const indexed = (status.phaseResults || []).find((phase) => phase.key === "index_processed_media")?.result || {};
@@ -210,14 +204,14 @@ const importCard = () => ctx.window.getByTestId("job-dock-card").filter({ hasTex
 // it on CI without a picker: its next import's click landed as the job poll
 // saw the previous import end.)
 test("a folder picked while an import runs is imported, even when that import ends before the picker closes", async () => {
-  test.setTimeout(300_000);
+  test.setTimeout(120_000);
   const running = fs.realpathSync(makeImportDir("running", IMPORT_SIZE));
   const picked = fs.realpathSync(makeImportDir("picked", 5));
   try {
     await importThroughToolbar(ctx.app, ctx.window, [running]);
     await expect(importCard()).toHaveCount(1, { timeout: 15_000 });
     const answerPicker = await importThroughToolbar(ctx.app, ctx.window, [picked], { hold: true });
-    await expect(importCard()).toHaveCount(0, { timeout: 240_000 });
+    await expect(importCard()).toHaveCount(0, { timeout: 60_000 });
     await answerPicker();
     await expect.poll(async () => (await pathsUnder(picked)).length, { timeout: 60_000 }).toBe(5);
     await expect(importCard()).toHaveCount(0, { timeout: 60_000 });
@@ -232,7 +226,7 @@ test("a folder picked while an import runs is imported, even when that import en
 // says, where it used to go to the importer, which answered with the agent's
 // job and left the folder out.
 test("a folder picked before an agent's import starts waits for it, then is imported", async () => {
-  test.setTimeout(300_000);
+  test.setTimeout(120_000);
   const agents = fs.realpathSync(makeImportDir("agents", IMPORT_SIZE));
   const picked = fs.realpathSync(makeImportDir("waiting", 5));
   try {
@@ -242,7 +236,7 @@ test("a folder picked before an agent's import starts waits for it, then is impo
     await expect(importCard()).toHaveCount(1, { timeout: 15_000 });
     await answerPicker();
     await expect(importCard()).toContainText("Queued changes: 1 media · 0 sources", { timeout: 15_000 });
-    await expect.poll(async () => (await pathsUnder(picked)).length, { timeout: 240_000 }).toBe(5);
+    await expect.poll(async () => (await pathsUnder(picked)).length, { timeout: 60_000 }).toBe(5);
     await expect(importCard()).toHaveCount(0, { timeout: 60_000 });
     expect((await pathsUnder(agents)).length).toBe(IMPORT_SIZE);
     await agentImport;
@@ -256,7 +250,7 @@ test("a folder picked before an agent's import starts waits for it, then is impo
 // notice of the agent's job is held back here): the importer reports itself
 // busy, and the folder waits all the same.
 test("a folder picked while an import runs that the window hasn't seen yet waits for it, then is imported", async () => {
-  test.setTimeout(300_000);
+  test.setTimeout(120_000);
   const unseen = fs.realpathSync(makeImportDir("unseen", IMPORT_SIZE));
   const picked = fs.realpathSync(makeImportDir("behind", 5));
   try {
@@ -276,7 +270,7 @@ test("a folder picked while an import runs that the window hasn't seen yet waits
     await expect(importCard()).toHaveCount(0);
     await answerPicker();
     await expect(importCard()).toContainText("Queued changes: 1 media · 0 sources", { timeout: 15_000 });
-    await expect.poll(async () => (await pathsUnder(picked)).length, { timeout: 240_000 }).toBe(5);
+    await expect.poll(async () => (await pathsUnder(picked)).length, { timeout: 60_000 }).toBe(5);
     await expect(importCard()).toHaveCount(0, { timeout: 60_000 });
     expect((await pathsUnder(unseen)).length).toBe(IMPORT_SIZE);
     await agentImport;

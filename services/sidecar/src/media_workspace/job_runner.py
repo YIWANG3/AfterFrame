@@ -101,6 +101,26 @@ def _check_cancel(connection, job_id: str) -> None:
         raise JobCancelled(job_id)
 
 
+# For the end-to-end specs only: how long an import waits after each file it
+# indexes (AFTERFRAME_E2E_IMPORT_FILE_DELAY_MS, unset in the app). A spec that
+# needs an import still running while it clicks around sets it, instead of
+# importing thousands of files and hoping the machine is slow enough: that
+# took minutes on CI and its timing differed five-fold between runners.
+def _e2e_file_delay() -> float:
+    try:
+        return max(0.0, float(os.environ.get("AFTERFRAME_E2E_IMPORT_FILE_DELAY_MS", "0")) / 1000)
+    except ValueError:
+        return 0.0
+
+
+def _e2e_pace(connection, delay: float) -> None:
+    # Only between files, with nothing uncommitted: a wait inside a write
+    # transaction would hold the catalog's write lock, which a real import
+    # never does for that long.
+    if delay and not connection.in_transaction:
+        time.sleep(delay)
+
+
 def _check_pause(connection, job_id: str) -> None:
     if is_pause_requested(connection, job_id):
         raise JobPaused(job_id)
@@ -937,8 +957,11 @@ def run_import_job(
             )
 
             resolve_gate = _ProgressGate()
+            file_delay = _e2e_file_delay()
 
             def resolve_progress(update: dict[str, int | str]) -> None:
+                if int(update.get("processed", 0) or 0):
+                    _e2e_pace(connection, file_delay)
                 _check_cancel(connection, job_id)
                 if not resolve_gate.due(update):
                     return

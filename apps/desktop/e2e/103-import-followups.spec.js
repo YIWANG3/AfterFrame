@@ -15,10 +15,12 @@ const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, callTool: mcpTool, waitForMcp, galleryCards } = require("./helpers/app");
 const { makeImportDir } = require("./helpers/images");
 
-// Big enough that the import is still running while the test acts on it
-// (tiny files import at about 2 ms each here, 5 ms on CI), as in e2e/11.
-const IMPORT_SIZE = process.platform === "win32" ? 1500 : 3000;
-const FOLLOW_MS = process.platform === "win32" ? 180_000 : 90_000;
+// The import is still running while the test acts on it: each file is
+// followed by a wait (the sidecar's AFTERFRAME_E2E_IMPORT_FILE_DELAY_MS), so
+// 80 files take at least 8 s on any machine, as in e2e/11.
+const IMPORT_SIZE = 80;
+const FILE_DELAY_ENV = { AFTERFRAME_E2E_IMPORT_FILE_DELAY_MS: "100" };
+const FOLLOW_MS = 60_000;
 
 function fakeAnnotationProvider() {
   const requests = [];
@@ -61,7 +63,7 @@ test.describe("annotation and the queue", () => {
 
   test.beforeAll(async () => {
     provider = await fakeAnnotationProvider();
-    ctx = await launchApp({ testName: "followups" });
+    ctx = await launchApp({ testName: "followups", env: FILE_DELAY_ENV });
     await waitForMcp(ctx.mcpPort);
     await expect(galleryCards(ctx.window).first()).toBeVisible({ timeout: 15_000 });
     await mw(ctx)(async (baseUrl) => {
@@ -107,7 +109,7 @@ test.describe("annotation and the queue", () => {
       const pending = callTool("import_directory", { image_dirs: [dir] });
       await importRunning(ctx);
       // Some of it is in: then the user changes their mind.
-      await expect.poll(() => annotatable(false), { timeout: FOLLOW_MS, intervals: [200] }).toBeGreaterThan(before + 50);
+      await expect.poll(() => annotatable(false), { timeout: FOLLOW_MS, intervals: [200] }).toBeGreaterThan(before + 20);
       const running = await mw(ctx)(() => window.mediaWorkspace.getImportStatus());
       await callTool("cancel_job", { job_id: running.jobId });
       await pending;
@@ -159,7 +161,7 @@ test.describe("a people scan and an import", () => {
   test.skip(process.platform !== "darwin" || !fs.existsSync(MODEL), "needs the bundled face model (npm run fetch:models) on macOS");
 
   test.beforeAll(async () => {
-    ctx = await launchApp({ testName: "followups-people", peopleModel: "real" });
+    ctx = await launchApp({ testName: "followups-people", peopleModel: "real", env: FILE_DELAY_ENV });
     await waitForMcp(ctx.mcpPort);
     await expect(galleryCards(ctx.window).first()).toBeVisible({ timeout: 15_000 });
   });
