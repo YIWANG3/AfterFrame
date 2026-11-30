@@ -3,11 +3,25 @@
 // production build (dist/index.html). Renderer must be built before running:
 //   npm run build && npm run e2e
 //
-// We deliberately keep this minimal — single worker, no retries — because
-// each test launches its own full Electron process and parallelism would
-// fight over OS resources (windows, ports, sidecar).
+// One worker and no retries by default, which is what CI runs (it splits the
+// suite across runners with --shard instead). Locally, --workers=3 runs all
+// of it in about 9 minutes on an M-series Mac (2026-11-30; one CI runner took
+// 29 to 42): every launch has its own user-data directory, catalog and
+// MCP port (e2e/helpers/app.js), so specs don't share state, with one
+// exception. The system clipboard is the machine's, not the app's: the specs
+// that write it and read it back are the "clipboard" project, which runs one
+// test at a time while the rest go on beside it. A new spec that touches the
+// clipboard goes in that list.
 
 const { defineConfig } = require("@playwright/test");
+
+const CLIPBOARD_SPECS = [
+  "05-catalog.spec.js",
+  "10-settings.spec.js",
+  "39-context-menu-selection.spec.js",
+  "42-drop-and-menu.spec.js",
+  "69-flags-tags-shortcuts.spec.js",
+].map((file) => `**/${file}`);
 
 module.exports = defineConfig({
   testDir: "./e2e",
@@ -22,4 +36,8 @@ module.exports = defineConfig({
     video: "retain-on-failure",
   },
   outputDir: "./e2e/.artifacts",
+  projects: [
+    { name: "electron", testIgnore: CLIPBOARD_SPECS },
+    { name: "clipboard", testMatch: CLIPBOARD_SPECS, workers: 1 },
+  ],
 });
