@@ -70,6 +70,8 @@ export const CORE_IPC_METHODS = [
   // Folders on disk, a read-only mirror (docs/collections-and-folders-design.md §5).
   ["listFolders", "workspace:list-folders", 0],
   ["locateFolder", "workspace:locate-folder", 1],
+  // Copy Files To… / Move Files To… on a collection (electron/fileTransfer.js).
+  ["transferCollectionFiles", "workspace:transfer-collection-files", 1],
   ["setLocale", "app:set-locale", 1],
   // Interface scale: the window's page zoom (electron/uiScale.js).
   ["getUiScale", "app:get-ui-scale", 0],

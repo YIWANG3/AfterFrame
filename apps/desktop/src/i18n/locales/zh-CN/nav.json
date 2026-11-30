@@ -217,7 +217,9 @@
     "more": "更多",
     "sortBy": "排序方式",
     "openInManager": "在管理页打开",
-    "hideSection": "在侧栏隐藏"
+    "hideSection": "在侧栏隐藏",
+    "copyFilesTo": "拷贝文件到…",
+    "moveFilesTo": "移动文件到…"
   },
   "people": {
     "title": "人物与宠物",
