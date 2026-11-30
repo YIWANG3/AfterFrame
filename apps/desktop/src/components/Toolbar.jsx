@@ -90,7 +90,7 @@ function DisplayModeDropdown({ displayMode, setDisplayMode }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
 
-  useDismiss(ref, () => setOpen(false), { enabled: open });
+  useDismiss(ref, () => setOpen(false), { enabled: open, z: Z.dropdown });
 
   const current = DISPLAY_MODES.find((mode) => mode.key === displayMode) || DISPLAY_MODES[0];
   const CurrentIcon = current.icon;
@@ -138,7 +138,7 @@ function SortDropdown({ sort, setSort, inFolder = false }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
 
-  useDismiss(ref, () => setOpen(false), { enabled: open });
+  useDismiss(ref, () => setOpen(false), { enabled: open, z: Z.dropdown });
 
   const current = SORT_OPTIONS.includes(sort) ? sort : null;
 
@@ -233,7 +233,7 @@ export default function Toolbar({
   const { t: tc } = useTranslation("common");
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef(null);
-  useDismiss(menuRef, () => setMenuOpen(false), { enabled: menuOpen });
+  useDismiss(menuRef, () => setMenuOpen(false), { enabled: menuOpen, z: Z.dropdown });
   const actionMap = {
     processed: onAddProcessed,
     processedFiles: () => onAddProcessed?.("files"),

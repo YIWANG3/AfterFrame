@@ -11,6 +11,7 @@ import VideoPlayer from "./VideoPlayer";
 import api from "../api";
 import { shortcutLabel, useShortcuts } from "../shortcuts/store";
 import { Button, Z } from "../ui";
+import { LayerScope, useLayer } from "../ui/layers";
 import PreviewImage from "./PreviewImage";
 import { browserDecodesOriginal } from "../../shared/formats.mjs";
 
@@ -132,6 +133,8 @@ export default function Lightbox({
   onToggleProof,
   onEdit,
   onClose,
+  // What Escape does (App: leave proof first); onClose without it.
+  onEscape,
   onIndexChange,
   // The photo's details, docked on the right: the pane (a node the caller
   // builds), whether it is out, and the toggle. Without a pane there is no
@@ -141,6 +144,16 @@ export default function Lightbox({
   onToggleInfo,
 }) {
   const { t } = useTranslation("nav");
+  // A surface layer (ui/layers.js) named for App's keys, which are the
+  // lightbox's while it is the top layer. Escape typed in a field of the
+  // details pane is the field's.
+  const lightboxLayer = useLayer(open, {
+    kind: "surface",
+    name: "lightbox",
+    z: Z.lightbox,
+    escapeFromFields: false,
+    onEscape: () => (onEscape ?? onClose)?.(),
+  });
   // The pills show the keys, which the user may have rebound.
   useShortcuts();
   const [controlsPinned, setControlsPinned] = usePref("lightbox.controlsPinned", false, bool);
@@ -694,6 +707,7 @@ export default function Lightbox({
   }
 
   return (
+    <LayerScope layer={lightboxLayer}>
     <div
       style={{ zIndex: Z.lightbox, "--lightbox-info": showInfo ? "var(--inspector-width)" : "0px" }}
       data-layer="lightbox"
@@ -982,5 +996,6 @@ export default function Lightbox({
         </div>
       ) : null}
     </div>
+    </LayerScope>
   );
 }

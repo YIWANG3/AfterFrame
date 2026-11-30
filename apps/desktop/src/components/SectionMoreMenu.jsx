@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, MoreHorizontal } from "lucide-react";
 import useDismiss from "../ui/useDismiss";
+import { Z } from "../ui";
 
 // `sort`: { value, options: [{ value, label }], onChange, testId } or null.
 // `items`: [{ key, icon, label, onClick, testId? }]; a null entry draws a divider.
@@ -12,7 +13,7 @@ export default function SectionMoreMenu({ testId, sort = null, items = [] }) {
   const { t } = useTranslation("nav");
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
-  useDismiss(ref, () => setOpen(false), { enabled: open });
+  useDismiss(ref, () => setOpen(false), { enabled: open, z: Z.dropdown });
   const run = (onClick) => { setOpen(false); onClick?.(); };
   return (
     <span ref={ref} className="relative flex">

@@ -14,25 +14,9 @@
 //
 // Imported for its side effect by both entries (main.jsx, web-main.jsx).
 
-export const BUTTON_LIKE = [
-  "button",
-  "a[href]",
-  "summary",
-  'input[type="checkbox"]',
-  'input[type="radio"]',
-  'input[type="range"]',
-  'input[type="color"]',
-  '[role="tab"]',
-  '[role="switch"]',
-  '[role="checkbox"]',
-  '[role="radio"]',
-  '[role="option"]',
-  '[role="menuitem"]',
-  '[role="menuitemcheckbox"]',
-  '[role="menuitemradio"]',
-].join(", ");
+import { BUTTON_LIKE, POINTER_FOCUS_ATTR } from "./buttonLike";
 
-export const POINTER_FOCUS_ATTR = "data-pointer-focus";
+export { BUTTON_LIKE, POINTER_FOCUS_ATTR };
 
 let pressed = false;
 // The first element focused while the pointer was down: the one the browser

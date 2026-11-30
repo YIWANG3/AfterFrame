@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 import { Button, TextInput } from "../../../ui";
+import { useLayer } from "../../../ui/layers";
 
 export default function StickerPickerModal({ source, onPick, onClose }) {
   const { t } = useTranslation("editor");
@@ -26,11 +27,10 @@ export default function StickerPickerModal({ source, onPick, onClose }) {
     return () => { cancelled = true; };
   }, [source]);
 
-  useEffect(() => {
-    function onKey(e) { if (e.key === "Escape") onClose(); }
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  // A layer over the text panel (ui/layers.js): Escape closes the picker and
+  // not the editor. It covers the panel only, so the editor keeps its other
+  // keys (⌘Z, Delete) while it is open.
+  useLayer(true, { kind: "popover", blocksKeys: false, onEscape: () => onClose() });
 
   const filtered = !query.trim()
     ? stickers

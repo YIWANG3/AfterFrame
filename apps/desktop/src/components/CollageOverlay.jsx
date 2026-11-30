@@ -12,13 +12,13 @@ import { getTemplatesForCount } from "./collage/collageTemplates";
 import { computeGroups, orderImages, shuffleImages, MAX_TEMPLATE_COUNT } from "./collage/collageBatch";
 import { ensureHdInChunks, needsCollageHd } from "./collage/collageHd";
 import { hdPreviews } from "../hooks/useOnDemandHdPreviews";
-import { topLayerOpen } from "../utils/topLayer";
 import { useAddToFolder } from "../hooks/useAddToFolder";
 import { usePref } from "../hooks/usePref";
 import { bool, hexColor, intIn, numberIn, oneOf, readPref, recordOf, text, writePref } from "../utils/prefs";
 import { EXPORT_WIDTHS, MAX_SPACING_PX } from "./collage/PanelControls";
 import { Button, Checkbox, Z, cx } from "../ui";
 import useDismiss from "../ui/useDismiss";
+import { LayerScope, insideRefs, useLayer } from "../ui/layers";
 import { parentDir } from "./editor/pathParts";
 import { saveFilters } from "../../shared/formats.mjs";
 
@@ -202,9 +202,13 @@ function ImagePickerModal({ excludeIds, collections, summary, onAdd, onClose, re
     return () => observer.disconnect();
   }, []);
 
-  // Close dropdowns on outside click (Escape is the overlay's own).
-  useDismiss(dropdownRef, () => setShowDropdown(false), { enabled: showDropdown, escape: false });
-  useDismiss(sortDropdownRef, () => setShowSortDropdown(false), { enabled: showSortDropdown, escape: false });
+  // The picker is a modal layer over the collage (ui/layers.js): Escape
+  // closes an open dropdown first, then the picker, then (the collage's) the
+  // collage; the canvas's arrows stand aside while it is open.
+  const pickerRef = useRef(null);
+  const pickerLayer = useLayer(true, { kind: "modal", z: Z.overlayTop, onEscape: () => onClose?.(), contains: insideRefs(pickerRef) });
+  useDismiss(dropdownRef, () => setShowDropdown(false), { enabled: showDropdown });
+  useDismiss(sortDropdownRef, () => setShowSortDropdown(false), { enabled: showSortDropdown });
 
   // Items already on the canvas stay VISIBLE but disabled (grayed + check) —
   // hiding them read as "photos missing" rather than "already added".
@@ -290,7 +294,8 @@ function ImagePickerModal({ excludeIds, collections, summary, onAdd, onClose, re
   const showingTotalLabel = sourceTotal > 0 ? sourceTotal : hasMore ? `${sourceItems.length}+` : sourceItems.length;
 
   return (
-    <div className="fixed inset-0 flex items-center justify-center bg-black/35 backdrop-blur-[2px]" style={{ zIndex: Z.overlayTop }}>
+    <LayerScope layer={pickerLayer}>
+    <div ref={pickerRef} className="fixed inset-0 flex items-center justify-center bg-black/35 backdrop-blur-[2px]" style={{ zIndex: Z.overlayTop }}>
       <div className="flex h-[70vh] w-full max-w-[500px] flex-col overflow-hidden rounded-xl border border-border/60 bg-panel text-text shadow-overlay">
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3">
@@ -520,6 +525,7 @@ function ImagePickerModal({ excludeIds, collections, summary, onAdd, onClose, re
         </div>
       </div>
     </div>
+    </LayerScope>
   );
 }
 
@@ -759,26 +765,17 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
     if (imageCount) ensureTemplateForCount(imageCount);
   }, [imageCount]);
 
-  // Keyboard
-  useEffect(() => {
-    if (!open) return;
-    function onKey(e) {
-      if (topLayerOpen()) return; // Settings is over the collage: its keys
-      if (e.key === "Escape") {
-        if (showPicker) {
-          setShowPicker(false);
-        } else if (mode === "batch" && layoutPopoverPage >= 0) {
-          setLayoutPopoverPage(-1);
-        } else {
-          onClose?.();
-        }
-        e.preventDefault();
-        e.stopPropagation();
-      }
-    }
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [open, showPicker, onClose, mode, layoutPopoverPage]);
+  // A surface layer (ui/layers.js). Escape closes the batch layout popover,
+  // then the collage; the picker over it is a layer of its own, and Settings
+  // or a confirm over the collage take Escape first.
+  const collageLayer = useLayer(open, {
+    kind: "surface",
+    z: Z.overlay,
+    onEscape: () => {
+      if (mode === "batch" && layoutPopoverPage >= 0) setLayoutPopoverPage(-1);
+      else onClose?.();
+    },
+  });
 
   async function handleExport() {
     if (!canvasRef.current) return;
@@ -965,6 +962,7 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
   if (!open) return null;
 
   return (
+    <LayerScope layer={collageLayer}>
     <div className="fixed inset-0 flex flex-col bg-app text-text" style={{ zIndex: Z.overlay }} data-layer="overlay">
       {/* Header */}
       <div className="flex h-10 shrink-0 items-center justify-between border-b border-border/60 bg-chrome px-4">
@@ -1260,5 +1258,6 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
         />
       )}
     </div>
+    </LayerScope>
   );
 }

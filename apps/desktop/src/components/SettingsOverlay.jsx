@@ -14,7 +14,6 @@ import AboutSettings from "./settings/AboutSettings";
 import PeopleSettings from "./settings/PeopleSettings";
 import WatermarkSettings from "./settings/WatermarkSettings";
 import ShortcutsSettings from "./settings/ShortcutsSettings";
-import { matchShortcut } from "../shortcuts/store";
 import { Button, Modal, cx } from "../ui";
 import useUpdateState, { hasUpdate } from "../hooks/useUpdateState";
 
@@ -54,9 +53,6 @@ const TABS = TAB_ORDER.map((id) => tabById.get(id)).filter(Boolean);
 const TAB_PREF = "settings.tab";
 const rememberedTab = () => readPref(TAB_PREF, "general", oneOf(TABS.map((entry) => entry.id)));
 
-// Escape, or the Settings key itself (⌘, unless rebound), closes Settings.
-const isCloseKey = (event) => event.key === "Escape" || matchShortcut(event, ["global"])?.id === "app.settings";
-
 export default function SettingsOverlay({
   open,
   initialTab = null,
@@ -75,37 +71,17 @@ export default function SettingsOverlay({
 
   useEffect(() => { if (open) setTab(initialTab || rememberedTab()); }, [open, initialTab]);
 
-  // Both run as layout effects: a key pressed in the same frame Settings
-  // appears (an e2e sees "Appearance" and sends Escape; a busy renderer can
-  // leave passive effects for later) must already find the focus moved and
-  // the listener attached, or Settings stays open.
-  // Settings opens over whatever view is up (editor, collage, lightbox) and
-  // owns the keyboard while it is: focus moves in, and keys stop at its root
-  // (utils/topLayer.js), so Escape closes Settings alone and nothing typed
-  // here reaches a canvas below.
+  // A layout effect: a key pressed in the same frame Settings appears (an e2e
+  // sees "Appearance" and sends Escape; a busy renderer can leave passive
+  // effects for later) must already find the focus moved. Settings is a
+  // modal layer (ui/layers.js): Escape closes it alone, keys pressed in it
+  // or aimed behind it reach no view below, and ⌘, (App's) closes it.
   useLayoutEffect(() => {
     if (open && !rootRef.current?.contains(document.activeElement)) rootRef.current?.focus({ preventScroll: true });
   }, [open]);
-  // Focus can still be outside: back on <body> (a field blurred on Enter, a
-  // dialog closed), or on whatever held it when Settings opened over it and
-  // took it back before the focus above landed (seen on a slow CI runner:
-  // Escape went to the gallery and Settings stayed open). Settings is modal,
-  // so a key aimed anywhere outside it is Settings' too.
-  useLayoutEffect(() => {
-    if (!open) return undefined;
-    function onKey(e) {
-      if (rootRef.current?.contains(e.target)) return;
-      e.stopPropagation();
-      if (isCloseKey(e)) { e.preventDefault(); onClose?.(); }
-    }
-    document.addEventListener("keydown", onKey, true);
-    return () => document.removeEventListener("keydown", onKey, true);
-  }, [open, onClose]);
 
   if (!open) return null;
 
-  // Escape is handled here, not by the shell: the close key is rebindable
-  // and an inline rename may have claimed it first.
   return (
     <Modal
       ref={rootRef}
@@ -114,15 +90,8 @@ export default function SettingsOverlay({
       data-settings-overlay=""
       z="settings"
       backdrop="app"
-      escape={false}
       rootClassName="outline-none"
       onClose={onClose}
-      onKeyDown={(e) => {
-        e.stopPropagation();
-        // An inline rename handles its own Escape (and marks it handled).
-        if (isCloseKey(e) && !e.defaultPrevented) { e.preventDefault(); onClose?.(); }
-      }}
-      onKeyUp={(e) => e.stopPropagation()}
       size="w-[880px] max-w-[95vw] h-[680px] max-h-[88vh]"
       className="flex flex-col"
     >

@@ -93,16 +93,21 @@ function TagAdder({ onAdd, onRemove, existing, empty, groups, index, labelOf, gr
   const panelRef = useRef(null);
   const addButtonRef = useRef(null);
   const restoreAddFocus = useRef(false);
+  // Opened from the keyboard (Tab to Add, then Return or Space): closing
+  // gives the focus back to Add. Opened with the mouse it goes to the page,
+  // as after any click (docs/focus-design.md rule 5), or a Space meant for
+  // the lightbox would press Add again.
+  const openedByKeyboard = useRef(false);
   const pickerId = useId();
 
   function close(event) {
     if (event?.isComposing) return;
-    restoreAddFocus.current = event?.type === "keydown" || event?.type === "click";
+    restoreAddFocus.current = openedByKeyboard.current && (event?.type === "keydown" || event?.type === "click");
     setQ("");
     setOpen(false);
   }
 
-  useDismiss(anchorRef, close, { enabled: open });
+  useDismiss(anchorRef, close, { enabled: open, z: Z.dropdown });
 
   useLayoutEffect(() => {
     if (!open) {
@@ -163,7 +168,11 @@ function TagAdder({ onAdd, onRemove, existing, empty, groups, index, labelOf, gr
         <button
           ref={addButtonRef}
           type="button"
-          onClick={() => setOpen(true)}
+          onClick={(event) => {
+            // A click the keyboard made has no pointer details (detail 0).
+            openedByKeyboard.current = event.detail === 0;
+            setOpen(true);
+          }}
           aria-expanded={open}
           aria-controls={open ? pickerId : undefined}
           data-testid="tag-add"

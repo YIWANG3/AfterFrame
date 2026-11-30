@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { gradientColorAt, gradientStops, gradientWithStops, hexToRgba } from "../editor/render/canvasHelpers";
 import usePointerScrub from "../../ui/usePointerScrub";
 import { NumberInput, SliderRow, TextInput, Z } from "../../ui";
+import { useLayer } from "../../ui/layers";
 
 // ── Color math ────────────────────────────────────────────
 
@@ -340,6 +341,16 @@ export default function ColorPickerPopover({
     setPos(chosen);
   }, [anchorEl, isGradient, multiStop]);
 
+  // A layer (ui/layers.js): Escape closes the picker and not the editor, the
+  // collage or the dialog it opened from, and their keys (the editor's
+  // Delete, which here removes a gradient stop) stand aside while it is open.
+  useLayer(true, {
+    kind: "popover",
+    z: Z.overlayPopover,
+    onEscape: () => onCloseRef.current(),
+    contains: (target) => !!popoverRef.current?.contains(target) || !!anchorEl?.contains(target),
+  });
+
   // Click outside — delay registration by one frame to avoid catching the opening click
   useEffect(() => {
     let id;
@@ -349,7 +360,6 @@ export default function ColorPickerPopover({
       onCloseRef.current();
     }
     function handleKey(e) {
-      if (e.key === "Escape") onCloseRef.current();
       // Delete/Backspace removes the active gradient stop (Figma/Sketch), but
       // never while the user is typing in one of the popover's inputs.
       if ((e.key === "Delete" || e.key === "Backspace") && popoverRef.current?.contains(document.activeElement)
@@ -357,13 +367,15 @@ export default function ColorPickerPopover({
         removeStopRef.current?.();
       }
     }
+    // The outside press in the capture phase: a canvas layer's pointerdown
+    // stops propagation, and a picker left open would keep the editor's keys.
     id = requestAnimationFrame(() => {
-      document.addEventListener("pointerdown", handle);
+      document.addEventListener("pointerdown", handle, true);
       document.addEventListener("keydown", handleKey);
     });
     return () => {
       cancelAnimationFrame(id);
-      document.removeEventListener("pointerdown", handle);
+      document.removeEventListener("pointerdown", handle, true);
       document.removeEventListener("keydown", handleKey);
     };
   }, [anchorEl]);
@@ -423,6 +435,7 @@ export default function ColorPickerPopover({
   return createPortal(
     <div
       ref={popoverRef}
+      data-testid="color-picker"
       className="fixed rounded-lg border border-border bg-panel p-3 shadow-overlay"
       style={{ top: pos.top, left: pos.left, width: 240, zIndex: Z.overlayPopover }}
     >
