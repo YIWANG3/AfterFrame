@@ -1,7 +1,8 @@
 // Browsing nested collections the way a file manager browses folders: inside
 // a collection, the ones under it come first above its photos (cover, name,
-// count; a click opens one, photos dropped on one join it); the toolbar's
-// title is the way back up (each level above is a link), and ⌘↑ goes up one.
+// count; a click opens one, photos dropped on one join it, or move into it
+// with ⌘ held); the toolbar's title is the way back up (each level above is a
+// link), and ⌘↑ goes up one.
 
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, callTool: mcpTool, galleryCards } = require("./helpers/app");
@@ -86,6 +87,31 @@ test("a photo dropped on a collection in the strip joins it", async () => {
   await expect(sub("Europe")).toContainText("1 item", { timeout: 10_000 });
   const europe = await callTool("manage_collections", { action: "browse", collection_id: ids.europe });
   expect(europe.assets.map((a) => a.asset_id)).toEqual([assets[0].asset_id]);
+});
+
+test("with the move key held, a photo dropped on one moves into it, and Undo puts it back", async () => {
+  // Trips shows the photos of the collections under it, so the move takes the
+  // photo out of Europe (where the test above put it) as well as Trips.
+  const moveKey = process.platform === "darwin" ? { metaKey: true } : { shiftKey: true };
+  const transfer = await w().evaluateHandle((id) => {
+    const data = new DataTransfer();
+    data.setData("application/x-media-workspace-asset", JSON.stringify({ assetIds: [id] }));
+    return data;
+  }, assets[0].asset_id);
+  await sub("Japan").dispatchEvent("dragover", { dataTransfer: transfer, ...moveKey });
+  await sub("Japan").dispatchEvent("drop", { dataTransfer: transfer, ...moveKey });
+  await transfer.dispose();
+  await expect(w().getByText("Moved 1 photo to “Japan”")).toBeVisible({ timeout: 10_000 });
+  await expect(sub("Japan")).toContainText("3 items", { timeout: 10_000 });
+  await expect(sub("Europe")).toContainText("0 items");
+  // Still here by way of Japan.
+  await expect(cards()).toHaveCount(3);
+  const europe = await callTool("manage_collections", { action: "browse", collection_id: ids.europe });
+  expect(europe.assets).toEqual([]);
+
+  await w().getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(sub("Europe")).toContainText("1 item", { timeout: 10_000 });
+  await expect(sub("Japan")).toContainText("2 items");
 });
 
 test("a collection holding only collections still shows them, this level only too", async () => {
