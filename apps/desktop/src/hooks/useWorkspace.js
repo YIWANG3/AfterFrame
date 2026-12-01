@@ -1048,6 +1048,7 @@ export default function useWorkspace({ pushToast, onShowMissing } = {}) {
     setStatusFilter,
     createCollection: collectionsApi.createCollection,
     moveCollection: collectionsApi.moveCollection,
+    moveCollections: collectionsApi.moveCollections,
     saveSmartCollection: collectionsApi.saveSmartCollection,
     updateSmartCollectionRules: collectionsApi.updateSmartCollectionRules,
     snapshotSmartCollection: collectionsApi.snapshotSmartCollection,

@@ -234,6 +234,33 @@ test("the right-click submenu and the folder page reach nested folders", async (
   await expect(card("Japan").locator("[data-folder-meta]")).toHaveText(/^2 items/);
 });
 
+test("moving a folder together with one under it keeps the one under it in place", async () => {
+  // Still on the folder page from the test above. Japan and Kyoto (inside
+  // Japan) chosen together and moved: Japan goes, Kyoto goes along inside it,
+  // as in Finder, rather than being pulled out next to it.
+  const card = (name) => w().locator("[data-folder-id]").filter({ has: w().locator("[data-folder-name]", { hasText: new RegExp(`^${name}$`) }) });
+  const tree = await folders();
+  await card("Japan").click();
+  await card("Kyoto").click({ modifiers: ["ControlOrMeta"] });
+  await expect(w().getByTestId("folders-selection-bar")).toContainText("2");
+  await card("Japan").click({ button: "right" });
+  await w().getByRole("button", { name: "Move to…" }).click();
+  await w().locator(`[data-testid='folders-move-menu'] [data-move-target='${tree.Europe.collection_id}']`).click();
+  await expect(card("Japan").locator("[data-folder-location]")).toHaveText("Europe", { timeout: 10_000 });
+  await expect(card("Kyoto").locator("[data-folder-location]")).toHaveText("Europe / Japan");
+  const after = await folders();
+  expect(after.Japan.parent_collection_id).toBe(tree.Europe.collection_id);
+  expect(after.Kyoto.parent_collection_id).toBe(tree.Japan.collection_id);
+  // Back where the tests below expect it.
+  await w().keyboard.press("Escape");
+  await expect(w().getByTestId("folders-selection-bar")).toHaveCount(0);
+  await card("Japan").click({ button: "right" });
+  await w().getByRole("button", { name: "Move to…" }).click();
+  await w().locator(`[data-testid='folders-move-menu'] [data-move-target='${tree.Trips.collection_id}']`).click();
+  await expect(card("Japan").locator("[data-folder-location]")).toHaveText("Trips", { timeout: 10_000 });
+  await w().keyboard.press("Escape");
+});
+
 test("the MCP tools make, move and browse nested folders", async () => {
   const tree = await folders();
   const asia = await callTool("manage_collections", { action: "create", name: "Asia", parent_id: tree.Trips.collection_id });

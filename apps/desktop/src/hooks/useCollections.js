@@ -13,7 +13,7 @@ import { useEffect, useRef, useState } from "react";
 import api from "../api";
 import { rulesFromScope } from "./workspaceLogic";
 import { readTargetFolderId, resolveTargetFolder, writeTargetFolderId } from "./targetFolder";
-import { ancestorIds, canDropInto, descendantIds } from "../components/folderTree";
+import { ancestorIds, canDropInto, descendantIds, parentIdOf, topmostIds } from "../components/folderTree";
 
 // `catalogKey` tells catalogs apart for the remembered target folder.
 export default function useCollections(bridgeRef, catalogKey = null) {
@@ -67,6 +67,35 @@ export default function useCollections(bridgeRef, catalogKey = null) {
     } finally {
       await loadCollections();
     }
+  }
+
+  // Several folders into one (or to the top level), as one move: only the
+  // topmost of them (a folder under another chosen one goes along with it),
+  // only those that may go there and are not there already. They land on top
+  // of their new siblings in the order given, the list reloads once, and a
+  // failure is one toast. Resolves how many moved.
+  async function moveCollections(collectionIds, parentId = null) {
+    const bridge = bridgeRef.current;
+    const target = parentId || null;
+    const moving = topmostIds(collections, collectionIds)
+      .filter((id) => canDropInto(collections, id, target) && parentIdOf(collections, id) !== target);
+    if (!moving.length) return 0;
+    const ids = new Set(moving);
+    setCollections((current) => current.map((c) => (ids.has(c.collection_id) ? { ...c, parent_collection_id: target } : c)));
+    let moved = 0;
+    try {
+      // Each lands on top of its new siblings, so the last one sent ends up
+      // first: send them in reverse to keep the given order.
+      for (const id of [...moving].reverse()) {
+        await api.moveCollection(id, target);
+        moved += 1;
+      }
+    } catch (error) {
+      bridge.pushToast?.({ title: bridge.t("folderMoveFailed"), message: String(error?.message || error), tone: "error" });
+    } finally {
+      await loadCollections();
+    }
+    return moved;
   }
 
   // Is the folder on screen showing this folder's photos: the folder itself,
@@ -209,6 +238,7 @@ export default function useCollections(bridgeRef, catalogKey = null) {
     loadCollections,
     createCollection,
     moveCollection,
+    moveCollections,
     saveSmartCollection,
     updateSmartCollectionRules,
     snapshotSmartCollection,

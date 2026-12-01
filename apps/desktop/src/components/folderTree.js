@@ -70,6 +70,15 @@ export function parentPathOf(collections, collectionId) {
   return ancestorIds(collections, collectionId).map((id) => folders.get(id).name).reverse().join(" / ");
 }
 
+// The chosen folders that are not under another chosen one, in the given
+// order: what a move acts on, as in Finder. A folder whose ancestor is also
+// chosen goes along with that ancestor; moving it on its own as well would
+// pull it out from under it.
+export function topmostIds(collections, ids) {
+  const chosen = new Set(ids || []);
+  return [...chosen].filter((id) => !ancestorIds(collections, id).some((above) => chosen.has(above)));
+}
+
 // May `sourceId` be moved into `targetId`? Not into itself, not into
 // anything under it, and only into a folder (null = the top level, always allowed).
 export function canDropInto(collections, sourceId, targetId) {
