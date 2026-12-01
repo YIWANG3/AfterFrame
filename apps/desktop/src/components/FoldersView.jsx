@@ -12,19 +12,19 @@ import { useTranslation } from "react-i18next";
 import {
   Check, ChevronDown, Copy, CornerDownRight, FolderCog, FolderInput, FolderPlus, LayoutGrid, List, MoreHorizontal, Pencil, Plus, Search, SlidersHorizontal, Sparkles, Trash2, X, Album,
 } from "lucide-react";
-import { createPortal } from "react-dom";
 import api from "../api";
-import { Button, cx, Z } from "../ui";
-import useDismiss from "../ui/useDismiss";
+import { Button, cx } from "../ui";
 import FaceMenu from "./FaceMenu";
 import { ManagerEmptyState, ToolbarIconButton, ToolbarSortDropdown } from "./managerChrome";
-import { canDropInto, flattenForPicker, parentPathOf } from "./folderTree";
+import { canDropInto, parentPathOf } from "./folderTree";
 import InlineEdit from "./InlineEdit";
 import { ACTION_CHIP } from "./filters/Popover";
 import RangePopover from "./filters/RangePopover";
 import DateRangePopover, { RELATIVE_DAY_PRESETS } from "./filters/DateRangePopover";
 import { setOrDelete } from "./filters/filterValues";
 import { ChoicePopover, CoverMosaic, ManagerSelectionBar } from "./managerChrome";
+import CollectionMoveMenu from "./CollectionMoveMenu";
+import { draggedCollections, endCollectionDrag, startCollectionDrag } from "./collectionDrag";
 import useManagerSelection from "../hooks/useManagerSelection";
 import {
   DEFAULT_FOLDER_PAGE_SORT,
@@ -67,42 +67,6 @@ function SortDropdown({ sort, setSort }) {
       title={t("folders.sortTitle")}
       testId="folders-sort"
     />
-  );
-}
-
-// "Move to…": every folder the chosen ones may go into, indented by depth,
-// with the top level first. A folder cannot go into itself or under itself.
-function MoveToMenu({ position, collections, sourceIds, onPick, onClose }) {
-  const { t, i18n } = useTranslation("nav");
-  const ref = useRef(null);
-  useDismiss(ref, onClose);
-  const options = flattenForPicker(collections, { locale: i18n.language })
-    .filter(({ folder }) => sourceIds.every((id) => canDropInto(collections, id, folder.collection_id)));
-  const left = Math.min(position.x, window.innerWidth - 248);
-  const top = Math.min(position.y, window.innerHeight - 320);
-  const row = (key, depth, icon, label, onClick, testId) => (
-    <button
-      key={key}
-      type="button"
-      data-move-target={testId}
-      className="flex w-full items-center gap-2 rounded-md py-1.5 pr-2 text-left text-[11.5px] text-text transition hover:bg-hover"
-      style={{ paddingLeft: `${8 + depth * 14}px` }}
-      onClick={() => { onClose(); onClick(); }}
-    >
-      {icon}
-      <span className="min-w-0 flex-1 truncate">{label}</span>
-    </button>
-  );
-  return createPortal(
-    <div ref={ref} data-testid="folders-move-menu" className="fixed w-[240px] rounded-lg border border-border/60 bg-chrome p-1 shadow-overlay" style={{ left, top, zIndex: Z.popover }}>
-      <div className="popover-scroll max-h-[300px] overflow-y-auto">
-        {row("root", 0, <CornerDownRight className="h-3.5 w-3.5 shrink-0 text-muted2" />, t("folders.topLevel"), () => onPick(null), "root")}
-        {options.map(({ folder, depth }) => row(
-          folder.collection_id, depth, <Album className="h-3.5 w-3.5 shrink-0 text-muted2" />, folder.name, () => onPick(folder.collection_id), folder.collection_id,
-        ))}
-      </div>
-    </div>,
-    document.body,
   );
 }
 
@@ -285,11 +249,31 @@ export default function FoldersView({
   };
 
   // The card's shared handlers, for the grid tile and the list row alike.
+  // A card drags the selection it is part of, or itself: onto another card
+  // it goes inside, onto a sidebar row too (collectionDrag.js).
+  const canTake = (event, targetId) => {
+    const ids = draggedCollections(event);
+    return ids.length > 0 && !ids.includes(targetId) && ids.every((id) => canDropInto(collections, id, targetId));
+  };
   const rowProps = (folder) => ({
     "data-folder-id": folder.collection_id,
     "data-selected": selection.isSelected(folder.collection_id) ? "true" : undefined,
     "data-import-drop": importDrop === folder.collection_id ? "true" : undefined,
+    draggable: !!onMoveFolders && editingId !== folder.collection_id,
+    onDragStart: (event) => {
+      if (event.target.closest?.("button, input")) { event.preventDefault(); return; }
+      const ids = selected.includes(folder.collection_id) ? selected : [folder.collection_id];
+      startCollectionDrag(event.dataTransfer, ids);
+    },
+    onDragEnd: () => { endCollectionDrag(); setImportDrop(null); },
     onDragOver: (event) => {
+      if (canTake(event, folder.collection_id)) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.dataTransfer.dropEffect = "move";
+        setImportDrop(folder.collection_id);
+        return;
+      }
       if (!filesDragged(event)) return;
       event.preventDefault();
       event.stopPropagation();
@@ -299,7 +283,18 @@ export default function FoldersView({
     onDragLeave: (event) => {
       if (!event.currentTarget.contains(event.relatedTarget)) setImportDrop((current) => (current === folder.collection_id ? null : current));
     },
-    onDrop: (event) => { if (filesDragged(event)) importDropped(event, folder.collection_id); },
+    onDrop: (event) => {
+      if (canTake(event, folder.collection_id)) {
+        event.preventDefault();
+        event.stopPropagation();
+        const ids = draggedCollections(event);
+        setImportDrop(null);
+        endCollectionDrag();
+        void moveFolders(ids, folder.collection_id);
+        return;
+      }
+      if (filesDragged(event)) importDropped(event, folder.collection_id);
+    },
     role: "button",
     tabIndex: 0,
     onClick: (event) => { if (!event.target.closest("button, input")) select(folder.collection_id, event); },
@@ -575,6 +570,19 @@ export default function FoldersView({
               <Sparkles className="mr-1.5 h-3 w-3" />{t("folders.annotate")}
             </Button>
           )}
+          {onMoveFolders && (
+            <Button
+              variant="secondary"
+              size="sm"
+              data-testid="folders-move-selected"
+              onClick={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect();
+                setMoveMenu({ sourceIds: selected, x: rect.left, y: rect.top - 310 });
+              }}
+            >
+              <CornerDownRight className="mr-1.5 h-3 w-3" />{t("folders.moveTo")}
+            </Button>
+          )}
           <Button variant="danger" size="sm" data-testid="folders-delete-selected" onClick={() => void deleteFolders(selected)}>
             <Trash2 className="mr-1.5 h-3 w-3" />{t("folders.delete")}
           </Button>
@@ -585,7 +593,7 @@ export default function FoldersView({
         <FaceMenu position={menu} items={menuItems(menu.folder)} onClose={() => setMenu(null)} />
       )}
       {moveMenu && (
-        <MoveToMenu
+        <CollectionMoveMenu
           position={moveMenu}
           collections={collections}
           sourceIds={moveMenu.sourceIds}

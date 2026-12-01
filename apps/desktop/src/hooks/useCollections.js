@@ -13,7 +13,7 @@ import { useEffect, useRef, useState } from "react";
 import api from "../api";
 import { rulesFromScope } from "./workspaceLogic";
 import { readTargetFolderId, resolveTargetFolder, writeTargetFolderId } from "./targetFolder";
-import { ancestorIds, canDropInto, descendantIds, parentIdOf, topmostIds } from "../components/folderTree";
+import { ancestorIds, canDropInto, descendantIds, parentIdOf, siblingIds, topmostIds } from "../components/folderTree";
 
 // `catalogKey` tells catalogs apart for the remembered target folder.
 export default function useCollections(bridgeRef, catalogKey = null) {
@@ -43,11 +43,23 @@ export default function useCollections(bridgeRef, catalogKey = null) {
     }
   }
 
+  // Another collection of this name at that level, if any (names may repeat;
+  // a repeat is pointed out, not refused).
+  const namesake = (list, name, parentId, exceptId) => list.find((c) => c.kind === "manual"
+    && c.collection_id !== exceptId
+    && (parentIdOf(list, c.collection_id) ?? null) === (parentId ?? null)
+    && String(c.name).trim().toLocaleLowerCase() === String(name).trim().toLocaleLowerCase());
+
   // `parentId` makes the folder inside another folder (folders nest).
   async function createCollection(name, parentId = null) {
+    const before = collections;
     const col = await api.createCollection(name, "manual", null, parentId || null);
     await loadCollections();
     if (col?.collection_id) setTargetFolder(col.collection_id);
+    if (namesake(before, name, parentId || null)) {
+      const bridge = bridgeRef.current;
+      bridge.pushToast?.({ title: bridge.t("folderNameRepeats", { name }), ttl: 5000 });
+    }
     return col;
   }
 
@@ -81,6 +93,13 @@ export default function useCollections(bridgeRef, catalogKey = null) {
       .filter((id) => canDropInto(collections, id, target) && parentIdOf(collections, id) !== target);
     if (!moving.length) return 0;
     const ids = new Set(moving);
+    // Where each was, and each level's order then: what Undo puts back.
+    const from = moving.map((id) => ({ id, parent: parentIdOf(collections, id) }));
+    const orders = new Map();
+    for (const { id, parent } of from) if (!orders.has(parent)) orders.set(parent, siblingIds(collections, id));
+    const repeats = moving
+      .map((id) => collections.find((c) => c.collection_id === id))
+      .filter((c) => c && namesake(collections, c.name, target, c.collection_id));
     setCollections((current) => current.map((c) => (ids.has(c.collection_id) ? { ...c, parent_collection_id: target } : c)));
     let moved = 0;
     try {
@@ -95,7 +114,35 @@ export default function useCollections(bridgeRef, catalogKey = null) {
     } finally {
       await loadCollections();
     }
+    if (moved === moving.length) {
+      const targetName = target ? collections.find((c) => c.collection_id === target)?.name || "" : null;
+      bridge.pushToast?.({
+        title: targetName != null
+          ? bridge.t("foldersMovedTo", { count: moved, name: targetName })
+          : bridge.t("foldersMovedToTop", { count: moved }),
+        message: repeats.length ? bridge.t("folderNameRepeatsHere", { name: repeats[0].name }) : undefined,
+        ttl: 8000,
+        actions: [{ label: bridge.t("undoMove"), onClick: () => void undoMove(from, orders) }],
+      });
+    }
     return moved;
+  }
+
+  // Each moved collection back under its old parent, each level in its old order.
+  async function undoMove(from, orders) {
+    const bridge = bridgeRef.current;
+    try {
+      for (const { id, parent } of from) await api.moveCollection(id, parent);
+      const present = new Set((await api.listCollections() || []).map((c) => c.collection_id));
+      for (const [parent, order] of orders) {
+        const ids = order.filter((id) => present.has(id));
+        if (ids.length > 1) await api.reorderCollections(ids, parent);
+      }
+    } catch (error) {
+      bridge.pushToast?.({ title: bridge.t("folderMoveFailed"), message: String(error?.message || error), tone: "error" });
+    } finally {
+      await loadCollections();
+    }
   }
 
   // Is the folder on screen showing this folder's photos: the folder itself,

@@ -1495,6 +1495,8 @@ export default function App() {
           }}
           onCreateCollection={workspace.createCollection}
           onMoveCollection={workspace.moveCollection}
+          onMoveCollections={workspace.moveCollections}
+          onDeleteCollections={(ids) => deleteFolders(ids)}
           onReorderCollections={workspace.reorderCollections}
           reorderingCollections={workspace.reorderingCollections}
           onRenameCollection={workspace.renameCollection}
