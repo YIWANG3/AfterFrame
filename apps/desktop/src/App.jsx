@@ -1618,13 +1618,12 @@ export default function App() {
                 workspace.selectCollection(id);
               }}
               onCreateFolder={workspace.createCollection}
-              onMoveFolder={workspace.moveCollection}
+              onMoveFolders={workspace.moveCollections}
               onRenameFolder={workspace.renameCollection}
               onDeleteFolders={deleteFolders}
               onImportInto={api.can("fileSystem") ? importIntoFolders : undefined}
               onAnnotateFolder={(collectionId) => runAnnotation(null, { scope: "collection", collectionId, onlyMissing: true })}
               onTransferFolder={transferCollection}
-              pushToast={pushToast}
             />
           ) : (
             <>

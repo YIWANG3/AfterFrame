@@ -19,7 +19,7 @@ import useDismiss from "../ui/useDismiss";
 import { localFileUrl } from "../utils/format";
 import FaceMenu from "./FaceMenu";
 import { ManagerEmptyState, ToolbarIconButton, ToolbarSortDropdown } from "./managerChrome";
-import { canDropInto, flattenForPicker, parentIdOf, parentPathOf } from "./folderTree";
+import { canDropInto, flattenForPicker, parentPathOf } from "./folderTree";
 import InlineEdit from "./InlineEdit";
 import Popover, { ACTION_CHIP } from "./filters/Popover";
 import RangePopover from "./filters/RangePopover";
@@ -168,8 +168,9 @@ export default function FoldersView({
   onOpenFolder,
   // (name, parentId): parentId makes the folder inside that folder.
   onCreateFolder,
-  // (collectionId, parentId): into that folder, or to the top level with null.
-  onMoveFolder,
+  // (collectionIds, parentId): into that folder, or to the top level with
+  // null, as one move (useCollections.js moveCollections).
+  onMoveFolders,
   onRenameFolder,
   // (ids) → asks, deletes, and resolves true when they are gone (App.jsx deleteFolders).
   onDeleteFolders,
@@ -180,7 +181,6 @@ export default function FoldersView({
   // ({ paths, parentId }): import what was dragged in from Finder and file it
   // (App.jsx importIntoFolders). Absent where there is no file system.
   onImportInto,
-  pushToast,
   // The manager's tabs (ManagerTabs.jsx), shown where the title was.
   tabs = null,
 }) {
@@ -262,14 +262,13 @@ export default function FoldersView({
     for (const id of ids) onAnnotateFolder?.(id);
   }
 
+  // In the page's order, so they keep it in their new place. Only the topmost
+  // of them move (folderTree.js topmostIds); the hook toasts a failure.
   async function moveFolders(ids, parentId) {
-    try {
-      for (const id of ids) {
-        if (canDropInto(collections, id, parentId) && parentIdOf(collections, id) !== parentId) await onMoveFolder?.(id, parentId);
-      }
-    } catch (error) {
-      pushToast?.({ title: t("folders.deleteFailed"), message: String(error?.message || error), tone: "error", ttl: 7000 });
-    }
+    const chosen = new Set(ids);
+    const ordered = cards.map((c) => c.collection_id).filter((id) => chosen.has(id));
+    const rest = ids.filter((id) => !ordered.includes(id));
+    await onMoveFolders?.([...ordered, ...rest], parentId);
   }
 
   // Esc clears; ⌘A selects what the page shows; Enter opens a lone selection;
@@ -319,7 +318,7 @@ export default function FoldersView({
         { key: "rename", icon: Pencil, label: t("folders.rename"), onClick: () => setEditingId(folder.collection_id) },
         { key: "subfolder", icon: FolderPlus, label: t("folders.newSubfolder"), onClick: () => { setCreating({ parentId: folder.collection_id }); scrollRef.current?.scrollTo({ top: 0 }); } },
       ] : []),
-      ...(onMoveFolder ? [{ key: "move", icon: CornerDownRight, label: t("folders.moveTo"), onClick: () => setMoveMenu({ sourceIds: targets, x: menu?.x || 0, y: menu?.y || 0 }) }] : []),
+      ...(onMoveFolders ? [{ key: "move", icon: CornerDownRight, label: t("folders.moveTo"), onClick: () => setMoveMenu({ sourceIds: targets, x: menu?.x || 0, y: menu?.y || 0 }) }] : []),
       ...(single && onTransferFolder ? [
         { key: "copy-files", icon: Copy, label: t("sidebar.copyFilesTo"), onClick: () => void onTransferFolder(folder.collection_id, "copy") },
         { key: "move-files", icon: FolderInput, label: t("sidebar.moveFilesTo"), onClick: () => void onTransferFolder(folder.collection_id, "move") },

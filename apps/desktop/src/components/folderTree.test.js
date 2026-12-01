@@ -10,6 +10,7 @@ import {
   parentPathOf,
   pathOf,
   siblingIds,
+  topmostIds,
   visibleTreeRows,
 } from "./folderTree";
 
@@ -33,6 +34,14 @@ describe("folder tree", () => {
     expect(children.get(null).map((c) => c.name).sort()).toEqual(["Lost", "Other", "Trips"]);
     expect(children.get("japan").map((c) => c.name)).toEqual(["Kyoto", "Osaka"]);
     expect(children.has("smart")).toBe(false);
+  });
+
+  it("keeps only the topmost of the chosen folders, in the given order", () => {
+    // Kyoto goes along with Trips (two levels up); Other and Osaka stand alone.
+    expect(topmostIds(TREE, ["other", "kyoto", "trips"])).toEqual(["other", "trips"]);
+    expect(topmostIds(TREE, ["osaka", "kyoto"])).toEqual(["osaka", "kyoto"]);
+    expect(topmostIds(TREE, ["japan", "osaka", "japan"])).toEqual(["japan"]);
+    expect(topmostIds(TREE, [])).toEqual([]);
   });
 
   it("walks ancestors, descendants and paths", () => {
