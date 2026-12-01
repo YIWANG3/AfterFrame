@@ -14,7 +14,7 @@ const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, callTool: mcpTool, waitForMcp, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, callTool: mcpTool, waitForMcp, galleryCards, importAndWait } = require("./helpers/app");
 
 const RAW_FIXTURES = path.resolve(__dirname, "fixtures", "raw");
 const FOLLOW_MS = 60_000;
@@ -79,7 +79,7 @@ test.afterAll(async () => {
 
 test("annotating on import takes a RAW on its own, and a RAW+JPG pair once", async () => {
   test.setTimeout(FOLLOW_MS + 60_000);
-  const result = await callTool("import_directory", { image_dirs: [dir] });
+  const result = await importAndWait(ctx.mcpPort, { image_dirs: [dir] });
   expect(result.status).toBe("succeeded");
   await expect.poll(
     () => mw(() => window.mediaWorkspace.getAnnotationJobStatus()).then((job) => job?.status),

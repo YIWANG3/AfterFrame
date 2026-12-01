@@ -9,7 +9,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, callTool: mcpTool, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, callTool: mcpTool, galleryCards, importAndWait } = require("./helpers/app");
 
 const HEIC_FIXTURE = path.resolve(__dirname, "fixtures", "heic", "iphone-style.heic");
 
@@ -32,7 +32,7 @@ test.afterAll(async () => {
 
 test("a HEIC imports with its camera EXIF and a sips-rendered preview", async () => {
   test.setTimeout(90_000);
-  const imported = await callTool("import_directory", { image_dirs: [importDir] });
+  const imported = await importAndWait(ctx.mcpPort, { image_dirs: [importDir] });
   expect(imported.status).toBe("succeeded");
   const { assets } = await callTool("search_assets", { query: "IMG_4021", limit: 5 });
   expect(assets).toHaveLength(1);

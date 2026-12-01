@@ -12,7 +12,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, callTool: mcpTool, waitForMcp, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, callTool: mcpTool, waitForMcp, galleryCards, importAndWait } = require("./helpers/app");
 const { makeImportDir } = require("./helpers/images");
 
 // The import is still running while the test acts on it: each file is
@@ -86,7 +86,7 @@ test.describe("annotation and the queue", () => {
     expect(waiting, "the seeded library has photos without captions").toBeGreaterThan(2);
     const dir = makeImportDir("annotate", 2);
     try {
-      const result = await callTool("import_directory", { image_dirs: [dir] });
+      const result = await importAndWait(ctx.mcpPort, { image_dirs: [dir] });
       expect(result.status).toBe("succeeded");
       await expect.poll(async () => (await latestAnnotation())?.status, { timeout: FOLLOW_MS, intervals: [500] }).toBe("succeeded");
       const job = await latestAnnotation();
