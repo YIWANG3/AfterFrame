@@ -376,7 +376,9 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
   const annotationsSection = (
     <AnnotationsSection
       assetId={detail.asset_id}
-      imagePath={detail.image_path || detail.image_preview_path || detail.raw_preview_path}
+      // The 512 px preview first, as batch annotation does: the model gets 512 px
+      // either way, and the original may be a RAW, a 100 MP file or offline.
+      imagePath={detail.image_preview_path || detail.image_path || detail.raw_preview_path}
       onJumpToLocation={onJumpToLocation}
       onLocationChanged={onLocationChanged}
       onAnnotated={onAnnotated}

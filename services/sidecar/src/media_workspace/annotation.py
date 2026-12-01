@@ -34,7 +34,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import video
+from . import raw_decode, video
 from .ai_repaint import fetch_openai_model_ids
 from .annotation_location import asset_gps_location, effective_location
 from .db.tags import (  # noqa: F401 — the tag writes live in db/tags.py; re-exported for callers and tests
@@ -48,6 +48,7 @@ from .db.tags import (  # noqa: F401 — the tag writes live in db/tags.py; re-e
     remove_asset_tag,
     reuse_hints,
 )
+from .file_types import is_raw_file
 
 try:
     from PIL import Image, ImageOps  # noqa: F401 — needed for image preprocessing
@@ -113,8 +114,11 @@ def encode_image_for_llm(image_path: Path, max_edge: int = THUMB_MAX_EDGE) -> tu
     # wrecks OCR in particular. Generated previews (sips/QuickLook) are already
     # upright, but `_batch_image_path` falls back to the untouched original when
     # no preview exists yet, and `annotate-asset --image` always passes one.
-    with Image.open(image_path) as source:
-        img = ImageOps.exif_transpose(source).convert("RGB")  # strips alpha + drops most EXIF
+    if is_raw_file(image_path):
+        img = _open_raw(image_path, max_edge)
+    else:
+        with Image.open(image_path) as source:
+            img = ImageOps.exif_transpose(source).convert("RGB")  # strips alpha + drops most EXIF
     w, h = img.size
     if max(w, h) > max_edge:
         scale = max_edge / max(w, h)
@@ -122,6 +126,43 @@ def encode_image_for_llm(image_path: Path, max_edge: int = THUMB_MAX_EDGE) -> tu
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=JPEG_QUALITY, optimize=True)
     return base64.b64encode(buf.getvalue()).decode("ascii"), "image/jpeg"
+
+
+# EXIF orientation → the transpose that makes the picture upright.
+_UPRIGHT = {
+    2: Image.Transpose.FLIP_LEFT_RIGHT,
+    3: Image.Transpose.ROTATE_180,
+    4: Image.Transpose.FLIP_TOP_BOTTOM,
+    5: Image.Transpose.TRANSPOSE,
+    6: Image.Transpose.ROTATE_270,
+    7: Image.Transpose.TRANSVERSE,
+    8: Image.Transpose.ROTATE_90,
+}
+
+
+def _open_raw(path: Path, max_edge: int) -> Image.Image:
+    """A RAW (.cr3, .arw, .nef…), which Pillow can't open, upright in RGB: the
+    preview the camera embedded when it covers `max_edge` (most embed one at
+    full size), else a LibRaw decode at that size in a child process, as the
+    previews do, else whatever preview it embedded."""
+    embedded = raw_decode.embedded_preview(path)
+    if not (embedded and max(embedded.width, embedded.height) >= max_edge) and raw_decode.available():
+        with tempfile.TemporaryDirectory(prefix="afraw-") as tmp:
+            target = Path(tmp) / "decoded.jpg"
+            try:
+                raw_decode.decode_in_child(path, target, max_edge)
+                with Image.open(target) as source:
+                    return ImageOps.exif_transpose(source).convert("RGB")
+            except Exception:
+                if embedded is None:
+                    raise
+    if embedded is None:
+        raise ValueError(f"{path.name}: no picture in this RAW could be read")
+    # The embedded preview is stored unrotated; the orientation is the RAW's.
+    with Image.open(io.BytesIO(embedded.data)) as source:
+        img = source.convert("RGB")
+    transpose = _UPRIGHT.get(embedded.orientation)
+    return img.transpose(transpose) if transpose is not None else img
 
 
 # ── Prompt construction ──────────────────────────────────────────────────────
