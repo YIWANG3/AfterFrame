@@ -22,8 +22,10 @@ from media_workspace.db.collections import (
     delete_collection,
     list_collections,
     move_collection,
+    move_collection_items,
     remove_collection_items,
     reorder_collections,
+    undo_move_collection_items,
 )
 from media_workspace.db.smart_rules import normalize_rules
 from media_workspace.models import ImageCandidate, MatchDecision
@@ -177,6 +179,47 @@ class NestedCollectionTests(unittest.TestCase):
         rows = self.by_id()
         self.assertEqual(rows[self.kyoto]["item_count"], 0)
         self.assertEqual(rows[self.trips]["subtree_count"], 2)
+
+    def test_moving_photos_between_folders_and_back(self):
+        def members(cid):
+            return sorted(r[0] for r in self.connection.execute("SELECT asset_id FROM collection_items WHERE collection_id = ?", (cid,)))
+
+        def joined(cid, aid):
+            return self.connection.execute(
+                "SELECT added_at FROM collection_items WHERE collection_id = ? AND asset_id = ?", (cid, aid),
+            ).fetchone()[0]
+
+        self.connection.execute("UPDATE collection_items SET added_at = '2020-01-01 00:00:00'")
+        self.connection.commit()
+        # Japan's own "b" to Other: out of Japan, into Other.
+        undo = move_collection_items(self.connection, self.japan, self.other, ["image_b"])
+        self.assertEqual(members(self.japan), [])
+        self.assertEqual(members(self.other), ["image_b", "image_e"])
+        self.assertEqual(undo["added"], ["image_b"])
+        self.assertEqual(undo["removed"], [{"collection_id": self.japan, "asset_id": "image_b", "added_at": "2020-01-01 00:00:00"}])
+        undo_move_collection_items(self.connection, self.other, undo["removed"], undo["added"])
+        self.assertEqual(members(self.japan), ["image_b"])
+        self.assertEqual(members(self.other), ["image_e"])
+        self.assertEqual(joined(self.japan, "image_b"), "2020-01-01 00:00:00")
+
+        # From the Trips view with its subfolders into Kyoto (under it): "a"
+        # leaves Trips itself and stays only in Kyoto; "d" leaves Europe.
+        undo = move_collection_items(self.connection, self.trips, self.kyoto, ["image_a", "image_d"], include_descendants=True)
+        self.assertEqual(members(self.trips), [])
+        self.assertEqual(members(self.europe), [])
+        self.assertEqual(members(self.kyoto), ["image_a", "image_c", "image_d"])
+        self.assertEqual(undo["added"], ["image_d"])  # Kyoto held "a" already
+        undo_move_collection_items(self.connection, self.kyoto, undo["removed"], undo["added"])
+        self.assertEqual(members(self.trips), ["image_a"])
+        self.assertEqual(members(self.europe), ["image_d"])
+        self.assertEqual(members(self.kyoto), ["image_a", "image_c"])
+        self.assertEqual(joined(self.kyoto, "image_a"), "2020-01-01 00:00:00")
+
+        # Into a smart collection: refused, and nothing changed.
+        smart = create_collection(self.connection, "Stars", "smart", '{"filters": {"rating_min": 5}}')["collection_id"]
+        with self.assertRaises(ValueError):
+            move_collection_items(self.connection, self.other, smart, ["image_e"])
+        self.assertEqual(members(self.other), ["image_e"])
 
     def test_every_folder_scoped_query_draws_the_same_line(self):
         c = self.connection

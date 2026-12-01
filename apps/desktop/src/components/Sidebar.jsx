@@ -73,6 +73,9 @@ export default function Sidebar({
   onAnnotateCollection,
   onTransferCollection,
   onAddToCollection,
+  // (fromId, toId, assetIds): photos dragged from the collection on screen
+  // with ⌘ held (Shift on Windows) move instead of being added.
+  onMoveToCollection,
   // ({ paths, parentId }) → files and folders dragged in from Finder: imported,
   // each folder on disk as a folder here (inside `parentId`, or at the top level).
   onImportInto,
@@ -389,6 +392,10 @@ export default function Sidebar({
 
   const droppedPaths = (event) => [...(event.dataTransfer?.files || [])]
     .map((file) => api.getPathForFile?.(file) || file.path).filter(Boolean);
+
+  // Finder's modifier for a move rather than a copy: ⌘ on a Mac, Shift elsewhere.
+  const movesPhotos = (event, targetId) => !!onMoveToCollection && !!activeCollectionId && activeCollectionId !== targetId
+    && (api.platform === "darwin" ? event.metaKey : event.shiftKey);
 
   function readDraggedAssetIds(event) {
     const raw = event.dataTransfer.getData("application/x-media-workspace-asset");
@@ -868,7 +875,7 @@ export default function Sidebar({
                     }
                     if (!readDraggedAssetIds(event).length && !filesDragged(event)) return;
                     event.preventDefault();
-                    event.dataTransfer.dropEffect = "copy";
+                    event.dataTransfer.dropEffect = !filesDragged(event) && movesPhotos(event, col.collection_id) ? "move" : "copy";
                     setRootDrop(false);
                     armHoverExpand(row);
                     if (dropTargetId !== col.collection_id) {
@@ -913,7 +920,8 @@ export default function Sidebar({
                     window.__mediaWorkspaceDraggingAssetId = null;
                     window.__mediaWorkspaceDraggingAssetIds = null;
                     if (!assetIds.length) return;
-                    await onAddToCollection?.(col.collection_id, assetIds);
+                    if (movesPhotos(event, col.collection_id)) await onMoveToCollection(activeCollectionId, col.collection_id, assetIds);
+                    else await onAddToCollection?.(col.collection_id, assetIds);
                   }}
                   className={[
                     "sidebar-folder-row relative flex w-full cursor-pointer items-center justify-between rounded-md py-1.5 pr-2.5 text-left transition-colors",

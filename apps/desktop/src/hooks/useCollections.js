@@ -288,6 +288,46 @@ export default function useCollections(bridgeRef, catalogKey = null) {
     else if (showsFolder(collectionId)) await bridge.refreshBrowse();
   }
 
+  // Photos out of the folder on screen and into another, as one change (the
+  // sidecar's collection-move-items): out of the folders under it too while
+  // it shows their photos, as Remove does. A toast says where they went and
+  // can put them back, every membership as it was.
+  async function moveToCollection(fromId, toId, assetIds) {
+    const bridge = bridgeRef.current;
+    const targetIds = [...new Set((assetIds || []).filter(Boolean))];
+    if (!fromId || !toId || fromId === toId || !targetIds.length) return;
+    const target = collections.find((c) => c.collection_id === toId);
+    let undo;
+    try {
+      undo = await api.collectionMoveItems(fromId, toId, targetIds, { includeDescendants: removesFromSubtree(fromId) });
+    } catch (error) {
+      bridge.pushToast?.({ title: bridge.t("photosMoveFailed"), message: String(error?.message || error), tone: "error" });
+      return;
+    }
+    const settle = async () => {
+      bridge.bumpCatalogRevision();
+      await loadCollections();
+      // The photos may still show here by way of the target (it is inside the
+      // folder on screen) or another folder under it: ask again rather than drop.
+      if (bridge.scopeRef.current.collectionId === fromId && !showsFolder(toId)) bridge.dropLoadedItems(targetIds);
+      else if (showsFolder(fromId) || showsFolder(toId)) await bridge.refreshBrowse();
+    };
+    await settle();
+    bridge.pushToast?.({
+      title: bridge.t("photosMovedTo", { count: targetIds.length, name: target?.name || "" }),
+      ttl: 8000,
+      actions: [{
+        label: bridge.t("undo"),
+        onClick: async () => {
+          await api.collectionUndoMove(toId, undo);
+          bridge.bumpCatalogRevision();
+          await loadCollections();
+          if (showsFolder(fromId) || showsFolder(toId)) await bridge.refreshBrowse();
+        },
+      }],
+    });
+  }
+
   return {
     collections,
     setCollections,
@@ -305,6 +345,7 @@ export default function useCollections(bridgeRef, catalogKey = null) {
     deleteCollection,
     addToCollection,
     removeFromCollection,
+    moveToCollection,
     removesFromSubtree,
     targetFolder,
     setTargetFolder,

@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { FolderPlus, FolderMinus, ChevronRight, Columns2, LayoutGrid, Eye, LocateFixed, Pencil, Trash2, Trash, Sparkles, Link2, Type, ExternalLink, RefreshCw, Flag, FlagOff, Tag, X, Copy, ScanSearch, Album } from "lucide-react";
+import { FolderInput, FolderPlus, FolderMinus, ChevronRight, Columns2, LayoutGrid, Eye, LocateFixed, Pencil, Trash2, Trash, Sparkles, Link2, Type, ExternalLink, RefreshCw, Flag, FlagOff, Tag, X, Copy, ScanSearch, Album } from "lucide-react";
 import api from "../api";
 import { Z } from "../ui";
 import useDismiss from "../ui/useDismiss";
@@ -89,7 +89,7 @@ function SubMenuItem({ icon: Icon, label, shortcut, onClick, ...rest }) {
   );
 }
 
-export default function ContextMenu({ x, y, item, assetIds, collections, activeCollectionId, removeFromSubtree = false, targetFolderId = null, editors, onAddTo, onRemoveFrom, onReveal, onShowInAllAssets, onFindSimilar, onRefreshFromDisk, onEdit, onOpenWith, onDeleteFromCatalog, onDeleteFromDisk, onCopy, onCopyPath, onCopyName, onCompare, onCollage, onAnnotate, onFlag, onAddTags, onRemoveTags, onClose }) {
+export default function ContextMenu({ x, y, item, assetIds, collections, activeCollectionId, removeFromSubtree = false, targetFolderId = null, editors, onAddTo, onMoveTo, onRemoveFrom, onReveal, onShowInAllAssets, onFindSimilar, onRefreshFromDisk, onEdit, onOpenWith, onDeleteFromCatalog, onDeleteFromDisk, onCopy, onCopyPath, onCopyName, onCompare, onCollage, onAnnotate, onFlag, onAddTags, onRemoveTags, onClose }) {
   const { t, i18n } = useTranslation("nav");
   const ref = useRef(null);
   useDismiss(ref, onClose);
@@ -112,6 +112,22 @@ export default function ContextMenu({ x, y, item, assetIds, collections, activeC
   const targetFolder = manualFolders.find(({ folder }) => folder.collection_id === targetFolderId)?.folder || null;
   const otherFolders = targetFolder ? manualFolders.filter(({ folder }) => folder !== targetFolder) : manualFolders;
   const inActiveFolder = !!activeCollectionId;
+  // Move: out of the collection on screen, into any other.
+  const moveTargets = inActiveFolder && onMoveTo ? manualFolders.filter(({ folder }) => folder.collection_id !== activeCollectionId) : [];
+  const folderRows = (list, onPick, testId) => list.map(({ folder: col, depth }) => (
+    <button
+      key={col.collection_id}
+      type="button"
+      data-folder-depth={depth}
+      data-menu-folder={testId ? col.collection_id : undefined}
+      className="flex w-full cursor-pointer rounded-md items-center gap-2.5 py-1.5 pr-3 text-left text-[12px] text-muted hover:bg-hover hover:text-text"
+      style={{ paddingLeft: `${12 + depth * 14}px` }}
+      onClick={() => { onPick(col.collection_id); onClose(); }}
+    >
+      <Album className="h-3.5 w-3.5 shrink-0" />
+      <span className="truncate">{col.name}</span>
+    </button>
+  ));
 
   return createPortal(
     <div
@@ -211,19 +227,15 @@ export default function ContextMenu({ x, y, item, assetIds, collections, activeC
           )}
           {targetFolder && otherFolders.length > 0 && <div className="my-1 border-t border-border/40" />}
           <div className="popover-scroll max-h-[min(60vh,420px)] overflow-y-auto">
-            {otherFolders.map(({ folder: col, depth }) => (
-              <button
-                key={col.collection_id}
-                type="button"
-                data-folder-depth={depth}
-                className="flex w-full cursor-pointer rounded-md items-center gap-2.5 py-1.5 pr-3 text-left text-[12px] text-muted hover:bg-hover hover:text-text"
-                style={{ paddingLeft: `${12 + depth * 14}px` }}
-                onClick={() => { onAddTo(col.collection_id); onClose(); }}
-              >
-                <Album className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">{col.name}</span>
-              </button>
-            ))}
+            {folderRows(otherFolders, onAddTo)}
+          </div>
+        </MenuItem>
+      )}
+
+      {moveTargets.length > 0 && (
+        <MenuItem icon={FolderInput} label={t("gallery.menu.moveToFolder")}>
+          <div className="popover-scroll max-h-[min(60vh,420px)] overflow-y-auto">
+            {folderRows(moveTargets, onMoveTo, "move")}
           </div>
         </MenuItem>
       )}

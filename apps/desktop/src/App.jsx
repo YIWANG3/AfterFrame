@@ -1504,6 +1504,7 @@ export default function App() {
           onAnnotateCollection={(collectionId) => runAnnotation(null, { scope: "collection", collectionId, onlyMissing: true })}
           onTransferCollection={transferCollection}
           onAddToCollection={workspace.addToCollection}
+          onMoveToCollection={workspace.moveToCollection}
           onImportInto={api.can("fileSystem") ? importIntoFolders : undefined}
           diskFolders={api.has("listFolders") ? diskFolders : null}
           activeFolderPath={workspace.activeFolderPath}
@@ -1795,6 +1796,7 @@ export default function App() {
                   targetFolderId={workspace.targetFolder?.collection_id || null}
                   onAddToCollection={workspace.addToCollection}
                   onRemoveFromCollection={workspace.removeFromCollection}
+                  onMoveToCollection={workspace.moveToCollection}
                   onDeleteFromCatalog={deleteAssets}
                   onDeleteFromDisk={deleteFromDisk}
                   onCopy={copyAssets}

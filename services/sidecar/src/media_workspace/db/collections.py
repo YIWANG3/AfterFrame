@@ -451,6 +451,71 @@ def add_collection_paths(
     return {"matched": len(rows), "added": added, "folders_created": created}
 
 
+def move_collection_items(
+    connection: sqlite3.Connection,
+    from_id: str,
+    to_id: str,
+    asset_ids: list[str],
+    include_descendants: bool = False,
+) -> dict:
+    """Move photos from one folder to another, as one change: out of `from_id`
+    (with `include_descendants`, out of every folder under it too, as Remove
+    does from a view showing them) and into `to_id`. Returns what undoing it
+    needs: `removed`, the memberships taken away with when each photo had
+    joined, and `added`, the photos `to_id` did not hold before
+    (`undo_move_collection_items`)."""
+    if from_id == to_id:
+        return {"removed": [], "added": [], "moved": 0}
+    with connection:
+        connection.execute("BEGIN IMMEDIATE")
+        target = connection.execute("SELECT kind FROM collections WHERE collection_id = ?", (to_id,)).fetchone()
+        if target is None:
+            raise ValueError(f"No such collection: {to_id}")
+        folder_ids = scope_collection_ids(connection, from_id, include_descendants)
+        marks = ", ".join("?" for _ in folder_ids)
+        removed: list[dict] = []
+        for asset_id in asset_ids:
+            rows = connection.execute(
+                f"SELECT collection_id, added_at FROM collection_items WHERE collection_id IN ({marks}) AND asset_id = ?",
+                (*folder_ids, asset_id),
+            ).fetchall()
+            removed.extend({"collection_id": row[0], "asset_id": asset_id, "added_at": row[1]} for row in rows)
+        held = {
+            row[0] for row in connection.execute(
+                f"SELECT asset_id FROM collection_items WHERE collection_id = ? AND asset_id IN ({', '.join('?' for _ in asset_ids) or 'NULL'})",
+                (to_id, *asset_ids),
+            )
+        }
+        remove_collection_items(connection, from_id, asset_ids, commit=False, include_descendants=include_descendants)
+        add_collection_items(connection, to_id, asset_ids, commit=False)
+        now_held = {
+            row[0] for row in connection.execute(
+                f"SELECT asset_id FROM collection_items WHERE collection_id = ? AND asset_id IN ({', '.join('?' for _ in asset_ids) or 'NULL'})",
+                (to_id, *asset_ids),
+            )
+        }
+    # A photo the target held before stays out of `added`: when the target
+    # is under the source it was taken out and put back, and undo restores
+    # its old membership from `removed`.
+    added = [asset_id for asset_id in asset_ids if asset_id in now_held and asset_id not in held]
+    return {"removed": removed, "added": added, "moved": len(now_held)}
+
+
+def undo_move_collection_items(connection: sqlite3.Connection, to_id: str, removed: list[dict], added: list[str]) -> None:
+    """Put a move back: the photos it added to `to_id` leave it, and every
+    membership it took away returns with its old join time."""
+    with connection:
+        connection.execute("BEGIN IMMEDIATE")
+        for asset_id in added:
+            connection.execute("DELETE FROM collection_items WHERE collection_id = ? AND asset_id = ?", (to_id, asset_id))
+        for item in removed:
+            connection.execute(
+                "INSERT OR REPLACE INTO collection_items (collection_id, asset_id, added_at) "
+                "SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM collections WHERE collection_id = ?)",
+                (item["collection_id"], item["asset_id"], item["added_at"], item["collection_id"]),
+            )
+
+
 def collection_contents(connection: sqlite3.Connection, collection_ids: list[str]) -> dict:
     """What deleting these folders would leave without a folder: the photos
     in them and in the folders under them, apart from those some other folder
