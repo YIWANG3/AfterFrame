@@ -1790,6 +1790,7 @@ export default function App() {
                       parentId={workspace.activeCollectionId}
                       onOpen={(id) => workspace.selectCollection(id)}
                       onAddPhotos={workspace.addToCollection}
+                      onMovePhotos={(toId, assetIds) => workspace.moveToCollection(workspace.activeCollectionId, toId, assetIds)}
                     />
                   ) : null}
                   items={currentItems}

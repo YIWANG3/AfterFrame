@@ -1,12 +1,14 @@
 // Inside a collection with collections under it, they come first, above its
 // photos, the way a folder in Finder shows its folders: each with its cover,
 // name and photo count. A click opens one; photos dragged onto one are added
-// to it, as on the sidebar's rows. Rendered as the gallery's header, so it
-// scrolls with the photos (Gallery.jsx `header`).
+// to it, or moved into it with ⌘ held (Shift elsewhere), as on the sidebar's
+// rows. Rendered as the gallery's header, so it scrolls with the photos
+// (Gallery.jsx `header`).
 
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Album } from "lucide-react";
+import api from "../api";
 import { cx } from "../ui";
 import { localFileUrl } from "../utils/format";
 import { folderChildren } from "./folderTree";
@@ -33,7 +35,11 @@ const carriesPhotos = (event) => {
     || window.__mediaWorkspaceDraggingAssetId != null;
 };
 
-export default function SubcollectionStrip({ collections, parentId, onOpen, onAddPhotos }) {
+// Finder's modifier for a move rather than a copy: ⌘ on a Mac, Shift elsewhere
+// (Sidebar.jsx `movesPhotos`).
+const moveKeyHeld = (event) => (api.platform === "darwin" ? event.metaKey : event.shiftKey);
+
+export default function SubcollectionStrip({ collections, parentId, onOpen, onAddPhotos, onMovePhotos }) {
   const { t, i18n } = useTranslation("nav");
   const [dropId, setDropId] = useState(null);
   const children = useMemo(() => {
@@ -58,7 +64,7 @@ export default function SubcollectionStrip({ collections, parentId, onOpen, onAd
             onDragOver={(event) => {
               if (!carriesPhotos(event)) return;
               event.preventDefault();
-              event.dataTransfer.dropEffect = "copy";
+              event.dataTransfer.dropEffect = onMovePhotos && moveKeyHeld(event) ? "move" : "copy";
               setDropId(col.collection_id);
             }}
             onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setDropId((current) => (current === col.collection_id ? null : current)); }}
@@ -70,7 +76,8 @@ export default function SubcollectionStrip({ collections, parentId, onOpen, onAd
               event.stopPropagation();
               window.__mediaWorkspaceDraggingAssetId = null;
               window.__mediaWorkspaceDraggingAssetIds = null;
-              void onAddPhotos?.(col.collection_id, ids);
+              if (onMovePhotos && moveKeyHeld(event)) void onMovePhotos(col.collection_id, ids);
+              else void onAddPhotos?.(col.collection_id, ids);
             }}
             className={cx(
               "flex w-[200px] cursor-pointer items-center gap-2.5 rounded-lg bg-[var(--fill)] p-1.5 pr-3 text-left transition-colors hover:bg-hover",
