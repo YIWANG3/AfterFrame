@@ -56,8 +56,8 @@ function register({ ipcMain, commands, catalog: { state: getCatalogState } }) {
     return (await commands.collectionContents(ids)) || NO_CONTENTS;
   }));
 
-  ipcMain.handle("workspace:collection-remove-items", async (_event, collectionId, assetIds) => {
-    return await commands.collectionRemoveItems(collectionId, assetIds);
+  ipcMain.handle("workspace:collection-remove-items", async (_event, collectionId, assetIds, options) => {
+    return await commands.collectionRemoveItems(collectionId, assetIds, { includeDescendants: options?.includeDescendants === true });
   });
 
   ipcMain.handle("workspace:set-asset-rating", async (_event, assetIds, rating) => {

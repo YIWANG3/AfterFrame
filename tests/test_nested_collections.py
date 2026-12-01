@@ -22,6 +22,7 @@ from media_workspace.db.collections import (
     delete_collection,
     list_collections,
     move_collection,
+    remove_collection_items,
     reorder_collections,
 )
 from media_workspace.db.smart_rules import normalize_rules
@@ -161,6 +162,21 @@ class NestedCollectionTests(unittest.TestCase):
         self.assertEqual(ordered[0], "a")
         # Search and facets still narrow inside the subtree.
         self.assertEqual(self.stems(browse_collection(self.connection, self.trips, search="b.jpg", include_descendants=True)), ["b"])
+
+    def test_removing_from_the_subtree_view_takes_the_photo_out_of_every_folder_under_it(self):
+        # Only the folder itself: "c" lives in Kyoto, so nothing goes, and the
+        # Trips subtree view still shows it.
+        self.assertEqual(remove_collection_items(self.connection, self.trips, ["image_c"]), 0)
+        self.assertIn("c", self.stems(browse_collection(self.connection, self.trips, include_descendants=True)))
+        # With the folders under it: "a" (Trips and Kyoto) and "c" (Kyoto) leave
+        # the whole subtree; Other, outside it, keeps "e".
+        removed = remove_collection_items(self.connection, self.trips, ["image_a", "image_c", "image_e"], include_descendants=True)
+        self.assertEqual(removed, 3)
+        self.assertEqual(self.stems(browse_collection(self.connection, self.trips, include_descendants=True)), ["b", "d"])
+        self.assertEqual(self.stems(browse_collection(self.connection, self.other)), ["e"])
+        rows = self.by_id()
+        self.assertEqual(rows[self.kyoto]["item_count"], 0)
+        self.assertEqual(rows[self.trips]["subtree_count"], 2)
 
     def test_every_folder_scoped_query_draws_the_same_line(self):
         c = self.connection

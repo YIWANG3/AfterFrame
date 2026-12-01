@@ -387,6 +387,7 @@ def build_parser() -> argparse.ArgumentParser:
     col_remove = subparsers.add_parser("collection-remove-items", parents=[common])
     col_remove.add_argument("--collection-id", required=True)
     col_remove.add_argument("--asset-id", action="append", required=True)
+    col_remove.add_argument("--include-descendants", action="store_true", help="also out of every folder under it")
 
     set_rating = subparsers.add_parser("set-asset-rating", parents=[common])
     set_rating.add_argument("--asset-id", action="append", required=True)
@@ -2237,8 +2238,8 @@ def _cmd_collection_add_items(args, connection, catalog, parser):
 
 
 def _cmd_collection_remove_items(args, connection, catalog, parser):
-    remove_collection_items(connection, args.collection_id, args.asset_id)
-    print(json.dumps({"ok": True, "collection_id": args.collection_id, "removed": args.asset_id}))
+    removed = remove_collection_items(connection, args.collection_id, args.asset_id, include_descendants=args.include_descendants)
+    print(json.dumps({"ok": True, "collection_id": args.collection_id, "removed": args.asset_id, "removed_count": removed}))
     return 0
 
 

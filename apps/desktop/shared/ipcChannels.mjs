@@ -114,7 +114,7 @@ export const CORE_IPC_METHODS = [
   ["updateCollection", "workspace:update-collection", 2],
   ["deleteCollection", "workspace:delete-collection", 1],
   ["collectionAddItems", "workspace:collection-add-items", 2],
-  ["collectionRemoveItems", "workspace:collection-remove-items", 2],
+  ["collectionRemoveItems", "workspace:collection-remove-items", 3],
   ["collectionAddPaths", "workspace:collection-add-paths", 3],
   ["collectionContents", "workspace:collection-contents", 1],
   ["browseCollection", "workspace:browse-collection", 2],

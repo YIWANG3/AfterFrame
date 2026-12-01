@@ -1059,6 +1059,7 @@ export default function useWorkspace({ pushToast, onShowMissing } = {}) {
     deleteCollection: collectionsApi.deleteCollection,
     addToCollection: collectionsApi.addToCollection,
     removeFromCollection: collectionsApi.removeFromCollection,
+    removesFromSubtree: collectionsApi.removesFromSubtree,
     targetFolder: collectionsApi.targetFolder,
     deleteImageAssets: assetMutations.deleteImageAssets,
     deleteImageAssetsFromDisk: assetMutations.deleteImageAssetsFromDisk,

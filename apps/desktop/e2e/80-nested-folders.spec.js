@@ -282,6 +282,44 @@ test("the tree, what is open and the switch survive a restart", async () => {
   await expect(cards()).toHaveCount(2, { timeout: 10_000 });
 });
 
+test("removing a photo from a parent showing its subfolders' photos takes it out of them too", async () => {
+  // A photo that only Kyoto holds, seen from Trips (subfolders showing).
+  const tree = await folders();
+  await callTool("manage_collections", { action: "add_items", collection_id: tree.Kyoto.collection_id, asset_ids: [assets[2].asset_id] });
+  await w().getByRole("button", { name: /All Assets/i }).first().click();
+  await row("Trips").click();
+  await expect(w().getByTestId("toolbar-subfolders")).toHaveAttribute("aria-pressed", "true");
+  await expect(cards()).toHaveCount(3, { timeout: 10_000 });
+  const photo = w().locator(`[data-asset-id="${assets[2].asset_id}"]`);
+  await photo.click();
+  await photo.click({ button: "right" });
+  // The menu says where it goes from; before, it said "Remove from Collection",
+  // took nothing out (Trips itself never held it), and the photo came back.
+  await w().getByRole("button", { name: "Remove from Collection and Those Inside", exact: true }).click();
+  await expect(cards()).toHaveCount(2, { timeout: 10_000 });
+  const kyoto = await callTool("manage_collections", { action: "browse", collection_id: tree.Kyoto.collection_id });
+  expect(kyoto.assets.map((a) => a.asset_id)).not.toContain(assets[2].asset_id);
+  // Still gone when the folder is shown again.
+  await w().getByRole("button", { name: /All Assets/i }).first().click();
+  await row("Trips").click();
+  await expect(cards()).toHaveCount(2, { timeout: 10_000 });
+  await expect(photo).toHaveCount(0);
+
+  // This folder only: the plain label, and only Trips' own photos go.
+  await w().getByTestId("toolbar-subfolders").click();
+  await callTool("manage_collections", { action: "add_items", collection_id: tree.Trips.collection_id, asset_ids: [assets[2].asset_id] });
+  await w().getByRole("button", { name: /All Assets/i }).first().click();
+  await row("Trips").click();
+  await expect(cards()).toHaveCount(1, { timeout: 10_000 });
+  await photo.click();
+  await photo.click({ button: "right" });
+  await expect(w().getByRole("button", { name: "Remove from Collection and Those Inside", exact: true })).toHaveCount(0);
+  await w().getByRole("button", { name: "Remove from Collection", exact: true }).click();
+  await expect(cards()).toHaveCount(0, { timeout: 10_000 });
+  await w().getByTestId("toolbar-subfolders").click();
+  await expect(cards()).toHaveCount(2, { timeout: 10_000 });
+});
+
 test("deleting a folder takes the folders under it; the photos stay", async () => {
   const before = (await callTool("get_catalog_info", {})).asset_count ?? null;
   // The sidebar asks first when there are folders inside, and, as these hold
