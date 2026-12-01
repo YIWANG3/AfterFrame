@@ -154,6 +154,30 @@ test.describe("annotating on the ChatGPT plan", () => {
 
   const latestJob = () => mw(() => window.mediaWorkspace.getAnnotationJobStatus());
 
+  const settingsOnDisk = () => {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(ctx.userDataDir, "afterframe", "settings.json"), "utf8"));
+    } catch {
+      return {}; // not written yet
+    }
+  };
+
+  // What the first test sets up through Settings, done through the API when
+  // it is missing: a retry runs in a fresh app (beforeAll again) where the
+  // first test, already passed, does not run again.
+  async function ensurePlanProvider() {
+    if (!(await mw(() => window.mediaWorkspace.getChatgptStatus())).signedIn) {
+      expect((await mw(() => window.mediaWorkspace.signInChatgpt())).ok).toBe(true);
+    }
+    const settings = await mw(() => window.mediaWorkspace.getAnnotationSettings());
+    if (settings.providers?.some((p) => p.type === "chatgpt")) return;
+    await mw(() => window.mediaWorkspace.saveAnnotationSettings({
+      providers: [{ id: "plan", name: "ChatGPT", type: "chatgpt", baseUrl: "", model: "gpt-eye" }],
+      activeProviderId: "plan",
+    }));
+    await mw(() => window.dispatchEvent(new CustomEvent("annotation-settings:changed", { detail: { hasProvider: true } })));
+  }
+
   // The batch after `previous` (a job id, or null), once it has ended.
   async function waitForAnnotationJob(previous) {
     await expect.poll(async () => {
@@ -173,7 +197,7 @@ test.describe("annotating on the ChatGPT plan", () => {
     // The account's own list, the one that describes itself as visual chosen.
     await expect(editor.getByRole("combobox").last()).toHaveValue("gpt-eye", { timeout: 10_000 });
 
-    const auth = openai.state.authorizations[0];
+    const auth = openai.state.authorizations.at(-1);
     expect(auth.client_id).toBe("dynamic_agent_client");
     expect(auth.agent_name_hint).toBe("AfterFrame");
     expect(auth.ext_agent_host_id).toMatch(/^urn:uuid:/);
@@ -182,15 +206,21 @@ test.describe("annotating on the ChatGPT plan", () => {
 
     await editor.getByRole("button", { name: "Add Provider" }).click();
     await expect(ctx.window.getByText("ChatGPT · gpt-eye")).toBeVisible();
+    // The editor closes once the main process has the provider written down
+    // (the next test starts a batch straight away), and settings.json has it.
+    await expect(editor).toHaveCount(0);
+    await expect.poll(() => settingsOnDisk().aiAnnotation?.providers?.map((p) => `${p.type}:${p.model}`)).toEqual(["chatgpt:gpt-eye"]);
     // No key and no token in settings.json in the clear; the registration is there.
-    const settings = fs.readFileSync(path.join(ctx.userDataDir, "afterframe", "settings.json"), "utf8");
-    expect(settings).not.toContain("at-1");
-    expect(settings).not.toContain("rt-1");
-    expect(JSON.parse(settings).chatgptAccount.clientId).toBe("oaiapp_e2e");
+    const settings = JSON.stringify(settingsOnDisk());
+    expect(settings).not.toContain(`at-${openai.state.issued}`);
+    expect(settings).not.toContain(`rt-${openai.state.issued}`);
+    expect(settingsOnDisk().chatgptAccount.clientId).toBe("oaiapp_e2e");
     await ctx.window.keyboard.press("Escape");
   });
 
   test("a batch runs on the plan: Responses API, streamed, nothing stored at OpenAI", async () => {
+    await ensurePlanProvider();
+    openai.state.responses.length = 0;
     const count = await mw(() => window.mediaWorkspace.countAnnotationTargets({ onlyMissing: true }).then((r) => r.count));
     expect(count).toBeGreaterThan(1);
     await mw(() => window.mediaWorkspace.startAnnotationJob({ scope: "all", onlyMissing: true }));
@@ -200,7 +230,7 @@ test.describe("annotating on the ChatGPT plan", () => {
     expect(openai.state.responses).toHaveLength(count);
 
     const { auth, body } = openai.state.responses[0];
-    expect(auth).toBe("Bearer at-1");
+    expect(auth).toBe(`Bearer at-${openai.state.issued}`);
     expect(body.model).toBe("gpt-eye");
     expect(body.store).toBe(false);
     expect(body.stream).toBe(true);
@@ -215,13 +245,16 @@ test.describe("annotating on the ChatGPT plan", () => {
   });
 
   test("the plan's usage limit stops the batch at once and says so", async () => {
+    await ensurePlanProvider();
     await mw(() => window.mediaWorkspace.saveAnnotationSettings({ maxWorkers: 1 }));
     openai.state.responses.length = 0;
     openai.state.limitAfter = 1;
     const previous = await latestJob();
     // jobs.created_at has one-second resolution and "latest" orders by it, so
     // a batch started in the second the last one was would be ambiguous.
-    await expect.poll(() => Date.now() - Date.parse(`${previous.createdAt.replace(" ", "T")}Z`), { intervals: [100] }).toBeGreaterThan(1100);
+    if (previous.createdAt) {
+      await expect.poll(() => Date.now() - Date.parse(`${previous.createdAt.replace(" ", "T")}Z`), { intervals: [100] }).toBeGreaterThan(1100);
+    }
     await reannotateAll();
     const job = await waitForAnnotationJob(previous.jobId);
     expect(job.status).toBe("failed");
@@ -233,21 +266,25 @@ test.describe("annotating on the ChatGPT plan", () => {
   });
 
   test("the Inspector's Analyze Again runs one photo on the plan", async () => {
+    await ensurePlanProvider();
+    openai.state.limitAfter = Infinity;
     const before = openai.state.responses.length;
     await galleryCards(ctx.window).first().click();
-    await ctx.window.getByRole("button", { name: "Analyze again" }).click();
+    // Analyze Again after the batches; Annotate with AI in a fresh app after a retry.
+    await ctx.window.getByRole("button", { name: /^(Analyze again|Annotate with AI)$/ }).first().click();
     await expect(ctx.window.getByText("AI annotation saved.")).toBeVisible({ timeout: 15_000 });
     expect(openai.state.responses).toHaveLength(before + 1);
     expect(openai.state.responses.at(-1).body.model).toBe("gpt-eye");
   });
 
   test("signing out revokes the session and annotation asks to sign in again", async () => {
+    await ensurePlanProvider();
     await openProviders();
     await ctx.window.getByRole("button", { name: "Edit" }).first().click();
     const editor = ctx.window.locator('[data-layer="overlayTop"]').filter({ hasText: "Edit Provider" }).last();
     await editor.getByRole("button", { name: "Sign Out" }).click();
     await expect(editor.getByRole("button", { name: "Continue with ChatGPT" })).toBeVisible();
-    expect(openai.state.revoked).toEqual([{ token: "rt-1", token_type_hint: "refresh_token", client_id: "oaiapp_e2e" }]);
+    expect(openai.state.revoked.at(-1)).toEqual({ token: `rt-${openai.state.issued}`, token_type_hint: "refresh_token", client_id: "oaiapp_e2e" });
     await editor.getByRole("button", { name: "Cancel" }).click();
     await ctx.window.keyboard.press("Escape");
 

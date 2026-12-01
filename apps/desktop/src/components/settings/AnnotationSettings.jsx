@@ -11,7 +11,7 @@
 //   }
 
 import api from "../../api";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, AlertCircle, RefreshCw, Plus, Pencil, Trash2, X } from "lucide-react";
 import { Button, cx, Modal, TextArea } from "../../ui";
@@ -135,36 +135,39 @@ export default function AnnotationSettings() {
   const { t } = useTranslation("settings");
   const [settings, setSettings] = useState(null);
   const [editing, setEditing] = useState(null); // { provider, mode: "add" | "edit" }
+  // The settings as last changed here, read by persist: each change builds on
+  // the one before it even when several land before a render.
+  const settingsRef = useRef(null);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       const stored = (await api.getAnnotationSettings()) || {};
       if (cancelled) return;
-      setSettings(hydrate(stored));
+      settingsRef.current = hydrate(stored);
+      setSettings(settingsRef.current);
     })();
     return () => { cancelled = true; };
   }, []);
 
+  // Resolves once the main process has written the change, so a caller that
+  // awaits it (Add Provider) is done only when an annotation started next
+  // would find the provider. The write happens here, not in a state updater,
+  // which React may run twice.
   const persist = useCallback(async (patch) => {
-    setSettings((curr) => {
-      const next = { ...curr, ...patch };
-      // Broadcast so live UI (e.g. AnnotationsSection's enabled state) updates
-      // without waiting for a remount or window focus. Carry the resolved
-      // hasProvider in the event so the store doesn't re-read settings and
-      // race this not-yet-flushed write.
-      const hasProvider = Array.isArray(next.providers) && next.providers.length > 0;
-      void (async () => {
-        try {
-          await api.saveAnnotationSettings(next);
-        } finally {
-          window.dispatchEvent(
-            new CustomEvent("annotation-settings:changed", { detail: { hasProvider } }),
-          );
-        }
-      })();
-      return next;
-    });
+    const next = { ...settingsRef.current, ...patch };
+    settingsRef.current = next;
+    setSettings(next);
+    // Broadcast so live UI (e.g. AnnotationsSection's enabled state) updates
+    // without waiting for a remount or window focus.
+    const hasProvider = Array.isArray(next.providers) && next.providers.length > 0;
+    try {
+      await api.saveAnnotationSettings(next);
+    } finally {
+      window.dispatchEvent(
+        new CustomEvent("annotation-settings:changed", { detail: { hasProvider } }),
+      );
+    }
   }, []);
 
   if (!settings) return <div className="text-[12px] text-muted">{t("annotation.loading")}</div>;
