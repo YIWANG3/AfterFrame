@@ -433,9 +433,12 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
       return callJson(["collection-contents", "--collection-ids", JSON.stringify((collectionIds || []).map(String))]);
     },
 
-    collectionRemoveItems(collectionId, assetIds) {
+    // `includeDescendants`: out of every folder under it too (a folder view
+    // showing its subfolders' photos).
+    collectionRemoveItems(collectionId, assetIds, { includeDescendants = false } = {}) {
       const argv = ["collection-remove-items", "--collection-id", String(collectionId)];
       for (const id of assetIds) argv.push("--asset-id", String(id));
+      if (includeDescendants) argv.push("--include-descendants");
       return callJson(argv);
     },
 

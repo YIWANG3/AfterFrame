@@ -38,7 +38,7 @@ module.exports = (ctx) => {
           },
           collection_id: { type: "string" },
           parent_id: { type: "string", description: "For create: the manual collection to make it in. For move: the one to move it into; omit or null for the top level" },
-          include_descendants: { type: "boolean", description: "For browse (manual collections): the collections under it too, each photo once" },
+          include_descendants: { type: "boolean", description: "For browse (manual collections): the collections under it too, each photo once. For remove_items: out of the collections under it too" },
           name: { type: "string", description: "For create/rename" },
           sort_order: { type: "number", description: "For rename: optional new position in the sidebar" },
           asset_ids: { type: "array", items: { type: "string" }, description: "For add_items/remove_items" },
@@ -94,7 +94,7 @@ module.exports = (ctx) => {
           if (!ids.length) throw new Error(`asset_ids is required for ${action}.`);
           const result = action === "add_items"
             ? await commands.collectionAddItems(String(args.collection_id), ids)
-            : await commands.collectionRemoveItems(String(args.collection_id), ids);
+            : await commands.collectionRemoveItems(String(args.collection_id), ids, { includeDescendants: args.include_descendants === true });
           deps.broadcastCatalogChanged?.("collections");
           return result;
         }

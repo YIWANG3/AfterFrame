@@ -89,7 +89,7 @@ function SubMenuItem({ icon: Icon, label, shortcut, onClick, ...rest }) {
   );
 }
 
-export default function ContextMenu({ x, y, item, assetIds, collections, activeCollectionId, targetFolderId = null, editors, onAddTo, onRemoveFrom, onReveal, onShowInAllAssets, onFindSimilar, onRefreshFromDisk, onEdit, onOpenWith, onDeleteFromCatalog, onDeleteFromDisk, onCopy, onCopyPath, onCopyName, onCompare, onCollage, onAnnotate, onFlag, onAddTags, onRemoveTags, onClose }) {
+export default function ContextMenu({ x, y, item, assetIds, collections, activeCollectionId, removeFromSubtree = false, targetFolderId = null, editors, onAddTo, onRemoveFrom, onReveal, onShowInAllAssets, onFindSimilar, onRefreshFromDisk, onEdit, onOpenWith, onDeleteFromCatalog, onDeleteFromDisk, onCopy, onCopyPath, onCopyName, onCompare, onCollage, onAnnotate, onFlag, onAddTags, onRemoveTags, onClose }) {
   const { t, i18n } = useTranslation("nav");
   const ref = useRef(null);
   useDismiss(ref, onClose);
@@ -229,7 +229,9 @@ export default function ContextMenu({ x, y, item, assetIds, collections, activeC
       )}
 
       {inActiveFolder && (
-        <MenuItem icon={FolderMinus} label={t("gallery.menu.removeFromFolder")} onClick={() => { onRemoveFrom(); onClose(); }} />
+        // Showing the subfolders' photos too, a photo leaves all of them
+        // (useCollections.js removeFromCollection), and the label says so.
+        <MenuItem icon={FolderMinus} label={t(removeFromSubtree ? "gallery.menu.removeFromFolderTree" : "gallery.menu.removeFromFolder")} onClick={() => { onRemoveFrom(); onClose(); }} />
       )}
     </div>,
     document.body,

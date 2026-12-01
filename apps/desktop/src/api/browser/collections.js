@@ -157,17 +157,21 @@ export const collectionMethods = {
     }
     return { added };
   },
-  collectionRemoveItems: async (collectionId, assetIds) => {
-    const row = collections.find((c) => c.collection_id === collectionId);
-    if (!row) return { removed: 0 };
+  // `includeDescendants`: out of every folder under it too, like the sidecar's.
+  collectionRemoveItems: async (collectionId, assetIds, { includeDescendants = false } = {}) => {
+    const ids = new Set(includeDescendants ? subtreeIds(collectionId) : [collectionId]);
     const drop = new Set(assetIds || []);
-    const before = row.asset_ids.length;
-    row.asset_ids = row.asset_ids.filter((id) => !drop.has(id));
-    const removed = before - row.asset_ids.length;
-    if (removed) {
-      row.updated_at = new Date().toISOString();
-      emitCollectionsChanged();
+    let removed = 0;
+    for (const row of collections) {
+      if (!ids.has(row.collection_id) || !row.asset_ids) continue;
+      const before = row.asset_ids.length;
+      row.asset_ids = row.asset_ids.filter((id) => !drop.has(id));
+      if (row.asset_ids.length !== before) {
+        removed += before - row.asset_ids.length;
+        row.updated_at = new Date().toISOString();
+      }
     }
+    if (removed) emitCollectionsChanged();
     return { removed };
   },
 };

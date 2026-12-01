@@ -1790,6 +1790,7 @@ export default function App() {
                   thumbSize={thumbSize}
                   collections={workspace.collections}
                   activeCollectionId={workspace.activeCollectionId}
+                  removeFromSubtree={!!workspace.activeCollectionId && workspace.removesFromSubtree(workspace.activeCollectionId)}
                   targetFolderId={workspace.targetFolder?.collection_id || null}
                   onAddToCollection={workspace.addToCollection}
                   onRemoveFromCollection={workspace.removeFromCollection}

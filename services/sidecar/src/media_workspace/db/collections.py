@@ -17,7 +17,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .browse import count_image_assets
-from .collection_scope import subtree_ids
+from .collection_scope import scope_collection_ids, subtree_ids
 from .raw_pairs import hidden_raw_ids
 from .smart_rules import normalize_rules, parse_rules
 
@@ -489,12 +489,18 @@ def remove_collection_items(
     collection_id: str,
     asset_ids: list[str],
     commit: bool = True,
+    include_descendants: bool = False,
 ) -> int:
+    """Take the photos out of the folder. With `include_descendants`, out of
+    every folder under it too: what a folder view showing its subfolders'
+    photos means by "remove", so the photo really leaves that view."""
+    folder_ids = scope_collection_ids(connection, collection_id, include_descendants)
+    marks = ", ".join("?" for _ in folder_ids)
     removed = 0
     for asset_id in asset_ids:
         removed += connection.execute(
-            "DELETE FROM collection_items WHERE collection_id = ? AND asset_id = ?",
-            (collection_id, asset_id),
+            f"DELETE FROM collection_items WHERE collection_id IN ({marks}) AND asset_id = ?",
+            (*folder_ids, asset_id),
         ).rowcount
     if commit:
         connection.commit()

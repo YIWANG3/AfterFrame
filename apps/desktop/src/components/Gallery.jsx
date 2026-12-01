@@ -30,6 +30,8 @@ export default function Gallery({
   thumbSize,
   collections,
   activeCollectionId,
+  // Removing takes the photos out of the collections under it too (it shows theirs).
+  removeFromSubtree = false,
   targetFolderId = null,
   onAddToCollection,
   onRemoveFromCollection,
@@ -534,6 +536,7 @@ export default function Gallery({
           assetIds={contextMenu.assetIds}
           collections={collections}
           activeCollectionId={activeCollectionId}
+          removeFromSubtree={removeFromSubtree}
           targetFolderId={targetFolderId}
           onAddTo={(collectionId) => onAddToCollection?.(collectionId, contextMenu.assetIds || [contextMenu.item.asset_id])}
           onRemoveFrom={() => onRemoveFromCollection?.(activeCollectionId, contextMenu.assetIds || [contextMenu.item.asset_id])}

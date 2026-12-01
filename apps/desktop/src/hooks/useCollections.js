@@ -218,11 +218,21 @@ export default function useCollections(bridgeRef, catalogKey = null) {
     }
   }
 
+  // From the folder on screen while it shows its subfolders' photos, a photo
+  // leaves the whole subtree: otherwise one that sits in a subfolder would
+  // vanish from the grid and come back on the next refresh.
+  function removesFromSubtree(collectionId) {
+    const scope = bridgeRef.current.scopeRef.current;
+    return scope.collectionId === collectionId
+      && scope.includeDescendants !== false
+      && descendantIds(collections, collectionId).length > 0;
+  }
+
   async function removeFromCollection(collectionId, assetIds) {
     const bridge = bridgeRef.current;
     const targetIds = [...new Set((assetIds || []).filter(Boolean))];
     if (!targetIds.length) return;
-    await api.collectionRemoveItems(collectionId, targetIds);
+    await api.collectionRemoveItems(collectionId, targetIds, { includeDescendants: removesFromSubtree(collectionId) });
     bridge.bumpCatalogRevision();
     await loadCollections();
     if (bridge.scopeRef.current.collectionId === collectionId) bridge.dropLoadedItems(targetIds);
@@ -248,6 +258,7 @@ export default function useCollections(bridgeRef, catalogKey = null) {
     deleteCollection,
     addToCollection,
     removeFromCollection,
+    removesFromSubtree,
     targetFolder,
     setTargetFolder,
   };

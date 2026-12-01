@@ -522,6 +522,7 @@
       "collage": "拼图",
       "addToFolder": "加入合集",
       "removeFromFolder": "移出合集",
+      "removeFromFolderTree": "移出合集及子合集",
       "delete": "从图库删除",
       "deleteFromDisk": "从磁盘删除…",
       "annotate": "用 AI 标注",
