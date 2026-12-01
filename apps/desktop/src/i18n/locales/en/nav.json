@@ -850,6 +850,16 @@
     "syncAll": "Sync All",
     "syncedAll_one": "Synced {{count}} folder",
     "syncedAll_other": "Synced {{count}} folders",
+    "autoSyncOnToastMany_one": "{{count}} folder now syncs automatically",
+    "autoSyncOnToastMany_other": "{{count}} folders now sync automatically",
+    "saveTitleMany_one": "Save {{count}} folder as collections",
+    "saveTitleMany_other": "Save {{count}} folders as collections",
+    "savedMany_one": "Saved {{count}} folder as a collection",
+    "savedMany_other": "Saved {{count}} folders as collections",
+    "removeTitleMany_one": "Remove {{count}} folder from the library?",
+    "removeTitleMany_other": "Remove {{count}} folders from the library?",
+    "removeMsgMany_one": "{{count}} photo is in them and the folders inside.",
+    "removeMsgMany_other": "{{count}} photos are in them and the folders inside.",
     "sort": {
       "name": "Name",
       "count": "Most photos"
@@ -865,12 +875,29 @@
     "sorts": {
       "name": "Name",
       "count": "Most photos",
-      "path": "Path"
+      "path": "Path",
+      "missing": "Most missing",
+      "captured": "Capture date",
+      "lastImported": "Last imported"
     },
     "searchSmart": "Search smart collections",
     "searchFolders": "Search folders",
     "noMatches": "Nothing matches “{{query}}”",
     "more": "More",
-    "notFound": "Not found"
+    "notFound": "Not found",
+    "openInGallery": "Open",
+    "showInside": "Show Folders Inside",
+    "missingCount_one": "{{count}} missing",
+    "missingCount_other": "{{count}} missing",
+    "byLevel": "Browse level by level",
+    "allFolders": "All Folders",
+    "trail": "Folder path",
+    "volume": "Disk",
+    "offline": "Not connected",
+    "noFilterMatches": "No folders match these filters",
+    "selected_one": "{{count}} folder selected · {{photos}} photos",
+    "selected_other": "{{count}} folders selected · {{photos}} photos",
+    "status": {"missing": "Has missing photos", "notFound": "Not found on disk", "synced": "Syncs automatically", "notSynced": "Doesn’t sync automatically"},
+    "columns": {"name": "Name", "location": "Path", "direct": "In it", "total": "With folders inside", "missing": "Missing", "captured": "Capture dates", "lastImported": "Last imported"}
   }
 }

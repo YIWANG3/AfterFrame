@@ -798,6 +798,11 @@
     "noMatches": "没有匹配“{{query}}”的文件夹",
     "syncAll": "全部同步",
     "syncedAll_other": "已同步 {{count}} 个文件夹",
+    "autoSyncOnToastMany_other": "{{count}} 个文件夹会自动同步",
+    "saveTitleMany_other": "把 {{count}} 个文件夹存为合集",
+    "savedMany_other": "已把 {{count}} 个文件夹存为合集",
+    "removeTitleMany_other": "从图库移除 {{count}} 个文件夹？",
+    "removeMsgMany_other": "它们和里面的文件夹共有 {{count}} 张照片。",
     "sort": {
       "name": "名称",
       "count": "照片最多"
@@ -813,12 +818,27 @@
     "sorts": {
       "name": "名称",
       "count": "照片最多",
-      "path": "路径"
+      "path": "路径",
+      "missing": "缺失最多",
+      "captured": "拍摄时间",
+      "lastImported": "最近导入"
     },
     "searchSmart": "搜索智能合集",
     "searchFolders": "搜索文件夹",
     "noMatches": "没有匹配“{{query}}”的项",
     "more": "更多",
-    "notFound": "找不到"
+    "notFound": "找不到",
+    "openInGallery": "打开",
+    "showInside": "查看里面的文件夹",
+    "missingCount_other": "缺 {{count}} 张",
+    "byLevel": "按层级浏览",
+    "allFolders": "所有文件夹",
+    "trail": "文件夹路径",
+    "volume": "磁盘",
+    "offline": "未连接",
+    "noFilterMatches": "没有符合筛选条件的文件夹",
+    "selected_other": "已选 {{count}} 个文件夹 · 共 {{photos}} 张",
+    "status": {"missing": "有缺失的照片", "notFound": "磁盘上找不到", "synced": "自动同步", "notSynced": "未自动同步"},
+    "columns": {"name": "名称", "location": "路径", "direct": "本层", "total": "含子文件夹", "missing": "缺失", "captured": "拍摄时间", "lastImported": "最近导入"}
   }
 }

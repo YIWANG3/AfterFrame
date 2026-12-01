@@ -10,6 +10,7 @@ import { useTranslation } from "react-i18next";
 import api from "../api";
 import { choose } from "../components/confirm";
 import { canHideLevel, folderName, hasChildren as folderHasChildren, isSynced, isWithin, withHiddenLevels } from "../components/diskFolderTree";
+import { topmostPaths } from "../components/diskFolderCards";
 import { usePref } from "./usePref";
 import { folderBase } from "./workspaceLogic";
 
@@ -80,39 +81,30 @@ export default function useDiskFolders({ workspaceRef, pushToast, refreshKey }) 
     }
   }
 
-  // Sync: what left the folder is marked missing, what arrived is imported
-  // (a moved photo keeps its record, db.maintenance.claim_moved_original).
-  async function sync(folder) {
-    try {
-      const verified = await api.verifyAssets({ under: folder.path });
-      pushToast?.({
-        title: t("diskFolders.synced", { name: folder.name }),
-        message: verified?.newly_missing ? t("diskFolders.syncedMissing", { count: verified.newly_missing }) : undefined,
-        ttl: 4000,
-      });
-      // Asked now: the tree's `exists` is from when it was listed.
-      const there = api.has("statDirs") ? ((await api.statDirs([folder.path])) || []).length > 0 : folder.exists;
-      if (there) await workspaceRef.current.addImagesFromPaths([folder.path], { auto: true });
-      else await workspaceRef.current.refreshAll({ preserveView: true });
-      await refresh();
-    } catch (error) {
-      fail(error);
-    }
-  }
+  // The chosen folders that are not inside another chosen one: a folder's
+  // photos include those below it, so those are already covered.
+  const topmost = (list) => {
+    const keep = new Set(topmostPaths(list.map((folder) => folder.path)));
+    return list.filter((folder, index) => keep.has(folder.path) && list.findIndex((other) => other.path === folder.path) === index);
+  };
 
-  // Every folder at once: each top folder checked and imported again.
-  async function syncAll() {
-    const tops = folders.filter((folder) => folder.parent == null);
-    if (!tops.length) return;
+  // Sync: what left the folders is marked missing, what arrived is imported
+  // (a moved photo keeps its record, db.maintenance.claim_moved_original).
+  // `asCount`: the toast says how many (Sync All), even for one.
+  async function syncMany(list, { asCount = false } = {}) {
+    const chosen = topmost(list || []);
+    if (!chosen.length) return;
     try {
       let missing = 0;
-      for (const folder of tops) missing += (await api.verifyAssets({ under: folder.path }))?.newly_missing || 0;
+      for (const folder of chosen) missing += (await api.verifyAssets({ under: folder.path }))?.newly_missing || 0;
       pushToast?.({
-        title: t("diskFolders.syncedAll", { count: tops.length }),
+        title: chosen.length === 1 && !asCount ? t("diskFolders.synced", { name: chosen[0].name }) : t("diskFolders.syncedAll", { count: chosen.length }),
         message: missing ? t("diskFolders.syncedMissing", { count: missing }) : undefined,
         ttl: 4000,
       });
-      const there = api.has("statDirs") ? (await api.statDirs(tops.map((folder) => folder.path))) || [] : tops.map((folder) => folder.path);
+      // Asked now: the tree's `exists` is from when it was listed.
+      const paths = chosen.map((folder) => folder.path);
+      const there = api.has("statDirs") ? (await api.statDirs(paths)) || [] : chosen.filter((folder) => folder.exists).map((folder) => folder.path);
       if (there.length) await workspaceRef.current.addImagesFromPaths(there, { auto: true });
       else await workspaceRef.current.refreshAll({ preserveView: true });
       await refresh();
@@ -120,16 +112,24 @@ export default function useDiskFolders({ workspaceRef, pushToast, refreshKey }) 
       fail(error);
     }
   }
+  const sync = (folder) => syncMany([folder]);
+  // Every folder at once: each top folder checked and imported again.
+  const syncAll = () => syncMany(folders.filter((folder) => folder.parent == null), { asCount: true });
 
   // Auto-sync is the folder being watched (electron/watcher.js).
-  async function setAutoSync(folder, on) {
+  async function setAutoSyncMany(list, on) {
+    const chosen = topmost(list || []).filter((folder) => (on ? folder.exists && !isSynced(folder.path, watchedDirs) : isSynced(folder.path, watchedDirs)));
+    if (!chosen.length) return;
     try {
       if (on) {
-        await api.addWatchedDir(folder.path);
-        pushToast?.({ title: t("diskFolders.autoSyncOnToast", { name: folder.name }), ttl: 4000 });
+        for (const folder of chosen) await api.addWatchedDir(folder.path);
+        pushToast?.({
+          title: chosen.length === 1 ? t("diskFolders.autoSyncOnToast", { name: chosen[0].name }) : t("diskFolders.autoSyncOnToastMany", { count: chosen.length }),
+          ttl: 4000,
+        });
       } else {
-        // Off is the watched folder that covers it: itself, or one above it.
-        const covering = watchedDirs.filter((dir) => isSynced(folder.path, [dir]));
+        // Off is the watched folder that covers each: itself, or one above it.
+        const covering = new Set(watchedDirs.filter((dir) => chosen.some((folder) => isSynced(folder.path, [dir]))));
         for (const dir of covering) await api.removeWatchedDir(dir);
       }
       await refresh();
@@ -137,15 +137,20 @@ export default function useDiskFolders({ workspaceRef, pushToast, refreshKey }) 
       fail(error);
     }
   }
+  const setAutoSync = (folder, on) => setAutoSyncMany([folder], on);
 
-  // A one-time snapshot: a collection holding the folder's photos now, and
-  // never following the disk afterwards. With folders under it, grouped by
-  // subfolder or all in one, the same choice a Finder drop asks.
-  async function saveAsCollection(folder) {
+  // A one-time snapshot: a collection per folder holding its photos now, and
+  // never following the disk afterwards. With folders under them, grouped by
+  // subfolder or all in one, the same choice a Finder drop asks (once for
+  // all of them).
+  async function saveManyAsCollections(list) {
+    const chosen = topmost(list || []);
+    if (!chosen.length) return;
     let mirror = false;
-    if (folderHasChildren(folders, folder.path)) {
+    const nested = chosen.filter((folder) => folderHasChildren(folders, folder.path));
+    if (nested.length) {
       const choice = await choose({
-        title: t("diskFolders.saveTitle", { name: folder.name }),
+        title: chosen.length === 1 ? t("diskFolders.saveTitle", { name: chosen[0].name }) : t("diskFolders.saveTitleMany", { count: chosen.length }),
         choices: [
           { id: "flat", label: t("folders.dropFlatten") },
           { id: "mirror", label: t("folders.dropKeepSubfolders") },
@@ -156,31 +161,48 @@ export default function useDiskFolders({ workspaceRef, pushToast, refreshKey }) 
       mirror = choice === "mirror";
     }
     try {
-      const made = await workspaceRef.current.createCollection(folder.name);
-      if (!made?.collection_id) return;
-      await api.collectionAddPaths(made.collection_id, [folder.path], { mirror });
+      for (const folder of chosen) {
+        const made = await workspaceRef.current.createCollection(folder.name);
+        if (!made?.collection_id) continue;
+        await api.collectionAddPaths(made.collection_id, [folder.path], { mirror });
+      }
       await workspaceRef.current.refreshAll({ preserveView: true });
-      pushToast?.({ title: t("diskFolders.saved", { name: folder.name }), ttl: 4000 });
+      pushToast?.({
+        title: chosen.length === 1 ? t("diskFolders.saved", { name: chosen[0].name }) : t("diskFolders.savedMany", { count: chosen.length }),
+        ttl: 4000,
+      });
     } catch (error) {
       fail(error);
     }
   }
+  const saveAsCollection = (folder) => saveManyAsCollections([folder]);
 
   // Out of the library, or into the Trash: the same two ways a photo goes.
-  async function remove(folder) {
-    let photos;
+  // One question for all of them, each photo counted once.
+  async function removeMany(list) {
+    const chosen = topmost(list || []);
+    if (!chosen.length) return;
+    const photos = [];
     try {
-      photos = await photosOf(folder.path);
+      const seen = new Set();
+      for (const folder of chosen) {
+        for (const photo of await photosOf(folder.path)) {
+          if (seen.has(photo.asset_id)) continue;
+          seen.add(photo.asset_id);
+          photos.push(photo);
+        }
+      }
     } catch (error) {
       fail(error);
       return;
     }
     if (!photos.length) return;
     const canTrash = api.can("fileSystem");
+    const shownPaths = chosen.slice(0, 3).map((folder) => folder.path).join("\n") + (chosen.length > 3 ? "\n…" : "");
     const choice = await choose({
-      title: t("diskFolders.removeTitle", { name: folder.name }),
-      message: t("diskFolders.removeMsg", { count: photos.length }),
-      detail: `${t("diskFolders.removeDetail")} ${folder.path}`,
+      title: chosen.length === 1 ? t("diskFolders.removeTitle", { name: chosen[0].name }) : t("diskFolders.removeTitleMany", { count: chosen.length }),
+      message: chosen.length === 1 ? t("diskFolders.removeMsg", { count: photos.length }) : t("diskFolders.removeMsgMany", { count: photos.length }),
+      detail: `${t("diskFolders.removeDetail")} ${chosen.length === 1 ? chosen[0].path : `\n${shownPaths}`}`,
       choices: [
         { id: "library", label: t("diskFolders.removeFromLibrary") },
         ...(canTrash ? [{ id: "trash", label: t("diskFolders.removeToTrash", { count: photos.length }), danger: true }] : []),
@@ -200,12 +222,13 @@ export default function useDiskFolders({ workspaceRef, pushToast, refreshKey }) 
         else pushToast?.({ title: t("diskFolders.trashed", { count: ids.length }), ttl: 4000 });
       }
       // The folder on screen is gone from the tree: back to the library.
-      if (isWithin(workspaceRef.current.activeFolderPath, folder.path)) workspaceRef.current.clearCollection();
+      if (chosen.some((folder) => isWithin(workspaceRef.current.activeFolderPath, folder.path))) workspaceRef.current.clearCollection();
       await refresh();
     } catch (error) {
       fail(error);
     }
   }
+  const remove = (folder) => removeMany([folder]);
 
   // Hide a top folder that only leads to others: its folders move up.
   function hideLevel(folder) {
@@ -228,11 +251,15 @@ export default function useDiskFolders({ workspaceRef, pushToast, refreshKey }) 
     folderName,
     locate,
     sync,
+    syncMany,
     syncAll,
     setAutoSync,
+    setAutoSyncMany,
     saveAsCollection,
+    saveManyAsCollections,
     reveal: (folder) => api.revealPath(folder.path),
     remove,
+    removeMany,
     hideLevel,
     showLevelAbove,
   };

@@ -69,6 +69,42 @@ class FoldersTest(unittest.TestCase):
         # Depth-first, children by name: Kyoto before Tokyo, under 2024.
         self.assertEqual([row["name"] for row in rows], ["2024", "Kyoto", "Tokyo"])
 
+    def test_each_folder_carries_its_missing_span_last_import_and_covers(self) -> None:
+        self.jpeg("2024/Tokyo/a.jpg", 1)
+        self.jpeg("2024/Tokyo/b.jpg", 2)
+        self.jpeg("2024/Kyoto/c.jpg", 3)
+        resolve_image_batch(self.connection, [self.photos])
+        tokyo, kyoto, year = (str(self.photos / part) for part in ("2024/Tokyo", "2024/Kyoto", "2024"))
+        c = self.connection
+        rows = {Path(r["canonical_path"]).name: r["asset_id"] for r in c.execute("SELECT asset_id, canonical_path FROM assets")}
+        # Capture times, import times, one original gone, previews for two.
+        for name, captured, imported in (("a.jpg", "2024-03-02T10:00:00", "2026-01-01 00:00:00"),
+                                         ("b.jpg", "2024-03-01T09:00:00", "2026-02-01 00:00:00"),
+                                         ("c.jpg", "2024-05-05T12:00:00", "2026-03-01 00:00:00")):
+            c.execute(
+                "UPDATE assets SET metadata_json = json_set(metadata_json, '$.capture_time', ?), created_at = ? WHERE asset_id = ?",
+                (captured, imported, rows[name]),
+            )
+        c.execute("UPDATE assets SET exists_on_disk = 0 WHERE asset_id = ?", (rows["b.jpg"],))
+        for name in ("a.jpg", "c.jpg"):
+            c.execute(
+                "INSERT INTO preview_entries (cache_key, asset_id, kind, relative_path, status) VALUES (?, ?, 'preview', ?, 'ready')",
+                (f"k-{name}", rows[name], f"previews/{name}.webp"),
+            )
+        c.commit()
+
+        tree = self.tree()
+        self.assertEqual(tree[tokyo]["missing"], 1)
+        self.assertEqual(tree[kyoto]["missing"], 0)
+        self.assertEqual(tree[year]["missing"], 1)
+        self.assertEqual((tree[tokyo]["captured_from"], tree[tokyo]["captured_to"]), ("2024-03-01T09:00:00", "2024-03-02T10:00:00"))
+        self.assertEqual((tree[year]["captured_from"], tree[year]["captured_to"]), ("2024-03-01T09:00:00", "2024-05-05T12:00:00"))
+        self.assertEqual(tree[tokyo]["last_imported_at"], "2026-02-01 00:00:00")
+        self.assertEqual(tree[year]["last_imported_at"], "2026-03-01 00:00:00")
+        # Newest import first; a photo without a preview (b) is skipped.
+        self.assertEqual(tree[year]["cover_relative_paths"], ["previews/c.jpg.webp", "previews/a.jpg.webp"])
+        self.assertEqual(tree[tokyo]["cover_relative_paths"], ["previews/a.jpg.webp"])
+
     def test_two_branches_without_a_photo_between_are_two_tops(self) -> None:
         self.jpeg("Trips/a.jpg", 1)
         self.jpeg("Work/b.jpg", 2)
