@@ -93,9 +93,10 @@ test.describe("customizing the sidebar", () => {
     await w().getByTestId("manager-tab-collections").click();
     await expect(w().getByTestId("folders-new")).toBeVisible();
 
-    // A folder card opens that folder in the gallery.
+    // A double click opens a folder card's folder in the gallery (a click
+    // selects it, as on the collections tab: e2e/116-folders-manager).
     await w().getByTestId("manager-tab-folders").click();
-    await realImages.click();
+    await realImages.dblclick();
     await expect(w().locator(".app-toolbar")).toContainText("real-images");
     await expect(galleryCards(w())).toHaveCount(3, { timeout: 15_000 });
   });

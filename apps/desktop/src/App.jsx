@@ -71,7 +71,8 @@ import useDiskFolders from "./hooks/useDiskFolders";
 import useCollectionTransfer from "./hooks/useCollectionTransfer";
 import { folderName } from "./components/diskFolderTree";
 import ManagerTabs from "./components/ManagerTabs";
-import { DiskFoldersPage, SmartCollectionsPage } from "./components/ManagerPages";
+import { SmartCollectionsPage } from "./components/ManagerPages";
+import DiskFoldersManager from "./components/DiskFoldersManager";
 import { chatgptErrorMessage } from "./utils/chatgptError";
 
 function hasSelfDragMarkers() {
@@ -122,8 +123,8 @@ export default function App() {
   const managerCounts = {
     smart: (workspace.collections || []).filter((c) => c.kind === "smart").length,
     collections: (workspace.collections || []).filter((c) => c.kind === "manual").length,
-    // The Folders tab lists the folders that hold photos themselves.
-    folders: diskFolders.folders.filter((folder) => folder.direct > 0 || !folder.exists).length,
+    // The Folders tab lists every folder (DiskFoldersManager.jsx).
+    folders: diskFolders.folders.length,
   };
   // How the gallery shows photos is remembered (utils/prefs.js); what it
   // shows (the view, the filters) starts fresh.
@@ -1600,11 +1601,9 @@ export default function App() {
               onNew={newSmartCollection}
             />
           ) : viewMode === "folders" && managerTab === "folders" ? (
-            <DiskFoldersPage
+            <DiskFoldersManager
               diskFolders={api.has("listFolders") ? diskFolders : null}
-              tab={managerTab}
-              onTab={setManagerTab}
-              counts={managerCounts}
+              tabs={<ManagerTabs tab={managerTab} onTab={setManagerTab} counts={managerCounts} />}
               onOpen={(path) => { goToGallery(); clearPeopleGroupFilter(); workspace.openFolder(path); }}
               onImport={api.can("fileSystem") ? () => workspace.addImages("folders") : undefined}
             />

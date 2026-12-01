@@ -16,26 +16,24 @@ import { createPortal } from "react-dom";
 import api from "../api";
 import { Button, cx, Z } from "../ui";
 import useDismiss from "../ui/useDismiss";
-import { localFileUrl } from "../utils/format";
 import FaceMenu from "./FaceMenu";
 import { ManagerEmptyState, ToolbarIconButton, ToolbarSortDropdown } from "./managerChrome";
 import { canDropInto, flattenForPicker, parentIdOf, parentPathOf } from "./folderTree";
 import InlineEdit from "./InlineEdit";
-import Popover, { ACTION_CHIP } from "./filters/Popover";
+import { ACTION_CHIP } from "./filters/Popover";
 import RangePopover from "./filters/RangePopover";
 import DateRangePopover, { RELATIVE_DAY_PRESETS } from "./filters/DateRangePopover";
 import { setOrDelete } from "./filters/filterValues";
-import { ownsKeys } from "../ui/layers";
+import { ChoicePopover, CoverMosaic, ManagerSelectionBar } from "./managerChrome";
+import useManagerSelection from "../hooks/useManagerSelection";
 import {
   DEFAULT_FOLDER_PAGE_SORT,
   FOLDER_PAGE_SORTS,
-  coverLayout,
   folderFilterCount,
   folderPhotoCount,
   formatMonthRange,
   formatRelativeTime,
   parseStamp,
-  selectRange,
   selectedPhotoCount,
   statusCounts,
   visibleFolderCards,
@@ -69,32 +67,6 @@ function SortDropdown({ sort, setSort }) {
       title={t("folders.sortTitle")}
       testId="folders-sort"
     />
-  );
-}
-
-// A single-choice facet (status, last added): the chip reads the choice.
-function ChoicePopover({ label, value, options, onSelect, testId }) {
-  const current = options.find((o) => o.value === value);
-  return (
-    <span data-testid={testId} className="contents">
-      <Popover label={label} active={!!current} summary={current?.label} width={240}>
-        <div className="popover-scroll -mr-2 max-h-[280px] overflow-y-auto pr-1">
-          {options.map((option) => (
-            <button
-              key={String(option.value)}
-              type="button"
-              data-facet-option={String(option.value)}
-              onClick={() => onSelect(option.value === value ? null : option.value)}
-              className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[11px] text-muted hover:bg-hover hover:text-text"
-            >
-              <span className="flex h-3 w-3 items-center justify-center">{option.value === value && <Check className="h-3 w-3 text-accent" />}</span>
-              <span className="min-w-0 flex-1 truncate">{option.label}</span>
-              {option.count != null && <span className="shrink-0 text-[10px] tabular-nums text-muted2">{option.count}</span>}
-            </button>
-          ))}
-        </div>
-      </Popover>
-    </span>
   );
 }
 
@@ -134,35 +106,6 @@ function MoveToMenu({ position, collections, sourceIds, onPick, onClose }) {
   );
 }
 
-// Up to four of the folder's newest photos, 1 whole / 2 halves / 3 one tall
-// + two stacked / 4 a 2×2; the folder icon when it has none.
-function CoverMosaic({ paths, className = "" }) {
-  const n = coverLayout(paths?.length);
-  if (!n) {
-    return (
-      <div className={cx("flex items-center justify-center bg-[var(--fill-2)] text-muted2", className)}>
-        <Album className="h-6 w-6 stroke-[1.4]" />
-      </div>
-    );
-  }
-  const shown = paths.slice(0, n);
-  const grid = n === 1 ? "grid-cols-1" : n === 2 ? "grid-cols-2" : "grid-cols-2 grid-rows-2";
-  return (
-    <div data-cover-count={n} className={cx("grid gap-px bg-[var(--pane)]", grid, className)}>
-      {shown.map((path, index) => (
-        <img
-          key={`${index}:${path}`}
-          src={localFileUrl(path)}
-          alt=""
-          draggable={false}
-          loading="lazy"
-          className={cx("h-full w-full min-h-0 object-cover", n === 3 && index === 0 ? "row-span-2" : "")}
-        />
-      ))}
-    </div>
-  );
-}
-
 export default function FoldersView({
   collections,
   onOpenFolder,
@@ -195,8 +138,6 @@ export default function FoldersView({
   const setView = (next) => { setViewState(next); writePref(VIEW_KEY, next); };
   const [filters, setFilters] = useState({});
   const [showFilters, setShowFilters] = useState(false);
-  const [selectedIds, setSelectedIds] = useState(() => new Set());
-  const anchorRef = useRef(null);
   const [menu, setMenu] = useState(null); // { folder, x, y }
   const [moveMenu, setMoveMenu] = useState(null); // { sourceIds, x, y }
   const [editingId, setEditingId] = useState(null);
@@ -223,7 +164,15 @@ export default function FoldersView({
   }, [manual]);
 
   // A folder that went away (deleted here or elsewhere) leaves the selection.
-  const selected = [...selectedIds].filter((id) => byId.has(id));
+  // Esc clears; ⌘A selects what the page shows; Enter opens a lone selection;
+  // Delete / Backspace asks about the selection (hooks/useManagerSelection.js).
+  const selection = useManagerSelection({
+    order: cards.map((c) => c.collection_id),
+    known: byId,
+    busy: !!editingId || !!creating,
+    keys: { onOpen: (id) => onOpenFolder?.(id), onDelete: (ids) => void deleteFolders(ids) },
+  });
+  const { selected } = selection;
   const selectedPhotos = selectedPhotoCount(manual, selected);
 
   useEffect(() => { setVisibleCount(PAGE_SIZE); }, [query, sort, filters, view]);
@@ -238,21 +187,8 @@ export default function FoldersView({
     return () => observer.disconnect();
   }, [hasMore, visibleCount]);
 
-  function select(id, event) {
-    const order = cards.map((c) => c.collection_id);
-    setSelectedIds((current) => {
-      if (event?.shiftKey && anchorRef.current) return new Set(selectRange(order, anchorRef.current, id));
-      if (event?.metaKey || event?.ctrlKey) {
-        const next = new Set(current);
-        if (next.has(id)) next.delete(id); else next.add(id);
-        anchorRef.current = id;
-        return next;
-      }
-      anchorRef.current = id;
-      return new Set([id]);
-    });
-  }
-  const clearSelection = () => { setSelectedIds(new Set()); anchorRef.current = null; };
+  const select = selection.select;
+  const clearSelection = selection.clear;
 
   async function deleteFolders(ids) {
     if (await onDeleteFolders?.(ids)) clearSelection();
@@ -271,32 +207,6 @@ export default function FoldersView({
       pushToast?.({ title: t("folders.deleteFailed"), message: String(error?.message || error), tone: "error", ttl: 7000 });
     }
   }
-
-  // Esc clears; ⌘A selects what the page shows; Enter opens a lone selection;
-  // Delete / Backspace asks about the selection. Not while typing in a field,
-  // nor while anything is open over the page: a menu (Escape closes it),
-  // Settings, a confirm (ui/layers.js).
-  useEffect(() => {
-    function onKey(event) {
-      if (!ownsKeys(null)) return;
-      const target = event.target;
-      const typing = target instanceof HTMLElement && (target.closest("input, textarea, [contenteditable]"));
-      if (event.key === "Escape") {
-        if (!typing && selected.length) { event.preventDefault(); clearSelection(); }
-        return;
-      }
-      if (typing || editingId || creating) return;
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a") {
-        event.preventDefault();
-        setSelectedIds(new Set(cards.map((c) => c.collection_id)));
-        return;
-      }
-      if (event.key === "Enter" && selected.length === 1) { event.preventDefault(); onOpenFolder?.(selected[0]); return; }
-      if ((event.key === "Delete" || event.key === "Backspace") && selected.length) { event.preventDefault(); void deleteFolders(selected); }
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
 
   const metaLine = (folder) => {
     const count = folderPhotoCount(folder);
@@ -332,7 +242,7 @@ export default function FoldersView({
   const openMenu = (folder, event) => {
     event.preventDefault();
     event.stopPropagation();
-    if (!selectedIds.has(folder.collection_id)) { setSelectedIds(new Set([folder.collection_id])); anchorRef.current = folder.collection_id; }
+    selection.ensure(folder.collection_id);
     const rect = event.currentTarget.getBoundingClientRect?.();
     setMenu({ folder, x: event.clientX || rect?.right || 0, y: event.clientY || rect?.bottom || 0 });
   };
@@ -378,7 +288,7 @@ export default function FoldersView({
   // The card's shared handlers, for the grid tile and the list row alike.
   const rowProps = (folder) => ({
     "data-folder-id": folder.collection_id,
-    "data-selected": selectedIds.has(folder.collection_id) ? "true" : undefined,
+    "data-selected": selection.isSelected(folder.collection_id) ? "true" : undefined,
     "data-import-drop": importDrop === folder.collection_id ? "true" : undefined,
     onDragOver: (event) => {
       if (!filesDragged(event)) return;
@@ -517,7 +427,7 @@ export default function FoldersView({
               onConfirm={async (name) => {
                 const created = await onCreateFolder?.(name, creating.parentId || null);
                 setCreating(false);
-                if (created?.collection_id) { setSelectedIds(new Set([created.collection_id])); anchorRef.current = created.collection_id; }
+                if (created?.collection_id) selection.selectOnly([created.collection_id]);
               }}
               onCancel={() => setCreating(false)}
             />
@@ -538,7 +448,7 @@ export default function FoldersView({
         ) : view === "grid" ? (
           <div data-testid="folders-grid" className="grid gap-x-4 gap-y-5 [grid-template-columns:repeat(auto-fill,minmax(168px,1fr))]">
             {visible.map((folder) => {
-              const isSelected = selectedIds.has(folder.collection_id);
+              const isSelected = selection.isSelected(folder.collection_id);
               return (
                 <div
                   key={folder.collection_id}
@@ -612,7 +522,7 @@ export default function FoldersView({
             </thead>
             <tbody>
               {visible.map((folder) => {
-                const isSelected = selectedIds.has(folder.collection_id);
+                const isSelected = selection.isSelected(folder.collection_id);
                 return (
                   <tr
                     key={folder.collection_id}
@@ -655,12 +565,12 @@ export default function FoldersView({
       </main>
 
       {selected.length > 0 && (
-        <div
-          data-testid="folders-selection-bar"
-          className="absolute bottom-6 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-border/60 bg-chrome/90 py-2 pl-3.5 pr-2 text-[12px] text-text shadow-overlay backdrop-blur-md"
-          style={{ zIndex: Z.dropdown }}
+        <ManagerSelectionBar
+          testId="folders-selection-bar"
+          label={t("folders.selected", { count: selected.length, photos: selectedPhotos.toLocaleString(locale) })}
+          clearLabel={t("folders.clearSelection")}
+          onClear={clearSelection}
         >
-          <span className="whitespace-nowrap">{t("folders.selected", { count: selected.length, photos: selectedPhotos.toLocaleString(locale) })}</span>
           {canAnnotate && (
             <Button variant="secondary" size="sm" title={t("folders.annotateHint")} onClick={() => annotateFolders(selected)}>
               <Sparkles className="mr-1.5 h-3 w-3" />{t("folders.annotate")}
@@ -669,10 +579,7 @@ export default function FoldersView({
           <Button variant="danger" size="sm" data-testid="folders-delete-selected" onClick={() => void deleteFolders(selected)}>
             <Trash2 className="mr-1.5 h-3 w-3" />{t("folders.delete")}
           </Button>
-          <IconButton size="sm" title={t("folders.clearSelection")} aria-label={t("folders.clearSelection")} onClick={clearSelection}>
-            <X className="h-3.5 w-3.5" />
-          </IconButton>
-        </div>
+        </ManagerSelectionBar>
       )}
 
       {menu && (

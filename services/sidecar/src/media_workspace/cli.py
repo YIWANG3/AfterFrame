@@ -2042,7 +2042,14 @@ def _cmd_verify_assets(args, connection, catalog, parser):
 
 
 def _cmd_list_folders(args, connection, catalog, parser):
-    print(json.dumps(list_folders(connection, exclude_under=catalog.root), indent=2))
+    payload = list_folders(connection, exclude_under=catalog.root)
+    # Previews as absolute paths, as list-collections gives a collection's.
+    folders = payload["folders"]
+    assert isinstance(folders, list)
+    for folder in folders:
+        relative_paths = folder.pop("cover_relative_paths", None) or []
+        folder["cover_preview_paths"] = [str((catalog.root / relative).resolve()) for relative in relative_paths]
+    print(json.dumps(payload, indent=2))
     return 0
 
 
