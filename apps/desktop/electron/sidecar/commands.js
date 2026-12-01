@@ -442,6 +442,20 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
       return callJson(argv);
     },
 
+    // Out of one folder (and the ones under it, with `includeDescendants`) and
+    // into another, as one change; answers what undoing it needs.
+    collectionMoveItems(fromId, toId, assetIds, { includeDescendants = false } = {}) {
+      const argv = ["collection-move-items", "--from-id", String(fromId), "--to-id", String(toId)];
+      for (const id of assetIds) argv.push("--asset-id", String(id));
+      if (includeDescendants) argv.push("--include-descendants");
+      return callJson(argv);
+    },
+
+    // Put a move back: `undo` is collectionMoveItems' answer ({ removed, added }).
+    collectionUndoMove(toId, undo) {
+      return callJson(["collection-undo-move", "--to-id", String(toId), "--undo", JSON.stringify({ removed: undo?.removed || [], added: undo?.added || [] })]);
+    },
+
     // ── Asset mutations ──────────────────────────────────────────────────
     setAssetRating(assetIds, rating) {
       const argv = ["set-asset-rating", "--rating", String(rating)];

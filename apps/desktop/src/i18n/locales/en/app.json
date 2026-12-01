@@ -162,6 +162,10 @@
   "compareNeedsTwo": "Select two photos to compare",
   "descriptionFailed": "Could not save the description",
   "folderMoveFailed": "Could not move the collection",
+  "photosMovedTo_one": "Moved {{count}} photo to “{{name}}”",
+  "photosMovedTo_other": "Moved {{count}} photos to “{{name}}”",
+  "photosMoveFailed": "Could not move the photos",
+  "undo": "Undo",
   "rawPairs": {
     "merged_one": "{{count}} RAW+JPG pair is shown as one photo",
     "merged_other": "{{count}} RAW+JPG pairs are shown as one photo each",

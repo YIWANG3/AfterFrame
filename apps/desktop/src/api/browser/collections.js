@@ -174,4 +174,40 @@ export const collectionMethods = {
     if (removed) emitCollectionsChanged();
     return { removed };
   },
+  // Out of one folder (and those under it) into another, with what undoing
+  // it needs, like the sidecar's collection-move-items. (No join times here:
+  // the browser build keeps a folder's photos in order instead.)
+  collectionMoveItems: async (fromId, toId, assetIds, { includeDescendants = false } = {}) => {
+    const target = collections.find((c) => c.collection_id === toId && c.kind === "manual");
+    if (!target || fromId === toId) return { removed: [], added: [], moved: 0 };
+    const ids = new Set(includeDescendants ? subtreeIds(fromId) : [fromId]);
+    const moving = new Set(assetIds || []);
+    const removed = [];
+    for (const row of collections) {
+      if (!ids.has(row.collection_id) || !row.asset_ids) continue;
+      for (const id of row.asset_ids) if (moving.has(id)) removed.push({ collection_id: row.collection_id, asset_id: id });
+      row.asset_ids = row.asset_ids.filter((id) => !moving.has(id));
+    }
+    const held = new Set(removed.filter((item) => item.collection_id === toId).map((item) => item.asset_id));
+    const valid = new Set(assets.map((a) => a.asset_id));
+    const added = [];
+    for (const id of moving) {
+      if (!valid.has(id) || target.asset_ids.includes(id)) continue;
+      target.asset_ids.push(id);
+      if (!held.has(id)) added.push(id);
+    }
+    emitCollectionsChanged();
+    return { removed, added, moved: [...moving].filter((id) => target.asset_ids.includes(id)).length };
+  },
+  collectionUndoMove: async (toId, undo) => {
+    const target = collections.find((c) => c.collection_id === toId);
+    const added = new Set(undo?.added || []);
+    if (target) target.asset_ids = target.asset_ids.filter((id) => !added.has(id));
+    for (const item of undo?.removed || []) {
+      const row = collections.find((c) => c.collection_id === item.collection_id);
+      if (row && !row.asset_ids.includes(item.asset_id)) row.asset_ids.push(item.asset_id);
+    }
+    emitCollectionsChanged();
+    return { ok: true };
+  },
 };

@@ -182,8 +182,9 @@ const GalleryCard = memo(function GalleryCard({
           return;
         }
 
-        // Browser/dev fallback — in-app HTML5 drag only.
-        event.dataTransfer.effectAllowed = "copy";
+        // Browser/dev fallback — in-app HTML5 drag only. Copy (add to a
+        // collection) or, with ⌘ / Shift over another collection, move.
+        event.dataTransfer.effectAllowed = "copyMove";
         event.dataTransfer.setData("application/x-media-workspace-asset", JSON.stringify({
           assetId: firstAssetId,
           assetIds: payload.assetIds || [firstAssetId],

@@ -35,6 +35,8 @@ export default function Gallery({
   targetFolderId = null,
   onAddToCollection,
   onRemoveFromCollection,
+  // (fromId, toId, assetIds): out of the collection on screen into another.
+  onMoveToCollection,
   onDeleteFromCatalog,
   onDeleteFromDisk,
   onCopy,
@@ -540,6 +542,7 @@ export default function Gallery({
           targetFolderId={targetFolderId}
           onAddTo={(collectionId) => onAddToCollection?.(collectionId, contextMenu.assetIds || [contextMenu.item.asset_id])}
           onRemoveFrom={() => onRemoveFromCollection?.(activeCollectionId, contextMenu.assetIds || [contextMenu.item.asset_id])}
+          onMoveTo={onMoveToCollection ? (collectionId) => onMoveToCollection(activeCollectionId, collectionId, contextMenu.assetIds || [contextMenu.item.asset_id]) : undefined}
           onDeleteFromCatalog={() => onDeleteFromCatalog?.(contextMenu.assetIds || [contextMenu.item.asset_id])}
           onDeleteFromDisk={() => onDeleteFromDisk?.(contextMenu.assetIds || [contextMenu.item.asset_id])}
           onCopy={() => onCopy?.(contextMenu.assetIds || [contextMenu.item.asset_id])}

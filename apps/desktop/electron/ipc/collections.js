@@ -60,6 +60,14 @@ function register({ ipcMain, commands, catalog: { state: getCatalogState } }) {
     return await commands.collectionRemoveItems(collectionId, assetIds, { includeDescendants: options?.includeDescendants === true });
   });
 
+  ipcMain.handle("workspace:collection-move-items", async (_event, fromId, toId, assetIds, options) => {
+    return await commands.collectionMoveItems(fromId, toId, assetIds || [], { includeDescendants: options?.includeDescendants === true });
+  });
+
+  ipcMain.handle("workspace:collection-undo-move", async (_event, toId, undo) => {
+    return await commands.collectionUndoMove(toId, undo);
+  });
+
   ipcMain.handle("workspace:set-asset-rating", async (_event, assetIds, rating) => {
     return await commands.setAssetRating(assetIds || [], rating);
   });

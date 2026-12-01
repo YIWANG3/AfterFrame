@@ -41,6 +41,7 @@ from .db import (
     locate_image_asset,
     merge_person_groups,
     move_collection,
+    move_collection_items,
     raw_pairs,
     relink_asset,
     relink_assets_from_folder,
@@ -64,6 +65,7 @@ from .db import (
     set_person_groups_state,
     split_shared_asset_ids,
     summary,
+    undo_move_collection_items,
     update_collection,
     upsert_catalog_root,
     verify_assets,
@@ -388,6 +390,16 @@ def build_parser() -> argparse.ArgumentParser:
     col_remove.add_argument("--collection-id", required=True)
     col_remove.add_argument("--asset-id", action="append", required=True)
     col_remove.add_argument("--include-descendants", action="store_true", help="also out of every folder under it")
+
+    col_move = subparsers.add_parser("collection-move-items", parents=[common])
+    col_move.add_argument("--from-id", required=True)
+    col_move.add_argument("--to-id", required=True)
+    col_move.add_argument("--asset-id", action="append", required=True)
+    col_move.add_argument("--include-descendants", action="store_true", help="out of every folder under --from-id too")
+
+    col_unmove = subparsers.add_parser("collection-undo-move", parents=[common])
+    col_unmove.add_argument("--to-id", required=True)
+    col_unmove.add_argument("--undo", required=True, help="JSON {removed, added} from collection-move-items")
 
     set_rating = subparsers.add_parser("set-asset-rating", parents=[common])
     set_rating.add_argument("--asset-id", action="append", required=True)
@@ -2243,6 +2255,26 @@ def _cmd_collection_remove_items(args, connection, catalog, parser):
     return 0
 
 
+def _cmd_collection_move_items(args, connection, catalog, parser):
+    try:
+        result = move_collection_items(connection, args.from_id, args.to_id, args.asset_id, include_descendants=args.include_descendants)
+    except ValueError as error:
+        parser.error(str(error))
+    print(json.dumps({"ok": True, **result}))
+    return 0
+
+
+def _cmd_collection_undo_move(args, connection, catalog, parser):
+    undo = json.loads(args.undo)
+    if not isinstance(undo, dict):
+        parser.error("--undo must be a JSON object")
+    removed = [item for item in undo.get("removed") or [] if isinstance(item, dict)]
+    added = [str(value) for value in undo.get("added") or []]
+    undo_move_collection_items(connection, args.to_id, removed, added)
+    print(json.dumps({"ok": True}))
+    return 0
+
+
 def _cmd_set_asset_rating(args, connection, catalog, parser):
     # A clear is stored as 0, not NULL: NULL means "never rated", which the
     # next import of the photo fills from the stars its file carries.
@@ -2390,6 +2422,8 @@ COMMAND_HANDLERS = {
     "collection-add-paths": _cmd_collection_add_paths,
     "collection-contents": _cmd_collection_contents,
     "collection-remove-items": _cmd_collection_remove_items,
+    "collection-move-items": _cmd_collection_move_items,
+    "collection-undo-move": _cmd_collection_undo_move,
     "set-asset-rating": _cmd_set_asset_rating,
     "set-asset-flag": _cmd_set_asset_flag,
     "set-asset-description": _cmd_set_asset_description,
@@ -2402,7 +2436,7 @@ COMMAND_HANDLERS = {
 PAIR_WRITE_COMMANDS = frozenset({
     "set-asset-rating", "set-asset-flag", "set-asset-description",
     "add-asset-tags", "remove-asset-tags",
-    "collection-remove-items", "delete-image-assets",
+    "collection-remove-items", "collection-move-items", "delete-image-assets",
 })
 
 

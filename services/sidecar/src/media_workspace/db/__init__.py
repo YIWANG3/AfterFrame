@@ -58,8 +58,10 @@ from .collections import (
     delete_collection,
     list_collections,
     move_collection,
+    move_collection_items,
     remove_collection_items,
     reorder_collections,
+    undo_move_collection_items,
     update_collection,
 )
 from .colors import get_asset_colors

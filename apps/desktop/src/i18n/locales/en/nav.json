@@ -549,6 +549,7 @@
       "compare": "Compare",
       "collage": "Collage",
       "addToFolder": "Add to Collection",
+      "moveToFolder": "Move to Collection",
       "removeFromFolder": "Remove from Collection",
       "removeFromFolderTree": "Remove from Collection and Those Inside",
       "delete": "Delete from Catalog",

@@ -22,11 +22,12 @@ module.exports = (ctx) => {
         "pass rules to make it smart); 'move' (collection_id, parent_id or none for the top level) to put a manual collection inside another; " +
         "'update_rules' (collection_id, rules) to change a smart collection's " +
         "conditions; 'rename' (collection_id, name); 'delete' (collection_id; the collections inside it go with it, the photos stay); 'add_items' / 'remove_items' " +
-        "(collection_id, asset_ids; manual collections only); 'browse' (collection_id, limit/offset, include_descendants) to list the assets of either kind.",
+        "(collection_id, asset_ids; manual collections only); 'move_items' (collection_id to take them out of, target_id to put them in, asset_ids; " +
+        "include_descendants to take them out of the collections under collection_id too); 'browse' (collection_id, limit/offset, include_descendants) to list the assets of either kind.",
       inputSchema: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["list", "create", "move", "update_rules", "rename", "delete", "add_items", "remove_items", "browse"] },
+          action: { type: "string", enum: ["list", "create", "move", "update_rules", "rename", "delete", "add_items", "remove_items", "move_items", "browse"] },
           rules: {
             type: "object",
             description: "Smart collection conditions, AND-combined. At least one is required. Same names and meanings as " +
@@ -38,10 +39,11 @@ module.exports = (ctx) => {
           },
           collection_id: { type: "string" },
           parent_id: { type: "string", description: "For create: the manual collection to make it in. For move: the one to move it into; omit or null for the top level" },
-          include_descendants: { type: "boolean", description: "For browse (manual collections): the collections under it too, each photo once. For remove_items: out of the collections under it too" },
+          include_descendants: { type: "boolean", description: "For browse (manual collections): the collections under it too, each photo once. For remove_items / move_items: out of the collections under it too" },
+          target_id: { type: "string", description: "For move_items: the manual collection the photos go into" },
           name: { type: "string", description: "For create/rename" },
           sort_order: { type: "number", description: "For rename: optional new position in the sidebar" },
-          asset_ids: { type: "array", items: { type: "string" }, description: "For add_items/remove_items" },
+          asset_ids: { type: "array", items: { type: "string" }, description: "For add_items/remove_items/move_items" },
           limit: { type: "number", description: "For browse, default 24" },
           offset: { type: "number", description: "For browse" },
         },
@@ -51,7 +53,7 @@ module.exports = (ctx) => {
         requireCatalog();
         const action = args.action;
         const ids = (args.asset_ids || []).map(String).filter(Boolean);
-        const needsId = ["move", "update_rules", "rename", "delete", "add_items", "remove_items", "browse"];
+        const needsId = ["move", "update_rules", "rename", "delete", "add_items", "remove_items", "move_items", "browse"];
         const parentId = args.parent_id ? String(args.parent_id) : null;
         if (needsId.includes(action) && !args.collection_id) throw new Error(`collection_id is required for ${action}.`);
         if (action === "list") {
@@ -89,6 +91,13 @@ module.exports = (ctx) => {
           const deleted = await commands.deleteCollection(String(args.collection_id));
           deps.broadcastCatalogChanged?.("collections");
           return deleted;
+        }
+        if (action === "move_items") {
+          if (!ids.length) throw new Error("asset_ids is required for move_items.");
+          if (!args.target_id) throw new Error("target_id is required for move_items.");
+          const result = await commands.collectionMoveItems(String(args.collection_id), String(args.target_id), ids, { includeDescendants: args.include_descendants === true });
+          deps.broadcastCatalogChanged?.("collections");
+          return { moved: result?.moved ?? 0, removed: (result?.removed || []).length, added: (result?.added || []).length };
         }
         if (action === "add_items" || action === "remove_items") {
           if (!ids.length) throw new Error(`asset_ids is required for ${action}.`);

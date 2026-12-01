@@ -154,6 +154,9 @@
   "compareNeedsTwo": "选中两张照片才能对比",
   "descriptionFailed": "描述保存失败",
   "folderMoveFailed": "无法移动合集",
+  "photosMovedTo_other": "已把 {{count}} 张照片移到「{{name}}」",
+  "photosMoveFailed": "无法移动照片",
+  "undo": "撤销",
   "rawPairs": {
     "merged_other": "{{count}} 组同名 RAW+JPG 已合并为一张",
     "separate": "改为分开",
