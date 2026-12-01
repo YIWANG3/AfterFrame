@@ -15,6 +15,7 @@ from ..models import ImageCandidate, MatchDecision, RawMetadata
 from .collection_scope import members_subquery, scope_collection_ids
 from .core import RESOLVER_VERSION, _file_id, _json, _preview_cache_key
 from .locations import upsert_asset_location_from_metadata
+from .raw_pairs import HIDDEN_RAW_CLAUSE
 from .resource_sets import get_resource_set_for_asset, link_assets
 
 
@@ -597,12 +598,19 @@ def list_assets_for_annotation(
         members_sql, members_params = members_subquery(scope_collection_ids(connection, collection_id, include_descendants))
         where.append(members_sql)
         params.extend(members_params)
-    # "image" (the default) means annotatable media — images AND videos; only
-    # an explicit "raw" narrows to raw. Videos go through the multi-frame path.
+    # "image" (the default) means what the gallery shows as photos: images,
+    # videos (the multi-frame path) and RAWs imported as photos of their own.
+    # A RAW that is only a JPG's "Add RAW Sources" source is not one (no
+    # registry row of its own), nor the RAW of a merged RAW+JPG pair: its JPG
+    # is the photo. Only an explicit "raw" narrows to raw.
     if asset_type == "raw":
         where.append("assets.asset_type = 'raw'")
     else:
-        where.append("assets.asset_type IN ('image', 'video')")
+        where.append(
+            "(assets.asset_type IN ('image', 'video') OR (assets.asset_type = 'raw'"
+            " AND EXISTS (SELECT 1 FROM image_lookup_registry AS reg_raw WHERE reg_raw.image_asset_id = assets.asset_id)"
+            f" AND {HIDDEN_RAW_CLAUSE}))"
+        )
     if only_missing:
         where.append("anno.asset_id IS NULL")
     if asset_ids:
