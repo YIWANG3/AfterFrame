@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
+  decodeWithin, DECODE_DEADLINE_MS,
   gradientColorAt, gradientStops, gradientToCss, gradientWithStops,
   normalizeScrim, parseCssColor, scrimCoverageRect, scrimToCss,
 } from "./canvasHelpers";
@@ -102,5 +103,32 @@ describe("overlay / scrim model", () => {
     expect(layer.gradient.stops).toHaveLength(3);
     expect(layer.gradient.from).toBe("#000000");
     expect(layer.gradient.fromOpacity).toBe(0.8);
+  });
+});
+
+// On CI a save twice waited until the test gave up, stuck before it wrote
+// anything (2026-11-30, 12-01): the decode ahead of a save's draw may not hold
+// it up for good.
+describe("decodeWithin", () => {
+  it("resolves true once the image has decoded, false when the decode fails", async () => {
+    await expect(decodeWithin({ decode: () => Promise.resolve() })).resolves.toBe(true);
+    await expect(decodeWithin({ decode: () => Promise.reject(new Error("broken")) })).resolves.toBe(false);
+  });
+
+  it("stops waiting for a decode that does not end, and says so", async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      let settled = null;
+      decodeWithin({ decode: () => new Promise(() => {}) }).then((decoded) => { settled = decoded; });
+      await vi.advanceTimersByTimeAsync(DECODE_DEADLINE_MS - 1);
+      expect(settled).toBe(null);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(settled).toBe(false);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/had not decoded/));
+    } finally {
+      warn.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });

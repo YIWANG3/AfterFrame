@@ -375,6 +375,25 @@ export function encodeQuality(mimeType) {
   return mimeType === "image/png" ? undefined : 0.92;
 }
 
+// Decodes `image` ahead of a draw, waiting no longer than `ms`: the decode
+// only moves work off the main thread, and the draw decodes the photo itself
+// if it has to. Resolves true once decoded, false when the decode failed or
+// is still going. On CI a save twice waited until the test gave up, stuck
+// before it wrote anything (2026-11-30, 12-01): a save must end.
+export const DECODE_DEADLINE_MS = 3000;
+export function decodeWithin(image, ms = DECODE_DEADLINE_MS) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      console.warn(`[saveImage] the photo had not decoded after ${ms} ms; drawing it anyway`);
+      resolve(false);
+    }, ms);
+    image.decode().then(() => true, () => false).then((decoded) => {
+      clearTimeout(timer);
+      resolve(decoded);
+    });
+  });
+}
+
 export function canvasToBlob(canvas, mimeType) {
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {

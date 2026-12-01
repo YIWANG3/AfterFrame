@@ -10,6 +10,7 @@ import {
   drawScrim,
   inferMimeType,
   releaseCanvasImage,
+  decodeWithin,
 } from "./canvasHelpers";
 import { encodeCanvas } from "./encodeCanvas";
 import { canvasActive, canvasMockupAsset, getOutputDimensions, resolveCanvasPad } from "../imageMath";
@@ -107,7 +108,7 @@ export async function saveEditedImage(ctx) {
   // below would decode them again on the main thread: 140 to 160 ms for 45 MP
   // on the first save after opening. decode() does it off the main thread.
   if (typeof HTMLImageElement !== "undefined" && sourceImage instanceof HTMLImageElement) {
-    await sourceImage.decode().catch(() => {});
+    await decodeWithin(sourceImage);
   }
   // Quarter turns + flips only: that is the basis the preview, the crop rect and
   // the layers are expressed in. The free angle is applied when the crop is cut
