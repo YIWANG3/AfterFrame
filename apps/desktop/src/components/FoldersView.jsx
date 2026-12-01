@@ -10,7 +10,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Check, ChevronDown, Copy, CornerDownRight, FolderCog, FolderInput, FolderPlus, LayoutGrid, List, MoreHorizontal, Pencil, Plus, Search, SlidersHorizontal, Sparkles, Trash2, X, Album,
+  Check, ChevronDown, ChevronRight, Copy, CornerDownRight, FolderCog, FolderInput, FolderOpen, FolderPlus, FolderTree, LayoutGrid, List, MoreHorizontal, Pencil, Plus, Search, SlidersHorizontal, Sparkles, Trash2, X, Album,
 } from "lucide-react";
 import api from "../api";
 import { Button, cx } from "../ui";
@@ -20,6 +20,7 @@ import { canDropInto, parentPathOf } from "./folderTree";
 import InlineEdit from "./InlineEdit";
 import { ACTION_CHIP } from "./filters/Popover";
 import RangePopover from "./filters/RangePopover";
+import { ancestorIds, parentIdOf } from "./folderTree";
 import DateRangePopover, { RELATIVE_DAY_PRESETS } from "./filters/DateRangePopover";
 import { setOrDelete } from "./filters/filterValues";
 import { ChoicePopover, CoverMosaic, ManagerSelectionBar } from "./managerChrome";
@@ -43,6 +44,9 @@ import {
 // next to a page by last addition is a sensible pair).
 const SORT_KEY = "folders.sort";
 const VIEW_KEY = "folders.view"; // "grid" | "list"
+// "all": every collection as one wall; "levels": the ones right in one, a
+// trail back up (the Folders tab's way, DiskFoldersManager.jsx).
+const BROWSE_KEY = "folders.browse";
 // Tiles are appended in pages as the wall scrolls (PeopleView's pattern).
 const PAGE_SIZE = 80;
 
@@ -100,6 +104,9 @@ export default function FoldersView({
   const setSort = (next) => { setSortState(next); writePref(SORT_KEY, next); };
   const [view, setViewState] = useState(() => readPref(VIEW_KEY, ["grid", "list"], "grid"));
   const setView = (next) => { setViewState(next); writePref(VIEW_KEY, next); };
+  const [browse, setBrowseState] = useState(() => readPref(BROWSE_KEY, ["all", "levels"], "all"));
+  const setBrowse = (next) => { setBrowseState(next); writePref(BROWSE_KEY, next); };
+  const [level, setLevel] = useState(null);
   const [filters, setFilters] = useState({});
   const [showFilters, setShowFilters] = useState(false);
   const [menu, setMenu] = useState(null); // { folder, x, y }
@@ -114,10 +121,15 @@ export default function FoldersView({
   const sentinelRef = useRef(null);
 
   const manual = useMemo(() => (collections || []).filter((c) => c.kind === "manual"), [collections]);
-  const cards = useMemo(
-    () => visibleFolderCards(collections, { sort, query, filters, locale }),
-    [collections, sort, query, filters, locale],
-  );
+  // Level by level, the collections right in the one on screen; a search
+  // looks everywhere. A level that went away is the top again.
+  const currentLevel = browse === "levels" && level && manual.some((c) => c.collection_id === level) ? level : null;
+  const byLevel = browse === "levels" && !query.trim();
+  const cards = useMemo(() => {
+    const all = visibleFolderCards(collections, { sort, query, filters, locale });
+    return byLevel ? all.filter((c) => parentIdOf(collections, c.collection_id) === currentLevel) : all;
+  }, [collections, sort, query, filters, locale, byLevel, currentLevel]);
+  const hasKids = (id) => manual.some((c) => c.parent_collection_id === id);
   const filterCount = folderFilterCount(filters);
   const counts = useMemo(() => statusCounts(collections, { sort, query, filters, locale }), [collections, sort, query, filters, locale]);
   const byId = useMemo(() => new Map(manual.map((c) => [c.collection_id, c])), [manual]);
@@ -134,12 +146,28 @@ export default function FoldersView({
     order: cards.map((c) => c.collection_id),
     known: byId,
     busy: !!editingId || !!creating,
-    keys: { onOpen: (id) => onOpenFolder?.(id), onDelete: (ids) => void deleteFolders(ids) },
+    keys: {
+      onOpen: (id) => onOpenFolder?.(id),
+      onDelete: (ids) => void deleteFolders(ids),
+      // ⌘↓ goes into the selected collection, ⌘↑ back up a level (Finder's keys).
+      onKey: (event, chosen) => {
+        if (!byLevel || !(event.metaKey || event.ctrlKey)) return false;
+        if (event.key === "ArrowDown" && chosen.length === 1 && hasKids(chosen[0])) { event.preventDefault(); enter(chosen[0]); return true; }
+        if (event.key === "ArrowUp" && currentLevel) { event.preventDefault(); enter(parentIdOf(collections, currentLevel)); return true; }
+        return false;
+      },
+    },
   });
   const { selected } = selection;
   const selectedPhotos = selectedPhotoCount(manual, selected);
 
-  useEffect(() => { setVisibleCount(PAGE_SIZE); }, [query, sort, filters, view]);
+  useEffect(() => { setVisibleCount(PAGE_SIZE); }, [query, sort, filters, view, browse, currentLevel]);
+  function enter(id) {
+    setLevel(id || null);
+    selection.clear();
+    scrollRef.current?.scrollTo({ top: 0 });
+  }
+  const trail = byLevel && currentLevel ? [...ancestorIds(collections, currentLevel).reverse(), currentLevel].map((id) => byId.get(id)).filter(Boolean) : [];
   const visible = cards.slice(0, visibleCount);
   const hasMore = cards.length > visibleCount;
   useEffect(() => {
@@ -298,7 +326,13 @@ export default function FoldersView({
     role: "button",
     tabIndex: 0,
     onClick: (event) => { if (!event.target.closest("button, input")) select(folder.collection_id, event); },
-    onDoubleClick: (event) => { if (!event.target.closest("button, input")) onOpenFolder?.(folder.collection_id); },
+    // Level by level, a double click goes into a collection with others inside
+    // (as in Finder); otherwise it opens in the gallery.
+    onDoubleClick: (event) => {
+      if (event.target.closest("button, input")) return;
+      if (byLevel && hasKids(folder.collection_id)) enter(folder.collection_id);
+      else onOpenFolder?.(folder.collection_id);
+    },
     onContextMenu: (event) => openMenu(folder, event),
     onKeyDown: (event) => {
       if (event.target !== event.currentTarget) return;
@@ -309,7 +343,7 @@ export default function FoldersView({
   return (
     <div data-testid="workspace-split" className="library-view relative flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="app-toolbar library-toolbar relative z-50 flex h-11 items-center gap-1 bg-chrome px-2.5">
-        <IconButton title={t("folders.newFolder")} aria-label={t("folders.newFolder")} data-testid="folders-new" onClick={() => { setCreating({ parentId: null }); scrollRef.current?.scrollTo({ top: 0 }); }}>
+        <IconButton title={t("folders.newFolder")} aria-label={t("folders.newFolder")} data-testid="folders-new" onClick={() => { setCreating({ parentId: byLevel ? currentLevel : null }); scrollRef.current?.scrollTo({ top: 0 }); }}>
           <Plus className="h-4 w-4 stroke-[1.8]" />
         </IconButton>
         {tabs ? (
@@ -338,6 +372,17 @@ export default function FoldersView({
         </label>
 
         <SortDropdown sort={sort} setSort={setSort} />
+
+        <IconButton
+          title={t("manager.byLevel")}
+          aria-label={t("manager.byLevel")}
+          aria-pressed={browse === "levels"}
+          data-testid="folders-by-level"
+          className={browse === "levels" ? "bg-selected text-accent" : ""}
+          onClick={() => { setBrowse(browse === "levels" ? "all" : "levels"); setLevel(null); selection.clear(); }}
+        >
+          <FolderTree className="h-3.5 w-3.5 stroke-[1.8]" />
+        </IconButton>
 
         {/* Not `toolbar-modes`: the skin hides that class on a narrow toolbar
             (index.css container query), and this toggle must stay reachable.
@@ -410,6 +455,31 @@ export default function FoldersView({
         {...pageDropProps}
         className={cx("min-h-0 flex-1 overflow-y-auto p-6 pb-24", importDrop === "page" && "ring-2 ring-inset ring-accent/45")}
       >
+        {byLevel && (
+          <nav data-testid="folders-trail" aria-label={t("manager.trail")} className="-mt-2 mb-4 flex h-8 items-center gap-1 text-[12px]">
+            <button type="button" data-trail-level="" onClick={() => enter(null)} className={cx("rounded px-1.5 py-0.5 transition-colors hover:bg-hover", currentLevel ? "text-muted hover:text-text" : "text-text")}>
+              {t("folders.allCollections")}
+            </button>
+            {trail.map((folder, index) => (
+              <span key={folder.collection_id} className="flex min-w-0 items-center gap-1">
+                <ChevronRight className="h-3 w-3 shrink-0 text-muted2" />
+                <button
+                  type="button"
+                  data-trail-level={folder.collection_id}
+                  onClick={() => enter(folder.collection_id)}
+                  className={cx("truncate rounded px-1.5 py-0.5 transition-colors hover:bg-hover", index === trail.length - 1 ? "text-text" : "text-muted hover:text-text")}
+                >
+                  {folder.name}
+                </button>
+              </span>
+            ))}
+            {currentLevel && (
+              <Button variant="secondary" size="sm" className="ml-auto" data-testid="folders-open-level" onClick={() => onOpenFolder?.(currentLevel)}>
+                <FolderOpen className="mr-1.5 h-3 w-3" />{t("folders.open")}
+              </Button>
+            )}
+          </nav>
+        )}
         {creating && (
           <div className="mb-4 max-w-[320px]" data-testid="folders-create" data-parent-id={creating.parentId || undefined}>
             {creating.parentId && byId.get(creating.parentId) && (
@@ -480,9 +550,12 @@ export default function FoldersView({
                   </div>
                   <div className="mt-2 min-w-0">
                     {editingId === folder.collection_id ? nameEditor(folder) : (
-                      <div data-folder-name="true" className="truncate text-[13px] text-text" title={folder.name}>{folder.name}</div>
+                      <div className="flex min-w-0 items-center gap-1">
+                        <div data-folder-name="true" className="truncate text-[13px] text-text" title={folder.name}>{folder.name}</div>
+                        {byLevel && hasKids(folder.collection_id) && <ChevronRight data-has-collections="true" className="h-3 w-3 shrink-0 text-muted2" />}
+                      </div>
                     )}
-                    {locationOf(folder) && (
+                    {!byLevel && locationOf(folder) && (
                       <div data-folder-location="true" className="truncate text-[10px] text-muted2" title={locationOf(folder)}>{locationOf(folder)}</div>
                     )}
                     <div data-folder-meta="true" className="mt-0.5 truncate text-[11px] text-muted2">{metaLine(folder)}</div>

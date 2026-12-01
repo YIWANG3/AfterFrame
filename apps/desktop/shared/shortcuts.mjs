@@ -55,6 +55,8 @@ export const SHORTCUT_ACTIONS = [
   { id: "photo.deleteRejected", group: "organize", scope: "library", defaults: ["Mod+Backspace"] },
   // Lightroom's target collection: the folder last made or last added to.
   { id: "folder.addToTarget", group: "organize", scope: "library", defaults: ["KeyB"], advance: true },
+  // Inside a collection: to the one it sits in (Finder's ⌘↑).
+  { id: "folder.up", group: "browse", scope: "gallery", defaults: ["Mod+ArrowUp"] },
 
   { id: "select.all", group: "browse", scope: "gallery", defaults: ["Mod+KeyA"], menu: "edit:select-all" },
   { id: "select.none", group: "browse", scope: "gallery", defaults: ["Mod+KeyD"] },

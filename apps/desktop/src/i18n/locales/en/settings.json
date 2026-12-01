@@ -427,7 +427,8 @@
         "deleteRejected": "Delete Rejected Photos…"
       },
       "folder": {
-        "addToTarget": "Add to Target Collection"
+        "addToTarget": "Add to Target Collection",
+        "up": "Up to the Enclosing Collection"
       },
       "select": {
         "all": "Select All",

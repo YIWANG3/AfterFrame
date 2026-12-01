@@ -426,7 +426,8 @@
         "deleteRejected": "删除排除的照片…"
       },
       "folder": {
-        "addToTarget": "加入目标合集"
+        "addToTarget": "加入目标合集",
+        "up": "回到上一层合集"
       },
       "select": {
         "all": "全选",
