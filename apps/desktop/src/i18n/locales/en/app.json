@@ -8,6 +8,13 @@
     "failed": "Could not show this photo in All Assets"
   },
   "folderOrderFailed": "Could not save collection order",
+  "foldersMovedTo_one": "Moved {{count}} collection into “{{name}}”",
+  "foldersMovedTo_other": "Moved {{count}} collections into “{{name}}”",
+  "foldersMovedToTop_one": "Moved {{count}} collection to the top level",
+  "foldersMovedToTop_other": "Moved {{count}} collections to the top level",
+  "folderNameRepeats": "There is already a collection called “{{name}}” here",
+  "folderNameRepeatsHere": "One called “{{name}}” was already there.",
+  "undoMove": "Undo",
   "ratingFailed": "Could not save rating",
   "drop": {
     "title": "Drop to import",

@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, Fragment } from "react";
 import { useTranslation } from "react-i18next";
 import api from "../api";
-import { Images, Clock, Star, Copy, FolderInput, FolderPlus, FolderCog, Trash2, Pencil, Sparkles, UsersRound, Image as ImageIcon, List, Compass, Search, ChevronDown, ChevronRight, X, Tags, BarChart3, Album, EyeOff, Settings2, Plus } from "lucide-react";
+import { Images, Clock, Star, Copy, CornerDownRight, FolderInput, FolderPlus, FolderCog, Trash2, Pencil, Sparkles, UsersRound, Image as ImageIcon, List, Compass, Search, ChevronDown, ChevronRight, X, Tags, BarChart3, Album, EyeOff, Settings2, Plus } from "lucide-react";
 import { DesktopHint, LOCKED_HINT_KEY } from "./DesktopOnly";
 import { baseName, browseCount, formatTimestamp, navItems, localFileUrl } from "../utils/format";
 import SmartCollections from "./SmartCollections";
@@ -16,6 +16,8 @@ import { useSectionFloors } from "./sidebarSectionFloors";
 import { shortcutLabel, useShortcuts } from "../shortcuts/store";
 import { FOLDER_SORTS, canReorderFolders } from "./folderList";
 import { ancestorIds, canDropInto, parentIdOf, siblingIds, visibleTreeRows } from "./folderTree";
+import CollectionMoveMenu from "./CollectionMoveMenu";
+import { draggedCollections, endCollectionDrag, startCollectionDrag } from "./collectionDrag";
 // The feature modules' library views (manifest `sidebarView`), listed below the browse rows.
 import { sidebarViews } from "../../features/index.js";
 
@@ -58,6 +60,11 @@ export default function Sidebar({
   onCreateCollection,
   // (collectionId, parentId): into that folder, or to the top level with null.
   onMoveCollection,
+  // (collectionIds, parentId): several at once, as one move with Undo
+  // (useCollections.js moveCollections).
+  onMoveCollections,
+  // (collectionIds): asks, then deletes them (App.jsx deleteFolders).
+  onDeleteCollections,
   // (collectionIds, parentId): the order of one level.
   onReorderCollections,
   reorderingCollections = false,
@@ -177,7 +184,15 @@ export default function Sidebar({
   const [revealFolderId, setRevealFolderId] = useState(null);
   const [editingId, setEditingId] = useState(null);
   const [dropTargetId, setDropTargetId] = useState(null);
-  const [draggingFolderId, setDraggingFolderId] = useState(null);
+  // The collections being dragged (a selection drags whole; collectionDrag.js
+  // also carries a drag from the manager page's cards).
+  const [draggingIds, setDraggingIds] = useState([]);
+  const draggingFolderId = draggingIds[0] || null;
+  const dragIdsOf = (event) => (draggingIds.length ? draggingIds : draggedCollections(event));
+  // Rows chosen with ⌘ / Shift (a plain click opens one, as before).
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const anchorRef = useRef(null);
+  const [moveMenu, setMoveMenu] = useState(null); // { sourceIds, x, y }
   // { id, mode: "before" | "after" | "into" } while a folder drags over a row.
   const [folderInsertion, setFolderInsertion] = useState(null);
   // A folder dragged over the top-level drop zone.
@@ -213,6 +228,15 @@ export default function Sidebar({
     row.scrollIntoView?.({ block: "nearest" });
     setRevealFolderId(null);
   }, [revealFolderId, collections]);
+  // A drag that ends anywhere ends here too (one from the manager page's
+  // cards never sends this tree its dragend).
+  useEffect(() => {
+    if (!draggingIds.length) return undefined;
+    const end = () => setTimeout(endFolderDrag, 0);
+    window.addEventListener("dragend", end);
+    window.addEventListener("drop", end);
+    return () => { window.removeEventListener("dragend", end); window.removeEventListener("drop", end); };
+  }, [draggingIds.length]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!draggingFolderId) return undefined;
     let frame;
@@ -242,7 +266,8 @@ export default function Sidebar({
 
   function endFolderDrag() {
     clearHoverExpand();
-    setDraggingFolderId(null);
+    setDraggingIds([]);
+    endCollectionDrag();
     setFolderInsertion(null);
     setRootDrop(false);
     folderScrollSpeed.current = 0;
@@ -251,22 +276,27 @@ export default function Sidebar({
   // Where a dragged folder would land on this row: the top and bottom
   // quarters put it before or after (custom order only), the middle puts it
   // inside. Nothing where it cannot go (itself, a folder under it).
+  // Several dragged together only go inside a row.
   function folderDestination(event, row) {
-    if (!draggingFolderId) return null;
+    const ids = dragIdsOf(event);
+    if (!ids.length) return null;
     const id = row.folder.collection_id;
     const rect = event.currentTarget.getBoundingClientRect();
     const ratio = (event.clientY - rect.top) / Math.max(1, rect.height);
-    if (reorderable && ratio < 0.25) return { id, mode: "before" };
-    if (reorderable && ratio > 0.75) return { id, mode: "after" };
-    return canDropInto(collections, draggingFolderId, id) ? { id, mode: "into" } : null;
+    if (ids.length === 1 && reorderable && ratio < 0.25) return { id, mode: "before" };
+    if (ids.length === 1 && reorderable && ratio > 0.75) return { id, mode: "after" };
+    return ids.every((source) => canDropInto(collections, source, id)) ? { id, mode: "into" } : null;
   }
 
-  async function moveFolder(sourceId, destination) {
-    if (!destination || sourceId === destination.id) return;
+  async function moveFolder(sourceIds, destination) {
+    const ids = Array.isArray(sourceIds) ? sourceIds : [sourceIds];
+    if (!destination || ids.includes(destination.id)) return;
     if (destination.mode === "into") {
-      if (await onMoveCollection?.(sourceId, destination.id)) expand([destination.id]);
+      if (onMoveCollections ? await onMoveCollections(ids, destination.id) : await onMoveCollection?.(ids[0], destination.id)) expand([destination.id]);
       return;
     }
+    if (ids.length !== 1) return;
+    const [sourceId] = ids;
     if (!reorderable) return;
     // Before / after a row of another level: the folder joins that level first.
     const parentId = parentIdOf(collections, destination.id);
@@ -282,9 +312,42 @@ export default function Sidebar({
     if (!unchanged) void onReorderCollections?.(ordered, parentId);
   }
 
-  function moveToRoot(sourceId) {
-    if (sourceId && parentIdOf(collections, sourceId) !== null) void onMoveCollection?.(sourceId, null);
+  function moveToRoot(sourceIds) {
+    const ids = (Array.isArray(sourceIds) ? sourceIds : [sourceIds]).filter((id) => id && parentIdOf(collections, id) !== null);
+    if (!ids.length) return;
+    if (onMoveCollections) void onMoveCollections(ids, null);
+    else void onMoveCollection?.(ids[0], null);
   }
+
+  // The chosen rows in the tree's order (a plain click chooses none).
+  const chosenIds = treeRows.map((row) => row.folder.collection_id).filter((id) => selectedIds.has(id));
+  // What a row's menu, keys or drag act on: the selection it is part of, or itself.
+  const targetsOf = (id) => (selectedIds.size > 1 && selectedIds.has(id) ? chosenIds : [id]);
+  // ⌘ / Ctrl adds or takes one away, Shift takes the range from the last one
+  // chosen, in the tree's order. True when the click only chose.
+  function chooseRow(id, event) {
+    if (event.metaKey || event.ctrlKey) {
+      setSelectedIds((current) => {
+        const next = new Set(current.size ? current : (activeCollectionId ? [activeCollectionId] : []));
+        if (next.has(id)) next.delete(id); else next.add(id);
+        return next;
+      });
+      anchorRef.current = id;
+      return true;
+    }
+    if (event.shiftKey) {
+      const order = treeRows.map((row) => row.folder.collection_id);
+      const from = order.indexOf(anchorRef.current ?? activeCollectionId);
+      const to = order.indexOf(id);
+      if (from < 0 || to < 0) return false;
+      setSelectedIds(new Set(order.slice(Math.min(from, to), Math.max(from, to) + 1)));
+      return true;
+    }
+    setSelectedIds(new Set());
+    anchorRef.current = id;
+    return false;
+  }
+  const deleteMany = (ids) => (ids.length > 1 && onDeleteCollections ? onDeleteCollections(ids) : onDeleteCollection?.(ids[0]));
 
   // The app asks what it must (App.jsx deleteFolders): about the folders
   // inside, which go with it, and about the photos only this folder holds.
@@ -297,8 +360,12 @@ export default function Sidebar({
   // their way out and back: those carry asset ids, and are read first).
   const filesDragged = (event) => !!onImportInto && !readDraggedAssetIds(event).length
     && !!event.dataTransfer?.types?.includes?.("Files");
-  // A folder row's actions, in its right-click menu.
-  const folderMenuItems = (col) => [
+  // A folder row's actions, in its right-click menu. On one of several chosen
+  // rows: what can be done to all of them.
+  const folderMenuItems = (col) => (targetsOf(col.collection_id).length > 1 ? [
+    onMoveCollections && { key: "move", icon: CornerDownRight, label: t("folders.moveTo"), onClick: () => setMoveMenu({ sourceIds: targetsOf(col.collection_id), x: rowMenu?.x || 0, y: rowMenu?.y || 0 }) },
+    { key: "delete", icon: Trash2, label: t("folders.deleteConfirmActionMany", { count: targetsOf(col.collection_id).length }), danger: true, onClick: () => void deleteMany(targetsOf(col.collection_id)) },
+  ].filter(Boolean) : [
     {
       key: "new-subfolder",
       icon: FolderPlus,
@@ -316,8 +383,9 @@ export default function Sidebar({
     onTransferCollection && { key: "copy-files", icon: Copy, label: t("sidebar.copyFilesTo"), onClick: () => void onTransferCollection(col.collection_id, "copy") },
     onTransferCollection && { key: "move-files", icon: FolderInput, label: t("sidebar.moveFilesTo"), onClick: () => void onTransferCollection(col.collection_id, "move") },
     { key: "rename", icon: Pencil, label: t("sidebar.rename"), onClick: () => setEditingId(col.collection_id) },
+    onMoveCollections && { key: "move", icon: CornerDownRight, label: t("folders.moveTo"), onClick: () => setMoveMenu({ sourceIds: [col.collection_id], x: rowMenu?.x || 0, y: rowMenu?.y || 0 }) },
     { key: "delete", icon: Trash2, label: t("sidebar.delete"), danger: true, onClick: () => void deleteFolder(col) },
-  ].filter(Boolean);
+  ].filter(Boolean));
 
   const droppedPaths = (event) => [...(event.dataTransfer?.files || [])]
     .map((file) => api.getPathForFile?.(file) || file.path).filter(Boolean);
@@ -509,7 +577,8 @@ export default function Sidebar({
               : ""}
             data-folder-root-drop={draggingFolderId ? "true" : undefined}
             onDragOver={(event) => {
-              if (!draggingFolderId || parentIdOf(collections, draggingFolderId) === null) return;
+              const ids = dragIdsOf(event);
+              if (!ids.length || ids.every((id) => parentIdOf(collections, id) === null)) return;
               event.preventDefault();
               event.dataTransfer.dropEffect = "move";
               setFolderInsertion(null);
@@ -517,11 +586,11 @@ export default function Sidebar({
             }}
             onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setRootDrop(false); }}
             onDrop={(event) => {
-              if (!draggingFolderId) return;
+              const ids = dragIdsOf(event);
+              if (!ids.length) return;
               event.preventDefault();
-              const source = draggingFolderId;
               endFolderDrag();
-              moveToRoot(source);
+              moveToRoot(ids);
             }}
           >
               <button
@@ -597,7 +666,10 @@ export default function Sidebar({
             ref={folderScrollRef}
             data-testid="sidebar-folder-scroll"
             onDragOver={(event) => {
-              if (!draggingFolderId) return;
+              const ids = dragIdsOf(event);
+              if (!ids.length) return;
+              // A drag from the manager page's cards: this tree takes it up.
+              if (!draggingIds.length) setDraggingIds(ids);
               event.preventDefault();
               const rect = event.currentTarget.getBoundingClientRect();
               folderScrollSpeed.current = event.clientY < rect.top + 32 ? -7 : event.clientY > rect.bottom - 32 ? 7 : 0;
@@ -717,6 +789,7 @@ export default function Sidebar({
                   data-folder-children={hasChildren ? "true" : undefined}
                   data-folder-expanded={hasChildren ? (expanded ? "true" : "false") : undefined}
                   data-target-folder={targetFolderId === col.collection_id ? "true" : undefined}
+                  data-selected={selectedIds.has(col.collection_id) ? "true" : undefined}
                   data-folder-insertion={folderInsertion?.id === col.collection_id ? folderInsertion.mode : undefined}
                   draggable={!folderQuery.trim() && !reorderingCollections}
                   title={reorderTitle}
@@ -726,19 +799,48 @@ export default function Sidebar({
                       event.preventDefault();
                       return;
                     }
-                    event.dataTransfer.setData("application/x-afterframe-folder", col.collection_id);
-                    event.dataTransfer.effectAllowed = "move";
+                    // A chosen row drags the whole choice.
+                    const ids = targetsOf(col.collection_id);
+                    startCollectionDrag(event.dataTransfer, ids);
                     setDropTargetId(null);
-                    setDraggingFolderId(col.collection_id);
+                    setDraggingIds(ids);
                   }}
                   onDragEnd={endFolderDrag}
-                  onClick={() => onSelectCollection?.(col.collection_id)}
+                  onClick={(event) => { if (!chooseRow(col.collection_id, event)) onSelectCollection?.(col.collection_id); }}
                   onContextMenu={(event) => {
                     event.preventDefault();
+                    // A row outside the choice is the only one the menu is for.
+                    if (!selectedIds.has(col.collection_id)) setSelectedIds(new Set());
                     setRowMenu({ col, x: event.clientX, y: event.clientY });
                   }}
                   onKeyDown={(event) => {
                     if (event.target !== event.currentTarget) return;
+                    const mod = event.metaKey || event.ctrlKey;
+                    // Finder's keys: ⌘⌫ / Delete removes, F2 renames, ⌘⇧N makes one
+                    // inside, ⌘↓ opens, ⌘↑ goes to the one it sits in; Escape
+                    // lets go of the choice.
+                    const handled = (() => {
+                      if (event.key === "Escape" && selectedIds.size) { setSelectedIds(new Set()); return true; }
+                      if (event.key === "Delete" || (mod && event.key === "Backspace")) { void deleteMany(targetsOf(col.collection_id)); return true; }
+                      if (event.key === "F2") { setEditingId(col.collection_id); return true; }
+                      if (mod && event.shiftKey && event.code === "KeyN") {
+                        closeFolderSearch();
+                        setCreatingFolder(false);
+                        expand([col.collection_id]);
+                        setCreatingUnder(col.collection_id);
+                        return true;
+                      }
+                      if (mod && event.key === "ArrowDown") { onSelectCollection?.(col.collection_id); return true; }
+                      if (mod && event.key === "ArrowUp") {
+                        const parent = parentIdOf(collections, col.collection_id);
+                        if (!parent) return true;
+                        onSelectCollection?.(parent);
+                        folderScrollRef.current?.querySelector(`[data-collection-id="${parent}"]`)?.focus();
+                        return true;
+                      }
+                      return false;
+                    })();
+                    if (handled) { event.preventDefault(); event.stopPropagation(); return; }
                     if (event.key === "Enter") onSelectCollection?.(col.collection_id);
                     if (event.key === "ArrowRight" && hasChildren && !expanded) { event.preventDefault(); expand([col.collection_id]); }
                     if (event.key === "ArrowLeft" && hasChildren && expanded) { event.preventDefault(); expand([col.collection_id], false); }
@@ -751,10 +853,10 @@ export default function Sidebar({
                     }
                   }}
                   onDragOver={(event) => {
-                    if (draggingFolderId) {
+                    if (dragIdsOf(event).length) {
                       const destination = folderDestination(event, row);
                       setRootDrop(false);
-                      if (!destination || draggingFolderId === col.collection_id) {
+                      if (!destination || dragIdsOf(event).includes(col.collection_id)) {
                         setFolderInsertion(null);
                         return;
                       }
@@ -774,7 +876,7 @@ export default function Sidebar({
                     }
                   }}
                   onDragEnter={(event) => {
-                    if (draggingFolderId) { event.preventDefault(); return; }
+                    if (dragIdsOf(event).length) { event.preventDefault(); return; }
                     if (!readDraggedAssetIds(event).length && !filesDragged(event)) return;
                     event.preventDefault();
                     setDropTargetId(col.collection_id);
@@ -787,13 +889,13 @@ export default function Sidebar({
                     }
                   }}
                   onDrop={async (event) => {
-                    if (draggingFolderId) {
+                    if (dragIdsOf(event).length) {
                       event.preventDefault();
                       event.stopPropagation();
                       const destination = folderDestination(event, row);
-                      const source = draggingFolderId;
+                      const ids = dragIdsOf(event);
                       endFolderDrag();
-                      await moveFolder(source, destination);
+                      await moveFolder(ids, destination);
                       return;
                     }
                     const assetIds = readDraggedAssetIds(event);
@@ -815,11 +917,11 @@ export default function Sidebar({
                   }}
                   className={[
                     "sidebar-folder-row relative flex w-full cursor-pointer items-center justify-between rounded-md py-1.5 pr-2.5 text-left transition-colors",
-                    draggingFolderId === col.collection_id ? "opacity-50" : "",
+                    draggingIds.includes(col.collection_id) ? "opacity-50" : "",
                     dropTargetId === col.collection_id && !active
                       ? "bg-hover text-text ring-1 ring-inset ring-accent/45"
                       : "",
-                    active
+                    active || selectedIds.has(col.collection_id)
                       ? "bg-selected text-text"
                       : "text-muted hover:bg-hover/70 hover:text-text",
                   ].join(" ")}
@@ -888,7 +990,8 @@ export default function Sidebar({
                 data-active={rootDrop ? "true" : undefined}
                 className={`mx-2.5 mt-1 rounded-md border border-dashed px-2 py-1.5 text-center text-[10px] ${rootDrop ? "border-accent/70 text-text" : "border-border/60 text-muted2"}`}
                 onDragOver={(event) => {
-                  if (!draggingFolderId || parentIdOf(collections, draggingFolderId) === null) return;
+                  const ids = dragIdsOf(event);
+                  if (!ids.length || ids.every((id) => parentIdOf(collections, id) === null)) return;
                   event.preventDefault();
                   event.dataTransfer.dropEffect = "move";
                   setFolderInsertion(null);
@@ -898,9 +1001,9 @@ export default function Sidebar({
                 onDrop={(event) => {
                   event.preventDefault();
                   event.stopPropagation();
-                  const source = draggingFolderId;
+                  const ids = dragIdsOf(event);
                   endFolderDrag();
-                  moveToRoot(source);
+                  moveToRoot(ids);
                 }}
               >
                 {t("sidebar.moveToRoot")}
@@ -953,6 +1056,16 @@ export default function Sidebar({
         />
       )}
       {rowMenu && <FaceMenu testId="sidebar-folder-menu" position={rowMenu} items={folderMenuItems(rowMenu.col)} onClose={() => setRowMenu(null)} />}
+      {moveMenu && (
+        <CollectionMoveMenu
+          testId="sidebar-move-menu"
+          position={moveMenu}
+          collections={collections}
+          sourceIds={moveMenu.sourceIds}
+          onPick={(parentId) => { setSelectedIds(new Set()); void onMoveCollections?.(moveMenu.sourceIds, parentId); }}
+          onClose={() => setMoveMenu(null)}
+        />
+      )}
 
       {api.capabilities.web && <div className="shrink-0 pt-2"><DesktopHint /></div>}
     </aside>

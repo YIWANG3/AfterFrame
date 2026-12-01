@@ -8,6 +8,11 @@
     "failed": "无法在全部素材中定位这张照片"
   },
   "folderOrderFailed": "无法保存合集顺序",
+  "foldersMovedTo_other": "已把 {{count}} 个合集移到「{{name}}」",
+  "foldersMovedToTop_other": "已把 {{count}} 个合集移到顶层",
+  "folderNameRepeats": "这一层已经有叫「{{name}}」的合集",
+  "folderNameRepeatsHere": "那里已经有一个叫「{{name}}」的合集。",
+  "undoMove": "撤销",
   "ratingFailed": "评分保存失败",
   "drop": {
     "title": "拖放以导入",

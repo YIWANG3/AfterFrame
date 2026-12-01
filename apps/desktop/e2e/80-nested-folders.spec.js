@@ -113,8 +113,9 @@ test("a subfolder is made from a row; the tree opens and closes", async () => {
   // A row's actions are in its right-click menu, and nowhere on the row.
   await expect(row("Kyoto").locator("button")).toHaveCount(0);
   await row("Kyoto").click({ button: "right" });
-  // New Subcollection, Copy Files To…, Move Files To…, Annotate, Rename, Delete.
-  await expect(w().getByTestId("sidebar-folder-menu").locator("[data-menu-item]")).toHaveCount(6);
+  // New Subcollection, Copy Files To…, Move Files To…, Annotate, Rename,
+  // Move to… (e2e/119), Delete.
+  await expect(w().getByTestId("sidebar-folder-menu").locator("[data-menu-item]")).toHaveCount(7);
   await w().keyboard.press("Escape");
   await expect(w().getByTestId("sidebar-folder-menu")).toHaveCount(0);
   expect(tree.Japan.parent_collection_id).toBe(tree.Trips.collection_id);
@@ -210,13 +211,13 @@ test("the right-click submenu and the folder page reach nested folders", async (
   await expect(card("Trips").locator("[data-folder-location]")).toHaveCount(0);
   // Move to… the top level, then back under Japan.
   await card("Kyoto").click({ button: "right" });
-  await w().getByRole("button", { name: "Move to…" }).click();
+  await w().locator("[data-menu-item='move']").click();
   await w().locator("[data-testid='folders-move-menu'] [data-move-target='root']").click();
   await expect(card("Kyoto").locator("[data-folder-location]")).toHaveCount(0, { timeout: 10_000 });
   const tree = await folders();
   expect(tree.Kyoto.parent_collection_id).toBeNull();
   await card("Kyoto").click({ button: "right" });
-  await w().getByRole("button", { name: "Move to…" }).click();
+  await w().locator("[data-menu-item='move']").click();
   await w().locator(`[data-testid='folders-move-menu'] [data-move-target='${tree.Japan.collection_id}']`).click();
   await expect(card("Kyoto").locator("[data-folder-location]")).toHaveText("Trips / Japan", { timeout: 10_000 });
   // The list view says where each folder sits.
@@ -244,7 +245,7 @@ test("moving a folder together with one under it keeps the one under it in place
   await card("Kyoto").click({ modifiers: ["ControlOrMeta"] });
   await expect(w().getByTestId("folders-selection-bar")).toContainText("2");
   await card("Japan").click({ button: "right" });
-  await w().getByRole("button", { name: "Move to…" }).click();
+  await w().locator("[data-menu-item='move']").click();
   await w().locator(`[data-testid='folders-move-menu'] [data-move-target='${tree.Europe.collection_id}']`).click();
   await expect(card("Japan").locator("[data-folder-location]")).toHaveText("Europe", { timeout: 10_000 });
   await expect(card("Kyoto").locator("[data-folder-location]")).toHaveText("Europe / Japan");
@@ -255,7 +256,7 @@ test("moving a folder together with one under it keeps the one under it in place
   await w().keyboard.press("Escape");
   await expect(w().getByTestId("folders-selection-bar")).toHaveCount(0);
   await card("Japan").click({ button: "right" });
-  await w().getByRole("button", { name: "Move to…" }).click();
+  await w().locator("[data-menu-item='move']").click();
   await w().locator(`[data-testid='folders-move-menu'] [data-move-target='${tree.Trips.collection_id}']`).click();
   await expect(card("Japan").locator("[data-folder-location]")).toHaveText("Trips", { timeout: 10_000 });
   await w().keyboard.press("Escape");
