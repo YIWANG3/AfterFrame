@@ -41,6 +41,18 @@ async function drag(from, to, steps = 12) {
   await ctx.window.mouse.up();
 }
 
+// A slider the pointer dragged gives its focus up once the drag is handled
+// (ui/pointerFocus.js): on a timer, or before the next key if a key comes
+// first. On a busy runner input and test commands go ahead of timers, and the
+// give-up was still pending when a test focused the slider itself: the first
+// key then took that focus away, and both arrow keys reached the page instead
+// (CI, 2026-12-01). Wait for the give-up, then focus the slider.
+async function focusAfterDrag(slider) {
+  await expect.poll(() => slider.evaluate((el) => document.activeElement === el), { timeout: 5_000 }).toBe(false);
+  await slider.focus();
+  await expect.poll(() => slider.evaluate((el) => document.activeElement === el)).toBe(true);
+}
+
 test.beforeAll(async () => {
   fixturePath = await ensureFixture();
   ctx = await launchApp({ testName: "crop-mouse" });
@@ -202,7 +214,7 @@ test("a zoom slider drag is one undo step, and Undo goes back to before it", asy
   // A key press on the slider is a step of its own. It steps from the value
   // the slider shows, which the undo's render sets a task later than the
   // state: wait for it.
-  await slider.focus();
+  await focusAfterDrag(slider);
   await expect.poll(() => slider.evaluate((el) => Number(el.value))).toBeCloseTo(before.imageZoom, 2);
   const keyed = await state();
   const shown = await slider.evaluate((el) => Number(el.value));
@@ -219,7 +231,14 @@ test("a zoom slider drag is one undo step, and Undo goes back to before it", asy
 // differs from the step it restored.
 test("a key released on the focused zoom slider keeps the redo steps", async () => {
   const slider = ctx.window.getByRole("slider", { name: /image scale/i });
-  expect(Math.abs((await state()).freeAngle)).toBeGreaterThan(1); // turned by the angle ruler test
+  // Turned by the angle ruler test when the spec runs in order. Run on its
+  // own (a retry starts the editor afresh) it turns the photo itself.
+  if (Math.abs((await state()).freeAngle) <= 1) {
+    const ruler = await ctx.window.getByTestId("angle-ruler").boundingBox();
+    const centre = { x: ruler.x + ruler.width / 2, y: ruler.y + ruler.height / 2 };
+    await drag(centre, { x: centre.x + 50, y: centre.y });
+  }
+  expect(Math.abs((await state()).freeAngle)).toBeGreaterThan(1);
   await ctx.window.getByRole("button", { name: "Flip H" }).click();
   await expect.poll(async () => (await state()).flipX).toBe(true);
   const box = await slider.boundingBox();
@@ -247,7 +266,7 @@ test("a key released on the focused zoom slider keeps the redo steps", async () 
   const redone = await state();
   expect(redone.historyLength).toBe(zoomed.historyLength);
 
-  await slider.focus();
+  await focusAfterDrag(slider);
   await ctx.window.keyboard.press("Shift");
   await ctx.window.keyboard.press("Meta");
   const released = await state();
