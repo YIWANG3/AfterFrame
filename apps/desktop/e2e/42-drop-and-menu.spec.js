@@ -105,6 +105,7 @@ test("Edit › Copy and ⌘C put the selected photos on the clipboard as files, 
 });
 
 test("⌘C in a text field still copies the text, not the selected photos", async () => {
+  const all = await cards().count();
   await cards().nth(0).click();
   const search = ctx.window.getByPlaceholder("Search");
   await search.fill("copy me");
@@ -117,7 +118,11 @@ test("⌘C in a text field still copies the text, not the selected photos", asyn
   await clickMenu("Edit", "Copy");
   await expect.poll(() => ctx.app.evaluate(({ clipboard }) => clipboard.readText())).toBe("copy me");
   await expect(copiedToast()).toHaveCount(0);
+  // "copy me" matches nothing. Clearing it fetches the gallery again, and the
+  // next test counts the cards: wait for them all to be back (CI read 0 there
+  // and then got 14 from Refresh, 2026-12-01).
   await search.fill("");
+  await expect(cards()).toHaveCount(all);
   await ctx.window.keyboard.press("Escape");
   await ctx.app.evaluate(({ clipboard }) => clipboard.clear());
 });
