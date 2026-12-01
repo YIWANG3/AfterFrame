@@ -48,7 +48,8 @@ import { sidebarViews } from "../features/index.js";
 import { useView as useStickerView } from "../features/sticker/renderer/index.js";
 import PeopleView from "./components/PeopleView";
 import FoldersView from "./components/FoldersView";
-import { ancestorIds, descendantIds, flattenForPicker, pathOf } from "./components/folderTree";
+import { ancestorIds, descendantIds, flattenForPicker, parentIdOf, pathOf } from "./components/folderTree";
+import SubcollectionStrip from "./components/SubcollectionStrip";
 import PeopleInspector from "./components/PeopleInspector";
 import usePeopleGroups from "./hooks/usePeopleGroups";
 import DesignSystemPanel from "./components/DesignSystemPanel";
@@ -1309,6 +1310,12 @@ export default function App() {
       case "photo.deleteRejected":
         void deleteRejected();
         return true;
+      case "folder.up": {
+        const parent = workspace.activeCollectionId ? parentIdOf(workspace.collections, workspace.activeCollectionId) : null;
+        if (!parent) return false;
+        workspace.selectCollection(parent);
+        return true;
+      }
       case "folder.addToTarget": {
         const ids = keyTargets();
         if (!ids.length) return false;
@@ -1627,6 +1634,11 @@ export default function App() {
           ) : (
             <>
               <Toolbar
+                titleTrail={workspace.activeCollectionId
+                  ? [...ancestorIds(workspace.collections, workspace.activeCollectionId).reverse(), workspace.activeCollectionId]
+                    .map((id) => ({ id, name: workspace.collections.find((c) => c.collection_id === id)?.name || "" }))
+                  : null}
+                onOpenTrail={(id) => workspace.selectCollection(id)}
                 title={workspace.activeCollectionId
                   ? (pathOf(workspace.collections, workspace.activeCollectionId) || "Folder")
                   : workspace.activeFolderPath ? folderName(workspace.activeFolderPath)
@@ -1769,6 +1781,14 @@ export default function App() {
                 )}
                 <div className="min-h-0 overflow-hidden">
                 <Gallery
+                  header={workspace.activeCollectionId && descendantIds(workspace.collections, workspace.activeCollectionId).length ? (
+                    <SubcollectionStrip
+                      collections={workspace.collections}
+                      parentId={workspace.activeCollectionId}
+                      onOpen={(id) => workspace.selectCollection(id)}
+                      onAddPhotos={workspace.addToCollection}
+                    />
+                  ) : null}
                   items={currentItems}
                   selectedAssetId={workspace.selectedAssetId}
                   revealAssetRequest={workspace.revealAssetRequest}

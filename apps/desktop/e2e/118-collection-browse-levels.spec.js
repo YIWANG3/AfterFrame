@@ -1,0 +1,142 @@
+// Browsing nested collections the way a file manager browses folders: inside
+// a collection, the ones under it come first above its photos (cover, name,
+// count; a click opens one, photos dropped on one join it); the toolbar's
+// title is the way back up (each level above is a link), and ⌘↑ goes up one.
+
+const { test, expect } = require("@playwright/test");
+const { launchApp, closeApp, callTool: mcpTool, galleryCards } = require("./helpers/app");
+
+let ctx;
+let assets;
+let ids;
+const w = () => ctx.window;
+const callTool = (name, args) => mcpTool(ctx.mcpPort, name, args);
+const scroll = () => w().getByTestId("sidebar-folder-scroll");
+const row = (name) => scroll().locator("[data-collection-id]").filter({ has: w().locator("span.truncate", { hasText: new RegExp(`^${name}$`) }) });
+const cards = () => galleryCards(w());
+const strip = () => w().locator("[data-subcollections]");
+const sub = (name) => strip().locator("[data-subcollection-id]").filter({ has: w().locator("[data-subcollection-name]", { hasText: new RegExp(`^${name}$`) }) });
+const title = () => w().getByTestId("gallery-title");
+const mod = process.platform === "darwin" ? "Meta" : "Control";
+
+test.beforeAll(async () => {
+  ctx = await launchApp({ testName: "collection-browse-levels" });
+  await expect(cards().first()).toBeVisible({ timeout: 15_000 });
+  ({ assets } = await callTool("search_assets", { limit: 4, sort: "captured-desc" }));
+  // Trips (0) › Japan (1) › Kyoto (2); Trips › Europe (empty); Archive › 2024 (3).
+  const make = async (name, parent) => (await callTool("manage_collections", { action: "create", name, ...(parent ? { parent_id: parent } : {}) })).collection_id;
+  ids = {};
+  ids.trips = await make("Trips");
+  ids.japan = await make("Japan", ids.trips);
+  ids.kyoto = await make("Kyoto", ids.japan);
+  ids.europe = await make("Europe", ids.trips);
+  ids.archive = await make("Archive");
+  ids.y2024 = await make("2024", ids.archive);
+  const add = (id, index) => callTool("manage_collections", { action: "add_items", collection_id: id, asset_ids: [assets[index].asset_id] });
+  await add(ids.trips, 0);
+  await add(ids.japan, 1);
+  await add(ids.kyoto, 2);
+  await add(ids.y2024, 3);
+  await expect(row("Trips")).toBeVisible({ timeout: 15_000 });
+});
+
+test.afterAll(async () => {
+  if (ctx) await closeApp(ctx.app, ctx.userDataDir);
+});
+
+test("inside a collection, the ones under it come first; a click opens one", async () => {
+  await row("Trips").click();
+  await expect(cards()).toHaveCount(3, { timeout: 10_000 });
+  await expect(strip().locator("[data-subcollection-id]")).toHaveCount(2);
+  await expect(sub("Japan")).toContainText("2 items");
+  await expect(sub("Europe")).toContainText("0 items");
+  await sub("Japan").click();
+  await expect(title()).toHaveText("Trips / Japan");
+  await expect(cards()).toHaveCount(2, { timeout: 10_000 });
+  await expect(strip().locator("[data-subcollection-id]")).toHaveCount(1);
+  // A collection with none under it has no strip.
+  await sub("Kyoto").click();
+  await expect(cards()).toHaveCount(1, { timeout: 10_000 });
+  await expect(strip()).toHaveCount(0);
+});
+
+test("the title is the way back up, and ⌘↑ goes up one level", async () => {
+  await expect(title()).toHaveText("Trips / Japan / Kyoto");
+  await cards().first().click();
+  await w().keyboard.press(`${mod}+ArrowUp`);
+  await expect(title()).toHaveText("Trips / Japan", { timeout: 10_000 });
+  await title().locator(`[data-trail-id='${ids.trips}']`).click();
+  await expect(title()).toHaveText("Trips", { timeout: 10_000 });
+  await expect(cards()).toHaveCount(3, { timeout: 10_000 });
+  // At the top, ⌘↑ has nowhere to go: still Trips.
+  await cards().first().click();
+  await w().keyboard.press(`${mod}+ArrowUp`);
+  await expect(title()).toHaveText("Trips");
+});
+
+test("a photo dropped on a collection in the strip joins it", async () => {
+  const transfer = await w().evaluateHandle((id) => {
+    const data = new DataTransfer();
+    data.setData("application/x-media-workspace-asset", JSON.stringify({ assetIds: [id] }));
+    return data;
+  }, assets[0].asset_id);
+  await sub("Europe").dispatchEvent("dragover", { dataTransfer: transfer });
+  await sub("Europe").dispatchEvent("drop", { dataTransfer: transfer });
+  await transfer.dispose();
+  await expect(sub("Europe")).toContainText("1 item", { timeout: 10_000 });
+  const europe = await callTool("manage_collections", { action: "browse", collection_id: ids.europe });
+  expect(europe.assets.map((a) => a.asset_id)).toEqual([assets[0].asset_id]);
+});
+
+test("a collection holding only collections still shows them, this level only too", async () => {
+  await row("Archive").click();
+  await expect(cards()).toHaveCount(1, { timeout: 10_000 });
+  await w().getByTestId("toolbar-subfolders").click();
+  await expect(w().getByTestId("gallery-empty-here")).toBeVisible({ timeout: 10_000 });
+  await expect(sub("2024")).toBeVisible();
+  await sub("2024").click();
+  await expect(title()).toHaveText("Archive / 2024");
+  await expect(cards()).toHaveCount(1, { timeout: 10_000 });
+  await w().getByRole("button", { name: /All Assets/i }).first().click();
+  await row("Archive").click();
+  await w().getByTestId("toolbar-subfolders").click();
+});
+
+test("on the manager page, level by level: double click goes inside, the trail and ⌘↑ come back, + makes one here", async () => {
+  const card = (name) => w().locator("[data-folder-id]").filter({ has: w().locator("[data-folder-name]", { hasText: new RegExp(`^${name}$`) }) });
+  await w().getByTestId("sidebar-more-collections").click();
+  await w().getByTestId("sidebar-manage-folders").click();
+  await expect(w().getByTestId("manager-tab-collections")).toHaveAttribute("aria-selected", "true", { timeout: 10_000 });
+  await w().getByTestId("folders-by-level").click();
+  // The top: Trips and Archive, not what is inside them.
+  await expect(card("Trips")).toBeVisible();
+  await expect(card("Archive")).toBeVisible();
+  await expect(card("Japan")).toHaveCount(0);
+  await expect(card("Trips").locator("[data-has-collections]")).toHaveCount(1);
+  await card("Trips").dblclick();
+  await expect(w().getByTestId("folders-trail")).toContainText("Trips");
+  await expect(card("Japan")).toBeVisible();
+  await expect(card("Europe")).toBeVisible();
+  await expect(card("Kyoto")).toHaveCount(0);
+  // ⌘↓ into the selected one, ⌘↑ back.
+  await card("Japan").click();
+  await w().keyboard.press(`${mod}+ArrowDown`);
+  await expect(card("Kyoto")).toBeVisible();
+  await w().keyboard.press(`${mod}+ArrowUp`);
+  await expect(card("Japan")).toBeVisible();
+  // + makes the new one at this level.
+  await w().getByTestId("folders-new").click();
+  const field = w().getByTestId("folders-create").locator("input");
+  await field.fill("Asia");
+  await field.press("Enter");
+  await expect(card("Asia")).toBeVisible({ timeout: 10_000 });
+  const { collections } = await callTool("manage_collections", { action: "list" });
+  expect(collections.find((c) => c.name === "Asia").parent_collection_id).toBe(ids.trips);
+  // A search looks everywhere.
+  await w().getByPlaceholder("Search collections").fill("kyo");
+  await expect(card("Kyoto")).toBeVisible();
+  await w().getByPlaceholder("Search collections").fill("");
+  // Open: the level on screen, in the gallery.
+  await w().getByTestId("folders-open-level").click();
+  await expect(title()).toHaveText("Trips", { timeout: 10_000 });
+});

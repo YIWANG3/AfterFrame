@@ -26,6 +26,8 @@ export default function Gallery({
   loadingMore,
   hasMore,
   onLoadMore,
+  // Shown above the photos, scrolling with them (SubcollectionStrip).
+  header = null,
   displayMode,
   thumbSize,
   collections,
@@ -190,6 +192,20 @@ export default function Gallery({
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
   const [marquee, setMarquee] = useState(null);
+  // The header sits above the content box: the layouts' tops are measured
+  // from the content box, so the scroll position is taken less its height.
+  const headerRef = useRef(null);
+  const [headerHeight, setHeaderHeight] = useState(0);
+  useEffect(() => {
+    const element = headerRef.current;
+    if (!element) { setHeaderHeight(0); return undefined; }
+    const measure = () => setHeaderHeight(element.offsetHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [!!header, items.length > 0]); // eslint-disable-line react-hooks/exhaustive-deps
+  const contentScrollTop = Math.max(0, scrollTop - headerHeight);
   const selectionBaseRef = useRef([]);
   const selectedIdSet = useMemo(() => new Set(selectedAssetIds || []), [selectedAssetIds]);
   const isTileMode = displayMode === "tiles";
@@ -307,57 +323,57 @@ export default function Gallery({
     prevSelectedRef.current = selectedAssetId;
     handledRevealRef.current = revealAssetRequest;
 
-    const viewportTop = containerRef.current.scrollTop;
+    const viewportTop = containerRef.current.scrollTop - headerHeight;
     const viewportBottom = viewportTop + containerRef.current.clientHeight;
     const targetTop = target.top;
     const targetBottom = target.top + target.height;
     if (!center && targetTop >= viewportTop && targetBottom <= viewportBottom) return;
 
-    const nextScrollTop = Math.max(0, targetTop - Math.max(24, (containerRef.current.clientHeight - target.height) / 2));
+    const nextScrollTop = Math.max(0, headerHeight + targetTop - Math.max(24, (containerRef.current.clientHeight - target.height) / 2));
     // A jump into a different grid has nothing to animate from, and a smooth
     // scroll across thousands of rows would load every thumbnail on the way.
     containerRef.current.scrollTo({ top: nextScrollTop, behavior: center ? "auto" : "smooth" });
-  }, [selectedAssetId, layoutItems, revealAssetRequest]);
+  }, [selectedAssetId, layoutItems, revealAssetRequest, headerHeight]);
 
   const gridMetrics = useMemo(() => {
     if (displayMode !== "grid" || !gridLayout) return null;
-    const visTop = scrollTop - OVERSCAN_PX;
-    const visBottom = scrollTop + viewportHeight + OVERSCAN_PX;
+    const visTop = contentScrollTop - OVERSCAN_PX;
+    const visBottom = contentScrollTop + viewportHeight + OVERSCAN_PX;
     const visibleItems = gridLayout.positions.filter(
       (entry) => entry.top + entry.imgHeight + CAPTION_HEIGHT >= visTop && entry.top <= visBottom,
     );
     return { totalHeight: gridLayout.totalHeight, visibleItems };
-  }, [displayMode, gridLayout, scrollTop, viewportHeight]);
+  }, [displayMode, gridLayout, contentScrollTop, viewportHeight]);
 
   const tileMetrics = useMemo(() => {
     if (displayMode !== "tiles" || !tileLayout) return null;
-    const visTop = scrollTop - OVERSCAN_PX;
-    const visBottom = scrollTop + viewportHeight + OVERSCAN_PX;
+    const visTop = contentScrollTop - OVERSCAN_PX;
+    const visBottom = contentScrollTop + viewportHeight + OVERSCAN_PX;
     const visibleItems = tileLayout.positions.filter(
       (entry) => entry.top + entry.imgHeight >= visTop && entry.top <= visBottom,
     );
     return { totalHeight: tileLayout.totalHeight, visibleItems };
-  }, [displayMode, tileLayout, scrollTop, viewportHeight]);
+  }, [displayMode, tileLayout, contentScrollTop, viewportHeight]);
 
   const justifiedMetrics = useMemo(() => {
     if (displayMode !== "justified" || !justifiedLayoutData) return null;
-    const visTop = scrollTop - OVERSCAN_PX;
-    const visBottom = scrollTop + viewportHeight + OVERSCAN_PX;
+    const visTop = contentScrollTop - OVERSCAN_PX;
+    const visBottom = contentScrollTop + viewportHeight + OVERSCAN_PX;
     const visibleBoxes = justifiedLayoutData.positions.filter(
       (box) => box.top + box.height + CAPTION_HEIGHT >= visTop && box.top <= visBottom,
     );
     return { containerHeight: justifiedLayoutData.containerHeight, visibleBoxes };
-  }, [displayMode, justifiedLayoutData, scrollTop, viewportHeight]);
+  }, [displayMode, justifiedLayoutData, contentScrollTop, viewportHeight]);
 
   const waterfallMetrics = useMemo(() => {
     if (displayMode !== "waterfall" || !waterfallLayout) return null;
-    const visTop = scrollTop - OVERSCAN_PX;
-    const visBottom = scrollTop + viewportHeight + OVERSCAN_PX;
+    const visTop = contentScrollTop - OVERSCAN_PX;
+    const visBottom = contentScrollTop + viewportHeight + OVERSCAN_PX;
     const visibleItems = waterfallLayout.positions.filter(
       (p) => p.top + p.imgHeight + CAPTION_HEIGHT >= visTop && p.top <= visBottom,
     );
     return { totalHeight: waterfallLayout.totalHeight, visibleItems };
-  }, [displayMode, waterfallLayout, scrollTop, viewportHeight]);
+  }, [displayMode, waterfallLayout, contentScrollTop, viewportHeight]);
 
   const metrics = displayMode === "justified" ? justifiedMetrics
     : displayMode === "tiles" ? tileMetrics
@@ -444,6 +460,15 @@ export default function Gallery({
       </div>
     );
   }
+  if (!items.length && header) {
+    // A collection holding only collections: they still show, the note below.
+    return (
+      <div data-testid="gallery-scroll" className="h-full overflow-y-auto bg-app px-2 py-2">
+        <div ref={headerRef}>{header}</div>
+        <div data-testid="gallery-empty-here" className="px-1 py-6 text-[12px] text-muted2">{t("gallery.noPhotosHere")}</div>
+      </div>
+    );
+  }
   if (!items.length) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 px-6">
@@ -488,6 +513,7 @@ export default function Gallery({
       className={`h-full select-none overflow-x-hidden overflow-y-auto bg-app ${isTileMode ? "px-0 py-0" : "px-2 py-2"}`}
       style={{ scrollbarGutter: "stable" }}
     >
+      {header && <div ref={headerRef} onPointerDown={(event) => event.stopPropagation()}>{header}</div>}
       <div ref={contentRef} className="relative" style={{ height: `${totalHeight}px` }}>
         {visibleItems.map((entry) => {
           const item = entry.item;

@@ -177,6 +177,10 @@ function SortDropdown({ sort, setSort, inFolder = false }) {
 
 export default function Toolbar({
   title,
+  // Inside a nested collection: [{ id, name }] from the top down to it. The
+  // ones above are links back up (onOpenTrail(id)), Finder's path bar.
+  titleTrail = null,
+  onOpenTrail,
   query,
   setQuery,
   // Opens "Find by List…" (FindByListDialog): a client's list of picks.
@@ -290,7 +294,23 @@ export default function Toolbar({
       </div>
 
       <div className="ml-2 mr-2 min-w-0 flex-1">
-        <div data-testid="gallery-title" className="truncate text-[13px] font-semibold tracking-[-0.01em] text-text">{title}</div>
+        <div data-testid="gallery-title" className="truncate text-[13px] font-semibold tracking-[-0.01em] text-text">
+          {titleTrail?.length > 1 ? titleTrail.map((step, index) => (
+            index < titleTrail.length - 1 ? (
+              <span key={step.id}>
+                <button
+                  type="button"
+                  data-trail-id={step.id}
+                  onClick={() => onOpenTrail?.(step.id)}
+                  className="cursor-pointer rounded font-medium text-muted transition-colors hover:text-text"
+                >
+                  {step.name}
+                </button>
+                <span className="text-muted3"> / </span>
+              </span>
+            ) : <span key={step.id}>{step.name}</span>
+          )) : title}
+        </div>
       </div>
 
       <div className="toolbar-thumbsize flex h-8 items-center gap-1.5 text-muted2">
