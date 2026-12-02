@@ -66,6 +66,19 @@ jobs:
             if grep -q "PROBE HANG" run.log; then hung=$((hung + 1)); cp run.log e2e/.artifacts/probe/run-$i.log; cp -R e2e/.artifacts/app-logs e2e/.artifacts/probe/app-logs-$i || true; [ $hung -ge 3 ] && break; fi
           done
           echo "PROBE runs=$i hung=$hung"
+      - name: Symbolicate
+        if: always()
+        working-directory: apps/desktop
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls e2e/.artifacts/probe | head -50
+          ls e2e/.artifacts/probe/*-a-*.txt >/dev/null 2>&1 || exit 0
+          mkdir -p "$RUNNER_TEMP/sym" && cd "$RUNNER_TEMP/sym"
+          curl -fsSL --retry 5 -o sym.zip https://github.com/electron/electron/releases/download/v43.2.0/electron-v43.2.0-darwin-arm64-symbols.zip
+          unzip -qo sym.zip; find . -name "*.sym" | head -20
+          cd -
+          python3 e2e/helpers/symbolicate.py "$(find "$RUNNER_TEMP/sym" -name 'Electron Framework.sym' | head -1)" e2e/.artifacts/probe/*-[ab]-*.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

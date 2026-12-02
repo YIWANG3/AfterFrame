@@ -20,6 +20,11 @@ async function probeSave(app, window, out, label) {
   const base = `http://127.0.0.1:${server.address().port}/`;
   const tag = `${label}-run${process.env.PROBE_RUN || 0}`;
   const metrics = await app.evaluate(({ app: a }) => a.getAppMetrics().map((m) => ({ pid: m.pid, type: m.type, name: m.name })));
+  if (String(process.env.PROBE_RUN || 1) === "1") {
+    const gpu = await app.evaluate(async ({ app: a }) => ({ status: a.getGPUFeatureStatus(), info: await Promise.race([a.getGPUInfo("complete").catch((e) => String(e)), new Promise((r) => setTimeout(() => r("getGPUInfo: no answer in 5 s"), 5000))]) }));
+    fs.writeFileSync(path.join(DIR, `gpu-${label}.json`), JSON.stringify(gpu, null, 1));
+    console.log(`PROBE GPU ${JSON.stringify(gpu.status)}`);
+  }
   let done = null;
   const save = window.evaluate(async ({ p, url }) => {
     globalThis.__probeUrl = url;
@@ -39,7 +44,7 @@ async function probeSave(app, window, out, label) {
     sampleAll("a");
     fs.writeFileSync(path.join(DIR, `${tag}-metrics.json`), JSON.stringify(metrics, null, 1));
     try {
-      const gpu = await app.evaluate(async ({ app: a }) => ({ status: a.getGPUFeatureStatus(), info: await Promise.race([a.getGPUInfo("complete"), new Promise((r) => setTimeout(() => r("getGPUInfo: no answer in 5 s"), 5000))]) }));
+      const gpu = await app.evaluate(async ({ app: a }) => ({ status: a.getGPUFeatureStatus(), info: await Promise.race([a.getGPUInfo("complete").catch((e) => String(e)), new Promise((r) => setTimeout(() => r("getGPUInfo: no answer in 5 s"), 5000))]) }));
       fs.writeFileSync(path.join(DIR, `${tag}-gpu.json`), JSON.stringify(gpu, null, 1));
     } catch (e) { fs.writeFileSync(path.join(DIR, `${tag}-gpu.err`), String(e)); }
     while (!done && Date.now() - t0 < 30_000) await sleep(100);

@@ -233,7 +233,7 @@ async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = fal
     // Worker URLs and sidecar resources rather than only dist on disk.
     ...(process.env.AFTERFRAME_E2E_EXECUTABLE
       ? { executablePath: path.resolve(process.env.AFTERFRAME_E2E_EXECUTABLE), args: [] }
-      : { args: [REPO_DESKTOP_DIR] }),
+      : { args: [...(process.env.PROBE_ARGS || "").split(" ").filter(Boolean), REPO_DESKTOP_DIR] }),
     cwd: REPO_DESKTOP_DIR,
     env,
   });
