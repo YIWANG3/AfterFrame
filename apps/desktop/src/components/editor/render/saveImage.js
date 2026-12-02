@@ -212,9 +212,9 @@ export async function saveEditedImage(ctx) {
     }
     // On a camera's "screen" the photo plays back on its display instead.
     if (!mockupAsset || !mockupHidesPhoto(canvasMockup)) {
-      drawPhotoShadow(outCtx, contentRect, canvasPhoto, short);
+      drawPhotoShadow(outCtx, contentRect, canvasPhoto, outShort);
       outCtx.save();
-      clipToPhoto(outCtx, contentRect, canvasPhoto, short);
+      clipToPhoto(outCtx, contentRect, canvasPhoto, outShort);
       outCtx.drawImage(
         content,
         0, 0, content.width, content.height,

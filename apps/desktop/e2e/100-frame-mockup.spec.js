@@ -12,6 +12,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const sharp = require("sharp");
 const { launchApp, closeApp, waitForEditor, openEditorOn } = require("./helpers/app");
+const { captureElement } = require("./helpers/screenshot");
 
 const SRC_W = 1600, SRC_H = 1000;
 const BLUE = [40, 90, 200], ORANGE = [210, 120, 30];
@@ -20,6 +21,7 @@ const FIX = path.join(__dirname, "fixtures", "frame-mockup-1600.jpg");
 const FIX_TALL = path.join(__dirname, "fixtures", "frame-mockup-tall.jpg");
 const FIX_PHONE = path.join(__dirname, "fixtures", "frame-mockup-phone.jpg");
 const FIX_GR = path.join(__dirname, "fixtures", "frame-mockup-gr.jpg");
+const FIX_BIG = path.join(__dirname, "fixtures", "frame-mockup-big.jpg");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-frame-mockup-"));
 const SHOTS = path.join(__dirname, "..", "test-results", "frame-mockup");
 
@@ -63,7 +65,7 @@ test.describe("Camera mockup frame", () => {
   test.afterAll(async () => {
     await closeApp(app, userDataDir);
     fs.rmSync(tmp, { recursive: true, force: true });
-    for (const f of [FIX, FIX_TALL, FIX_PHONE, FIX_GR]) { try { fs.rmSync(f, { force: true }); } catch { /* ignore */ } }
+    for (const f of [FIX, FIX_TALL, FIX_PHONE, FIX_GR, FIX_BIG]) { try { fs.rmSync(f, { force: true }); } catch { /* ignore */ } }
   });
 
   const state = () => window.evaluate(() => window.__afterframeTest.getState());
@@ -396,5 +398,74 @@ test.describe("Camera mockup frame", () => {
     const texts = (await state()).layers.filter((l) => l.fromPreset).map((l) => l.text || "");
     expect(texts.some((t) => /\bGR\b/.test(t))).toBe(true);
     await window.screenshot({ path: path.join(SHOTS, "ricoh-gr.png") });
+  });
+
+  // A big photo's export is drawn smaller, at the camera picture's resolution:
+  // the photo's corners and shadow get smaller with it, so they keep the size
+  // the preview shows relative to the photo.
+  test("in a stack a big photo's corners and shadow are exported at the size the preview shows", async () => {
+    await window.evaluate(() => window.__afterframeTest.closeEditor());
+    const BIG_W = 6000, BIG_H = 4000;
+    await sharp({ create: { width: BIG_W, height: BIG_H, channels: 3, background: { r: BLUE[0], g: BLUE[1], b: BLUE[2] } } })
+      .jpeg({ quality: 92 }).toFile(FIX_BIG);
+    await window.evaluate((p) => window.__afterframeTest.openEditor(p), FIX_BIG);
+    await waitForEditor(window, { preview: true });
+    await window.evaluate(() => window.__afterframeTest.setTool("frame"));
+    await window.evaluate(() => window.__afterframeTest.applyFramePreset("camera-screen-stack"));
+    await expect.poll(async () => (await state()).canvasMockup?.layout).toBe("stack");
+    await expect(mockupCanvas("hasselblad-907x")).toBeVisible();
+    const slide = async (name, value) => {
+      await clearToasts(); // over the panel's lower controls
+      const input = window.getByTestId(`frame-photo-${name}`);
+      await input.fill(String(value));
+      await input.dispatchEvent("pointerup");
+      await expect.poll(async () => (await state()).canvasPhoto?.[name]).toBe(value);
+    };
+    // Both pictures of the composition, the photo's rectangle in each and its
+    // short side: what the corners and the shadow are fractions of.
+    const s0 = await viewWhere((o, c) => c.y - o.y > o.height * 0.3);
+    const measured = (px) => {
+      const p = photoInExport(s0, px.info);
+      return { ...px, ...p, short: Math.min(p.x1 - p.x0, p.y1 - p.y0) };
+    };
+    const preview = async () => {
+      await clearToasts();
+      return measured(await readPixels(await captureElement(app, window, mockupCanvas("hasselblad-907x"))));
+    };
+    const exported = async (name) => measured(await readPixels(await saveTo(name)));
+    const BG = [0xf4, 0xf3, 0xef]; // the template's background
+
+    // 100: a radius of 10% of the short side, so on the diagonal the corner is
+    // cut 2.9% of it in from the photo's edges.
+    await slide("radius", 100);
+    const onDiagonal = (m, t) => m.at(m.x0 + t * m.short, m.y0 + t * m.short);
+    await expect.poll(async () => near(onDiagonal(await preview(), 0.018), BG, 6)).toBe(true);
+    const shown = await preview();
+    const round = await exported("stack-big-round.png");
+    // Drawn smaller than the photo, or this would prove nothing.
+    expect((round.x1 - round.x0) / BIG_W).toBeLessThan(0.5);
+    for (const m of [shown, round]) {
+      expect(near(m.at(m.x0 + 2, m.y0 + 2), BG, 6)).toBe(true);
+      expect(near(onDiagonal(m, 0.018), BG, 6)).toBe(true);
+      expect(near(onDiagonal(m, 0.05), BLUE)).toBe(true);
+    }
+
+    // The shadow below the photo: how far out it is down to half of what it is
+    // at the photo's edge, in short sides.
+    await slide("shadow", 100);
+    const lum = ([r, g, b]) => 0.299 * r + 0.587 * g + 0.114 * b;
+    const dark = (m, t) => lum(m.at(4, m.info.height - 5)) - lum(m.at(m.x0 + (m.x1 - m.x0) * 0.2, m.y1 + t * m.short));
+    const shadowWidth = (m) => {
+      const edge = dark(m, 0.008);
+      expect(edge).toBeGreaterThan(40);
+      let t = 0.008;
+      while (dark(m, t) > edge / 2) t += 0.0005;
+      return t;
+    };
+    await expect.poll(async () => dark(await preview(), 0.008)).toBeGreaterThan(40);
+    const want = shadowWidth(await preview());
+    const got = shadowWidth(await exported("stack-big-shadow.png"));
+    expect(Math.abs(got / want - 1)).toBeLessThan(0.25);
+    await window.screenshot({ path: path.join(SHOTS, "stack-big.png") });
   });
 });
