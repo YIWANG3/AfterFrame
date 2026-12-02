@@ -15,13 +15,14 @@
 // the app shows at its own scale and the gallery fits more than a few photos.
 const APP_WIDTH = 1800;
 const zh = document.documentElement.lang.startsWith('zh');
+const pageTheme = () => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
 const live = new Map(); // figure → { frame, iframe, mine }
 
 function load(figure) {
   const frame = document.createElement('div');
   frame.className = 'demo-frame';
   const iframe = document.createElement('iframe');
-  iframe.src = figure.dataset.demo;
+  iframe.src = `${figure.dataset.demo}&theme=${pageTheme()}`;
   iframe.title = zh ? 'AfterFrame 演示' : 'AfterFrame demo';
   iframe.tabIndex = -1;
   const cover = document.createElement('button');
@@ -35,8 +36,11 @@ function load(figure) {
 
   const fit = () => {
     const scale = figure.clientWidth / APP_WIDTH;
+    // Over the picture only: a caption under it stays readable.
+    const caption = figure.querySelector('figcaption')?.offsetHeight || 0;
+    frame.style.bottom = `${caption}px`;
     iframe.style.width = `${APP_WIDTH}px`;
-    iframe.style.height = `${figure.clientHeight / scale}px`;
+    iframe.style.height = `${(figure.clientHeight - caption) / scale}px`;
     iframe.style.transform = `scale(${scale})`;
   };
   fit();
@@ -68,6 +72,11 @@ window.addEventListener('message', (event) => {
     if (event.data === 'afterframe-demo:stopped') entry.mine = true;
   }
 });
+
+// The page's theme switch reaches the demos already playing.
+new MutationObserver(() => {
+  for (const { iframe } of live.values()) iframe.contentWindow?.postMessage(`afterframe-demo:theme:${pageTheme()}`, '*');
+}).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
 const figures = [...document.querySelectorAll('[data-demo]')];
 if (

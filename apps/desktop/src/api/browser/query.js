@@ -144,7 +144,7 @@ function matchesFacetConditions(asset, filters) {
   // Nor files on a disk to go missing: "missing" matches nothing, "on disk" everything.
   const missingWanted = facetValues(filters.missing).map((v) => String(v).toLowerCase());
   if (missingWanted.length && !missingWanted.some((v) => ["false", "0", "no", "without"].includes(v))) return false;
-  if (filters.person_group) return false;
+  if (filters.person_group && !asset.person_groups?.includes(filters.person_group)) return false;
   // Web locations only ever come from EXIF.
   const sources = facetValues(filters.location_source);
   if (sources.length) {

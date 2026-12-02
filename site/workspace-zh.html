@@ -13,7 +13,7 @@
     <title>AfterFrame — 本地优先的照片工作台</title>
     <link rel="icon" href="assets/logo.png" />
     <script src="theme.js?v=20261001-window6"></script>
-    <link rel="stylesheet" href="workspace.css?v=20261202-hero" />
+    <link rel="stylesheet" href="workspace.css?v=20261202-demo" />
   </head>
   <body>
     <a class="skip" href="#main">跳至正文</a>
@@ -182,14 +182,17 @@
             本地抠图成可随时换色的透明贴纸，再配合蒙层与外发光完成排版。
           </p>
         </div>
-        <figure class="screen handwriting-showcase">
-          <img
-            src="assets/editor-handwriting-gallery.jpg"
-            alt="四张使用 AfterFrame AI 手写字完成的夜景摄影作品"
-            width="3000"
-            height="4000"
+        <figure class="screen" data-demo="try/demo.html?lang=zh-CN&amp;tour=handwriting">
+<picture class="themed-shot">
+            <source data-theme-light srcset="assets/cn/light/handwriting-demo.webp?v=20261202-demo" media="(prefers-color-scheme: light)" width="3600" height="2250" />
+            <img
+            src="assets/cn/handwriting-demo.webp?v=20261202-demo"
+            alt="在 AfterFrame 编辑器里把 AI 生成的手写字放到照片上"
+            width="3600"
+            height="2250"
             loading="lazy"
           />
+          </picture>
         </figure>
       </section>
       <section class="feature" id="collage">
@@ -260,7 +263,7 @@
             在设备本地识别并聚合同一人物，无需上传照片。集中审核、命名、纠正人物组，并直接筛选相关照片。
           </p>
         </div>
-        <figure class="screen">
+        <figure class="screen" data-demo="try/demo.html?lang=zh-CN&amp;tour=people">
 <picture class="themed-shot">
             <source data-theme-light srcset="assets/cn/light/people.webp?v=20261001-window6" media="(prefers-color-scheme: light)" width="4320" height="2760" />
             <img
@@ -295,6 +298,6 @@
       </div>
     </footer>
     <script src="site.js" defer></script>
-    <script type="module" src="demo.js"></script>
+    <script type="module" src="demo.js?v=20261202-demo"></script>
   </body>
 </html>

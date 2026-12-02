@@ -9,6 +9,8 @@
 import i18n from "../i18n";
 import { cameraNames, seedSampleTags } from "./seed";
 import { REPAINT_STEM, addRepaintPhoto, fakeRepaint } from "./fakeAi";
+import { addPeoplePhotos, fakePeople } from "./fakePeople";
+import { fakeHandwriting, handwritingDemo } from "./fakeHandwriting";
 import { collectFog, line, openTerminal, showInApp, typeLine } from "./fakeAgent";
 
 const STOP = Symbol("demo stopped");
@@ -145,6 +147,30 @@ async function click(find, { meta = false, ctrl = false, button = 0, double = fa
   await sleep(450);
 }
 
+// Press on the target's middle and pull it by (dx, dy).
+async function drag(find, dx, dy) {
+  await moveTo(await waitFor(find));
+  const from = { ...at };
+  const target = document.elementFromPoint(at.x, at.y);
+  const held = { button: 0, buttons: 1 };
+  fire(target, PointerEvent, "pointerdown", held);
+  fire(target, MouseEvent, "mousedown", held);
+  const steps = 30;
+  cursor.style.transition = "none";
+  for (let i = 1; i <= steps; i += 1) {
+    at.x = from.x + (dx * i) / steps;
+    at.y = from.y + (dy * i) / steps;
+    cursor.style.transform = `translate(${at.x}px, ${at.y}px)`;
+    fire(target, PointerEvent, "pointermove", held);
+    fire(target, MouseEvent, "mousemove", held);
+    await sleep(22);
+  }
+  cursor.style.transition = "";
+  fire(target, PointerEvent, "pointerup", { button: 0, buttons: 0 });
+  fire(target, MouseEvent, "mouseup", { button: 0, buttons: 0 });
+  await sleep(300);
+}
+
 // ⌘ on a Mac, Ctrl elsewhere: what the app's "Mod" means.
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
@@ -255,6 +281,84 @@ const repaintCompare = {
   async run() {
     await click(() => [...document.querySelectorAll("button[title]")].find((el) => el.title === i18n.t("repaint:compareSide")), { });
     await sleep(4000);
+  },
+};
+
+const personTile = (id) => () => document.querySelector(`[data-person-group="${id}"] button`);
+const personName = (id) => () => document.querySelector(`[data-person-group="${id}"] > button:nth-of-type(2)`);
+
+const nameField = () => document.querySelector(`input[placeholder="${i18n.t("nav:people.namePlaceholder")}"]`);
+
+const peopleScan = {
+  title: t("在本机识别照片里的人", "Find the people, on your own machine"),
+  async run() {
+    await addPeoplePhotos();
+    await sleep(800);
+    await click(sidebarItem(i18n.t("nav:sidebar.people")));
+    await sleep(900);
+    await click(byTestId("people-scan"));
+    await waitFor(personTile("linxi"));
+    await sleep(1400);
+  },
+};
+
+const peopleName = {
+  title: t("给他们起名字", "Name them"),
+  async run() {
+    for (const [id, name] of [["linxi", t("林曦", "Lin Xi")], ["chenmo", t("陈默", "Chen Mo")]]) {
+      await click(personName(id));
+      await click(nameField);
+      await type(nameField, name);
+      await key("Enter");
+      await sleep(900);
+    }
+  },
+};
+
+const peopleOpen = {
+  title: t("一个人的照片，一次找齐", "All of one person's photos"),
+  async run() {
+    await click(personTile("linxi"));
+    await sleep(2000);
+    await click(personTile("linxi"), { double: true });
+    await sleep(3000);
+  },
+};
+
+const writingOpen = {
+  title: t("打开一张照片", "Open a photo"),
+  async run() {
+    await click(card(handwritingDemo().photo));
+    await key("e");
+    await sleep(1800);
+    await click(editorTool("editor:overlay.tools.text"));
+    await sleep(600);
+  },
+};
+
+const writingGenerate = {
+  title: t("写什么、什么风格", "The words and the style"),
+  async run() {
+    const demo = handwritingDemo();
+    await click(() => document.querySelector(`button[title="${i18n.t("editor:text.addHandwriting")}"]`));
+    await type(byTestId("handwriting-text-input"), demo.words);
+    await click(byText("button", i18n.t(`editor:handwriting.styles.${demo.style}`)));
+    await sleep(700);
+    await click(byTestId("handwriting-generate"));
+    await waitFor(byTestId("handwriting-candidate-0"));
+    await sleep(1600);
+  },
+};
+
+const writingAdd = {
+  title: t("抠成贴纸，放到照片上", "A cut-out sticker on the photo"),
+  async run() {
+    await click(byTestId("handwriting-add"));
+    await sleep(1000);
+    // It lands in the middle: up into the sky, clear of what's in the photo.
+    const sticker = () => document.querySelector("[data-selection-handle]")?.parentElement;
+    await drag(sticker, 0, -(await waitFor(sticker)).getBoundingClientRect().height);
+    await sleep(2600);
   },
 };
 
@@ -485,6 +589,8 @@ function tour(name) {
     collage: [openSamples(false), pickFour, makeCollage],
     tools: [openSamples(false), openEditor, addText, addFrame],
     ai: [openSamples(false), repaintOpen, repaintGenerate, repaintCompare],
+    people: [openSamples(false), peopleScan, peopleName, peopleOpen],
+    handwriting: [openSamples(false), writingOpen, writingGenerate, writingAdd],
     agent: [openSamples(false), agentAsk, agentWork],
   };
   return tours[name] || tours.overview;
@@ -517,8 +623,25 @@ function takeOver() {
   parent?.postMessage("afterframe-demo:stopped", "*");
 }
 
+// The page's theme (?theme=, then a message when the visitor switches it), on
+// the document only: the app's own theme setting is the visitor's, and the
+// web build at try/ shares it.
+let theme = null;
+function keepTheme() {
+  const root = document.documentElement;
+  const apply = () => { if (theme && root.dataset.theme !== theme) root.dataset.theme = theme; };
+  // Against the app's own setting while the tour plays; the visitor may change it.
+  new MutationObserver(() => { if (!stopped) apply(); }).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+  const set = (value) => { if (value === "light" || value === "dark") { theme = value; apply(); } };
+  set(new URLSearchParams(location.search).get("theme"));
+  window.addEventListener("message", (event) => {
+    if (String(event.data).startsWith("afterframe-demo:theme:")) set(event.data.split(":")[2]);
+  });
+}
+
 export function startDirector() {
   overlay();
+  keepTheme();
   // Dev only: the steps by hand from the console, to work on a chapter.
   if (import.meta.env.DEV && new URLSearchParams(location.search).has("manual")) {
     window.__demo = { click, hover, key, type, clear, card, menuItem, submenuRow, sidebarCollection, newCollection, searchBox, seedSampleTags, waitFor, byText, sidebarItem, tagButton, addTagButton, aiTool, styleCard, addRepaintPhoto, fakeRepaint };
@@ -531,7 +654,10 @@ export function startDirector() {
     if (event.data === "afterframe-demo:takeover") takeOver();
   });
   // Shown, not run: the visitor's own clicks get the made-earlier result too.
-  if (new URLSearchParams(location.search).get("tour") === "ai") fakeRepaint();
+  const name = new URLSearchParams(location.search).get("tour");
+  if (name === "ai" || name === "handwriting") fakeRepaint();
+  if (name === "handwriting") fakeHandwriting();
+  if (name === "people") fakePeople();
   parent?.postMessage("afterframe-demo:ready", "*");
   play().catch((error) => {
     if (error !== STOP) console.warn(error);

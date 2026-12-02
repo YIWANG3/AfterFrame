@@ -176,19 +176,12 @@ html[lang="zh-CN"] .feature h2 { line-height: 1.16; letter-spacing: 0; }
 html[lang="zh-CN"] .feature-heading > p:not(.eyebrow) { line-height: 1.62; letter-spacing: .01em; }
 /* A section fits one screen: the headline, its line and the whole picture.
    The picture (a 1.6 window) is as wide as the height left over allows. */
-.feature > .screen { width: 100%; }
-.feature > .screen:not(.handwriting-showcase) { width: min(100%, calc((100svh - 340px) * 1.6)); }
+.feature > .screen { width: min(100%, calc((100svh - 340px) * 1.6)); }
 #agent > .screen { width: min(880px, 100%, calc((100svh - 340px) * 1.29)); }
-/* The handwriting artwork is a portrait sheet: copy and art sit side by side. */
-#handwriting { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 440px); align-items: center; gap: clamp(40px, 7vw, 112px); }
-#handwriting .feature-heading { max-width: 560px; }
-.handwriting-showcase { width: 100%; justify-self: end; }
 .closing { margin-top: clamp(96px, 11vw, 168px); }
 @media (max-width: 800px) {
   .feature { width: calc(100% - 32px); padding-top: 80px; gap: 28px; }
   .feature-heading > p:not(.eyebrow) { margin-top: 16px; }
-  #handwriting { display: flex; }
-  .handwriting-showcase { max-width: 420px; align-self: center; }
 }
 .hero-copy > p:not(.eyebrow):not(.hero-availability) { font-size: clamp(17px, 1.5vw, 21px); line-height: 1.42; font-weight: 600; letter-spacing: .011em; }
 html[lang="zh-CN"] .hero-copy > p:not(.eyebrow):not(.hero-availability) { line-height: 1.62; }
@@ -205,3 +198,4 @@ html[lang="zh-CN"] :is(.feature h2, .hero h1, .closing h2) { word-break: keep-al
 .demo-frame.is-ready { opacity: 1; pointer-events: auto; }
 .demo-frame iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; background: #000; }
 .demo-cover { position: absolute; inset: 0; border: 0; padding: 0; background: transparent; cursor: pointer; }
+[data-theme="light"] .demo-frame iframe { background: #f2f2f3; }

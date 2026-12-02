@@ -32,6 +32,7 @@ UI 截图按界面语言归档：`cn/` 为简体中文，`en/` 为英文；各�
 | `editor-text`：文字编辑 | ✓ | ✓ |
 | `editor-text-depth`：深度文字 | — | ✓ |
 | `editor-handwriting`：AI 手写字 | — | ✓ |
+| `handwriting-demo`：官网手写字一节（演示的最后一帧） | ✓ | ✓ |
 | `collage-batch`：批量拼图 | ✓ | ✓ |
 | `collage`：单张拼图 | — | ✓ |
 | `ai-repaint-compare`：重绘前后对比 | ✓ | ✓ |
