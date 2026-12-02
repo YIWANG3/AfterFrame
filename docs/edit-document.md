@@ -1,6 +1,6 @@
 # 编辑器的图层文档：画板、图层树、唯一的变换核心、按树渲染
 
-> **状态（2026-12-01）**：方向改成图层文档。产品负责人当天定了新方向：AfterFrame 的编辑器按简化的 Figma / Sketch 来想，一份结构化的 JSON 描述整个文件，里面是画板和图层树；文字、形状、图片都是图层，边框水印是一份结构化的模板数据，LUT 是图片图层的属性，深度文字是图片和文字成了一组，AI 重绘是挑一个图层来重绘；界面要把图层显示出来。本版取代同一天的两阶段版（照片阶段 → 单向的边框或拆图输出），那一版留在 git 历史的 f9ef2076 里。仍未动代码。问题清单与核实结论见 [review/2026-12-01-编辑管线梳理.md](review/2026-12-01-编辑管线梳理.md)；界面草图在设计画布 <https://claude.ai/artifact/2zQL1kR4GFuKuEySYovARs>（七个画板，2026-12-02 画好），它和第 8 节有一处分歧（右侧工具栏留不留，13.3 第 28 项）；要产品负责人定的问题在 13.3，每项带推荐。
+> **状态（2026-12-02）**：方向是图层文档，仍未动代码。2026-12-01 产品负责人定了新方向：AfterFrame 的编辑器按简化的 Figma / Sketch 来想，一份结构化的 JSON 描述整个文件，里面是画板和图层树；文字、形状、图片都是图层，边框水印是一份结构化的模板数据，LUT 是图片图层的属性，深度文字是图片和文字成了一组，AI 重绘是挑一个图层来重绘；界面要把图层显示出来。本版取代同一天的两阶段版（照片阶段 → 单向的边框或拆图输出），那一版留在 git 历史的 f9ef2076 里。2026-12-02 产品负责人逐项定了 13.3 的 28 个问题，同时收窄了范围：边框就是图层（画板比图片大，再加文字、logo），不另设模式；拼图只排版、图层锁定，保留自己的界面，不并进编辑器（第 10 项）；拆图工具里图层锁定，切整张画板的成品（第 11 项）；PS 式的调整层先不做，格式里只登记（第 16 项）；右侧工具栏终态去掉、迁移期保留（第 28 项）。问题清单与核实结论见 [review/2026-12-01-编辑管线梳理.md](review/2026-12-01-编辑管线梳理.md)；界面草图在设计画布 <https://claude.ai/artifact/2zQL1kR4GFuKuEySYovARs>（七个画板，2026-12-02 画好，Collage、Split 两张按收窄改过）。
 
 下文的代码事实对照 depth-orientation 工作树核对：它在 main 617bc043 之上只多了这一系列文档提交，代码与 617bc043 相同（已核对 `git diff --stat`）。核对基准是 617bc043；main 之后又往前走了 9 个提交（到 de991f80），其中 #413 改了 `render/saveImage.js`、`render/encodeCanvas.js`、`editorTestApi.js`，#420 新增了 `electron/mcp/skill/SKILL.md` 和 e2e `122-agent-clients.spec.js`（已核对 `git diff --stat 617bc043 origin/main`）。每个 PR 动手前按当时的 main 重新核对它引用的代码。写「已核对」的看过代码；写「读代码报告」的来自本版的三份调研（今天编辑器的界面、各功能到图层模型的对照、Sketch / Figma / Lightroom 等的文档模型），没有逐条复核；从上一版带过来、上一版标了「已核对」的照旧写「已核对」；需要运行时才能确认的单独标出。行号会漂移，以函数名定位为主。
 
@@ -11,17 +11,17 @@
 1. **编辑器是一个简化的 Figma / Sketch。** 一份 `EditDocument` 描述整个文件：用到的源（目录里的照片）、用到的模板的快照、一个画板和它的图层树。
    - **图片图层**：源（目录资产和它的渲染件）加它自己的几何（D4 转向镜像、裁剪、拉直角）、调整（LUT 在这里）、蒙版、派生数据（深度等）。贴纸、logo、手写字、机模的相机图也是图片图层，只是源不同。
    - **文字图层**、**形状图层**（今天的蒙层 overlay 是第一种形状）。
-   - **图片图层可以带子节点**：附着在这张图上的文字、贴纸、蒙层。它们住在这张图的源坐标里，跟着它的裁剪、转向、拉直走（超出这张图的部分裁不裁待定，推荐不裁，13.3 第 26 项）；这张图有深度时，子节点可以在画面里前后穿插。这就是产品负责人说的「图片和文字成为一组」，本文叫**图片组**，开了深度时就是**深度组**。
+   - **图片图层可以带子节点**：附着在这张图上的文字、贴纸、蒙层。它们住在这张图的源坐标里，跟着它的裁剪、转向、拉直走（超出这张图的部分照常画、不裁，13.3 第 26 项）；这张图有深度时，子节点可以在画面里前后穿插。这就是产品负责人说的「图片和文字成为一组」，本文叫**图片组**，开了深度时就是**深度组**。
    - **编组**：普通组（只是把几个节点放在一起）和裁切组（自己有框、裁掉框外）。机模屏幕、拼图的格子也是裁切框，但由模板实例解析出来、不存，里面画的是实例插槽引用的图片图层（3.9）。
    - **模板实例**：边框水印模板套用后是画板上的一个实例节点，引用文档里存的模板快照，用户的改动按元素记成覆盖，像 Sketch 的 symbol。内置模板这一版仍按今天的格式解析（区域锚、组内居中这些留在模板格式里，7.2），只有用户模板接近「一组带钉边的图层」；把内置模板也统一成带钉边的图层是以后的一个新 format。
    - **画板**：默认贴合主图（照片按原分辨率导出），有留白、比例、底色（纯色、渐变，或从某个图片图层取的模糊、取色），能整体转横竖，导出时可以按切片拆成几张。
 2. **常见流程不变，还是一步。** 打开照片 = 一个贴合照片的画板加一个图片图层；裁剪改的是这个图片图层，画板跟着变；只改了几何时保存照旧走 sharp 原生路径、按原分辨率出图。不想碰图层的用户几乎感觉不到它（8.12）。
 3. **从结构上解决的问题**：
-   - **#295 深度和贴纸不跟编辑走**：深度是图片图层的源上的派生数据，经这个图层自己的完整变换（D4、拉直、裁剪，再加它在画板上的位置）投影；拼图里每一格都可以有自己的深度。
+   - **#295 深度和贴纸不跟编辑走**：深度是图片图层的源上的派生数据，经这个图层自己的完整变换（D4、拉直、裁剪，再加它在画板上的位置）投影。
    - **LUT 不能碰 logo**：LUT 是图片图层的属性，只调这个图层的像素；logo、文字、底色、别的图片是别的图层，结构上碰不到。
    - **边框乱**：模板里的元素钉在画板或主图上，改裁剪就是改主图的尺寸，画板重新贴合、约束重新排版；上一版为了防乱定的「边框单向」在数据上不需要了。
-   - **拼图**：一个固定比例的画板加一个拼图版式的实例；照片是存在画板里的图片图层，实例按格子用插槽 `slots.cells` 引用它们（3.9）；每格都能裁剪、调色、加字、存 recipe。
-   - **拆图**：画板的导出切片（像 Sketch 的 slice），不再因为有图层、有留白而禁用。
+   - **拼图**：只排版、图层锁定，保留自己的界面，不并进编辑器（13.3 第 10 项）。数据仍是同一种文档：一个固定比例的画板加一个拼图版式的实例，照片是画板里的图片图层，实例按格子用插槽 `slots.cells` 引用它们（3.9）；每格只能换照片、拖动缩放取景、交换格子，不能单独调色、加字、加深度；保存时存 recipe，能再次编辑。
+   - **拆图**：画板的导出切片（像 Sketch 的 slice），切整张画板的成品，带边框也能切，不再因为有图层、有留白而禁用；拆图工具里所有图层锁定，只改区域、片数、比例（13.3 第 11 项）。
    - **AI 重绘、抠贴纸**：选中一个图片图层做的动作；结果是这个图层的新源版本，或者一个新图层。
    - **批量加边框、粘贴编辑**：把模板或某些图层属性套到多份文档上。
 4. **根因与几何核心（上一版原样保留）**：编辑器没有规范的源坐标空间，裁剪框存屏幕像素，图层存「转过的照片」S2 的比例，贴纸选区被 sharp 当成未应用 EXIF 的 S0，深度图从不声明自己在哪个空间，每个使用方各自重算旋转、镜像、拉直、裁剪，取整也各不相同（F1 到 F9、F23、F27）。修法照旧：纯 ESM 的 `shared/editGeometry.mjs` 独占 D4 代数、S1 到 S3 的矩阵和唯一的取整规则，渲染端只见 S1，EXIF 只在主进程出现。现在每个图片图层一份，外加一个「图片内容 → 画板」的放置矩阵（4.3）。
@@ -42,9 +42,11 @@
 | 模板 | 实例加文档内的模板快照，按稳定的元素键记覆盖；位置也可以覆盖 | 拍板第 17 项（重排保留用户改动）的直接实现。Figma 的实例不许覆盖位置，拖一下就得分离、丢掉以后的更新；Sketch 按稳定的 id 路径记覆盖（读代码报告：文档模型调研）。内置模板今天没有元素键，套用时还会丢掉元素序号（已核对 `useFrameTool.generatePresetLayers`），D1 补上 |
 | 约束 | 钉边是存下来的真相，框每次从文档算出来，不按缩放增量回放 | Figma、Sketch 的约束按每次缩放的增量应用，结果依赖缩放历史、会累积取整（读代码报告：文档模型调研，未逐条核实）；这里裁剪会反复改，裁进去再裁回来必须完全复原 |
 | 两种旋转 | 拉直在图片图层的裁剪里（像 Lightroom）；图层旋转在画板上（像 Figma）；画板转横竖是一个命令，不存成变换 | 4.6 |
-| 调整放在哪 | 图片图层的属性，不做「调整图层」 | 调整图层会把它下面的 logo 一起调，正是「LUT 不能碰 logo」这一类问题；Sketch 的 `colorControls`、Figma 的 `ImagePaint.filters`、Lightroom 的 `crs:` 都把调色放在图片自己身上（读代码报告：文档模型调研） |
+| 调整放在哪 | 图片图层的属性；PS 式的调整层先不做，格式里只登记节点类型（13.3 第 16 项） | 调整层会把它下面的 logo 一起调，正是「LUT 不能碰 logo」这一类问题；产品负责人 12-02 提过要调整层，拼图锁定之后它的主要用处（几格统一调色）没有了，决定先不做；Sketch 的 `colorControls`、Figma 的 `ImagePaint.filters`、Lightroom 的 `crs:` 都把调色放在图片自己身上（读代码报告：文档模型调研） |
 | 撤销 | 一条历史 | 两条历史是为了保护阶段边界，阶段没了 |
-| 拆图 | 画板的导出切片 | 切片只是「导出哪几块」，不和别的东西互斥 |
+| 拆图 | 画板的导出切片；拆图工具里图层锁定 | 切片只是「导出哪几块」，不和别的东西互斥；锁图层是产品负责人 12-02 定的：边框、拆图、拼图揉在一起时编辑很难做 |
+| 拼图 | 只排版、图层锁定，保留自己的界面 | 同上；数据仍是图层文档（固定画板加拼图实例），所以能存 recipe、再次编辑，以后要放开也不用改格式 |
+| 边框 | 就是图层：画板比图片大，再加文字、logo，不另设模式 | 产品负责人 12-02 确认；开着边框也能随时裁剪、调色、加字 |
 | 深度修复的时机 | PR2 紧跟 PR1b | 有留白的合成视图里那段遮罩投影，在图层模型里就是主图在画板上的放置矩阵，是永久代码，不是过渡代码；上一版推迟 PR2 的理由不成立了 |
 | sharp 路径 | 保持 `rotate().flop()` 加自由角 `rotate` 加 `extract`；画布按 sharp 的整数网格反推框心 | 同上一版：改用 `.affine` 是新风险，现有路径有 `electron/ipc/saveFile.test.js` 守着 |
 | 调色顺序 | 导出保持「几何后调色」，预览在 S1 预览图上调色 | 同上一版：F31 已核实是预期的近似 |
@@ -73,10 +75,10 @@
 | PR0a 到 PR0d、PR1、PR3 | 保留 | 内容基本不变 |
 | PR2 | 保留，提前 | 紧跟 PR1b；遮罩多乘一个放置矩阵，有边框时也修 |
 | 两个阶段、`enterOutput`、`backToPhoto`、`stage`、`outputKind`、按阶段的工具栏、两条历史 | 去掉 | 13.2 |
-| 输出的和类型（边框或拆图）、拆图单向、与边框互斥 | 去掉 | 拆图是画板的切片（3.3），能否带留白待定（13.3） |
+| 输出的和类型（边框或拆图）、拆图单向、与边框互斥 | 去掉 | 拆图是画板的切片（3.3），带边框也能切，拆图工具里图层锁定（13.3 第 11 项） |
 | 成品照片 F 作为输出阶段的唯一输入 | 改 | 变成图片组渲染结果的缓存，给派生底色、机模叠放布局、缩略图、切片用（5.6） |
-| scrim 压在照片文字上（上一版 11.2 第 3 项） | 改回今天的顺序（待确认） | 模板放在照片上的元素画在用户的附着节点之下（7.3） |
-| 照片文字进不了留白（上一版 11.2 第 4 项） | 改（待确认） | 拖出照片就换父节点到画板（8.7、13.3 第 8 项） |
+| scrim 压在照片文字上（上一版 11.2 第 3 项） | 改回今天的顺序（13.3 第 9 项） | 模板放在照片上的元素画在用户的附着节点之下（7.3） |
+| 照片文字进不了留白（上一版 11.2 第 4 项） | 改（13.3 第 8 项） | 拖出照片就换父节点到画板（8.7、13.3 第 8 项） |
 | PR1c、PR1d、PR5 到 PR13 | 重新划分 | 第 11 节；上一版的 PR4、PR10 本来就已取消、并入 |
 | 问题清单 F1 到 F31、N1 到 N19 | 保留 | 作为 bug 清单，归属改到新 PR（review 文档） |
 
@@ -180,16 +182,16 @@ Slices = {                     // 今天拆图的设置，区域改成画板的�
 
 **贴合与留白**：贴合是 Figma 自动布局的 HUG 加 padding，只用在画板上。用户自己放的节点不参与贴合；画板里不做通用的自动布局（模板内部的「组内居中、空行折叠」由模板解析器做，7.3）。
 
-**画板转横竖**不存成变换，是一个命令 `rotateArtboard()`（4.6；照片跟不跟着转待定，13.3 第 27 项）。
+**画板转横竖**不存成变换，是一个命令 `rotateArtboard()`（4.6；只换画板方向，照片不转，13.3 第 27 项）。
 
-**切片**：今天的拆图设置换成画板坐标。默认区域：没有留白和模板实例时就是整张画板（= 主图的框，今天的 14b）；有边框时默认整张画板还是只切主图，待定（13.3）。区域规则沿用上一版 11.2 第 5 项：「自由」比例铺满默认区域；预设比例取最大居中区域；可以拖动；画板重新贴合后宽高比变化不超过 0.5% 就保留区域，否则重取默认，分片数和比例保留。
+**切片**：今天的拆图设置换成画板坐标。默认区域：没有留白和模板实例时就是整张画板（= 主图的框，今天的 14b）；有模板实例或留白时也默认整张画板（13.3 第 11 项）；拆图工具里所有图层锁定（8.9）。区域规则沿用上一版 11.2 第 5 项：「自由」比例铺满默认区域；预设比例取最大居中区域；可以拖动；画板重新贴合后宽高比变化不超过 0.5% 就保留区域，否则重取默认，分片数和比例保留。
 
 ### 3.4 图层共有的字段与位置
 
 ```js
 LayerCommon = {
   id: string,                  // 整份文档里唯一
-  type: "image" | "text" | "shape" | "group" | "instance",
+  type: "image" | "text" | "shape" | "group" | "instance",   // 另登记 "adjustment"（调整层，未实现，3.6 末尾）
   name: string | null,         // null = 界面按内容起名（文字内容、贴纸名、「照片」）；今天贴纸的 sourceLabel 迁到这里
   visible: boolean,            // 新，默认 true；隐藏的节点不画、不导出、不参与贴合
   locked: boolean,             // 新，默认 false；锁定 = 画布上点不中、拖不动，面板里能选
@@ -235,7 +237,7 @@ ImageLayer = LayerCommon & Rotatable & (Place | Anchor | {}) & {
   source: SourceRef,
   sourceVersions: [{ source: SourceRef, via: "repaint" | "flatten", at, job? }],
       // 来源版本栈：AI 重绘、「存为新版本并继续编辑」产生的源；source 是当前用的那一项，
-      // 换源在撤销历史里（13.3 第 14、17 项待定）
+      // 换源在撤销历史里（13.3 第 14、17 项）
   geometry: {                  // 与上一版的 photo.geometry 完全相同
     orient: { q: 0|1|2|3, flop: boolean },   // S1→S2 的 D4 正规形：先 flop，再顺时针 q×90°
     angle: number,             // 拉直角，度，[-45, 45]（cropMath.js 的 MIN/MAX_FREE_ANGLE），顺时针为正；图片在裁剪框下绕框心转
@@ -267,9 +269,9 @@ AttachedNode =
 ```
 
 - 主图：贴合画板的 `driver`，在 `artboard.children` 里，没有 Place（画板贴着它）。本版不许主图做图层旋转、不许拖动缩放（13.3 第 23 项：像 Photoshop 的背景层）；要自由摆放就把画板改成固定。
-- 附着节点画在父图片的内容之上，按 `occlusion` 被父图片的蒙版遮挡。超出父图片内容框的部分：推荐照常画在父节点上、不裁（今天照片文字可以一半压在留白上，`saveImage` 画图层时不裁在照片里，已核对），深度遮罩在内容框外一律当作「在前」（同 5.3）；另一种是给图片图层加一个默认关闭的 `clipChildren` 开关。待产品负责人定（13.3 第 26 项）。子节点不能再带子节点，也不能是组或实例（本版）。附着节点的 `occlusion` 只能引用父图片的 `masks`；画板上的节点永远不被遮挡，要遮挡就把它拖进照片（8.7）。
-- 哪些图片图层能加调整：照片和抠出来的主体、贴纸可以；logo 只有 `tint`；机模相机图只有自己的亮度参数（模板参数，不是 `exposure` 调整，见 7.6）。待确认（13.3 第 16 项）。
-- 拼图格里的照片：`fit: "fill"`，存在 `artboard.children` 里，被拼图实例的 `slots.cells` 引用，没有 Place（实例解析出的格子框就是它的框，3.9）。平移、缩放 = 改 `crop`。今天拼图的 pan、zoom 存的是画布的显示像素，导出时乘 `targetWidth / 显示宽度` 换算（已核对 `src/components/collage/CollageCanvas.jsx` 的 `exportToBlob` 里的 `panScale`），会随窗口大小变；U5 迁移时按当时的显示宽度换算成 `crop`。
+- 附着节点画在父图片的内容之上，按 `occlusion` 被父图片的蒙版遮挡。超出父图片内容框的部分照常画在父节点上、不裁（13.3 第 26 项；今天照片文字可以一半压在留白上，`saveImage` 画图层时不裁在照片里，已核对），深度遮罩在内容框外一律当作「在前」（同 5.3）；以后真有需要再给图片图层加一个默认关闭的 `clipChildren` 开关。子节点不能再带子节点，也不能是组或实例（本版）。附着节点的 `occlusion` 只能引用父图片的 `masks`；画板上的节点永远不被遮挡，要遮挡就把它拖进照片（8.7）。
+- 哪些图片图层能加调整：照片和抠出来的主体、贴纸可以；logo 只有 `tint`；机模相机图只有自己的亮度参数（模板参数，不是 `exposure` 调整，见 7.6）（13.3 第 16 项）。
+- 拼图格里的照片：`fit: "fill"`，存在 `artboard.children` 里，被拼图实例的 `slots.cells` 引用，没有 Place（实例解析出的格子框就是它的框，3.9）。平移、缩放 = 改 `crop`。今天拼图的 pan、zoom 存的是画布的显示像素，导出时乘 `targetWidth / 显示宽度` 换算（已核对 `src/components/collage/CollageCanvas.jsx` 的 `exportToBlob` 里的 `panScale`），会随窗口大小变；U5 迁移时按当时的显示宽度换算成 `crop`。拼图里的图片图层锁定（13.3 第 10 项）：只能改 `geometry.crop` 的框心和大小（拖动、缩放取景）和换 `source`，没有调整、蒙版、附着节点，也不转向、拉直。
 
 ### 3.6 调整、蒙版与色彩管线
 
@@ -322,6 +324,8 @@ Mask = {
 - 今天唯一的调整 LUT 在第 5 槽；导出仍是几何之后调色、再画子节点（同今天 `saveImage`），所以今天的导出不变。逐像素的槽在预览里可以先在 S1 预览图上算再做几何（今天 LUT 预览就是这样）。
 - 工作空间：Canvas 2D 执行器是 8 位 sRGB（编辑器代码里没有画布设 `colorSpace`，已核对），只支持第 5 槽的 LUT。GPU 执行器的工作缓冲是 16 位浮点、线性广色域，各槽按表里的编码进出；子节点在输出编码里合成，与 Canvas 2D 一致。RAW 的编辑渲染件今天是 sips 出的 8 位 JPEG（已核对 `services/sidecar/src/media_workspace/preview_service.py`、`electron/rawEditSource.js`），要 16 位、广色域得连输入一起改；广色域照片今天进画布时会被压到 sRGB（推断，未实测）。
 - `process`：1 是今天的渲染（Canvas 2D、8 位 sRGB 语义）。GPU 执行器要在测得的误差上限内复现 process 1，做不到时 process 1 的图层留在 canvas2d；新的语义记为 process 2，只在用户选了时才用（同 Lightroom 的 Process Version）。每个图片图层各有一个 `process`。
+
+**调整层（只登记，13.3 第 16 项）**：PS 式的调整层（图层树里的一种节点，调同一组里压在它下面的图层合成后的样子，可设「只调下一层」）这一版不做。D1 在 schema 里登记 `type: "adjustment"`，写入路径拒绝它，读到它的文档按 3.11 只读；以后要做时只放开这一条，不升文档版本。讨论时已经定下的约定，做的时候照用：只能放在画板或编组里，不附着在图片上、不进实例；范围按组隔离，不像 PS 默认那样穿透到组外；不含画板底色；默认插在选中图片的正上方，所以 logo 只有被用户放到它下面时才会被调；它的调整只放逐像素的 kind（第 2 到 5 槽），在合成后的显示编码上算。
 
 ### 3.7 文字、形状、贴纸与 logo
 
@@ -397,8 +401,8 @@ Instance = LayerCommon & {
 // 实例的子节点不存：排版时由组件快照、params、overrides、绑定的 EXIF 和量出的文字框解析出来（7.3），只在内存里缓存。
 // 解析出的屏幕、格子这类裁切框由插槽引用的存储节点填充：框来自解析，框里的图片来自 artboard.children。
 // 分离（detach）一个元素：把它解析出来的节点复制成画板上的普通节点（钉边按当时的位置），键加进 hidden。
-// 分离整个实例：所有元素都这样做，实例删掉；插槽引用的图片留在画板上（主图照旧贴合、size.target 改回主图，
-// 拼图格里的照片补上按当时位置求出的 Place 和 width，fit 改成 crop）。
+// 分离整个实例：所有元素都这样做，实例删掉；插槽引用的主图留在画板上，照旧贴合，size.target 改回主图。
+// 拼图实例不能分离（拼图只排版、图层锁定，13.3 第 10 项）。
 
 Component = {                  // 文档里的模板快照：重新打开、再次编辑、Agent 渲染都不依赖应用当前的模板表
   id, version, name,
@@ -411,10 +415,10 @@ Component = {                  // 文档里的模板快照：重新打开、再�
 
 - 套用模板：画板拿到模板给的默认值（`pad`、`aspect`、`fill`、主图的 `style`，今天 `canvas.preset` 记的那份 defaults），加一个实例节点（7.3）。默认值写进画板之后就是画板自己的值，用户改留白不算覆盖。
 - 留白换单位：内置模板的 `canvas.pad` 以 `layoutRef` 为单位（4.7），写进画板时乘 `layoutRef / R` 换成 R：不带机模时就是 × 1.5，带机模时 `layoutRef` 取 1.5 × 短边与相机图 `layoutRef` 的较大值。这与今天 `useFrameTool` 里的 `k = g.wref / short` 相同（已核对 `state/useFrameTool.js` 的 `generatePresetLayers`、`render/frameRender.js` 的 `geometry()`）。用户模板 v1 的 pad 本来就是短边单位，也就是 R，不换。
-- 插槽的引用：一个图片图层最多被一个插槽引用；图层面板把它显示在实例的对应行下面（8.8），数据里它仍在 `artboard.children`。交换拼图的两格就是交换 `slots.cells` 里的两个引用。
+- 插槽的引用：一个图片图层最多被一个插槽引用；图层面板把它显示在实例的对应行下面（机模屏幕；拼图在自己的界面里，没有图层面板，8.8），数据里它仍在 `artboard.children`。交换拼图的两格就是交换 `slots.cells` 里的两个引用。
 - 元素键：`def.elements[i].key`，稳定的字符串，D1 给每个内置模板元素加上；用户模板 v1 的 `layers[i]` 没有键，转换时按下标生成 `"l<i>"`（用户模板不会自己升版本，下标稳定）。
 - 覆盖：只记用户改过的字段。自动配色（`adaptFrameColors`）改的颜色不算覆盖；用户改过颜色才记 `color` 并让 `autoColor` 为 false。模板升版本后不认识的元素键照样留着，不生效（像 Sketch）。
-- 拖动、缩放、旋转一个模板元素：推荐记成位置覆盖（钉边），元素仍跟着模板走内容和样式、保留绑定（相机名、logo）；这和上一版拍板第 17 项「变成普通边框图层」的可见行为差别只在「以后换模板版本时它还跟不跟」。待确认（13.3 第 5 项）。
+- 拖动、缩放、旋转一个模板元素：记成位置覆盖（钉边），元素仍跟着模板走内容和样式、保留绑定（相机名、logo），另给显式的「分离」（13.3 第 5 项）；这和上一版拍板第 17 项「变成普通边框图层」的可见行为差别只在「以后换模板版本时它还跟不跟」。
 - 模板放在照片上的元素（overlay 一类的 scrim、图内文字）在解析时挂到插槽里的图片上，画在用户附着节点之下（7.3）。它们不被深度遮挡（同今天的边框图层）。
 
 ### 3.10 不变量（`validateDoc`）
@@ -425,6 +429,8 @@ Component = {                  // 文档里的模板快照：重新打开、再�
 - 画板、组里的节点：有 Place（贴合画板的主图、被实例插槽引用的图片、`shape: "wash"` 除外）；clip 组有 `width`、`height`。
 - `Instance.component` 在 `components` 里；`overrides`、`hidden` 里不认识的键保留、不报错。
 - 插槽：`slots.photo`、`slots.cells` 的值是 `artboard.children` 里存在的图片图层，一个图片图层最多被一个插槽引用；被 `cells` 引用的是 `fit: "fill"`；没有 Place 的图片图层要么是贴合画板的主图，要么被插槽引用。
+- 固定画板（本版只有拼图）：子节点只有一个拼图实例和被它 `slots.cells` 引用的图片图层；这些图片的 `adjustments`、`masks`、`children` 为空，`geometry` 只有 `crop` 可以不是默认值（13.3 第 10 项）。
+- `type: "adjustment"` 只登记，写入路径拒绝（3.6 末尾）。
 - 过渡例外（只在 D2、D3 的内存里，D4 删掉，3.13）：画板可以带 `legacyFrame`；附着节点的锚点可以落在 [0, 1] 之外。
 - `blend` 是 `"normal"`；切片区域在 [0, 1] 里、宽高为正。
 - `geometry.overflow` 为 false 时 `cropFits` 成立（S2 的形状由源的 `s1Aspect` 与 `orient` 推出，在任意等比尺度下判断）。
@@ -542,7 +548,7 @@ Component = {                  // 文档里的模板快照：重新打开、再�
    └ TOKYO（深度 40%）
 ```
 
-示例二：2×2 拼图（U5 起）。照片是画板里的四个图片图层，拼图版式的实例按格子引用它们；第一格调了 LUT、加了一行被深度遮挡的字。省略写法：`…` 处的字段同上一个示例，`sources` 里每项的字段同上。
+示例二：2×2 拼图（U5 起，拼图界面保存时写这份文档）。照片是画板里的四个图片图层，拼图版式的实例按格子引用它们；拼图只排版、图层锁定（13.3 第 10 项），所以每格只有取景（`crop`）。省略写法：`…` 处的字段同上一个示例，`sources` 里每项的字段同上。
 
 ```json
 {
@@ -567,11 +573,7 @@ Component = {                  // 文档里的模板快照：重新打开、再�
         "geometry": { "orient": { "q": 0, "flop": false }, "angle": 0,
                       "crop": { "cx": 0.5, "cy": 0.46, "w": 0.75, "h": 0.94 },
                       "aspect": "custom", "customAspect": { "w": 4, "h": 5 }, "overflow": false, "warp": null },
-        "adjustments": [ { "id": "lut", "kind": "lut", "…": "…" } ],
-        "masks": [ { "id": "depth", "kind": "depth", "v": 1, "feather": 0.08, "model": null } ],
-        "children": [ { "id": "t1", "type": "text", "text": "SHIBUYA",
-                        "anchor": { "u": 0.4, "v": 0.7 }, "occlusion": { "mask": "depth", "invert": false, "z": 0.5 }, "…": "…" } ],
-        "…": "…" },
+        "adjustments": [], "masks": [], "children": [], "…": "…" },
       { "id": "p2", "type": "image", "source": { "kind": "source", "sid": "s2" }, "fit": "fill", "children": [], "…": "…" },
       { "id": "p3", "type": "image", "source": { "kind": "source", "sid": "s3" }, "fit": "fill", "children": [], "…": "…" },
       { "id": "p4", "type": "image", "source": { "kind": "source", "sid": "s4" }, "fit": "fill", "children": [], "…": "…" },
@@ -586,13 +588,12 @@ Component = {                  // 文档里的模板快照：重新打开、再�
 }
 ```
 
-说明：格子的框由实例解析（`def.cells` 加 `params.collage`），每格的照片 `fit: "fill"`、`crop` 的比例锁在格子比例上；照片在 `children` 里的先后不决定绘制顺序，四格在实例的位置上按版式顺序画。今天的拼图版式没有格子键，转换时按下标生成 `"c<i>"`（版式是静态表，下标稳定）。图层面板里是：
+说明：格子的框由实例解析（`def.cells` 加 `params.collage`），每格的照片 `fit: "fill"`、`crop` 的比例锁在格子比例上；照片在 `children` 里的先后不决定绘制顺序，四格在实例的位置上按版式顺序画。今天的拼图版式没有格子键，转换时按下标生成 `"c<i>"`（版式是静态表，下标稳定）。拼图在自己的界面里做，没有图层面板；下面只是这份数据的结构：
 
 ```
 画板 拼图（4:5，宽 4096）
 └ 拼图 · 2×2（实例）
-   ├ 格子 1 → 照片 1（LUT · 深度）
-   │           └ SHIBUYA（深度 50%）
+   ├ 格子 1 → 照片 1
    ├ 格子 2 → 照片 2
    ├ 格子 3 → 照片 3
    └ 格子 4 → 照片 4
@@ -721,9 +722,9 @@ export function placementForField({ fw, fh }, s1), stableHash(value);
 | 拉直 | 图片图层的 `geometry.angle` | 裁剪模式的角度尺（±45°，0.1° 一格） | 图在固定的裁剪框下转（Lightroom 的做法），框始终轴对齐，不露空角（Agent 的 `overflow` 除外）。附着节点的位置跟着转，字形不转（拍板第 4 项） |
 | 转向、镜像 | 图片图层的 `geometry.orient` | 裁剪面板的四个按钮，作用在选中的图片图层 | 按屏幕轴，一次性动作；保留裁剪框，比例互换（拍板第 5、6、15 项）。主图转向后画板重新贴合、约束重新排版 |
 | 图层旋转 | 节点的 `rotation` | 画布上的旋转手柄 | 文字、贴纸今天就有；非主图的图片图层以后再开（13.3 第 24 项）。主图不能做图层旋转：转过的主图要贴合它的旋转外接框，四角会空 |
-| 画板转横竖 | 不存，是命令 `rotateArtboard()` | 画板属性里一个按钮 | 按推荐（13.3 第 27 项）只换画板的方向，里面的照片不转（Figma、Sketch 的画板换方向也是内容不转，未逐条核实）：贴合画板把 `size.aspect` 设成当前画板宽高比的倒数（原来没有比例时取解析出的画板比例；预设表里没有的反向比例存成自定义），留白按新比例补，模板重排；固定画板：`aspect` 的宽高互换，子节点按约束重排（拼图的格子是归一化的，跟着走；`fit: "fill"` 的图片按新的格子比例重求裁剪）。切片区域按 3.3 的 0.5% 规则保留或重取。如果产品负责人选「连照片一起转」，贴合画板再对主图做 `turnGeometry(dir)` |
+| 画板转横竖 | 不存，是命令 `rotateArtboard()` | 画板属性里一个按钮 | 按 13.3 第 27 项只换画板的方向，里面的照片不转（Figma、Sketch 的画板换方向也是内容不转，未逐条核实）：贴合画板把 `size.aspect` 设成当前画板宽高比的倒数（原来没有比例时取解析出的画板比例；预设表里没有的反向比例存成自定义），留白按新比例补，模板重排；固定画板：`aspect` 的宽高互换，子节点按约束重排（拼图的格子是归一化的，跟着走；`fit: "fill"` 的图片按新的格子比例重求裁剪）。切片区域按 3.3 的 0.5% 规则保留或重取 |
 
-裁剪面板里转主图不改画板的输出比例（今天也不改，读代码报告）。按推荐，照片转向只在裁剪面板里做，「画板转横竖」只换画板方向；两件事是两个按钮。画布上选中主图时没有旋转手柄，拉直只在裁剪模式里做。
+裁剪面板里转主图不改画板的输出比例（今天也不改，读代码报告）。照片转向只在裁剪面板里做（13.3 第 27 项），「画板转横竖」只换画板方向；两件事是两个按钮。画布上选中主图时没有旋转手柄，拉直只在裁剪模式里做。
 
 ### 4.7 排版：贴合与约束（`doc/layout.js`）
 
@@ -807,7 +808,7 @@ createDerivedStore({ maxEntries, maxBytes }) => {
 
 ### 5.3 深度
 
-- 每个源一份深度场：深度是图片图层的**源**上的派生数据，图层自己只存 `masks` 里的 `{ kind: "depth", feather, model }`。拼图里每一格可以各有深度。
+- 每个源一份深度场：深度是图片图层的**源**上的派生数据，图层自己只存 `masks` 里的 `{ kind: "depth", feather, model }`。
 - 计算（同上一版）：主进程 `workspace:compute-depth` 收 `{ sourcePath, checkOnly, force }`，`sourcePath` 是当前编辑用的渲染件，返回 `{ outputPath, width, height, space: "S1", renditionKey, modelKey }`。缓存文件 `<userData>/depth-cache/<depthKey>.png`，元数据写进 PNG 的 tEXt 块（今天 `pruneToBudget` 只统计和删除 `*.png`，已核对，旁边多一个 `.json` 就永远删不掉）；没有元数据的旧条目视为未命中；解析工具输出时找带前缀的那一行 JSON（今天固定取 `lines[1]`，已核对）。
 - 放置：`placement = S(W1/fw, H1/fh)`。
 - alpha：`buildDepthAlphaMask` 的循环不变，在 FIELD 空间里按 (depthKey, z 取 3 位小数, feather) 算并缓存。
@@ -832,7 +833,7 @@ createDerivedStore({ maxEntries, maxBytes }) => {
 - 预览：在这个图层的 `previewSource`（S1，长边 ≤ `PREVIEW_MAX_EDGE = 2200`）上调色，按 (renditionKey@preview, preLutKey, lut.id, hash) 缓存，强度在绘制时用透明度混合（同今天 `useLutTool`，已核对）。
 - 导出：几何后调色（同今天 `saveImage` 的顺序），浮点混合强度。剩下的差别按 F31 属于预期近似，由一致性测试的容差覆盖。
 - LUT 缩略图显示这个图层裁剪后的内容（拍板第 8 项；PR1b 先切到裁剪，R4 起底图是 contentKey0）。
-- 多个图片图层各调各的：导出时每个有 LUT 的图层一遍整幅调色。12 格拼图就是 12 遍（预览按 contentKey 缓存）。
+- 多个图片图层各调各的：导出时每个有 LUT 的图层一遍整幅调色（预览按 contentKey 缓存）；拼图格不能调色（13.3 第 10 项）。
 
 ### 5.6 plain 与图片组的渲染
 
@@ -912,7 +913,7 @@ ResolvedMask = { ref, key, params, matrix /* 蒙版栅格 px → S3 px，派生�
 
 1. 内容：源经 `source.matrix` 重采样到这个图层的 S3 栅格（`exactBlit` 时整数拷贝；只有 D4 时沿用 `buildTransformedCanvas` 的两步，先转出整幅再整数裁切，保住 e2e 111 的逐像素比较；有角度时单矩阵一次重采样）。
 2. 调整：按 3.6 的槽位执行 `adjust`。这时的栅格就是 plain。
-3. 子节点：照片上的模板元素（scrim 等）先画，然后按顺序画附着节点，不调色；带 `occlusion` 的节点乘投影后的蒙版（今天只有深度，`destination-in`），蒙版在 S3 内容框外是「在前」。子节点超出 S3 时，按 13.3 第 26 项的推荐不裁：图片组的栅格扩到 S3 与子节点外接框的并集，plain 画在其中的偏移处（选了 `clipChildren` 时栅格就是 S3）。这时的栅格就是图片组的渲染。
+3. 子节点：照片上的模板元素（scrim 等）先画，然后按顺序画附着节点，不调色；带 `occlusion` 的节点乘投影后的蒙版（今天只有深度，`destination-in`），蒙版在 S3 内容框外是「在前」。子节点超出 S3 时，按 13.3 第 26 项不裁：图片组的栅格扩到 S3 与子节点外接框的并集，plain 画在其中的偏移处（以后加了 `clipChildren` 开关并打开时，栅格就是 S3）。这时的栅格就是图片组的渲染。
 4. 合成到父节点：先画阴影（`style.shadow`，在框外），再按 `style.radius` 圆角裁切 plain（圆角只裁照片本身，不裁子节点，同今天 `saveImage` 的 `clipToPhoto` 之后才画图层），乘 `opacity`，经 `place` 画上去。`place` 是整数平移且缩放为 1、没有旋转时整数拷贝（`native` 导出的主图就是这样，保住「原样字节」）。
 
 ### 6.3 组和实例的合成
@@ -995,14 +996,14 @@ Executor = {
   3. 模板给的默认值写进画板：`pad`（内置模板按 `layoutRef / R` 换成 R，带机模时 `layoutRef` 取相机图那一边的较大值；用户模板 v1 不换，3.9）、`aspect`、`fill`（`type: "solid"` 在读入时规范成 `kind: "solid"`，N18）、主图的 `style`，以及实例的 `params.mockup`；有机模时 `size.target` 设成这个实例的 id，没有机模时设回主图；
   4. 重排（4.7）。
 - 解析（`resolveInstance(instance, component, layout, env)`）：按 format 解析出节点（文字、logo 图片、`wash`、机模的相机图与屏幕 clip），每个节点带元素键；按键合并覆盖，去掉 `hidden`。
-- 挂在照片上的元素（`region: "full"` 的图内文字、模板画布的 scrim）解析成插槽图片的附着节点，画在用户附着节点之下：scrim 的位置与今天相同（今天编辑器、`frameRender.drawFrameBase`、`saveImage` 都把 scrim 放在照片之上、所有图层之下，上一版已核对）。图内模板文字与用户照片文字今天的先后取决于数组里的插入顺序：套模板时模板的层排在已有图层之后，之后再加的图层排在模板层之后（已核对 `EditorOverlay.jsx` 的 `setCanvasPreset`：`[scrim, ...cur, ...res.layers]`）。新规则统一放在用户的之下。待确认（13.3 第 9 项）。
+- 挂在照片上的元素（`region: "full"` 的图内文字、模板画布的 scrim）解析成插槽图片的附着节点，画在用户附着节点之下：scrim 的位置与今天相同（今天编辑器、`frameRender.drawFrameBase`、`saveImage` 都把 scrim 放在照片之上、所有图层之下，上一版已核对）。图内模板文字与用户照片文字今天的先后取决于数组里的插入顺序：套模板时模板的层排在已有图层之后，之后再加的图层排在模板层之后（已核对 `EditorOverlay.jsx` 的 `setCanvasPreset`：`[scrim, ...cur, ...res.layers]`）。新规则统一放在用户的之下（13.3 第 9 项）。
 - 照片上的模板文字黑白自动（今天 `sampleLuminance`）从插槽图片的 plain 取样（5.6）。
 
 ### 7.4 覆盖与重排（拍板第 17 项的新写法）
 
 - 重排的时机：主图「完成」裁剪、转向、改留白、换比例、换机模、换相机（EXIF 或 `params.mockup.id`）、换模板、换水印档案的作者名。不再有「再进入边框阶段」。
 - 用户改过的文字内容和样式按元素键记进 `overrides`，重排时保留；自动配色不算覆盖。
-- 拖动、缩放、旋转过的元素：推荐记成位置覆盖（钉边），内容、样式、绑定照旧随模板（13.3 第 5 项）。如果产品负责人选「分离」，就是今天的行为：拖动即分离成普通画板节点。
+- 拖动、缩放、旋转过的元素：记成位置覆盖（钉边），内容、样式、绑定照旧随模板；要不跟模板走就用显式的「分离」（13.3 第 5 项）。
 - 属性面板对一个实例显示：模板名、改过的元素（带一个点）、「恢复这一项」「全部恢复」「分离」。内置模板升了版本时（快照的 `version` 低于应用里的）显示「有新版本」，点了才换快照；不认识的元素键留着、不生效。
 - 「存为模板」把当前画板（留白、比例、底色、主图样式、机模）和画板上的节点（实例元素按解析后的结果、用户节点）存成用户模板 v1（今天 `templateFromLayers` 的算法：钉边由 `pinAxis` 求，尺寸 `sizeS = 值 / 1920`，因为 R 就是短边）。写模板时 `sizeS` 和样式里的原值都写，读时优先 `sizeS`，版本号不升（旧版应用只认自己的 `TEXT_SIZE_FIELDS`，会丢 `glowBlur`，PR0d）。库贴纸在模板里多记一个 sha1，`stickerPath` 照旧写，旧版应用读得懂。
 
@@ -1034,7 +1035,7 @@ Executor = {
 
 界面要把图层显示出来。草图：设计画布 <https://claude.ai/artifact/2zQL1kR4GFuKuEySYovARs> 上有七个画板（2026-12-02 画好，没有做过视觉走查）：**Main 打开一张照片**、**Crop 裁剪图片图层**、**Frame 套边框模板**、**Depth 深度文字组**、**Collage 拼图画板**、**Split 拆图切片**、**Repaint 重绘图层**。
 
-画布和这一节有一处方向性的分歧，等 13.3 第 28 项定：这一节保留右侧工具栏（按作用对象分三组，8.3），画布去掉了工具栏，改成图层面板顶部的插入栏（文字、形状、图片、贴纸、模板）加随选中切换的右侧属性面板：裁剪、LUT、深度、AI 都在图片图层的属性里，拆图是画板的导出切片，边框从「模板」插入。定之前，结构和规则以这一节为准；尺寸、颜色以画布为准：图层面板宽 256、离边 8，属性面板宽 300；灰色说明文字用 `#8E8E94`，今天的 `#7A7A80` 在输入框底色上达不到 4.5:1（画布的调整，没有在 App 里实测）。
+第 28 项已定（13.3）：终态是画布的画法，没有右侧工具栏，图层面板顶部是插入栏（文字、形状、图片、贴纸、模板），右侧属性面板随选中切换（8.3）；迁移期间工具栏照旧，U6 去掉。尺寸、颜色以画布为准：图层面板宽 256、离边 8，属性面板宽 300；灰色说明文字用 `#8E8E94`，今天的 `#7A7A80` 在输入框底色上达不到 4.5:1（画布的调整，没有在 App 里实测）。画布的 Collage、Split 两张按 12-02 的收窄改过：Collage 画的是拼图自己的界面（8.8），Split 画的是图层锁定的拆图（8.9）。
 
 保留今天编辑器的样子（读代码报告：界面调研，基于 `src/index.css` 的 token 与皮肤覆盖）：近黑的舞台 `#060607`，44 px 的 `#0E0E10` 头部、标题居中，浮在舞台上的 320 px 面板卡片（圆角 18、`--pop`）和 48 px 的工具栏，单色白作强调色，画布上的选中是金色 `#D2A05A`，面板里分组靠留白、不画分隔线，系统字体（SF Pro / PingFang SC）、控件 11 px。左上角 88 pt 留给红绿灯，任何为它留的空都写成 `N * var(--pt)`；头部不为对齐红绿灯上移。
 
@@ -1042,8 +1043,8 @@ Executor = {
 
 - **头部**：不变。标题 `文件名 · 已编辑 · 尺寸`，尺寸改成画板的导出像素（裁剪模式里是这张图的裁剪像素）；今天 `EditorOverlay.jsx` 的 `dimsLabel` 里写死的英文「Crop」挪进 i18n。右侧照旧：「保存后加入「…」」、保存、关闭。
 - **左：图层面板**（新）。浮动卡片，宽 256，圆角 18，`--pop`，离左边和头部底边各 8（画布的取值）；不进头部，所以不碰红绿灯。可以收起，收起状态按用户记住（偏好，不进文档）。
-- **中：画布**。画板放在图层面板和右侧卡片之间的空处居中。`imageMath.js` 的舞台计算加一项 `LAYERS_PANEL_WIDTH = 240`（今天是 `PANEL_WIDTH 320`、`PANEL_GAP 24`、`CANVAS_SIDE_PADDING 48`，读代码报告）。1512 pt 宽的窗口里舞台从约 1072 变成约 820；收起图层面板就回到今天的宽度。
-- **右：面板卡片加工具栏**，位置不变（离右边 12，卡片 320，工具栏 48）。
+- **中：画布**。画板放在图层面板和右侧卡片之间的空处居中。`imageMath.js` 的舞台计算加一项 `LAYERS_PANEL_WIDTH = 256`（另加离边 8）（今天是 `PANEL_WIDTH 320`、`PANEL_GAP 24`、`CANVAS_SIDE_PADDING 48`，读代码报告）。1512 pt 宽的窗口里舞台从约 1072 变成约 800；收起图层面板就回到今天的宽度。
+- **右**：终态只有属性面板卡片（宽 300，离右边 12，13.3 第 28 项）；迁移期（U6 之前）照旧是卡片 320 加工具栏 48。
 
 ### 8.2 图层面板
 
@@ -1054,31 +1055,24 @@ Executor = {
 - 实例默认收起成一行「边框 · 信息条 · 机型」，展开后列出解析出的元素；元素的先后由模板定，不能在实例里拖动排序。
 - 操作：单击选中，⇧ 单击加选（同今天的 `LayerList`），⌘ 单击切换；在同一个父节点里拖动排序（U1，同今天的插入线）；拖到别的父节点下是换父节点（U3）；双击改名；Delete 删除；右键菜单：改名、隐藏、锁定、复制、删除，以及 U3 起的编组、取消编组、附着到照片、从照片分离，实例上的分离。
 - 调整和蒙版不是行：它们是图片图层的属性，用标记表示，在属性面板里改（13.3 第 25 项）。
+- 拆图工具里所有行显示为锁定，画布上也点不中（8.9）。
 - 今天文字工具和边框工具各有一个只列自己那一半的 `text/LayerList.jsx`，没有显示、锁定、缩略图（读代码报告）；U1 起两个都换成这一个面板。
 
-### 8.3 右侧面板随选中切换
+### 8.3 右侧面板随选中切换（终态，13.3 第 28 项）
 
-工具栏保留，按作用对象分三组，中间各一条分隔线；`tool-<label>` 的 testid 不变：
-
-| 组 | 工具 | 作用对象 |
-|---|---|---|
-| 图片 | 属性、裁剪、LUT、贴纸、AI 重绘 | 选中的图片图层；没选中图片时自动选主图 |
-| 文字 | 文字 | 选中的文字、贴纸、蒙层，或新加的 |
-| 画板 | 边框、拆图 | 画板和它的边框实例 |
-
-`editorTools.js` 的 `RAIL_ORDER` 今天是 `crop, lut, split, text, frame, sticker, ai`（已核对），改成 `inspect, crop, lut, sticker, ai, text, frame, split`，每行带 `group`；新的「属性」工具（`inspect`）是第一项。
-
-选中什么，面板就跟到对应的工具：
+终态没有右侧工具栏（画布的画法）：加东西用图层面板顶部的插入栏（文字、形状、图片、贴纸、模板），改东西看右侧的属性面板，选中什么就显示什么：
 
 | 选中 | 面板 | 内容 |
 |---|---|---|
-| 画板 | 边框 | 画板部分在前：比例、留白、转横竖、底色（纯色、渐变、虚化、照片取色）、导出尺寸（原尺寸、长边 2048、4096、自定义）；然后是模板 |
-| 图片图层 | 当前已是「图片」那一组工具就留在那个工具，否则「属性」 | 「属性」：源（文件名、来源版本）、透明度、圆角与阴影（主图）、深度（生成、柔和、显示深度图、模型；从今天的文字面板挪过来）、调整摘要（LUT 名，点了进 LUT 工具）、动作（裁剪、抠贴纸、AI 重绘） |
+| 画板，或什么都没选 | 画板 | 比例、留白、转横竖、底色（纯色、渐变、虚化、照片取色）、导出尺寸（原尺寸、长边 2048、4096、自定义）、切片（进入拆图，图层锁定，8.9）；套了模板时下面是模板 |
+| 图片图层 | 图片 | 源（文件名、来源版本）、透明度、圆角与阴影（主图）、裁剪（进入裁剪模式，8.5）、LUT（列表与强度，同今天的 LUT 工具）、深度（生成、柔和、显示深度图、模型；从今天的文字面板挪过来）、动作（抠贴纸、AI 重绘、存为新版本） |
 | 文字、贴纸、蒙层、logo | 文字 | 今天的文字、贴纸、蒙层检查器；附着在有深度的图片上时多一个「深度位置」；画板上的文字多一个绑定（照片信息）；logo 多一个着色 |
-| 模板实例或它的元素 | 边框 | 模板（预设、我的模板、存为模板、清除）、改过的元素、「恢复这一项」「全部恢复」「分离」；有机模时是机模参数；选中的是某个元素时，下面是它的样式检查器 |
-| 多选 | 属性 | 对齐、分布（今天的 AlignBar）、共同的透明度 |
+| 模板实例或它的元素 | 模板 | 模板（预设、我的模板、存为模板、清除）、改过的元素、「恢复这一项」「全部恢复」「分离」；有机模时是机模参数；选中的是某个元素时，下面是它的样式检查器 |
+| 多选 | 多选 | 对齐、分布（今天的 AlignBar）、共同的透明度 |
 
-面板里不重复列同一样东西：图片属性里的 LUT 只是一行名字，列表在 LUT 工具里；边框面板不再有「边框上的元素」列表（在图层面板里）；文字面板不再有图层列表和「场景深度」一节。
+面板里不重复列同一样东西：图片面板里的 LUT 就是 LUT 列表本身，没有另一个 LUT 工具；模板面板不再有「边框上的元素」列表（在图层面板里）；文字面板不再有图层列表和「场景深度」一节。
+
+迁移期（U6 之前）右侧工具栏照旧：`editorTools.js` 的 `RAIL_ORDER` 今天是 `crop, lut, split, text, frame, sticker, ai`（已核对），不分组、不加分隔线，只在最前面加「属性」（`inspect`，U2）；点工具栏照旧打开那个工具的面板，选中图层时面板切到上表对应的一栏。等属性面板接住每个工具的全部功能（抠贴纸、AI 重绘在 U4 之后是图片图层的动作，拆图在 R3 之后是画板的切片），U6 去掉工具栏，`tool-<label>` 的 testid 挪到属性面板里对应的入口上。
 
 ### 8.4 画布与画板
 
@@ -1092,7 +1086,6 @@ Executor = {
 - 进入：工具栏的「裁剪」，或者图片属性里的「裁剪」动作。作用在选中的图片图层（默认主图）。不用双击进入：今天在照片上双击是适配视图（8.4），没有留白时照片铺满整个画板，改成双击进裁剪就等于拿掉了双击适配。
 - 只显示这张图的工作区 W：画板上的其他节点和它自己的附着节点都不画（今天裁剪工具也不画图层）。裁剪框、手柄、三分线、65% 的遮罩、角度尺、比例格、转向镜像四个按钮、缩放滑杆：同今天。
 - 「完成」（按钮或 Enter）不烘焙（PR1b）：回到进入前的工具，画板重新贴合，边框按约束重排。
-- 拼图格里的图片（`fit: "fill"`）比例锁在格子上，比例格只剩「格子比例」。
 
 ### 8.6 套边框模板（画板 Frame）
 
@@ -1106,18 +1099,15 @@ Executor = {
 - 图层面板里照片行有深度标记；附着节点行显示 z；把一个文字行拖进照片（或右键「附着到照片」）它就能被遮挡，拖出去就失去遮挡（U3；可撤销）。
 - 文字、贴纸的检查器里「深度位置」滑杆只在附着于有深度的图片时出现。画板上的节点没有这个滑杆（同今天的边框图层）。
 
-### 8.8 拼图画板（画板 Collage，U5）
+### 8.8 拼图（画板 Collage；只排版，保留自己的界面）
 
-- 固定画板；画板属性里是版式（今天约 80 个，`src/components/collage/collageTemplates.js`，读代码报告）、比例、间距、外边距、圆角、边缘融合、底色、导出宽度（`export.scale` 的 `width`，同今天，3.3）。
-- 图层：照片是画板里的图片图层，由实例「拼图 · 2×2」的 `slots.cells` 按格子引用（3.9，示例见 3.12 示例二）。图层面板把实例显示成一行，展开是格子，每个格子下面显示它引用的照片和照片的附着节点；这只是显示，数据里照片在 `artboard.children`。每张照片都能选中、裁剪（比例锁在格子上）、调色、附着文字、生成深度。
-- 交换格子：在图层面板或画布上把照片拖到别的格子，就是交换 `slots.cells` 里两个格子的引用，一步撤销；照片自己的裁剪按新格子的比例重求（`constrainCrop`）。
-- 批量拼图先保留自己的入口（今天 `CollageOverlay.jsx` 的批量模式）。
-- 画板里有多张图片时，比例选项里的「原图」不可选（画布 Collage、Split 用下拉框表示比例，不和每片比例重复列）。
+- 拼图只排版、图层锁定，不并进编辑器（13.3 第 10 项）。界面是今天的 `src/components/CollageOverlay.jsx`，单张和批量两种模式都保留；能做的照旧是选版式（今天约 80 个，`src/components/collage/collageTemplates.js`，读代码报告）、比例、间距、外边距、圆角、边缘融合、底色、导出宽度，以及每格换照片、拖动缩放取景、交换格子。格子里的照片不能单独调色、加字、加深度，拼图上也不能套边框模板、加文字。
+- 变化只在数据：U5 起拼图保存时写一份固定画板的文档（3.12 示例二：画板、拼图实例、格子里的图片图层，取景存成 `crop`），存 recipe，每个源都能查到这份输出（9.2）；在拼图输出上「从原图再次编辑」打开的是拼图界面，不是编辑器。
 
 ### 8.9 拆图切片（画板 Split）
 
-- 拆图工具：今天的拆图面板（长宽比、片数、覆盖、预览、输出）改成编辑 `artboard.slices`；`SplitOverlay` 画在画板上；永远不因为图层、留白禁用；「导出 N 张」和拆图工具里的 Enter 导出切片；⌘S 保存整张图（13.3 第 12 项）。
-- 有边框时能不能切、默认区域是哪里：13.3 第 11 项。
+- 拆图工具：今天的拆图面板（长宽比、片数、覆盖、预览、输出）改成编辑 `artboard.slices`；`SplitOverlay` 画在画板上；切的是整张画板的成品，带边框也能切，有模板实例或留白时默认区域是整张画板（13.3 第 11 项）；永远不因为图层、留白禁用；「导出 N 张」和拆图工具里的 Enter 导出切片；⌘S 保存整张图（13.3 第 12 项）。
+- 拆图工具里所有图层锁定（13.3 第 11 项）：画布上点不中、拖不动，图层面板的行显示锁定，插入栏不可用，只能改区域、片数、比例；退出拆图才能改图层。切片设置存在文档里，再次编辑能恢复。
 
 ### 8.10 重绘图层（画板 Repaint，U4）
 
@@ -1173,6 +1163,8 @@ viewMatrix(view, layout, stageSize) => Affine  // fit(stage, A 或 W) ∘ zoom/p
 
 每次保存把文档写进 `asset_links`（`relation_type = 'edit_source'`，parent 为输出、child 为源），与今天拼图的 `collage_source` 同向。`asset_links` 表、唯一键 (parent, child, relation_type) 和 `link_assets` 的 `ON CONFLICT DO UPDATE` 已经存在（已核对 `services/sidecar/src/media_workspace/schema.py`），不需要 DDL。
 
+recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不加 XMP、不加 JPEG 的 APP 段），也不在图片旁边放 JSON；导出的文件就是一张普通图片，用户的文件夹里不多出别的文件。文档引用的源照片和素材都按目录里的 id 找，离开目录本来就重放不了；图片拷到目录外、或在别的软件里另存之后，就只能当普通图片「编辑这个文件」（Lightroom Classic 默认也把编辑存在目录里）。
+
 ```json
 {
   "kind": "afterframe.edit-recipe", "v": 1,
@@ -1207,6 +1199,7 @@ viewMatrix(view, layout, stageSize) => Affine  // fit(stage, A 或 W) ∘ zoom/p
 - 源缺失：只能「编辑这个文件」，并提供重新定位。输出被外部改过：覆盖前确认。
 - 旧输出不回填 recipe（拍板第 11 项）。切片再次编辑后保存另写一组，不动旧文件（上一版 11.2 第 7 项）。
 - 「从原图再次编辑」是 Inspector 与灯箱里常驻可见的控件，不是悬停才出现。
+- 拼图的输出：「从原图再次编辑」打开拼图界面并载入这份文档（8.8）。
 
 ### 9.4 粘贴编辑与批量
 
@@ -1219,7 +1212,7 @@ viewMatrix(view, layout, stageSize) => Affine  // fit(stage, A 或 W) ∘ zoom/p
 
 - `edit_asset`：简写照旧（`docFromAgentRecipe`，3.13），外部 Agent 的提示词不失效（拍板第 13 项）。新增 `recipe` 参数：一份只有一个画板、源只有这个资产的图层文档，经 `normalizeDoc`；含登记了但没实现的 kind、或按 3.11 会只读时报错并给原因。新增 `quality`（今天 `edit_asset`、`apply_frame` 都没有这个参数，已核对 `electron/mcp/tools/render.js`）。在 AfterFrame 做出来的版本上调 `edit_asset` 是链式的：坐标是那个文件的像素，源就是那个文件。
 - `apply_frame`：输入是这个资产的文档。普通资产是贴合画板加一个图片图层，渲染件按 `editSourceFor` 取，RAW 不再失败（今天传 `detail.image_path`，RAW 加载失败，读代码报告）。AfterFrame 做出来、带 recipe 的输出：用它的 recipe 文档，换掉边框实例，不会框套框，结果带 `rebased: true`；recipe 不能重放（源缺失或变了、文档只读）时退回「把文件当照片直接加框」并写明原因；切片上拒绝并给清楚的错误；结果挂在原图的版本下。选项（背景、比例、照片圆角与阴影、机模）变成作用在文档上的命令（`src/agent/frameOptions.js` 变成 `frameOptionsToCommands`），按编辑器的规则配色，不再改模板元素的样式。
-- `render_collage`：U5 之前不变；U5 起建一份固定画板的文档。
+- `render_collage`：U5 之前不变；U5 起建一份固定画板的文档（同拼图界面，只排版）。
 - `crop_assets`：在主进程里拼一份只有几何的文档（`shared/editDocument.mjs` 无 DOM），作为 recipe 写进去（RC1）；比例模式走 sidecar 的 `create_derived_crop` 时由它写只有几何的 recipe，或者改走主进程。
 - `add_text`（sidecar 的 Pillow，字号以高度为基准）不改，在文档里写清单位差异；它的输出没有 recipe。`repaint_asset` 不改（整张重绘、登记版本）。
 - 新增 `get_edit_recipe(asset_id)`；`get_asset` 加 edit_source 摘要。工具数 40 → 41（e2e `08-mcp-http` 断言 40，已核对，main 到 de991f80 仍是 40），`docs/agent-native-mcp.md` 和 `docs/README.md` 索引里那一行同步改（README 那一行今天写的是 38，本身已经过时）。`electron/mcp/server.js` 的 `SERVER_INSTRUCTIONS`、`electron/mcp/tools/app.js` 里 `show_in_app` 的描述、`electron/mcp/skill/SKILL.md`（#420 新增，里面列了 `crop_assets`、`apply_frame`、`edit_asset`，已核对 main）一并更新：图层文档、附着与画板节点的归类、scrim 的位置、`apply_frame` 替换而不叠加、RAW 可用、`quality`、`add_text` 不写 recipe。
@@ -1266,7 +1259,8 @@ viewMatrix(view, layout, stageSize) => Affine  // fit(stage, A 或 W) ∘ zoom/p
 | | U2 | 面板随选中切换、画板与实例的界面 | U1、R2（导出尺寸要新的保存路径） |
 | | U3 | 编组、多选变换、附着与分离 | U1、R5 |
 | | U4 | 重绘、抠图、存为新版本成为图层动作 | U1、RC1 |
-| | U5 | 拼图并进编辑器 | R2、RC1、U3 |
+| | U5 | 拼图存 recipe、能再次编辑（拼图界面不并进编辑器） | R2、RC1 |
+| | U6 | 去掉右侧工具栏 | U2、U4、R3 |
 
 上一版的 PR 在本版的去处：
 
@@ -1285,9 +1279,9 @@ viewMatrix(view, layout, stageSize) => Affine  // fit(stage, A 或 W) ∘ zoom/p
 | PR11 recipe 持久化 | RC1 |
 | PR12 粘贴编辑 | RC2（加批量加边框） |
 | PR13 图层改为画布绘制 | R5 |
-| 新的 | U1 到 U5（图层界面） |
+| 新的 | U1 到 U4、U6（图层界面），U5（拼图存 recipe） |
 
-建议的合并顺序（不堆叠，所以是一条线）：PR0a 到 PR0d 随时 → PR1 → PR1b → PR2 → PR3 → R1 → D1 → D2 → D3 → D4 → U1 → R2 → U2 → R3 → R4 → R5 → RC1 → U3 → U4 → RC2 → U5。U1 紧跟 D4，是图层界面最早能看到的一步；如果想更早给人看，U1 可以先出一个只读版（只列图层树、选中），放在 D2 之后。U1 在 R2 之前合并，保存还走旧路径，所以 U1 对排序和隐藏有限制（见 U1）。
+建议的合并顺序（不堆叠，所以是一条线）：PR0a 到 PR0d 随时 → PR1 → PR1b → PR2 → PR3 → R1 → D1 → D2 → D3 → D4 → U1 → R2 → U2 → R3 → R4 → R5 → RC1 → U3 → U4 → U6 → RC2 → U5。U1 紧跟 D4，是图层界面最早能看到的一步；如果想更早给人看，U1 可以先出一个只读版（只列图层树、选中），放在 D2 之后。U1 在 R2 之前合并，保存还走旧路径，所以 U1 对排序和隐藏有限制（见 U1）。
 
 为什么是这个顺序：
 - PR1b 在 PR2、PR3 之前：「完成」先删掉整团烘焙代码，深度和贴纸永远不用处理烘焙过的源（F4、F23）。
@@ -1370,7 +1364,7 @@ viewMatrix(view, layout, stageSize) => Affine  // fit(stage, A 或 W) ∘ zoom/p
 ### D1 文档模块、模板组件与适配器（界面不变）
 - 依赖：PR1b（用到 PR1 的 `editGeometry`）。
 - 文件：
-  - 新 `shared/editDocument.mjs`（3.1 到 3.11 的 schema 常量和默认值、`normalizeDoc`、`validateDoc`、`migrateDoc`、`docEquals`、`stableHash`、`LAYER_SIZE_FIELDS`，`layerSizeFields.js` 并进来）与 `shared/editDocument.test.mjs`（加进 `test:electron`）。
+  - 新 `shared/editDocument.mjs`（3.1 到 3.11 的 schema 常量和默认值、`normalizeDoc`、`validateDoc`、`migrateDoc`、`docEquals`、`stableHash`、`LAYER_SIZE_FIELDS`，`layerSizeFields.js` 并进来；登记 `type: "adjustment"`，写入路径拒绝，3.6 末尾）与 `shared/editDocument.test.mjs`（加进 `test:electron`）。
   - 新 `doc/legacy.js`（`docFromLegacy`、`legacyFromDoc`、`attachedFromLegacy`，3.13；过渡形态和最终形态都实现）、`doc/agentRecipe.js`（`docFromAgentRecipe`）、`doc/components.js`（`componentFromBuiltin`、`componentFromUserTemplate`、`userTemplateFromArtboard`）、`doc/layout.js`（`resolveArtboard`、`resolveBuiltin`、`resolveUser`，4.7；这一步只给测试和适配器用）、`doc/projectLayers.js`（`projectAttached`，先只给测试用）。
   - `frameTemplates.js`：每个元素加 `key`，每个模板加 `version: 1`（不改排版）。`state/useFrameTool.js` 的 `generatePresetLayers` 在生成的层上记 `presetKey`（今天解构时丢掉的元素身份），`userTemplateLayers` 给用户模板的层记 `presetKey: "l<i>"`；`EditorOverlay.jsx` 的 `setCanvasPreset` 给模板 scrim 记 `presetId` 和 `presetKey: "scrim"`（它不经过 `generatePresetLayers`）；`textState.js` 的 `createOverlayLayer` 放行 `presetId`、`presetKey`（今天只留蒙层自己的字段）。
 - 测试：照片图层、边框图层每种类型的 v1 → v2 → v1 往返误差 ≤ 1e-9（过渡形态，含 `legacyFrame.order` 还原出原来的数组顺序）；最终形态里留白里的照片文字迁成画板节点、再迁回来位置不变；蒙层：用户加的迁成主图的附着 `wash`、相对顺序不变，带 scrim 的图内叠加模板迁移后 scrim 归进实例、`legacyFromDoc` 还原出同样的字段和顺序（保存像素的对比放在 D4 的 e2e）；`validateDoc` 的每条不变量；`stableHash` 不带 id；`state.lut`、`zPosition`（含 0）、羽化迁成 `adjustments`、`occlusion`、深度蒙版，有 `zPosition < 1` 但没有深度场时也建蒙版；不认识的字段、节点类型、kind、更新的 `v`、`process`、非空的 `warp` 都只读并给原因；每个内置模板 × 三种照片形状 × {无机模, 屏幕, 叠放}，`resolveBuiltin` 与今天 `buildFrameLayers` 的结果相同（6.8 第 2 条）；用户模板 v1 → 组件 → v1 无损；元素键在每个模板里唯一；MCP 简写迁移夹具（没有留白时全附着；有留白时中心在内容外的成为画板节点；scrim；只给 `free_angle` 时 `overflow`）。
@@ -1394,12 +1388,12 @@ viewMatrix(view, layout, stageSize) => Affine  // fit(stage, A 或 W) ∘ zoom/p
   - 去掉 3.13 的过渡形态：`legacyFrame` 换成实例和画板节点，留白里的附着节点换父节点到画板，`doc/legacy.js` 的 `{ frame: "legacy" }` 选项和 `validateDoc` 的过渡例外删掉。边框图层成为画板节点（钉边）或实例元素；`doc/layout.js` 投入使用：重排是文档的纯函数，触发时机按 7.4（裁剪「完成」、转向、留白、比例、机模、相机、换模板）；资源没齐时先加载再排（`needsResources`）。
   - 实例：`setCanvasPreset` 变成 `applyTemplate`，只替换实例，用户的画板节点保留（N16）；`presetCanvasRef` 删掉（N14）；覆盖按元素键记（`useFrameTool` 和文字面板提交模板元素的内容或样式时写 `overrides`，`adaptFrameColors` 只作用在 `autoColor` 的节点）；拖动模板元素按 13.3 第 5 项的结论记位置覆盖或分离；scrim 成为插槽图片附着节点里的第 0 个 `wash`（今天的顺序）。
   - 删掉角色：`fromPreset`、`isFrameLayer`、`mergeOwnLayers`（`text/textPanelLogic.js`）、`TextCanvas` 的 `isLocked`、切工具时按角色过滤选择、文字面板里「边框有几项」的提示和它的 `frame.inFrameTool` 文案；`useFrameTool.placeLayers` 的 S2 换算（含 padZero 分支，F14）整段删掉。文字工具和边框工具的两个图层列表改成按树的位置推出（文字工具列主图的附着节点，边框工具列画板节点和实例元素），界面其余不变，U1 再换成图层面板。
-  - 附着节点超出主图内容的部分按 13.3 第 26 项（推荐不裁，照常画在留白上，同今天）；把照片文字整个拖出照片时按 13.3 第 8 项（推荐：换父节点到画板，钉边由 `pinAxis` 求，失去遮挡）。
+  - 附着节点超出主图内容的部分按 13.3 第 26 项（不裁，照常画在留白上，同今天）；把照片文字整个拖出照片时按 13.3 第 8 项（换父节点到画板，钉边由 `pinAxis` 求，失去遮挡）。
   - `logoPlacement.js` 的 `layerBoxes`、`swapLogo` 在排版结果的画板框上算；`state/useFramePlacement.js` 加的节点带钉边；用户模板经 `doc/components.js` 套用和保存。
   - `EditorOverlay.jsx` 的 `layerReset` 去掉 `clearSceneDepth()`，文字面板的重置只删主图的附着节点（N15）；换照片的重置清实例。
   - `editorTestApi.js`：`getState()` 另给 `attachedLayers` 和 `artboardLayers`，`layers` 保留为兼容字段（附着在前、画板在后，画板节点带 `fromPreset: true`，坐标照今天的 S2 比例），现有 spec 通过 `layers` 读边框图层的地方（`100-frame-mockup`、`80-frame-backgrounds` 按 `fromPreset` 过滤，`56-brand-logos`、`54-frame-user-templates`、`55-personal-logos`）因此不用马上改；新 spec 用新字段；`artboardLayers[].box` 给出画板归一化的外接框。
 - 测试：新 e2e `NNN-frame-relayout.spec.js`：套 bar-full，改模板里机型文字的内容和颜色，拖动一个模板 logo，加一段自己的边框文字；裁成 4:5、转 90°：留白、底色、模板保留，模板元素在横条里重排，改过的文字保留内容和样式，拖过的 logo 按 13.3 第 5 项的结论，自己的文字还在；换比例、换机模、换模板时用户的边框文字和 logo 保留；下一张照片不沿用上一张的模板默认值（N14）；文字面板的重置不清边框和深度（N15）。新 e2e `NNN-text-into-margin.spec.js`（按 13.3 第 8、26 项：一半压在留白上的照片文字、整个拖进留白的照片文字）。带 scrim 的图内叠加模板加一行用户照片文字：保存的像素与迁移前相同（scrim 只盖照片内容、不盖留白，在用户文字之下；参考图在 D4 动手前用 main 的保存生成，进夹具）。`100-frame-mockup` 新用例：套内置模板后换相机，模板元素重排且不落到照片上。重写或更新（意图变化在 PR 里说明）：`21-canvas-pad`、`54-frame-user-templates`、`55-personal-logos`、`56-brand-logos`（边框位置的断言改用 `artboardLayers[].box`）、`80-frame-backgrounds`、`100-frame-mockup`、`20-frame`、`19-editor-layers`（「套边框是一步原子撤销」）、`28-mcp-render`（留白里的说明文字、scrim 的输出不变）。
-- 行为（拍板第 17 项与 13.3 的结论）：开着边框改裁剪、转向，边框按约束重排，不再有边框文字掉到照片上；换模板、换比例、换机模保留用户自己的边框内容；下一张照片不再沿用上一张的模板默认值；文字面板的重置不再删边框和深度；照片文字超出照片的部分按 13.3 第 26 项（推荐照常画在留白上，与今天相同），整个拖出照片按 13.3 第 8 项处理。
+- 行为（拍板第 17 项与 13.3 的结论）：开着边框改裁剪、转向，边框按约束重排，不再有边框文字掉到照片上；换模板、换比例、换机模保留用户自己的边框内容；下一张照片不再沿用上一张的模板默认值；文字面板的重置不再删边框和深度；照片文字超出照片的部分按 13.3 第 26 项（照常画在留白上，与今天相同），整个拖出照片按 13.3 第 8 项处理。
 
 ### R2 渲染计划走图层树（F11、F17、F18、F20、F31、N9、N18）
 - 依赖：D4（也用到 PR2、PR3）。
@@ -1409,9 +1403,9 @@ viewMatrix(view, layout, stageSize) => Affine  // fit(stage, A 或 W) ∘ zoom/p
 
 ### R3 拆图变成画板切片（F16 收尾、N5、N11、N13、N17，F17、F18、N9 的拆图部分）
 - 依赖：R2。
-- 文件：`state/useSplitTool.js`（区域存画板归一化坐标，删 `basis`；默认区域与 0.5% 规则按 3.3；有边框时按 13.3 第 11 项）；`splitMath.js` 去掉 `freeAngle`（`fitSplitRect` 变成轴对齐的先缩后夹），`regionToPixels` 换成 `boxToPx`；`components/SplitPanel.jsx`（缩略图切自画板的预览渲染，今天切的是未调色、未拉直的 `transformedPreview`，N13）；`EditorOverlay.jsx`（删 `splitBlockedReason` 连同 `split.layersBlocked` 文案、`SplitPanel` 的 `blockedReason`、`split-blocked` 提示；尺寸标签用切片的同一批整数；删拆图里的 CSS 旋转）；`state/useSplitExport.js`（`canExportSplit` 去掉「有图层、留白」，加「画板已渲染」；native 条件按 6.5；画布路径每片一个计划目标，编码走 worker（今天在主线程，F18）；降采样规则覆盖每一条画布路径，N17；⌘S 按 13.3 第 12 项）；`electron/ipc/saveFile.js` 的 `processAndSavePanels` 接受 `{ orient, angle, bounds, extract }` 整数，`bounds` 不等于 `rotatedBounds(W2, H2, angle)` 时记日志并拒绝；`shared/splitGeometry.mjs` 不动；`docs/split-carousel-plan.md`、`docs/lut-plan.md` 里过时的说法改掉。
-- 测试：`33-split` 的「拉直过的照片也能无缝拆」重写（tag 6 夹具加转 90°、翻转、拉直 7°、裁剪，切片拼起来等于整张保存，native 平均差 ≤ 1 级，canvas ≤ 2 级）；PR0a 的 Enter 用例改成导出带文字的切片；新 e2e `NNN-slices.spec.js`：文字、贴纸、蒙层加 LUT 后切，没有禁用提示，导出里有这些图层且不被调色；深度遮挡的区域在切片里露出照片；先裁剪再切，默认区域和自动片数按裁剪后的尺寸；有边框时的默认区域与切片按 13.3 第 11 项；Enter、⌘S 的行为；同一份只改几何的文档 native 与强制 canvas 的切片尺寸、位置相同、平均差 ≤ 1 级，加一个文字图层就走 canvas（`lastPath`）；HEIC 加文字；降采样的源加文字时按约定提示；RAW 换渲染件后区域不变（N5）。`e2e-web/03-web-split` 加一个带文字的切片；`splitMath.test.js` 去掉角度；`state/splitFallback.test.js` 扩到每条画布路径；`58-edit-add-to-folder`、`68-remembered-choices`。
-- 行为：拆图切整张画板（裁剪、拉直、LUT、图层都在）；不再因图层、留白禁用；边缘切片可能挪 1 px（`boxToPx`）；有图层时 Enter 也导出。
+- 文件：`state/useSplitTool.js`（区域存画板归一化坐标，删 `basis`；默认区域与 0.5% 规则按 3.3；有边框时按 13.3 第 11 项）；`splitMath.js` 去掉 `freeAngle`（`fitSplitRect` 变成轴对齐的先缩后夹），`regionToPixels` 换成 `boxToPx`；`components/SplitPanel.jsx`（缩略图切自画板的预览渲染，今天切的是未调色、未拉直的 `transformedPreview`，N13）；`EditorOverlay.jsx`（删 `splitBlockedReason` 连同 `split.layersBlocked` 文案、`SplitPanel` 的 `blockedReason`、`split-blocked` 提示；尺寸标签用切片的同一批整数；删拆图里的 CSS 旋转）；`state/useSplitExport.js`（`canExportSplit` 去掉「有图层、留白」，加「画板已渲染」；native 条件按 6.5；画布路径每片一个计划目标，编码走 worker（今天在主线程，F18）；降采样规则覆盖每一条画布路径，N17；⌘S 按 13.3 第 12 项；拆图工具打开时整份文档锁定，选择、拖动、插入、图层面板都不响应，13.3 第 11 项）；`electron/ipc/saveFile.js` 的 `processAndSavePanels` 接受 `{ orient, angle, bounds, extract }` 整数，`bounds` 不等于 `rotatedBounds(W2, H2, angle)` 时记日志并拒绝；`shared/splitGeometry.mjs` 不动；`docs/split-carousel-plan.md`、`docs/lut-plan.md` 里过时的说法改掉。
+- 测试：`33-split` 的「拉直过的照片也能无缝拆」重写（tag 6 夹具加转 90°、翻转、拉直 7°、裁剪，切片拼起来等于整张保存，native 平均差 ≤ 1 级，canvas ≤ 2 级）；PR0a 的 Enter 用例改成导出带文字的切片；新 e2e `NNN-slices.spec.js`：拆图工具里图层点不中、拖不动、Delete 不删，退出拆图后恢复；文字、贴纸、蒙层加 LUT 后切，没有禁用提示，导出里有这些图层且不被调色；深度遮挡的区域在切片里露出照片；先裁剪再切，默认区域和自动片数按裁剪后的尺寸；有边框时的默认区域与切片按 13.3 第 11 项；Enter、⌘S 的行为；同一份只改几何的文档 native 与强制 canvas 的切片尺寸、位置相同、平均差 ≤ 1 级，加一个文字图层就走 canvas（`lastPath`）；HEIC 加文字；降采样的源加文字时按约定提示；RAW 换渲染件后区域不变（N5）。`e2e-web/03-web-split` 加一个带文字的切片；`splitMath.test.js` 去掉角度；`state/splitFallback.test.js` 扩到每条画布路径；`58-edit-add-to-folder`、`68-remembered-choices`。
+- 行为：拆图切整张画板（裁剪、拉直、LUT、图层都在）；不再因图层、留白禁用；边缘切片可能挪 1 px（`boxToPx`）；有图层时 Enter 也导出；拆图工具里图层锁定，退出拆图才能改。
 
 ### R4 预览底图走计划（F19、F31 的预览侧）
 - 依赖：R2。
@@ -1450,8 +1444,8 @@ viewMatrix(view, layout, stageSize) => Affine  // fit(stage, A 或 W) ∘ zoom/p
 
 ### U2 面板随选中切换、画板与实例的界面
 - 依赖：U1、R2（导出尺寸的 `long-edge` 要 `saveDocument` 支持，旧的 `saveImage` 没有这个参数）。
-- 文件：`editorTools.js`（`RAIL_ORDER` 与分组、新的「属性」工具，8.3）、`components/ToolRail.jsx`（分隔线）；新 `inspect/ImageInspector.jsx`、`inspect/ArtboardInspector.jsx`、`inspect/InstanceInspector.jsx`；深度一节从 `TextPanel.jsx` 挪进 `ImageInspector`；边框面板拆成模板、画板、机模、加到边框里，去掉「边框上的元素」；画板的「转横竖」（`rotateArtboard`）、导出尺寸；实例的改过的元素、恢复、分离、「有新版本」；模板缩略图的选中态。
-- 测试：新 e2e `NNN-artboard-inspector.spec.js`（转横竖按 13.3 第 27 项，推荐的结论下：画板比例互换、照片不转、留白按新比例补、模板重排；导出尺寸原尺寸与长边 2048 的文件尺寸；选中图片时面板跟到属性或留在当前图片工具）；新 e2e `NNN-instance-overrides.spec.js`（改模板文字出现改过标记、恢复回到模板值、分离后该行移出实例且换模板时不再变）；更新 `20-frame`、`21-canvas-pad`、`80-frame-backgrounds`、`100-frame-mockup`、`07-depth`、`67-lut`（深度和 LUT 入口换位置）。
+- 文件：`editorTools.js`（`RAIL_ORDER` 最前面加「属性」`inspect`，不分组，8.3）；`editorTestApi.openTool(label)`（U6 去掉工具栏时 spec 不用再换一遍入口）；新 `inspect/ImageInspector.jsx`、`inspect/ArtboardInspector.jsx`、`inspect/InstanceInspector.jsx`；深度一节从 `TextPanel.jsx` 挪进 `ImageInspector`；边框面板拆成模板、画板、机模、加到边框里，去掉「边框上的元素」；画板的「转横竖」（`rotateArtboard`）、导出尺寸；实例的改过的元素、恢复、分离、「有新版本」；模板缩略图的选中态。
+- 测试：新 e2e `NNN-artboard-inspector.spec.js`（转横竖按 13.3 第 27 项：画板比例互换、照片不转、留白按新比例补、模板重排；导出尺寸原尺寸与长边 2048 的文件尺寸；选中图片时面板跟到属性或留在当前图片工具）；新 e2e `NNN-instance-overrides.spec.js`（改模板文字出现改过标记、恢复回到模板值、分离后该行移出实例且换模板时不再变）；更新 `20-frame`、`21-canvas-pad`、`80-frame-backgrounds`、`100-frame-mockup`、`07-depth`、`67-lut`（深度和 LUT 入口换位置）。
 - 行为：面板按选中切换；深度设置从文字面板挪到图片属性；新增画板转横竖和导出尺寸；模板元素可以恢复、分离。
 
 ### U3 编组、多选变换、附着与分离
@@ -1466,26 +1460,33 @@ viewMatrix(view, layout, stageSize) => Affine  // fit(stage, A 或 W) ∘ zoom/p
 - 测试：重绘 e2e（用今天重绘 spec 的假服务商）：结果成为图层的新来源版本、几何保留、可以切回原图、目录里有版本；`04-sticker` 新用例「放成图层」的位置与选区对齐；新 e2e「存为新版本并继续编辑」登记版本、边框实例仍是活的。
 - 行为：重绘作用在图层上并可切回；抠出的主体可以直接放成图层；存为新版本并继续编辑。
 
-### U5 拼图并进编辑器
-- 依赖：R2、RC1、U3。
-- 文件：`doc/components.js` 加 `collage@1`（移植 `computeCellRects`，格子按下标加 `key`；间距、外边距、圆角、边缘融合进实例的 `params.collage`，边缘融合成一种由版式推出的蒙版）；拼图实例的 `slots.cells` 引用画板里的图片图层（3.9，示例见 3.12 示例二）；固定画板的新建入口，导出用 `export.scale` 的 `width`（3.3）；`src/components/CollageOverlay.jsx` 的单张模式改成打开编辑器（批量模式先保留，走 `saveDocument`）；格子的 pan、zoom 按当时的显示宽度换算成 `crop`（3.5）；交换格子 = 交换 `slots.cells` 的引用；`render_collage` 建固定画板文档；拼图输出写 `edit_source` 多源行（9.2）和 `collage_source` 行。
-- 测试：更新 `25-collage-batch`（批量模式改走 `saveDocument`，断言不变）和 `45-collage-single`（意图变化：单张拼图改为在编辑器里做，入口、选择器和导出断言跟着改，PR 里说明）；新 e2e `NNN-collage-in-editor.spec.js`（2×2 拼图，一格调 LUT、一格加字和深度，交换两格，保存、再次编辑恢复，每个源都能查到这份输出；9:16 拼图按宽 4096 导出，尺寸与今天相同）。
-- 行为：拼图在编辑器里做，每格都能裁剪、调色、加字、存 recipe；导出仍按宽度，尺寸与今天相同。
+### U5 拼图存 recipe、能再次编辑（拼图界面不并进编辑器）
+- 依赖：R2、RC1。
+- 文件：`doc/components.js` 加 `collage@1`（移植 `computeCellRects`，格子按下标加 `key`；间距、外边距、圆角、边缘融合进实例的 `params.collage`，边缘融合成一种由版式推出的蒙版）；`src/components/CollageOverlay.jsx` 的界面不变（13.3 第 10 项），单张和批量两种模式保存时都建一份固定画板的文档（拼图实例的 `slots.cells` 引用画板里的图片图层，3.9，示例见 3.12 示例二），经 `saveDocument` 出图，导出用 `export.scale` 的 `width`（3.3）；格子的 pan、zoom 按当时的显示宽度换算成 `crop`（3.5），载入时反算回来；拼图输出写 `edit_source` 多源行（9.2）和 `collage_source` 行；拼图输出上的「从原图再次编辑」打开拼图界面并载入文档；`render_collage` 建固定画板文档。
+- 测试：更新 `25-collage-batch`（批量模式改走 `saveDocument`，断言不变）和 `45-collage-single`（保存后有 recipe）；新 e2e `NNN-collage-recipe.spec.js`（2×2 拼图，拖动一格取景、交换两格，保存；「从原图再次编辑」打开拼图界面，版式、取景、格子顺序恢复，再保存覆盖同一文件；每个源都能查到这份输出；9:16 拼图按宽 4096 导出，尺寸与今天相同）。
+- 行为：拼图保存时存 recipe，能从原图再次编辑；界面和导出尺寸不变。
+
+### U6 去掉右侧工具栏（13.3 第 28 项）
+- 依赖：U2、U4（抠贴纸、AI 重绘成为图片图层的动作）、R3（拆图是画板的切片）。
+- 文件：`components/ToolRail.jsx` 删除；`editorTools.js` 只留工具的定义，不再有 `RAIL_ORDER`；`EditorOverlay.jsx` 的布局去掉工具栏，属性面板卡片宽 300（8.1）；`imageMath.js` 的舞台计算；插入栏（文字、形状、图片、贴纸、模板）在图层面板顶部；裁剪、拆图从属性面板进；现有 spec 里点 `tool-<label>` 的地方改用属性面板里对应入口的 testid 或 `openTool`（U2 已加）。
+- 测试：所有点工具栏的 e2e 跟着改（意图不变，只换入口，PR 里列出）；新 e2e `NNN-no-rail.spec.js`：不点工具栏就能裁剪、套 LUT、生成深度、加字、套模板、进拆图、AI 重绘；`91-ui-scale`、`103-focus-rings`、`115-focus-layers`（焦点顺序）。
+- 行为：右侧工具栏去掉，所有工具从插入栏和属性面板进；改了既有行为，PR 里明说。
 
 ## 12. 风险
 
-- **范围**：这是一次编辑器重写，24 个顺序 PR，几乎每个都动 1619 行的 `EditorOverlay.jsx`（已核对行数）和几十个 e2e。缓解：D 阶段先用 `docFromLegacy`、`legacyFromDoc` 让今天的界面照常工作，`getState()` 的推导字段保留到最后，每步都能单独发布。
+- **范围**：这是一次编辑器重写，25 个顺序 PR，几乎每个都动 1619 行的 `EditorOverlay.jsx`（已核对行数）和几十个 e2e。缓解：D 阶段先用 `docFromLegacy`、`legacyFromDoc` 让今天的界面照常工作，`getState()` 的推导字段保留到最后，每步都能单独发布。
 - **D4 是最大的一步**：边框图层换成画板节点和实例、重排换成纯函数、角色字段删掉、两个图层列表换成按树推导，外加一批 spec 重写。缓解：D1 先落「`resolveBuiltin` 与今天 `buildFrameLayers` 逐项相同」的单测，D4 只换使用方；`getState().layers` 的兼容字段让旧 spec 先不动。
 - **模板解析的一致性**：30 个内置模板里有组内居中、空行折叠、单 logo 居中、被 logo 说过的字段、厂商判断、自动黑白，移植时任何一处不同都会让已有用户的边框变样。缓解：6.8 第 2 条的逐模板对照单测在 D1 就跑。
 - **重排是异步的**：今天要等 logo、字体、机模图（读代码报告）。改成「资源齐了才同步排」后，第一次打开带边框的照片会多一次等待；裁剪拖动时不实时重排（13.3 第 4 项）。
 - **文字测量只在渲染端**：主进程只能拼只有几何的文档；带文字、带模板的 recipe 必须在渲染端渲染（MCP 照旧走 `askRenderer`）。
 - **多源 recipe**：`asset_links` 的唯一键是 (parent, child, relation_type)（已核对），一份文档挂在多行上，靠引用行指向完整的那一行；源被删时 sidecar 会删两端的链接（上一版已核对 `maintenance.py`），完整那一行没了，引用行就悬空，读取时要能报「recipe 缺失」。
 - **舞台变窄**：图层面板占掉约 250 pt，小窗口里照片更小。缓解：可收起并记住。
-- **选择模型变复杂**：一个选择跨整棵树、跨工具；今天按工具过滤选择的代码（读代码报告）要整段换掉。悬停才出现的控件（图层行的显示、锁定）在 CONTRIBUTING 的「Easy to break」里，e2e 要先悬停。
+- **选择模型变复杂**：一个选择跨整棵树、跨工具；今天按工具过滤选择的代码（读代码报告）要整段换掉。图层行的显示、锁定按钮一直显示、不做悬停（8.2），e2e 不用先悬停。
 - **PR2 与 D3 都动深度**：PR2 在今天的状态上把遮罩做对，D3 把 `zPosition` 换成 `occlusion`；两步之间的回归靠 `NNN-depth-follows-geometry` 守着。
 - **成品照片的时延与内存**：每个图片组的预览渲染要等字体、贴纸、深度场；全分辨率保存时不同时留两张整幅栅格（5.6）；多图画板（拼图）的全分辨率导出是 N 张图各渲染一遍，内存按格子大小算（未实测）。
 - **ROI 内存（PR1b）**、**重采样一致性**、**compute-depth 方向**、**渲染件取景**、**原生工具重编与开发环境**、**edit-assets 增长**、**测试 API 依赖**、**Web 外壳**：同上一版第 10 节，原样适用（ROI 建议 256 MB 的 LRU；容差测试配合标记位置；先测 Vision 的方向；`s1Aspect` 变化超过 0.5% 重新适配；改 Swift 要 `npm run build:native` 并重启 dev，用户的 dev app 跑在主工作树上，每个 PR 在自己的 worktree 里做；edit-assets 放在目录（`.afcatalog` 文件夹）里，要 GC；`shared/` 保持无 DOM，持久化与原生路径用能力门控）。
 - **调整与蒙版先定格式**、**8 位与色彩空间**：同上一版，未实现的 kind 编辑器没有入口、写入路径拒绝；8 位 sRGB 记为已知限制，只开放 LUT。
+- **去掉工具栏（U6）**：几十个 e2e 经 `tool-<label>` 进工具，入口全部换位置。缓解：`editorTestApi.openTool` 在 U2 就加上，spec 逐步改用它，到 U6 只剩删工具栏。
 - **R5 必做的代价**：文字输入、选中、拖动都要在画布图层上重做命中和光标，`113-font-kerning` 这类 spec 最容易回归；而 U3 依赖它，R5 拖延会拖住编组和多选变换。
 - **行为变化多**：第 13 节的每一项都要写进发布说明；MCP 的变化写进 `docs/agent-native-mcp.md`。
 
@@ -1495,7 +1496,7 @@ viewMatrix(view, layout, stageSize) => Affine  // fit(stage, A 或 W) ∘ zoom/p
 
 | 上一版的决定 | 处理 | 本版的说法 |
 |---|---|---|
-| 原则：LUT 只调照片 | 改写 | 调整是图片图层的属性，只调这个图层的像素；文字、形状、底色、logo、别的图片都不调。派生底色和自动配色取 plain，机模屏幕显示图片组的渲染 |
+| 原则：LUT 只调照片 | 改写 | 调整是图片图层的属性，只调这个图层的像素；文字、形状、底色、logo、别的图片都不调；PS 式的调整层先不做（13.3 第 16 项）。派生底色和自动配色取 plain，机模屏幕显示图片组的渲染 |
 | 「完成」提前 | 保留 | PR1b 紧跟 PR1；上一版 11.3 的偏差（有边框时保留留白视图）现在是终态 |
 | 1 「应用」的终态 | 保留并改写 | 「完成」不烘焙、撤销可跨过；文字面板的「应用」去掉；「存为新版本并继续编辑」挪到 U4，变成压平选中的图片图层（13.3 第 17 项） |
 | 2 过渡期修复 | 保留 | 不写会被删的代码，PR4 取消；这一条现在支持 PR2 提前 |
@@ -1511,7 +1512,7 @@ viewMatrix(view, layout, stageSize) => Affine  // fit(stage, A 或 W) ∘ zoom/p
 | 12 深度来源 | 保留 | 按每个图片图层的源 |
 | 13 MCP | 改写 | 简写换算到图层文档（中心在内容里的附着、在留白里的成为画板节点；scrim 是主图附着节点里的第 0 个，输出不变）；`recipe` 参数是图层文档的子集；新增 `get_edit_recipe` |
 | 14a 重绘输入 | 保留输入 | 输入是图层的源渲染件；结果去哪重新问（13.3 第 14 项） |
-| 14b 拆图输入 | 改写 | 切画板；没有边框时默认区域 = 整张画板 = 裁剪后的照片，与原决定相同 |
+| 14b 拆图输入 | 改写 | 切画板；没有边框时默认区域 = 整张画板 = 裁剪后的照片，与原决定相同；拆图工具里图层锁定，就是原决定「拆图切成品照片」的意思（13.3 第 11 项） |
 | 15 转向时的裁剪比例 | 保留 | |
 | 16 Agent 的超界裁剪 | 保留 | |
 | 17 重排保留用户改动 | 改写 | 模板是实例，覆盖按元素键存；改过的内容和样式保留；被拖动的元素怎么算重新问（13.3 第 5 项） |
@@ -1533,7 +1534,7 @@ viewMatrix(view, layout, stageSize) => Affine  // fit(stage, A 或 W) ∘ zoom/p
 | 上一版的决定 | 为什么不成立 |
 |---|---|
 | 结构：两阶段，单向 | 两阶段是因为边框图层存在照片坐标里，照片在边框开着时还会变。图层树里附着节点跟着图片走、画板节点按钉边重排，改裁剪只是一次重排，不是冲突。阶段外壳、`enterOutput`、`backToPhoto`、按阶段的工具栏都不做；原来要删的 `isLocked`、`mergeOwnLayers`、`placeLayers` 的 S2 换算、`FrameBackgroundCanvas`、`MockupCanvas` 照样删（R1、D4） |
-| 原则：拆图单向、与边框互斥（含 14c「带边框的拆图不存在」） | 切片是画板的导出属性，不和任何东西互斥；带边框能不能切重新问（13.3 第 11 项） |
+| 原则：拆图单向、与边框互斥（含 14c「带边框的拆图不存在」） | 切片是画板的导出属性，不和任何东西互斥；带边框也能切，拆图工具里图层锁定（13.3 第 11 项） |
 | 成品照片作为输出阶段的输入 | 成品照片变成图片组渲染结果的缓存（5.6） |
 | 撤销按阶段 | 一份文档一条历史（13.3 第 2 项确认） |
 | 返回改照片 | 没有阶段可回；它的本意（改个裁剪不丢边框、重排保留用户改动）由约束和实例覆盖实时做到 |
@@ -1542,36 +1543,38 @@ viewMatrix(view, layout, stageSize) => Affine  // fit(stage, A 或 W) ∘ zoom/p
 | 11.2 第 4 项 照片文字进不了留白 | 改成拖出照片就换父节点，重新问（13.3 第 8 项） |
 | 11.2 第 8 项 PR2 排在 PR1c 之后 | 有留白视图的遮罩投影是永久代码，PR2 紧跟 PR1b（13.3 第 20 项） |
 | 11.3 PR1b 有边框时的偏差 | 不再是偏差，是终态 |
-| 11.5 第 1 项 拼图要不要并进 | 「要不要」已由新方向回答（拼图是多图画板）；时机重新问（13.3 第 10 项） |
+| 11.5 第 1 项 拼图要不要并进 | 数据改成多图的固定画板；界面仍不并进，只排版、图层锁定（13.3 第 10 项） |
 | 11.5 第 2 项 深度问题要不要提前 | 提前（13.3 第 20 项） |
 
-### 13.3 要产品负责人定的问题（每项带推荐）
+### 13.3 产品负责人的决定（2026-12-02 逐项定）
 
-1. **画板的单位与导出尺寸**：文档里不存像素，长度以主图内容短边 R 为单位；默认按主图原分辨率导出；带机模时自动封顶（相机图不放大到 1.5 倍以上）；固定画板（拼图，以后的空白画板）按宽度导出、默认 4096，与今天拼图的导出相同（`export.scale` 的 `width`，3.3）。竖版故事是贴合画板加 9:16，照旧按原分辨率导出。推荐：确认。
-2. **一条撤销历史**，取代按阶段的两条。推荐：确认。
-3. **界面里不再有「边框模式」**：没有阶段；边框工具是模板浏览加画板设置，选中画板行时显示同一个面板；开着边框也能随时裁剪。推荐：确认。
-4. **带边框时裁剪**：裁剪模式只显示这张图的工作区，「完成」时边框重排；还是拖动时实时重排。推荐：「完成」时重排；等 logo、字体、机模图能预加载后再考虑实时。
-5. **拖动过的模板元素**：保持链接（记成位置覆盖，内容、样式、绑定仍随模板，另给显式的「分离」）；还是像今天一样拖一下就变成普通图层（分离）。推荐：保持链接。
-6. **套模板是实例还是复制**：实例（可以恢复某一项、全部恢复、分离、更新到新版模板）；还是复制成普通图层（简单，但换模板、更新模板时分不清哪些是模板的）。推荐：实例。
-7. **深度的关系**：深度组（图片图层带子节点，子节点带 z，只有子节点能被遮挡）；还是每个图层引用任意一张图的深度。推荐：深度组。理由：遮挡只有在底图和子节点之间没有别的东西时才算得对；跨树引用在移动、重排时语义不清。
-8. **照片上的文字整个拖到留白里**（只压出去一半见第 26 项）：换父节点到画板（钉在画板边上，离开照片就没有深度遮挡，可撤销）；还是裁在照片边上、给个淡提示（上一版 11.2 第 4 项）。推荐：换父节点。
-9. **模板 scrim 的顺序**：压在用户照片文字之下（今天的顺序，MCP 输出不变）；还是之上（上一版 11.2 第 3 项）。推荐：之下。
-10. **拼图并进编辑器的时机**：文档模型和渲染从一开始支持多图画板（照片存在画板里，拼图版式的实例按格子引用它们，3.9），界面放到最后（U5），批量拼图先保留自己的入口。推荐：确认。
-11. **带边框的切片**：允许（白边轮播图），默认区域在有模板实例或留白时是整张画板、否则是主图；还是只切主图。推荐：允许，默认整张画板。
-12. **有切片时 ⌘S**：永远保存整张图，切片只在「导出 N 张」（按钮、拆图工具里的 Enter）。推荐：确认。今天 ⌘S 在拆图工具里也是存整张（N11，读代码），所以这等于把今天的行为定下来。
-13. **AI 重绘的输入**：这个图层的源渲染件（今天）；还是这个图层渲染后的样子（含裁剪、调色）。推荐：源；以后可加「按显示的样子」选项。
-14. **AI 重绘的结果**：换成这个图层的新来源版本（可切回，目录里照旧登记版本）；还是作为新图层叠在上面；还是只登记目录版本（今天）。推荐：新来源版本。
-15. **抠贴纸「放成图层」**：抠出的主体除了进贴纸库，还能按原位放成这张图的附着图层（不用深度也能让主体压住文字）。推荐：提供。
-16. **哪些图片图层能加调整（LUT）**：照片、抠出的主体、贴纸可以；logo 只有着色；机模相机图只有自己的亮度参数。推荐：确认。
-17. **「存为新版本并继续编辑」**：把选中的图片图层连同附着节点压成一个新文件、登记版本、这个图层的源换成它，边框实例和画板节点保持活的。推荐：确认，放在 U4。
-18. **一份文档几个画板**：本版只允许 1 个，schema 留数组。推荐：确认。
-19. **文档存在哪**：每个输出一份 recipe（`asset_links`），不引入「工程文件」；等多画板或「一个文件出多张图」时再议。推荐：确认。
-20. **#295 的时机**：PR2 紧跟 PR1b，是主链第三个 PR（加上随时可发的 PR0c、PR0d），有没有边框都修。推荐：确认。
-21. **批量加边框的入口**：画廊多选右键「套边框模板…」，选模板后逐张读 EXIF 套用（RC2），与 MCP `apply_frame` 同一条路径；灯箱单张「加边框」打开编辑器并直接打开边框面板。推荐：确认。
-22. **图层面板对只编辑一张照片的人**：一直显示、紧凑、可收起并记住；还是有第二个图层才出现。推荐：一直显示、可收起。
-23. **主图的位置锁**：画板贴合主图时主图不能拖动、缩放、旋转（像 Photoshop 的背景层），要自由摆放就把画板改成固定尺寸。推荐：确认。
-24. **图片图层做图层旋转**（拼图里斜放的照片、斜放的照片卡）：只给非主图，放在 U3 之后。推荐：之后再做。
-25. **界面用词**：「图层」只指图层面板里的节点；调整、蒙版是图片图层的属性，不叫图层（Capture One 把局部调整叫图层，容易混；未核实）。推荐：确认。
-26. **附着节点超出照片的部分**：照常画在留白上（今天的样子：照片文字可以一半压在照片边上、一半伸进留白，像杂志封面的大标题；深度遮罩在照片外一律当作「在前」，同 5.3）；还是被照片边裁掉；或者给图片图层一个默认关闭的「裁在图片里」开关（`clipChildren`）。推荐：不裁，以后有需要再加开关。深度组本身不需要裁切：遮挡只在照片内容里才有意义。这一项决定 D4 的行为和 6.2 图片组栅格的大小。
-27. **「画板转横竖」转不转照片**：只换画板方向（贴合画板把比例换成倒数，照片不转，留白按新比例补、模板重排；照片转向留在裁剪面板）；还是连照片一起转 90°（等于裁剪面板的转向再加换比例）。推荐：只换画板方向。用户想把 4:5 的竖版留白画布换成 5:4、照片不动时，只有这种做法有对应的命令。决定 4.6 的表格和 U2 的测试。
-28. **右侧工具栏留不留**（画布与第 8 节的分歧，见第 8 节开头）：A 保留工具栏，按作用对象分三组（图片、文字、画板），新增「属性」工具（8.3 现在的写法）；B 去掉工具栏，图层面板顶部放插入栏，右侧属性面板随选中切换，裁剪、LUT、深度、AI 是图片图层的属性和动作，拆图是画板的导出切片，边框从「模板」插入（画布的画法）。A 改动小、今天的用法不变；B 更像 Figma，也更贴合图层模型，但所有工具的入口都换了位置。推荐：终态用 B；迁移期间（U1、U2 之前）保留工具栏，等属性面板能接住每个工具的全部功能再去掉，到时把 8.3 改成 B 的写法。
+每项保留当时的问题和推荐，**定**是结论。除第 10、11、16 项当天收窄或改动、第 19 项补了说明外，都按推荐。
+
+1. **画板的单位与导出尺寸**：文档里不存像素，长度以主图内容短边 R 为单位；默认按主图原分辨率导出；带机模时自动封顶（相机图不放大到 1.5 倍以上）；固定画板（拼图，以后的空白画板）按宽度导出、默认 4096，与今天拼图的导出相同（`export.scale` 的 `width`，3.3）。竖版故事是贴合画板加 9:16，照旧按原分辨率导出。推荐：确认。 **定**：确认。
+2. **一条撤销历史**，取代按阶段的两条。推荐：确认。 **定**：确认。
+3. **界面里不再有「边框模式」**：没有阶段；边框工具是模板浏览加画板设置，选中画板行时显示同一个面板；开着边框也能随时裁剪。推荐：确认。 **定**：确认；12-02 又确认一次：边框就是画板比图片大、再加文字和 logo 图层，不另设模式。
+4. **带边框时裁剪**：裁剪模式只显示这张图的工作区，「完成」时边框重排；还是拖动时实时重排。推荐：「完成」时重排；等 logo、字体、机模图能预加载后再考虑实时。 **定**：「完成」时重排。
+5. **拖动过的模板元素**：保持链接（记成位置覆盖，内容、样式、绑定仍随模板，另给显式的「分离」）；还是像今天一样拖一下就变成普通图层（分离）。推荐：保持链接。 **定**：保持链接。
+6. **套模板是实例还是复制**：实例（可以恢复某一项、全部恢复、分离、更新到新版模板）；还是复制成普通图层（简单，但换模板、更新模板时分不清哪些是模板的）。推荐：实例。 **定**：实例。
+7. **深度的关系**：深度组（图片图层带子节点，子节点带 z，只有子节点能被遮挡）；还是每个图层引用任意一张图的深度。推荐：深度组。理由：遮挡只有在底图和子节点之间没有别的东西时才算得对；跨树引用在移动、重排时语义不清。 **定**：深度组。
+8. **照片上的文字整个拖到留白里**（只压出去一半见第 26 项）：换父节点到画板（钉在画板边上，离开照片就没有深度遮挡，可撤销）；还是裁在照片边上、给个淡提示（上一版 11.2 第 4 项）。推荐：换父节点。 **定**：换父节点。
+9. **模板 scrim 的顺序**：压在用户照片文字之下（今天的顺序，MCP 输出不变）；还是之上（上一版 11.2 第 3 项）。推荐：之下。 **定**：之下。
+10. **拼图并进编辑器的时机**：文档模型和渲染从一开始支持多图画板（照片存在画板里，拼图版式的实例按格子引用它们，3.9），界面放到最后（U5），批量拼图先保留自己的入口。推荐：确认。 **定**：改：拼图只排版、图层锁定，保留自己的界面（今天的 `CollageOverlay.jsx`），不并进编辑器；每格只能换照片、拖动缩放取景、交换格子，不能单独调色、加字、加深度，拼图上也不能套边框、加文字。数据仍是固定画板的文档，U5 缩成「拼图存 recipe、能再次编辑」（8.8）。理由（产品负责人）：边框、拆图、拼图揉在一起，编辑功能很不好做。
+11. **带边框的切片**：允许（白边轮播图），默认区域在有模板实例或留白时是整张画板、否则是主图；还是只切主图。推荐：允许，默认整张画板。 **定**：允许，默认整张画板；另定拆图工具里所有图层锁定，只改区域、片数、比例，退出拆图才能改图层（8.9）。
+12. **有切片时 ⌘S**：永远保存整张图，切片只在「导出 N 张」（按钮、拆图工具里的 Enter）。推荐：确认。今天 ⌘S 在拆图工具里也是存整张（N11，读代码），所以这等于把今天的行为定下来。 **定**：确认。
+13. **AI 重绘的输入**：这个图层的源渲染件（今天）；还是这个图层渲染后的样子（含裁剪、调色）。推荐：源；以后可加「按显示的样子」选项。 **定**：源。
+14. **AI 重绘的结果**：换成这个图层的新来源版本（可切回，目录里照旧登记版本）；还是作为新图层叠在上面；还是只登记目录版本（今天）。推荐：新来源版本。 **定**：新来源版本。
+15. **抠贴纸「放成图层」**：抠出的主体除了进贴纸库，还能按原位放成这张图的附着图层（不用深度也能让主体压住文字）。推荐：提供。 **定**：提供。
+16. **哪些图片图层能加调整（LUT）**：照片、抠出的主体、贴纸可以；logo 只有着色；机模相机图只有自己的亮度参数。推荐：确认。 **定**：图片图层的调整按推荐。产品负责人问过能不能像 PS 那样做成单独的调整层，先定了「两种都要」；拼图锁定之后调整层的主要用处（几格统一调色）没有了，改为先不做：格式里登记 `type: "adjustment"`，以后要做不升版本（3.6 末尾）。
+17. **「存为新版本并继续编辑」**：把选中的图片图层连同附着节点压成一个新文件、登记版本、这个图层的源换成它，边框实例和画板节点保持活的。推荐：确认，放在 U4。 **定**：确认，放在 U4。
+18. **一份文档几个画板**：本版只允许 1 个，schema 留数组。推荐：确认。 **定**：只 1 个。
+19. **文档存在哪**：每个输出一份 recipe（`asset_links`），不引入「工程文件」；等多画板或「一个文件出多张图」时再议。推荐：确认。 **定**：每个输出一份 recipe，只存在目录里：不写进导出的图片，也不在图片旁边放 JSON（9.1）。
+20. **#295 的时机**：PR2 紧跟 PR1b，是主链第三个 PR（加上随时可发的 PR0c、PR0d），有没有边框都修。推荐：确认。 **定**：确认。
+21. **批量加边框的入口**：画廊多选右键「套边框模板…」，选模板后逐张读 EXIF 套用（RC2），与 MCP `apply_frame` 同一条路径；灯箱单张「加边框」打开编辑器并直接打开边框面板。推荐：确认。 **定**：确认。
+22. **图层面板对只编辑一张照片的人**：一直显示、紧凑、可收起并记住；还是有第二个图层才出现。推荐：一直显示、可收起。 **定**：一直显示、可收起。
+23. **主图的位置锁**：画板贴合主图时主图不能拖动、缩放、旋转（像 Photoshop 的背景层），要自由摆放就把画板改成固定尺寸。推荐：确认。 **定**：锁住。
+24. **图片图层做图层旋转**（拼图里斜放的照片、斜放的照片卡）：只给非主图，放在 U3 之后。推荐：之后再做。 **定**：之后再做（拼图只排版，拼图里斜放照片这个例子不再适用）。
+25. **界面用词**：「图层」只指图层面板里的节点；调整、蒙版是图片图层的属性，不叫图层（Capture One 把局部调整叫图层，容易混；未核实）。推荐：确认。 **定**：确认；以后真做调整层时，它是图层面板里的一种节点。
+26. **附着节点超出照片的部分**：照常画在留白上（今天的样子：照片文字可以一半压在照片边上、一半伸进留白，像杂志封面的大标题；深度遮罩在照片外一律当作「在前」，同 5.3）；还是被照片边裁掉；或者给图片图层一个默认关闭的「裁在图片里」开关（`clipChildren`）。推荐：不裁，以后有需要再加开关。深度组本身不需要裁切：遮挡只在照片内容里才有意义。这一项决定 D4 的行为和 6.2 图片组栅格的大小。 **定**：不裁。
+27. **「画板转横竖」转不转照片**：只换画板方向（贴合画板把比例换成倒数，照片不转，留白按新比例补、模板重排；照片转向留在裁剪面板）；还是连照片一起转 90°（等于裁剪面板的转向再加换比例）。推荐：只换画板方向。用户想把 4:5 的竖版留白画布换成 5:4、照片不动时，只有这种做法有对应的命令。决定 4.6 的表格和 U2 的测试。 **定**：只换画板方向。
+28. **右侧工具栏留不留**（画布与第 8 节的分歧，见第 8 节开头）：A 保留工具栏，按作用对象分三组（图片、文字、画板），新增「属性」工具（8.3 现在的写法）；B 去掉工具栏，图层面板顶部放插入栏，右侧属性面板随选中切换，裁剪、LUT、深度、AI 是图片图层的属性和动作，拆图是画板的导出切片，边框从「模板」插入（画布的画法）。A 改动小、今天的用法不变；B 更像 Figma，也更贴合图层模型，但所有工具的入口都换了位置。推荐：终态用 B；迁移期间（U1、U2 之前）保留工具栏，等属性面板能接住每个工具的全部功能再去掉，到时把 8.3 改成 B 的写法。 **定**：终态 B，迁移期保留工具栏；8.3 已按 B 改写，去掉工具栏是 U6。
