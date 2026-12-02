@@ -186,9 +186,15 @@ test("the panels of a mirrored, cropped split are the preview's, left to right",
     { orientation: 2, flipX: true },
     { orientation: 6, flipX: true },
   ];
+  // Each source is written once: on Windows sharp still holds a file it has
+  // read, and it cannot be written over.
+  const sources = new Map();
+  for (const orientation of new Set(cases.map((c) => c.orientation))) {
+    sources.set(orientation, await writeOriented(dir, orientation, CROP_PIXELS));
+  }
   for (const { orientation, quarterTurns = 0, flipX } of cases) {
     const label = `o${orientation}_q${quarterTurns}_x${flipX ? 1 : 0}`;
-    const sourcePath = await writeOriented(dir, orientation, CROP_PIXELS);
+    const sourcePath = sources.get(orientation);
     const savePaths = [1, 2].map((n) => path.join(dir, `${label}_${n}.png`));
     const results = await processAndSavePanels({ sourcePath, savePaths, region, quarterTurns, flipX });
     const panels = await Promise.all(savePaths.map((file) => grayGrid(writtenPanels.get(file))));

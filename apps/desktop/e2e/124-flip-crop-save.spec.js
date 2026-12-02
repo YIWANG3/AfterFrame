@@ -64,18 +64,18 @@ test("a mirrored photo cropped to its left half saves that half", async () => {
   await expect.poll(async () => (await state()).flipX).toBe(true);
 
   // The crop box starts as the whole photo and stays centred, the photo glued
-  // to its left edge: the right edge a quarter of the way in leaves the left half.
+  // to its left edge. Its right edge goes where the pointer is, wherever on the
+  // handle the drag began: a quarter of the way in leaves the left half.
   const box = await ctx.window.locator("[data-editor-viewport='true']").boundingBox();
   const full = (await state()).cropRectRendered;
-  const edge = { x: box.x + full.x + full.width - 12, y: box.y + full.y + full.height / 2 };
-  await ctx.window.mouse.move(edge.x, edge.y);
+  const y = box.y + full.y + full.height / 2;
+  await ctx.window.mouse.move(box.x + full.x + full.width - 12, y);
   await ctx.window.mouse.down();
-  await ctx.window.mouse.move(edge.x - full.width / 4, edge.y, { steps: 12 });
+  await ctx.window.mouse.move(box.x + full.x + full.width * 0.75, y, { steps: 12 });
   await ctx.window.mouse.up();
-  await expect.poll(async () => (await state()).cropRectRendered.width / full.width, { timeout: 5_000 }).toBeCloseTo(0.5, 1);
+  await expect.poll(async () => Math.abs((await state()).cropRectRendered.width / full.width - 0.5), { timeout: 5_000 }).toBeLessThan(0.02);
   const { cropRectRendered: crop, imageRect } = await state();
   expect(Math.abs(crop.x - imageRect.x)).toBeLessThan(2); // the photo's left edge
-  expect(Math.abs(crop.width / imageRect.width - 0.5)).toBeLessThan(0.03);
 
   // The native path is the one under test: the main process logs every save
   // it makes, and a renderer that fell back to the canvas would not add one.
@@ -86,7 +86,7 @@ test("a mirrored photo cropped to its left half saves that half", async () => {
   await expect.poll(() => mainLog.includes(`→ ${file}`), { timeout: 20_000 }).toBe(true);
 
   const meta = await sharp(file).metadata();
-  expect(Math.abs(meta.width - W / 2)).toBeLessThan(W * 0.03);
+  expect(Math.abs(meta.width - W / 2)).toBeLessThan(W * 0.02);
   expect(meta.height).toBe(H);
   expectGreys(await halves(file), [250, 170]);
 });
