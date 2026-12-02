@@ -8,21 +8,26 @@
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
+const { modelFiles } = require("./modelFiles");
 
 function createCompiledModelCache({ dir, appVersion }) {
   return {
     // null for a model that already is compiled (.mlmodelc): it loads as is.
     // The key has the app version because the bundled model keeps its path
-    // across updates and a copy can keep its mtime.
+    // across updates and a copy can keep its mtime. It has the model's files
+    // because a package's own mtime stays when one deeper in it is rewritten,
+    // and the copy compiled before that would go on being loaded.
     pathFor(modelPath) {
       if (path.extname(modelPath).toLowerCase() === ".mlmodelc") return null;
       let real = path.resolve(modelPath);
       let mtime = 0;
+      let files = [];
       try {
         real = fs.realpathSync(modelPath);
         mtime = Math.floor(fs.statSync(real).mtimeMs);
+        files = modelFiles(real);
       } catch { /* missing model: the helper reports it */ }
-      const key = crypto.createHash("sha1").update(`${real}|${mtime}|${appVersion}`).digest("hex");
+      const key = crypto.createHash("sha1").update(JSON.stringify([real, mtime, files, appVersion])).digest("hex");
       return path.join(dir, `${key}.mlmodelc`);
     },
 

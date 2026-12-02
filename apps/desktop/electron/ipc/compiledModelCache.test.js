@@ -44,6 +44,38 @@ test("the cache path is stable, and moves with the app version and the model's m
   assert.notEqual(v1.pathFor(model), first);
 });
 
+test("the cache path moves when a file deep in the package is rewritten", (t) => {
+  const root = tempDir(t);
+  const cache = createCompiledModelCache({ dir: path.join(root, "cache"), appVersion: "1.0.0" });
+  const model = fakeModel(root, "Depth.mlpackage");
+  const weights = path.join(model, "Data", "com.apple.CoreML", "weights", "weight.bin");
+  fs.mkdirSync(path.dirname(weights), { recursive: true });
+  const write = (text, at) => {
+    fs.writeFileSync(weights, text);
+    fs.utimesSync(weights, at, at);
+  };
+  write("weights", new Date("2026-12-02T00:00:00Z"));
+  const folderMtime = fs.statSync(model).mtimeMs;
+  const first = cache.pathFor(model);
+  assert.equal(cache.pathFor(model), first);
+
+  write("WEIGHTS", new Date("2026-12-02T01:00:00Z"));
+  const second = cache.pathFor(model);
+  assert.notEqual(second, first, "same size, later mtime");
+  write("other weights", new Date("2026-12-02T01:00:00Z"));
+  assert.notEqual(cache.pathFor(model), second, "another size, same mtime");
+  // What the package folder's own mtime misses.
+  assert.equal(fs.statSync(model).mtimeMs, folderMtime);
+});
+
+test("a model that is missing still has a stable cache path", (t) => {
+  const root = tempDir(t);
+  const cache = createCompiledModelCache({ dir: path.join(root, "cache"), appVersion: "1.0.0" });
+  const missing = path.join(root, "Gone.mlpackage");
+  assert.match(path.basename(cache.pathFor(missing)), /^[0-9a-f]{40}\.mlmodelc$/);
+  assert.equal(cache.pathFor(missing), cache.pathFor(missing));
+});
+
 test("pruning keeps the current model and its staging copy, drops the rest", (t) => {
   const root = tempDir(t);
   const dir = path.join(root, "cache");
