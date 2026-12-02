@@ -16,7 +16,7 @@ for (const stream of [process.stdout, process.stderr]) {
 }
 
 const os = require("node:os");
-const sharp = require("sharp");
+const sharp = require("./sharp");
 
 const { makeT } = require("./i18n");
 const depthIpc = require("./ipc/depth");
