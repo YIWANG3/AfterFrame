@@ -19,6 +19,7 @@ from .db import (
     load_raw_candidates_by_camera,
     load_raw_candidates_by_camera_token,
     load_raw_candidates_by_capture_window,
+    rejected_raw_sources,
     upsert_catalog_root,
     upsert_image_asset,
     upsert_raw_asset,
@@ -425,6 +426,10 @@ def _match_image(
         )
 
     ranked.sort(key=lambda item: item["score"], reverse=True)
+    # What the user said is not this photo's RAW is never offered again.
+    rejected = rejected_raw_sources(connection, image_asset_id)
+    if rejected:
+        ranked = [candidate for candidate in ranked if str(candidate["raw_asset_id"]) not in rejected]
     top = ranked[0] if ranked else None
     if top and top["score"] >= thresholds.auto_bind:
         status = "auto_bound"

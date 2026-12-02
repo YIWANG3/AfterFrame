@@ -169,9 +169,10 @@ function SimilarStrip({ assetId, onSelect }) {
 // The directory a file is in, either separator.
 const parentDir = (path) => String(path || "").replace(/[\\/][^\\/]*$/, "");
 
-export default function Inspector({ variant = "panel", detail, onOpenFolder, onRatingChange, onFlagChange, onDescriptionChange, onAnnotated, onSelectAsset, onTagFilter, onColorFilter, onRelinked, onOpenPersonGroup, onPeopleChanged, onJumpToLocation, onLocationChanged, pushToast }) {
+export default function Inspector({ variant = "panel", detail, onOpenFolder, onRatingChange, onFlagChange, onDescriptionChange, onAnnotated, onSelectAsset, onTagFilter, onColorFilter, onRelinked, onRawSourceChanged, onOpenPersonGroup, onPeopleChanged, onJumpToLocation, onLocationChanged, pushToast }) {
   const { t } = useTranslation("inspector");
   const [relinking, setRelinking] = useState(false);
+  const [decidingSource, setDecidingSource] = useState(false);
   const [hoveredFaceId, setHoveredFaceId] = useState(null);
   const [namingFace, setNamingFace] = useState(null); // { face, anchorRect, namedGroups }
   const [faceMenu, setFaceMenu] = useState(null); // { face, x, y }
@@ -202,6 +203,22 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
     } catch (err) {
       pushToast?.({ title: failTitle, message: err?.message || String(err), ttl: 6000, tone: "error" });
       throw err;
+    }
+  }
+
+  // A RAW source "Add RAW Sources" left to confirm: yes, or not this one
+  // (the photo then moves on to its next candidate, or to none).
+  async function decideRawSource(confirm) {
+    if (!detail?.image_path || !detail?.raw_asset_id || decidingSource) return;
+    setDecidingSource(true);
+    try {
+      if (confirm) await api.confirmRawSource(detail.image_path, detail.raw_asset_id);
+      else await api.rejectRawSource(detail.image_path, detail.raw_asset_id);
+      onRawSourceChanged?.();
+    } catch (err) {
+      pushToast?.({ title: t("rawSource.failed"), message: err?.message || String(err), ttl: 6000, tone: "error" });
+    } finally {
+      setDecidingSource(false);
     }
   }
 
@@ -463,6 +480,29 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
         ) : t("notLinked")}
       </DetailRow>
       )}
+      {detail.raw_path && detail.match_status === "pending_confirmation" ? (
+        <div className="flex items-center justify-end gap-1.5 pb-[3px]" data-testid="inspector-raw-source-pending">
+          <span className="mr-auto shrink-0 rounded bg-[rgba(239,159,39,0.14)] px-1.5 py-px text-[10.5px] text-[#EF9F27]">{t("rawSource.pending")}</span>
+          <button
+            type="button"
+            disabled={decidingSource}
+            onClick={() => void decideRawSource(false)}
+            className="rounded-md px-1.5 py-0.5 text-[11px] text-muted2 transition-colors hover:bg-hover hover:text-text disabled:opacity-60"
+            data-testid="inspector-raw-source-reject"
+          >
+            {t("rawSource.reject")}
+          </button>
+          <button
+            type="button"
+            disabled={decidingSource}
+            onClick={() => void decideRawSource(true)}
+            className="rounded-md bg-accent px-2 py-0.5 text-[11px] font-medium text-accentInk transition-opacity hover:opacity-90 disabled:opacity-60"
+            data-testid="inspector-raw-source-confirm"
+          >
+            {t("rawSource.confirm")}
+          </button>
+        </div>
+      ) : null}
       {imageMeta.software ? <DetailRow label={t("rows.lastEditedBy")}>{imageMeta.software}</DetailRow> : null}
     </Section>
   ) : null;

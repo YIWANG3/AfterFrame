@@ -470,3 +470,58 @@ test("a RAW from a camera too new for any decoder shows the JPEG the camera embe
   expect(await sharp(hd).metadata()).toMatchObject({ width: 2400, height: 1600, orientation: 6 });
   await ctx.window.keyboard.press("Escape");
 });
+
+test("the Inspector marks a RAW source left to confirm, and confirms it or rules it out", async () => {
+  test.setTimeout(150_000);
+  // Two exports matched only by name (no EXIF, square crops: 0.88, below
+  // auto-bind), each to confirm against its DNG among the RAW sources.
+  const dir = path.join(work.root, "to-confirm");
+  fs.mkdirSync(dir);
+  for (const name of ["luna-morning", "luna-evening"]) {
+    await sharp(path.join(RAW_FIXTURES, `${name}.jpg`)).extract({ left: 224, top: 0, width: 576, height: 576 }).jpeg()
+      .toFile(path.join(dir, `${name}-3.jpg`));
+  }
+  // The RAW sources again (unchanged, so not read): the test stands on its
+  // own when an earlier one failed and the file restarted without its state.
+  const status = await importAndWait({ raw_dirs: [work.rawDir], image_dirs: [dir] });
+  expect(status.phases.match_processed_media).toMatchObject({ status_counts: { pending_confirmation: 2 } });
+  const rows = await browseByName();
+  const morning = rows.get("luna-morning-3.jpg");
+  const evening = rows.get("luna-evening-3.jpg");
+  const pending = ctx.window.getByTestId("inspector-raw-source-pending");
+
+  async function select(row) {
+    await tool("show_in_app", { asset_ids: [row.asset_id] });
+    await expect(ctx.window.locator(`[data-asset-id="${row.asset_id}"][data-selected='true']`)).toBeVisible({ timeout: 5_000 });
+    await expect(ctx.window.getByTestId("inspector-asset-title")).toHaveText(path.basename(row.image_path));
+  }
+
+  // Shown as the source, but marked: until now it looked bound.
+  await select(morning);
+  await expect(ctx.window.getByTestId("inspector-raw-source")).toContainText("luna-morning.dng");
+  await expect(pending).toContainText("To confirm");
+  await ctx.window.getByTestId("inspector-raw-source-confirm").click();
+  await expect(pending).toHaveCount(0);
+  await expect(ctx.window.getByTestId("inspector-raw-source")).toContainText("luna-morning.dng");
+  expect((await tool("get_asset", { asset_id: morning.asset_id })).match_status).toBe("manual_confirmed");
+  const withRaw = await tool("search_assets", { has_raw: true, limit: 50 });
+  expect(withRaw.assets.map((a) => a.asset_id)).toContain(morning.asset_id);
+
+  // Not this one: nothing else was worth confirming, so it is unlinked.
+  await select(evening);
+  await expect(ctx.window.getByTestId("inspector-raw-source")).toContainText("luna-evening.dng");
+  await ctx.window.getByTestId("inspector-raw-source-reject").click();
+  await expect(ctx.window.getByText("Not linked")).toBeVisible({ timeout: 5_000 });
+  await expect(pending).toHaveCount(0);
+  const rejected = await tool("get_asset", { asset_id: evening.asset_id });
+  expect(rejected.match_status).toBe("unmatched");
+  expect(rejected.raw_path).toBeNull();
+
+  // Importing the folder again matches it again, but never offers that RAW.
+  await importAndWait({ raw_dirs: [work.rawDir], image_dirs: [dir] });
+  const again = await tool("get_asset", { asset_id: evening.asset_id });
+  expect(again.match_status).toBe("unmatched");
+  expect(again.candidates.map((c) => path.basename(c.path))).not.toContain("luna-evening.dng");
+  const stillPending = await tool("raw_pairing", { action: "list_pending" });
+  expect(stillPending.pending.map((p) => path.basename(p.image_path))).not.toContain("luna-evening-3.jpg");
+});

@@ -290,6 +290,12 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
       return callJson(["confirm-match", "--image-path", String(imagePath), "--raw-asset-id", String(rawAssetId)]);
     },
 
+    // Not this photo's RAW: remembered, and the photo moves on to its next
+    // candidate worth confirming, or to none. { status, raw_asset_id }.
+    rejectMatch({ imagePath, rawAssetId } = {}) {
+      return callJson(["reject-match", "--image-path", String(imagePath), "--raw-asset-id", String(rawAssetId)]);
+    },
+
     scanNewMedia(imageDirs) {
       const argv = ["scan-new-media"];
       for (const dir of imageDirs || []) argv.push("--image-dir", String(dir));

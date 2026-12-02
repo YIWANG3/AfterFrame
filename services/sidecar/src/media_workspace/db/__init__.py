@@ -25,6 +25,8 @@ from .assets import (
     load_raw_candidates_by_camera_token,
     load_raw_candidates_by_capture_window,
     load_raw_enrichment_candidates,
+    reject_match,
+    rejected_raw_sources,
     set_asset_description,
     set_asset_flag,
     set_asset_rating,

@@ -29,6 +29,13 @@ function register({ ipcMain, shell, dialog, BrowserWindow, commands, media: { ad
   ipcMain.handle("workspace:set-raw-pairs-mode", withCatalog(getCatalogState, null, (_event, mode) => commands.setRawPairsMode(mode)));
   ipcMain.handle("workspace:notice-raw-pairs", withCatalog(getCatalogState, null, () => commands.noticeRawPairs()));
 
+  // "Add RAW Sources" left a match to confirm (pending_confirmation): the
+  // Inspector confirms it, or says it is not this photo's RAW.
+  ipcMain.handle("workspace:confirm-raw-source", withCatalog(getCatalogState, null, (_event, imagePath, rawAssetId) =>
+    commands.confirmMatch({ imagePath, rawAssetId })));
+  ipcMain.handle("workspace:reject-raw-source", withCatalog(getCatalogState, null, (_event, imagePath, rawAssetId) =>
+    commands.rejectMatch({ imagePath, rawAssetId })));
+
   // Relink a missing asset to a new on-disk location. With no newPath we open a
   // native file picker. Returns the sidecar result verbatim, including the
   // {status:"fingerprint_mismatch"} case so the renderer can confirm + retry.
