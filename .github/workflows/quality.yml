@@ -61,7 +61,7 @@ jobs:
           end=$((SECONDS + 2400)); i=0; hung=0
           while [ $SECONDS -lt $end ]; do
             i=$((i + 1))
-            PROBE_RUN=$i PROBE_DIR=$PWD/e2e/.artifacts/probe npx playwright test e2e/20-frame.spec.js e2e/55-personal-logos.spec.js --timeout=200000 -g "ORIGINAL resolution|import; one colour|clicked in the Border" > run.log 2>&1 || true
+            PROBE_MAIN=${{ matrix.n == 3 && 1 || 0 }} PROBE_RUN=$i PROBE_DIR=$PWD/e2e/.artifacts/probe npx playwright test e2e/20-frame.spec.js e2e/55-personal-logos.spec.js --timeout=200000 -g "ORIGINAL resolution|import; one colour|clicked in the Border" > run.log 2>&1 || true
             grep -E "PROBE|[0-9]+ (passed|failed)" run.log | sed "s/^/[$i] /"
             if grep -q "PROBE HANG" run.log; then hung=$((hung + 1)); cp run.log e2e/.artifacts/probe/run-$i.log; cp -R e2e/.artifacts/app-logs e2e/.artifacts/probe/app-logs-$i || true; [ $hung -ge 3 ] && break; fi
           done

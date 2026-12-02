@@ -26,11 +26,12 @@ async function probeSave(app, window, out, label) {
     console.log(`PROBE GPU ${JSON.stringify(gpu.status)}`);
   }
   let done = null;
-  const save = window.evaluate(async ({ p, url }) => {
+  const save = window.evaluate(async ({ p, url, main }) => {
     globalThis.__probeUrl = url;
+    globalThis.__probeMain = main;
     const beat = setInterval(() => { fetch(`${url}beat`, { mode: "no-cors" }).catch(() => {}); }, 500);
     try { await window.__afterframeTest.saveAs(p); } finally { clearInterval(beat); }
-  }, { p: out, url: base }).then(() => { done = { ok: true, ms: Date.now() - t0 }; }, (error) => { done = { ok: false, ms: Date.now() - t0, error: String(error).slice(0, 300) }; });
+  }, { p: out, url: base, main: process.env.PROBE_MAIN === "1" }).then(() => { done = { ok: true, ms: Date.now() - t0 }; }, (error) => { done = { ok: false, ms: Date.now() - t0, error: String(error).slice(0, 300) }; });
   while (!done && Date.now() - t0 < 6000) await sleep(50);
   if (!done) {
     console.log(`PROBE HANG ${tag}`);

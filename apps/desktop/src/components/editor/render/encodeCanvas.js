@@ -35,6 +35,7 @@ export function lastEncode() {
 export const ENCODE_DEADLINE_MS = 15_000;
 
 function canUseWorker() {
+  if (globalThis.__probeMain) return false;
   return !workerUnavailable
     && typeof Worker !== "undefined"
     && typeof OffscreenCanvas !== "undefined"
