@@ -30,3 +30,18 @@ export function seedSampleTags(zh) {
   }
   emitCatalogChanged("tags");
 }
+
+// Camera-style names for the find-by-list tour: a client's list names
+// "1707", and "sample-07" holds no number that long. IMG_1701 … IMG_1715.
+export function cameraNames() {
+  for (const asset of assets) {
+    const match = asset.source === "sample" && /^sample-(\d\d)$/.exec(asset.stem);
+    if (!match) continue;
+    const stem = `IMG_17${match[1]}`;
+    const rename = (path) => (path ? path.replace(`#/${asset.file_name}`, `#/${stem}.jpg`) : path);
+    for (const key of ["image_path", "preview_path", "image_preview_path", "image_preview_hd_path", "preview_hd_path"]) asset[key] = rename(asset[key]);
+    asset.stem = stem;
+    asset.file_name = `${stem}.jpg`;
+  }
+  emitCatalogChanged("assets");
+}

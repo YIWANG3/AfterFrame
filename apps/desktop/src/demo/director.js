@@ -7,7 +7,7 @@
 // the app is theirs.
 
 import i18n from "../i18n";
-import { seedSampleTags } from "./seed";
+import { cameraNames, seedSampleTags } from "./seed";
 
 const STOP = Symbol("demo stopped");
 const zh = () => i18n.language?.startsWith("zh");
@@ -112,11 +112,11 @@ function fire(el, Type, type, init = {}) {
   }));
 }
 
-async function click(find, { meta = false, button = 0, double = false } = {}) {
+async function click(find, { meta = false, ctrl = false, button = 0, double = false } = {}) {
   const el = await waitFor(find);
   await moveTo(el);
   const target = document.elementFromPoint(at.x, at.y) || el;
-  const mods = { metaKey: meta, button, buttons: button === 2 ? 2 : 1 };
+  const mods = { metaKey: meta, ctrlKey: ctrl, button, buttons: button === 2 ? 2 : 1 };
   const once = (detail) => {
     fire(target, PointerEvent, "pointerdown", mods);
     fire(target, MouseEvent, "mousedown", { ...mods, detail });
@@ -159,18 +159,18 @@ async function type(find, text) {
   const input = find ? await waitFor(find) : document.activeElement;
   if (find) await click(() => input);
   input.focus();
-  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+  const setValue = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value").set;
   for (const ch of [...text]) {
     setValue.call(input, input.value + ch);
     input.dispatchEvent(new Event("input", { bubbles: true }));
-    await sleep(180);
+    await sleep(text.length > 20 ? 40 : 180);
   }
   await sleep(500);
 }
 
 async function clear(find) {
   const input = await waitFor(find);
-  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+  const setValue = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value").set;
   setValue.call(input, "");
   input.dispatchEvent(new Event("input", { bubbles: true }));
   input.blur();
@@ -196,6 +196,96 @@ const tagButton = (name) => () =>
   [...document.querySelectorAll("button[title]")].find((el) => el.textContent.trim() === name && visible(el));
 const addTagButton = () =>
   [...document.querySelectorAll("button")].find((el) => el.textContent.trim() === i18n.t("annotation:add") && visible(el));
+
+const byTestId = (id) => () => {
+  const el = document.querySelector(`[data-testid="${id}"]`);
+  return el && visible(el) ? el : null;
+};
+const editorTool = (labelKey) => () =>
+  document.querySelector(`[data-editor-wheel-scope="toolbar"] button[title="${i18n.t(labelKey)}"]`);
+const textPreset = (name) => () =>
+  [...document.querySelectorAll("button")].find((el) => el.textContent.trim() === `Aa${name}` && visible(el));
+// The frame panel's templates, named "Family · variant" (no-break spaces
+// round the dot), the nth of those in view in their scrolling row.
+const frameTemplate = (n) => () =>
+  [...document.querySelectorAll("button")].filter((el) => {
+    const r = el.getBoundingClientRect();
+    return /·/.test(el.title) && visible(el) && r.left >= 0 && r.right <= innerWidth && !el.closest('[data-editor-wheel-scope="toolbar"]');
+  })[n];
+
+const findByList = {
+  title: t("贴入客户的编号清单", "Paste the client's list"),
+  async run() {
+    cameraNames();
+    await sleep(800);
+    await click(byTestId("find-list-open"));
+    await type(byTestId("find-list-input"), t("要这几张：1702、1707，1712 还有 1713", "These please: 1702, 1707, 1712 and 1713"));
+    await sleep(1800);
+  },
+};
+
+const listToCollection = {
+  title: t("一键放进合集", "Into a collection at once"),
+  async run() {
+    await type(byTestId("find-list-folder-name"), t("客户精选", "Client picks"));
+    await click(byTestId("find-list-apply"));
+    await click(sidebarCollection(t("客户精选", "Client picks")));
+    await sleep(2500);
+  },
+};
+
+const pickFour = {
+  title: t("选几张照片", "Pick a few photos"),
+  async run() {
+    await click(card("sample-05"));
+    for (const stem of ["sample-07", "sample-10", "sample-12"]) await click(card(stem), { meta: MAC, ctrl: !MAC });
+    await sleep(600);
+  },
+};
+
+const makeCollage = {
+  title: t("排成一张拼图", "Lay them out as one"),
+  async run() {
+    await click(card("sample-12"), { button: 2 });
+    await click(menuItem(i18n.t("nav:gallery.menu.collage")));
+    await sleep(2500);
+    for (let i = 0; i < 2; i++) {
+      await click(byTestId("collage-shuffle"));
+      await sleep(1800);
+    }
+  },
+};
+
+const openEditor = {
+  title: t("打开编辑器", "Open the editor"),
+  async run() {
+    await click(card("sample-07"));
+    await key("e");
+    await sleep(2000);
+  },
+};
+
+const addText = {
+  title: t("加一行标题", "Add a title"),
+  async run() {
+    await click(editorTool("editor:overlay.tools.text"));
+    await sleep(600);
+    await click(textPreset("Dune"));
+    await sleep(2200);
+  },
+};
+
+const addFrame = {
+  title: t("套一个相框", "Put it in a frame"),
+  async run() {
+    await click(editorTool("editor:overlay.tools.frame"));
+    await sleep(800);
+    for (const n of [2, 0]) {
+      await click(frameTemplate(n));
+      await sleep(2000);
+    }
+  },
+};
 
 // ── chapters, shared by the tours ──
 
@@ -312,6 +402,9 @@ function tour(name) {
     library: [openSamples(false), rate, onlyRated, lightbox],
     collections: [openSamples(false), search, collect],
     tags: [openSamples(false), browseTags, addTag],
+    "find-by-list": [openSamples(false), findByList, listToCollection],
+    collage: [openSamples(false), pickFour, makeCollage],
+    tools: [openSamples(false), openEditor, addText, addFrame],
   };
   return tours[name] || tours.overview;
 }
