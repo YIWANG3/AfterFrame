@@ -705,12 +705,12 @@ export function boxToPx(box, W, H), rotatedBounds(w, h, deg), sharpLattice(frame
 export function placementForField({ fw, fh }, s1), stableHash(value);
 ```
 
-`Frames` 便宜，按（`geometryKey`、s1、place）记忆化。主进程只用到 S0 到 S3。画板的排版（贴合、钉边、模板解析）要量文字，不进共享模块，在 `doc/layout.js`（4.7）。
+`Frames` 便宜，按数值本身（不是 `geometryKey`，它把数字取整到 1e-6，会让邻近的两份几何共用一份帧）记忆化；`place` 在入口复制并冻结。`rasterize` 返回 `{ size, contentPx, photoMatrix, exactBlit, sharp }`，溢出或 scale 不是 1 时后两项为 null。`geometryFromLegacy` 读 `normalizedCrop`（或 `crop`），只有视口像素的 `cropRect` 会抛错；`legacyFromGeometry` 给 `normalizedCrop`，`custom` 变成 `free`。主进程只用到 S0 到 S3。画板的排版（贴合、钉边、模板解析）要量文字，不进共享模块，在 `doc/layout.js`（4.7）。
 
 ### 4.5 EXIF（同上一版 2.5）
 
 - 渲染端只在 S1 工作。PR1 新增平台无关的 `workspace:rendition-info`，返回 `{ renditionKey, orientation, W0, H0, decodedPath }`。加载时断言解码尺寸等于 `d4Dims(d4FromExif(orientation), W0, H0)`（按渲染件等比缩放），抓渲染件与原件取景不一致；不一致时这个图层不走 sharp 原生路径并记日志。
-- 「orientation」一律指**渲染端实际解码的那个文件**的标签：JPEG、PNG 是原件自己的 EXIF；sips 转码件（HEIC 等）保留 EXIF，HEIC 的有效方向是 irot，由转码写进转码件的标签（`electron/mcp/saveGeometry.js` 已经这样处理），sharp 不能解码 HEVC、读不到 irot，所以 HEIC 不用 sharp `metadata()` 取方向；RAW 读渲染件 JPEG（HD 预览或中性渲染）的标签。
+- 「orientation」一律指**渲染端实际解码的那个文件**的标签：JPEG、PNG 是原件自己的 EXIF；sips 转码件（HEIC 等）保留 EXIF，HEIC 的有效方向是 irot，由转码写进转码件的标签（`electron/mcp/saveGeometry.js` 已经这样处理），sharp 读 HEIC 头时 `width`/`height` 已经按 irot 转过、不给标签（实测：把夹具的 irot 改成 3，读到 533×800 而不是 800×533，没有标签），拿它问原件会混两套空间，所以 HEIC 用转码件；WebP 的标签 Chromium 不用（方向恒为 1），BMP 读文件头；RAW 读渲染件 JPEG（HD 预览或中性渲染）的标签。
 - sharp 管线用 `d4ToSharp(compose(G, E))`，照旧 `.rotate(angle).flop()`，再做自由角的 `rotate` 加 `extract`，整数来自计划。
 - 降采样的源：`useEditorImage` 在 `Image.decode()` 失败时用 `createImageBitmap` 解出最长 2200 px 的画布并标 `downsampled`。这种源只算预览档：没有「full」档，没有 `exactBlit`，不走 sharp。保存和切片的每一条画布路径都守这条规则（今天拆图的 LUT 画布路径不查 `downsampled`，已核对 `state/useSplitExport.js`，N17）。
 - 原生工具不再收到 S0：`native/compute-depth.swift` 改用 `CGImageSourceCreateThumbnailAtIndex`（`kCGImageSourceCreateThumbnailFromImageAlways: true`，不加它会拿到内嵌小缩略图；`WithTransform: true`；`MaxPixelSize: 1536`，照 `native/image-features.swift` 的写法），得到正立图后 `VNImageRequestHandler(cgImage:, orientation: .up)`，在 stdout 一行带前缀的 JSON 里声明 `{ "space": "S1", "width", "height", "srcW", "srcH" }`；`extract-sticker` 只收渲染端产出、不带方向标签的 PNG。
@@ -761,7 +761,7 @@ resolveArtboard(doc, env) => Layout
 2. D4 命令在同一次 reducer 里改写裁剪框：中心经 `d4MapNorm`，`d4SwapsAxes` 时宽高互换，`angle ← angle · d4Det(g)`；贴纸选区随 geometryKey 变化清掉；附着节点和派生栅格住在 S1，不需要改写（F9、F1）；画板上的节点住在 A，靠钉边重排，也不改写。
 3. 镜像按钮作用在 S2（屏幕）轴（N1）。
 4. 任何使用方都从 `makeFrames` 和 `resolveArtboard` 拿几何；`buildTransformedCanvas`、`cutRotatedCrop`、`getContentDims`、`cropRectToPixels`、`getOutputDimensions`、散用的 `resolveCanvasPad` 和 `mockupOutputScale`、`saveImage` 里的 `contentSrc` 变成薄包装或删除（F11）。
-5. 取整：角度为 0 时画布与 sharp 都用 `boxToPx`（N9）；角度不为 0 时 `sharpLattice` 先按 `rotatedBounds` 算出 sharp 的整数 `extract`，再反推画布用的框心 `centreS2 = (W2/2, H2/2) + R(-angle)·(left + cw/2 − bw/2, top + ch/2 − bh/2)`，两条路径采样同一网格（F17）。这条公式的前提（libvips 把照片中心放在旋转外接框正中）经 PR1 对真实 sharp 实测**不成立**：420 例里用它算出来的框心最多差 1.20 px，按「像素下标加取整后的框原点」算最多差 0.008 px；`centreS2` 以 `shared/editGeometry.mjs` 的 `sharpLattice` 为准，`extract` 的整数与今天 saveFile 相同。切片的整数区域嵌进同一网格（6.5）。
+5. 取整：角度为 0 时画布与 sharp 都用 `boxToPx`（N9；它把超出照片的框移回来，今天 sharp 和 `regionToPixels` 是截短、画布留透明列，所以采用它的 PR（R2、`crop_assets`、R3）就是行为变化，PR 里要写）；角度不为 0 时 `sharpLattice` 先按 `rotatedBounds` 算出 sharp 的整数 `extract`，再反推画布用的框心 `centreS2 = (W2/2, H2/2) + R(-angle)·(left + cw/2 − bw/2, top + ch/2 − bh/2)`，两条路径采样同一网格（F17）。这条公式的前提（libvips 把照片中心放在旋转外接框正中）经 PR1 对真实 sharp 实测**不成立**：420 例里用它算出来的框心最多差 1.20 px，按「像素下标加取整后的框原点」算最多差 0.008 px；`centreS2` 以 `shared/editGeometry.mjs` 的 `sharpLattice` 为准，`extract` 的整数与今天 saveFile 相同，但有两处例外：框心正好落在半像素上时取整可能差 1 px（居中的裁剪会碰到，约 4.8%），贴边的拉直框（悬出不超过 5e-4 × 短边）最多差约 2.5 px。今天的 `saveImage`、`regionToPixels` 先把框取整再调 `cutRotatedCrop`，所以它绕的是取整后的框心，和 `photoMatrix` 最多差约 1 px（F17）。切片的整数区域嵌进同一网格（6.5）。
 6. 裁剪框有效性在 S2 像素里判断（`cropFits`，eps = 5e-4 × S2 短边）；今天的最小裁剪 48 px 只保留为屏幕手势约束。
 7. 调整只作用在它所属的图片图层的像素上：文字、形状、别的图片、底色都在调整之后画，调整函数的输入里永远没有它们。
 8. 画板上的长度只用 R 和 R/1920；像素只在 `rasterize` 和导出时出现。
@@ -774,7 +774,9 @@ resolveArtboard(doc, env) => Layout
 
 ```
 renditionKey(sid) = sha1(realpath(渲染件) | size | floor(mtimeMs) | orientation)
-                    // 转码件用原件身份加 TRANSCODER_VERSION；RAW 用 RAW 身份加渲染类型与渲染器版本；由 workspace:rendition-info 统一计算
+                    // 转码件用原件身份加 transcode 与 TRANSCODER_VERSION；RAW 全尺寸渲染用它在 raw-edit-cache 里的文件名加 raw-render:<renderer> 与版本；
+                    // RAW 的 HD 预览、缩略图用那张 JPEG 自己的身份（realpath | size | mtime）。参数只有 { path }；返回 null 的情形：单独的 RAW 或视频、
+                    // media:// 不放行的路径、解不出来的文件、web 端。由 workspace:rendition-info 统一计算（PR1，electron/ipc/renditionInfo.js）
 sourceKey(L)      = renditionKey（source 源）| sha1（asset、blob、library、personal-logo 源）加 tint
                     | 品牌 logo、机模：解析后的资源身份 sha1(注册表条目 id | 文件 hash) 加 tint，不是 logoRef 或 "auto" 本身
                     // 一个 logoRef 最终是哪张图取决于 bind 那张图的 EXIF（厂商、机型）和应用里的 logo 偏好（7.5），
@@ -946,7 +948,7 @@ Executor = {
 
 条件：画板贴合主图、解析后的留白为零（没有比例补边）、画板里只有主图这一个可见节点、主图没有启用的调整、没有附着节点、没有 `style`、导出是 `native`。这正是「打开照片、裁剪转向拉直、保存」的常见情况。这时 sharp 适配器从 `ImagePlan.source.sharp` 和编码参数推出 `processAndSave({ sourcePath, savePath, orient, angle, extract, bounds, quality, exif })`，主进程原样执行：`rotate(90q).flop()`（与 EXIF 复合后），有角度时照旧 raw 往返、`rotate(angle)`、`extract`；整数来自 `sharpLattice`，主进程只校验尺寸一致，不一致就退回今天的计算并记日志。
 
-切片在同样的条件下走 `processAndSavePanels`：`crop` 取 `sharpLattice(frames).extract`（有角度）或 `boxToPx(crop, W2, H2)`（无角度），`R = boxToPx(region, 画板的整数尺寸)`，`extract = { left: crop.left + R.x, top: crop.top + R.y, width: R.w, height: R.h }`；native 和画布切的是同一批像素。其余一律走画布执行器。
+切片在同样的条件下走 `processAndSavePanels`：`crop` 取 `sharpLattice(frames).extract`（有没有角度都用它；`boxToPx` 的输入是左上角式的 `{x,y,w,h}`，`geometry.crop` 是中心式，不能直接传），`R = boxToPx(region, 画板的整数尺寸)`，`extract = { left: crop.left + R.x, top: crop.top + R.y, width: R.w, height: R.h }`；native 和画布切的是同一批像素。其余一律走画布执行器。
 
 ### 6.6 预览与导出一致
 
@@ -1375,7 +1377,7 @@ recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不�
 ### D1 文档模块、模板组件与适配器（界面不变）
 - 依赖：PR1b（用到 PR1 的 `editGeometry`）。
 - 文件：
-  - 新 `shared/editDocument.mjs`（3.1 到 3.11 的 schema 常量和默认值、`normalizeDoc`、`validateDoc`、`migrateDoc`、`docEquals`、`stableHash`、`LAYER_SIZE_FIELDS`，`layerSizeFields.js` 并进来；登记 `type: "adjustment"`，写入路径拒绝，3.6 末尾）与 `shared/editDocument.test.mjs`（加进 `test:electron`）。
+  - 新 `shared/editDocument.mjs`（3.1 到 3.11 的 schema 常量和默认值、`normalizeDoc`、`validateDoc`、`migrateDoc`、`docEquals`、`LAYER_SIZE_FIELDS`；`stableHash` 从 `shared/editGeometry.mjs` 引入（PR1 已有），`layerSizeFields.js` 并进来；登记 `type: "adjustment"`，写入路径拒绝，3.6 末尾）与 `shared/editDocument.test.mjs`（加进 `test:electron`）。
   - 新 `doc/legacy.js`（`docFromLegacy`、`legacyFromDoc`、`attachedFromLegacy`，3.13；过渡形态和最终形态都实现）、`doc/agentRecipe.js`（`docFromAgentRecipe`）、`doc/components.js`（`componentFromBuiltin`、`componentFromUserTemplate`、`userTemplateFromArtboard`）、`doc/layout.js`（`resolveArtboard`、`resolveBuiltin`、`resolveUser`，4.7；这一步只给测试和适配器用）、`doc/projectLayers.js`（`projectAttached`，先只给测试用）。
   - `frameTemplates.js`：每个元素加 `key`，每个模板加 `version: 1`（不改排版）。`state/useFrameTool.js` 的 `generatePresetLayers` 在生成的层上记 `presetKey`（今天解构时丢掉的元素身份），`userTemplateLayers` 给用户模板的层记 `presetKey: "l<i>"`；`EditorOverlay.jsx` 的 `setCanvasPreset` 给模板 scrim 记 `presetId` 和 `presetKey: "scrim"`（它不经过 `generatePresetLayers`）；`textState.js` 的 `createOverlayLayer` 放行 `presetId`、`presetKey`（今天只留蒙层自己的字段）。
 - 测试：照片图层、边框图层每种类型的 v1 → v2 → v1 往返误差 ≤ 1e-9（过渡形态，含 `legacyFrame.order` 还原出原来的数组顺序）；最终形态里留白里的照片文字迁成画板节点、再迁回来位置不变；蒙层：用户加的迁成主图的附着 `wash`、相对顺序不变，带 scrim 的图内叠加模板迁移后 scrim 归进实例、`legacyFromDoc` 还原出同样的字段和顺序（保存像素的对比放在 D4 的 e2e）；`validateDoc` 的每条不变量；`stableHash` 不带 id；`state.lut`、`zPosition`（含 0）、羽化迁成 `adjustments`、`occlusion`、深度蒙版，有 `zPosition < 1` 但没有深度场时也建蒙版；不认识的字段、节点类型、kind、更新的 `v`、`process`、非空的 `warp` 都只读并给原因；每个内置模板 × 三种照片形状 × {无机模, 屏幕, 叠放}，`resolveBuiltin` 与今天 `buildFrameLayers` 的结果相同（6.8 第 2 条）；用户模板 v1 → 组件 → v1 无损；元素键在每个模板里唯一；MCP 简写迁移夹具（没有留白时全附着；有留白时中心在内容外的成为画板节点；scrim；只给 `free_angle` 时 `overflow`）。
