@@ -326,13 +326,13 @@ async function inPeople() {
   await addPeoplePhotos();
   findPeople();
   await click(sidebarItem(i18n.t("nav:sidebar.people")));
-  await waitFor(personTile("xingtong"));
+  await waitFor(personTile("breeze"));
 }
 
 const peopleName = {
   title: t("给他们起名字", "Name them"),
   async run() {
-    for (const [id, name] of [["xingtong", t("星瞳", "Xingtong")], ["rena", t("芮娜", "Rena")]]) {
+    for (const [id, name] of [["breeze", t("林夏", "Lin Xia")], ["suit", t("周叙", "Zhou Xu")]]) {
       await click(personName(id));
       await click(nameField);
       await type(nameField, name);
@@ -345,9 +345,9 @@ const peopleName = {
 const peopleOpen = {
   title: t("一个人的照片，一次找齐", "All of one person's photos"),
   async run() {
-    await click(personTile("xingtong"));
+    await click(personTile("breeze"));
     await sleep(2000);
-    await click(personTile("xingtong"), { double: true });
+    await click(personTile("breeze"), { double: true });
     await sleep(3000);
   },
 };

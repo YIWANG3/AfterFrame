@@ -11,7 +11,7 @@ const STARTS = {
   collage: (page) => page.getByTestId("collage-canvas"),
   tools: (page) => page.getByRole("button", { name: "Stacked" }),
   ai: (page) => page.getByRole("button", { name: "Generate", exact: true }),
-  people: (page) => page.locator('[data-person-group="xingtong"]'),
+  people: (page) => page.locator('[data-person-group="breeze"]'),
   handwriting: (page) => page.getByTestId("handwriting-text-input"),
   agent: (page) => page.locator(".af-term"),
 };
@@ -54,7 +54,7 @@ test("the collections tour files the foggy photos", async ({ page }) => {
 test("the people tour names people, and opens one person's photos", async ({ page }) => {
   await playTour(page, "people", "zh-CN");
   const gallery = page.getByTestId("gallery-scroll");
-  await expect(gallery.locator('img[alt^="IMG_20"]')).toHaveCount(7);
+  await expect(gallery.locator('img[alt^="IMG_20"]')).toHaveCount(4);
   await expect(gallery.locator('img[alt^="sample-"]')).toHaveCount(0);
 });
 
