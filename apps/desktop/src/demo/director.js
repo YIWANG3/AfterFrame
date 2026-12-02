@@ -125,10 +125,11 @@ async function click(find, { meta = false, button = 0, double = false } = {}) {
     else fire(target, MouseEvent, "click", { ...mods, buttons: 0, detail });
   };
   cursor.classList.add("press");
-  // A real press moves the focus: to what was pressed when it can take it,
-  // else away from wherever it was (a search field keeps ⌘A otherwise).
-  const focusable = target.closest("button, a[href], input, textarea, select, [tabindex]");
-  if (focusable) focusable.focus({ preventScroll: true });
+  // A real press moves the focus away from wherever it was (a search field
+  // keeps ⌘A otherwise). Only a field takes it: focusing a card or a button
+  // from script would draw the keyboard focus ring a mouse press never shows.
+  const field = target.closest("input, textarea, select, [contenteditable=true]");
+  if (field) field.focus({ preventScroll: true });
   else document.activeElement?.blur?.();
   once(1);
   if (double) { once(2); fire(target, MouseEvent, "dblclick", { ...mods, buttons: 0, detail: 2 }); }
