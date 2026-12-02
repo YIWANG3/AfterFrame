@@ -13,12 +13,27 @@
   --fill-hover: #343438;
   --glass: rgb(22 22 25 / 72%);
   --shadow: 0 24px 64px rgb(0 0 0 / 24%);
+  /* Type: six sizes for the whole site, each with its line height and spacing.
+     A title is about twice its text; text is one size everywhere. Chinese sets
+     looser lines and no letter spacing (below). */
+  --t-display: clamp(2.5rem, 1.6rem + 2.4vw, 3.75rem);
+  --t-page: clamp(2.25rem, 1.6rem + 1.7vw, 3rem);
+  --t-title: clamp(1.75rem, 1.2rem + 1.15vw, 2.25rem);
+  --t-lead: 1.125rem;
+  --t-body: 1.0625rem;
+  --t-ui: .875rem;
+  --t-small: .8125rem;
+  --lh-display: 1.06;
+  --lh-title: 1.14;
+  --lh-text: 1.5;
+  --ls-display: -.03em;
+  --ls-title: -.02em;
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
 }
 * { box-sizing: border-box; }
 html { background: var(--bg); scroll-behavior: smooth; scroll-padding-top: 110px; }
-body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans); -webkit-font-smoothing: antialiased; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 1rem; line-height: 1.5; -webkit-font-smoothing: antialiased; }
 a { color: inherit; text-decoration: none; }
 button { font: inherit; }
 a, button { -webkit-tap-highlight-color: transparent; }
@@ -30,34 +45,37 @@ a, button { -webkit-tap-highlight-color: transparent; }
 header { position: fixed; inset: 16px 24px auto; z-index: 20; max-width: 1392px; margin: auto; min-height: 64px; padding: 10px 14px 10px 20px; display: flex; align-items: center; gap: 12px; border-radius: 22px; background: var(--glass); backdrop-filter: blur(24px) saturate(1.4); -webkit-backdrop-filter: blur(24px) saturate(1.4); box-shadow: 0 8px 32px rgb(0 0 0 / 16%); }
 .brand { display: inline-flex; align-items: center; gap: 10px; font-size: 19px; font-weight: 650; letter-spacing: -.045em; white-space: nowrap; }
 nav { display: flex; align-items: center; gap: 4px; margin-left: auto; }
-nav a, .language { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 12px; border-radius: 12px; font-size: 13px; color: var(--muted); transition: background .18s, color .18s; }
+nav a, .language { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 12px; border-radius: 12px; font-size: var(--t-ui); color: var(--muted); transition: background .18s, color .18s; }
 nav a:hover, .language:hover { color: var(--text); background: var(--nav-hover); }
-.download, .primary, .secondary, .button, .arrow { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 44px; padding: 0 20px; border: 0; border-radius: 12px; font-size: 14px; line-height: 1.4; font-weight: 400; transition: background .18s, transform .18s; }
+.download, .primary, .secondary, .button, .arrow { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 44px; padding: 0 20px; border: 0; border-radius: 12px; font-size: .9375rem; line-height: 1.4; font-weight: 400; transition: background .18s, transform .18s; }
 .download, .primary, .button { background: var(--text); color: var(--primary-ink); }
-.download { min-height: 40px; padding: 0 16px; font-size: 13px; }
+.download { min-height: 40px; padding: 0 16px; font-size: var(--t-ui); }
 .primary:hover, .download:hover, .button:hover { background: var(--primary-hover); transform: translateY(-1px); }
 .secondary, .arrow { background: var(--fill); color: var(--text); }
 .secondary:hover, .arrow:hover { background: var(--fill-hover); transform: translateY(-1px); }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 28px; }
-.eyebrow { margin: 0 0 18px; color: var(--muted); font-size: 12px; font-weight: 550; letter-spacing: .09em; text-transform: uppercase; }
-h1, h2 { margin: 0; font-weight: 600; letter-spacing: -.02em; line-height: 1.08; text-wrap: balance; }
-h1 { font-size: clamp(44px, 5.5vw, 80px); }
-h2 { font-size: clamp(34px, 3.7vw, 56px); }
+.eyebrow { margin: 0 0 18px; color: var(--muted); font-size: var(--t-small); font-weight: 400; letter-spacing: .04em; text-transform: uppercase; }
+h1, h2 { margin: 0; font-weight: 400; text-wrap: balance; }
+h1 { font-size: var(--t-page); line-height: var(--lh-display); letter-spacing: var(--ls-display); }
+h2 { font-size: var(--t-title); line-height: var(--lh-title); letter-spacing: var(--ls-title); }
+p, li, figcaption { text-wrap: pretty; }
 p { text-wrap: pretty; }
 figure { margin: 0; }
 /* Preserve the screenshot window bounds; PNG/WebP contain native transparent corners. */
 .screen, .layout figure { border: 0; border-radius: 0; overflow: visible; background: transparent; box-shadow: none; }
 figure img { display: block; width: 100%; height: auto; }
-.screen-note, figure figcaption { padding: 14px 20px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.screen-note, figure figcaption { padding: 14px 20px; color: var(--muted); font-size: var(--t-small); line-height: 1.6; }
 .command, pre { padding: 20px; border: 0; border-radius: 16px; background: var(--surface-raised); color: var(--text); font: 12px/1.8 var(--mono); overflow: auto; }
 .command { display: grid; gap: 8px; margin-top: 24px; }
 .command span { color: var(--muted); }
 .command code { overflow-wrap: anywhere; }
-.site-footer { padding: 16px 24px 32px; color: var(--muted); font-size: 12px; }
+.site-footer { padding: 16px 24px 32px; color: var(--muted); font-size: var(--t-small); }
 .site-footer__inner { max-width: 1240px; margin: auto; min-height: 88px; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 12px 26px; }
 .site-footer a { padding: 10px 0; }
 .site-footer a:hover { color: var(--text); }
-html[lang="zh-CN"] h1, html[lang="zh-CN"] h2 { letter-spacing: 0; line-height: 1.2; }
+html[lang="zh-CN"] { --lh-display: 1.2; --lh-title: 1.3; --lh-text: 1.75; --ls-display: 0; --ls-title: 0; text-autospace: normal; }
+/* Chinese headlines break at the comma, never inside a word. */
+html[lang="zh-CN"] :is(h1, h2) { word-break: keep-all; overflow-wrap: anywhere; }
 @keyframes arrive { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
 .hero-copy { animation: arrive .7s ease both; }
 .hero-screen { animation: arrive .9s .12s ease both; }
@@ -160,7 +178,7 @@ html[lang="zh-CN"] h1, html[lang="zh-CN"] h2 { letter-spacing: 0; line-height: 1
               radial-gradient(ellipse at 100% 50%, rgb(39 105 235 / 25%), transparent 42%),
               radial-gradient(ellipse at 100% 110%, rgb(106 56 224 / 31%), transparent 40%);
 }
-figure:not(.brand-stage) > img { border-radius: 12px; box-shadow: var(--shadow); }
+figure > img { border-radius: 12px; box-shadow: var(--shadow); }
 .themed-shot > img { border-radius: 0; filter: drop-shadow(0 16px 28px rgb(0 0 0 / 12%)); }
 .themed-shot { display: block; }
 
