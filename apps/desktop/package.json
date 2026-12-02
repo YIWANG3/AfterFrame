@@ -14,7 +14,7 @@
     "lint": "eslint src electron shared scripts features vite.config.js playwright.config.js electron-builder.mac.cjs mac-builds.cjs",
     "build": "vite build",
     "build:web": "vite build --config vite.web.config.js",
-    "test:electron": "node --test \"electron/**/*.test.js\" \"features/**/electron/**/*.test.js\" scripts/camera-names/filter.test.mjs scripts/lib/download.test.mjs scripts/lib/cos.test.mjs scripts/fetch-models.test.mjs shared/formats.test.mjs",
+    "test:electron": "node --test \"electron/**/*.test.js\" \"features/**/electron/**/*.test.js\" scripts/camera-names/filter.test.mjs scripts/lib/download.test.mjs scripts/lib/cos.test.mjs ../../site/download.test.mjs scripts/fetch-models.test.mjs shared/formats.test.mjs",
     "test:renderer": "vitest run",
     "test:unit": "npm run test:electron && npm run test:renderer",
     "check": "npm run lint && npm run test:unit && npm run build",
