@@ -9,7 +9,8 @@
 // "reduce motion": elsewhere the screenshots stay.
 //
 // A transparent cover keeps the page's scrolling and clicks out of a demo
-// while it plays; clicking it hands the app to the visitor.
+// while it plays. Clicking it, or the button in the bar at the bottom, stops
+// the tour and hands the app to the visitor; the bar then offers to replay.
 
 // The width the app is laid out at, in CSS pixels: wider than the frame, so
 // the app shows at its own scale and the gallery fits more than a few photos.
@@ -25,14 +26,41 @@ function load(figure) {
   iframe.src = `${figure.dataset.demo}&theme=${pageTheme()}`;
   iframe.title = zh ? 'AfterFrame 演示' : 'AfterFrame demo';
   iframe.tabIndex = -1;
-  const cover = document.createElement('button');
-  cover.type = 'button';
+  const cover = document.createElement('div');
   cover.className = 'demo-cover';
-  cover.setAttribute('aria-label', zh ? '点击即可自己试' : 'Click to try it');
-  frame.append(iframe, cover);
+  const bar = document.createElement('div');
+  bar.className = 'demo-bar';
+  const caption = document.createElement('span');
+  const button = document.createElement('button');
+  button.type = 'button';
+  bar.append(caption, button);
+  frame.append(iframe, cover, bar);
   figure.append(frame);
-  const entry = { frame, iframe, mine: false };
+  const entry = { frame, iframe, caption, mine: false };
   live.set(figure, entry);
+
+  // Playing, or the visitor's.
+  entry.setMine = (mine) => {
+    entry.mine = mine;
+    frame.classList.toggle('is-mine', mine);
+    cover.hidden = mine;
+    iframe.tabIndex = mine ? 0 : -1;
+    button.textContent = mine ? (zh ? '重新播放' : 'Replay') : (zh ? '自己试试' : 'Try it yourself');
+  };
+  entry.setMine(false);
+  const takeOver = () => {
+    entry.setMine(true);
+    iframe.contentWindow?.postMessage('afterframe-demo:takeover', '*');
+    iframe.focus({ preventScroll: true });
+  };
+  cover.addEventListener('click', takeOver);
+  button.addEventListener('click', () => {
+    if (!entry.mine) { takeOver(); return; }
+    entry.setMine(false);
+    caption.textContent = '';
+    frame.classList.remove('is-ready');
+    iframe.contentWindow?.location.reload();
+  });
 
   const fit = () => {
     const scale = figure.clientWidth / APP_WIDTH;
@@ -46,14 +74,6 @@ function load(figure) {
   fit();
   entry.resize = new ResizeObserver(fit);
   entry.resize.observe(figure);
-
-  cover.addEventListener('click', () => {
-    cover.remove();
-    entry.mine = true;
-    iframe.tabIndex = 0;
-    iframe.contentWindow?.postMessage('afterframe-demo:takeover', '*');
-    iframe.focus();
-  });
 }
 
 function unload(figure) {
@@ -69,7 +89,8 @@ window.addEventListener('message', (event) => {
     if (event.source !== entry.iframe.contentWindow) continue;
     if (event.data === 'afterframe-demo:ready') entry.frame.classList.add('is-ready');
     // The visitor clicked inside on their own (the cover was already gone).
-    if (event.data === 'afterframe-demo:stopped') entry.mine = true;
+    if (event.data === 'afterframe-demo:stopped') entry.setMine(true);
+    if (String(event.data).startsWith('afterframe-demo:caption:')) entry.caption.textContent = event.data.slice('afterframe-demo:caption:'.length);
   }
 });
 

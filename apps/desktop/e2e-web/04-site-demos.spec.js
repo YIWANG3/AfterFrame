@@ -4,13 +4,35 @@ const { test, expect } = require("@playwright/test");
 
 test.use({ viewport: { width: 1800, height: 1125 } });
 
+// Where each tour starts: in the feature, with nothing left to open.
+const STARTS = {
+  tags: (page) => page.locator("button[title]", { hasText: /^fog$/ }),
+  "find-by-list": (page) => page.getByTestId("find-list-input"),
+  collage: (page) => page.getByTestId("collage-canvas"),
+  tools: (page) => page.getByRole("button", { name: "Dune" }),
+  ai: (page) => page.getByRole("button", { name: "Generate", exact: true }),
+  people: (page) => page.locator('[data-person-group="linxi"]'),
+  handwriting: (page) => page.getByTestId("handwriting-text-input"),
+  agent: (page) => page.locator(".af-term"),
+};
+
+for (const [tour, start] of Object.entries(STARTS)) {
+  test(`the ${tour} tour starts in its feature`, async ({ page }) => {
+    await page.goto(`/demo.html?lang=en&tour=${tour}`);
+    // The curtain is up until the starting point is ready.
+    await expect(page.locator(".af-demo-curtain")).toHaveCSS("opacity", "0", { timeout: 20_000 });
+    await expect(start(page).first()).toBeVisible();
+    await expect(page.locator(".af-demo-caption")).toContainText(/^1\//);
+  });
+}
+
 // Plays a tour to the end; a step whose control is gone warns "demo: …".
 async function playTour(page, tour, lang = "en") {
   const problems = [];
   page.on("console", (message) => { if (message.text().includes("demo:")) problems.push(message.text()); });
   page.on("pageerror", (error) => problems.push(String(error)));
   await page.goto(`/demo.html?lang=${lang}${tour ? `&tour=${tour}` : ""}`);
-  await expect(page.locator(".af-demo-caption")).toHaveText(/Your turn|轮到你了/, { timeout: 80_000 }).catch((error) => {
+  await expect(page.locator(".af-demo-caption")).toHaveText(/^(Your turn|轮到你了)$/, { timeout: 80_000 }).catch((error) => {
     throw new Error(`${problems.join("\n")}\n${error.message}`);
   });
   expect(problems).toEqual([]);
@@ -29,7 +51,7 @@ test("the collections tour files the foggy photos", async ({ page }) => {
   await expect(page.locator(".sidebar-folder-row", { hasText: "Foggy mornings" })).toContainText("4");
 });
 
-test("the people tour finds and names people, and opens one person's photos", async ({ page }) => {
+test("the people tour names people, and opens one person's photos", async ({ page }) => {
   await playTour(page, "people", "zh-CN");
   const gallery = page.getByTestId("gallery-scroll");
   await expect(gallery.locator('img[alt^="IMG_20"]')).toHaveCount(7);
@@ -45,7 +67,7 @@ for (const lang of ["en", "zh-CN"]) {
 
 test("a click stops the tour where it is and gives the app to the visitor", async ({ page }) => {
   await page.goto("/demo.html?lang=en&tour=library");
-  await expect(page.locator('img[alt="sample-01"]').first()).toBeVisible();
+  await expect(page.locator(".af-demo-caption")).toContainText("1/");
   await page.locator('img[alt="sample-03"]').first().click();
   await expect(page.locator(".af-demo-replay")).toBeVisible();
   // Still, so nothing more is clicked by the tour.
@@ -62,4 +84,28 @@ test("the page around a demo can hand it over", async ({ page }) => {
   await expect(page.locator(".af-demo-caption")).toBeAttached();
   await page.evaluate(() => window.postMessage("afterframe-demo:takeover", "*"));
   await expect(page.locator(".af-demo-replay")).toBeVisible();
+});
+
+test("a demo in a page never scrolls the page, and leaves the caption and buttons to it", async ({ page }) => {
+  // A page around it, as the home page is, with the demo half off the top.
+  await page.goto("/demo.html");
+  await page.setContent(`
+    <div style="height: 1500px"></div>
+    <iframe src="/demo.html?lang=en&tour=handwriting" style="width: 1800px; height: 1125px; border: 0"></iframe>
+    <div style="height: 2000px"></div>`);
+  await page.evaluate(() => {
+    window.heard = [];
+    window.addEventListener("message", (event) => window.heard.push(event.data));
+    window.scrollTo(0, 1500 + 400);
+  });
+  const demo = page.frameLocator("iframe");
+  await expect(demo.locator(".af-demo-caption")).toHaveText("Your turn", { timeout: 80_000 });
+  expect(await page.evaluate(() => window.scrollY)).toBe(1900);
+  await expect(demo.locator(".af-demo-caption")).toBeHidden();
+  expect(await page.evaluate(() => window.heard)).toContain("afterframe-demo:ready");
+  expect(await page.evaluate(() => window.heard)).toContain("afterframe-demo:caption:Your turn");
+  await page.evaluate(() => document.querySelector("iframe").contentWindow.postMessage("afterframe-demo:takeover", "*"));
+  await expect.poll(() => page.evaluate(() => window.heard.includes("afterframe-demo:stopped"))).toBe(true);
+  await expect(demo.locator(".af-demo-replay")).toHaveCount(0);
+  expect(await page.evaluate(() => window.scrollY)).toBe(1900);
 });

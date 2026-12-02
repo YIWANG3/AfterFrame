@@ -7,9 +7,10 @@
 // the app is theirs.
 
 import i18n from "../i18n";
+import { stayPut } from "./stayPut";
 import { cameraNames, seedSampleTags } from "./seed";
 import { REPAINT_STEM, addRepaintPhoto, fakeRepaint } from "./fakeAi";
-import { addPeoplePhotos, fakePeople } from "./fakePeople";
+import { addPeoplePhotos, fakePeople, findPeople } from "./fakePeople";
 import { fakeHandwriting, handwritingDemo } from "./fakeHandwriting";
 import { collectFog, line, openTerminal, showInApp, typeLine } from "./fakeAgent";
 
@@ -21,12 +22,16 @@ let stopped = false;
 let cursor;
 let caption;
 let replay;
+let curtain;
 
 // ── waiting ──
 
+// Getting a tour to its starting point happens out of sight, so it doesn't
+// wait for anyone to follow it.
+let unseen = false;
 const sleep = (ms) => new Promise((resolve, reject) => {
   if (stopped) { reject(STOP); return; }
-  setTimeout(() => (stopped ? reject(STOP) : resolve()), ms);
+  setTimeout(() => (stopped ? reject(STOP) : resolve()), unseen ? Math.min(ms, 50) : ms);
 });
 
 async function waitFor(find, timeout = 10000) {
@@ -62,8 +67,9 @@ function overlay() {
       pointer-events: none; padding: 8px 14px; border-radius: 999px; font: 500 13px/1.4 -apple-system, "PingFang SC", system-ui, sans-serif;
       color: #fff; background: rgba(20,20,22,.78); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
       box-shadow: 0 6px 24px rgba(0,0,0,.25); transition: opacity .3s; white-space: nowrap; }
-    .af-demo-caption span { opacity: .6; margin-left: 10px; }
     .af-demo-caption:empty { opacity: 0; }
+    .af-demo-curtain { position: fixed; inset: 0; z-index: 2147483646; pointer-events: none; background: #000; transition: opacity .25s; }
+    [data-theme="light"] .af-demo-curtain { background: #f2f2f3; }
     .af-demo-replay { position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; padding: 8px 14px; border: 0;
       border-radius: 999px; font: 500 13px/1.4 -apple-system, "PingFang SC", system-ui, sans-serif; color: #fff;
       background: rgba(20,20,22,.78); backdrop-filter: blur(12px); cursor: pointer; }
@@ -75,7 +81,10 @@ function overlay() {
   cursor.style.transform = `translate(${innerWidth * 0.6}px, ${innerHeight * 0.7}px)`;
   caption = document.createElement("div");
   caption.className = "af-demo-caption";
-  document.body.append(cursor, caption);
+  curtain = document.createElement("div");
+  curtain.className = "af-demo-curtain";
+  if (embedded) caption.style.display = "none";
+  document.body.append(cursor, caption, curtain);
 }
 
 let at = { x: 0, y: 0 };
@@ -212,6 +221,8 @@ async function clear(find) {
 // ── the tour ──
 
 const searchBox = () => [...document.querySelectorAll("input")].find((el) => el.placeholder === i18n.t("nav:toolbar.search") && visible(el));
+const filterToggle = () => document.querySelector(`button[title="${i18n.t("nav:toolbar.filters")}"]`);
+const filterStar = (n) => () => document.querySelectorAll("[data-facet-rating] button.p-0\\.5")[n - 1];
 const infoToggle = () => document.querySelector('[data-testid="lightbox-info-toggle"]');
 const newCollection = () => document.querySelector(`button[aria-label="${i18n.t("nav:sidebar.newFolder")}"]`);
 const sidebarCollection = (name) => () =>
@@ -254,17 +265,13 @@ const styleCard = (name) => () => {
   return label || null;
 };
 
-const repaintOpen = {
-  title: t("打开一张照片", "Open a photo"),
-  async run() {
-    await addRepaintPhoto();
-    await click(card(REPAINT_STEM));
-    await key("e");
-    await sleep(1800);
-    await click(aiTool);
-    await sleep(1200);
-  },
-};
+async function inRepaint() {
+  await inLibrary();
+  await addRepaintPhoto();
+  await inEditor(REPAINT_STEM);
+  await click(aiTool);
+  await waitFor(styleCard("Baroque"));
+}
 
 const repaintGenerate = {
   title: t("挑一种风格，生成", "Pick a style, generate"),
@@ -289,18 +296,14 @@ const personName = (id) => () => document.querySelector(`[data-person-group="${i
 
 const nameField = () => document.querySelector(`input[placeholder="${i18n.t("nav:people.namePlaceholder")}"]`);
 
-const peopleScan = {
-  title: t("在本机识别照片里的人", "Find the people, on your own machine"),
-  async run() {
-    await addPeoplePhotos();
-    await sleep(800);
-    await click(sidebarItem(i18n.t("nav:sidebar.people")));
-    await sleep(900);
-    await click(byTestId("people-scan"));
-    await waitFor(personTile("linxi"));
-    await sleep(1400);
-  },
-};
+// The wall with the people already found.
+async function inPeople() {
+  await inLibrary();
+  await addPeoplePhotos();
+  findPeople();
+  await click(sidebarItem(i18n.t("nav:sidebar.people")));
+  await waitFor(personTile("linxi"));
+}
 
 const peopleName = {
   title: t("给他们起名字", "Name them"),
@@ -325,22 +328,18 @@ const peopleOpen = {
   },
 };
 
-const writingOpen = {
-  title: t("打开一张照片", "Open a photo"),
-  async run() {
-    await click(card(handwritingDemo().photo));
-    await key("e");
-    await sleep(1800);
-    await click(editorTool("editor:overlay.tools.text"));
-    await sleep(600);
-  },
-};
+async function inHandwriting() {
+  await inLibrary();
+  await inEditor(handwritingDemo().photo);
+  await click(editorTool("editor:overlay.tools.text"));
+  await click(() => document.querySelector(`button[title="${i18n.t("editor:text.addHandwriting")}"]`));
+  await waitFor(byTestId("handwriting-text-input"));
+}
 
 const writingGenerate = {
   title: t("写什么、什么风格", "The words and the style"),
   async run() {
     const demo = handwritingDemo();
-    await click(() => document.querySelector(`button[title="${i18n.t("editor:text.addHandwriting")}"]`));
     await type(byTestId("handwriting-text-input"), demo.words);
     await click(byText("button", i18n.t(`editor:handwriting.styles.${demo.style}`)));
     await sleep(700);
@@ -362,10 +361,14 @@ const writingAdd = {
   },
 };
 
+async function inTerminal() {
+  await inLibrary();
+  openTerminal();
+}
+
 const agentAsk = {
   title: t("在终端里问 Agent", "Ask an agent in the terminal"),
   async run() {
-    openTerminal();
     await sleep(600);
     await typeLine(t("把起雾的照片挑出来，放进一个新合集，然后在 AfterFrame 里给我看", "Pick out the foggy photos, put them in a new collection, and show me in AfterFrame"), sleep);
     await sleep(900);
@@ -396,12 +399,17 @@ const agentWork = {
   },
 };
 
+async function inFindByList() {
+  await inLibrary();
+  cameraNames();
+  await waitFor(card("IMG_1701"));
+  await click(byTestId("find-list-open"));
+  await waitFor(byTestId("find-list-input"));
+}
+
 const findByList = {
   title: t("贴入客户的编号清单", "Paste the client's list"),
   async run() {
-    cameraNames();
-    await sleep(800);
-    await click(byTestId("find-list-open"));
     await type(byTestId("find-list-input"), t("要这几张：1702、1707，1712 还有 1713", "These please: 1702, 1707, 1712 and 1713"));
     await sleep(1800);
   },
@@ -417,42 +425,65 @@ const listToCollection = {
   },
 };
 
-const pickFour = {
-  title: t("选几张照片", "Pick a few photos"),
-  async run() {
-    await click(card("sample-05"));
-    for (const stem of ["sample-07", "sample-10", "sample-12"]) await click(card(stem), { meta: MAC, ctrl: !MAC });
-    await sleep(600);
-  },
-};
+async function inCollage() {
+  await inLibrary();
+  await click(card("sample-05"));
+  for (const stem of ["sample-07", "sample-10", "sample-12"]) await click(card(stem), { meta: MAC, ctrl: !MAC });
+  await click(card("sample-12"), { button: 2 });
+  await click(menuItem(i18n.t("nav:gallery.menu.collage")));
+  await waitFor(byTestId("collage-shuffle"));
+  await waitFor(byTestId("collage-canvas"));
+}
 
-const makeCollage = {
-  title: t("排成一张拼图", "Lay them out as one"),
+const collageLayout = (n) => () => document.querySelectorAll(".grid.grid-cols-5 > button")[n];
+
+const changeLayout = {
+  title: t("换个布局", "Change the layout"),
   async run() {
-    await click(card("sample-12"), { button: 2 });
-    await click(menuItem(i18n.t("nav:gallery.menu.collage")));
-    await sleep(2500);
-    for (let i = 0; i < 2; i++) {
-      await click(byTestId("collage-shuffle"));
-      await sleep(1800);
+    for (const n of [4, 6, 8]) {
+      await click(collageLayout(n));
+      await sleep(1300);
     }
   },
 };
 
-const openEditor = {
-  title: t("打开编辑器", "Open the editor"),
+const shuffleCollage = {
+  title: t("换个顺序", "Shuffle them"),
   async run() {
-    await click(card("sample-07"));
-    await key("e");
-    await sleep(2000);
+    for (let i = 0; i < 2; i++) {
+      await click(byTestId("collage-shuffle"));
+      await sleep(1500);
+    }
   },
 };
+
+const changeRatio = {
+  title: t("换个比例", "Another ratio"),
+  async run() {
+    for (const ratio of ["9:16", "3:4"]) {
+      await click(byText("button", ratio));
+      await sleep(1600);
+    }
+  },
+};
+
+// The editor, on one of the library's photos.
+async function inEditor(stem) {
+  await click(card(stem));
+  await key("e");
+  await waitFor(editorTool("editor:overlay.tools.text"));
+}
+
+async function inTextTool() {
+  await inLibrary();
+  await inEditor("sample-07");
+  await click(editorTool("editor:overlay.tools.text"));
+  await waitFor(textPreset("Dune"));
+}
 
 const addText = {
   title: t("加一行标题", "Add a title"),
   async run() {
-    await click(editorTool("editor:overlay.tools.text"));
-    await sleep(600);
     await click(textPreset("Dune"));
     await sleep(2200);
   },
@@ -475,20 +506,12 @@ const addFrame = {
 const FOG = () => t("雾", "fog");
 const ALBUM = () => t("起雾的早晨", "Foggy mornings");
 
-// The hero glides to the welcome page's button; a section's tour starts on
-// the library already open, so it begins with its own subject.
-const openSamples = (glide) => ({
-  // Only the hero's is a chapter of its own; a section's happens at once.
-  title: glide ? t("打开样片图库", "Open the sample library") : null,
-  async run() {
-    const button = byText("button", i18n.t("app:welcome.sample"));
-    if (glide) await click(button);
-    else (await waitFor(button)).click();
-    await waitFor(card("sample-01"), 30000);
-    seedSampleTags(zh());
-    await sleep(glide ? 1200 : 600);
-  },
-});
+async function inLibrary() {
+  (await waitFor(byText("button", i18n.t("app:welcome.sample")), 30000)).click();
+  await waitFor(card("sample-15"), 30000);
+  seedSampleTags(zh());
+  await waitFor(() => document.querySelector('img[alt="sample-15"]')?.naturalWidth);
+}
 
 const rate = {
   title: t("给喜欢的打星", "Rate the keepers"),
@@ -501,13 +524,18 @@ const rate = {
   },
 };
 
-const onlyRated = {
-  title: t("只看打过星的", "Only the rated ones"),
+// The filter bar is open from the start: these are its own controls.
+async function inFilters() {
+  await inLibrary();
+  if (!filterStar(4)()) await click(filterToggle);
+  await waitFor(filterStar(4));
+}
+
+const filterRated = {
+  title: t("只看 4 星以上的", "Only four stars and up"),
   async run() {
-    await click(sidebarItem(i18n.t("nav:browse.rated")));
-    await sleep(2000);
-    await click(sidebarItem(i18n.t("nav:browse.all")));
-    await sleep(600);
+    await click(filterStar(4));
+    await sleep(2200);
   },
 };
 
@@ -535,32 +563,68 @@ const search = {
   },
 };
 
-const collect = {
-  title: t("放进合集", "Put them in a collection"),
+const newAlbum = {
+  title: t("建一个合集", "Make a collection"),
   async run() {
     await click(newCollection);
     await sleep(300);
     await type(null, ALBUM());
     await key("Enter");
     await waitFor(sidebarCollection(ALBUM()));
-    if (!searchBox()?.value) await type(searchBox, FOG());
+    await sleep(500);
+  },
+};
+
+const fillAlbum = {
+  title: t("把照片放进去", "Put the photos in"),
+  async run() {
     await click(card("sample-02"));
     await key("a", { mod: true });
     await sleep(500);
     await click(card("sample-02"), { button: 2 });
     await hover(menuItem(i18n.t("nav:gallery.menu.addToFolder")));
     await click(submenuRow(ALBUM()));
+    await sleep(600);
+  },
+};
+
+const openAlbum = {
+  title: t("打开合集", "Open it"),
+  async run() {
     await clear(searchBox);
     await click(sidebarCollection(ALBUM()));
     await sleep(2500);
   },
 };
 
+// The hero's, in one chapter.
+const collect = {
+  title: t("放进合集", "Put them in a collection"),
+  async run() {
+    await newAlbum.run();
+    await fillAlbum.run();
+    await openAlbum.run();
+  },
+};
+
+async function inSearch() {
+  await inLibrary();
+  await type(searchBox, FOG());
+  await waitFor(() => !card("sample-15")());
+  // Out of the field, or its suggestions stay open over the photos.
+  document.activeElement?.blur();
+}
+
+async function inTags() {
+  await inLibrary();
+  await click(sidebarItem(i18n.t("nav:sidebar.tags")));
+  await waitFor(tagButton(FOG()));
+}
+
 const browseTags = {
   title: t("按标签浏览", "Browse by tag"),
   async run() {
-    await click(sidebarItem(i18n.t("nav:sidebar.tags")));
-    await sleep(1500);
+    await sleep(1200);
     await click(tagButton(FOG()));
     await sleep(2200);
   },
@@ -578,36 +642,53 @@ const addTag = {
   },
 };
 
-// The hero's overview, and one tour per home page section (?tour=).
-function tour(name) {
-  const tours = {
-    overview: [openSamples(true), rate, lightbox, search, collect],
-    library: [openSamples(false), rate, onlyRated, lightbox],
-    collections: [openSamples(false), search, collect],
-    tags: [openSamples(false), browseTags, addTag],
-    "find-by-list": [openSamples(false), findByList, listToCollection],
-    collage: [openSamples(false), pickFour, makeCollage],
-    tools: [openSamples(false), openEditor, addText, addFrame],
-    ai: [openSamples(false), repaintOpen, repaintGenerate, repaintCompare],
-    people: [openSamples(false), peopleScan, peopleName, peopleOpen],
-    handwriting: [openSamples(false), writingOpen, writingGenerate, writingAdd],
-    agent: [openSamples(false), agentAsk, agentWork],
-  };
-  return tours[name] || tours.overview;
-}
+// The hero's overview, and one tour per home page section (?tour=): where it
+// starts (out of sight) and what it shows from there.
+const TOURS = {
+  overview: [inLibrary, [rate, lightbox, search, collect]],
+  library: [inFilters, [rate, filterRated, lightbox]],
+  collections: [inSearch, [newAlbum, fillAlbum, openAlbum]],
+  tags: [inTags, [browseTags, addTag]],
+  "find-by-list": [inFindByList, [findByList, listToCollection]],
+  collage: [inCollage, [changeLayout, shuffleCollage, changeRatio]],
+  tools: [inTextTool, [addText, addFrame]],
+  ai: [inRepaint, [repaintGenerate, repaintCompare]],
+  people: [inPeople, [peopleName, peopleOpen]],
+  handwriting: [inHandwriting, [writingGenerate, writingAdd]],
+  agent: [inTerminal, [agentAsk, agentWork]],
+};
 
 async function play() {
-  const steps = tour(new URLSearchParams(location.search).get("tour"));
-  const count = steps.filter((step) => step.title).length;
-  let n = 0;
-  for (const step of steps) {
-    if (step.title) {
-      n += 1;
-      caption.innerHTML = `${n}/${count} · ${step.title}<span>${t("点击即可自己试", "Click to try it")}</span>`;
-    }
+  const [start, steps] = TOURS[new URLSearchParams(location.search).get("tour")] || TOURS.overview;
+  unseen = true;
+  cursor.style.opacity = "0";
+  await start();
+  unseen = false;
+  // What the setup left open has finished appearing.
+  await sleep(500);
+  cursor.style.transform = `translate(${innerWidth * 0.5}px, ${innerHeight * 0.6}px)`;
+  reveal();
+  await sleep(700);
+  for (const [i, step] of steps.entries()) {
+    say(`${i + 1}/${steps.length} · ${step.title}`);
     await step.run();
   }
-  caption.innerHTML = t("轮到你了：点一下，自己试试", "Your turn: click to try it");
+  say(t("轮到你了", "Your turn"));
+}
+
+// In the site's page the caption and the buttons are the page's own (demo.js
+// there): the app inside is scaled down, and theirs would be too small to read.
+const embedded = window.parent !== window;
+function say(text) {
+  caption.textContent = text;
+  if (embedded) window.parent.postMessage(`afterframe-demo:caption:${text}`, "*");
+}
+
+// The curtain goes, and the page around fades the demo in over its picture.
+function reveal() {
+  curtain.style.opacity = "0";
+  if (!stopped) cursor.style.opacity = "1";
+  parent?.postMessage("afterframe-demo:ready", "*");
 }
 
 function takeOver() {
@@ -615,12 +696,14 @@ function takeOver() {
   stopped = true;
   cursor.style.opacity = "0";
   caption.style.opacity = "0";
+  curtain.style.opacity = "0";
+  parent?.postMessage("afterframe-demo:stopped", "*");
+  if (embedded) return;
   replay = document.createElement("button");
   replay.className = "af-demo-replay";
   replay.textContent = t("重新播放", "Replay");
   replay.addEventListener("click", () => location.reload());
   document.body.append(replay);
-  parent?.postMessage("afterframe-demo:stopped", "*");
 }
 
 // The page's theme (?theme=, then a message when the visitor switches it), on
@@ -640,6 +723,7 @@ function keepTheme() {
 }
 
 export function startDirector() {
+  if (embedded) stayPut();
   overlay();
   keepTheme();
   // Dev only: the steps by hand from the console, to work on a chapter.
@@ -658,8 +742,10 @@ export function startDirector() {
   if (name === "ai" || name === "handwriting") fakeRepaint();
   if (name === "handwriting") fakeHandwriting();
   if (name === "people") fakePeople();
-  parent?.postMessage("afterframe-demo:ready", "*");
   play().catch((error) => {
-    if (error !== STOP) console.warn(error);
+    if (error === STOP) return;
+    console.warn(error);
+    // Whatever the tour got to, the app is there to try.
+    reveal();
   });
 }

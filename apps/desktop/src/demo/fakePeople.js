@@ -56,7 +56,8 @@ export async function addPeoplePhotos() {
   emitCatalogChanged("assets");
 }
 
-function cluster() {
+// The scan's result; the visitor's own Scan finds the same.
+export function findPeople() {
   groups = Object.entries(FACES).map(([id, faces]) => ({
     group_id: id,
     name: null,
@@ -105,7 +106,7 @@ export function fakePeople() {
       const progress = (Date.now() - scanStarted) / SCAN_MS;
       if (progress < 1) return { active: true, status: "running", progress };
       scanStarted = 0;
-      if (!groups.length) cluster();
+      if (!groups.length) findPeople();
       return { active: false, status: "succeeded", progress: 1, result: { pets: 1 } };
     },
     listPeopleGroups: async () => groups.map(row),

@@ -1,5 +1,9 @@
 @import url("theme.css?v=20261202-regular");
-.hero { padding: 138px 32px 48px; overflow: hidden; text-align: center; background: var(--surface); }
+/* One column for the whole page: the header's content, the hero's words, every
+   headline and every picture start and end on the same two lines. It is as
+   wide as lets a section (headline, its line, the 1.6 picture) fit one screen. */
+:root { --column: min(1240px, 100% - 64px, max(640px, (100svh - 330px) * 1.6)); }
+.hero { padding: 138px 0 48px; overflow: hidden; text-align: center; background: var(--surface); }
 .hero-copy { max-width: 760px; margin: auto; }
 .hero-copy .eyebrow { color: var(--text); font-size: clamp(24px, 3vw, 36px); font-weight: 600; letter-spacing: -.04em; text-transform: none; margin-bottom: 14px; }
 .hero h1 { font-size: clamp(42px, 5.2vw, 72px); }
@@ -11,7 +15,7 @@
 .closing > img { border-radius: 18px; width: 64px; height: 64px; }
 .closing h2 { margin-bottom: 32px; }
 @media (max-width: 800px) {
-  .hero { padding: 112px 20px 32px; }
+  .hero { padding: 112px 0 32px; }
   .hero-copy > p:not(.eyebrow) { font-size: 15px; }
   .hero-screen { margin-top: 36px; }
   .closing { padding: 88px 24px; }
@@ -49,7 +53,7 @@
               radial-gradient(ellipse at 47% 88%, rgb(98 61 226 / 20%), transparent 48%);
 }
 .hero-masthead {
-  max-width: 1392px;
+  width: var(--column);
   margin: 0 auto;
   display: flex;
   align-items: center;
@@ -88,8 +92,7 @@
   -webkit-mask-image: linear-gradient(to bottom, #000 30%, transparent 48%);
 }
 .hero-screen { position: relative; z-index: 1; margin-top: 64px; background: transparent; box-shadow: none; }
-/* Scrolled to, the whole window fits the screen, as a section's picture does. */
-.hero-screen { width: min(100%, calc((100svh - 120px) * 1.6)); }
+.hero-screen { width: var(--column); }
 /* Spread the logo spectrum across the page, with a different emphasis per section. */
 .feature { position: relative; isolation: isolate; }
 .feature:is(#library, #handwriting, #agent)::before {
@@ -161,26 +164,28 @@
               radial-gradient(ellipse at 47% 88%, rgb(98 61 226 / 30%), transparent 48%);
 }
 [data-theme="light"] .closing::before { opacity: .86; }
-#agent > .screen { max-width: 880px; margin-inline: auto; }
 
 @media (max-width: 800px) { [data-theme="light"] .brand-stage { opacity: .58; } }
 
 /* Feature sections, after apple.com: one left-aligned type lockup (the feature's
    name, a one-sentence headline, a short grey paragraph) above full-width media.
    No running numbers, no forced line breaks; one family, semibold throughout. */
-.feature { width: min(1240px, calc(100% - 64px)); margin: 0 auto; padding: clamp(96px, 11vw, 168px) 0 0; display: flex; flex-direction: column; gap: clamp(28px, 3vw, 44px); }
+.feature { width: var(--column); margin: 0 auto; padding: clamp(96px, 11vw, 168px) 0 0; display: flex; flex-direction: column; gap: clamp(28px, 3vw, 44px); }
 .feature-heading { max-width: 820px; }
 .feature h2 { font-size: clamp(32px, 3.4vw, 48px); line-height: 1.07; letter-spacing: -.005em; }
 .feature-heading > p:not(.eyebrow) { margin: 22px 0 0; font-size: clamp(17px, 1.5vw, 21px); line-height: 1.42; font-weight: 600; letter-spacing: .011em; color: var(--muted); }
 html[lang="zh-CN"] .feature h2 { line-height: 1.16; letter-spacing: 0; }
 html[lang="zh-CN"] .feature-heading > p:not(.eyebrow) { line-height: 1.62; letter-spacing: .01em; }
-/* A section fits one screen: the headline, its line and the whole picture.
-   The picture (a 1.6 window) is as wide as the height left over allows. */
-.feature > .screen { width: min(100%, calc((100svh - 340px) * 1.6)); }
-#agent > .screen { width: min(880px, 100%, calc((100svh - 340px) * 1.29)); }
+.feature > .screen { width: 100%; }
+[data-demo] .themed-shot > img { width: 100%; aspect-ratio: 1.6; object-fit: cover; object-position: top left; }
+.feature > .screen > figcaption { padding-inline: 0; }
+/* The header's content on the column too. */
+header { inset-inline: 0; width: calc(var(--column) + 28px); max-width: none; padding-inline: 14px; }
 .closing { margin-top: clamp(96px, 11vw, 168px); }
 @media (max-width: 800px) {
-  .feature { width: calc(100% - 32px); padding-top: 80px; gap: 28px; }
+  :root { --column: calc(100% - 32px); }
+  header { inset-inline: 12px; width: auto; padding-inline: 14px 10px; }
+  .feature { padding-top: 80px; gap: 28px; }
   .feature-heading > p:not(.eyebrow) { margin-top: 16px; }
 }
 .hero-copy > p:not(.eyebrow):not(.hero-availability) { font-size: clamp(17px, 1.5vw, 21px); line-height: 1.42; font-weight: 600; letter-spacing: .011em; }
@@ -197,5 +202,18 @@ html[lang="zh-CN"] :is(.feature h2, .hero h1, .closing h2) { word-break: keep-al
 .demo-frame { position: absolute; inset: 0; overflow: hidden; border-radius: 10px; opacity: 0; pointer-events: none; transition: opacity .3s; }
 .demo-frame.is-ready { opacity: 1; pointer-events: auto; }
 .demo-frame iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; background: #000; }
-.demo-cover { position: absolute; inset: 0; border: 0; padding: 0; background: transparent; cursor: pointer; }
+/* The picture behind goes once the demo has faded in: its corners are rounder. */
+[data-demo] .themed-shot { transition: visibility 0s; }
+[data-demo]:has(.demo-frame.is-ready) .themed-shot { visibility: hidden; transition-delay: .3s; }
+[data-theme="light"] .demo-frame { box-shadow: 0 16px 48px rgb(0 0 0 / 12%); }
+.demo-cover { position: absolute; inset: 0; cursor: pointer; }
+/* What the tour is doing, and the button that stops it and hands the app over.
+   The visitor's, it steps into the corner as a replay button. */
+.demo-bar { position: absolute; left: 50%; bottom: 16px; translate: -50% 0; display: flex; align-items: center; gap: 14px; max-width: calc(100% - 32px); padding: 6px 6px 6px 18px; border-radius: 999px; font-size: 14px; line-height: 1.4; white-space: nowrap; color: #fff; background: rgb(24 24 27 / 78%); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); box-shadow: 0 8px 28px rgb(0 0 0 / 35%); }
+.demo-bar span { overflow: hidden; text-overflow: ellipsis; }
+.demo-bar button { padding: 8px 18px; border: 0; border-radius: 999px; font: inherit; color: #101012; background: #fff; cursor: pointer; }
+.demo-bar button:hover { background: #dedee2; }
+.is-mine .demo-bar { left: auto; right: 16px; translate: none; padding: 0; background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.is-mine .demo-bar span { display: none; }
+.is-mine .demo-bar button { color: #fff; background: rgb(24 24 27 / 78%); }
 [data-theme="light"] .demo-frame iframe { background: #f2f2f3; }
