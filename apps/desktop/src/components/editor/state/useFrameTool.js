@@ -20,6 +20,7 @@ import { localFileUrl } from "../../../utils/format";
 import { ensurePersonalLogos, isPersonalLogoRef, personalLogoKey } from "../render/personalLogos";
 import { prepareMockup } from "../render/mockupRender";
 import { mockupMatchFor, pickMockupId } from "../mockups";
+import { scaledSizes } from "../layerSizeFields";
 
 // The choices a registry was read with (or a profile holds): logos per brand
 // and model, and the user's camera names.
@@ -536,14 +537,7 @@ export function useFrameTool({ active, item, transformedPreview, normalizedCrop 
         l.x = c.x + l.x * c.width;
         l.y = c.y + l.y * c.height;
         // Width-fraction / 1920-ref props: content basis → full-photo basis.
-        if (l.type === "sticker") l.scale = (l.scale ?? 0.4) * c.width;
-        else {
-          l.fontSize = (l.fontSize ?? 0) * c.width;
-          l.shadowBlur = (l.shadowBlur ?? 0) * c.width;
-          l.shadowX = (l.shadowX ?? 0) * c.width;
-          l.shadowY = (l.shadowY ?? 0) * c.width;
-          l.strokeWidth = (l.strokeWidth ?? 0) * c.width;
-        }
+        Object.assign(l, scaledSizes(l, c.width));
       }
     }
     return {

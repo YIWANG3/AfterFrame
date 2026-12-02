@@ -22,14 +22,12 @@ import { resolveCanvasPad } from "./imageMath";
 import { mockupById, mockupImageIfLoaded } from "./mockups";
 import { drawMockup, mockupHidesPhoto, photoForMockup, withMockupFor } from "./render/mockupRender";
 import { textForFont } from "./render/frameGlyphs";
+import { layerSize, sizeFieldsOf } from "./layerSizeFields";
 
 export const USER_TEMPLATE_PREFIX = "user:";
 const USER_TEMPLATE_VERSION = 1;
 export const isUserTemplate = (tpl) => tpl?.kind === "layers";
 
-// Size fields relative to the layer basis width (imageMath rescaleLayerSize);
-// every other field is basis-free and kept as it is.
-const TEXT_SIZE_FIELDS = ["fontSize", "shadowBlur", "shadowX", "shadowY", "strokeWidth"];
 // Nearer than this (a fraction of the output side) to the middle is "centred".
 const CENTERED = 0.02;
 
@@ -115,6 +113,27 @@ function placeAxis(pin, half, length, short) {
   return length - pin.d * short - half;
 }
 
+// A layer's sizes (layerSizeFields) as a template keeps them, in short edges:
+// the unit of a sticker's heightS. The layer's own values stay in its style
+// beside them, for app versions that don't read a field from here (the glow,
+// a sticker's shadow) and take it from there.
+function sizesInShorts(layer, g) {
+  const sizeS = {};
+  for (const field of sizeFieldsOf(layer)) sizeS[field] = ((layerSize(layer, field) * g.fullW) / 1920) / g.short;
+  return sizeS;
+}
+// And back, against the output width. A template saved before its sizeS had a
+// field keeps the value in its style, as it has been drawn all along.
+function sizesFromShorts(saved, g) {
+  const sizes = {};
+  for (const field of sizeFieldsOf(saved)) {
+    const inShorts = saved.sizeS?.[field];
+    if (inShorts != null) sizes[field] = (inShorts * g.short * 1920) / g.outW;
+    else if (saved[field] == null && field !== "glowBlur") sizes[field] = 0;
+  }
+  return sizes;
+}
+
 function textBox(layer, fontPx, measure) {
   const text = String(layer.text ?? "");
   const lines = Math.max(1, text.split("\n").length);
@@ -163,20 +182,16 @@ export function templateFromLayers({ id, name, layers, geom, pad, bg, aspect = n
         // A logo is found again for each photo; a library sticker is a file.
         ...(layer.logoRef ? {} : { stickerPath, naturalWidth, naturalHeight }),
         heightS: heightPx / g.short,
+        sizeS: sizesInShorts(layer, g),
         pin: { h: pinAxis(cx, ew / 2, g.outW, g.short, ["left", "right"]), v: pinAxis(cy, eh / 2, g.outH, g.short, ["top", "bottom"]) },
       });
       continue;
     }
-    const style = { ...rest };
-    const sizeS = {};
-    for (const field of TEXT_SIZE_FIELDS) {
-      sizeS[field] = (((layer[field] ?? 0) * g.fullW) / 1920) / g.short;
-      delete style[field];
-    }
+    const sizeS = sizesInShorts(layer, g);
     const { w, h } = textBox(layer, sizeS.fontSize * g.short, measure);
     const { ew, eh } = extent(w, h, layer.rotation);
     saved.push({
-      ...style,
+      ...rest,
       sizeS,
       pin: { h: pinAxis(cx, ew / 2, g.outW, g.short, ["left", "right"]), v: pinAxis(cy, eh / 2, g.outH, g.short, ["top", "bottom"]) },
     });
@@ -229,6 +244,7 @@ export function layersFromTemplate(tpl, { geom, exif, profile, measure, logoFor 
       const { ew, eh } = extent(widthPx, heightPx, saved.rotation);
       layers.push({
         ...style,
+        ...sizesFromShorts(saved, g),
         ...(image ? { stickerPath: image.src, naturalWidth, naturalHeight } : {}),
         x: placeAxis(pin?.h, ew / 2, g.outW, g.short) / g.outW,
         y: placeAxis(pin?.v, eh / 2, g.outH, g.short) / g.outH,
@@ -239,8 +255,7 @@ export function layersFromTemplate(tpl, { geom, exif, profile, measure, logoFor 
     // A camera name's α in a font without one: its own a (frameGlyphs).
     const text = saved.tokenSource ? textForFont(resolveSource(saved.tokenSource, exif, profile), style.fontFamily) : saved.text;
     if (!text) continue; // a token this photo has no value for: hidden, as built-ins do
-    const layer = { ...style, text };
-    for (const field of TEXT_SIZE_FIELDS) layer[field] = ((sizeS?.[field] ?? 0) * g.short * 1920) / g.outW;
+    const layer = { ...style, ...sizesFromShorts(saved, g), text };
     const { w, h } = textBox(layer, (sizeS?.fontSize ?? 0) * g.short, measure);
     const { ew, eh } = extent(w, h, saved.rotation);
     layer.x = placeAxis(pin?.h, ew / 2, g.outW, g.short) / g.outW;

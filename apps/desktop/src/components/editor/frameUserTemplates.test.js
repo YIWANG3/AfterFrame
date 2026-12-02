@@ -118,6 +118,68 @@ describe("user frame templates", () => {
     expect(layers.map((l) => [l.text, l.fontFamily, l.fontWeight])).toEqual([["Sony α7C II", "Outfit", 400], ["Tokyo", "Outfit", 400]]);
   });
 
+  // A glow and a sticker's shadow are sizes too, kept in the photo's short
+  // edges like the font size and the sticker's height.
+  describe("glow and shadow", () => {
+    const PADDED = { top: 0.1, right: 0.2, bottom: 0.3, left: 0.2 };
+    const here = outputGeometry({ fullW: 3000, fullH: 2000, pad: PADDED });
+    const there = outputGeometry({ fullW: 1200, fullH: 1600, pad: PADDED });
+    const glowing = { ...caption, glow: true, glowBlur: 48, shadowX: 1, shadowY: 4, shadowBlur: 8, strokeWidth: 2 };
+    const sticker = {
+      id: "s3", type: "sticker", stickerPath: "/stickers/a.png", naturalWidth: 200, naturalHeight: 100, scale: 0.1,
+      shadow: true, shadowX: 2, shadowY: 16, shadowBlur: 20, glow: true, glowBlur: 30, rotation: 0, x: 0.5, y: 0.5,
+    };
+    const saveHere = (layers) => templateFromLayers({ id: "user:4", name: "Glow", layers, geom: here, pad: PADDED, bg: null, measure }).template;
+    const place = (template, geom) => layersFromTemplate(template, { geom, exif: {}, profile: {}, measure, logoFor: () => null });
+    const px = (value, geom) => (value * geom.outW) / 1920;
+
+    it("come back as they were on the photo the template was saved from", () => {
+      const [text, mark] = place(saveHere([glowing, sticker]), here);
+      for (const field of ["fontSize", "strokeWidth", "shadowX", "shadowY", "shadowBlur", "glowBlur"]) {
+        expect(px(text[field], here), field).toBeCloseTo((glowing[field] * 3000) / 1920, 6);
+      }
+      for (const field of ["shadowX", "shadowY", "shadowBlur", "glowBlur"]) {
+        expect(px(mark[field], here), field).toBeCloseTo((sticker[field] * 3000) / 1920, 6);
+      }
+    });
+
+    it("scale with the photo: 1200 px across its short side, 0.6 of 2000", () => {
+      const [text, mark] = place(saveHere([glowing, sticker]), there);
+      expect(px(text.glowBlur, there)).toBeCloseTo(0.6 * (48 * 3000) / 1920, 6);
+      expect(text.glowBlur / text.fontSize).toBeCloseTo(48 / 96, 9);
+      const heightPx = (mark.scale * there.outW) / 2;
+      expect(heightPx).toBeCloseTo(0.6 * 150, 6);
+      for (const field of ["shadowX", "shadowY", "shadowBlur", "glowBlur"]) {
+        expect(px(mark[field], there) / heightPx, field).toBeCloseTo(((sticker[field] * 3000) / 1920) / 150, 9);
+      }
+    });
+
+    it("are saved in the style as well, where an older version of the app reads them", () => {
+      const [text, mark] = saveHere([glowing, sticker]).layers;
+      expect(text).toMatchObject({ fontSize: 96, glowBlur: 48, sizeS: { glowBlur: expect.closeTo((48 * 3000) / 1920 / 2000, 9) } });
+      expect(mark).toMatchObject({ shadowY: 16, shadowBlur: 20, glowBlur: 30, sizeS: { shadowY: expect.closeTo((16 * 3000) / 1920 / 2000, 9) } });
+      expect(mark.sizeS).not.toHaveProperty("fontSize");
+    });
+
+    it("of a template saved before this stay what they were drawn with", () => {
+      // As 0.5.29 wrote them: no glow in a text's sizeS, its other sizes in
+      // there alone; no sizeS on a sticker.
+      const { fontSize: _f, strokeWidth: _w, shadowX: _x, shadowY: _y, shadowBlur: _b, sizeS, ...style } = saveHere([glowing]).layers[0];
+      const { glowBlur: _g, ...oldSizes } = sizeS;
+      const { sizeS: _s, ...oldSticker } = saveHere([sticker]).layers[0];
+      for (const geom of [here, there]) {
+        const [text, mark] = place({ layers: [{ ...style, sizeS: oldSizes }, oldSticker] }, geom);
+        expect(text.glowBlur).toBe(48);
+        expect(px(text.fontSize, geom) / geom.short).toBeCloseTo((96 * 3000) / 1920 / 2000, 9);
+        expect(text.shadowBlur / text.fontSize).toBeCloseTo(8 / 96, 9);
+        expect(mark).toMatchObject({ shadowX: 2, shadowY: 16, shadowBlur: 20, glowBlur: 30 });
+      }
+      // A size it has nowhere is none, as it was.
+      const [bare] = place({ layers: [{ ...style, sizeS: { fontSize: 0.05 } }] }, here);
+      expect(bare).toMatchObject({ shadowX: 0, shadowY: 0, shadowBlur: 0, strokeWidth: 0, glowBlur: 48 });
+    });
+  });
+
   it("retyping a token's text drops its source; other edits keep it", () => {
     const moved = dropEditedSources([{ ...model, x: 0.3 }], [model]);
     expect(moved[0].tokenSource).toEqual({ content: "{camera_model}" });
