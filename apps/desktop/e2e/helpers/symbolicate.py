@@ -16,9 +16,7 @@ with open(sym, errors="replace") as fh:
 order = sorted(range(len(addrs)), key=addrs.__getitem__)
 addrs = [addrs[i] for i in order]; names = [names[i] for i in order]
 print("symbols", len(addrs))
-pat = None and re.compile(r"(\S.*?)  \(in Electron Framework\)  load address 0x([0-9a-f]+) \+ 0x([0-9a-f]+)")
-pat2 = None and re.compile(r"(\S+)  \(in Electron Framework\) \+ [\d,]+  \[0x([0-9a-f]+)")
-base_pat = None and re.compile(r"^\s*0x([0-9a-f]+) -\s+0x[0-9a-f]+ \+?com\.github\.Electron\.framework", re.M)
+base_pat = re.compile(r"^\s*0x([0-9a-f]+) -\s+0x[0-9a-f]+ \+?com\.github\.Electron\.framework", re.M)
 def name(off):
     i = bisect.bisect_right(addrs, off) - 1
     return names[i][:160] if i >= 0 else "?"
