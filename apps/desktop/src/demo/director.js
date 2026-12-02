@@ -9,6 +9,7 @@
 import i18n from "../i18n";
 import { cameraNames, seedSampleTags } from "./seed";
 import { REPAINT_STEM, addRepaintPhoto, fakeRepaint } from "./fakeAi";
+import { collectFog, line, openTerminal, showInApp, typeLine } from "./fakeAgent";
 
 const STOP = Symbol("demo stopped");
 const zh = () => i18n.language?.startsWith("zh");
@@ -257,6 +258,40 @@ const repaintCompare = {
   },
 };
 
+const agentAsk = {
+  title: t("在终端里问 Agent", "Ask an agent in the terminal"),
+  async run() {
+    openTerminal();
+    await sleep(600);
+    await typeLine(t("把起雾的照片挑出来，放进一个新合集，然后在 AfterFrame 里给我看", "Pick out the foggy photos, put them in a new collection, and show me in AfterFrame"), sleep);
+    await sleep(900);
+  },
+};
+
+const agentWork = {
+  title: t("Agent 直接操作图库", "The agent works in the library"),
+  async run() {
+    const fog = FOG();
+    const name = t("起雾的照片", "Foggy photos");
+    line("tool", `<b>afterframe · search_assets</b>(query: "${fog}")`);
+    await sleep(900);
+    const ids = await collectFog({ query: fog, name });
+    line("out", t(`找到 ${ids.length} 张`, `${ids.length} photos`));
+    await sleep(900);
+    line("tool", `<b>afterframe · manage_collections</b>(create: "${name}", add: ${ids.length})`);
+    await sleep(700);
+    line("out", t(`已创建，加入 ${ids.length} 张`, `Created, ${ids.length} added`));
+    await sleep(900);
+    line("tool", `<b>afterframe · show_in_app</b>(${ids.length} assets)`);
+    await sleep(500);
+    showInApp(ids);
+    line("out", t(`已在 AfterFrame 中选中 ${ids.length} 张`, `${ids.length} selected in AfterFrame`));
+    await sleep(1200);
+    line("say", t(`好了：${ids.length} 张起雾的照片放进了「${name}」，已经在 AfterFrame 里选中。`, `Done: ${ids.length} foggy photos are in "${name}" and selected in AfterFrame.`));
+    await sleep(3500);
+  },
+};
+
 const findByList = {
   title: t("贴入客户的编号清单", "Paste the client's list"),
   async run() {
@@ -450,6 +485,7 @@ function tour(name) {
     collage: [openSamples(false), pickFour, makeCollage],
     tools: [openSamples(false), openEditor, addText, addFrame],
     ai: [openSamples(false), repaintOpen, repaintGenerate, repaintCompare],
+    agent: [openSamples(false), agentAsk, agentWork],
   };
   return tours[name] || tours.overview;
 }
