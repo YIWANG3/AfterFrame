@@ -22,6 +22,9 @@ export default function PreviewImage({
     setErrored(false); // new src (e.g. a cache-busted retry) → give it a fresh chance
   }, [src]);
 
+  // The only gate on loading: no loading="lazy" on the <img>. The browser's own
+  // look-ahead is cut off at body's overflow: clip and #root's clip-path, so a
+  // lazy image waits until it is on screen and the 600px here does nothing.
   useEffect(() => {
     if (!src || !container) return undefined;
     const observer = new IntersectionObserver(
@@ -59,7 +62,6 @@ export default function PreviewImage({
           ref={(el) => { if (el && el.complete && el.naturalWidth > 0) { setLoaded(true); onNaturalSize?.(el.naturalWidth, el.naturalHeight); } }}
           src={src}
           alt={alt}
-          loading="lazy"
           decoding="async"
           className={[
             "absolute inset-0 h-full w-full transition-[opacity,transform] duration-300 ease-out group-hover:scale-[1.03]",
