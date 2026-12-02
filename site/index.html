@@ -18,7 +18,7 @@
     <title>AfterFrame — Local-first photo management</title>
     <link rel="icon" href="assets/logo.png" />
     <script src="theme.js?v=20261001-window6"></script>
-    <link rel="stylesheet" href="workspace.css?v=20261001-lightglow2" />
+    <link rel="stylesheet" href="workspace.css?v=20261113-type" />
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
@@ -85,37 +85,106 @@
           </picture>
         </figure>
       </section>
-      <section class="strip">
-        <p>
-          Catalogs · Search and filters · Ratings and tags · People · Smart
-          collections · Local MCP
-        </p>
-      </section>
       <section class="feature" id="library">
         <div class="feature-heading">
-          <p class="eyebrow">01 / Library</p>
-          <h2>Filter, rate,<br />find the keeper.</h2>
+          <p class="eyebrow">Library</p>
+          <h2>Filter, rate, find the keeper.</h2>
           <p>
             Combine camera, lens, tag, format, exposure, date, and rating
-            filters while keeping full metadata beside the image.
+            filters. In the full-size view, press I and the camera, exposure,
+            date, and place sit right beside the photo.
           </p>
-          <a class="arrow" href="guide.html#library"
+          <a class="more" href="guide.html#library"
             >Manage a library <span>→</span></a
           >
         </div>
         <figure class="screen">
 <picture class="themed-shot">
-            <source data-theme-light srcset="assets/en/light/library-actions.webp?v=20261001-window6" media="(prefers-color-scheme: light)" width="4320" height="2760" />
+            <source data-theme-light srcset="assets/en/light/lightbox-details.webp?v=20261201-collections" media="(prefers-color-scheme: light)" width="4320" height="2760" />
             <img
-            src="assets/en/library-actions.webp?v=20261001-window6"
-            alt="AfterFrame library actions in English"
-            width="3024"
-            height="1898"
+            src="assets/en/lightbox-details.webp?v=20261201-collections"
+            alt="AfterFrame full-size view with photo details in English"
+            width="4320"
+            height="2760"
           />
           </picture>
         </figure>
       </section>
-      <section class="feature reverse" id="tools">
+      <section class="feature" id="collections">
+        <div class="feature-heading">
+          <p class="eyebrow">Collections</p>
+          <h2>One shoot, one collection.</h2>
+          <p>
+            Drag a shoot&rsquo;s folder in from Finder: the photos are imported into a collection of the same name. Collections nest as deep as you like, and a parent shows everything under it.
+          </p>
+        </div>
+        <figure class="screen">
+<picture class="themed-shot">
+            <source data-theme-light srcset="assets/en/light/collections.webp?v=20261201-collections" media="(prefers-color-scheme: light)" width="4320" height="2760" />
+            <img
+            src="assets/en/collections.webp?v=20261201-collections"
+            alt="AfterFrame nested collections in English"
+            width="4320"
+            height="2760"
+            loading="lazy"
+          />
+          </picture>
+        </figure>
+      </section>
+      <section class="feature" id="tags">
+        <div class="feature-heading">
+          <p class="eyebrow">Tags</p>
+          <h2>Tags that know they mean the same.</h2>
+          <p>
+            Tags sort into groups like weather, season, and time of day, and <em>sunset</em> and 日落 count as one. Rename, merge, move, and pin them from the Tags page.
+          </p>
+        </div>
+        <figure class="screen">
+<picture class="themed-shot">
+            <source data-theme-light srcset="assets/en/light/tags.webp?v=20261201-collections" media="(prefers-color-scheme: light)" width="4320" height="2760" />
+            <img
+            src="assets/en/tags.webp?v=20261201-collections"
+            alt="AfterFrame tag groups page in English"
+            width="4320"
+            height="2760"
+            loading="lazy"
+          />
+          </picture>
+        </figure>
+      </section>
+      <section class="feature" id="find-by-list">
+        <div class="feature-heading">
+          <p class="eyebrow">Find by list</p>
+          <h2>Paste the numbers, get the photos.</h2>
+          <p>
+            Paste a list of picks exactly as it was sent. Each number shows how many photos it matched; filter to them or put them in a new collection.
+          </p>
+        </div>
+        <figure class="screen">
+<picture class="themed-shot">
+            <source data-theme-light srcset="assets/en/light/find-by-list.webp?v=20261201-collections" media="(prefers-color-scheme: light)" width="4320" height="2760" />
+            <img
+            src="assets/en/find-by-list.webp?v=20261201-collections"
+            alt="AfterFrame Find by List dialog in English"
+            width="4320"
+            height="2760"
+            loading="lazy"
+          />
+          </picture>
+        </figure>
+      </section>
+      <section class="feature" id="tools">
+        <div class="feature-heading">
+          <p class="eyebrow">Type and frames</p>
+          <h2>Put type behind the subject.</h2>
+          <p>
+            Add type, borders, and camera frames, then use an on-device depth
+            model to place text behind the subject.
+          </p>
+          <a class="more" href="guide.html#edit"
+            >Explore editing tools <span>→</span></a
+          >
+        </div>
         <figure class="screen">
 <picture class="themed-shot">
             <source data-theme-light srcset="assets/en/light/editor-text-depth.webp?v=20261001-window6" media="(prefers-color-scheme: light)" width="4320" height="2760" />
@@ -128,29 +197,18 @@
           />
           </picture>
         </figure>
-        <div class="feature-heading">
-          <p class="eyebrow">02 / Type and frames</p>
-          <h2>Put type behind<br />the subject.</h2>
-          <p>
-            Add type, borders, and camera frames, then use an on-device depth
-            model to place text behind the subject.
-          </p>
-          <a class="arrow" href="guide.html#edit"
-            >Explore editing tools <span>→</span></a
-          >
-        </div>
       </section>
       <section class="feature" id="handwriting">
         <div class="feature-heading">
-          <p class="eyebrow">03 / AI Handwriting</p>
-          <h2>Titles no font<br />could give you.</h2>
+          <p class="eyebrow">AI Handwriting</p>
+          <h2>Titles no font could give you.</h2>
           <p>
             Generate handwritten calligraphy with your own AI key — 17 style
             presets or any handwriting sample as a reference — matted locally
             into a recolorable sticker, finished with overlay washes and outer
             glow.
           </p>
-          <a class="arrow" href="guide.html#edit"
+          <a class="more" href="guide.html#edit"
             >See the text tools <span>→</span></a
           >
         </div>
@@ -164,10 +222,10 @@
           />
         </figure>
       </section>
-      <section class="feature reverse" id="collage">
+      <section class="feature" id="collage">
         <div class="feature-heading">
-          <p class="eyebrow">04 / Collage</p>
-          <h2>Arrange a shoot<br />into one image.</h2>
+          <p class="eyebrow">Collage</p>
+          <h2>Arrange a shoot into one image.</h2>
           <p>
             Choose a layout, pan and zoom each cell, adjust gaps, padding,
             corners, and background, then export at high resolution.
@@ -187,6 +245,17 @@
         </figure>
       </section>
       <section class="feature" id="ai">
+        <div class="feature-heading">
+          <p class="eyebrow">AI Repaint</p>
+          <h2>Keep the original. Try another version.</h2>
+          <p>
+            Use your own AI provider and API key to repaint a photo, then
+            compare the original and result in the same view.
+          </p>
+          <a class="more" href="guide.html#ai"
+            >Configure an AI provider <span>→</span></a
+          >
+        </div>
         <figure class="screen">
 <picture class="themed-shot">
             <source data-theme-light srcset="assets/en/light/ai-repaint.webp?v=20261001-window6" media="(prefers-color-scheme: light)" width="4320" height="2760" />
@@ -199,22 +268,11 @@
           />
           </picture>
         </figure>
-        <div class="feature-heading">
-          <p class="eyebrow">05 / AI Repaint</p>
-          <h2>Keep the original.<br />Try another version.</h2>
-          <p>
-            Use your own AI provider and API key to repaint a photo, then
-            compare the original and result in the same view.
-          </p>
-          <a class="arrow" href="guide.html#ai"
-            >Configure an AI provider <span>→</span></a
-          >
-        </div>
       </section>
-      <section class="feature reverse" id="agent">
+      <section class="feature" id="agent">
         <div class="feature-heading">
-          <p class="eyebrow">06 / MCP</p>
-          <h2>Ask for the photos<br />you mean.</h2>
+          <p class="eyebrow">MCP</p>
+          <h2>Ask for the photos you mean.</h2>
           <p>
             With the local MCP server, an agent can search, tag, crop, export,
             and show selections in the app.
@@ -225,7 +283,7 @@
             <span>Codex CLI</span>
             <code>codex mcp add afterframe --url http://127.0.0.1:41706/mcp</code>
           </div>
-          <a class="arrow" href="guide.html#mcp"
+          <a class="more" href="guide.html#mcp"
             >Connect an agent <span>→</span></a
           >
         </div>
@@ -243,6 +301,14 @@
         </figure>
       </section>
       <section class="feature" id="people">
+        <div class="feature-heading">
+          <p class="eyebrow">People</p>
+          <h2>Find every photo of the same person.</h2>
+          <p>
+            On-device face recognition groups matching photos without uploading
+            them. Review, name, correct, and filter each person from one view.
+          </p>
+        </div>
         <figure class="screen">
 <picture class="themed-shot">
             <source data-theme-light srcset="assets/en/light/people.webp?v=20261001-window6" media="(prefers-color-scheme: light)" width="4320" height="2760" />
@@ -258,14 +324,6 @@
             Demo portraits are AI-generated and do not depict real people.
           </figcaption>
         </figure>
-        <div class="feature-heading">
-          <p class="eyebrow">07 / People</p>
-          <h2>Find every photo<br />of the same person.</h2>
-          <p>
-            On-device face recognition groups matching photos without uploading
-            them. Review, name, correct, and filter each person from one view.
-          </p>
-        </div>
       </section>
       <section class="closing">
         <p class="brand-wordmark">AfterFrame</p>

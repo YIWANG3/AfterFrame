@@ -7,21 +7,6 @@
 .hero .actions { justify-content: center; }
 .hero-screen { max-width: 1392px; margin: 54px auto 0; }
 .hero dl { display: none; }
-.strip { padding: 28px 24px; text-align: center; color: var(--muted); font-size: 12px; line-height: 1.8; }
-.strip p { margin: 0; }
-.feature { width: min(1392px, calc(100% - 64px)); margin: 0 auto; padding: clamp(64px, 7vw, 104px) 0; display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.3fr); gap: clamp(32px, 6vw, 88px); align-items: center; }
-.feature-heading { min-width: 0; max-width: 460px; }
-/* Put interface screenshots below the copy, at the full content width. */
-.feature:not(#handwriting) { display: flex; flex-direction: column; align-items: stretch; gap: 40px; }
-.feature:not(#handwriting) > .feature-heading { order: 0; max-width: none; display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1fr); gap: 18px 64px; align-items: start; }
-.feature:not(#handwriting) > .screen { order: 1; width: 100%; }
-.feature:not(#handwriting) .feature-heading .eyebrow { grid-column: 1 / -1; margin-bottom: 0; }
-.feature:not(#handwriting) .feature-heading h2 { grid-column: 1; grid-row: 2 / span 3; }
-.feature:not(#handwriting) .feature-heading > :is(p:not(.eyebrow), .arrow, .command) { grid-column: 2; margin-top: 0; }
-.feature:not(#handwriting) .feature-heading .arrow { justify-self: start; }
-.feature-heading > p:not(.eyebrow) { font-size: 16px; line-height: 1.8; color: var(--muted); margin: 24px 0 0; }
-.arrow { margin-top: 26px; font-size: 13px; min-height: 40px; }
-.handwriting-showcase { max-width: 480px; justify-self: center; }
 .closing { padding: 120px 24px; text-align: center; }
 .closing > img { border-radius: 18px; width: 64px; height: 64px; }
 .closing .eyebrow { margin-top: 26px; }
@@ -30,15 +15,6 @@
   .hero { padding: 112px 20px 32px; }
   .hero-copy > p:not(.eyebrow) { font-size: 15px; }
   .hero-screen { margin-top: 36px; }
-  .feature { width: calc(100% - 36px); grid-template-columns: minmax(0, 1fr); padding: 56px 0; gap: 28px; }
-  .feature:not(#handwriting) { gap: 28px; }
-  .feature:not(#handwriting) > .feature-heading { display: block; }
-  .feature:not(#handwriting) .feature-heading .eyebrow { margin-bottom: 16px; }
-  .feature:not(#handwriting) .feature-heading > p:not(.eyebrow) { margin-top: 20px; }
-  .feature:not(#handwriting) .feature-heading > :is(.arrow, .command) { margin-top: 24px; }
-  .feature > figure { order: 2; }
-  .feature-heading { max-width: 580px; }
-  .handwriting-showcase { max-width: 420px; }
   .closing { padding: 88px 24px; }
 }
 
@@ -120,7 +96,6 @@
   -webkit-mask-image: linear-gradient(to bottom, #000 30%, transparent 48%);
 }
 .hero-screen { position: relative; z-index: 1; margin-top: 64px; background: transparent; box-shadow: none; }
-.strip { position: relative; padding-block: 32px; }
 /* Spread the logo spectrum across the page, with a different emphasis per section. */
 .feature { position: relative; isolation: isolate; }
 .feature:is(#library, #handwriting, #agent)::before {
@@ -142,7 +117,6 @@
   background: var(--glow-cool);
 }
 [data-theme="light"] .feature::before { opacity: .95; }
-.feature-heading .eyebrow { padding-left: 14px; border-left: 1px solid var(--muted); }
 .closing { margin-top: 40px; padding-block: 136px; overflow: hidden; }
 .closing::before {
   content: "";
@@ -198,3 +172,34 @@
 #agent > .screen { max-width: 880px; margin-inline: auto; }
 
 @media (max-width: 800px) { [data-theme="light"] .brand-stage { opacity: .58; } }
+
+/* Feature sections, after apple.com: one left-aligned type lockup (the feature's
+   name, a one-sentence headline, a short grey paragraph) above full-width media.
+   No running numbers, no forced line breaks; one family, semibold throughout. */
+.feature { width: min(1240px, calc(100% - 64px)); margin: 0 auto; padding: clamp(96px, 11vw, 168px) 0 0; display: flex; flex-direction: column; gap: clamp(40px, 4.4vw, 64px); }
+.feature-heading { max-width: 820px; }
+.feature .eyebrow { margin: 0 0 10px; padding: 0; border: 0; color: var(--text); font-size: clamp(17px, 1.5vw, 21px); line-height: 1.2; font-weight: 600; letter-spacing: .011em; text-transform: none; }
+.feature h2 { font-size: clamp(34px, 4vw, 56px); line-height: 1.07; letter-spacing: -.005em; }
+.feature-heading > p:not(.eyebrow) { margin: 22px 0 0; font-size: clamp(17px, 1.5vw, 21px); line-height: 1.42; font-weight: 600; letter-spacing: .011em; color: var(--muted); }
+html[lang="zh-CN"] .feature h2 { line-height: 1.16; letter-spacing: 0; }
+html[lang="zh-CN"] .feature-heading > p:not(.eyebrow) { line-height: 1.62; letter-spacing: .01em; }
+.more { display: inline-flex; align-items: center; gap: 6px; margin-top: 18px; font-size: clamp(15px, 1.3vw, 17px); font-weight: 500; color: var(--text); }
+.more span { transition: transform .18s; }
+.more:hover span { transform: translateX(3px); }
+.feature .command { max-width: 760px; }
+.feature > .screen { width: 100%; }
+/* The handwriting artwork is a portrait sheet: copy and art sit side by side. */
+#handwriting { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 440px); align-items: center; gap: clamp(40px, 7vw, 112px); }
+#handwriting .feature-heading { max-width: 560px; }
+.handwriting-showcase { width: 100%; justify-self: end; }
+.closing { margin-top: clamp(96px, 11vw, 168px); }
+@media (max-width: 800px) {
+  .feature { width: calc(100% - 32px); padding-top: 80px; gap: 28px; }
+  .feature-heading > p:not(.eyebrow) { margin-top: 16px; }
+  #handwriting { display: flex; }
+  .handwriting-showcase { max-width: 420px; align-self: center; }
+}
+.hero-copy > p:not(.eyebrow):not(.hero-availability) { font-size: clamp(17px, 1.5vw, 21px); line-height: 1.42; font-weight: 600; letter-spacing: .011em; }
+html[lang="zh-CN"] .hero-copy > p:not(.eyebrow):not(.hero-availability) { line-height: 1.62; }
+/* Chinese headlines break at the comma, never inside a word. */
+html[lang="zh-CN"] :is(.feature h2, .hero h1, .closing h2) { word-break: keep-all; overflow-wrap: anywhere; }
