@@ -11,7 +11,7 @@
     <title>AfterFrame — 下载</title>
     <link rel="icon" href="assets/logo.png" />
     <script src="theme.js"></script>
-    <link rel="stylesheet" href="workspace-guide.css?v=20261203-suggest2" />
+    <link rel="stylesheet" href="workspace-guide.css?v=20261203-main2" />
   </head>
   <body>
     <a class="skip" href="#main">跳至正文</a>
@@ -28,40 +28,37 @@
       ><a class="download" href="#builds">下载 <span>↓</span></a>
     </header>
     <main id="main" class="downloads">
-      <section id="builds">
-        <h1>下载 AfterFrame。</h1>
-        <p class="version" data-release-version>最新版本</p>
-        <div class="suggested" data-suggest hidden>
-          <div class="build">
-            <span data-suggest-label data-unsure="多半适合这台电脑">适合这台电脑</span><b data-suggest-name></b><span data-suggest-os></span>
-          </div>
-          <a class="button" data-suggest-link href="https://github.com/YIWANG3/AfterFrame/releases/latest">下载 <span aria-hidden="true">↓</span></a>
-          <a class="secondary" data-suggest-link href="https://github.com/YIWANG3/AfterFrame/releases/latest">国内下载 <span aria-hidden="true">↓</span></a>
-          <p data-suggest-unsure hidden>这个浏览器没有说明芯片和系统版本。在屏幕左上角苹果菜单的“关于本机”里看：Apple M 芯片、macOS 14 或更新就是它，其他的在下面选。</p>
-        </div>
-        <ul class="builds">
-            <li>
-              <span class="build">Mac，Apple 芯片<span>macOS 14 或更新</span></span>
-              <a class="button" data-github="arm64.dmg" href="https://github.com/YIWANG3/AfterFrame/releases/latest" aria-label="Mac，Apple 芯片 macOS 14 或更新 GitHub">GitHub <span aria-hidden="true">↓</span></a>
-              <a class="secondary" href="https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-arm64.dmg" aria-label="Mac，Apple 芯片 macOS 14 或更新 国内下载">国内下载 <span aria-hidden="true">↓</span></a>
-            </li>
-            <li>
-              <span class="build">Mac，Apple 芯片<span>macOS 12 或 13</span></span>
-              <a class="button" data-github="macOS12-arm64.dmg" href="https://github.com/YIWANG3/AfterFrame/releases/latest" aria-label="Mac，Apple 芯片 macOS 12 或 13 GitHub">GitHub <span aria-hidden="true">↓</span></a>
-              <a class="secondary" href="https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-macOS12-arm64.dmg" aria-label="Mac，Apple 芯片 macOS 12 或 13 国内下载">国内下载 <span aria-hidden="true">↓</span></a>
-            </li>
-            <li>
-              <span class="build">Mac，Intel 芯片<span>macOS 12 或更新</span></span>
-              <a class="button" data-github="macOS12-Intel.dmg" href="https://github.com/YIWANG3/AfterFrame/releases/latest" aria-label="Mac，Intel 芯片 macOS 12 或更新 GitHub">GitHub <span aria-hidden="true">↓</span></a>
-              <a class="secondary" href="https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-macOS12-Intel.dmg" aria-label="Mac，Intel 芯片 macOS 12 或更新 国内下载">国内下载 <span aria-hidden="true">↓</span></a>
-            </li>
-            <li>
-              <span class="build">Windows<span>Windows 10 或 11，64 位</span></span>
-              <a class="button" data-github="x64-setup.exe" href="https://github.com/YIWANG3/AfterFrame/releases/latest" aria-label="Windows Windows 10 或 11，64 位 GitHub">GitHub <span aria-hidden="true">↓</span></a>
-              <a class="secondary" href="https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-x64-setup.exe" aria-label="Windows Windows 10 或 11，64 位 国内下载">国内下载 <span aria-hidden="true">↓</span></a>
-            </li>
+      <section class="main-download" id="builds">
+        <img src="assets/logo.png" alt="" width="112" height="112" />
+        <h1>下载 AfterFrame</h1>
+        <a class="button" data-main="github" href="https://github.com/YIWANG3/AfterFrame/releases/latest"><span data-main-label>下载 macOS 版</span> <span aria-hidden="true">↓</span></a>
+        <p><span data-main-for>Apple 芯片，macOS 14 或更新</span> · <span data-release-version>最新版本</span></p>
+        <p><a class="inline-link" data-main="mirror" href="https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-arm64.dmg">中国大陆用户从国内服务器下载</a></p>
+      </section>
+      <section class="other-builds">
+        <h2>其他版本</h2>
+        <ul>
+          <li data-build="arm64.dmg" data-label="下载 macOS 版" hidden>
+            <span>Apple 芯片，macOS 14 或更新</span>
+            <a class="inline-link" data-github="arm64.dmg" href="https://github.com/YIWANG3/AfterFrame/releases/latest">GitHub</a>
+            <a class="inline-link" data-mirror href="https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-arm64.dmg">国内下载</a>
+          </li>
+          <li data-build="macOS12-arm64.dmg" data-label="下载 macOS 版">
+            <span>Apple 芯片，macOS 12 或 13</span>
+            <a class="inline-link" data-github="macOS12-arm64.dmg" href="https://github.com/YIWANG3/AfterFrame/releases/latest">GitHub</a>
+            <a class="inline-link" data-mirror href="https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-macOS12-arm64.dmg">国内下载</a>
+          </li>
+          <li data-build="macOS12-Intel.dmg" data-label="下载 macOS 版">
+            <span>Intel 芯片，macOS 12 或更新</span>
+            <a class="inline-link" data-github="macOS12-Intel.dmg" href="https://github.com/YIWANG3/AfterFrame/releases/latest">GitHub</a>
+            <a class="inline-link" data-mirror href="https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-macOS12-Intel.dmg">国内下载</a>
+          </li>
+          <li data-build="x64-setup.exe" data-label="下载 Windows 版">
+            <span>Windows 10 或 11，64 位</span>
+            <a class="inline-link" data-github="x64-setup.exe" href="https://github.com/YIWANG3/AfterFrame/releases/latest">GitHub</a>
+            <a class="inline-link" data-mirror href="https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-x64-setup.exe">国内下载</a>
+          </li>
         </ul>
-        <p class="tip">两边的文件完全相同，中国大陆用户选国内下载更快。</p>
       </section>
       <section class="notes" id="notes">
           <div><h2>macOS 12 版</h2><p>没有人物、场景深度和贴纸，它们要 macOS 14。Apple 芯片的 Mac 能升到 macOS 14 的，选第一个。</p></div>

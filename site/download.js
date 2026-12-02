@@ -20,26 +20,22 @@ export function mirrorUrl(build) {
   return `${MIRROR}/latest/AfterFrame-${build}`;
 }
 
-// The build for this computer, from what its browser says, and whether that is
-// certain; null when there is none (a phone, Linux, a macOS too old).
-//   os             'mac' | 'windows' | 'other'
-//   architecture   'arm' | 'x86' | '' (Chromium says; an Intel Chrome on Apple
-//                  silicon says x86)
-//   version        macOS's, as Chromium says it: '14.6.1'; '' when not said (the
-//                  user agent's own has been 10.15.7 since 2020)
+// The main button's build, from what the browser says of the computer. A Mac
+// that says nothing (Safari) is most likely Apple silicon on a recent macOS,
+// and so is the page's own default; the others are listed below.
+//   architecture   'arm' | 'x86' | '' (Chromium; Intel Chrome on Apple silicon
+//                  says x86)
+//   version        macOS's, from Chromium: '14.6.1'; '' when not said (the user
+//                  agent's own has been 10.15.7 since 2020)
 //   gpu            WebGL's renderer: 'Apple M2' is Apple silicon; Safari says
-//                  'Apple GPU' on every Mac, which says nothing
-export function suggest({ os, architecture = '', version = '', gpu = '' }) {
-  if (os === 'windows') return { build: 'x64-setup.exe', sure: true };
-  if (os !== 'mac') return null;
+//                  'Apple GPU' on every Mac
+export function pickBuild({ os, architecture = '', version = '', gpu = '' }) {
+  if (os === 'windows') return 'x64-setup.exe';
+  if (os !== 'mac') return 'arm64.dmg';
+  const apple = /Apple M\d/.test(gpu) || architecture === 'arm';
+  if (!apple && (architecture === 'x86' || /Intel|AMD|Radeon|NVIDIA/i.test(gpu))) return 'macOS12-Intel.dmg';
   const major = Number.parseInt(version, 10) || 0;
-  if (major && major < 12) return null;
-  const apple = /Apple M\d/.test(gpu) || (architecture === 'arm');
-  const intel = !apple && (architecture === 'x86' || /Intel|AMD|Radeon|NVIDIA/i.test(gpu));
-  if (intel) return { build: 'macOS12-Intel.dmg', sure: true };
-  if (apple && major && major < 14) return { build: 'macOS12-arm64.dmg', sure: true };
-  // Apple silicon, or a Mac that won't say: most of them are.
-  return { build: 'arm64.dmg', sure: apple && major >= 14 };
+  return apple && major && major < 14 ? 'macOS12-arm64.dmg' : 'arm64.dmg';
 }
 
 async function thisComputer() {
@@ -61,26 +57,22 @@ async function thisComputer() {
   return { os, architecture: hints.architecture, version: hints.platformVersion, gpu };
 }
 
-// The block above the list: the same two links as that build's row has.
-async function showSuggestion() {
-  const block = document.querySelector('[data-suggest]');
-  const pick = block && suggest(await thisComputer());
-  if (!pick) return;
-  const row = document.querySelector(`[data-github="${pick.build}"]`).closest('li');
-  block.querySelector('[data-suggest-name]').textContent = row.querySelector('.build').firstChild.textContent;
-  block.querySelector('[data-suggest-os]').textContent = row.querySelector('.build > span').textContent;
-  block.querySelector('[data-suggest-unsure]').hidden = pick.sure;
-  const label = block.querySelector('[data-suggest-label]');
-  if (!pick.sure) label.textContent = label.dataset.unsure;
-  // Read when clicked: the GitHub link is filled in once GitHub answers.
-  const links = row.querySelectorAll('a');
-  block.querySelectorAll('a[data-suggest-link]').forEach((link, i) => {
-    const copy = () => { link.href = links[i].href; };
-    copy();
-    new MutationObserver(copy).observe(links[i], { attributes: true, attributeFilter: ['href'] });
-  });
-  row.setAttribute('aria-current', 'true');
-  block.hidden = false;
+// The main button takes that build's links and words; its own row goes from
+// the list of the others.
+async function setMain() {
+  const build = pickBuild(await thisComputer());
+  const rows = [...document.querySelectorAll('[data-build]')];
+  const row = rows.find((item) => item.dataset.build === build);
+  if (!row) return;
+  for (const item of rows) item.hidden = item === row;
+  document.querySelector('[data-main-label]').textContent = row.dataset.label;
+  document.querySelector('[data-main-for]').textContent = row.querySelector('span').textContent;
+  document.querySelector('[data-main="mirror"]').href = row.querySelector('[data-mirror]').href;
+  // The GitHub link is the release page's until GitHub answers (fill).
+  const github = row.querySelector('[data-github]');
+  const copy = () => { document.querySelector('[data-main="github"]').href = github.href; };
+  copy();
+  new MutationObserver(copy).observe(github, { attributes: true, attributeFilter: ['href'] });
 }
 
 async function latestRelease() {
@@ -105,7 +97,7 @@ async function fill() {
   const zh = document.documentElement.lang.startsWith('zh');
   const version = release.tag_name.replace(/^v/, '');
   document.querySelectorAll('[data-release-version]').forEach((label) => {
-    label.textContent = zh ? `最新版本 ${version}` : `Latest: ${version}`;
+    label.textContent = zh ? `版本 ${version}` : `Version ${version}`;
   });
   document.querySelectorAll('[data-github]').forEach((link) => {
     const url = assetUrl(release, link.dataset.github);
@@ -115,5 +107,5 @@ async function fill() {
 
 if (typeof document !== 'undefined') {
   fill().catch(() => {});
-  showSuggestion().catch(() => {});
+  setMain().catch(() => {});
 }

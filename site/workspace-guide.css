@@ -1,4 +1,4 @@
-@import url("theme.css?v=20261203-type");
+@import url("theme.css?v=20261203-main");
 .layout { width: min(1440px, 100%); margin: auto; display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 24px; padding: 108px 24px 0; }
 aside { position: sticky; top: 108px; align-self: start; max-height: calc(100svh - 132px); overflow-y: auto; padding: 24px 12px; border-radius: 20px; background: var(--surface); }
 aside p { margin: 0 12px 18px; font-size: var(--t-small); font-weight: 400; color: var(--muted); }
@@ -60,39 +60,29 @@ pre { margin-top: 28px; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Keep the settings dialog at its native logical size. */
 .layout #mcp figure { max-width: 880px; margin-inline: auto; }
 
-/* The download pages: every build first, what to know about them after. */
-.downloads { width: min(1040px, 100% - 64px); margin: 0 auto; padding: 152px 0 96px; }
+/* The download pages: one button for this computer, then the other builds. */
+.downloads { width: min(720px, 100% - 64px); margin: 0 auto; padding: 168px 0 120px; }
 .downloads section { position: relative; isolation: isolate; }
-#builds::before { content: ""; position: absolute; inset: -160px calc(50% - 50vw) -40px; z-index: -1; pointer-events: none; background: var(--glow-warm); mask-image: linear-gradient(to bottom, transparent, #000 18%, #000 60%, transparent); }
-.downloads .version { margin: 12px 0 0; color: var(--muted); font-size: var(--t-body); }
-/* For this computer (download.js), above all of them. */
-.suggested { margin-top: 40px; padding: 24px 20px 24px 24px; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; border-radius: 18px; background: var(--surface-raised); }
-.suggested[hidden] { display: none; }
-.suggested b { display: block; margin: 4px 0 2px; font-size: 1.5rem; font-weight: 400; line-height: 1.3; }
-.suggested .button, .suggested .secondary { margin: 0; min-width: 124px; }
-[data-theme="light"] .suggested .secondary { background: #fff; }
-.suggested p { grid-column: 1 / -1; margin: 8px 0 0; color: var(--muted); font-size: var(--t-ui); line-height: var(--lh-text); }
-.suggested + .builds { margin-top: 8px; }
-.suggested:not([hidden]) + .builds .button { background: var(--fill); color: var(--text); }
-.suggested:not([hidden]) + .builds .button:hover { background: var(--fill-hover); }
-[data-theme="light"] .suggested { background: #ececf0; }
-.builds { list-style: none; margin: 40px 0 0; padding: 0; display: grid; gap: 8px; color: var(--text); }
-.builds li { margin: 0; padding: 18px 20px 18px 24px; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; border-radius: 18px; background: var(--surface); }
-[data-theme="light"] .builds li { background: #f5f5f7; }
-.build { font-size: var(--t-lead); line-height: 1.4; }
-.build > span { display: block; color: var(--muted); font-size: var(--t-ui); }
-.builds .button, .builds .secondary { margin: 0; min-width: 124px; }
-.downloads .tip { margin: 20px 0 0; color: var(--muted); font-size: var(--t-ui); }
-.downloads .notes { margin-top: 88px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px; }
-.notes h2 { font-size: var(--t-lead); letter-spacing: 0; }
-.notes p { margin: 10px 0 0; color: var(--muted); font-size: .9375rem; line-height: var(--lh-text); }
-.notes .inline-link { color: var(--text); text-decoration: underline; text-underline-offset: 4px; }
+.main-download { text-align: center; }
+.main-download::before { content: ""; position: absolute; inset: -180px calc(50% - 50vw) -80px; z-index: -1; pointer-events: none; background: var(--glow-warm); mask-image: linear-gradient(to bottom, transparent, #000 24%, #000 60%, transparent); }
+.main-download img { width: 112px; height: 112px; }
+.main-download h1 { margin-top: 28px; }
+.main-download .button { margin-top: 32px; min-height: 52px; padding: 0 28px; border-radius: 14px; font-size: var(--t-body); }
+.main-download p { margin: 16px 0 0; color: var(--muted); font-size: var(--t-ui); }
+.main-download p + p { margin-top: 6px; }
+.downloads .inline-link { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 4px; }
+.downloads .inline-link:hover { color: var(--text); text-decoration-color: currentColor; }
+.other-builds { margin-top: 112px; }
+.downloads h2 { font-size: var(--t-lead); letter-spacing: 0; }
+.other-builds ul { list-style: none; margin: 16px 0 0; padding: 0; color: var(--text); }
+.other-builds li { margin: 0; padding: 12px 0; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 28px; font-size: 1rem; line-height: 1.5; }
+.other-builds li[hidden] { display: none; }
+.other-builds .inline-link { color: var(--muted); }
+.downloads .notes { margin-top: 72px; display: grid; gap: 32px; }
+.notes p { margin: 8px 0 0; color: var(--muted); font-size: 1rem; line-height: var(--lh-text); }
 @media (max-width: 800px) {
-  .downloads { width: calc(100% - 32px); padding: 112px 0 64px; }
-  .builds li { grid-template-columns: 1fr 1fr; padding: 18px; }
-  .suggested { grid-template-columns: 1fr 1fr; padding: 22px 18px 18px; }
-  .suggested .button, .suggested .secondary { min-width: 0; padding-inline: 12px; }
-  .build { grid-column: 1 / -1; margin-bottom: 6px; }
-  .builds .button, .builds .secondary { min-width: 0; padding-inline: 12px; }
-  .downloads .notes { margin-top: 56px; grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  .downloads { width: calc(100% - 32px); padding: 128px 0 72px; }
+  .other-builds { margin-top: 80px; }
+  .other-builds li { grid-template-columns: auto auto 1fr; gap: 4px 20px; }
+  .other-builds li > span { grid-column: 1 / -1; }
 }

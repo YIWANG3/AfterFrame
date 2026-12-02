@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
-import { BUILDS, MIRROR, assetUrl, mirrorUrl, suggest } from "./download.js";
+import { BUILDS, MIRROR, assetUrl, mirrorUrl, pickBuild } from "./download.js";
 import { installers, mirrorBase } from "../apps/desktop/scripts/lib/cos.mjs";
 
 const pages = ["download.html", "download-zh.html"].map((name) => [
@@ -40,28 +40,27 @@ test("both download pages list every build on GitHub and on the mirror", () => {
   }
 });
 
-test("suggest: the build for this computer, and whether it's certain", () => {
+test("pickBuild: the main button's build, from what the browser says", () => {
   const cases = [
     // Chromium on a Mac says the chip and the macOS.
-    [{ os: "mac", architecture: "arm", version: "15.1.0", gpu: "ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)" }, "arm64.dmg", true],
-    [{ os: "mac", architecture: "arm", version: "13.6.0" }, "macOS12-arm64.dmg", true],
-    [{ os: "mac", architecture: "x86", version: "14.0.0", gpu: "ANGLE (Intel Inc., Intel(R) Iris(TM) Plus Graphics 640)" }, "macOS12-Intel.dmg", true],
+    [{ os: "mac", architecture: "arm", version: "15.1.0", gpu: "ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)" }, "arm64.dmg"],
+    [{ os: "mac", architecture: "arm", version: "13.6.0" }, "macOS12-arm64.dmg"],
+    [{ os: "mac", architecture: "x86", version: "14.0.0", gpu: "ANGLE (Intel Inc., Intel(R) Iris(TM) Plus Graphics 640)" }, "macOS12-Intel.dmg"],
     // Intel Chrome under Rosetta says x86; the GPU says what the Mac is.
-    [{ os: "mac", architecture: "x86", version: "14.5.0", gpu: "ANGLE (Apple, ANGLE Metal Renderer: Apple M1)" }, "arm64.dmg", true],
+    [{ os: "mac", architecture: "x86", version: "14.5.0", gpu: "ANGLE (Apple, ANGLE Metal Renderer: Apple M1)" }, "arm64.dmg"],
     // Firefox says the GPU only; Safari neither.
-    [{ os: "mac", gpu: "Apple M1, or similar" }, "arm64.dmg", false],
-    [{ os: "mac", gpu: "Intel(R) HD Graphics 400, or similar" }, "macOS12-Intel.dmg", true],
-    [{ os: "mac", gpu: "Apple GPU" }, "arm64.dmg", false],
-    [{ os: "windows" }, "x64-setup.exe", true],
+    [{ os: "mac", gpu: "Intel(R) HD Graphics 400, or similar" }, "macOS12-Intel.dmg"],
+    [{ os: "mac", gpu: "Apple M1, or similar" }, "arm64.dmg"],
+    [{ os: "mac", gpu: "Apple GPU" }, "arm64.dmg"],
+    [{ os: "windows" }, "x64-setup.exe"],
+    [{ os: "other" }, "arm64.dmg"],
   ];
-  for (const [computer, build, sure] of cases) assert.deepEqual(suggest(computer), { build, sure }, JSON.stringify(computer));
-  assert.equal(suggest({ os: "mac", architecture: "x86", version: "11.7.0" }), null);
-  assert.equal(suggest({ os: "other" }), null);
+  for (const [computer, build] of cases) assert.equal(pickBuild(computer), build, JSON.stringify(computer));
 });
 
-test("both download pages have the block for this computer", () => {
+test("both download pages have the main button and a row per build", () => {
   for (const [name, html] of pages) {
-    for (const part of ["data-suggest ", "data-suggest-name", "data-suggest-os", "data-suggest-unsure"]) assert.ok(html.includes(part), `${name}: ${part}`);
-    assert.equal(html.match(/<a [^>]*data-suggest-link/g).length, 2, name);
+    for (const part of ['data-main="github"', 'data-main="mirror"', "data-main-label", "data-main-for"]) assert.ok(html.includes(part), `${name}: ${part}`);
+    assert.deepEqual([...html.matchAll(/data-build="([^"]+)"/g)].map((match) => match[1]), BUILDS, name);
   }
 });

@@ -11,7 +11,7 @@
     <title>AfterFrame — Download</title>
     <link rel="icon" href="assets/logo.png" />
     <script src="theme.js"></script>
-    <link rel="stylesheet" href="workspace-guide.css?v=20261203-suggest2" />
+    <link rel="stylesheet" href="workspace-guide.css?v=20261203-main2" />
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
@@ -28,40 +28,37 @@
       ><a class="download" href="#builds">Download <span>↓</span></a>
     </header>
     <main id="main" class="downloads">
-      <section id="builds">
-        <h1>Download AfterFrame.</h1>
-        <p class="version" data-release-version>Latest</p>
-        <div class="suggested" data-suggest hidden>
-          <div class="build">
-            <span data-suggest-label data-unsure="Most likely for this computer">For this computer</span><b data-suggest-name></b><span data-suggest-os></span>
-          </div>
-          <a class="button" data-suggest-link href="https://github.com/YIWANG3/AfterFrame/releases/latest">Download <span aria-hidden="true">↓</span></a>
-          <a class="secondary" data-suggest-link href="https://github.com/YIWANG3/AfterFrame/releases/latest">China mirror <span aria-hidden="true">↓</span></a>
-          <p data-suggest-unsure hidden>This browser doesn't say which chip or macOS this Mac has. See About This Mac in the Apple menu: this is the one for Apple M chips on macOS 14 or later; for the others, take theirs below.</p>
-        </div>
-        <ul class="builds">
-            <li>
-              <span class="build">Mac, Apple silicon<span>macOS 14 or later</span></span>
-              <a class="button" data-github="arm64.dmg" href="https://github.com/YIWANG3/AfterFrame/releases/latest" aria-label="Mac, Apple silicon macOS 14 or later GitHub">GitHub <span aria-hidden="true">↓</span></a>
-              <a class="secondary" href="https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-arm64.dmg" aria-label="Mac, Apple silicon macOS 14 or later China mirror">China mirror <span aria-hidden="true">↓</span></a>
-            </li>
-            <li>
-              <span class="build">Mac, Apple silicon<span>macOS 12 or 13</span></span>
-              <a class="button" data-github="macOS12-arm64.dmg" href="https://github.com/YIWANG3/AfterFrame/releases/latest" aria-label="Mac, Apple silicon macOS 12 or 13 GitHub">GitHub <span aria-hidden="true">↓</span></a>
-              <a class="secondary" href="https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-macOS12-arm64.dmg" aria-label="Mac, Apple silicon macOS 12 or 13 China mirror">China mirror <span aria-hidden="true">↓</span></a>
-            </li>
-            <li>
-              <span class="build">Mac, Intel<span>macOS 12 or later</span></span>
-              <a class="button" data-github="macOS12-Intel.dmg" href="https://github.com/YIWANG3/AfterFrame/releases/latest" aria-label="Mac, Intel macOS 12 or later GitHub">GitHub <span aria-hidden="true">↓</span></a>
-              <a class="secondary" href="https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-macOS12-Intel.dmg" aria-label="Mac, Intel macOS 12 or later China mirror">China mirror <span aria-hidden="true">↓</span></a>
-            </li>
-            <li>
-              <span class="build">Windows<span>Windows 10 or 11, 64-bit</span></span>
-              <a class="button" data-github="x64-setup.exe" href="https://github.com/YIWANG3/AfterFrame/releases/latest" aria-label="Windows Windows 10 or 11, 64-bit GitHub">GitHub <span aria-hidden="true">↓</span></a>
-              <a class="secondary" href="https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-x64-setup.exe" aria-label="Windows Windows 10 or 11, 64-bit China mirror">China mirror <span aria-hidden="true">↓</span></a>
-            </li>
+      <section class="main-download" id="builds">
+        <img src="assets/logo.png" alt="" width="112" height="112" />
+        <h1>Download AfterFrame</h1>
+        <a class="button" data-main="github" href="https://github.com/YIWANG3/AfterFrame/releases/latest"><span data-main-label>Download for macOS</span> <span aria-hidden="true">↓</span></a>
+        <p><span data-main-for>Apple silicon, macOS 14 or later</span> · <span data-release-version>Latest</span></p>
+        <p><a class="inline-link" data-main="mirror" href="https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-arm64.dmg">In mainland China, download from the mirror</a></p>
+      </section>
+      <section class="other-builds">
+        <h2>Other versions</h2>
+        <ul>
+          <li data-build="arm64.dmg" data-label="Download for macOS" hidden>
+            <span>Apple silicon, macOS 14 or later</span>
+            <a class="inline-link" data-github="arm64.dmg" href="https://github.com/YIWANG3/AfterFrame/releases/latest">GitHub</a>
+            <a class="inline-link" data-mirror href="https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-arm64.dmg">China mirror</a>
+          </li>
+          <li data-build="macOS12-arm64.dmg" data-label="Download for macOS">
+            <span>Apple silicon, macOS 12 or 13</span>
+            <a class="inline-link" data-github="macOS12-arm64.dmg" href="https://github.com/YIWANG3/AfterFrame/releases/latest">GitHub</a>
+            <a class="inline-link" data-mirror href="https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-macOS12-arm64.dmg">China mirror</a>
+          </li>
+          <li data-build="macOS12-Intel.dmg" data-label="Download for macOS">
+            <span>Intel, macOS 12 or later</span>
+            <a class="inline-link" data-github="macOS12-Intel.dmg" href="https://github.com/YIWANG3/AfterFrame/releases/latest">GitHub</a>
+            <a class="inline-link" data-mirror href="https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-macOS12-Intel.dmg">China mirror</a>
+          </li>
+          <li data-build="x64-setup.exe" data-label="Download for Windows">
+            <span>Windows 10 or 11, 64-bit</span>
+            <a class="inline-link" data-github="x64-setup.exe" href="https://github.com/YIWANG3/AfterFrame/releases/latest">GitHub</a>
+            <a class="inline-link" data-mirror href="https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-x64-setup.exe">China mirror</a>
+          </li>
         </ul>
-        <p class="tip">The files are the same in both places. In mainland China the mirror is faster.</p>
       </section>
       <section class="notes" id="notes">
           <div><h2>macOS 12 builds</h2><p>Leave out People, Scene Depth and Stickers, which need macOS 14. On an Apple silicon Mac that can run macOS 14, take the first one.</p></div>
