@@ -223,6 +223,9 @@ export const CORE_IPC_METHODS = [
   ["getDevStaleness", "app:dev-staleness", 0],
   ["relaunchApp", "app:relaunch", 0],
   ["getMcpStatus", "app:mcp-status", 0],
+  // Settings → Integrations one-click agent setup (electron/ipc/agentClients.js).
+  ["getAgentClients", "app:agent-clients", 0],
+  ["setAgentClient", "app:agent-client-set", 2],
   // In-app updates (electron/updater.js); changes arrive on onUpdateChanged.
   ["getUpdateState", "app:update-state", 0],
   ["checkForUpdates", "app:update-check", 0],

@@ -1,5 +1,7 @@
 # AfterFrame Agent Native 设计：内嵌 MCP Server
 
+> 状态：2026-12-01 设置 → 集成一键接入（`electron/ipc/agentClients.js`，文本改写在 `electron/mcp/clientConfigs.js`，e2e 122）：Claude Code（`~/.claude.json`）、Codex（`~/.codex/config.toml`）、Cursor（`~/.cursor/mcp.json`）各一行，「添加」把服务写进客户端自己的配置，同时把 `electron/mcp/skill/SKILL.md` 装进它的 skills 文件夹（`~/.claude/skills/afterframe` 等），「移除」两样都拿掉。只动 AfterFrame 自己那一项：名字相同或地址指向本服务的都算（手动注册成 afterframe-prod 的也认），JSON 重新序列化（两格缩进，两家客户端本来就这么写），TOML 按行改、不重排，服务写成内联表或点号键的不碰、报出来；写临时文件再改名，保留原文件权限，软链接的配置文件改它指向的那个。打包版注册名 `afterframe`、开发版 `afterframe-dev`（`getStatus().name`，和端口一样分开，开发版点添加不会改掉正式版那条）；原来的复制片段收进「手动配置」，名字跟着变。e2e 用 `AFTERFRAME_AGENT_HOME` 换掉 home，不碰真的配置。路线图里「设置页复制 MCP 接入配置」这一项就此做完。
+
 > 状态：2026-11-30 补上最近几个功能的 MCP 缺口 —— 40 tools。新增 `get_library_stats`（统计页 #296：sidecar `catalog-stats`，条件同 search_assets 的 `filters` 加 `folder`，`sections` 只取需要的部分；query / status / geo 统计页不认，直接报错）、`find_by_list`（按清单找图 #274：sidecar `find-by-keywords`，逐个编号给命中数，汇总 `asset_ids` / `not_found` / `several` / `too_broad`；范围是 status、手动或智能合集、磁盘文件夹之一）。`apply_frame` 加 `background`（blur / palette / #rrggbb）、`background_blur`、`ratio`（W:H 或 none）、`photo_corner`、`photo_shadow`、`camera`（只给机模模板），用法同编辑器边框工具（#320 #334 #335）；换成纯色底时边上的字和机身 logo 按编辑器同一条规则（logoPlacement.readableTextColor）改成看得清的颜色，模板原本就在自己底色上选的浅灰保留；用户自己存的模板不收这些选项。`get_editor_capabilities` 多了 `frame_ratios`、`frame_cameras`。实现在 `src/agent/frameOptions.js`。
 
 > 状态：2026-11-28 `delete_assets`：AfterFrame 自己在图库 `derived/` 里生成的文件（编辑、拼图、边框）随记录一起移到废纸篓，和界面上的「从图库移除」一样；导入的原文件仍然不动（`electron/derivedFiles.js`，docs/review/2026-11-27-磁盘只增不减.md）。
