@@ -1,6 +1,6 @@
 # 编辑管线重构：两阶段编辑、结构化编辑文档、唯一变换核心、两遍渲染
 
-> **状态（2026-12-01）**：已拍板。产品负责人定了两条原则（LUT 只调照片；边框和拆图都是单向的出口），设计随之改成两阶段结构，原来第 11 节的 17 个问题也都有了结论（见第 11 节，另有 8 个新冒出来的产品问题和 1 处待确认的偏差）。仍未动代码。问题清单与核实结论见 [review/2026-12-01-编辑管线梳理.md](review/2026-12-01-编辑管线梳理.md)。
+> **状态（2026-12-01）**：已拍板。产品负责人定了两条原则（LUT 只调照片；边框和拆图都是单向的出口），设计随之改成两阶段结构，原来第 11 节的 17 个问题也都有了结论（见第 11 节；随后冒出来的 8 个产品问题和 1 处偏差也已同日拍板，全部按推荐）。仍未动代码。问题清单与核实结论见 [review/2026-12-01-编辑管线梳理.md](review/2026-12-01-编辑管线梳理.md)。
 
 下文凡是说「今天」的代码事实，都对照 main 617bc043 的文件核对过；需要运行时才能确认的地方单独标出。拍板后的改写引用了五份按区域写的读代码报告（边框与模板、拆图、照片阶段工具与编辑器外壳、e2e 与测试后门、Agent 与持久化），抽查了其中 11 处，都对得上代码；文中写「已核对」的是对照代码复核过的，写「读代码报告」的是报告里的、没有逐条复核。行号会漂移，以函数名定位为主。
 
@@ -239,7 +239,7 @@ EditDocument = {
       }
     | { kind: "split",
         aspectKey, custom: { w, h }, count: int | null,
-        region: { x, y, w, h },  // Fn，轴对齐的角点式归一化框，没有角度；默认整张成品照片 {0, 0, 1, 1}（拍板第 14b 项，预设面板比例时的取法见第 11 节新问题 5）
+        region: { x, y, w, h },  // Fn，轴对齐的角点式归一化框，没有角度；默认整张成品照片 {0, 0, 1, 1}（拍板第 14b 项；预设面板比例时取最大居中区域，11.2 第 5 项）
       },                         // 今天的 split.basis（预览像素，N5）删除
 
   encode: { format: null | "jpeg" | "png" | "webp", quality: 1..100 /* 默认 92 */ },
@@ -250,7 +250,7 @@ EditDocument = {
 
 不变量（`validateDoc`）：
 - `crop.w > 0`、`crop.h > 0`；`overflow` 为 false 时 `cropFits(geometry, S2)` 成立（S2 的形状由 `source.s1Aspect` 与 `orient` 推出，在任意等比尺度下判断）。
-- 两组图层的 `id` 各自唯一。照片锚的 u、v 只要求有限；拖出照片的部分在成品照片的边上被裁掉，照片图层进不了留白（第 11 节新问题 4）。
+- 两组图层的 `id` 各自唯一。照片锚的 u、v 只要求有限；拖出照片的部分在成品照片的边上被裁掉，照片图层进不了留白（11.2 第 4 项）。
 - 文档里没有屏幕像素、预览像素或任何来自视口的值；同一份文档在 2200 px 预览、45 MP 原图、同取景的另一份 RAW 渲染件上排版完全相同。
 
 ### 3.2 图层
@@ -353,8 +353,8 @@ anchorAtContentCentre(frames) => { space: "photo", u, v }       // = P(S3→S1n)
 - `useSceneDepth.feather` 变成 `photo.depth.feather`。
 - MCP 简写（`renderBridge.handleEdit` 今天的参数：位置是 S2 比例、字号 `size × 1920` 以转过的全幅宽为基准、翻转按 S1 顺序）走 `docFromAgentRecipe`，换算精确（拍板第 13 项保留简写）：
   - 几何和图层进 `photo`，`canvas.pad/bg` 进一份没有模板的边框文档。
-  - 给了留白时，按几何算出中心落在内容矩形外的图层，转成边框图层（`pinAxis` 求钉边，尺寸 `× W2 / min(W3, H3)`），其余是照片图层（尺寸 `× W2 / W1`）。这样 e2e `28-mcp-render` 那条放在下留白里的说明文字照旧出现；是否这样做见第 11 节新问题 4。
-  - `scrim` 转成边框图层的第 0 层 overlay（是否压在照片文字上见第 11 节新问题 3）。
+  - 给了留白时，按几何算出中心落在内容矩形外的图层，转成边框图层（`pinAxis` 求钉边，尺寸 `× W2 / min(W3, H3)`），其余是照片图层（尺寸 `× W2 / W1`）。这样 e2e `28-mcp-render` 那条放在下留白里的说明文字照旧出现（11.2 第 4 项）。
+  - `scrim` 转成边框图层的第 0 层 overlay（压在照片文字上，11.2 第 3 项）。
   - 几何有两处今天的行为文档模型不允许，迁移时显式保留（拍板第 16 项）：不给裁剪只给 `free_angle` 时，今天输出与照片同尺寸、四角是空的：框默认是整张照片，从转过的外接框里切出来，旋转填的是透明，JPEG 编码丢掉 alpha 后成了黑角，只有 PNG 才透明（`edit_asset` 不给 `format: "png"` 就写 `.jpg`；`src/agent/renderBridge.js` 与 `electron/ipc/saveFile.js` 的自由角分支，读代码，黑角没实际跑过），而文档默认裁剪是 `{0.5, 0.5, 1, 1}` 且必须通过 `cropFits`；Agent 给的裁剪可以超出转过的照片（F17 修正）。做法：Agent 来的文档带 `geometry.overflow: true`，跳过 `constrainCrop` 与 `cropFits`，超出部分透明；编辑器里打开这样的 recipe 时先 `constrainCrop` 再编辑，并提示。
 
 ### 3.5 示例
@@ -581,7 +581,7 @@ saveDocument(doc, { savePath, originPath, recipe }) => { assetId, width, height 
 5. 机模机身（「屏幕」布局下显示屏上画 F）。
 6. 照片阴影（`outShort` 已乘 outScale，F15）。
 7. F，带圆角裁切。e2e 111 要求 outScale 为 1 时 F 按 1:1 画上去。
-8. 边框图层按顺序，不调色、不遮罩。今天编辑器（`setCanvasPreset` 把 scrim 放在图层数组最前）、`frameRender.drawFrameBase` 和 `saveImage`（`canvasScrim`）都把 scrim 放在照片之上、所有图层之下（已核对）；两阶段后照片文字成了 F 的像素，scrim 作为边框图层的第 0 层 overlay 改压在照片文字上（第 11 节新问题 3）。
+8. 边框图层按顺序，不调色、不遮罩。今天编辑器（`setCanvasPreset` 把 scrim 放在图层数组最前）、`frameRender.drawFrameBase` 和 `saveImage`（`canvasScrim`）都把 scrim 放在照片之上、所有图层之下（已核对）；两阶段后照片文字成了 F 的像素，scrim 作为边框图层的第 0 层 overlay 改压在照片文字上（11.2 第 3 项）。
 
 输出一遍，拆图：F 按区域取整（`boxToPx`）、按 `panelBoundaries` 切片。
 
@@ -597,7 +597,7 @@ sharp 执行器：`plan.native` 非空时（没有照片图层、没有调色，
 | 照片阶段预览：裁剪、贴纸工具（工作区） | 保留今天的 `transformedPreview` 画布加 CSS `rotate`，旋转原点取 `View(c)`，矩阵全部来自 `Frames`；`CropOverlay`、`AngleRuler`、`StickerRegionOverlay` 是 DOM |
 | 边框阶段预览 | PR1c 起底图是一张画布：`composeFrame(成品照片预览栅格, plain, 边框文档)`，与导出同一函数；边框图层由 DOM 的 `TextCanvas` 画在 S4 上，没有遮罩；照片图层已是 F 的像素，不能选中。PR9 起换成输出计划的 view 目标 |
 | 拆图阶段预览 | 成品照片预览栅格加 `SplitOverlay`；分片缩略图从同一张栅格切（PR1d） |
-| 保存、快速保存、导出 | 没有输出文档：无照片图层、无调色时走 sharp，否则画布渲染成品照片；边框：全分辨率成品照片加 `composeFrame`，永远走画布；拆图见下一行。PR8 起统一为 `saveDocument(documentRef.current)`。照片阶段保存而边框文档还保留着时存什么，见第 11 节新问题 1 |
+| 保存、快速保存、导出 | 没有输出文档：无照片图层、无调色时走 sharp，否则画布渲染成品照片；边框：全分辨率成品照片加 `composeFrame`，永远走画布；拆图见下一行。PR8 起统一为 `saveDocument(documentRef.current)`。照片阶段保存而边框文档还保留着时，存带边框的那张（11.2 第 1 项） |
 | 拆图导出 | `canExportSplit()` 守卫，按钮、Enter、⌘S、测试后门共用；native：无照片图层、无调色时 `processAndSavePanels` 吃渲染端算好的整数（5.1）；canvas：全分辨率成品照片切片，编码走 worker（今天逐片在主线程 `canvasToBlob`，F18）；PR8 起每片一个计划目标 |
 | 「完成」 | PR1b 起不烘焙；「存为新版本并继续编辑」= 保存后用新文件重开（只在照片阶段） |
 | 边框模板缩略图、`frameUserTemplates.renderUserTemplate`、`frameRender.renderFrame` | PR1c 起画在小尺寸 F 上、从小尺寸 plain 取样（`sample` 参数）；PR8 起是输出计划的 thumbnail 目标 |
@@ -666,7 +666,7 @@ viewMatrix(view, frames, stageSize) => Affine        // fit(stage, W、S3 或 S4
 - 只有文档变化才推条目（`docEquals` 逐字段比较，可在拖动路径里跑）；只改视图（滚轮缩放）不推。
 - 上限各 80（同今天 `MAX_HISTORY`），条目是整份快照（同今天的 `{ state, layers }`）；每个实例的 API 沿用今天的名字：`apply`、`applyLayers`、`record`、`commitLayers`、`commitLayersCoalesced`、`flushLayerCommit`、`commitCurrent`、`undo`、`redo`，外加 `syncHistory`（已核对 `state/useEditorHistory.js` 的返回值）；PR6 换成 `useEditDocument` 时再统一改名。
 - 每个阶段一个头引用，`documentRef.current` 由两者拼成 `{ source, photo, output, encode }`。保存、LUT 调色、拆图都在动作发生时读它，不再把渲染时的 props 和 ref 混在一个保存上下文里（F21；按 F21 核实结论这不是用户可见 bug，而是结构隐患）。`renderCaughtUp` 保留为守卫，直到测试全部迁完。
-- 进入输出阶段时，输出历史以重新排版后的边框（或拆图的默认、保留区域）为基线。再次进入时是否保留上一次的输出历史，见第 11 节新问题 2。
+- 进入输出阶段时，输出历史以重新排版后的边框（或拆图的默认、保留区域）为基线。每次进入都重开输出历史，重新排版不算一步；撤销到基线就停，不退出阶段（11.2 第 2 项）。
 - 「重置」：照片阶段的重置恢复默认几何，保留 LUT 和照片图层；文字面板的重置只清照片图层；边框面板的重置清掉边框文档（输出历史里一步）；拆图的重置就是 `resetRegion`。照片阶段的重置碰不到输出文档。今天裁剪面板的重置会把拆图区域一起清掉（拆图状态在同一份基线快照里，已核对 `createInitialSnapshot` 与 `handleReset`），文字面板的重置会连边框图层和深度场一起删（已核对 `layerReset`）。
 - `canvas.preset`（今天的 `presetCanvasRef`）进输出文档，撤销时一起恢复，换照片时清掉。
 - 手写贴纸像素放内存 blob 仓库（sha1，PR6 新建 `doc/blobStore.js`），条目里只有引用，历史条目变轻（N8）。
@@ -677,10 +677,10 @@ viewMatrix(view, frames, stageSize) => Affine        // fit(stage, W、S3 或 S4
 - `enterOutput(kind)`：先冲掉照片阶段挂起的提交（`flushLayerCommit`、`flushWheelCommit`、`flushZoomSlider`）；等照片图层用到的字体加载完、贴纸图片解码完、有 `zPosition < 1` 的图层时等深度场；渲染成品照片的预览栅格（尺度取舞台尺寸 × dpr，不超过裁剪的像素尺寸，约 3 MP，两张栅格各约 13 MB，读代码报告估计 150 ms 以内，未实测）；边框调 `relayoutFrameDoc`（7.3），拆图取默认或保留的区域；最后切换阶段。
 - `backToPhoto()`（「返回改照片」）：冲掉输出阶段挂起的提交；边框图层用 `templateFromLayers` 的算法折成钉边（3.2「会话内的存法」），连同画布一起留在输出文档里；回到进入前的照片工具。再进入时 `relayoutFrameDoc` 用 `layersFromTemplate` 把它们放回。
 - 进入输出阶段的入口：工具栏的边框、拆图按钮；`applyFramePreset`；从访达拖进 logo（`handleLogoDrop` 先进边框阶段再放）；测试后门的 `setTool`。
-- 输出阶段里照片工具隐藏，旁路工具（抠贴纸、AI 重绘）也隐藏；工具栏只显示当前的输出工具和「返回改照片」（边框和拆图之间能否直接切换见第 11 节新问题 2）。照片图层在边框阶段是 F 的像素，不能选中。
+- 输出阶段里照片工具隐藏，旁路工具（抠贴纸、AI 重绘）也隐藏；工具栏只显示当前的输出工具和「返回改照片」（边框和拆图之间可以直接切换，另一个的设置本次会话里留着，保存时只存当前那个，11.2 第 2 项）。照片图层在边框阶段是 F 的像素，不能选中。
 - 剪贴板按阶段分开：照片图层不能粘贴成边框图层，反之亦然。
 - 边框阶段放 logo 和照片信息时照旧避开照片上的字：照片阶段导出照片图层在 F 里的外接框，和边框图层一起作为占用区。
-- 「存为新版本并继续编辑」只在照片阶段提供，而且永远只存成品照片、不带输出，即使「返回改照片」后边框文档还保留着：在输出阶段做或者带上边框，都等于把边框烘焙进新源的像素。重开后那份边框文档是丢掉还是带进新会话，并进第 11 节新问题 1。
+- 「存为新版本并继续编辑」只在照片阶段提供，而且永远只存成品照片、不带输出，即使「返回改照片」后边框文档还保留着：在输出阶段做或者带上边框，都等于把边框烘焙进新源的像素。重开后那份边框文档带进新会话，进入边框阶段时按新源重新排版（11.2 第 1 项）。
 - 「已编辑」标志：照片的几何、调色、图层与基线不同，或者输出文档非空。
 - 换照片时清掉两条历史、输出文档、成品照片缓存，阶段回到照片。
 - 工具栏分两组：照片（裁剪、LUT、文字、贴纸、AI 重绘）和输出（边框、拆图），中间一条分隔；`editorTools.js` 的每一行带 `stage`，`tool-<label>` 的 testid 不变。界面细节随 PR1c 出图再定。
@@ -708,7 +708,7 @@ viewMatrix(view, frames, stageSize) => Affine        // fit(stage, W、S3 或 S4
 
 - 裁剪面板的「应用」改为「完成」（en 与 zh-CN 文案；Enter 等同）：退出裁剪工具回到进入前的工具（首次进入则回到文字工具、不选中图层）。裁剪本来就在编辑状态里，所以不烘焙像素、不清历史，撤销能跨过它，画布、边框、拆图都保留。
 - 文字面板的「应用」去掉，两种模式都去（图层一直是活的）。边框模式下的「应用」今天也走 `handleTextApply`，把边框图层烧到 S1 上、落到画布外，是 F7、F8 的变体（读代码报告）。
-- 文字、LUT 工具显示裁剪结果（拍板第 8 项）：没有边框时不再显示留白；PR1c 起照片阶段任何时候都不显示留白。做法是用今天有留白时的「裁剪窗口」分支，留白为零，S2 预览画布在窗口里绕窗口中心旋转，所以 F28 的旋转原点问题从构造上消失。PR1b 里有边框时先保持今天的留白视图，等 PR1c 整个换掉。这是相对拍板（「完成」那个早期 PR 要让文字工具显示没有留白的裁剪结果）的偏差，理由是 PR1b 不另写一套临时的第二图层基准（照片图层按内容、边框图层按输出，却在同一个数组和同一条历史里），PR1c 就会删掉它；只影响 PR1b 合并到 PR1c 合并之间、开着边框的会话。待产品负责人确认，见 11.3。
+- 文字、LUT 工具显示裁剪结果（拍板第 8 项）：没有边框时不再显示留白；PR1c 起照片阶段任何时候都不显示留白。做法是用今天有留白时的「裁剪窗口」分支，留白为零，S2 预览画布在窗口里绕窗口中心旋转，所以 F28 的旋转原点问题从构造上消失。PR1b 里有边框时先保持今天的留白视图，等 PR1c 整个换掉。这是相对拍板（「完成」那个早期 PR 要让文字工具显示没有留白的裁剪结果）的偏差，理由是 PR1b 不另写一套临时的第二图层基准（照片图层按内容、边框图层按输出，却在同一个数组和同一条历史里），PR1c 就会删掉它；只影响 PR1b 合并到 PR1c 合并之间、开着边框的会话。产品负责人已接受这处偏差（11.3）。
 - 紧裁剪的清晰度靠简单的 ROI 栅格：按 S3 区域从 `sourceImage` 重采样，尺度为舞台尺寸 × dpr，档位按 √2，LRU 预算（建议 256 MB）；PR1c 的成品照片预览复用它。
 - LUT 缩略图底图先切到裁剪（4.5）。
 - 新文字落在裁剪结果中心（F22 的无留白情形）。
@@ -728,17 +728,17 @@ viewMatrix(view, frames, stageSize) => Affine        // fit(stage, W、S3 或 S4
   3. 普通边框图层（包括被用户挪过、已经脱离模板的层）按钉边放回（`layersFromTemplate`）；
   4. 对用户没改过颜色的层跑 `adaptFrameColors`。
   结果就是这一次输出历史的基线。
-- 换比例、换机模、换相机时同样走 `relayoutFrameDoc`（今天的 `relayoutCanvas`、`changeMockup`）。今天 `setCanvasPreset` 会把所有边框图层删掉，用户在边框工具里自己加的文字和 logo 也带 `fromPreset`，一起丢（已核对）；改为只替换模板层（按 `preset.id`），用户的边框图层保留（第 11 节新问题 6）。scrim overlay 也带上 `preset`：今天 `currentPreset` 靠任意一个带 `presetId` 的层找模板，只有 scrim 一层的模板找不到（读代码报告）。
+- 换比例、换机模、换相机时同样走 `relayoutFrameDoc`（今天的 `relayoutCanvas`、`changeMockup`）。今天 `setCanvasPreset` 会把所有边框图层删掉，用户在边框工具里自己加的文字和 logo 也带 `fromPreset`，一起丢（已核对）；改为只替换模板层（按 `preset.id`），用户的边框图层保留（11.2 第 6 项）。scrim overlay 也带上 `preset`：今天 `currentPreset` 靠任意一个带 `presetId` 的层找模板，只有 scrim 一层的模板找不到（读代码报告）。
 - 取样按 4.6。
 - 「返回改照片」保留边框文档；再进入时 F 重新渲染，边框按上面的步骤重排。
 
 **拆图**：
-- 输入是成品照片，文字和贴纸随之一起被切开；区域在 Fn 里，轴对齐，默认整张成品照片（拍板第 14b 项；预设面板比例时的取法和再进入时区域怎么办，见第 11 节新问题 5）。不再因为有图层而禁用；带边框、带留白的拆图不存在（拍板第 14c 项）。
+- 输入是成品照片，文字和贴纸随之一起被切开；区域在 Fn 里，轴对齐，默认整张成品照片（拍板第 14b 项；「自由」比例铺满整张，预设比例取最大居中区域，可以拖动；再进入时宽高比变化不超过 0.5% 就保留区域，否则重取默认，分片数和比例不变，11.2 第 5 项）。不再因为有图层而禁用；带边框、带留白的拆图不存在（拍板第 14c 项）。
 - `canExportSplit()`（PR0a 引入）由按钮、Enter、⌘S、测试后门共用。PR1d 起它的条件是：成品照片已渲染（字体、贴纸、深度场就绪）、有区域、分片数 ≥ 2、区域像素宽度 ≥ 分片数（否则主进程会抛错）、不在导出中。
 - native：没有照片图层、没有调色时走 `processAndSavePanels`，整数按 5.1 嵌进裁剪网格；canvas：全分辨率渲染一次成品照片再切片，编码走 worker；PR8 起每片一个计划目标（一张全局照片矩阵按整数偏移平移），分片无缝、内存只占一片、不撞 Chromium 的画布尺寸上限（上限没在代码里核对）。
 - 降采样的源按 2.5 处理。HEIC、PSD 在 PR8 让主进程读渲染端解码的那份（`editSourceFor`）之后走 native；在那之前保留今天「native 失败后才退回画布」的规则。
 
-**保存在各阶段的含义**：边框阶段保存带边框的图；拆图阶段导出分片；照片阶段保存而输出文档还保留着时存什么，见第 11 节新问题 1。
+**保存在各阶段的含义**：边框阶段保存带边框的图；拆图阶段导出分片；照片阶段保存而边框文档还保留着时存带边框的那张，头部写明当前的输出；当前输出是拆图时，照片阶段保存只存成品照片（11.2 第 1 项）。
 
 ### 7.4 保存时写 recipe（PR11）
 
@@ -780,7 +780,7 @@ viewMatrix(view, frames, stageSize) => Affine        // fit(stage, W、S3 或 S4
 ### 7.6 再次编辑（拍板第 11 项）
 
 - 打开有 `edit_source` 链接的资产时显示「由 <源> 编辑而来」，默认动作「从原图再次编辑」（拍板第 11 项的文案，en 与 zh-CN 都按它定）：打开源的渲染件，照片历史的基线取 `recipe.doc.photo`，输出历史的基线取 `recipe.doc.output`，快速保存路径设为该输出，保存时覆盖这个输出并更新 recipe。
-- 落在哪个阶段：没有输出 → 照片阶段；边框 → 边框阶段，照片是固定的，「返回改照片」可用；拆图 → 拆图阶段。拆图分片再次编辑后保存时重写整组还是另写一组，见第 11 节新问题 7。
+- 落在哪个阶段：没有输出 → 照片阶段；边框 → 边框阶段，照片是固定的，「返回改照片」可用；拆图 → 拆图阶段。拆图分片再次编辑后保存时另写一组，不动旧文件（11.2 第 7 项）。
 - 「编辑这个文件」：以该输出为新源开一份新文档，保存成它的 `<stem>_edited` 子版本（形成链）。
 - `source_changed`：横幅提示；宽高比相差在 0.5% 内几何照用，否则重置几何、保留图层和调色，并提示；边框在进入时照常重新排版（拍板第 17 项）。
 - 源缺失：只能「编辑这个文件」，并提供重新定位。
@@ -806,7 +806,7 @@ viewMatrix(view, frames, stageSize) => Affine        // fit(stage, W、S3 或 S4
 
 - 阶段对应：`crop_assets`、`add_text` 只碰照片阶段；`edit_asset` 跨两个阶段，几何和图层是照片阶段，`canvas.pad/bg` 是一份没有模板的边框；`apply_frame` 就是边框阶段。今天没有 MCP 拆图（40 个工具，e2e `08-mcp-http` 断言 40），Agent 碰不到拆图输出。
 - `edit_asset` 新增 `recipe` 参数（EditDocument v2 子集：照片部分加 `output.kind = "frame"`，经 `normalizeDoc`）；旧的简写参数经 `docFromAgentRecipe` 精确换算（3.4），字号仍是「转过的全幅宽的比例」、翻转仍是 S1 顺序，外部 Agent 的提示词不会失效（拍板第 13 项）。几何上 Agent 文档带 `overflow: true`，不给裁剪只给 `free_angle` 时仍输出与照片同尺寸、四角空着的图（JPEG 黑角，PNG 透明，同今天，3.4；拍板第 16 项）。返回值加 `outputKind`（同 7.4 的取值）。在 AfterFrame 做出来的版本上调 `edit_asset` 是链式的：它的坐标是那个文件的像素，源就是那个文件。
-- `apply_frame` 的输入是该资产的成品照片。普通资产是单位几何的照片文档，渲染件按 `editSourceFor` 取，RAW 不再失败。AfterFrame 做出来、带 recipe 的版本：推荐从原图按它 recipe 的照片部分重建，换上新的边框，原有的边框被替换，不会出现「框套框」；recipe 无法重放时（源缺失或变了、文档版本新于应用、有深度遮挡的图层但没有深度）退回「把文件当成照片直接加框」。结果加 `rebased` 与原因。拆图分片、版本栈挂在哪见第 11 节新问题 7。
+- `apply_frame` 的输入是该资产的成品照片。普通资产是单位几何的照片文档，渲染件按 `editSourceFor` 取，RAW 不再失败。AfterFrame 做出来、带 recipe 的版本：从原图按它 recipe 的照片部分重建，换上新的边框，原有的边框被替换，不会出现「框套框」；recipe 无法重放时（源缺失或变了、文档版本新于应用、有深度遮挡的图层但没有深度）退回「把文件当成照片直接加框」。结果加 `rebased` 与原因。拆图分片上 `apply_frame` 拒绝并给出清楚的错误；结果挂在原图的版本下（11.2 第 7 项）。
 - `apply_frame` 的选项（背景、比例、照片、机模）改成套模板之后作用在边框文档上的命令：`src/agent/frameOptions.js` 变成 `frameOptionsToCommands`，按编辑器的规则（`adaptFrameColors`、`readableTextColor`）给边框图层换色，而不是改模板元素的样式。
 - 纯色背景的两种写法：内置模板（`frameTemplates.js` 里全部 23 处）和改模板的 `withFrameOptions` 都写 `{ type: "solid", color }`，编辑器画布写 `{ mode: "solid", color }`（`components/BorderControls.jsx`），`generatePresetLayers` 把没有 `mode` 的模板背景转成 `{ color }`；`drawCanvasBackground` 只认 `mode` 和 `color`，所以三种都能画（已核对）。决定：模板格式不动，`normalizeDoc` 和 `applyTemplate` 读入时把 `type` 规范成 `mode`，文档里只出现 `mode`（3.1）；`frameOptions.js` 继续跟模板格式走。只改 `frameOptions.js` 会让 `apply_frame` 的输出和所有内置模板不一样，所以不那样修。
 - `crop_assets` 的输出也写只有几何的 recipe：矩形模式在主进程里拼文档；比例模式走 sidecar 的 `create_derived_crop`（Pillow），由它自己写链接（框在 S1n、方向为单位元），或者改走主进程。`saveGeometry` 返回实际用的是哪份源（转码件时记 `rendition = "transcode"` 和转码件的方向）。
@@ -826,7 +826,7 @@ viewMatrix(view, frames, stageSize) => Affine        // fit(stage, W、S3 或 S4
 
 依赖（不堆叠，所以下面每个箭头的前一个都要先合并进 main）：
 - PR0a 到 PR0d 互相独立，随时可发，但要赶在用到它们的 PR 之前：PR0a → PR1b（Enter 用 `canExportSplit`）；PR0c → PR2（PR2 改的是 PR0c 换过的深度键）；PR0d → PR1c、PR2（两者的 e2e 用 `sampleComposedPixel`）。PR0e 并入 PR1b、PR1c。
-- PR1 → PR1b → PR1c → PR1d。PR3 依赖 PR1b，可与 PR1c 并行开发（各自从 main 切）。PR2 依赖 PR1c（第 11 节新问题 8）。
+- PR1 → PR1b → PR1c → PR1d。PR3 依赖 PR1b，可与 PR1c 并行开发（各自从 main 切）。PR2 依赖 PR1c（11.2 第 8 项）。
 - PR5 依赖 PR1c：`docFromLegacy` 吃的是 PR1c 才有的照片、输出两份快照。
 - PR6 依赖 PR1c、PR1d（拆图的 `basis` 已在 PR1d 删掉）、PR2（羽化 PR2 还在 `useSceneDepth` 里，PR6 移走）、PR5。
 - PR7 依赖 PR6。
@@ -835,7 +835,7 @@ viewMatrix(view, frames, stageSize) => Affine        // fit(stage, W、S3 或 S4
 - PR11 依赖 PR8（`saveDocument`）；PR12 依赖 PR11；PR13 可选，依赖 PR9。
 
 为什么是这个顺序（目标是少写会被删的代码）：
-- PR1b 在 PR1c 之前：「完成」先删掉整团烘焙代码（`promoteBakedSource`、`handleTextApply`、`bakeCrop` 和它们周围的状态），PR1c 就不用把它们带进两条历史；PR1b 的裁剪窗口视图原样成为照片阶段的视图。PR1b 有边框时保留今天的留白视图，避免写一套临时的第二图层基准（相对拍板的偏差，11.3）。
+- PR1b 在 PR1c 之前：「完成」先删掉整团烘焙代码（`promoteBakedSource`、`handleTextApply`、`bakeCrop` 和它们周围的状态），PR1c 就不用把它们带进两条历史；PR1b 的裁剪窗口视图原样成为照片阶段的视图。PR1b 有边框时保留今天的留白视图，避免写一套临时的第二图层基准（相对拍板的偏差，已接受，11.3）。
 - PR1c 在 PR2 之前：PR2 只写 S3 一种遮罩投影，不写有留白的合成视图遮罩和 S4 的白边遮罩。
 - PR1d 在 PR1c 之后：PR1c 先把拆图挪进输出阶段（行为不变，仍切 S2、有图层时仍禁用），PR1d 再换它切的东西。
 - PR3 在 PR1b 之后：贴纸永远看不到烘焙过的源。
@@ -902,18 +902,18 @@ viewMatrix(view, frames, stageSize) => Affine        // fit(stage, W、S3 或 S4
 - 测试：
   - 新 e2e `129-output-stage.spec.js`：从工具栏和 `applyFramePreset` 进入边框阶段，照片工具隐藏、`setTool(照片工具)` 抛错，「返回改照片」可见；裁剪、加字、进边框、套 bar-id、改留白后撤销三次，边框没了，裁剪和照片文字不变；「返回改照片」后撤销能撤到文字；边框阶段里滚轮、横向滚动、空格拖动不改 `getState` 的裁剪和 `imageZoom`，Enter 什么都不写；边框保留时照片阶段不画留白、不画边框图层；照片阶段从访达拖进 logo 会进入边框阶段并放好。
   - 新 e2e `130-frame-finished-photo.spec.js`：照片阶段 1:1 裁剪、转 90°、强 LUT、一个标记文字，进边框套 bar-id；预览（`sampleComposedPixel`）和保存里的照片区域都等于不带边框保存同一份照片编辑（标记文字在内）；横条底色和边框文字像素严格等于模板颜色，即没被调色（P1）；保存用的是全分辨率成品照片（导出里照片区域的宽等于裁剪的像素宽，夹具 ≥ 3000 px，`getFinishedPhoto().full` 与之相等），进入阶段时内存里是预览档（`getFinishedPhoto().preview` 不超过舞台尺寸 × dpr），源文件夹和目录里没有多出文件；模糊、取色背景：照片边上放一大块白字，有字和没字两次保存的模糊留白相同，开 LUT 后留白颜色变化；边框文字自动配色不受照片文字影响；机模「屏幕」模板的显示屏上导出里有标记文字，并在屏幕边缘被裁掉；bar-id 缩略图的宽高比等于裁剪后的照片加横条。
-  - 新 e2e `131-frame-reentry.spec.js`：套 bar-full，改模板里型号文字的内容和颜色，拖动一个模板 logo，加一段自由的边框文字；返回改照片，裁成 4:5、转 90°，再进入：留白、底色、模板保留，模板层在横条里重新排版，改过的文字保留内容和样式（拍板第 17 项），拖过的 logo 钉在原来的边上、不再跟模板走，自由文字还在；套着模板换比例、换机模时，用户加的边框文字和 logo 保留（第 11 节新问题 6）。
-  - 新 e2e `132-frame-no-depth.spec.js`：载入测试深度场，边框 logo 没有深度滑杆，保存出的边框文字和 logo 在近处也不被遮挡；同一会话里照片文字在成品照片里照样被遮挡；overlay-exif 的 scrim 压在照片文字上的像素按第 11 节新问题 3 的结论断言。
-  - `28-mcp-render` 新用例：`edit_asset` 只给 `canvas.scrim`、不给留白，以及 scrim 加留白加留白里的说明文字，两种输出都与今天相同（scrim 在照片之上、文字之下，说明文字在留白里），守住 `handleEdit` 走的旧签名，PR8 换实现时这个用例按新问题 3、4 的结论改。
+  - 新 e2e `131-frame-reentry.spec.js`：套 bar-full，改模板里型号文字的内容和颜色，拖动一个模板 logo，加一段自由的边框文字；返回改照片，裁成 4:5、转 90°，再进入：留白、底色、模板保留，模板层在横条里重新排版，改过的文字保留内容和样式（拍板第 17 项），拖过的 logo 钉在原来的边上、不再跟模板走，自由文字还在；套着模板换比例、换机模时，用户加的边框文字和 logo 保留（11.2 第 6 项）。
+  - 新 e2e `132-frame-no-depth.spec.js`：载入测试深度场，边框 logo 没有深度滑杆，保存出的边框文字和 logo 在近处也不被遮挡；同一会话里照片文字在成品照片里照样被遮挡；overlay-exif 的 scrim 压在照片文字上的像素按 11.2 第 3 项断言（scrim 压在照片文字上）。
+  - `28-mcp-render` 新用例：`edit_asset` 只给 `canvas.scrim`、不给留白，以及 scrim 加留白加留白里的说明文字，两种输出都与今天相同（scrim 在照片之上、文字之下，说明文字在留白里），守住 `handleEdit` 走的旧签名，PR8 换实现时这个用例按 11.2 第 3、4 项改（scrim 压在照片文字上；留白里的说明文字转成边框图层，输出不变）。
   - 单测：`renderPhoto` 在不转向、无角度时与今天无留白的 `saveImage` 逐字节相同，其余情况 ≤ 1 级灰度；没有照片图层时 `composeFrame(renderPhoto(…))` 等于今天有留白的保存；两条历史不会跨阶段撤销，「返回改照片」保留输出历史的头。
-  - 重写或更新（意图变化在 PR 里说明）：`21-canvas-pad` 整个 describe（留白只在边框阶段设；「加底边后文字仍在照片中心」和「留白撤销重做不漂移」改成导出检查：多次改留白和撤销重做后照片文字的质心仍在照片矩形中心，照片历史不变；「加边框后滚轮仍改变视图」改为只断言视图、历史长度不变；拖动平移改在边框阶段做）、`54-frame-user-templates`（「边框和文字工具各列自己的图层」改为：照片阶段不显示边框，重新进入后边框还在；「预设加自己的文字存成模板」改走 `backToPhoto`）、`19-editor-layers`（「套边框是一步原子撤销」用当前阶段的历史字段，并断言照片历史长度不变；「快速连续编辑合成一步」先 `backToPhoto`；scrim 用例从 `frameLayers` 读）、`56-brand-logos`（离开再进入改走 `backToPhoto`）、`80-frame-backgrounds`（hook；「文字背景圆角」先 `backToPhoto`，保存内容按第 11 节新问题 1）、`100-frame-mockup`（hook；「换比例后模板文字仍在画布上」的 id 变化断言换成位置断言，因为按拍板第 17 项重排可以保留 id）、`20-frame`（后门进入阶段；保存按全分辨率渲染成品照片，断言宽 3000）、`55-personal-logos`（F 的比例，没有裁剪的夹具上数值不变）、`114-text-apply-frame-font`（加边框阶段的用例：在裁剪工具里加字后马上进边框，预览和保存都用它自己的字体）、`33-split`、`58-edit-add-to-folder`、`68-remembered-choices`（`setTool("split")` 进入输出阶段；58 在拆图之后调 `setTool("ai")` 前先 `backToPhoto`）、`e2e-web/03-web-split`（入口）、`18-editor-transform`、`103-focus-rings`、`111-canvas-save-worker`、`06-save`。
-- 行为（拍板，加第 11 节待定的几项）：编辑器分两个阶段，输出阶段里照片工具不可用；撤销按阶段；文字工具从不显示留白；边框预览（模糊、取色、机模、模板缩略图、边框文字配色）来自调过色、拉直过的照片；机模屏幕上能看到照片上的字；边框图层不受深度遮挡；照片文字被裁在照片边上（新问题 4）；scrim 压在照片文字上（新问题 3）；换比例、换机模时保留用户自己的边框文字和 logo（新问题 6）；「返回改照片」保留边框并在再进入时重排（拍板第 17 项）；换到下一张照片不再沿用上一张的模板默认值。
+  - 重写或更新（意图变化在 PR 里说明）：`21-canvas-pad` 整个 describe（留白只在边框阶段设；「加底边后文字仍在照片中心」和「留白撤销重做不漂移」改成导出检查：多次改留白和撤销重做后照片文字的质心仍在照片矩形中心，照片历史不变；「加边框后滚轮仍改变视图」改为只断言视图、历史长度不变；拖动平移改在边框阶段做）、`54-frame-user-templates`（「边框和文字工具各列自己的图层」改为：照片阶段不显示边框，重新进入后边框还在；「预设加自己的文字存成模板」改走 `backToPhoto`）、`19-editor-layers`（「套边框是一步原子撤销」用当前阶段的历史字段，并断言照片历史长度不变；「快速连续编辑合成一步」先 `backToPhoto`；scrim 用例从 `frameLayers` 读）、`56-brand-logos`（离开再进入改走 `backToPhoto`）、`80-frame-backgrounds`（hook；「文字背景圆角」先 `backToPhoto`，保存内容按 11.2 第 1 项（存带边框的那张））、`100-frame-mockup`（hook；「换比例后模板文字仍在画布上」的 id 变化断言换成位置断言，因为按拍板第 17 项重排可以保留 id）、`20-frame`（后门进入阶段；保存按全分辨率渲染成品照片，断言宽 3000）、`55-personal-logos`（F 的比例，没有裁剪的夹具上数值不变）、`114-text-apply-frame-font`（加边框阶段的用例：在裁剪工具里加字后马上进边框，预览和保存都用它自己的字体）、`33-split`、`58-edit-add-to-folder`、`68-remembered-choices`（`setTool("split")` 进入输出阶段；58 在拆图之后调 `setTool("ai")` 前先 `backToPhoto`）、`e2e-web/03-web-split`（入口）、`18-editor-transform`、`103-focus-rings`、`111-canvas-save-worker`、`06-save`。
+- 行为（拍板，含 11.2 第二轮的几项）：编辑器分两个阶段，输出阶段里照片工具不可用；撤销按阶段；文字工具从不显示留白；边框预览（模糊、取色、机模、模板缩略图、边框文字配色）来自调过色、拉直过的照片；机模屏幕上能看到照片上的字；边框图层不受深度遮挡；照片文字被裁在照片边上（11.2 第 4 项）；scrim 压在照片文字上（11.2 第 3 项）；换比例、换机模时保留用户自己的边框文字和 logo（11.2 第 6 项）；「返回改照片」保留边框并在再进入时重排（拍板第 17 项）；换到下一张照片不再沿用上一张的模板默认值。
 
 ### PR1d 拆图成为成品照片上的单向输出（F16 收尾、N5、F12 的拆图缩略图（N13）、N17、F17 与 F18 的拆图部分、N9 的拆图部分）
 - 依赖：PR1c（输出阶段外壳）、PR1（`boxToPx`、`sharpLattice`、`rasterize`）。
 - 文件：
   - `EditorOverlay.jsx`：删 `splitBlockedReason`（连同 en、zh-CN 的 `split.layersBlocked`、`SplitPanel` 的 `blockedReason` 属性和 `split-blocked` 提示）；`splitSourceDims` 换成 `finishedDims`（`rasterize(frames, 1).size`，也就是 native 网格和画布渲染用的同一组整数）；尺寸标签的拆图分支改用 `SplitPanel` 显示的同一批分片算（今天取整方式和导出不同，可能差 1 px，还基于没裁剪的照片）；删 `splitCenter` 和拆图里的 CSS 旋转；拆图视图是成品照片预览栅格，字体、贴纸、深度场到了就重渲。
-  - `state/useSplitTool.js`：边界是成品照片在屏幕上的矩形（宽高比取 `finishedDims`）；删 `basis`；区域存 Fn；第一次进入时取默认，再进入的规则按第 11 节新问题 5。
+  - `state/useSplitTool.js`：边界是成品照片在屏幕上的矩形（宽高比取 `finishedDims`）；删 `basis`；区域存 Fn；第一次进入时取默认，再进入时宽高比变化不超过 0.5% 就保留区域，否则重取默认（11.2 第 5 项）。
   - `splitMath.js`：去掉所有 `freeAngle` 参数（`fitSplitRect` 变成轴对齐的先缩后夹，不再 import `cropExtentForAngle`）；`regionToPixels` 换成 `boxToPx`。
   - `components/SplitPanel.jsx`：缩略图切自成品照片预览栅格（今天切的是未调色、未拉直的 `transformedPreview`，开 LUT 或拉直时和导出不一样，已核对），`sourceDims` 是 `finishedDims`，覆盖率是成品照片的百分比。
   - `state/useSplitExport.js`：`canExportSplit` 去掉「有图层、留白」，加上「成品照片已渲染」；native 条件改为没有照片图层、没有调色，整数按 5.1 嵌进裁剪网格；画布路径全分辨率渲染一次成品照片再切片，用 `render/encodeCanvas.js` 的 worker 编码；降采样规则覆盖每一条画布路径。
@@ -921,11 +921,11 @@ viewMatrix(view, frames, stageSize) => Affine        // fit(stage, W、S3 或 S4
   - `state/editorStateModel.js`：拆图状态进输出模型，没有 `basis`。
   - 测试后门：6.5 的 PR1d 一条。
   - `docs/split-carousel-plan.md`（拆图忽略裁剪、不带图层）和 `docs/lut-plan.md`（Apply 之后画布路径支持拆图）里过时的说法，在这个 PR 里改掉。
-- 测试：`33-split` 的「拉直过的照片也能无缝拆」重写（今天它其实没设角度）：tag 6 夹具加转 90°、翻转、拉直 7°、裁剪，分片拼起来等于同一张成品照片的单张保存（native 平均差 ≤ 1 级，canvas ≤ 2 级），分片宽度差 ≤ 1，高度相同；PR0a 的 Enter 用例按上面改；HEIC 用例的注释更新。新 e2e `133-split-finished-photo.spec.js`：文字、贴纸、overlay 加 LUT 后拆图，没有禁用提示，导出里有这些图层，文字像素保持图层颜色（不调色）而照片像素调过色，分片拼起来等于成品照片的保存；深度遮挡的区域在分片里露出照片；先裁剪再拆图，默认区域和自动分片数按裁剪后的尺寸，`split-panel-size` 等于文件尺寸；开 LUT 和角度时缩略图像素等于成品照片预览的对应像素；阶段流程（「返回改照片」保留比例、分片数、区域，改裁剪比例后按新问题 5 的规则，拆图里撤销撤不到裁剪，照片阶段的重置不动拆图设置，边框与拆图互斥）；Enter、⌘S 只在 `canExportSplit` 时导出；同一份只有几何的文档 native 与强制 canvas 的分片尺寸、位置相同、平均差 ≤ 1 级，含裁剪加角度，加一个文字图层就走 canvas（`lastPath`）；HEIC 加文字；降采样的源加文字图层时按约定提示，绝不悄悄导出预览尺寸的分片；RAW 进 LUT 工具换渲染件再回拆图，区域不变（N5）。另有：`e2e-web/03-web-split` 改入口并加一个带文字的拆图；`electron/ipc/saveFile.test.js` 用嵌进裁剪网格的整数 `extract` 切出的结果等于从成品照片栅格里切 R，`bounds` 不一致时拒绝；`splitMath.test.js` 去掉角度（删「旋转外接框放不下时缩小区域」那条），加一条和尺寸标签共用的 `boxToPx` 分片测试；`state/splitFallback.test.js` 扩到降采样规则覆盖每条画布路径（PR8 让 native 读解码那份之后整个删掉）；`58`、`68`。
-- 行为（拍板第 14b、14c 项）：拆图切成品照片（裁剪、拉直、LUT、照片图层都在）；不再因为图层禁用；默认区域是整张成品照片（预设面板比例时按新问题 5）；边缘分片可能挪 1 px（`boxToPx`）；有图层时 Enter 也导出。
+- 测试：`33-split` 的「拉直过的照片也能无缝拆」重写（今天它其实没设角度）：tag 6 夹具加转 90°、翻转、拉直 7°、裁剪，分片拼起来等于同一张成品照片的单张保存（native 平均差 ≤ 1 级，canvas ≤ 2 级），分片宽度差 ≤ 1，高度相同；PR0a 的 Enter 用例按上面改；HEIC 用例的注释更新。新 e2e `133-split-finished-photo.spec.js`：文字、贴纸、overlay 加 LUT 后拆图，没有禁用提示，导出里有这些图层，文字像素保持图层颜色（不调色）而照片像素调过色，分片拼起来等于成品照片的保存；深度遮挡的区域在分片里露出照片；先裁剪再拆图，默认区域和自动分片数按裁剪后的尺寸，`split-panel-size` 等于文件尺寸；开 LUT 和角度时缩略图像素等于成品照片预览的对应像素；阶段流程（「返回改照片」保留比例、分片数、区域，改裁剪比例后按 11.2 第 5 项的规则，拆图里撤销撤不到裁剪，照片阶段的重置不动拆图设置，边框与拆图互斥）；Enter、⌘S 只在 `canExportSplit` 时导出；同一份只有几何的文档 native 与强制 canvas 的分片尺寸、位置相同、平均差 ≤ 1 级，含裁剪加角度，加一个文字图层就走 canvas（`lastPath`）；HEIC 加文字；降采样的源加文字图层时按约定提示，绝不悄悄导出预览尺寸的分片；RAW 进 LUT 工具换渲染件再回拆图，区域不变（N5）。另有：`e2e-web/03-web-split` 改入口并加一个带文字的拆图；`electron/ipc/saveFile.test.js` 用嵌进裁剪网格的整数 `extract` 切出的结果等于从成品照片栅格里切 R，`bounds` 不一致时拒绝；`splitMath.test.js` 去掉角度（删「旋转外接框放不下时缩小区域」那条），加一条和尺寸标签共用的 `boxToPx` 分片测试；`state/splitFallback.test.js` 扩到降采样规则覆盖每条画布路径（PR8 让 native 读解码那份之后整个删掉）；`58`、`68`。
+- 行为（拍板第 14b、14c 项）：拆图切成品照片（裁剪、拉直、LUT、照片图层都在）；不再因为图层禁用；默认区域是整张成品照片（预设面板比例时取最大居中区域，11.2 第 5 项）；边缘分片可能挪 1 px（`boxToPx`）；有图层时 Enter 也导出。
 
 ### PR2 深度跟随编辑（用户报告的 bug：F1、F2、F3、F24、F25，N6）
-- 依赖：PR1c（遮罩只投影到 S3；第 11 节新问题 8）、PR0c（深度键）、PR0d（`sampleComposedPixel`）。
+- 依赖：PR1c（遮罩只投影到 S3；11.2 第 8 项）、PR0c（深度键）、PR0d（`sampleComposedPixel`）。
 - 先测：用现有工具跑 tag 6 的 JPEG 和带 irot 的 HEIC，把结果（S0 还是 S1）写进 PR 描述。
 - 文件：
   - `native/compute-depth.swift`：正立 CGImage 输入、stdout JSON 声明空间。
@@ -978,7 +978,7 @@ viewMatrix(view, frames, stageSize) => Affine        // fit(stage, W、S3 或 S4
 ### PR8 两遍渲染计划覆盖所有输出（F11、F17、F18、F20、F31、N9、N18）
 - 依赖：PR7，也直接用到 PR1d、PR2、PR3（第 9 节「依赖」）。
 - 文件：新 `render/renderPlan.js`（`planPhoto`、`planOutput`）、`render/executePlan.js`、`render/saveDocument.js`（`render/saveImage.js` 删除或变成薄包装）、`render/encodeOutput.js`（`encodeCanvas` 加 quality；WebP 目标把原始 RGBA 交给 sharp 只编码一次，不先编一张全尺寸 PNG 再过 IPC）；`render/finishedPhoto.js`、`render/composeFrame.js` 改为执行计划；`frameRender.renderFrame`、`frameUserTemplates.renderUserTemplate`、`useFrameTool` 的缩略图改走输出计划的 thumbnail 目标；`frameRender` 的 `adjust` 和自适应对比由 `applyTemplate` 算好写进图层（4.6）；`apply_frame`、`crop_assets` 的源走 `editSourceFor` / `withRawHdPreviews`；Agent 文档的 `overflow`（3.4）；降采样的源按预览档处理（2.5）；`electron/ipc/saveFile.js` 的 `processAndSave` 接受计划整数与 quality；`state/useSplitExport.js` 的画布路径改成每片一个计划目标，主进程读渲染端解码的那份后 HEIC、PSD 走 native，删 `SHARP_UNREADABLE_FAMILIES`、`canvasFallbackAllowed` 和 `state/splitFallback.test.js`；`src/agent/renderBridge.js`（`handleEdit` 经 `docFromAgentRecipe` 走 `saveDocument`，删掉 `saveEditedImage` 的旧签名和 `canvasScrim` 参数；`handleFrame` 在资产的成品照片上建边框文档、走 `saveDocument`，拼图走 `encodeOutput`）；`src/agent/frameOptions.js` 变成 `frameOptionsToCommands`，纯色背景按 7.9 的格式决定（`normalizeDoc`、`applyTemplate` 读入时 `type` → `mode`）；`electron/mcp/tools/render.js` 给 `edit_asset`、`apply_frame` 的 inputSchema 加 `quality`（今天两者都没有这个参数，`handleEdit` 解构出的 `quality` 永远是 undefined），经 `askRenderer` 转给渲染端，`electron/mcp/toolSchemas.test.js` 覆盖它；新 `src/components/editor/editSource.js`（从 `EditorOverlay` 的 `resolvedSourcePath` 移出 `editSourceFor(item)`）；`renderPhotoRegion` 并入 photo-only 目标。
-- 测试：vitest `render/renderPlan.test.js` 快照（5.4 第 2 条）；`electron/ipc/saveFile.test.js` 扩展角度、贴边、中心网格断言；`src/agent/frameOptions.test.js` 重写，与编辑器边框面板的结果一致；e2e `06-save`、`107-straighten-save`（收紧为标记位置加平均差 ≤ 1 级）、`111-canvas-save-worker`、`33-split`、`67-lut`、`80-frame-backgrounds`、`100-frame-mockup`、`54-frame-user-templates`、`20-frame`、`28-mcp-render`（新增 RAW 的 `edit_asset`、`apply_frame`，新的 `quality` 参数改变文件大小；不给裁剪只给 `free_angle` 时输出与今天相同：与照片同尺寸，JPEG 四角是黑的，`format: "png"` 时四角透明；留白里的说明文字有像素断言，按第 11 节新问题 4 的结论；PR1c 加的 scrim 用例按新问题 3 的结论改）、`26-mcp-parity`、`09-agent-bridge`、`27-agent-mcp`、`108-mcp-crop-heic`（新增 RAW 的 `crop_assets`）、`112-text-save-font`、`63-save-dialog`（WebP 只编码一次）。
+- 测试：vitest `render/renderPlan.test.js` 快照（5.4 第 2 条）；`electron/ipc/saveFile.test.js` 扩展角度、贴边、中心网格断言；`src/agent/frameOptions.test.js` 重写，与编辑器边框面板的结果一致；e2e `06-save`、`107-straighten-save`（收紧为标记位置加平均差 ≤ 1 级）、`111-canvas-save-worker`、`33-split`、`67-lut`、`80-frame-backgrounds`、`100-frame-mockup`、`54-frame-user-templates`、`20-frame`、`28-mcp-render`（新增 RAW 的 `edit_asset`、`apply_frame`，新的 `quality` 参数改变文件大小；不给裁剪只给 `free_angle` 时输出与今天相同：与照片同尺寸，JPEG 四角是黑的，`format: "png"` 时四角透明；留白里的说明文字有像素断言，按 11.2 第 4 项（转成边框图层，输出不变）；PR1c 加的 scrim 用例按 11.2 第 3 项改）、`26-mcp-parity`、`09-agent-bridge`、`27-agent-mcp`、`108-mcp-crop-heic`（新增 RAW 的 `crop_assets`）、`112-text-save-font`、`63-save-dialog`（WebP 只编码一次）。
 - 行为：拉直导出最多 1 px 的对齐变化；WebP 只编码一次；`edit_asset`、`apply_frame` 新增 `quality` 参数，RAW 可用；`apply_frame` 按编辑器的规则给边框文字换色。
 
 ### PR9 照片阶段预览走计划（F19、F31 预览侧）
@@ -997,8 +997,8 @@ viewMatrix(view, frames, stageSize) => Affine        // fit(stage, W、S3 或 S4
   - Electron：`electron/sidecar/commands.js`、`electron/ipc/assets.js`（`quickRegister(savePath, originPath, { collageSourceIds, editRecipe })` 写临时文件）、新 `electron/ipc/editAssets.js`、`shared/ipcChannels.mjs`、`src/api` 的浏览器垫片（无目录时门控掉）；`src/components/CollageOverlay.jsx` 的两处调用和 `src/agent/renderBridge.js` 的 `handleCollage` 改用选项对象。
   - 渲染端：`saveDocument`、拆图分片（`file.panel`、`batchId`）、`renderBridge` 传信封（`handleEdit` 只注册一次）；Inspector 与灯箱的「从原图再次编辑」控件（常驻可见，en 与 zh-CN 文案）；编辑器载入 recipe，两条历史各取基线，落在对应的阶段（7.6）。
   - MCP：`electron/mcp/tools/render.js`（`edit_asset` 加 `recipe`、返回 `outputKind`；`apply_frame` 按 7.9 重建或退回直接加框，返回 `rebased`）、`electron/mcp/tools/browse.js`（新工具 `get_edit_recipe`，`get_asset` 加摘要）、`electron/mcp/tools/assets.js`（`crop_assets` 矩形模式写 recipe）、`electron/mcp/saveGeometry.js`（返回实际用的源）、`electron/mcp/server.js`、`electron/mcp/tools/app.js`；更新 `docs/agent-native-mcp.md`，`docs/README.md` 索引里 agent-native-mcp.md 那一行的工具数同步改成 41。
-- 测试：新 `tests/test_edit_recipe.py`（更新、覆盖、RAW 原件、删除级联、大小上限、错误 kind、同一输出换个源再存只剩一行、输出等于源时不写链接、`edit_recipe=None` 不碰已有链接、旧版本 recipe 经 `migrateDoc` 能打开；输出为边框、拆图的 recipe 原样存取；带拼图 id 又带 recipe 的 quick-register；同一路径再存保留 asset_id、只有一行；比例模式写只有几何的 recipe）；`editAssets` 单测（库贴纸、我的 logo 都复制进来，删掉库贴纸后 recipe 仍能渲染）；`apiSurface`、`ipcChannels` 一致性；`toolSchemas.test` 覆盖新参数；新 e2e `127-edit-recipe.spec.js`（裁剪加 LUT 加文字加手写贴纸保存，链接存在，「从原图再次编辑」恢复 `getDocument()`（除 id 与路径外深相等），再保存覆盖同一文件并更新链接；带边框的保存再次编辑时落在边框阶段，「返回改照片」改裁剪再保存，边框重新排版，更新的是同一个输出；只有照片的输出在照片阶段再次编辑；拆图导出写 N 行、共用文档和 batchId，分片再次编辑落在拆图阶段）；新 e2e `134-mcp-two-stage.spec.js`（`edit_asset` 带裁剪、照片内文字、留白里的说明文字和留白，`get_edit_recipe` 给出照片部分和边框部分；`edit_asset` 之后在它的输出上 `apply_frame`，recipe 的源是原图、`rebased: true`、照片区域与编辑输出一致；连续两次 `apply_frame` 第二次替换边框；在 recipe 里有大块白字的资产上用模糊、取色背景，留白等于没有这段字的照片，机模屏幕上能看到字；在拆图分片上 `apply_frame` 按新问题 7 的结论；`show_in_app` 打开 `apply_frame` 的输出时落在边框阶段，保存覆盖同一路径、同一 asset_id、只有一行）；`08-mcp-http`（工具数改为 41，有意的变化）、`06-save`、`58-edit-add-to-folder`、`63-save-dialog`、`74-version-navigation`、`28-mcp-render`、`27-agent-mcp`。
-- 行为（拍板第 11、13 项）：目录为每次新保存存 recipe；打开编辑过的版本默认「从原图再次编辑」，并落在对应的阶段；旧输出不回填；`apply_frame` 在 AfterFrame 版本上替换而不叠加边框（新问题 7）；新增 `get_edit_recipe`。
+- 测试：新 `tests/test_edit_recipe.py`（更新、覆盖、RAW 原件、删除级联、大小上限、错误 kind、同一输出换个源再存只剩一行、输出等于源时不写链接、`edit_recipe=None` 不碰已有链接、旧版本 recipe 经 `migrateDoc` 能打开；输出为边框、拆图的 recipe 原样存取；带拼图 id 又带 recipe 的 quick-register；同一路径再存保留 asset_id、只有一行；比例模式写只有几何的 recipe）；`editAssets` 单测（库贴纸、我的 logo 都复制进来，删掉库贴纸后 recipe 仍能渲染）；`apiSurface`、`ipcChannels` 一致性；`toolSchemas.test` 覆盖新参数；新 e2e `127-edit-recipe.spec.js`（裁剪加 LUT 加文字加手写贴纸保存，链接存在，「从原图再次编辑」恢复 `getDocument()`（除 id 与路径外深相等），再保存覆盖同一文件并更新链接；带边框的保存再次编辑时落在边框阶段，「返回改照片」改裁剪再保存，边框重新排版，更新的是同一个输出；只有照片的输出在照片阶段再次编辑；拆图导出写 N 行、共用文档和 batchId，分片再次编辑落在拆图阶段）；新 e2e `134-mcp-two-stage.spec.js`（`edit_asset` 带裁剪、照片内文字、留白里的说明文字和留白，`get_edit_recipe` 给出照片部分和边框部分；`edit_asset` 之后在它的输出上 `apply_frame`，recipe 的源是原图、`rebased: true`、照片区域与编辑输出一致；连续两次 `apply_frame` 第二次替换边框；在 recipe 里有大块白字的资产上用模糊、取色背景，留白等于没有这段字的照片，机模屏幕上能看到字；在拆图分片上 `apply_frame` 按 11.2 第 7 项（拒绝并报错）；`show_in_app` 打开 `apply_frame` 的输出时落在边框阶段，保存覆盖同一路径、同一 asset_id、只有一行）；`08-mcp-http`（工具数改为 41，有意的变化）、`06-save`、`58-edit-add-to-folder`、`63-save-dialog`、`74-version-navigation`、`28-mcp-render`、`27-agent-mcp`。
+- 行为（拍板第 11、13 项）：目录为每次新保存存 recipe；打开编辑过的版本默认「从原图再次编辑」，并落在对应的阶段；旧输出不回填；`apply_frame` 在 AfterFrame 版本上替换而不叠加边框（11.2 第 7 项）；新增 `get_edit_recipe`。
 
 ### PR12 粘贴编辑与模板片段（重启 #89；F30 收尾）
 - 依赖：PR11。
@@ -1015,7 +1015,7 @@ viewMatrix(view, frames, stageSize) => Affine        // fit(stage, W、S3 或 S4
 - **范围**：十几个顺序 PR 都要动 1619 行的 `EditorOverlay.jsx` 和约 30 个金标准 e2e。缓解：`docFromLegacy`、`legacyFromDoc` 适配器与 `getState()` 推导字段让每步只换一个使用方；每步都能单独发布。
 - **PR1c 是最大的一步**：阶段外壳、两条历史、成品照片渲染、边框改吃成品照片，外加十几个 spec 的重写。缓解：先落 `renderPhoto` 与今天保存逐字节相同的单测，再换使用方；测试后门在输出阶段里对照片工具抛错，旧 spec 会响亮地失败；hook 名字保留，断言含义不变。
 - **顺序依赖**：不能堆叠，每步合并后才切下一步，整体周期长；PR0a 到 PR0d 随时可发，但要赶在用到它们的 PR 之前（PR0a 在 PR1b 前，PR0d 在 PR1c 前，PR0c 在 PR2 前）；PR3 在 PR1b 之后可与 PR1c 并行开发。
-- **深度修复推迟**：用户报告的深度问题排在 PR1、PR1b、PR1c 之后（第 11 节新问题 8）。
+- **深度修复推迟**：用户报告的深度问题排在 PR1、PR1b、PR1c 之后（11.2 第 8 项）。
 - **成品照片的时延与内存**：预览档约 3 MP，两张栅格各约 13 MB，进入输出阶段估计 150 ms 以内（读代码报告的估算，未实测，PR1c 用 `scripts/bench-editor/` 量）；全分辨率保存时按 5.1 不同时留两张整幅栅格；有图层或 LUT 的全景图拆图走画布路径，会碰到 Chromium 的画布尺寸和面积上限（没在代码里核对），PR8 的逐片目标之前要给清楚的报错，不能悄悄导出预览尺寸。
 - **字体、贴纸未就绪**：成品照片要等字体和贴纸图片，渲染后查陈旧结果（4.1）；否则输出阶段里的照片文字会是回退字体。
 - **预览观感与性能（PR9）**：照片阶段的预览从 DOM 加 CSS 换成画布，2200 px 预览、dpr 2、拖动时重画。缓解：底图与图层分层缓存，拖动只重画图层层；`scripts/bench-editor/` 前后对比；一致性 spec 先绿再删旧组件。
@@ -1030,7 +1030,7 @@ viewMatrix(view, frames, stageSize) => Affine        // fit(stage, W、S3 或 S4
 - **测试 API 依赖**：大量 spec 读 `cropRect`、`displayLayers`、`imageRect` 等内部字段；推导字段保留到最后一个迁移 PR，断言只改写成文档术语，不弱化。
 - **Web 外壳**：没有目录、没有原生路径；`shared/` 模块保持无 DOM，持久化与原生路径用 `api.has()`、能力门控。Web 上带文字的拆图走画布路径、以下载形式输出，`e2e-web/03` 覆盖。
 
-## 11. 拍板结果与新的开放问题
+## 11. 拍板结果
 
 ### 11.1 已拍板（2026-12-01）
 
@@ -1042,7 +1042,7 @@ viewMatrix(view, frames, stageSize) => Affine        // fit(stage, W、S3 或 S4
 | 成品照片 | 照片阶段的渲染结果，只在内存里，不落盘 | 7.3；`render/finishedPhoto.js` |
 | 撤销按阶段 | 输出阶段的撤销碰不到照片编辑 | 6.3；两个历史实例 |
 | 返回改照片 | 保留输出设置；再进入时按新的成品照片重新排版 | 7.3 的 `relayoutFrameDoc`、7.7 |
-| 「完成」提前 | 紧跟 PR1，原 PR10 并入 PR1b；同一 PR 让文字工具显示没有留白的裁剪结果，并加简单的 ROI | 第 9 节顺序；深度、贴纸从不面对烘焙过的源。无留白的裁剪结果视图：PR1b 在没有边框时做，有边框时随 PR1c（相对拍板的偏差，待确认，见 11.3） |
+| 「完成」提前 | 紧跟 PR1，原 PR10 并入 PR1b；同一 PR 让文字工具显示没有留白的裁剪结果，并加简单的 ROI | 第 9 节顺序；深度、贴纸从不面对烘焙过的源。无留白的裁剪结果视图：PR1b 在没有边框时做，有边框时随 PR1c（相对拍板的偏差，已接受，见 11.3） |
 | 1 「应用」的终态 | 裁剪的「应用」改为不烘焙的「完成」（撤销可跨过）；去掉文字面板的「应用」；另有可选的「存为新版本并继续编辑」 | 7.2；PR1b |
 | 2 过渡期修复 | 不做，PR4 取消 | 7.1；PR4 只留标题 |
 | 3 图层跟随转向与镜像 | 照片图层的位置跟随，字形正立、不镜像，倾斜不变 | 3.2、3.3；PR7 |
@@ -1050,7 +1050,7 @@ viewMatrix(view, frames, stageSize) => Affine        // fit(stage, W、S3 或 S4
 | 5 转向保留裁剪 | 转向时保留裁剪框与拉直角 | `turnGeometry`；PR7 |
 | 6 翻转按钮 | 按屏幕轴镜像，取反拉直角，改为一次性动作 | `mirrorGeometry`；PR7 |
 | 7 滚轮 | 滚轮、捏合缩放只改视图，不进撤销；裁剪工具之外横向滚动只平移视图 | 6.2；PR6（输出阶段 PR1c 起就只动视图） |
-| 8 视图 | 工具显示裁剪结果（照片阶段从此不显示留白）；LUT 缩略图显示裁剪后的内容 | PR1b（原定 PR9）：裁剪结果视图在没有边框时做，有边框时随 PR1c（偏差，11.3）；LUT 缩略图在 PR1b |
+| 8 视图 | 工具显示裁剪结果（照片阶段从此不显示留白）；LUT 缩略图显示裁剪后的内容 | PR1b（原定 PR9）：裁剪结果视图在没有边框时做，有边框时随 PR1c（偏差，已接受，11.3）；LUT 缩略图在 PR1b |
 | 9 发光与贴纸阴影 | 随照片缩放，与字号同一基准 | PR0d |
 | 10 贴纸检测 | 输入按当前几何渲染；没有选区时是裁剪后的内容；选区可以超出裁剪框；不含 LUT；长边 ≤ 4096 | 4.4；贴纸工具保留工作区视图；PR3 |
 | 11 再次编辑与存储 | 每次保存存文档（`asset_links`，`'edit_source'`，parent 输出、child 源）和复制进 `<catalog>/edit-assets` 的素材（带 GC）；打开 `_edited` 版本默认「从原图再次编辑」（保存覆盖这个版本），另有「编辑这个文件」；旧输出不回填 | 7.4 到 7.6；再次编辑落在对应的阶段；PR11 |
@@ -1063,19 +1063,19 @@ viewMatrix(view, frames, stageSize) => Affine        // fit(stage, W、S3 或 S4
 | 16 Agent 的超界裁剪 | 保留（Agent 文档带 `geometry.overflow`） | 3.4；PR8 |
 | 17 内置模板重新排版时的用户改动 | 保留改过的文字内容和样式，位置与尺寸重算；手动挪过的图层变成普通边框图层，不再随模板移动。重新排版的时机包括换比例、换机模、换相机和「返回改照片」后再进入 | 3.2 的 `preset.element`、`overrides`；7.3 的 `relayoutFrameDoc`；PR1c 起生效，PR7 写进文档 |
 
-### 11.2 新的开放问题
+### 11.2 第二轮拍板（2026-12-01，全部按推荐）
 
-按区域读代码时冒出来的、需要产品负责人定的事。每项后面是推荐。
+按区域读代码时冒出来的 8 个问题，产品负责人当天逐项定了，全部按每项的推荐执行；正文里引用的地方已写成结论。
 
-1. **各阶段的「保存」存什么**：「返回改照片」之后输出文档还保留着，这时在照片阶段按保存，存带边框的结果还是只存成品照片？头部要不要标出「有边框待输出」？拆图阶段的保存和 ⌘S 是不是就是导出分片？另外，「存为新版本并继续编辑」永远只存成品照片、不带输出（6.4，这一点不随本题变）；重开之后，原来保留的边框文档丢掉还是带进新会话？推荐：保存跟着输出走，边框文档在就存带边框的那张，头部写明当前的输出；拆图阶段的保存和 ⌘S 导出分片（同一个 `canExportSplit` 守卫）；拆图文档在照片阶段不导出，照片阶段保存的是成品照片；「存为新版本并继续编辑」重开后把边框文档带进新会话，进入边框阶段时按新源（像素与原来的成品照片相同）重新排版，免得用户为了换源丢掉排好的边框。
-2. **进出输出阶段**：输出阶段第一步再按撤销是什么都不做，还是等于「返回改照片」？「返回改照片」再进入后，上一次的输出撤销历史保留还是重开？重新排版本身算不算一步？边框和拆图能不能在输出阶段里直接互换，另一个的设置是丢掉、留着还是先问？推荐：撤销到基线就停，不退出阶段；每次进入重开输出历史，基线是重排后的结果，重排不算一步；可以直接互换，另一个的设置在本次会话里留着，recipe 只存当前的那个。
-3. **模板的 scrim 压在照片文字上**：overlay 一类模板（例如 overlay-exif 底部的渐变）今天插在照片图层下面，两阶段之后它是成品照片之上的边框图层，会把用户写在照片上的字也压暗。MCP `edit_asset` 的 `canvas.scrim` 同理。接受吗？推荐：接受，边框图层一律在成品照片之上；MCP 同时给 scrim 和文字的输出会因此变化，写进 `docs/agent-native-mcp.md`。
-4. **照片图层进不了留白**：照片文字被裁在成品照片的边上，不能再拖进边框留白（要写在留白里就在边框阶段加边框文字）。MCP `edit_asset` 里放在留白中的图层（e2e 28 把说明文字放在 0.1 到 0.9 裁剪之外的 y = 0.93）是转成边框图层，还是照样裁掉？推荐：接受裁切，文字工具里拖出照片时给个淡提示；MCP 按图层中心是否落在内容外自动转成边框图层，今天的输出不变。
-5. **拆图默认区域与面板比例**：第 14b 项定了默认区域是整张成品照片。面板比例选了预设（例如 4:5 × 3）时，整张成品照片一般不是这个比例：放宽比例让分片铺满整张，还是取能放下的最大居中区域（今天的规则）？拆图阶段还保留区域拖动吗？「返回改照片」后成品照片的形状变了，区域怎么办？推荐：「自由」比例时铺满整张；预设比例时取最大居中区域，保证分片比例准确（发到平台不被二次裁切）；保留拖动；再进入时宽高比变化不超过 0.5% 就保留区域，否则重新取默认，分片数和比例都保留。
-6. **用户自己加的边框内容在换模板、重排时**：从一个模板换到另一个模板时，用户在边框工具里自己加的文字和 logo 留不留（今天 `setCanvasPreset` 全删）？再进入时成品照片变了（新的 LUT 或裁剪），没被用户改过颜色的边框文字要不要自动重新配色？推荐：换模板只替换模板层，用户自己的边框图层保留；重新配色只作用在用户没改过颜色的层。
-7. **再次加工已有的输出**：Agent 在 AfterFrame 做出来的版本上 `apply_frame`，是按 recipe 从原图重建并替换原有边框，还是把文件当照片直接加框（可能框套框）？在拆图分片上 `apply_frame` 是拒绝还是当普通照片加框（等于绕开「边框与拆图互斥」）？重建出来的输出挂在原图的版本栈下还是 Agent 指定的那个版本下？拆图分片在编辑器里再次编辑后保存，是重写整组（分片数变了要把多出的旧文件移进废纸篓）还是另写一组？推荐：按 recipe 重建、替换边框，recipe 无法重放时退回直接加框并在结果里写原因；分片上 `apply_frame` 拒绝并给清楚的错误；挂在原图下（与 recipe 一致）；分片再次编辑另写一组，不动旧文件。
-8. **PR2 的时机**：按「少写会被删的代码」的顺序，深度修复（用户报告的 bug）排在 PR1、PR1b、PR1c 之后。接受吗？推荐：接受。要更早，就把 PR2 放在 PR1b 之后，代价是有边框时的留白视图要写一份带留白的遮罩，PR1c 再删掉。
+1. **各阶段的「保存」存什么**：「返回改照片」之后输出文档还保留着，这时在照片阶段按保存，存带边框的结果还是只存成品照片？头部要不要标出「有边框待输出」？拆图阶段的保存和 ⌘S 是不是就是导出分片？另外，「存为新版本并继续编辑」永远只存成品照片、不带输出（6.4，这一点不随本题变）；重开之后，原来保留的边框文档丢掉还是带进新会话？结论（按推荐）：保存跟着输出走，边框文档在就存带边框的那张，头部写明当前的输出；拆图阶段的保存和 ⌘S 导出分片（同一个 `canExportSplit` 守卫）；拆图文档在照片阶段不导出，照片阶段保存的是成品照片；「存为新版本并继续编辑」重开后把边框文档带进新会话，进入边框阶段时按新源（像素与原来的成品照片相同）重新排版，免得用户为了换源丢掉排好的边框。
+2. **进出输出阶段**：输出阶段第一步再按撤销是什么都不做，还是等于「返回改照片」？「返回改照片」再进入后，上一次的输出撤销历史保留还是重开？重新排版本身算不算一步？边框和拆图能不能在输出阶段里直接互换，另一个的设置是丢掉、留着还是先问？结论（按推荐）：撤销到基线就停，不退出阶段；每次进入重开输出历史，基线是重排后的结果，重排不算一步；可以直接互换，另一个的设置在本次会话里留着，recipe 只存当前的那个。
+3. **模板的 scrim 压在照片文字上**：overlay 一类模板（例如 overlay-exif 底部的渐变）今天插在照片图层下面，两阶段之后它是成品照片之上的边框图层，会把用户写在照片上的字也压暗。MCP `edit_asset` 的 `canvas.scrim` 同理。接受吗？结论（按推荐）：接受，边框图层一律在成品照片之上；MCP 同时给 scrim 和文字的输出会因此变化，写进 `docs/agent-native-mcp.md`。
+4. **照片图层进不了留白**：照片文字被裁在成品照片的边上，不能再拖进边框留白（要写在留白里就在边框阶段加边框文字）。MCP `edit_asset` 里放在留白中的图层（e2e 28 把说明文字放在 0.1 到 0.9 裁剪之外的 y = 0.93）是转成边框图层，还是照样裁掉？结论（按推荐）：接受裁切，文字工具里拖出照片时给个淡提示；MCP 按图层中心是否落在内容外自动转成边框图层，今天的输出不变。
+5. **拆图默认区域与面板比例**：第 14b 项定了默认区域是整张成品照片。面板比例选了预设（例如 4:5 × 3）时，整张成品照片一般不是这个比例：放宽比例让分片铺满整张，还是取能放下的最大居中区域（今天的规则）？拆图阶段还保留区域拖动吗？「返回改照片」后成品照片的形状变了，区域怎么办？结论（按推荐）：「自由」比例时铺满整张；预设比例时取最大居中区域，保证分片比例准确（发到平台不被二次裁切）；保留拖动；再进入时宽高比变化不超过 0.5% 就保留区域，否则重新取默认，分片数和比例都保留。
+6. **用户自己加的边框内容在换模板、重排时**：从一个模板换到另一个模板时，用户在边框工具里自己加的文字和 logo 留不留（今天 `setCanvasPreset` 全删）？再进入时成品照片变了（新的 LUT 或裁剪），没被用户改过颜色的边框文字要不要自动重新配色？结论（按推荐）：换模板只替换模板层，用户自己的边框图层保留；重新配色只作用在用户没改过颜色的层。
+7. **再次加工已有的输出**：Agent 在 AfterFrame 做出来的版本上 `apply_frame`，是按 recipe 从原图重建并替换原有边框，还是把文件当照片直接加框（可能框套框）？在拆图分片上 `apply_frame` 是拒绝还是当普通照片加框（等于绕开「边框与拆图互斥」）？重建出来的输出挂在原图的版本栈下还是 Agent 指定的那个版本下？拆图分片在编辑器里再次编辑后保存，是重写整组（分片数变了要把多出的旧文件移进废纸篓）还是另写一组？结论（按推荐）：按 recipe 重建、替换边框，recipe 无法重放时退回直接加框并在结果里写原因；分片上 `apply_frame` 拒绝并给清楚的错误；挂在原图下（与 recipe 一致）；分片再次编辑另写一组，不动旧文件。
+8. **PR2 的时机**：按「少写会被删的代码」的顺序，深度修复（用户报告的 bug）排在 PR1、PR1b、PR1c 之后。接受吗？结论（按推荐）：接受。要更早，就把 PR2 放在 PR1b 之后，代价是有边框时的留白视图要写一份带留白的遮罩，PR1c 再删掉。
 
-### 11.3 相对拍板的偏差（待确认）
+### 11.3 相对拍板的偏差（已接受）
 
-1. **PR1b 有边框时仍显示留白视图**：拍板时附带的决定是「完成」那个早期 PR 要让文字工具显示没有留白的裁剪结果。设计里 PR1b 只在没有边框时这样做；开着边框时文字、LUT 工具先保持今天的留白视图，PR1c 起照片阶段任何时候都不显示留白（7.2）。理由：今天照片图层和边框图层在同一个数组、同一条历史里，有留白时显示基准是输出宽度；要在 PR1b 里同时显示无留白的裁剪结果，就得写一套临时的第二图层基准（照片图层按内容、边框图层按输出），或者按工具切换显示基准，PR1c 拆成两个阶段时这些代码都要删。影响只在 PR1b 合并到 PR1c 合并之间、开着边框的会话里；`21-canvas-pad` 在 PR1b 不改，到 PR1c 整个重写。推荐：接受这个偏差。不接受的话，PR1b 有边框时也走裁剪窗口分支、在文字工具里暂时隐藏边框图层，`21-canvas-pad` 在 PR1b 和 PR1c 各改一次。
+1. **PR1b 有边框时仍显示留白视图**：拍板时附带的决定是「完成」那个早期 PR 要让文字工具显示没有留白的裁剪结果。设计里 PR1b 只在没有边框时这样做；开着边框时文字、LUT 工具先保持今天的留白视图，PR1c 起照片阶段任何时候都不显示留白（7.2）。理由：今天照片图层和边框图层在同一个数组、同一条历史里，有留白时显示基准是输出宽度；要在 PR1b 里同时显示无留白的裁剪结果，就得写一套临时的第二图层基准（照片图层按内容、边框图层按输出），或者按工具切换显示基准，PR1c 拆成两个阶段时这些代码都要删。影响只在 PR1b 合并到 PR1c 合并之间、开着边框的会话里；`21-canvas-pad` 在 PR1b 不改，到 PR1c 整个重写。结论：接受（产品负责人 2026-12-01 确认）。
