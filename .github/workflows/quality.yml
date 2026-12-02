@@ -86,3 +86,7 @@ jobs:
           path: apps/desktop/e2e/.artifacts/probe/
           include-hidden-files: true
           retention-days: 7
+      # Red on purpose: the session that reads this is woken by a failure.
+      - name: Probe finished
+        if: always()
+        run: exit 1
