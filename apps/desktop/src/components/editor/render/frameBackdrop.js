@@ -8,7 +8,7 @@
 // edge (the cropped photo), like the margins, so a preview at screen size and
 // the export at full resolution look the same.
 
-import { angledLinearGradient } from "./canvasHelpers";
+import { IN_MEMORY, angledLinearGradient, scratchCanvas } from "./canvasHelpers";
 
 export const PHOTO_BG_MODES = ["palette", "blur"];
 export const DEFAULT_BG_BLUR = 50;
@@ -19,13 +19,6 @@ const RADIUS_FRACTION_AT_100 = 0.1;
 
 export function bgUsesPhoto(bg) {
   return PHOTO_BG_MODES.includes(bg?.mode);
-}
-
-function makeCanvas(w, h) {
-  const c = document.createElement("canvas");
-  c.width = Math.max(1, Math.round(w));
-  c.height = Math.max(1, Math.round(h));
-  return c;
 }
 
 // ── Colours from the photo ──────────────────────────────────────────────────
@@ -201,8 +194,10 @@ export function photoPalette(source, srcRect) {
   let byRect = paletteCache.get(source);
   if (!byRect) { byRect = new Map(); paletteCache.set(source, byRect); }
   if (byRect.has(key)) return byRect.get(key);
-  const c = makeCanvas(PALETTE_SAMPLE, PALETTE_SAMPLE);
-  const x = c.getContext("2d", { willReadFrequently: true });
+  const c = document.createElement("canvas");
+  c.width = PALETTE_SAMPLE;
+  c.height = PALETTE_SAMPLE;
+  const x = c.getContext("2d", IN_MEMORY);
   let palette;
   try {
     x.drawImage(source, r.x, r.y, r.width, r.height, 0, 0, PALETTE_SAMPLE, PALETTE_SAMPLE);
@@ -236,14 +231,14 @@ export function drawBlurredCover(ctx, source, srcRect, W, H, blurPx, { brightnes
   const sw = Math.max(4, Math.round(W * k));
   const sh = Math.max(4, Math.round(H * k));
   const m = Math.ceil(radius * k * 3) + 1;
-  const big = makeCanvas(sw + 2 * m, sh + 2 * m);
+  const big = scratchCanvas(ctx, sw + 2 * m, sh + 2 * m);
   const bx = big.getContext("2d");
   bx.imageSmoothingQuality = "high";
   const r = srcRect || { x: 0, y: 0, width: source.naturalWidth || source.width, height: source.naturalHeight || source.height };
   const s = Math.max(big.width / r.width, big.height / r.height);
   bx.drawImage(source, r.x, r.y, r.width, r.height,
     (big.width - r.width * s) / 2, (big.height - r.height * s) / 2, r.width * s, r.height * s);
-  const small = makeCanvas(sw, sh);
+  const small = scratchCanvas(ctx, sw, sh);
   const sx = small.getContext("2d");
   const filters = [];
   if (radius > 0) filters.push(`blur(${radius * k}px)`);

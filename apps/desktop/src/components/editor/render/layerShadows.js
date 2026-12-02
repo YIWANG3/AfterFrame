@@ -7,7 +7,7 @@
 // Blur radii: drop-shadow() takes the standard deviation itself, text-shadow
 // and the canvas's shadowBlur twice that. `std` here is the deviation, in px.
 
-import { hexToRgba, releaseCanvasImage } from "./canvasHelpers";
+import { hexToRgba, releaseCanvasImage, scratchCanvas } from "./canvasHelpers";
 
 const glowShadows = (layer, scale) => {
   if (!layer.glow) return [];
@@ -74,9 +74,7 @@ export function drawWithShadows(ctx, picture, x, y, shadows) {
   const w = picture.width + 2 * pad, h = picture.height + 2 * pad;
   const k = shadowScale(w, h);
   const blank = () => {
-    const c = document.createElement("canvas");
-    c.width = Math.max(1, Math.ceil(w * k));
-    c.height = Math.max(1, Math.ceil(h * k));
+    const c = scratchCanvas(ctx, Math.max(1, Math.ceil(w * k)), Math.max(1, Math.ceil(h * k)));
     const cx = c.getContext("2d");
     cx.imageSmoothingQuality = "high";
     return c;

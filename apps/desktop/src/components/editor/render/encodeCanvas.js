@@ -11,10 +11,11 @@
 //
 // Where a worker, OffscreenCanvas or createImageBitmap is missing, or the
 // worker fails, the canvas is encoded on the main thread as before. So it is
-// when the snapshot or the worker does not answer within ENCODE_DEADLINE_MS:
-// twice on CI (2026-11-30, 12-01) a save waited until the test gave up,
-// stuck before it wrote anything, and a save must end. The warning says which
-// of the two did not answer.
+// when the snapshot or the worker does not answer within ENCODE_DEADLINE_MS,
+// as a save must end; the warning says which of the two did not answer. (The
+// saves that waited until the test gave up on CI, from 2026-11-30, were not
+// that: the main thread itself was held, where no deadline runs either, by the
+// Frame tool's thumbnails. See useFrameTool.)
 
 import { canvasToBlob, encodeQuality } from "./canvasHelpers";
 

@@ -8,6 +8,7 @@
 // only turns text + color into pixels.
 
 import { modelDisplayName } from "../../../../shared/cameraNameRules.mjs";
+import { IN_MEMORY } from "./canvasHelpers";
 
 export { modelDisplayName };
 
@@ -379,7 +380,7 @@ export async function prepareLogo(svgText, {
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", IN_MEMORY);
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(img, 0, 0, w, h);
 
