@@ -8,6 +8,7 @@ const crypto = require("crypto");
 const { spawn } = require("child_process");
 const { spawnSafely } = require("../spawnSafely");
 const { createCompiledModelCache } = require("./compiledModelCache");
+const { modelFiles } = require("./modelFiles");
 const { pruneToBudget, touch } = require("../media/cacheBudget");
 
 // Depth maps kept, the most recently used first (review 2026-11-27): one is a
@@ -35,33 +36,13 @@ function pngSize(file) {
   }
 }
 
-// The files of a custom model by path inside it: a package's own, or the one
-// file ("") a .mlmodel is. Core ML goes by a package's Manifest.json, whatever
-// the folder is called. Any other folder counts as itself only: the picker
-// takes one, and the key is worked out for every photo opened, so a photo
-// library picked by mistake must not be walked each time.
-function modelFiles(real) {
-  const isPackage = fs.statSync(real).isDirectory()
-    && (/\.mlmodelc$/i.test(real) || fs.existsSync(path.join(real, "Manifest.json")));
-  if (!isPackage) return [""];
-  const list = (dir) => fs.readdirSync(path.join(real, dir), { withFileTypes: true }).flatMap((entry) => {
-    const relative = path.join(dir, entry.name);
-    return entry.isDirectory() ? list(relative) : [relative];
-  });
-  return list("").sort();
-}
-
-// The cache key of a custom model: where it really is and what each of its
-// files is (review 2026-12-01 F29). A package is a folder, and its own mtime
-// stays when a file deeper in it is rewritten. "custom:" keeps the key apart
-// from the bundled model's, which is a file name.
+// The cache key of a custom model: where it really is and what its files are
+// (review 2026-12-01 F29). "custom:" keeps it apart from the bundled model's
+// key, which is a file name. Worked out for every photo opened.
 function customModelKey(modelPath) {
   const real = fs.realpathSync(modelPath);
-  const files = modelFiles(real).map((relative) => {
-    const stat = fs.statSync(path.join(real, relative));
-    return [relative, stat.size, Math.floor(stat.mtimeMs)];
-  });
-  return `custom:${crypto.createHash("sha1").update(JSON.stringify([real, files])).digest("hex")}`;
+  const digest = crypto.createHash("sha1").update(JSON.stringify([real, modelFiles(real)])).digest("hex");
+  return `custom:${digest}`;
 }
 
 function register({
