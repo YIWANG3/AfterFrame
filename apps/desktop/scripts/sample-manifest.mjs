@@ -32,7 +32,8 @@ for (const name of fs.readdirSync(DIR).filter((f) => /\.jpe?g$/i.test(f)).sort()
     camera_model: exif.Model || null,
     lens_model: exif.LensModel || null,
     aperture: exif.FNumber ?? null,
-    shutter_speed: exif.ExposureTime ?? null,
+    // ExifTool's ten digits, what the desktop app's import stores.
+    shutter_speed: exif.ExposureTime ? Number(exif.ExposureTime.toPrecision(10)) : null,
     iso: exif.ISO ?? null,
     focal_length: exif.FocalLength ?? null,
     capture_time: capture,

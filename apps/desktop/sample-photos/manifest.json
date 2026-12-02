@@ -30,7 +30,7 @@
     "camera_model": "CFV 100C/907X",
     "lens_model": "XCD 35-75@35",
     "aperture": 6.3,
-    "shutter_speed": 0.011111111111111112,
+    "shutter_speed": 0.01111111111,
     "iso": 64,
     "focal_length": 35,
     "capture_time": "2025-01-25T16:46:29"
@@ -70,7 +70,7 @@
     "camera_model": "CFV 100C/907X",
     "lens_model": "XCD 35-75@65",
     "aperture": 7.1,
-    "shutter_speed": 0.002857142857142857,
+    "shutter_speed": 0.002857142857,
     "iso": 64,
     "focal_length": 65,
     "capture_time": "2026-01-31T17:47:50"
@@ -154,7 +154,7 @@
     "camera_model": "Canon EOS 5D Mark IV",
     "lens_model": "EF70-200mm f/2.8L IS II USM",
     "aperture": 3.5,
-    "shutter_speed": 0.06666666666666667,
+    "shutter_speed": 0.06666666667,
     "iso": 1250,
     "focal_length": 70,
     "capture_time": "2020-08-15T20:28:11"
