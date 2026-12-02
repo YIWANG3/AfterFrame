@@ -1,8 +1,8 @@
-@import url("theme.css?v=20261202-regular");
-/* One column for the whole page: the header's content, the hero's words, every
-   headline and every picture start and end on the same two lines. It is as
-   wide as lets a section (headline, its line, the 1.6 picture) fit one screen. */
-:root { --column: min(1240px, 100% - 64px, max(640px, (100svh - 330px) * 1.6)); }
+@import url("theme.css?v=20261202-squircle");
+/* One column for the whole page, and in it the words on the left (5) and the
+   demo beside them (7): the header's content, every headline and every window
+   start and end on the same lines. */
+:root { --column: min(1408px, 100% - 64px); --split: minmax(0, 4.6fr) minmax(0, 7.4fr); --split-gap: clamp(32px, 3vw, 48px); }
 .hero { padding: 138px 0 48px; overflow: hidden; text-align: center; background: var(--surface); }
 .hero-copy { max-width: 760px; margin: auto; }
 .hero-copy .eyebrow { color: var(--text); font-size: clamp(24px, 3vw, 36px); font-weight: 600; letter-spacing: -.04em; text-transform: none; margin-bottom: 14px; }
@@ -39,18 +39,16 @@
 .hero::before {
   content: "";
   position: absolute;
-  inset: 0 0 auto;
-  height: 900px;
-  max-height: 100%;
-  mask-image: linear-gradient(to bottom, #000, #000 55%, transparent 100%);
-  -webkit-mask-image: linear-gradient(to bottom, #000, #000 55%, transparent 100%);
+  inset: 0;
   z-index: -1;
   pointer-events: none;
-  background: radial-gradient(ellipse at 82% 23%, rgb(255 58 30 / 30%), transparent 47%),
-              radial-gradient(ellipse at 88% 43%, rgb(255 164 44 / 27%), transparent 45%),
-              radial-gradient(ellipse at 83% 60%, rgb(145 244 54 / 29%), transparent 45%),
-              radial-gradient(ellipse at 70% 73%, rgb(22 211 207 / 26%), transparent 48%),
-              radial-gradient(ellipse at 47% 88%, rgb(98 61 226 / 20%), transparent 48%);
+  mask-image: linear-gradient(to bottom, #000 78%, transparent);
+  -webkit-mask-image: linear-gradient(to bottom, #000 78%, transparent);
+  background: radial-gradient(52% 58% at 92% 6%, rgb(255 58 30 / 62%), transparent 72%),
+              radial-gradient(46% 52% at 100% 46%, rgb(255 150 44 / 46%), transparent 72%),
+              radial-gradient(44% 50% at 84% 78%, rgb(120 220 70 / 34%), transparent 72%),
+              radial-gradient(44% 56% at 56% 88%, rgb(22 190 207 / 36%), transparent 72%),
+              radial-gradient(48% 60% at 34% 66%, rgb(98 61 226 / 34%), transparent 74%);
 }
 .hero-masthead {
   width: var(--column);
@@ -71,26 +69,6 @@
 .hero h1 { font-size: clamp(48px, 5.2vw, 80px); letter-spacing: -.035em; }
 .hero-copy > p:not(.eyebrow) { margin-left: 0; max-width: 560px; }
 .hero .actions { justify-content: flex-start; }
-.brand-stage {
-  position: absolute;
-  top: -210px;
-  right: calc((100vw - min(100vw, 1440px)) / 2 - 400px);
-  width: 2020px;
-  z-index: -1;
-  pointer-events: none;
-  opacity: 1;
-  mask-image: linear-gradient(90deg, transparent 35%, #000 57%);
-  -webkit-mask-image: linear-gradient(90deg, transparent 35%, #000 57%);
-}
-.brand-stage img {
-  display: block;
-  width: 100%;
-  height: auto;
-  mix-blend-mode: screen;
-  /* Keep the upper corner in the masthead and fade before product imagery. */
-  mask-image: linear-gradient(to bottom, #000 30%, transparent 48%);
-  -webkit-mask-image: linear-gradient(to bottom, #000 30%, transparent 48%);
-}
 .hero-screen { position: relative; z-index: 1; margin-top: 64px; background: transparent; box-shadow: none; }
 .hero-screen { width: var(--column); }
 /* Spread the logo spectrum across the page, with a different emphasis per section. */
@@ -131,14 +109,9 @@
   margin: 8px 0 16px;
 }
 .closing h2 { font-size: clamp(34px, 3.7vw, 48px); }
-@keyframes phosphor-breathe { 0%, 100% { opacity: .82; } 50% { opacity: 1; } }
-@media (prefers-reduced-motion: no-preference) {
-  .brand-stage img { animation: phosphor-breathe 6s ease-in-out infinite; }
-}
 @media (max-width: 800px) {
   .hero-masthead { display: block; min-height: 0; }
   .feature:is(#library, #handwriting, #agent)::before { inset-block: -80px; }
-  .brand-stage { width: 1100px; top: -130px; right: -300px; opacity: .38; }
   .hero-copy { max-width: 580px; margin: auto; text-align: center; }
   .hero-copy .brand-wordmark { margin-bottom: 16px; font-size: 38px; }
   .hero h1 { font-size: clamp(38px, 6.2vw, 52px); }
@@ -154,25 +127,14 @@
   --text: #1d1d1f; --muted: #66666e; --primary-ink: #fff; --primary-hover: #39393e;
   --fill: #e9e9ed; --fill-hover: #dedee4; background: #fff; color: var(--text);
 }
-[data-theme="light"] .brand-stage img { mix-blend-mode: multiply; filter: saturate(1.18); }
-[data-theme="light"] .hero::before {
-  opacity: .95;
-  background: radial-gradient(ellipse at 82% 23%, rgb(255 58 30 / 44%), transparent 47%),
-              radial-gradient(ellipse at 88% 43%, rgb(255 164 44 / 40%), transparent 45%),
-              radial-gradient(ellipse at 83% 60%, rgb(145 244 54 / 42%), transparent 45%),
-              radial-gradient(ellipse at 70% 73%, rgb(22 211 207 / 38%), transparent 48%),
-              radial-gradient(ellipse at 47% 88%, rgb(98 61 226 / 30%), transparent 48%);
-}
+[data-theme="light"] .hero::before { opacity: .72; }
 [data-theme="light"] .closing::before { opacity: .86; }
 
-@media (max-width: 800px) { [data-theme="light"] .brand-stage { opacity: .58; } }
 
-/* Feature sections, after apple.com: one left-aligned type lockup (the feature's
-   name, a one-sentence headline, a short grey paragraph) above full-width media.
-   No running numbers, no forced line breaks; one family, semibold throughout. */
-.feature { width: var(--column); margin: 0 auto; padding: clamp(96px, 11vw, 168px) 0 0; display: flex; flex-direction: column; gap: clamp(28px, 3vw, 44px); }
+/* Feature sections: a headline and one line, beside the feature's demo. */
+.feature { width: var(--column); margin: 0 auto; padding: clamp(80px, 8vw, 128px) 0 0; display: grid; grid-template-columns: var(--split); gap: var(--split-gap); align-items: center; }
 .feature-heading { max-width: 820px; }
-.feature h2 { font-size: clamp(32px, 3.4vw, 48px); line-height: 1.07; letter-spacing: -.005em; }
+.feature h2 { font-size: clamp(30px, 2.9vw, 42px); line-height: 1.07; letter-spacing: -.005em; }
 .feature-heading > p:not(.eyebrow) { margin: 22px 0 0; font-size: clamp(17px, 1.5vw, 21px); line-height: 1.42; font-weight: 600; letter-spacing: .011em; color: var(--muted); }
 html[lang="zh-CN"] .feature h2 { line-height: 1.16; letter-spacing: 0; }
 html[lang="zh-CN"] .feature-heading > p:not(.eyebrow) { line-height: 1.62; letter-spacing: .01em; }
@@ -197,16 +159,15 @@ html[lang="zh-CN"] :is(.feature h2, .hero h1, .closing h2) { word-break: keep-al
 :is(.hero h1, .feature h2, .closing h2) { font-weight: 400; }
 .hero-copy > p:not(.eyebrow):not(.hero-availability), .feature-heading > p:not(.eyebrow) { font-weight: 400; }
 
-/* The live demos (demo.js), where there are any: no screenshot behind them. */
+/* The live demos (demo.js). The picture under each is its own first frame, so
+   the app coming up over it doesn't show. */
 [data-demo] { position: relative; }
-@media (min-width: 900px) and (prefers-reduced-motion: no-preference) and (scripting: enabled) {
-  [data-demo]:not(.demo-failed) .themed-shot { aspect-ratio: 1.6; }
-  [data-demo]:not(.demo-failed) .themed-shot > img { display: none; }
-}
-.demo-frame { position: absolute; inset: 0; overflow: hidden; border-radius: 10px; background: #000; }
-.demo-frame iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; background: #000; opacity: 0; transition: opacity .2s; }
+[data-demo] { --radius: 20px; }
+[data-demo] .themed-shot > img { display: block; border-radius: var(--radius); box-shadow: none; filter: none; }
+.demo-frame { position: absolute; inset: 0; overflow: hidden; border-radius: var(--radius); }
+.demo-frame iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; opacity: 0; transition: opacity .12s; }
 .demo-frame iframe.is-shown { opacity: 1; }
-[data-theme="light"] .demo-frame { background: #f2f2f3; box-shadow: 0 16px 48px rgb(0 0 0 / 12%); }
+[data-theme="light"] [data-demo] .themed-shot > img { box-shadow: 0 16px 48px rgb(0 0 0 / 12%); }
 .demo-cover { position: absolute; inset: 0; cursor: pointer; }
 /* Stops the tour and hands the app over; then replays it. */
 .demo-button { position: absolute; left: 50%; bottom: 14px; translate: -50% 0; display: flex; align-items: center; gap: 7px; padding: 8px 16px 8px 12px; border: 0; border-radius: 999px; font: inherit; font-size: 13px; line-height: 1.4; white-space: nowrap; color: #fff; background: rgb(28 28 32 / 68%); backdrop-filter: blur(20px) saturate(1.6); -webkit-backdrop-filter: blur(20px) saturate(1.6); box-shadow: 0 6px 24px rgb(0 0 0 / 28%); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity .2s, background .15s; }
@@ -217,4 +178,18 @@ html[lang="zh-CN"] :is(.feature h2, .hero h1, .closing h2) { word-break: keep-al
 .demo-button svg.replay { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .demo-button.is-waiting svg { animation: demo-turn .9s linear infinite; }
 @keyframes demo-turn { to { rotate: -360deg; } }
-[data-theme="light"] .demo-frame iframe { background: #f2f2f3; }
+/* Nothing fades in on the way down: a section is there when it's scrolled to. */
+.hero-copy, .hero-screen { animation: none; }
+.feature.reveal-pending { opacity: 1; transform: none; transition: none; }
+/* The hero: the words on the left, the app over the neon on the right. */
+.hero { display: grid; grid-template-columns: var(--split); gap: var(--split-gap); align-items: center; padding: 150px calc((100% - var(--column)) / 2) 72px; }
+.hero-masthead { width: auto; max-width: none; min-height: 0; margin: 0; }
+.hero-screen { width: 100%; max-width: none; margin: 0; align-self: start; }
+.hero h1 { font-size: clamp(40px, 4.4vw, 64px); }
+@media (max-width: 1080px) {
+  .hero, .feature { grid-template-columns: minmax(0, 1fr); }
+  .feature { gap: 32px; }
+}
+@media (max-width: 800px) {
+  .hero { padding: 112px calc((100% - var(--column)) / 2) 32px; }
+}

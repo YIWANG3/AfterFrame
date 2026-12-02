@@ -2,22 +2,22 @@
 // (try/demo.html, the web build) playing a short tour of that section's
 // feature, until the visitor tries it.
 //
-// Each one is a whole app, so only the figure in view and its two neighbours
-// are loaded, one after another, the neighbours out of sight: scrolled to, a
-// demo is already there, and starts. Scrolled away, it goes back to its
+// Each one is a whole app, so only the figure in view and a few around it are
+// loaded, one after another, the others out of sight: scrolled to, a demo is
+// already there, and starts. Scrolled away, it goes back to its
 // beginning; one the visitor took over stays as they left it.
 //
-// Wide screens only, and not with "reduce motion": elsewhere (workspace.css
-// has the same conditions) the figures are screenshots, and so is one whose
-// demo doesn't come up.
+// Wide screens only, and not with "reduce motion": elsewhere the figures are
+// the pictures under the demos, which are the demos' own first frames.
 //
 // A transparent cover keeps the page's scrolling and clicks out of a demo
 // while it plays. Clicking it, or the button, stops the tour and hands the app
 // to the visitor; the button then replays it.
 
-// The width the app is laid out at, in CSS pixels: wider than the frame, so
-// the app shows at its own scale and the gallery fits more than a few photos.
-const APP_WIDTH = 1800;
+// The app is laid out no narrower than this, in CSS pixels (its layout needs
+// it), and shown at no more than four fifths of its size.
+const SCALE = 0.8;
+const MIN_APP_WIDTH = 1120;
 const GIVE_UP_MS = 25000;
 const zh = document.documentElement.lang.startsWith('zh');
 const pageTheme = () => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
@@ -67,7 +67,7 @@ function load(figure) {
     if (mine) setTimeout(entry.prepare, 1000);
   };
   entry.prepare = () => {
-    if (entry.next || !entry.mine) return;
+    if (entry.next || !(entry.mine || entry.rewinding)) return;
     entry.next = newApp(figure);
     entry.nextReady = false;
     frame.prepend(entry.next);
@@ -82,23 +82,25 @@ function load(figure) {
       button.classList.add('is-waiting');
       return;
     }
-    entry.replaying = false;
+    entry.swap();
+    entry.played = true;
+    tell(entry.iframe, 'play');
+  };
+  entry.swap = () => {
+    entry.replaying = entry.rewinding = false;
     button.classList.remove('is-waiting');
     entry.iframe.remove();
     entry.iframe = entry.next;
     entry.next = null;
     entry.iframe.classList.add('is-shown');
     entry.setMine(false);
-    entry.played = true;
-    tell(entry.iframe, 'play');
   };
-  // Out of sight: the app again, up to where its tour starts.
+  // Out of sight: back to where its tour starts. Over the old one until it's
+  // there, in case it's scrolled back to at once.
   entry.restart = () => {
-    entry.ready = false;
     entry.played = false;
-    frame.classList.remove('is-ready');
-    entry.iframe.classList.remove('is-shown');
-    entry.iframe.contentWindow?.location.reload();
+    entry.rewinding = true;
+    entry.prepare();
   };
   const takeOver = () => {
     entry.setMine(true);
@@ -109,12 +111,13 @@ function load(figure) {
   button.addEventListener('click', () => (entry.mine ? entry.replay() : takeOver()));
 
   const fit = () => {
-    const scale = figure.clientWidth / APP_WIDTH;
+    const width = Math.max(MIN_APP_WIDTH, Math.round(figure.clientWidth / SCALE));
+    const scale = figure.clientWidth / width;
     // Over the picture only: a caption under it stays readable.
     const caption = figure.querySelector('figcaption')?.offsetHeight || 0;
     frame.style.bottom = `${caption}px`;
     for (const iframe of frame.querySelectorAll('iframe')) {
-      iframe.style.width = `${APP_WIDTH}px`;
+      iframe.style.width = `${width}px`;
       iframe.style.height = `${(figure.clientHeight - caption) / scale}px`;
       iframe.style.transform = `scale(${scale})`;
     }
@@ -123,11 +126,10 @@ function load(figure) {
   fit();
   entry.resize = new ResizeObserver(fit);
   entry.resize.observe(figure);
-  // The screenshot after all, when the app never comes up.
+  // When the app never comes up, the picture stays.
   entry.giveUp = setTimeout(() => {
     if (entry.ready) return;
     failed.add(figure);
-    figure.classList.add('demo-failed');
     unload(figure);
     update();
   }, GIVE_UP_MS);
@@ -158,7 +160,7 @@ function current() {
 function update() {
   const here = current();
   const i = figures.indexOf(here);
-  const wanted = [here, figures[i + 1], figures[i - 1]].filter((figure) => figure && !failed.has(figure));
+  const wanted = [0, 1, -1, 2, 3].map((n) => figures[i + n]).filter((figure) => figure && !failed.has(figure));
   for (const figure of [...live.keys()]) if (!wanted.includes(figure)) unload(figure);
   // One at a time: the one in view first.
   if (![...live.values()].some((entry) => !entry.ready)) {
@@ -167,7 +169,7 @@ function update() {
   } else if (wanted[0] === here && !live.has(here)) load(here);
   for (const [figure, entry] of live) {
     const ratio = shown.get(figure) || 0;
-    if (figure === here && ratio > 0.2 && entry.ready && !entry.played && !entry.mine) {
+    if (figure === here && ratio > 0.2 && entry.ready && !entry.rewinding && !entry.played && !entry.mine) {
       entry.played = true;
       tell(entry.iframe, 'play');
     }
@@ -194,6 +196,7 @@ if (
       } else if (event.source === entry.next?.contentWindow && event.data === 'afterframe-demo:ready') {
         entry.nextReady = true;
         if (entry.replaying) entry.replay();
+        else if (entry.rewinding) { entry.swap(); update(); }
       }
     }
   });

@@ -20,6 +20,8 @@ UI 截图按界面语言归档：`cn/` 为简体中文，`en/` 为英文；各�
 
 人物演示只使用用户提供的 `ai-portrait.afcatalog` 中的 AI 生成图片。浅色图库、文字、深度、拼图和 AI 重绘示例使用夏威夷风景。MCP 图不包含 API 密钥；AI 重绘和手写字截图展示工具面板。
 
+`demo/` 是官网主页各演示的第一帧（`{cn,en}-{dark,light}-<演示名>.webp`），由 `apps/desktop/scripts/demo-posters.mjs` 生成；改了演示的起始画面或 app 外观后重新跑一遍。
+
 ## 深色截图索引
 
 | 场景 / 文件名 | 中文 | 英文 |
@@ -32,7 +34,6 @@ UI 截图按界面语言归档：`cn/` 为简体中文，`en/` 为英文；各�
 | `editor-text`：文字编辑 | ✓ | ✓ |
 | `editor-text-depth`：深度文字 | — | ✓ |
 | `editor-handwriting`：AI 手写字 | — | ✓ |
-| `handwriting-demo`：官网手写字一节（演示的最后一帧） | ✓ | ✓ |
 | `collage-batch`：批量拼图 | ✓ | ✓ |
 | `collage`：单张拼图 | — | ✓ |
 | `ai-repaint-compare`：重绘前后对比 | ✓ | ✓ |

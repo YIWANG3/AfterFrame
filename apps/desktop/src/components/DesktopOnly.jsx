@@ -30,6 +30,7 @@ export function DesktopHint() {
     <button
       type="button"
       onClick={openDesktopSite}
+      data-testid="desktop-hint"
       className="mb-1.5 flex w-full items-center gap-2.5 rounded-lg bg-accent/15 px-3 py-2 text-left font-medium text-accent transition-colors hover:bg-accent/25"
     >
       <MonitorDown className="h-4 w-4 shrink-0 stroke-[1.8]" />

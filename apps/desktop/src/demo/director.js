@@ -32,7 +32,7 @@ let curtain;
 let unseen = false;
 const sleep = (ms) => new Promise((resolve, reject) => {
   if (stopped) { reject(STOP); return; }
-  setTimeout(() => (stopped ? reject(STOP) : resolve()), unseen ? Math.min(ms, 50) : ms);
+  setTimeout(() => (stopped ? reject(STOP) : resolve()), unseen ? Math.min(ms, 16) : ms);
 });
 
 async function waitFor(find, timeout = 10000) {
@@ -49,7 +49,7 @@ const byText = (selector, ...texts) => () =>
   [...document.querySelectorAll(selector)].find((el) => texts.includes(el.textContent.trim()) && visible(el));
 const card = (stem) => () => {
   const img = document.querySelector(`img[alt="${stem}"]`);
-  return img && visible(img) ? img : null;
+  return img?.getBoundingClientRect().width ? img : null;
 };
 function visible(el) {
   const r = el.getBoundingClientRect();
@@ -71,6 +71,10 @@ function overlay() {
     .af-demo-caption:empty { opacity: 0; }
     .af-demo-curtain { position: fixed; inset: 0; z-index: 2147483646; pointer-events: none; background: #000; transition: opacity .25s; }
     [data-theme="light"] .af-demo-curtain { background: #f2f2f3; }
+    /* What a demo doesn't need: the app's invitation to get the app. */
+    [data-testid="desktop-hint"] { display: none !important; }
+    html, body { background: #000 !important; }
+    html[data-theme="light"], html[data-theme="light"] body { background: #f2f2f3 !important; }
     .af-demo-replay { position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; padding: 8px 14px; border: 0;
       border-radius: 999px; font: 500 13px/1.4 -apple-system, "PingFang SC", system-ui, sans-serif; color: #fff;
       background: rgba(20,20,22,.78); backdrop-filter: blur(12px); cursor: pointer; }
@@ -85,6 +89,8 @@ function overlay() {
   curtain = document.createElement("div");
   curtain.className = "af-demo-curtain";
   if (embedded) caption.style.display = "none";
+  // In the page, the page fades the demo in.
+  if (embedded) curtain.style.transition = "none";
   document.body.append(cursor, caption, curtain);
 }
 
@@ -285,7 +291,7 @@ const aiTool = () =>
   [...document.querySelectorAll('[data-editor-wheel-scope="toolbar"] button')].find((el) => /AI/.test(el.title) && !/·/.test(el.title));
 // A style card in the repaint panel, by the start of its name.
 const styleCard = (name) => () => {
-  const label = [...document.querySelectorAll("button, [role=button]")].find((el) => el.textContent.trim().startsWith(name) && visible(el));
+  const label = [...document.querySelectorAll("button, [role=button]")].find((el) => el.textContent.trim().startsWith(name) && el.getBoundingClientRect().width);
   return label || null;
 };
 
@@ -560,12 +566,18 @@ const addFrame = {
 const FOG = () => t("雾", "fog");
 const ALBUM = () => t("起雾的早晨", "Foggy mornings");
 
+// The photos in view, drawn. Out of sight in the page, the browser may leave
+// them for later: not waited for long.
+async function thumbnails() {
+  const drawn = () => [...document.querySelectorAll('img[alt^="sample-"]')].filter(visible).every((img) => img.naturalWidth);
+  await waitFor(drawn, 800).catch((error) => { if (error === STOP) throw error; });
+}
+
 async function inLibrary() {
   (await waitFor(byText("button", i18n.t("app:welcome.sample")), 30000)).click();
   await waitFor(card("sample-15"), 30000);
   seedSampleTags(zh());
-  // Out of sight in the page, the browser may leave the photos for later.
-  await waitFor(() => document.querySelector('img[alt="sample-15"]')?.naturalWidth, 1500).catch((error) => { if (error === STOP) throw error; });
+  await thumbnails();
 }
 
 const rate = {
@@ -720,12 +732,16 @@ async function play() {
   await start();
   unseen = false;
   // What the setup left open has finished appearing.
-  await sleep(500);
+  await Promise.race([
+    Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime < 1000).map((a) => a.finished)),
+    sleep(300),
+  ]);
   cursor.style.transform = `translate(${innerWidth * 0.5}px, ${innerHeight * 0.6}px)`;
   reveal();
+  if (new URLSearchParams(location.search).has("poster")) { cursor.style.opacity = "0"; return; }
   // Ready before it's on screen: the page around says when.
-  while (embedded && !allowed) await sleep(100);
-  await sleep(700);
+  while (embedded && !allowed) await sleep(50);
+  await sleep(300);
   for (const [i, step] of steps.entries()) {
     say(`${i + 1}/${steps.length} · ${step.title}`);
     await step.run();

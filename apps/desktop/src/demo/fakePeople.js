@@ -74,10 +74,10 @@ const assetOf = new Map(); // photo → asset
 // Camera-style names: the photos don't say who is in them.
 export async function addPeoplePhotos() {
   const blobs = await Promise.all(PHOTOS.map(async (photo) => (await fetch(urlOf(photo))).blob()));
-  for (const [i, photo] of PHOTOS.entries()) {
+  await Promise.all(PHOTOS.map(async (photo, i) => {
     const file = new File([blobs[i]], `IMG_${2001 + i}.jpg`, { type: "image/jpeg", lastModified: Date.now() });
     assetOf.set(photo, await ingestFile(file));
-  }
+  }));
   emitCatalogChanged("assets");
 }
 

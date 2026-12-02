@@ -2,7 +2,8 @@
 // app's own code, and a click hands the app to the visitor.
 const { test, expect } = require("@playwright/test");
 
-test.use({ viewport: { width: 1800, height: 1125 } });
+// The size the home page gives the app at 1440 × 900.
+test.use({ viewport: { width: 1120, height: 700 } });
 
 // Where each tour starts: in the feature, with nothing left to open.
 const STARTS = {
@@ -91,7 +92,7 @@ test("a demo in a page waits to be played, never scrolls the page, and leaves th
   await page.goto("/demo.html");
   await page.setContent(`
     <div style="height: 1500px"></div>
-    <iframe src="/demo.html?lang=en&tour=handwriting" style="width: 1800px; height: 1125px; border: 0"></iframe>
+    <iframe src="/demo.html?lang=en&tour=handwriting" style="width: 1120px; height: 700px; border: 0"></iframe>
     <div style="height: 2000px"></div>`);
   await page.evaluate(() => {
     window.heard = [];

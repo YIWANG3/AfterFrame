@@ -14,10 +14,10 @@ export function openTerminal() {
   if (term) return;
   const style = document.createElement("style");
   style.textContent = `
-    .af-term { position: fixed; right: 24px; bottom: 24px; z-index: 2147483000; width: 600px; height: 360px;
+    .af-term { position: fixed; right: 24px; bottom: 24px; z-index: 2147483000; width: 500px; height: 300px;
       display: flex; flex-direction: column; border-radius: 12px; overflow: hidden; background: #0d0d0f;
       border: 1px solid rgba(255,255,255,.1); box-shadow: 0 24px 60px rgba(0,0,0,.55);
-      font: 13px/1.6 "SF Mono", ui-monospace, Menlo, monospace; color: #e8e8ea; }
+      font: 12px/1.55 "SF Mono", ui-monospace, Menlo, monospace; color: #e8e8ea; }
     .af-term-bar { height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: #19191c;
       color: #8e8e93; font: 500 12px/1 -apple-system, "PingFang SC", system-ui, sans-serif; }
     .af-term-bar i { width: 11px; height: 11px; border-radius: 50%; display: block; }
