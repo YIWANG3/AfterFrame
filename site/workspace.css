@@ -75,6 +75,7 @@
   letter-spacing: .025em;
   color: #84848d;
 }
+.hero-availability a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .brand-stage {
   position: absolute;
   top: -210px;
