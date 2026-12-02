@@ -10,6 +10,7 @@ AfterFrame is a photo library app on the user's computer. While it runs, it serv
 ## Before you start
 
 - No AfterFrame tools available, or calls fail to connect: AfterFrame is not running. Ask the user to open it; don't try to read its catalog files yourself.
+- Work through the tools only. Don't drive AfterFrame's window with screen or browser control (clicking, typing, its dialogs or settings); when something needs the user in the app, tell them what to do there.
 - The server's own instructions (sent when you connect) explain the library's model: assets, version stacks, collections, folders, people, tags, jobs. Read them.
 - Call `get_catalog_info` first when you need to know what is in the library: cameras, lenses, tags and other values to filter by.
 
@@ -22,6 +23,7 @@ AfterFrame is a photo library app on the user's computer. While it runs, it serv
 - A client's list of file numbers: `find_by_list`, which says which numbers matched nothing.
 - Questions about the whole library (which lens most, how many keepers, where, when): `get_library_stats`, not paging through search results.
 - To see the pictures yourself: `view_assets`. To show them to the user: `show_in_app`, which selects them in the app's window; prefer it over describing photos in text.
+- Pictures cost many tokens. Decide from what `search_assets` returns first (file name, caption, tags, camera, date, rating), and look only when that can't tell; then pass several `asset_ids` (up to 8) to one `view_assets` call rather than one photo per call.
 
 ## Changing things
 

@@ -271,6 +271,10 @@
       "invalid": "{{config}} 读不了，没有改动它",
       "unsupported": "{{config}} 里 AfterFrame 的写法这里改不了，请手动改",
       "unreadable": "打不开 {{config}}",
+      "copyCommand": "复制命令",
+      "noCli": "找不到 claude 命令，按钮会复制命令，到终端里运行",
+      "copied": "已复制，到终端里运行",
+      "skillModified": "这份 skill 被改过，「更新」会换回这一版，原来的另存一份",
       "failed": "改不了 {{config}}：{{error}}"
     },
     "mcpSnippets": {

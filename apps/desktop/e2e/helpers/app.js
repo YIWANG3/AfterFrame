@@ -173,6 +173,8 @@ async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = fal
     // Settings → Integrations' one-click agent setup reads and writes agent
     // configs (~/.claude.json, ~/.codex, ~/.cursor) here, never in the real home.
     AFTERFRAME_AGENT_HOME: path.join(userDataDir, "agent-home"),
+    // ...and never runs the real `claude` command (e2e/122 brings a fake one).
+    AFTERFRAME_CLAUDE_CLI: "none",
     AFTERFRAME_SIDECAR_TRACE: "1",
     NODE_ENV: "test",
     ...coverageEnv(),
