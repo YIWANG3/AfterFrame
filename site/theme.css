@@ -32,7 +32,7 @@ header { position: fixed; inset: 16px 24px auto; z-index: 20; max-width: 1392px;
 nav { display: flex; align-items: center; gap: 4px; margin-left: auto; }
 nav a, .language { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 12px; border-radius: 12px; font-size: 13px; color: var(--muted); transition: background .18s, color .18s; }
 nav a:hover, .language:hover { color: var(--text); background: var(--nav-hover); }
-.download, .primary, .secondary, .button, .arrow { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 44px; padding: 0 20px; border: 0; border-radius: 12px; font-size: 14px; line-height: 1.4; font-weight: 550; transition: background .18s, transform .18s; }
+.download, .primary, .secondary, .button, .arrow { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 44px; padding: 0 20px; border: 0; border-radius: 12px; font-size: 14px; line-height: 1.4; font-weight: 400; transition: background .18s, transform .18s; }
 .download, .primary, .button { background: var(--text); color: var(--primary-ink); }
 .download { min-height: 40px; padding: 0 16px; font-size: 13px; }
 .primary:hover, .download:hover, .button:hover { background: var(--primary-hover); transform: translateY(-1px); }
