@@ -15,7 +15,7 @@ jobs:
   probe:
     name: probe ${{ matrix.n }}
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -57,13 +57,13 @@ jobs:
         working-directory: apps/desktop
         run: |
           sw_vers; sysctl -n hw.model hw.ncpu hw.memsize machdep.cpu.brand_string; system_profiler SPDisplaysDataType
-          mkdir -p e2e/.artifacts/probe
-          end=$((SECONDS + 2400)); i=0; hung=0
+          P="$RUNNER_TEMP/probe"; mkdir -p "$P"
+          end=$((SECONDS + 2700)); i=0; hung=0
           while [ $SECONDS -lt $end ]; do
             i=$((i + 1))
-            PROBE_MAIN=${{ matrix.n == 3 && 1 || 0 }} PROBE_RUN=$i PROBE_DIR=$PWD/e2e/.artifacts/probe npx playwright test e2e/20-frame.spec.js e2e/55-personal-logos.spec.js --timeout=200000 -g "ORIGINAL resolution|import; one colour|clicked in the Border" > run.log 2>&1 || true
+            PROBE_MAIN=${{ matrix.n == 3 && 1 || 0 }} PROBE_RUN=$i PROBE_DIR="$P" npx playwright test e2e/20-frame.spec.js e2e/55-personal-logos.spec.js --timeout=250000 -g "ORIGINAL resolution|import; one colour|clicked in the Border" > run.log 2>&1 || true
             grep -E "PROBE|[0-9]+ (passed|failed)" run.log | sed "s/^/[$i] /"
-            if grep -q "PROBE HANG" run.log; then hung=$((hung + 1)); cp run.log e2e/.artifacts/probe/run-$i.log; cp -R e2e/.artifacts/app-logs e2e/.artifacts/probe/app-logs-$i || true; [ $hung -ge 3 ] && break; fi
+            if grep -q "PROBE HANG" run.log; then hung=$((hung + 1)); cp run.log "$P/run-$i.log"; mkdir -p "$P/app-logs-$i"; cp e2e/.artifacts/app-logs/* "$P/app-logs-$i/" || true; [ $hung -ge 12 ] && break; fi
           done
           echo "PROBE runs=$i hung=$hung"
       - name: Symbolicate
@@ -72,18 +72,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ls e2e/.artifacts/probe | head -50
-          ls e2e/.artifacts/probe/*-a-*.txt >/dev/null 2>&1 || exit 0
+          ls "$RUNNER_TEMP/probe" | head -50
+          ls "$RUNNER_TEMP"/probe/*-a-*.txt >/dev/null 2>&1 || exit 0
           mkdir -p "$RUNNER_TEMP/sym" && cd "$RUNNER_TEMP/sym"
           curl -fsSL --retry 5 -o sym.zip https://github.com/electron/electron/releases/download/v43.2.0/electron-v43.2.0-darwin-arm64-symbols.zip
           unzip -qo sym.zip; find . -name "*.sym" | head -20
           cd -
-          python3 e2e/helpers/symbolicate.py "$(find "$RUNNER_TEMP/sym" -name 'Electron Framework.sym' | head -1)" e2e/.artifacts/probe/*-[ab]-*.txt
+          python3 e2e/helpers/symbolicate.py "$(find "$RUNNER_TEMP/sym" -name 'Electron Framework.sym' | head -1)" "$RUNNER_TEMP"/probe/*-[abc]-*.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: probe-${{ matrix.n }}
-          path: apps/desktop/e2e/.artifacts/probe/
+          path: ${{ runner.temp }}/probe/
           include-hidden-files: true
           retention-days: 7
       # Red on purpose: the session that reads this is woken by a failure.

@@ -2,7 +2,7 @@
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
-const { execFileSync } = require("node:child_process");
+const { execFile } = require("node:child_process");
 
 const DIR = process.env.PROBE_DIR || path.join(__dirname, "..", ".artifacts", "probe");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -21,7 +21,7 @@ async function probeSave(app, window, out, label) {
   const tag = `${label}-run${process.env.PROBE_RUN || 0}`;
   const metrics = await app.evaluate(({ app: a }) => a.getAppMetrics().map((m) => ({ pid: m.pid, type: m.type, name: m.name })));
   if (String(process.env.PROBE_RUN || 1) === "1") {
-    const gpu = await app.evaluate(async ({ app: a }) => ({ status: a.getGPUFeatureStatus(), info: await Promise.race([a.getGPUInfo("complete").catch((e) => String(e)), new Promise((r) => setTimeout(() => r("getGPUInfo: no answer in 5 s"), 5000))]) }));
+    const gpu = await app.evaluate(async ({ app: a }) => ({ status: a.getGPUFeatureStatus(), info: await Promise.race([a.getGPUInfo("complete").catch((e) => String(e)), new Promise((r) => setTimeout(() => r("no answer"), 5000))]) }));
     fs.writeFileSync(path.join(DIR, `gpu-${label}.json`), JSON.stringify(gpu, null, 1));
     console.log(`PROBE GPU ${JSON.stringify(gpu.status)}`);
   }
@@ -32,25 +32,31 @@ async function probeSave(app, window, out, label) {
     const beat = setInterval(() => { fetch(`${url}beat`, { mode: "no-cors" }).catch(() => {}); }, 500);
     try { await window.__afterframeTest.saveAs(p); } finally { clearInterval(beat); }
   }, { p: out, url: base, main: process.env.PROBE_MAIN === "1" }).then(() => { done = { ok: true, ms: Date.now() - t0 }; }, (error) => { done = { ok: false, ms: Date.now() - t0, error: String(error).slice(0, 300) }; });
-  while (!done && Date.now() - t0 < 6000) await sleep(50);
+  while (!done && Date.now() - t0 < 10_000) await sleep(50);
   if (!done) {
     console.log(`PROBE HANG ${tag}`);
-    const sampleAll = (n) => {
-      for (const m of metrics) {
+    const order = { Tab: 0, GPU: 1, Browser: 2, Utility: 3 };
+    const sampleAll = async (n) => {
+      const jobs = [...metrics].sort((x, y) => (order[x.type] ?? 9) - (order[y.type] ?? 9)).map((m) => new Promise((resolve) => {
         const file = path.join(DIR, `${tag}-${n}-${m.type.replace(/\W+/g, "_")}-${m.pid}.txt`);
-        try { execFileSync("sudo", ["-n", "sample", String(m.pid), "2", "-mayDie", "-file", file], { stdio: "ignore", timeout: 60_000 }); } catch (e) { fs.writeFileSync(`${file}.err`, String(e)); }
-      }
-      try { execFileSync("sh", ["-c", `ps -axo pid,ppid,stat,%cpu,time,command | sort -k4 -rn | head -40 | cut -c1-220 > ${path.join(DIR, `${tag}-${n}-ps.txt`)}`]); } catch { /* */ }
+        execFile("sudo", ["-n", "sample", String(m.pid), "1", "-mayDie", "-file", file], { timeout: 90_000 }, (e) => { if (e) fs.writeFileSync(`${file}.err`, String(e)); resolve(); });
+      }));
+      jobs.push(new Promise((resolve) => execFile("sh", ["-c", `(ps -axo pid,ppid,stat,%cpu,%mem,time,command | sort -k4 -rn | head -40 | cut -c1-220; vm_stat; sysctl vm.swapusage vm.loadavg) > '${path.join(DIR, `${tag}-${n}-ps.log`)}'`], () => resolve())));
+      await Promise.all(jobs);
     };
-    sampleAll("a");
+    // Does the page's main thread answer at all?
+    const ask = async (n) => {
+      const at = Date.now();
+      const answer = await Promise.race([window.evaluate(() => "alive").catch((e) => String(e)), sleep(4000).then(() => "no answer in 4 s")]);
+      console.log(`PROBE ${tag} ${n} main thread at ${at - t0} ms: ${answer} (${Date.now() - at} ms); done=${JSON.stringify(done)}`);
+    };
+    await Promise.all([sampleAll("a"), ask("a")]);
     fs.writeFileSync(path.join(DIR, `${tag}-metrics.json`), JSON.stringify(metrics, null, 1));
-    try {
-      const gpu = await app.evaluate(async ({ app: a }) => ({ status: a.getGPUFeatureStatus(), info: await Promise.race([a.getGPUInfo("complete").catch((e) => String(e)), new Promise((r) => setTimeout(() => r("getGPUInfo: no answer in 5 s"), 5000))]) }));
-      fs.writeFileSync(path.join(DIR, `${tag}-gpu.json`), JSON.stringify(gpu, null, 1));
-    } catch (e) { fs.writeFileSync(path.join(DIR, `${tag}-gpu.err`), String(e)); }
-    while (!done && Date.now() - t0 < 30_000) await sleep(100);
-    if (!done) sampleAll("b");
-    while (!done && Date.now() - t0 < 150_000) await sleep(100);
+    while (!done && Date.now() - t0 < 25_000) await sleep(100);
+    if (!done) await Promise.all([sampleAll("b"), ask("b")]);
+    while (!done && Date.now() - t0 < 50_000) await sleep(100);
+    if (!done) await Promise.all([sampleAll("c"), ask("c")]);
+    while (!done && Date.now() - t0 < 160_000) await sleep(100);
     console.log(`PROBE HANG END ${tag} ${JSON.stringify(done)} at ${Date.now() - t0} ms`);
   }
   fs.writeFileSync(path.join(DIR, `${tag}-steps.txt`), steps.join("\n"));
