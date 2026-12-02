@@ -198,7 +198,7 @@ html[lang="zh-CN"] :is(.feature h2, .hero h1, .closing h2) { word-break: keep-al
 .hero-copy > p:not(.eyebrow):not(.hero-availability), .feature-heading > p:not(.eyebrow) { font-weight: 400; }
 
 /* The hero's live demo (demo.js) over the screenshot, faded in once it plays. */
-.hero-screen[data-demo] { position: relative; }
+[data-demo] { position: relative; }
 .demo-frame { position: absolute; inset: 0; overflow: hidden; border-radius: 10px; opacity: 0; pointer-events: none; transition: opacity .3s; }
 .demo-frame.is-ready { opacity: 1; pointer-events: auto; }
 .demo-frame iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; background: #000; }

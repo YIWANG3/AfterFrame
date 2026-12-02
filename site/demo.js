@@ -1,16 +1,22 @@
-// The hero screenshot becomes a live demo: the app itself (try/demo.html, the
-// web build) playing a short tour. It loads only on a wide screen, without
-// "reduce motion", once the hero is near; until it is ready, and wherever it
-// doesn't load, the screenshot stays. A transparent cover keeps the page's
-// scrolling and clicks out of the app while the tour plays; clicking it hands
-// the app to the visitor.
+// Pictures on the home page that come alive: each [data-demo] figure's
+// screenshot gives way to the app itself (try/demo.html, the web build)
+// playing a short tour of that section's feature, until the visitor clicks to
+// try it.
+//
+// Each one is a whole app, so only the figure most on screen plays; leaving,
+// its demo is unloaded and the screenshot is back (it starts over next time).
+// A demo the visitor took over stays. Wide screens only, and not with
+// "reduce motion": elsewhere the screenshots stay.
+//
+// A transparent cover keeps the page's scrolling and clicks out of a demo
+// while it plays; clicking it hands the app to the visitor.
 
-const figure = document.querySelector('[data-demo]');
-// The size the app is laid out at: the screenshot's window, in CSS pixels.
+// The size the app is laid out at: the screenshots' window, in CSS pixels.
 const APP_WIDTH = 1512;
+const zh = document.documentElement.lang.startsWith('zh');
+const live = new Map(); // figure → { frame, iframe, mine }
 
-function load() {
-  const zh = document.documentElement.lang.startsWith('zh');
+function load(figure) {
   const frame = document.createElement('div');
   frame.className = 'demo-frame';
   const iframe = document.createElement('iframe');
@@ -23,6 +29,8 @@ function load() {
   cover.setAttribute('aria-label', zh ? '点击即可自己试' : 'Click to try it');
   frame.append(iframe, cover);
   figure.append(frame);
+  const entry = { frame, iframe, mine: false };
+  live.set(figure, entry);
 
   const fit = () => {
     const scale = figure.clientWidth / APP_WIDTH;
@@ -31,32 +39,53 @@ function load() {
     iframe.style.transform = `scale(${scale})`;
   };
   fit();
-  new ResizeObserver(fit).observe(figure);
+  entry.resize = new ResizeObserver(fit);
+  entry.resize.observe(figure);
 
-  window.addEventListener('message', (event) => {
-    if (event.source !== iframe.contentWindow) return;
-    if (event.data === 'afterframe-demo:ready') frame.classList.add('is-ready');
-    // The visitor clicked inside on their own (the cover was gone).
-    if (event.data === 'afterframe-demo:stopped') cover.remove();
-  });
   cover.addEventListener('click', () => {
     cover.remove();
+    entry.mine = true;
     iframe.tabIndex = 0;
     iframe.contentWindow?.postMessage('afterframe-demo:takeover', '*');
     iframe.focus();
   });
 }
 
+function unload(figure) {
+  const entry = live.get(figure);
+  if (!entry || entry.mine) return;
+  entry.resize.disconnect();
+  entry.frame.remove();
+  live.delete(figure);
+}
+
+window.addEventListener('message', (event) => {
+  for (const entry of live.values()) {
+    if (event.source !== entry.iframe.contentWindow) continue;
+    if (event.data === 'afterframe-demo:ready') entry.frame.classList.add('is-ready');
+    // The visitor clicked inside on their own (the cover was already gone).
+    if (event.data === 'afterframe-demo:stopped') entry.mine = true;
+  }
+});
+
+const figures = [...document.querySelectorAll('[data-demo]')];
 if (
-  figure
+  figures.length
   && matchMedia('(min-width: 900px)').matches
   && !matchMedia('(prefers-reduced-motion: reduce)').matches
   && 'IntersectionObserver' in window
 ) {
-  const near = new IntersectionObserver((entries) => {
-    if (!entries.some((entry) => entry.isIntersecting)) return;
-    near.disconnect();
-    load();
-  }, { rootMargin: '200px' });
-  near.observe(figure);
+  const shown = new Map(); // figure → how much of it is on screen, 0 to 1
+  const pick = () => {
+    let best = null;
+    let most = 0.2; // at least this much of it in view
+    for (const [figure, ratio] of shown) if (ratio > most) { best = figure; most = ratio; }
+    for (const figure of live.keys()) if (figure !== best) unload(figure);
+    if (best && !live.has(best)) load(best);
+  };
+  const watch = new IntersectionObserver((entries) => {
+    for (const entry of entries) shown.set(entry.target, entry.intersectionRatio);
+    pick();
+  }, { threshold: [0, 0.2, 0.35, 0.5, 0.65, 0.8, 1] });
+  figures.forEach((figure) => watch.observe(figure));
 }

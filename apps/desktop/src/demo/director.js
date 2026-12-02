@@ -59,6 +59,7 @@ function overlay() {
       color: #fff; background: rgba(20,20,22,.78); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
       box-shadow: 0 6px 24px rgba(0,0,0,.25); transition: opacity .3s; white-space: nowrap; }
     .af-demo-caption span { opacity: .6; margin-left: 10px; }
+    .af-demo-caption:empty { opacity: 0; }
     .af-demo-replay { position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; padding: 8px 14px; border: 0;
       border-radius: 999px; font: 500 13px/1.4 -apple-system, "PingFang SC", system-ui, sans-serif; color: #fff;
       background: rgba(20,20,22,.78); backdrop-filter: blur(12px); cursor: pointer; }
@@ -189,78 +190,142 @@ const menuItem = (label) => byText("button, [role=menuitem], div", label);
 const submenuRow = (name) => () =>
   [...document.querySelectorAll("button[data-target-folder], .popover-scroll button")].find((el) => el.textContent.trim().startsWith(name) && visible(el));
 
-function chapters() {
-  const fog = t("雾", "fog");
-  const album = t("起雾的早晨", "Foggy mornings");
-  return [
-    {
-      title: t("打开样片图库", "Open the sample library"),
-      async run() {
-        await click(byText("button", i18n.t("app:welcome.sample")));
-        await waitFor(card("sample-01"), 30000);
-        seedSampleTags(zh());
-        await sleep(1200);
-      },
-    },
-    {
-      title: t("给喜欢的打星", "Rate the keepers"),
-      async run() {
-        for (const [stem, stars] of [["sample-05", "5"], ["sample-10", "4"], ["sample-07", "5"]]) {
-          await click(card(stem));
-          await key(stars);
-        }
-        await sleep(800);
-      },
-    },
-    {
-      title: t("打开大图，看拍摄信息", "Open it big, with the shot details"),
-      async run() {
-        await click(card("sample-07"), { double: true });
-        await sleep(1200);
-        const toggle = await waitFor(infoToggle);
-        const wasOpen = toggle.getAttribute("aria-pressed") === "true";
-        if (!wasOpen) await click(infoToggle);
-        await sleep(2800);
-        // Leave the visitor's own setting as it was.
-        if (!wasOpen) await click(infoToggle);
-        await key("Escape");
-        await sleep(800);
-      },
-    },
-    {
-      title: t("按标签找照片", "Find photos by tag"),
-      async run() {
-        await type(searchBox, fog);
-        await sleep(1800);
-      },
-    },
-    {
-      title: t("放进合集", "Put them in a collection"),
-      async run() {
-        await click(newCollection);
-        await sleep(300);
-        await type(null, album);
-        await key("Enter");
-        await waitFor(sidebarCollection(album));
-        await click(card("sample-02"));
-        await key("a", { mod: true });
-        await sleep(500);
-        await click(card("sample-02"), { button: 2 });
-        await hover(menuItem(i18n.t("nav:gallery.menu.addToFolder")));
-        await click(submenuRow(album));
-        await clear(searchBox);
-        await click(sidebarCollection(album));
-        await sleep(2500);
-      },
-    },
-  ];
+const sidebarItem = (label) => () =>
+  [...document.querySelectorAll("aside button")].find((el) => el.textContent.trim().startsWith(label) && visible(el));
+const tagButton = (name) => () =>
+  [...document.querySelectorAll("button[title]")].find((el) => el.textContent.trim() === name && visible(el));
+const addTagButton = () =>
+  [...document.querySelectorAll("button")].find((el) => el.textContent.trim() === i18n.t("annotation:add") && visible(el));
+
+// ── chapters, shared by the tours ──
+
+const FOG = () => t("雾", "fog");
+const ALBUM = () => t("起雾的早晨", "Foggy mornings");
+
+// The hero glides to the welcome page's button; a section's tour starts on
+// the library already open, so it begins with its own subject.
+const openSamples = (glide) => ({
+  // Only the hero's is a chapter of its own; a section's happens at once.
+  title: glide ? t("打开样片图库", "Open the sample library") : null,
+  async run() {
+    const button = byText("button", i18n.t("app:welcome.sample"));
+    if (glide) await click(button);
+    else (await waitFor(button)).click();
+    await waitFor(card("sample-01"), 30000);
+    seedSampleTags(zh());
+    await sleep(glide ? 1200 : 600);
+  },
+});
+
+const rate = {
+  title: t("给喜欢的打星", "Rate the keepers"),
+  async run() {
+    for (const [stem, stars] of [["sample-05", "5"], ["sample-10", "4"], ["sample-07", "5"]]) {
+      await click(card(stem));
+      await key(stars);
+    }
+    await sleep(800);
+  },
+};
+
+const onlyRated = {
+  title: t("只看打过星的", "Only the rated ones"),
+  async run() {
+    await click(sidebarItem(i18n.t("nav:browse.rated")));
+    await sleep(2000);
+    await click(sidebarItem(i18n.t("nav:browse.all")));
+    await sleep(600);
+  },
+};
+
+const lightbox = {
+  title: t("打开大图，看拍摄信息", "Open it big, with the shot details"),
+  async run() {
+    await click(card("sample-07"), { double: true });
+    await sleep(1200);
+    const toggle = await waitFor(infoToggle);
+    const wasOpen = toggle.getAttribute("aria-pressed") === "true";
+    if (!wasOpen) await click(infoToggle);
+    await sleep(2800);
+    // Leave the visitor's own setting as it was.
+    if (!wasOpen) await click(infoToggle);
+    await key("Escape");
+    await sleep(800);
+  },
+};
+
+const search = {
+  title: t("按标签找照片", "Find photos by tag"),
+  async run() {
+    await type(searchBox, FOG());
+    await sleep(1800);
+  },
+};
+
+const collect = {
+  title: t("放进合集", "Put them in a collection"),
+  async run() {
+    await click(newCollection);
+    await sleep(300);
+    await type(null, ALBUM());
+    await key("Enter");
+    await waitFor(sidebarCollection(ALBUM()));
+    if (!searchBox()?.value) await type(searchBox, FOG());
+    await click(card("sample-02"));
+    await key("a", { mod: true });
+    await sleep(500);
+    await click(card("sample-02"), { button: 2 });
+    await hover(menuItem(i18n.t("nav:gallery.menu.addToFolder")));
+    await click(submenuRow(ALBUM()));
+    await clear(searchBox);
+    await click(sidebarCollection(ALBUM()));
+    await sleep(2500);
+  },
+};
+
+const browseTags = {
+  title: t("按标签浏览", "Browse by tag"),
+  async run() {
+    await click(sidebarItem(i18n.t("nav:sidebar.tags")));
+    await sleep(1500);
+    await click(tagButton(FOG()));
+    await sleep(2200);
+  },
+};
+
+const addTag = {
+  title: t("给照片加标签", "Tag a photo"),
+  async run() {
+    await click(card("sample-04"));
+    await click(addTagButton);
+    await sleep(300);
+    await type(null, t("海", "sea"));
+    await key("Enter");
+    await sleep(2000);
+  },
+};
+
+// The hero's overview, and one tour per home page section (?tour=).
+function tour(name) {
+  const tours = {
+    overview: [openSamples(true), rate, lightbox, search, collect],
+    library: [openSamples(false), rate, onlyRated, lightbox],
+    collections: [openSamples(false), search, collect],
+    tags: [openSamples(false), browseTags, addTag],
+  };
+  return tours[name] || tours.overview;
 }
 
 async function play() {
-  const list = chapters();
-  for (let i = 0; i < list.length; i++) {
-    caption.innerHTML = `${i + 1}/${list.length} · ${list[i].title}<span>${t("点击即可自己试", "Click to try it")}</span>`;
-    await list[i].run();
+  const steps = tour(new URLSearchParams(location.search).get("tour"));
+  const count = steps.filter((step) => step.title).length;
+  let n = 0;
+  for (const step of steps) {
+    if (step.title) {
+      n += 1;
+      caption.innerHTML = `${n}/${count} · ${step.title}<span>${t("点击即可自己试", "Click to try it")}</span>`;
+    }
+    await step.run();
   }
   caption.innerHTML = t("轮到你了：点一下，自己试试", "Your turn: click to try it");
 }
@@ -282,7 +347,7 @@ export function startDirector() {
   overlay();
   // Dev only: the steps by hand from the console, to work on a chapter.
   if (import.meta.env.DEV && new URLSearchParams(location.search).has("manual")) {
-    window.__demo = { click, hover, key, type, clear, card, menuItem, submenuRow, sidebarCollection, newCollection, searchBox, seedSampleTags, waitFor, byText };
+    window.__demo = { click, hover, key, type, clear, card, menuItem, submenuRow, sidebarCollection, newCollection, searchBox, seedSampleTags, waitFor, byText, sidebarItem, tagButton, addTagButton };
     return;
   }
   for (const type of ["pointerdown", "keydown", "wheel"]) {
