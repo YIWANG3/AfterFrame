@@ -19,9 +19,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        n: [1, 2, 3]
+        n: [1, 3] # 1: the fix (#439); 3: without it, encoding on the main thread as before #384
     steps:
       - uses: actions/checkout@v4
+      - if: matrix.n == 3
+        run: git fetch -q --depth=1 origin 6cfee31c91c43c09e6834016d06dd18d67fb02e4 && git checkout FETCH_HEAD -- apps/desktop/src || (git fetch -q --unshallow origin && git checkout 6cfee31c91c43c09e6834016d06dd18d67fb02e4 -- apps/desktop/src)
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
