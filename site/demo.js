@@ -11,8 +11,9 @@
 // A transparent cover keeps the page's scrolling and clicks out of a demo
 // while it plays; clicking it hands the app to the visitor.
 
-// The size the app is laid out at: the screenshots' window, in CSS pixels.
-const APP_WIDTH = 1512;
+// The width the app is laid out at, in CSS pixels: wider than the frame, so
+// the app shows at its own scale and the gallery fits more than a few photos.
+const APP_WIDTH = 1800;
 const zh = document.documentElement.lang.startsWith('zh');
 const live = new Map(); // figure → { frame, iframe, mine }
 

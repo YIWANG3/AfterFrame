@@ -88,6 +88,8 @@
   -webkit-mask-image: linear-gradient(to bottom, #000 30%, transparent 48%);
 }
 .hero-screen { position: relative; z-index: 1; margin-top: 64px; background: transparent; box-shadow: none; }
+/* Scrolled to, the whole window fits the screen, as a section's picture does. */
+.hero-screen { width: min(100%, calc((100svh - 120px) * 1.6)); }
 /* Spread the logo spectrum across the page, with a different emphasis per section. */
 .feature { position: relative; isolation: isolate; }
 .feature:is(#library, #handwriting, #agent)::before {
