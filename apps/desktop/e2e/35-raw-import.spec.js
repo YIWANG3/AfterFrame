@@ -471,6 +471,47 @@ test("a RAW from a camera too new for any decoder shows the JPEG the camera embe
   await ctx.window.keyboard.press("Escape");
 });
 
+test("Add RAW Sources finds a camera JPEG's RAW renamed and kept in another folder, by body and shot", async () => {
+  test.setTimeout(150_000);
+  // #416: RAWs renamed by a rule on a NAS, the camera's JPEGs elsewhere under
+  // the camera's names, so no name is shared. fixtures/raw/renamed holds
+  // copies of luna-morning.dng/.jpg (all taken in the same second) with the
+  // body serial, ImageUniqueID and sub-seconds a camera writes, put in with
+  //   exiftool -o <out> -ExifIFD:SerialNumber=<s> -ExifIFD:ImageUniqueID=<id> -ExifIFD:SubSecTimeOriginal=<ss> <src>
+  //   Luna morning 001.dng  LU0001234, …4ed1, 25  the JPEG's own shot
+  //   Luna morning 002.dng  LU0001234, …4ee2, 58  the next frame of a burst
+  //   Second body 001.dng   LU0005678, …09a1, 25  another body, same instant
+  //   DSC_1261.jpg          LU0001234, …4ed1, 25
+  const renamed = path.join(RAW_FIXTURES, "renamed");
+  const nas = path.join(work.root, "nas", "2026", "08-18 Morning");
+  const pictures = path.join(work.root, "camera-jpegs");
+  fs.mkdirSync(nas, { recursive: true });
+  fs.mkdirSync(pictures);
+  for (const name of fs.readdirSync(renamed).filter((n) => n.endsWith(".dng"))) {
+    fs.copyFileSync(path.join(renamed, name), path.join(nas, name));
+  }
+  fs.copyFileSync(path.join(renamed, "DSC_1261.jpg"), path.join(pictures, "DSC_1261.jpg"));
+
+  const status = await importAndWait({ raw_dirs: [nas], image_dirs: [pictures] });
+  expect(status.phases.scan_sources, JSON.stringify(status.result)).toMatchObject({ indexed: 3, discovered: 3 });
+  expect(status.phases.match_processed_media).toMatchObject({ processed: 1, status_counts: { auto_bound: 1 } });
+
+  const photo = (await browseByName()).get("DSC_1261.jpg");
+  expect(photo.match_status).toBe("auto_bound");
+  expect(photo.raw_path).toMatch(/2026-08-18 Luna morning 001\.dng$/);
+  const detail = await tool("get_asset", { asset_id: photo.asset_id });
+  expect(detail.feature_vector).toMatchObject({ same_body: 1, same_shot: 1, exact_stem_key: 0 });
+  const candidates = detail.candidates.map((c) => path.basename(c.path));
+  expect(candidates[0]).toBe("2026-08-18 Luna morning 001.dng");
+  // Neither the other body nor the burst's next frame is offered.
+  expect(candidates).not.toContain("2026-08-18 Luna morning 002.dng");
+  expect(candidates).not.toContain("2026-08-18 Second body 001.dng");
+
+  await tool("show_in_app", { asset_ids: [photo.asset_id] });
+  await expect(ctx.window.locator(`[data-asset-id="${photo.asset_id}"][data-selected='true']`)).toBeVisible({ timeout: 5_000 });
+  await expect(ctx.window.getByTestId("inspector-raw-source")).toContainText("2026-08-18 Luna morning 001.dng", { timeout: 5_000 });
+});
+
 test("the Inspector marks a RAW source left to confirm, and confirms it or rules it out", async () => {
   test.setTimeout(150_000);
   // Two exports matched only by name (no EXIF, square crops: 0.88, below

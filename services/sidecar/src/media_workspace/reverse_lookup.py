@@ -14,11 +14,13 @@ from . import exiftool, formats
 from .config import Thresholds
 from .db import (
     get_registry,
+    load_capture_ids,
     load_raw_cache,
     load_raw_candidates,
     load_raw_candidates_by_camera,
     load_raw_candidates_by_camera_token,
     load_raw_candidates_by_capture_window,
+    load_raw_candidates_taken_between,
     rejected_raw_sources,
     upsert_catalog_root,
     upsert_image_asset,
@@ -266,13 +268,192 @@ def recall_candidates(connection, export: ImageCandidate) -> list[Row]:
     return load_raw_cache(connection, limit=RECALL_LIMIT)
 
 
-def shortlist_candidates(connection, export: ImageCandidate) -> list[Row]:
-    shortlisted: list[Row] = []
-    for row in recall_candidates(connection, export):
-        if veto_reasons(export, row):
+# ── Matching by camera body and shot (#416) ──
+# A RAW renamed by a rule and kept on another drive shares no name with the
+# camera's JPG, but the two carry the same record of the shot: the body's
+# serial, its shutter count or ImageUniqueID, the capture time to the
+# sub-second (metadata.capture_ids). This route scores that, beside the name
+# route above, which it leaves as it is: a candidate's score is the higher of
+# the two. docs/raw-source-metadata-matching.md.
+
+# One release writes one capture time into both files; 2 s as RAW+JPG pairs.
+CAPTURE_WINDOW = timedelta(seconds=2)
+CAPTURE_RECALL_LIMIT = 50
+SAME, CONFLICT, UNKNOWN = "same", "conflict", "unknown"
+# On the name route's scale: auto-bind at 0.90, confirm from 0.70 (Thresholds).
+METADATA_SCORES = {
+    "same_shot": 0.98,     # same body, same shot number
+    "same_subsec": 0.95,   # same body, same capture time to the sub-second
+    "same_shot_no_body": 0.88,
+    "same_body": 0.85,     # same body and second, nothing tells shots apart
+    "same_time": 0.75,     # same camera model and second
+}
+# From here the metadata route says it is this very shot: such a candidate
+# ranks above any it doesn't say that of, whatever their names score.
+METADATA_CERTAIN = METADATA_SCORES["same_subsec"]
+
+
+def _ids(value: dict[str, Any] | None) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def serial_relation(image_ids: dict[str, Any], raw_ids: dict[str, Any]) -> str:
+    """One body or two. A public and an internal serial are different
+    numbers for the same body (a Lightroom export of a Sony RAW): unknown."""
+    image_serial, raw_serial = image_ids.get("serial"), raw_ids.get("serial")
+    if not image_serial or not raw_serial:
+        return UNKNOWN
+    image_kind, _, image_value = str(image_serial).partition(":")
+    raw_kind, _, raw_value = str(raw_serial).partition(":")
+    if image_kind != raw_kind:
+        return UNKNOWN
+    return SAME if image_value == raw_value else CONFLICT
+
+
+def shot_relation(image_ids: dict[str, Any], raw_ids: dict[str, Any]) -> str:
+    """One shot or two, by the numbers the body gives each shot. Lightroom's
+    aux:ImageNumber is the shutter count for some makes only: agreeing with
+    it says one shot, differing from it says nothing."""
+    same = False
+    for key in ("unique_id", "shot_count"):
+        image_value, raw_value = image_ids.get(key), raw_ids.get(key)
+        if image_value is None or raw_value is None:
             continue
-        shortlisted.append(row)
-    return shortlisted
+        if image_value != raw_value:
+            return CONFLICT
+        same = True
+    for one, other in ((image_ids, raw_ids), (raw_ids, image_ids)):
+        number = one.get("aux_image_number")
+        if number is not None and number == other.get("shot_count"):
+            same = True
+    return SAME if same else UNKNOWN
+
+
+def subsec_relation(image_ids: dict[str, Any], raw_ids: dict[str, Any]) -> str:
+    """The capture time's fraction of a second, to the digits both wrote."""
+    image_subsec, raw_subsec = image_ids.get("subsec"), raw_ids.get("subsec")
+    if not image_subsec or not raw_subsec:
+        return UNKNOWN
+    digits = min(len(str(image_subsec)), len(str(raw_subsec)))
+    return SAME if str(image_subsec)[:digits] == str(raw_subsec)[:digits] else CONFLICT
+
+
+def taken_together(export: ImageCandidate, raw: Row) -> bool:
+    """Same camera model, within CAPTURE_WINDOW: the metadata route looks no
+    further at anything else."""
+    if not export.camera_model or not raw["camera_model"] or camera_veto(export, raw):
+        return False
+    image_dt, raw_dt = _parse_time(export.capture_time), _parse_time(raw["capture_time"])
+    return image_dt is not None and raw_dt is not None and abs(image_dt - raw_dt) <= CAPTURE_WINDOW
+
+
+def metadata_score(
+    export: ImageCandidate, raw: Row, raw_ids: dict[str, Any] | None,
+) -> tuple[float | None, dict[str, float]]:
+    """How surely `raw` is the shot `export` came from, by what the camera
+    recorded; None when this route has nothing to say: another camera model,
+    more than CAPTURE_WINDOW apart, or another body or shot."""
+    if not taken_together(export, raw):
+        return None, {}
+    image_ids, source_ids = _ids(export.capture_ids), _ids(raw_ids)
+    body = serial_relation(image_ids, source_ids)
+    shot = shot_relation(image_ids, source_ids)
+    subsec = subsec_relation(image_ids, source_ids)
+    if CONFLICT in (body, shot, subsec):
+        return None, {}
+    if body == SAME and shot == SAME:
+        level = "same_shot"
+    elif body == SAME and subsec == SAME:
+        level = "same_subsec"
+    elif shot == SAME:
+        level = "same_shot_no_body"
+    elif body == SAME:
+        level = "same_body"
+    else:
+        level = "same_time"
+    score = METADATA_SCORES[level]
+    return score, {
+        "metadata": score,
+        "same_body": 1.0 if body == SAME else 0.0,
+        "same_shot": 1.0 if shot == SAME else 0.0,
+        "same_subsec": 1.0 if subsec == SAME else 0.0,
+    }
+
+
+def recall_by_capture(connection, export: ImageCandidate) -> list[Row]:
+    """RAW sources of the photo's camera model taken within CAPTURE_WINDOW
+    of it, whatever their names and the photo's."""
+    taken = _parse_time(export.capture_time)
+    if taken is None or not export.camera_model:
+        return []
+    return load_raw_candidates_taken_between(
+        connection,
+        (taken - CAPTURE_WINDOW).isoformat(),
+        (taken + CAPTURE_WINDOW + timedelta(seconds=1)).isoformat(),
+        camera_model=export.camera_model,
+        limit=CAPTURE_RECALL_LIMIT,
+    )
+
+
+def rank_candidates(
+    connection, export: ImageCandidate, *, rejected: set[str] | frozenset[str] = frozenset(),
+) -> list[dict[str, Any]]:
+    """Every RAW source either route accepts, best first. The name route
+    scores what name recall found, as it always has; the metadata route
+    scores those and what capture-time recall found. A candidate's score is
+    the higher of its two, but one the metadata route is certain of (the
+    same body's same shot) comes first: a name another body's RAW shares
+    doesn't outrank it. When the metadata route's best score is more than
+    one candidate's (a burst no number tells apart, two bodies without a
+    serial, two copies of one RAW), it can't tell which, and says nothing
+    for any of them: the names decide, as before."""
+    name_rows = recall_candidates(connection, export)
+    by_name = {str(row["raw_asset_id"]) for row in name_rows}
+    rows: dict[str, Row] = {}
+    for row in [*name_rows, *recall_by_capture(connection, export)]:
+        # One the user ruled out (`rejected`) isn't a candidate at all: not
+        # even to tie with the one that is the shot.
+        if str(row["raw_asset_id"]) not in rejected:
+            rows.setdefault(str(row["raw_asset_id"]), row)
+    # Only what was taken with the photo needs its capture_ids: name recall
+    # brings up to RECALL_LIMIT rows, most of them from other times.
+    together = [raw_asset_id for raw_asset_id, row in rows.items() if taken_together(export, row)]
+    raw_ids = load_capture_ids(connection, together)
+    scored: list[tuple[Row, float | None, dict[str, float], float | None, dict[str, float]]] = []
+    for raw_asset_id, row in rows.items():
+        name_score: float | None = None
+        name_features: dict[str, float] = {}
+        if raw_asset_id in by_name and not veto_reasons(export, row):
+            name_score, name_features = score_candidate(export, row)
+        meta_score, meta_features = (
+            metadata_score(export, row, raw_ids.get(raw_asset_id)) if raw_asset_id in raw_ids else (None, {})
+        )
+        scored.append((row, name_score, name_features, meta_score, meta_features))
+    meta_scores = [meta for _, _, _, meta, _ in scored if meta is not None]
+    if meta_scores and meta_scores.count(max(meta_scores)) > 1:
+        scored = [(row, name, name_features, None, {}) for row, name, name_features, _, _ in scored]
+    scored = [
+        # A metadata-only candidate shows its name features too, for the record.
+        (row, name, name_features or score_candidate(export, row)[1], meta, meta_features)
+        for row, name, name_features, meta, meta_features in scored
+        if name is not None or meta is not None
+    ]
+    ranked: list[tuple[bool, dict[str, Any]]] = [
+        (
+            meta is not None and meta >= METADATA_CERTAIN,
+            {
+                "raw_asset_id": row["raw_asset_id"],
+                "path": row["path"],
+                "stem_key": row["stem_key"],
+                "score": max(score for score in (name, meta) if score is not None),
+                "feature_vector": {**name_features, **meta_features},
+                "decision_stage": "scored",
+            },
+        )
+        for row, name, name_features, meta, meta_features in scored
+    ]
+    ranked.sort(key=lambda entry: (entry[0], entry[1]["score"]), reverse=True)
+    return [candidate for _, candidate in ranked]
 
 
 def resolve_image(
@@ -303,7 +484,7 @@ def resolve_image(
 # recall_candidates). A photo whose stored metadata lacks one of these keys
 # (a catalog from before it recorded it) is read again rather than matched
 # without it.
-_MATCHED_METADATA = ("capture_time", "camera_model", "lens_model", "width", "height")
+_MATCHED_METADATA = ("capture_time", "camera_model", "lens_model", "width", "height", "capture_ids")
 # The file itself: the assets row's columns, or the path's name.
 _FILE_FIELDS = {
     "asset_id", "path", "stem", "normalized_stem", "stem_key", "extension",
@@ -411,25 +592,8 @@ def _match_image(
     if existing and not refresh and existing["match_status"] == "auto_bound":
         return _decision_from_registry(existing)
 
-    ranked: list[dict[str, Any]] = []
-    for row in shortlist_candidates(connection, export):
-        score, features = score_candidate(export, row)
-        ranked.append(
-            {
-                "raw_asset_id": row["raw_asset_id"],
-                "path": row["path"],
-                "stem_key": row["stem_key"],
-                "score": score,
-                "feature_vector": features,
-                "decision_stage": "scored",
-            }
-        )
-
-    ranked.sort(key=lambda item: item["score"], reverse=True)
     # What the user said is not this photo's RAW is never offered again.
-    rejected = rejected_raw_sources(connection, image_asset_id)
-    if rejected:
-        ranked = [candidate for candidate in ranked if str(candidate["raw_asset_id"]) not in rejected]
+    ranked = rank_candidates(connection, export, rejected=rejected_raw_sources(connection, image_asset_id))
     top = ranked[0] if ranked else None
     if top and top["score"] >= thresholds.auto_bind:
         status = "auto_bound"

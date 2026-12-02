@@ -68,6 +68,10 @@ def _file_metadata_fields(metadata: RawMetadata | ImageCandidate) -> dict[str, A
         "file_size": metadata.file_size,
         "modified_time": metadata.modified_time,
         "sidecar_modified_time": metadata.sidecar_modified_time,
+        # Matching by camera body and shot (reverse_lookup.metadata_score).
+        # Absent, not null, in what a version before it stored: that file
+        # is read again (load_raw_cache_index, stored_image_candidate).
+        "capture_ids": metadata.capture_ids,
     }
 
 
@@ -448,6 +452,48 @@ def load_raw_candidates_by_capture_window(
     ).fetchall()
 
 
+def load_raw_candidates_taken_between(
+    connection: sqlite3.Connection, start: str, end: str, *, camera_model: str, limit: int = 50,
+) -> list[sqlite3.Row]:
+    """RAW sources of `camera_model` taken at `start` or later and before
+    `end` (ISO capture times without an offset; one stored with the +00:00
+    older catalogs wrote sorts just after its own second, so it falls in the
+    same bounds). A range on the capture-time index, not a scan."""
+    return connection.execute(
+        """
+        SELECT *
+        FROM raw_metadata_cache
+        WHERE capture_time >= ? AND capture_time < ?
+          AND lower(camera_model) = lower(?)
+        ORDER BY capture_time, cached_at DESC
+        LIMIT ?
+        """,
+        (start, end, camera_model, limit),
+    ).fetchall()
+
+
+def load_capture_ids(connection: sqlite3.Connection, asset_ids: list[str]) -> dict[str, dict[str, Any]]:
+    """Each asset's capture_ids as its last read stored them ({} when it
+    found none or predates them)."""
+    found: dict[str, dict[str, Any]] = {}
+    for start in range(0, len(asset_ids), 500):
+        chunk = asset_ids[start:start + 500]
+        rows = connection.execute(
+            f"""
+            SELECT asset_id, json_extract(metadata_json, '$.capture_ids') AS capture_ids
+            FROM assets WHERE asset_id IN ({", ".join("?" for _ in chunk)})
+            """,
+            chunk,
+        )
+        for row in rows:
+            try:
+                value = json.loads(row["capture_ids"]) if row["capture_ids"] else {}
+            except ValueError:
+                value = {}
+            found[str(row["asset_id"])] = value if isinstance(value, dict) else {}
+    return found
+
+
 def load_raw_candidates_by_camera(connection: sqlite3.Connection, camera_model: str, limit: int = 200) -> list[sqlite3.Row]:
     return connection.execute(
         """
@@ -462,19 +508,21 @@ def load_raw_candidates_by_camera(connection: sqlite3.Connection, camera_model: 
 
 
 def load_raw_cache_index(connection: sqlite3.Connection, root: Path | None = None) -> dict[str, tuple[int, str]]:
-    if root is None:
-        rows = connection.execute(
-            "SELECT path, file_size, modified_time FROM raw_metadata_cache"
-        ).fetchall()
-    else:
-        rows = connection.execute(
-            """
-            SELECT path, file_size, modified_time
-            FROM raw_metadata_cache
-            WHERE path LIKE ?
-            """,
-            (f"{str(root.resolve())}%",),
-        ).fetchall()
+    """(size, mtime) of each RAW source whose metadata is current: a scan
+    passes over a file that still has them. A source read before matching
+    read capture_ids (no such key in its metadata) is left out, so the next
+    scan of its folder reads it again."""
+    query = """
+        SELECT raw_metadata_cache.path, raw_metadata_cache.file_size, raw_metadata_cache.modified_time
+        FROM raw_metadata_cache
+        JOIN assets ON assets.asset_id = raw_metadata_cache.raw_asset_id
+        WHERE CASE WHEN json_valid(assets.metadata_json) THEN json_type(assets.metadata_json, '$.capture_ids') END IS NOT NULL
+    """
+    params: tuple[str, ...] = ()
+    if root is not None:
+        query += " AND raw_metadata_cache.path LIKE ?"
+        params = (f"{str(root.resolve())}%",)
+    rows = connection.execute(query, params).fetchall()
     return {row["path"]: (int(row["file_size"]), str(row["modified_time"])) for row in rows}
 
 

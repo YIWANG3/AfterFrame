@@ -81,7 +81,10 @@ function contentTypeFor(filePath) {
 
 // host: the main-process host (../host.js). The tools read what they need
 // through ctx.deps, assembled here, so no tool file depends on the host's shape.
-function createMcpServer(host, { port = DEFAULT_PORT } = {}) {
+// name: what agent clients call this server in their config. The packaged app
+// and a dev build register under different names (main.js), the same way they
+// listen on different ports, so adding one never overwrites the other.
+function createMcpServer(host, { port = DEFAULT_PORT, name = "afterframe" } = {}) {
   const { catalog, commands, tasks, registerRoots, sharp, agentBridge, services } = host;
   const getCatalogState = catalog.state;
   const { formatJobStatus } = tasks;
@@ -348,7 +351,7 @@ function createMcpServer(host, { port = DEFAULT_PORT } = {}) {
   }
 
   function getStatus() {
-    return { status, port, url: `http://127.0.0.1:${port}/mcp`, toolCount: tools.length, error: lastError };
+    return { status, port, name, url: `http://127.0.0.1:${port}/mcp`, toolCount: tools.length, error: lastError };
   }
 
   return { start, getStatus, server, port, clearPreviewCache: () => previewPathCache.clear() };

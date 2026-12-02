@@ -65,6 +65,17 @@ TAGS = [
     "Rating#",
     "ImageSize#",
     "CleanAperture#",
+    # What tells one shot of one camera body from every other, the same in
+    # the RAW and the JPG the shutter wrote together (metadata.capture_ids).
+    "SubSecTimeOriginal",
+    "SerialNumber",
+    "BodySerialNumber",
+    "CameraSerialNumber",
+    "InternalSerialNumber",
+    "ImageUniqueID",
+    "ShutterCount#",
+    "ImageCount#",
+    "ImageNumber#",
 ]
 _COMMON_ARGS = [
     "-json",

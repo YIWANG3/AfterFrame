@@ -28,6 +28,7 @@ test("reports running with the live url and tool count once listening", async ()
     const status = mcp.getStatus();
     assert.equal(status.status, "running");
     assert.equal(status.url, `http://127.0.0.1:${port}/mcp`);
+    assert.equal(status.name, "afterframe");
     assert.ok(status.toolCount > 0);
     assert.equal(status.error, null);
   } finally {
