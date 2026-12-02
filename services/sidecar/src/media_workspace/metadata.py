@@ -226,9 +226,13 @@ def _integer(value: object) -> int | None:
 
 
 def _text(value: object) -> str | None:
+    """A text tag, up to its first NUL: an EXIF string ends there, and what
+    follows is padding. Nikon fills a lens name's 64 bytes with NULs; ExifTool
+    drops them, Pillow keeps all but the last, and a name kept with them is
+    another lens to every GROUP BY (#417)."""
     if isinstance(value, bool) or value is None:
         return None
-    text = str(value).strip() if isinstance(value, (str, int, float)) else ""
+    text = str(value).split("\x00", 1)[0].strip() if isinstance(value, (str, int, float)) else ""
     return text or None
 
 

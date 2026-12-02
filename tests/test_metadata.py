@@ -12,6 +12,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from PIL import Image
+
 from media_workspace import exiftool
 from media_workspace.metadata import (
     _from_exiftool,
@@ -268,6 +270,26 @@ class MetadataExtractionTest(unittest.TestCase):
             self.assertEqual(metadata.focal_length, 70.0)
             self.assertEqual(metadata.width, 6000)
             self.assertEqual(metadata.height, 4000)
+
+    def test_a_nul_padded_lens_name_reads_as_the_bare_name(self) -> None:
+        # Nikon fills a lens name's 64 bytes with NULs. ExifTool stops at the
+        # first; the Pillow reader, the one used when ExifTool can't run, kept
+        # the rest, and the photo's lens was another lens on the statistics
+        # page beside the same name from every other photo (#417).
+        lens = "NIKKOR Z 28-400mm f/4-8 VR"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            tiff = _build_tiff(
+                ifd0=[(0x010F, 2, "NIKON CORPORATION"), (0x0110, 2, "NIKON Z f")],
+                exif=[(0xA434, 2, lens.ljust(64, "\x00"))],
+            )
+            path = Path(temp_dir) / "DSC_0001.JPG"
+            # A JPEG Pillow can decode: the reader opens it as an image.
+            Image.new("RGB", (60, 40)).save(path, exif=b"Exif\x00\x00" + tiff)
+            self.assertEqual(extract_image_candidate(path).lens_model, lens)
+            with patch.object(exiftool, "read", side_effect=exiftool.ExifToolError("ExifTool exited")):
+                candidate = extract_image_candidate(path)
+            self.assertEqual(candidate.lens_model, lens)
+            self.assertEqual(candidate.camera_model, "NIKON Z f")
 
     def test_lens_make_is_read_when_written_and_empty_when_blank(self) -> None:
         # A third-party lens: LensMake names it (Tamron on Fujifilm), or the

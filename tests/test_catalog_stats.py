@@ -103,6 +103,24 @@ class CatalogStatsTests(unittest.TestCase):
         self.assertEqual(gear["without_lens"], 1)
         self.assertEqual(gear["combos"][0], {"model": "X-T5", "camera": "Fujifilm X-T5", "lens": "XF33mmF1.4 R LM WR", "count": 2})
 
+    def test_a_lens_name_stored_with_nul_padding_is_cut_on_the_next_open(self):
+        # What the Pillow reader stored for a Nikon photo while ExifTool
+        # couldn't run, before metadata._text cut at the first NUL (#417).
+        lens = "NIKKOR Z 28-400mm f/4-8 VR"
+        for stem in ("a", "b"):
+            self.add(stem, make="NIKON CORPORATION", model="NIKON Z f", lens=lens)
+        self.add("c", make="NIKON CORPORATION", model="NIKON Z f", lens=lens.ljust(63, "\x00"))
+        self.connection.commit()
+        self.assertEqual(len(catalog_stats(self.connection)["gear"]["lenses"]), 2)
+
+        # The next full init (here: forced) cuts it.
+        self.connection.execute("PRAGMA user_version = 0")
+        self.connection.commit()
+        init_db(self.connection)
+
+        lenses = catalog_stats(self.connection)["gear"]["lenses"]
+        self.assertEqual([(row["lens"], row["count"]) for row in lenses], [(lens, 3)])
+
     def test_exposure_bins_fill_the_gaps_and_keep_the_range(self):
         self.add("a", aperture=1.7, shutter=1 / 250, iso=100)
         self.add("b", aperture=1.8, shutter=1 / 60, iso=400, flag=-1)
