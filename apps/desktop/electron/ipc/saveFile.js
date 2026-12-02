@@ -198,7 +198,11 @@ function register({
       const top = Math.max(0, Math.round(crop.y * h));
       const cw = Math.min(Math.round(w) - left, Math.max(1, Math.round(crop.width * w)));
       const ch = Math.min(Math.round(h) - top, Math.max(1, Math.round(crop.height * h)));
-      pipeline = pipeline.extract({ left, top, width: cw, height: ch });
+      // sharp mirrors before it extracts only when it also rotates. A mirror
+      // on its own comes after the extract, so the rect is mirrored back into
+      // the un-mirrored picture it is cut from.
+      const extractLeft = orient.angle === 0 && orient.flop ? w - left - cw : left;
+      pipeline = pipeline.extract({ left: extractLeft, top, width: cw, height: ch });
       return { pipeline, width: cw, height: ch };
     }
     return { pipeline, width: Math.round(w), height: Math.round(h) };
