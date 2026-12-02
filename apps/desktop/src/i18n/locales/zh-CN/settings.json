@@ -255,6 +255,28 @@
     "mcpDocs": "文档",
     "mcpCopy": "复制",
     "mcpCopied": "已复制",
+    "mcpManual": "手动配置",
+    "agentClients": {
+      "add": "添加",
+      "update": "更新",
+      "remove": "移除",
+      "added": "已添加",
+      "absent": "写入 {{config}} 和 {{skill}}",
+      "addedNew": "已添加，新开的会话里就能用",
+      "connectedNoSkill": "已连上（{{entry}}），还没装 skill",
+      "skillOutdated": "这一版 AfterFrame 带了新的 skill",
+      "outdated": "{{config}} 里的地址不是现在这个",
+      "skillOnly": "装了 skill，还没连上",
+      "missing": "未安装",
+      "invalid": "{{config}} 读不了，没有改动它",
+      "unsupported": "{{config}} 里 AfterFrame 的写法这里改不了，请手动改",
+      "unreadable": "打不开 {{config}}",
+      "copyCommand": "复制命令",
+      "noCli": "找不到 claude 命令，按钮会复制命令，到终端里运行",
+      "copied": "已复制，到终端里运行",
+      "skillModified": "这份 skill 被改过，「更新」会换回这一版，原来的另存一份",
+      "failed": "改不了 {{config}}：{{error}}"
+    },
     "mcpSnippets": {
       "claudeCode": {
         "label": "Claude Code",

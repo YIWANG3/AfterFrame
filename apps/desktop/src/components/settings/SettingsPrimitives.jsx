@@ -38,10 +38,12 @@ export function Group({ title, subtitle, badge, scope, children }) {
   );
 }
 
-export function FieldRow({ label, hint, children, stack = false }) {
+// Other props (data-* attributes for tests) land on the row itself, so a row
+// never needs a wrapper that would make it its parent's last child.
+export function FieldRow({ label, hint, children, stack = false, ...rest }) {
   if (stack) {
     return (
-      <div className="border-b border-border/50 py-3 last:border-b-0">
+      <div {...rest} className="border-b border-border/50 py-3 last:border-b-0">
         {(label || hint) && (
           <div className="mb-2">
             {label && <div className="text-[12px] text-text">{label}</div>}
@@ -53,7 +55,7 @@ export function FieldRow({ label, hint, children, stack = false }) {
     );
   }
   return (
-    <div className="flex items-center justify-between gap-4 border-b border-border/50 py-3 last:border-b-0">
+    <div {...rest} className="flex items-center justify-between gap-4 border-b border-border/50 py-3 last:border-b-0">
       <div className="min-w-0 flex-1 self-center">
         {label && <div className="text-[12px] text-text">{label}</div>}
         {hint && <div className="mt-1 text-[11px] leading-snug text-muted2">{hint}</div>}

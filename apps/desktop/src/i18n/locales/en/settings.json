@@ -256,6 +256,28 @@
     "mcpDocs": "Docs",
     "mcpCopy": "Copy",
     "mcpCopied": "Copied",
+    "mcpManual": "Set up by hand",
+    "agentClients": {
+      "add": "Add",
+      "update": "Update",
+      "remove": "Remove",
+      "added": "Added",
+      "absent": "Writes {{config}} and {{skill}}",
+      "addedNew": "Added. New sessions will have it.",
+      "connectedNoSkill": "Connected as {{entry}}, without the skill",
+      "skillOutdated": "This version of AfterFrame has a newer skill",
+      "outdated": "{{config}} points at another address",
+      "skillOnly": "The skill is installed, the server isn't",
+      "missing": "Not installed",
+      "invalid": "Couldn't read {{config}}, so it was left as it is",
+      "unsupported": "AfterFrame is set up in {{config}} in a way this can't edit. Change it by hand.",
+      "unreadable": "Couldn't open {{config}}",
+      "copyCommand": "Copy command",
+      "noCli": "Couldn't find the claude command: the button copies the command to run in a terminal",
+      "copied": "Copied. Run it in a terminal.",
+      "skillModified": "The skill was changed here; Update puts this version's back and keeps a copy of yours",
+      "failed": "Couldn't change {{config}}: {{error}}"
+    },
     "mcpSnippets": {
       "claudeCode": {
         "label": "Claude Code",
