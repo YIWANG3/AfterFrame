@@ -10,6 +10,7 @@ import {
   drawScrim,
   inferMimeType,
   releaseCanvasImage,
+  decodeWithin,
 } from "./canvasHelpers";
 import { encodeCanvas } from "./encodeCanvas";
 import { canvasActive, canvasMockupAsset, getOutputDimensions, resolveCanvasPad } from "../imageMath";
@@ -40,6 +41,14 @@ async function registerSaved(savePath, originPath) {
  * @returns {Promise<{assetId: string|null}>} the catalog asset the file was
  *   registered as (null when registration was skipped); throws on failure
  */
+// The e2e backdoor's saveAs (editorTestApi) asks for the steps of its next
+// save to be logged. Twice on CI a save hung with not one of its own timers
+// firing (55-personal-logos, 2026-12-01): the last step logged says where.
+let nextSaveTrace = null;
+export function traceNextSave(log) {
+  nextSaveTrace = log;
+}
+
 export async function saveEditedImage(ctx) {
   const {
     savePath,
@@ -67,6 +76,12 @@ export async function saveEditedImage(ctx) {
     // The LUT step (docs/lut-plan.md): async (canvas) => graded canvas, or null.
     gradeContent = null,
   } = ctx;
+
+  const log = nextSaveTrace;
+  nextSaveTrace = null;
+  const started = performance.now();
+  const trace = (step) => log?.(`${step} +${Math.round(performance.now() - started)}ms`);
+  trace("start");
 
   const padActive = canvasActive({ pad: canvasPad, aspect: canvasAspect, mockup: canvasMockup });
   const mockupAsset = canvasMockupAsset({ mockup: canvasMockup });
@@ -100,6 +115,7 @@ export async function saveEditedImage(ctx) {
   // Text in its own font, not the fallback a canvas draws while the font
   // loads: nothing on screen may have loaded it (loadLayerFonts).
   await loadLayerFonts(layers.filter(isLayerRenderable));
+  trace("fonts loaded");
 
   const { width: sourceWidth, height: sourceHeight } = getSourceDimensions(sourceImage);
   // The editor shows a preview, so by the time of a save the browser has
@@ -107,8 +123,9 @@ export async function saveEditedImage(ctx) {
   // below would decode them again on the main thread: 140 to 160 ms for 45 MP
   // on the first save after opening. decode() does it off the main thread.
   if (typeof HTMLImageElement !== "undefined" && sourceImage instanceof HTMLImageElement) {
-    await sourceImage.decode().catch(() => {});
+    await decodeWithin(sourceImage);
   }
+  trace("decoded");
   // Quarter turns + flips only: that is the basis the preview, the crop rect and
   // the layers are expressed in. The free angle is applied when the crop is cut
   // (photo turns under the axis-aligned crop box, about the box's centre).
@@ -141,6 +158,7 @@ export async function saveEditedImage(ctx) {
   let content = cutRotatedCrop(basis, contentSrc, freeAngle);
   // The turned copy was only there to cut from.
   releaseCanvasImage(transformedFull);
+  trace("cut");
   // The LUT grades the photo only: margins, washes and layers go on after.
   if (gradeContent) {
     const graded = await gradeContent(content);
@@ -331,10 +349,13 @@ export async function saveEditedImage(ctx) {
 
   // Encoded off the main thread (encodeCanvas.js); the canvases go as soon as
   // the file's bytes exist, not after the write.
+  trace("composed");
   const bytes = await encodeCanvas(outputCanvas, inferMimeType(savePath));
+  trace("encoded");
   releaseCanvasImage(content);
   releaseCanvasImage(outputCanvas);
   await api.saveImage(savePath, bytes, sourcePath);
+  trace("written");
 
   return { assetId: await registerSaved(savePath, originPath) };
 }

@@ -10,7 +10,11 @@
 // encoder and quality are toBlob's, and the bytes come out the same.
 //
 // Where a worker, OffscreenCanvas or createImageBitmap is missing, or the
-// worker fails, the canvas is encoded on the main thread as before.
+// worker fails, the canvas is encoded on the main thread as before. So it is
+// when the snapshot or the worker does not answer within ENCODE_DEADLINE_MS:
+// twice on CI (2026-11-30, 12-01) a save waited until the test gave up,
+// stuck before it wrote anything, and a save must end. The warning says which
+// of the two did not answer.
 
 import { canvasToBlob, encodeQuality } from "./canvasHelpers";
 
@@ -25,6 +29,9 @@ let lastPath = null;
 export function lastEncode() {
   return { count: encodes, path: lastPath };
 }
+
+// Far longer than an encode takes (a 45 MP JPEG is about a second).
+export const ENCODE_DEADLINE_MS = 15_000;
 
 function canUseWorker() {
   return !workerUnavailable
@@ -46,13 +53,19 @@ function encodeInWorker(bitmap, mimeType) {
       reject(error);
       return;
     }
+    const timer = setTimeout(() => {
+      worker.terminate();
+      reject(new Error(`the encode worker did not answer in ${ENCODE_DEADLINE_MS} ms`));
+    }, ENCODE_DEADLINE_MS);
     worker.onmessage = (event) => {
+      clearTimeout(timer);
       worker.terminate();
       const { ok, buffer, error } = event.data || {};
       if (ok) resolve(buffer);
       else reject(new Error(error || "worker encode failed"));
     };
     worker.onerror = (event) => {
+      clearTimeout(timer);
       event.preventDefault?.();
       worker.terminate();
       workerUnavailable = true;
@@ -62,12 +75,32 @@ function encodeInWorker(bitmap, mimeType) {
   });
 }
 
+// A snapshot of the canvas, or an error when there is none in time. One that
+// comes too late is closed.
+function snapshotCanvas(canvas) {
+  return new Promise((resolve, reject) => {
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      reject(new Error(`createImageBitmap did not answer in ${ENCODE_DEADLINE_MS} ms`));
+    }, ENCODE_DEADLINE_MS);
+    createImageBitmap(canvas).then((bitmap) => {
+      clearTimeout(timer);
+      if (late) bitmap.close?.();
+      else resolve(bitmap);
+    }, (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+}
+
 // Resolves to an ArrayBuffer of the encoded file. `canvas` is left as it is:
 // the caller releases it.
 export async function encodeCanvas(canvas, mimeType) {
   if (canUseWorker()) {
     try {
-      const bitmap = await createImageBitmap(canvas);
+      const bitmap = await snapshotCanvas(canvas);
       const buffer = await encodeInWorker(bitmap, mimeType);
       encodes += 1;
       lastPath = "worker";

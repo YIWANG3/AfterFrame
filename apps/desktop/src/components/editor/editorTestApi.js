@@ -15,6 +15,7 @@ import { resolveSplitOutputDir } from "./state/useSplitExport";
 import { stateEquals } from "./state/editorStateModel";
 import { layersEqual } from "./state/useEditorHistory";
 import { lastEncode } from "./render/encodeCanvas";
+import { traceNextSave } from "./render/saveImage";
 
 // An edit lands in editorStateRef / layersRef at once and in the rendered
 // state a render later, and a save reads the rendered state (EditorOverlay's
@@ -64,9 +65,19 @@ function buildEditorTestApi(h, latest) {
   return {
     // The save runs the latest executeSave (executeSaveRef) once the render
     // has caught up with the edits before it (renderCaughtUp).
+    // Each step goes to the log (app-logs/ on CI): a save that hangs says where.
     saveAs: async (path) => {
+      const log = (step) => console.info(`[saveAs] ${step}`);
+      log("waiting for the render");
       await renderCaughtUp(latest, "saveAs");
-      return latest().executeSaveRef.current?.(path);
+      log("rendered");
+      traceNextSave(log);
+      try {
+        return await latest().executeSaveRef.current?.(path);
+      } finally {
+        traceNextSave(null);
+        log("done");
+      }
     },
     // Preview decoded. 18-editor-transform polls this while it deliberately
     // holds back viewport measurements, so it must not imply a measured stage.
