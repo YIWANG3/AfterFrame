@@ -89,7 +89,7 @@ _LATEST_COLUMNS = [
 # header (PRAGMA user_version); a catalog carrying it needs no init again.
 # One-time data fixes _apply_latest_schema makes; naming a new one here brings
 # every catalog through a full init once more, so it runs.
-_DATA_FIXES = ("asset-files-backfill", "hand-tag-stand-ins")
+_DATA_FIXES = ("asset-files-backfill", "hand-tag-stand-ins", "metadata-nul-padding")
 INIT_STAMP = zlib.crc32(
     repr((SCHEMA_VERSION, SCHEMA_STATEMENTS, _LATEST_COLUMNS, _FACET_COLUMNS, _FACET_INDEXES, _DATA_FIXES)).encode()
 ) & 0x7FFFFFFF
@@ -242,6 +242,7 @@ def _apply_latest_schema(connection: sqlite3.Connection) -> None:
         _ensure_column(connection, table_name, column_name, column_spec)
     _backfill_asset_files(connection)
     _drop_hand_tag_stand_ins(connection)
+    _drop_nul_padding(connection)
     # Tags as entities (db/tags.py): the built-in groups, and a row for every
     # tag a photo carries, however it got there.
     from .tags import ensure_builtin_groups, ensure_tag_rows
@@ -287,6 +288,32 @@ def _drop_hand_tag_stand_ins(connection: sqlite3.Connection) -> None:
                 )
         if stand_in:
             connection.execute("DELETE FROM asset_ai_annotations WHERE asset_id = ?", (asset_id,))
+
+
+def _drop_nul_padding(connection: sqlite3.Connection) -> None:
+    """A photo read while ExifTool couldn't run (metadata._from_pillow) kept
+    the NULs that pad an EXIF string, until metadata._text cut them: its
+    Nikon lens name was another lens on the statistics page and in the lens
+    filter, beside the same name from every other photo (#417). Each text
+    value is cut at its first NUL, as a read now does. json.dumps writes a
+    NUL as the six characters \\u0000, so instr() finds the rows to look at."""
+    rows = connection.execute(
+        "SELECT asset_id, metadata_json FROM assets WHERE instr(metadata_json, ?) > 0", ("\\u0000",)
+    ).fetchall()
+    for asset_id, metadata_json in rows:
+        try:
+            metadata = json.loads(metadata_json)
+        except ValueError:
+            continue
+        if not isinstance(metadata, dict):
+            continue
+        changed = False
+        for key, value in metadata.items():
+            if isinstance(value, str) and "\x00" in value:
+                metadata[key] = value.split("\x00", 1)[0].strip() or None
+                changed = True
+        if changed:
+            connection.execute("UPDATE assets SET metadata_json = ? WHERE asset_id = ?", (_json(metadata), asset_id))
 
 
 def _backfill_asset_files(connection: sqlite3.Connection) -> None:
