@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 
 @dataclass(slots=True)
@@ -42,6 +43,9 @@ class _FileMetadata:
     # The XMP sidecar's mtime when the file had one: what changed-media
     # compares to notice a Lightroom re-rating of an otherwise untouched RAW.
     sidecar_modified_time: str | None = field(default=None, kw_only=True)
+    # Which camera body took it and which shot it was (metadata.capture_ids):
+    # how Add RAW Sources finds a RAW renamed and kept somewhere else.
+    capture_ids: dict[str, Any] | None = field(default=None, kw_only=True)
 
     @property
     def aspect_ratio(self) -> float | None:

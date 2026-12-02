@@ -92,7 +92,9 @@ class RematchFromStoredMetadataTest(unittest.TestCase):
         photo(self.exports / "IMG_0001.jpg", model=R5, lens=RF, taken="2026:11:20 10:00:00")
         photo(self.exports / "IMG_0002-Edit.jpg", model=R5, lens=RF, taken="2026:11:20 10:05:01")
         photo(self.exports / "DSC01234-2.jpg", model=R5, taken="2026:11:20 10:00:02", colour=(10, 200, 30))
-        photo(self.exports / "IMG_0003 crop.jpg", model=R5, taken="2026:11:20 09:00:00", size=(40, 60))
+        # Recalled by time but unmatched: 5 s from its source, out of the
+        # metadata route's 2 s (same second would be one to confirm).
+        photo(self.exports / "IMG_0003 crop.jpg", model=R5, taken="2026:11:20 09:00:05", size=(40, 60))
         photo(self.exports / "IMG_0004.jpg", model=R5, taken="2026:11:20 11:00:00", colour=(60, 60, 160))
         photo(self.exports / "Sunset final.jpg", model=R5, taken="2026:11:20 10:00:04", colour=(200, 120, 20))
         photo(self.exports / "B0023524-2.jpg", colour=(30, 30, 200))
