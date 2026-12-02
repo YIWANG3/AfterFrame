@@ -162,7 +162,8 @@ html[lang="zh-CN"] :is(.feature h2, .hero h1, .closing h2) { word-break: keep-al
 /* The live demos (demo.js). The picture under each is its own first frame, so
    the app coming up over it doesn't show. */
 [data-demo] { position: relative; }
-[data-demo] { --radius: 20px; }
+/* The window's own corner is 26px, at the scale it's shown at. */
+[data-demo] { --radius: 19px; }
 [data-demo] .themed-shot > img { display: block; border-radius: var(--radius); box-shadow: none; filter: none; }
 .demo-frame { position: absolute; inset: 0; overflow: hidden; border-radius: var(--radius); }
 .demo-frame iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; opacity: 0; transition: opacity .12s; }

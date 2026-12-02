@@ -69,12 +69,14 @@ function overlay() {
       color: #fff; background: rgba(20,20,22,.78); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
       box-shadow: 0 6px 24px rgba(0,0,0,.25); transition: opacity .3s; white-space: nowrap; }
     .af-demo-caption:empty { opacity: 0; }
-    .af-demo-curtain { position: fixed; inset: 0; z-index: 2147483646; pointer-events: none; background: #000; transition: opacity .25s; }
+    .af-demo-curtain { position: fixed; inset: 0; z-index: 2147483646; pointer-events: none; background: #000; border-radius: 26px; transition: opacity .25s; }
     [data-theme="light"] .af-demo-curtain { background: #f2f2f3; }
     /* What a demo doesn't need: the app's invitation to get the app. */
     [data-testid="desktop-hint"] { display: none !important; }
-    html, body { background: #000 !important; }
-    html[data-theme="light"], html[data-theme="light"] body { background: #f2f2f3 !important; }
+    /* The Mac window's buttons, where the app has macOS put them
+       (electron/windowChrome.js); the room for them is the app's own. */
+    .af-demo-lights { position: fixed; left: 18px; top: 16px; z-index: 2147483645; display: flex; gap: 8px; pointer-events: none; }
+    .af-demo-lights i { width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 .5px rgb(0 0 0 / 18%); }
     .af-demo-replay { position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; padding: 8px 14px; border: 0;
       border-radius: 999px; font: 500 13px/1.4 -apple-system, "PingFang SC", system-ui, sans-serif; color: #fff;
       background: rgba(20,20,22,.78); backdrop-filter: blur(12px); cursor: pointer; }
@@ -91,7 +93,12 @@ function overlay() {
   if (embedded) caption.style.display = "none";
   // In the page, the page fades the demo in.
   if (embedded) curtain.style.transition = "none";
-  document.body.append(cursor, caption, curtain);
+  // The desktop app's shell: its window corner and the room for the buttons.
+  document.documentElement.classList.add("electron", "platform-darwin");
+  const lights = document.createElement("div");
+  lights.className = "af-demo-lights";
+  lights.innerHTML = ["#ff5f57", "#febc2e", "#28c840"].map((color) => `<i style="background:${color}"></i>`).join("");
+  document.body.append(cursor, caption, lights, curtain);
 }
 
 let at = { x: 0, y: 0 };

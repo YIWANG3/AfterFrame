@@ -22,7 +22,7 @@ for (const [lang, name] of [["zh-CN", "cn"], ["en", "en"]]) {
       await page.goto(`${base}/demo.html?poster&lang=${lang}&theme=${theme}&tour=${tour}`);
       await page.waitForFunction("document.querySelector('.af-demo-curtain')?.style.opacity === '0'", null, { timeout: 60_000 });
       await page.waitForTimeout(600);
-      await sharp(await page.screenshot()).webp({ quality: 80 }).toFile(path.join(out, `${name}-${theme}-${tour}.webp`));
+      await sharp(await page.screenshot({ omitBackground: true })).webp({ quality: 80, alphaQuality: 100 }).toFile(path.join(out, `${name}-${theme}-${tour}.webp`));
       await page.close();
     }
   }
