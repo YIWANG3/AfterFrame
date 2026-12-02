@@ -279,3 +279,42 @@ test("every dialog label the save IPC asks for is in both dictionaries", () => {
     for (const key of keys) assert.ok(dictionary[key], `${locale}/dialog.json lacks ${key}`);
   }
 });
+
+// Another program rewrites the photo, or renames a new one over it, while the
+// app is open: the next save cuts from what is on disk now. A WebP's old
+// pixels used to come out of libvips's cache instead (../sharp.js).
+for (const how of ["rewrite", "rename"]) {
+  test(`a photo replaced on disk (${how}) is saved as it is now`, async (t) => {
+    const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-replaced-"));
+    t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+    const picture = (format, width, height, background) =>
+      sharp({ create: { width, height, channels: 3, background } }).toFormat(format).toBuffer();
+
+    for (const format of ["webp", "jpeg", "png"]) {
+      const sourcePath = path.join(dir, `photo.${format}`);
+      fs.writeFileSync(sourcePath, await picture(format, 600, 400, "#ff0000"));
+      const first = await processAndSave({ sourcePath, savePath: path.join(dir, `first-${format}.png`) });
+      assert.deepEqual([first.width, first.height], [600, 400], format);
+
+      const replacement = await picture(format, 400, 600, "#0000ff");
+      if (how === "rewrite") {
+        fs.writeFileSync(sourcePath, replacement);
+      } else {
+        fs.writeFileSync(`${sourcePath}.new`, replacement);
+        fs.renameSync(`${sourcePath}.new`, sourcePath);
+      }
+
+      const savePath = path.join(dir, `second-${format}.png`);
+      const second = await processAndSave({ sourcePath, savePath });
+      assert.deepEqual([second.width, second.height], [400, 600], format);
+      const [red, , blue] = await sharp(savePath).removeAlpha().raw().toBuffer();
+      assert.ok(blue > 200 && red < 60, `${format}: still the old pixels (r ${red}, b ${blue})`);
+
+      // Cropped and turned, too: the numbers come from metadata() of the file.
+      const turned = await processAndSave({
+        sourcePath, savePath: path.join(dir, `turned-${format}.png`), quarterTurns: 1, crop: { x: 0, y: 0, width: 0.5, height: 1 },
+      });
+      assert.deepEqual([turned.width, turned.height], [300, 400], format);
+    }
+  });
+}

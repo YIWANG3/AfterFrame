@@ -251,6 +251,39 @@ test.describe("Save pipeline", () => {
     expect([meta.width, meta.height]).toEqual([96, 64]);
     expect(meta.icc).toBeTruthy();
   });
+
+  // Another program exports over a WebP while the app is open. libvips kept the
+  // file it had read first, so every later save was of the old picture
+  // (electron/sharp.js turns that cache off).
+  test("a WebP replaced on disk after a save is saved as it is now", async () => {
+    const source = path.join(tmpDir, "replaced.webp");
+    const picture = (width, height, background) => sharp({ create: { width, height, channels: 3, background } }).webp().toBuffer();
+    const saveFromEditor = async (name) => {
+      await window.evaluate(() => window.__afterframeTest.closeEditor?.());
+      await window.evaluate((p) => window.__afterframeTest.openEditor(p), source);
+      await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+      await waitForEditor(window, { preview: true });
+      const out = path.join(tmpDir, name);
+      await saveTo(window, out);
+      const { data, info } = await sharp(out).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+      const [red, , blue] = data;
+      return { size: [info.width, info.height], colour: red > blue ? "red" : "blue" };
+    };
+
+    fs.writeFileSync(source, await picture(600, 400, "#e01010"));
+    // In the catalog, so the editor may read it (it opens by path).
+    await window.evaluate((p) => window.mediaWorkspace.quickRegister(p, null), source);
+    expect(await saveFromEditor("replaced-1.jpg")).toEqual({ size: [600, 400], colour: "red" });
+
+    // Written over, then a new file renamed onto it: how editors replace one.
+    fs.writeFileSync(source, await picture(400, 600, "#1010e0"));
+    expect(await saveFromEditor("replaced-2.jpg")).toEqual({ size: [400, 600], colour: "blue" });
+
+    fs.writeFileSync(`${source}.new`, await picture(500, 300, "#e01010"));
+    // Windows refuses while the sidecar is still making the new preview.
+    await expect(() => fs.renameSync(`${source}.new`, source)).toPass({ timeout: 10_000 });
+    expect(await saveFromEditor("replaced-3.jpg")).toEqual({ size: [500, 300], colour: "red" });
+  });
 });
 
 // A JPEG minus its APPn segments (JFIF, EXIF, XMP, ICC): what is left is the

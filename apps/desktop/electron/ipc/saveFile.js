@@ -4,7 +4,7 @@
 
 const path = require("path");
 const fs = require("fs");
-const sharp = require("sharp");
+const sharp = require("../sharp");
 // Same boundaries the renderer previews with — one copy for both processes.
 const { panelBoundaries } = require("../../shared/splitGeometry.mjs");
 const { exportFormatForTarget } = require("../../shared/formats.mjs");
