@@ -11,7 +11,7 @@
     <title>AfterFrame — Download</title>
     <link rel="icon" href="assets/logo.png" />
     <script src="theme.js"></script>
-    <link rel="stylesheet" href="workspace-guide.css?v=20261203-builds2" />
+    <link rel="stylesheet" href="workspace-guide.css?v=20261203-suggest2" />
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
@@ -31,6 +31,14 @@
       <section id="builds">
         <h1>Download AfterFrame.</h1>
         <p class="version" data-release-version>Latest</p>
+        <div class="suggested" data-suggest hidden>
+          <div class="build">
+            <span data-suggest-label data-unsure="Most likely for this computer">For this computer</span><b data-suggest-name></b><span data-suggest-os></span>
+          </div>
+          <a class="button" data-suggest-link href="https://github.com/YIWANG3/AfterFrame/releases/latest">Download <span aria-hidden="true">↓</span></a>
+          <a class="secondary" data-suggest-link href="https://github.com/YIWANG3/AfterFrame/releases/latest">China mirror <span aria-hidden="true">↓</span></a>
+          <p data-suggest-unsure hidden>This browser doesn't say which chip or macOS this Mac has. See About This Mac in the Apple menu: this is the one for Apple M chips on macOS 14 or later; for the others, take theirs below.</p>
+        </div>
         <ul class="builds">
             <li>
               <span class="build">Mac, Apple silicon<span>macOS 14 or later</span></span>

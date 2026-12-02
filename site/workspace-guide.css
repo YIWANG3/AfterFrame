@@ -65,6 +65,17 @@ pre { margin-top: 28px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .downloads section { position: relative; isolation: isolate; }
 #builds::before { content: ""; position: absolute; inset: -160px calc(50% - 50vw) -40px; z-index: -1; pointer-events: none; background: var(--glow-warm); mask-image: linear-gradient(to bottom, transparent, #000 18%, #000 60%, transparent); }
 .downloads .version { margin: 12px 0 0; color: var(--muted); font-size: var(--t-body); }
+/* For this computer (download.js), above all of them. */
+.suggested { margin-top: 40px; padding: 24px 20px 24px 24px; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; border-radius: 18px; background: var(--surface-raised); }
+.suggested[hidden] { display: none; }
+.suggested b { display: block; margin: 4px 0 2px; font-size: 1.5rem; font-weight: 400; line-height: 1.3; }
+.suggested .button, .suggested .secondary { margin: 0; min-width: 124px; }
+[data-theme="light"] .suggested .secondary { background: #fff; }
+.suggested p { grid-column: 1 / -1; margin: 8px 0 0; color: var(--muted); font-size: var(--t-ui); line-height: var(--lh-text); }
+.suggested + .builds { margin-top: 8px; }
+.suggested:not([hidden]) + .builds .button { background: var(--fill); color: var(--text); }
+.suggested:not([hidden]) + .builds .button:hover { background: var(--fill-hover); }
+[data-theme="light"] .suggested { background: #ececf0; }
 .builds { list-style: none; margin: 40px 0 0; padding: 0; display: grid; gap: 8px; color: var(--text); }
 .builds li { margin: 0; padding: 18px 20px 18px 24px; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; border-radius: 18px; background: var(--surface); }
 [data-theme="light"] .builds li { background: #f5f5f7; }
@@ -79,6 +90,8 @@ pre { margin-top: 28px; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 800px) {
   .downloads { width: calc(100% - 32px); padding: 112px 0 64px; }
   .builds li { grid-template-columns: 1fr 1fr; padding: 18px; }
+  .suggested { grid-template-columns: 1fr 1fr; padding: 22px 18px 18px; }
+  .suggested .button, .suggested .secondary { min-width: 0; padding-inline: 12px; }
   .build { grid-column: 1 / -1; margin-bottom: 6px; }
   .builds .button, .builds .secondary { min-width: 0; padding-inline: 12px; }
   .downloads .notes { margin-top: 56px; grid-template-columns: minmax(0, 1fr); gap: 32px; }
