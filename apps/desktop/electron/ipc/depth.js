@@ -35,6 +35,35 @@ function pngSize(file) {
   }
 }
 
+// The files of a custom model by path inside it: a package's own, or the one
+// file ("") a .mlmodel is. Core ML goes by a package's Manifest.json, whatever
+// the folder is called. Any other folder counts as itself only: the picker
+// takes one, and the key is worked out for every photo opened, so a photo
+// library picked by mistake must not be walked each time.
+function modelFiles(real) {
+  const isPackage = fs.statSync(real).isDirectory()
+    && (/\.mlmodelc$/i.test(real) || fs.existsSync(path.join(real, "Manifest.json")));
+  if (!isPackage) return [""];
+  const list = (dir) => fs.readdirSync(path.join(real, dir), { withFileTypes: true }).flatMap((entry) => {
+    const relative = path.join(dir, entry.name);
+    return entry.isDirectory() ? list(relative) : [relative];
+  });
+  return list("").sort();
+}
+
+// The cache key of a custom model: where it really is and what each of its
+// files is (review 2026-12-01 F29). A package is a folder, and its own mtime
+// stays when a file deeper in it is rewritten. "custom:" keeps the key apart
+// from the bundled model's, which is a file name.
+function customModelKey(modelPath) {
+  const real = fs.realpathSync(modelPath);
+  const files = modelFiles(real).map((relative) => {
+    const stat = fs.statSync(path.join(real, relative));
+    return [relative, stat.size, Math.floor(stat.mtimeMs)];
+  });
+  return `custom:${crypto.createHash("sha1").update(JSON.stringify([real, files])).digest("hex")}`;
+}
+
 function register({
   app, ipcMain, dialog, isPackaged, readAppSettings, updateAppSettings,
   cacheBudgetBytes = DEPTH_CACHE_BUDGET_BYTES,
@@ -58,7 +87,8 @@ function register({
 
   // Per-image cache so the same source isn't re-inferred. Key includes size +
   // mtime + active model so editing the file or swapping models invalidates
-  // automatically.
+  // automatically. The bundled model is its file name alone: its path and
+  // mtime change with every app update, which must not drop the cache.
   const depthCacheDir = path.join(app.getPath("userData"), "depth-cache");
   try { fs.mkdirSync(depthCacheDir, { recursive: true }); } catch (_) {}
 
@@ -71,7 +101,7 @@ function register({
     try {
       const real = fs.realpathSync(sourcePath);
       const stat = fs.statSync(real);
-      const modelKey = modelPath ? path.basename(modelPath) : "default";
+      const modelKey = modelPath === bundledDepthModelPath ? path.basename(modelPath) : customModelKey(modelPath);
       const key = crypto
         .createHash("sha1")
         .update(`${real}|${stat.size}|${Math.floor(stat.mtimeMs)}|${modelKey}`)
