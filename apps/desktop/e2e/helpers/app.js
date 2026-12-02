@@ -395,6 +395,27 @@ async function callToolOk(port, name, args) {
 }
 
 /**
+ * import_directory to the end of its job. The tool waits 25 s and then hands
+ * back the job still running (its description says to poll get_job_status);
+ * a spec that read that answer as the end failed when a CI runner took longer
+ * over a few files than it usually does (108, 2026-12-01). Resolves to the
+ * tool's answer with the job's final done / status / error / result.
+ * @param {number} port - from launchApp().mcpPort
+ * @param {object} args - import_directory's, e.g. { image_dirs: [dir] }
+ * @param {{ timeoutMs?: number }} [options]
+ */
+async function importAndWait(port, args, { timeoutMs = 90_000 } = {}) {
+  let answer = await callTool(port, "import_directory", args);
+  const deadline = Date.now() + timeoutMs;
+  while (!answer.done && answer.job_id && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const job = await callTool(port, "get_job_status", { job_id: answer.job_id });
+    answer = { ...answer, done: !job.running, status: job.status, error: job.error, result: job.result };
+  }
+  return answer;
+}
+
+/**
  * The MCP server listens a moment after the window exists: retry initialize
  * until it answers. Returns the initialize result (serverInfo, instructions…).
  * @param {number} port - from launchApp().mcpPort
@@ -480,6 +501,6 @@ async function showFacet(window, id) {
 
 module.exports = {
   showFacet,
-  launchApp, closeApp, collectCoverage, waitForEditor, openEditorOn, closeEditor, mcpCall, callTool, callToolOk, waitForMcp, lacks, onMacOS14,
+  launchApp, closeApp, collectCoverage, waitForEditor, openEditorOn, closeEditor, mcpCall, callTool, callToolOk, importAndWait, waitForMcp, lacks, onMacOS14,
   byImagePath, galleryCards, importThroughToolbar,
 };

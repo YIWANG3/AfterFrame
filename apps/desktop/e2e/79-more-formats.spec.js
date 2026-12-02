@@ -12,7 +12,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, callTool: mcpTool, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, callTool: mcpTool, galleryCards, importAndWait } = require("./helpers/app");
 const { revealLightboxControl } = require("./helpers/lightbox");
 
 const FIXTURES = path.resolve(__dirname, "fixtures");
@@ -66,7 +66,7 @@ test.afterAll(async () => {
 
 test("every added format imports as its kind, with a rendered preview", async () => {
   test.setTimeout(120_000);
-  const imported = await callTool("import_directory", { image_dirs: [importDir] });
+  const imported = await importAndWait(ctx.mcpPort, { image_dirs: [importDir] });
   expect(imported.status).toBe("succeeded");
   for (const [name, [, kind]] of Object.entries(FILES)) {
     const detail = await assetNamed(name);

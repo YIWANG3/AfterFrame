@@ -13,7 +13,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, callToolOk, waitForMcp } = require("./helpers/app");
+const { launchApp, closeApp, callToolOk, waitForMcp, importAndWait } = require("./helpers/app");
 const { turnHeifClockwise } = require("./helpers/images");
 
 const HEIC_FIXTURE = path.resolve(__dirname, "fixtures", "heic", "iphone-style.heic");
@@ -89,7 +89,7 @@ test.beforeAll(async () => {
   fs.copyFileSync(PSD_FIXTURE, path.join(importDir, "LAYOUT_5103.psd"));
   ctx = await launchApp({ testName: "mcp-crop-heic" });
   await waitForMcp(ctx.mcpPort);
-  const imported = await callToolOk(ctx.mcpPort, "import_directory", { image_dirs: [importDir] });
+  const imported = await importAndWait(ctx.mcpPort, { image_dirs: [importDir] });
   expect(imported.status).toBe("succeeded");
   for (const name of ["IMG_5101", "IMG_5102", "LAYOUT_5103"]) ids[name] = await findAsset(name);
 });

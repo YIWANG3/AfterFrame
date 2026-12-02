@@ -12,7 +12,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, mcpCall, callTool: mcpTool, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, mcpCall, callTool: mcpTool, galleryCards, importAndWait } = require("./helpers/app");
 const { TINY_JPEG, makeImportDir } = require("./helpers/images");
 
 let ctx;
@@ -148,7 +148,7 @@ test("delete_assets drops catalog records and previews but leaves the files on d
     // The gallery windows its cards, so count through the sidebar badge —
     // which also proves the renderer refreshed after the agent's import.
     const countBefore = (await callTool("get_catalog_info")).summary.browse_assets;
-    const imported = await callTool("import_directory", { image_dirs: [dir] });
+    const imported = await importAndWait(ctx.mcpPort, { image_dirs: [dir] });
     expect(imported.status).toBe("succeeded");
     await expect(ctx.window.getByRole("button", { name: `All Assets ${countBefore + 2}` })).toBeVisible({ timeout: 15_000 });
     const { assets } = await callTool("search_assets", { query: "mcpdel", limit: 10 });

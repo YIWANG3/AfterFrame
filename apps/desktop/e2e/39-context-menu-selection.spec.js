@@ -10,7 +10,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, callTool: mcpTool, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, callTool: mcpTool, galleryCards, importAndWait } = require("./helpers/app");
 const { hasFileClipboard, comparablePath, readClipboardFiles, clearClipboard } = require("./helpers/clipboard");
 const { TINY_JPEG } = require("./helpers/images");
 
@@ -196,7 +196,7 @@ test("Delete from Disk… moves the file to the Trash after the in-app confirm",
   const file = path.join(dir, "trash_me.jpg");
   fs.writeFileSync(file, TINY_JPEG);
   try {
-    const imported = await callTool("import_directory", { image_dirs: [dir] });
+    const imported = await importAndWait(ctx.mcpPort, { image_dirs: [dir] });
     expect(imported.status).toBe("succeeded");
     const card = ctx.window.locator("[data-gallery-item='true'][data-image-path$='trash_me.jpg']");
     await expect(card).toBeVisible({ timeout: 15_000 });
@@ -228,7 +228,7 @@ test("Delete from Catalog sends a collage AfterFrame made to the Trash and keeps
   fs.writeFileSync(original, TINY_JPEG);
   let made = null;
   try {
-    const imported = await callTool("import_directory", { image_dirs: [dir] });
+    const imported = await importAndWait(ctx.mcpPort, { image_dirs: [dir] });
     expect(imported.status).toBe("succeeded");
     const keep = ctx.window.locator("[data-gallery-item='true'][data-image-path$='keep_me.jpg']");
     await expect(keep).toBeVisible({ timeout: 15_000 });
