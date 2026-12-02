@@ -166,13 +166,17 @@
 /* Feature sections, after apple.com: one left-aligned type lockup (the feature's
    name, a one-sentence headline, a short grey paragraph) above full-width media.
    No running numbers, no forced line breaks; one family, semibold throughout. */
-.feature { width: min(1240px, calc(100% - 64px)); margin: 0 auto; padding: clamp(96px, 11vw, 168px) 0 0; display: flex; flex-direction: column; gap: clamp(40px, 4.4vw, 64px); }
+.feature { width: min(1240px, calc(100% - 64px)); margin: 0 auto; padding: clamp(96px, 11vw, 168px) 0 0; display: flex; flex-direction: column; gap: clamp(28px, 3vw, 44px); }
 .feature-heading { max-width: 820px; }
-.feature h2 { font-size: clamp(34px, 4vw, 56px); line-height: 1.07; letter-spacing: -.005em; }
+.feature h2 { font-size: clamp(32px, 3.4vw, 48px); line-height: 1.07; letter-spacing: -.005em; }
 .feature-heading > p:not(.eyebrow) { margin: 22px 0 0; font-size: clamp(17px, 1.5vw, 21px); line-height: 1.42; font-weight: 600; letter-spacing: .011em; color: var(--muted); }
 html[lang="zh-CN"] .feature h2 { line-height: 1.16; letter-spacing: 0; }
 html[lang="zh-CN"] .feature-heading > p:not(.eyebrow) { line-height: 1.62; letter-spacing: .01em; }
+/* A section fits one screen: the headline, its line and the whole picture.
+   The picture (a 1.6 window) is as wide as the height left over allows. */
 .feature > .screen { width: 100%; }
+.feature > .screen:not(.handwriting-showcase) { width: min(100%, calc((100svh - 340px) * 1.6)); }
+#agent > .screen { width: min(880px, 100%, calc((100svh - 340px) * 1.29)); }
 /* The handwriting artwork is a portrait sheet: copy and art sit side by side. */
 #handwriting { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 440px); align-items: center; gap: clamp(40px, 7vw, 112px); }
 #handwriting .feature-heading { max-width: 560px; }
