@@ -39,6 +39,7 @@
 | [pet-recognition-design.md](pet-recognition-design.md) | 阶段 1、2 已实现（2026-11-23，`feat/pet-recognition`）：猫狗个体识别，并进人物任务、schema 16、人物与宠物同一面墙、含宠物筛选、MCP；宠物模型待传 `models` release，打包脚本等阶段 0.5；第 13 节 1 项待定（魔搭镜像） |
 | [plugin-architecture-research.md](plugin-architecture-research.md) | 计划（2026-11-01）：本体做资源管理、编辑功能迁成 feature module、公开 API 先做处理器型；第 5 节是 LUT / AI 重绘 / 贴纸的代码地图，第 6 节是准备 PR 和 PR 1；第 8 节待拍板 |
 | [feature-modules-plan.md](feature-modules-plan.md) | 进行中（2026-11-02）：编辑功能迁成 feature module 的逐 PR 实施计划。四个准备 PR（#252–#255）、PR 1 LUT（#257）、PR 2 AI 重绘（#258）、PR 3 贴纸提取（#259）已合入；清单 v1 冻结已合入（#260，§12）；i18n 搬进各功能 namespace 已做（§13） |
+| [edit-document.md](edit-document.md) | 设计稿（2026-12-01），未动代码：编辑器的结构化编辑文档、唯一几何模块、唯一渲染计划与 PR0a 到 PR13 的迁移；起因和 31 条问题见 [review/2026-12-01-编辑管线梳理.md](review/2026-12-01-编辑管线梳理.md)；第 11 节 17 项待拍板 |
 
 ## 已完成的计划（历史记录；实现以代码为准）
 
