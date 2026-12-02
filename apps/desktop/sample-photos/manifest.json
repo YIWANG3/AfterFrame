@@ -1,15 +1,39 @@
 {
   "sample-01.jpg": {
     "width": 2400,
-    "height": 1594
+    "height": 1594,
+    "camera_make": "Canon",
+    "camera_model": "Canon EOS 5D Mark IV",
+    "lens_model": "EF70-200mm f/2.8L IS II USM",
+    "aperture": 10,
+    "shutter_speed": 6,
+    "iso": 100,
+    "focal_length": 125,
+    "capture_time": "2025-04-20T19:04:08"
   },
   "sample-02.jpg": {
     "width": 1920,
-    "height": 2400
+    "height": 2400,
+    "camera_make": "Canon",
+    "camera_model": "Canon EOS 5D Mark IV",
+    "lens_model": "TS-E17mm f/4L",
+    "aperture": 4,
+    "shutter_speed": 0.005,
+    "iso": 3200,
+    "focal_length": 17,
+    "capture_time": "2025-07-26T07:27:31"
   },
   "sample-03.jpg": {
     "width": 2400,
-    "height": 1594
+    "height": 1594,
+    "camera_make": "Hasselblad",
+    "camera_model": "CFV 100C/907X",
+    "lens_model": "XCD 35-75@35",
+    "aperture": 6.3,
+    "shutter_speed": 0.011111111111111112,
+    "iso": 64,
+    "focal_length": 35,
+    "capture_time": "2025-01-25T16:46:29"
   },
   "sample-04.jpg": {
     "width": 2400,
@@ -17,46 +41,134 @@
   },
   "sample-05.jpg": {
     "width": 2400,
-    "height": 1575
+    "height": 1575,
+    "camera_make": "Canon",
+    "camera_model": "Canon EOS R6m2",
+    "lens_model": "RF24-70mm F2.8 L IS USM",
+    "aperture": 2.8,
+    "shutter_speed": 0.005,
+    "iso": 100,
+    "focal_length": 24,
+    "capture_time": "2026-05-23T18:46:05"
   },
   "sample-06.jpg": {
     "width": 2400,
-    "height": 1800
+    "height": 1800,
+    "camera_make": "Hasselblad",
+    "camera_model": "CFV 100C/907X",
+    "lens_model": "XCD 35-75@35",
+    "aperture": 13,
+    "shutter_speed": 23,
+    "iso": 64,
+    "focal_length": 35,
+    "capture_time": "2025-08-30T05:19:12"
   },
   "sample-07.jpg": {
     "width": 2400,
-    "height": 1628
+    "height": 1628,
+    "camera_make": "Hasselblad",
+    "camera_model": "CFV 100C/907X",
+    "lens_model": "XCD 35-75@65",
+    "aperture": 7.1,
+    "shutter_speed": 0.002857142857142857,
+    "iso": 64,
+    "focal_length": 65,
+    "capture_time": "2026-01-31T17:47:50"
   },
   "sample-08.jpg": {
     "width": 2400,
-    "height": 1875
+    "height": 1875,
+    "camera_make": "Hasselblad",
+    "camera_model": "CFV 100C/907X",
+    "lens_model": "XCD 35-75@35",
+    "aperture": 29,
+    "shutter_speed": 0.3,
+    "iso": 64,
+    "focal_length": 35,
+    "capture_time": "2026-04-10T19:24:07"
   },
   "sample-09.jpg": {
     "width": 2400,
-    "height": 1800
+    "height": 1800,
+    "camera_make": "Hasselblad",
+    "camera_model": "CFV 100C/907X",
+    "lens_model": "XCD 35-75@40",
+    "aperture": 7.1,
+    "shutter_speed": 0.004,
+    "iso": 64,
+    "focal_length": 40,
+    "capture_time": "2026-04-21T19:32:21"
   },
   "sample-10.jpg": {
     "width": 2400,
-    "height": 1600
+    "height": 1600,
+    "camera_make": "Canon",
+    "camera_model": "Canon EOS R6 Mark III",
+    "lens_model": "RF24-70mm F2.8 L IS USM",
+    "aperture": 10,
+    "shutter_speed": 0.005,
+    "iso": 100,
+    "focal_length": 70,
+    "capture_time": "2026-05-23T13:16:14"
   },
   "sample-11.jpg": {
     "width": 2399,
-    "height": 2400
+    "height": 2400,
+    "camera_make": "Canon",
+    "camera_model": "Canon EOS R6 Mark III",
+    "lens_model": "RF24-70mm F2.8 L IS USM",
+    "aperture": 10,
+    "shutter_speed": 0.005,
+    "iso": 100,
+    "focal_length": 70,
+    "capture_time": "2026-05-23T14:41:57"
   },
   "sample-12.jpg": {
     "width": 2400,
-    "height": 2083
+    "height": 2083,
+    "camera_make": "Canon",
+    "camera_model": "Canon EOS 5D Mark IV",
+    "lens_model": "EF70-200mm f/2.8L IS II USM",
+    "aperture": 7.1,
+    "shutter_speed": 0.004,
+    "iso": 100,
+    "focal_length": 160,
+    "capture_time": "2025-09-20T17:50:28"
   },
   "sample-13.jpg": {
     "width": 2400,
-    "height": 1586
+    "height": 1586,
+    "camera_make": "Canon",
+    "camera_model": "Canon EOS 6D",
+    "lens_model": "EF70-200mm f/2.8L IS II USM",
+    "aperture": 5.6,
+    "shutter_speed": 0.4,
+    "iso": 1000,
+    "focal_length": 70,
+    "capture_time": "2020-02-19T10:39:20"
   },
   "sample-14.jpg": {
     "width": 2400,
-    "height": 1600
+    "height": 1600,
+    "camera_make": "Canon",
+    "camera_model": "Canon EOS 5D Mark IV",
+    "lens_model": "EF70-200mm f/2.8L IS II USM",
+    "aperture": 3.5,
+    "shutter_speed": 0.06666666666666667,
+    "iso": 1250,
+    "focal_length": 70,
+    "capture_time": "2020-08-15T20:28:11"
   },
   "sample-15.jpg": {
     "width": 897,
-    "height": 896
+    "height": 896,
+    "camera_make": "Canon",
+    "camera_model": "Canon EOS 6D Mark II",
+    "lens_model": "EF70-200mm f/2.8L IS II USM",
+    "aperture": 3.2,
+    "shutter_speed": 0.008,
+    "iso": 5000,
+    "focal_length": 140,
+    "capture_time": "2021-09-25T21:21:43"
   }
 }

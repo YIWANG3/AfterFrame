@@ -16,7 +16,7 @@ module.exports = defineConfig({
   build: {
     outDir: "dist-web",
     rollupOptions: {
-      input: { web: resolve(__dirname, "web.html") },
+      input: { web: resolve(__dirname, "web.html"), demo: resolve(__dirname, "demo.html") },
     },
   },
 });

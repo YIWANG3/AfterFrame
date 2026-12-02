@@ -1,0 +1,297 @@
+// Plays a scripted tour of the real app: a drawn cursor glides to each
+// control and the director fires the same pointer, mouse and key events a
+// person would, so everything that happens is the app's own code. A caption
+// names the chapter. The visitor takes over by clicking, pressing a key or
+// scrolling inside the demo, or when the page around it says so
+// (postMessage "afterframe-demo:takeover"); the tour stops where it is and
+// the app is theirs.
+
+import i18n from "../i18n";
+import { seedSampleTags } from "./seed";
+
+const STOP = Symbol("demo stopped");
+const zh = () => i18n.language?.startsWith("zh");
+const t = (cn, en) => (zh() ? cn : en);
+
+let stopped = false;
+let cursor;
+let caption;
+let replay;
+
+// ── waiting ──
+
+const sleep = (ms) => new Promise((resolve, reject) => {
+  if (stopped) { reject(STOP); return; }
+  setTimeout(() => (stopped ? reject(STOP) : resolve()), ms);
+});
+
+async function waitFor(find, timeout = 10000) {
+  const until = Date.now() + timeout;
+  for (;;) {
+    const found = find();
+    if (found) return found;
+    if (Date.now() > until) throw new Error("demo: a step's target never appeared");
+    await sleep(100);
+  }
+}
+
+const byText = (selector, ...texts) => () =>
+  [...document.querySelectorAll(selector)].find((el) => texts.includes(el.textContent.trim()) && visible(el));
+const card = (stem) => () => {
+  const img = document.querySelector(`img[alt="${stem}"]`);
+  return img && visible(img) ? img : null;
+};
+function visible(el) {
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight;
+}
+
+// ── the cursor ──
+
+function overlay() {
+  const style = document.createElement("style");
+  style.textContent = `
+    .af-demo-cursor { position: fixed; left: 0; top: 0; z-index: 2147483647; pointer-events: none;
+      width: 22px; height: 22px; transition: transform .55s cubic-bezier(.4,.0,.2,1), opacity .3s; }
+    .af-demo-cursor.press { scale: .86; }
+    .af-demo-caption { position: fixed; left: 50%; bottom: 18px; translate: -50% 0; z-index: 2147483647;
+      pointer-events: none; padding: 8px 14px; border-radius: 999px; font: 500 13px/1.4 -apple-system, "PingFang SC", system-ui, sans-serif;
+      color: #fff; background: rgba(20,20,22,.78); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      box-shadow: 0 6px 24px rgba(0,0,0,.25); transition: opacity .3s; white-space: nowrap; }
+    .af-demo-caption span { opacity: .6; margin-left: 10px; }
+    .af-demo-replay { position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; padding: 8px 14px; border: 0;
+      border-radius: 999px; font: 500 13px/1.4 -apple-system, "PingFang SC", system-ui, sans-serif; color: #fff;
+      background: rgba(20,20,22,.78); backdrop-filter: blur(12px); cursor: pointer; }
+  `;
+  document.head.append(style);
+  cursor = document.createElement("div");
+  cursor.className = "af-demo-cursor";
+  cursor.innerHTML = `<svg viewBox="0 0 24 24" width="22" height="22"><path d="M4 2.5v17.2l4.6-4.4 3 6.8 3-1.3-3-6.7h6.3z" fill="#111" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>`;
+  cursor.style.transform = `translate(${innerWidth * 0.6}px, ${innerHeight * 0.7}px)`;
+  caption = document.createElement("div");
+  caption.className = "af-demo-caption";
+  document.body.append(cursor, caption);
+}
+
+let at = { x: 0, y: 0 };
+let hovered = null;
+// Glide there, then tell what's under it that the pointer arrived: hover-only
+// controls (the lightbox's, a submenu) open on these as they do for a mouse.
+async function moveTo(el) {
+  const r = el.getBoundingClientRect();
+  at = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  cursor.style.transform = `translate(${at.x - 4}px, ${at.y - 3}px)`;
+  await sleep(650);
+  const under = document.elementFromPoint(at.x, at.y);
+  if (under && under !== hovered) {
+    if (hovered) {
+      fire(hovered, PointerEvent, "pointerout", { relatedTarget: under });
+      fire(hovered, MouseEvent, "mouseout", { relatedTarget: under });
+    }
+    fire(under, PointerEvent, "pointerover", { relatedTarget: hovered });
+    fire(under, MouseEvent, "mouseover", { relatedTarget: hovered });
+    hovered = under;
+  }
+  if (under) {
+    fire(under, PointerEvent, "pointermove");
+    fire(under, MouseEvent, "mousemove");
+  }
+}
+
+async function hover(find) {
+  await moveTo(await waitFor(find));
+  await sleep(400);
+}
+
+function fire(el, Type, type, init = {}) {
+  el.dispatchEvent(new Type(type, {
+    bubbles: true, cancelable: true, composed: true, view: window,
+    clientX: at.x, clientY: at.y, screenX: at.x, screenY: at.y,
+    pointerId: 1, pointerType: "mouse", isPrimary: true, ...init,
+  }));
+}
+
+async function click(find, { meta = false, button = 0, double = false } = {}) {
+  const el = await waitFor(find);
+  await moveTo(el);
+  const target = document.elementFromPoint(at.x, at.y) || el;
+  const mods = { metaKey: meta, button, buttons: button === 2 ? 2 : 1 };
+  const once = (detail) => {
+    fire(target, PointerEvent, "pointerdown", mods);
+    fire(target, MouseEvent, "mousedown", { ...mods, detail });
+    fire(target, PointerEvent, "pointerup", { ...mods, buttons: 0 });
+    fire(target, MouseEvent, "mouseup", { ...mods, buttons: 0, detail });
+    if (button === 2) fire(target, MouseEvent, "contextmenu", { ...mods, detail });
+    else fire(target, MouseEvent, "click", { ...mods, buttons: 0, detail });
+  };
+  cursor.classList.add("press");
+  // A real press moves the focus: to what was pressed when it can take it,
+  // else away from wherever it was (a search field keeps ⌘A otherwise).
+  const focusable = target.closest("button, a[href], input, textarea, select, [tabindex]");
+  if (focusable) focusable.focus({ preventScroll: true });
+  else document.activeElement?.blur?.();
+  once(1);
+  if (double) { once(2); fire(target, MouseEvent, "dblclick", { ...mods, buttons: 0, detail: 2 }); }
+  await sleep(140);
+  cursor.classList.remove("press");
+  await sleep(450);
+}
+
+// ⌘ on a Mac, Ctrl elsewhere: what the app's "Mod" means.
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+
+async function key(k, { mod = false } = {}) {
+  const target = document.activeElement && document.activeElement !== document.body ? document.activeElement : document.body;
+  const init = {
+    key: k, code: k.length === 1 ? (/\d/.test(k) ? `Digit${k}` : `Key${k.toUpperCase()}`) : k,
+    metaKey: mod && MAC, ctrlKey: mod && !MAC, bubbles: true, cancelable: true, composed: true,
+  };
+  target.dispatchEvent(new KeyboardEvent("keydown", init));
+  target.dispatchEvent(new KeyboardEvent("keyup", init));
+  await sleep(500);
+}
+
+// Type into the field `find` returns, after clicking it; with no `find`, into
+// the field that has the focus (one that opened focused).
+async function type(find, text) {
+  const input = find ? await waitFor(find) : document.activeElement;
+  if (find) await click(() => input);
+  input.focus();
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+  for (const ch of [...text]) {
+    setValue.call(input, input.value + ch);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await sleep(180);
+  }
+  await sleep(500);
+}
+
+async function clear(find) {
+  const input = await waitFor(find);
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+  setValue.call(input, "");
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.blur();
+  await sleep(600);
+}
+
+// ── the tour ──
+
+const searchBox = () => [...document.querySelectorAll("input")].find((el) => el.placeholder === i18n.t("nav:toolbar.search") && visible(el));
+const infoToggle = () => document.querySelector('[data-testid="lightbox-info-toggle"]');
+const newCollection = () => document.querySelector(`button[aria-label="${i18n.t("nav:sidebar.newFolder")}"]`);
+const sidebarCollection = (name) => () =>
+  [...document.querySelectorAll(".sidebar-folder-row")].find((el) => el.textContent.trim().startsWith(name) && visible(el));
+const menuItem = (label) => byText("button, [role=menuitem], div", label);
+// A collection in the context menu's "Add to collection" submenu: the target
+// collection's row (a new one becomes the target) or one of the others.
+const submenuRow = (name) => () =>
+  [...document.querySelectorAll("button[data-target-folder], .popover-scroll button")].find((el) => el.textContent.trim().startsWith(name) && visible(el));
+
+function chapters() {
+  const fog = t("雾", "fog");
+  const album = t("起雾的早晨", "Foggy mornings");
+  return [
+    {
+      title: t("打开样片图库", "Open the sample library"),
+      async run() {
+        await click(byText("button", i18n.t("app:welcome.sample")));
+        await waitFor(card("sample-01"), 30000);
+        seedSampleTags(zh());
+        await sleep(1200);
+      },
+    },
+    {
+      title: t("给喜欢的打星", "Rate the keepers"),
+      async run() {
+        for (const [stem, stars] of [["sample-05", "5"], ["sample-10", "4"], ["sample-07", "5"]]) {
+          await click(card(stem));
+          await key(stars);
+        }
+        await sleep(800);
+      },
+    },
+    {
+      title: t("打开大图，看拍摄信息", "Open it big, with the shot details"),
+      async run() {
+        await click(card("sample-07"), { double: true });
+        await sleep(1200);
+        const toggle = await waitFor(infoToggle);
+        const wasOpen = toggle.getAttribute("aria-pressed") === "true";
+        if (!wasOpen) await click(infoToggle);
+        await sleep(2800);
+        // Leave the visitor's own setting as it was.
+        if (!wasOpen) await click(infoToggle);
+        await key("Escape");
+        await sleep(800);
+      },
+    },
+    {
+      title: t("按标签找照片", "Find photos by tag"),
+      async run() {
+        await type(searchBox, fog);
+        await sleep(1800);
+      },
+    },
+    {
+      title: t("放进合集", "Put them in a collection"),
+      async run() {
+        await click(newCollection);
+        await sleep(300);
+        await type(null, album);
+        await key("Enter");
+        await waitFor(sidebarCollection(album));
+        await click(card("sample-02"));
+        await key("a", { mod: true });
+        await sleep(500);
+        await click(card("sample-02"), { button: 2 });
+        await hover(menuItem(i18n.t("nav:gallery.menu.addToFolder")));
+        await click(submenuRow(album));
+        await clear(searchBox);
+        await click(sidebarCollection(album));
+        await sleep(2500);
+      },
+    },
+  ];
+}
+
+async function play() {
+  const list = chapters();
+  for (let i = 0; i < list.length; i++) {
+    caption.innerHTML = `${i + 1}/${list.length} · ${list[i].title}<span>${t("点击即可自己试", "Click to try it")}</span>`;
+    await list[i].run();
+  }
+  caption.innerHTML = t("轮到你了：点一下，自己试试", "Your turn: click to try it");
+}
+
+function takeOver() {
+  if (stopped) return;
+  stopped = true;
+  cursor.style.opacity = "0";
+  caption.style.opacity = "0";
+  replay = document.createElement("button");
+  replay.className = "af-demo-replay";
+  replay.textContent = t("重新播放", "Replay");
+  replay.addEventListener("click", () => location.reload());
+  document.body.append(replay);
+  parent?.postMessage("afterframe-demo:stopped", "*");
+}
+
+export function startDirector() {
+  overlay();
+  // Dev only: the steps by hand from the console, to work on a chapter.
+  if (import.meta.env.DEV && new URLSearchParams(location.search).has("manual")) {
+    window.__demo = { click, hover, key, type, clear, card, menuItem, submenuRow, sidebarCollection, newCollection, searchBox, seedSampleTags, waitFor, byText };
+    return;
+  }
+  for (const type of ["pointerdown", "keydown", "wheel"]) {
+    window.addEventListener(type, (event) => { if (event.isTrusted) takeOver(); }, { capture: true, passive: true });
+  }
+  window.addEventListener("message", (event) => {
+    if (event.data === "afterframe-demo:takeover") takeOver();
+  });
+  parent?.postMessage("afterframe-demo:ready", "*");
+  play().catch((error) => {
+    if (error !== STOP) console.warn(error);
+  });
+}
