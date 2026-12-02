@@ -1,10 +1,12 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  buildTransformedCanvas, cutRotatedCrop,
   decodeWithin, DECODE_DEADLINE_MS,
   gradientColorAt, gradientStops, gradientToCss, gradientWithStops,
   normalizeScrim, parseCssColor, scrimCoverageRect, scrimToCss,
 } from "./canvasHelpers";
 import { createOverlayLayer } from "../textState";
+import { geometryFromLegacy, makeFrames, rasterize } from "../../../../shared/editGeometry.mjs";
 
 describe("parseCssColor", () => {
   it("reads rgba() strings into hex + alpha", () => {
@@ -130,5 +132,121 @@ describe("decodeWithin", () => {
       warn.mockRestore();
       vi.useRealTimers();
     }
+  });
+});
+
+// A canvas that draws nothing and keeps what it was told: the transform, as a
+// browser composes it, and where each drawImage puts the source's pixels.
+function recordingCanvas() {
+  let [a, b, c, d, e, f] = [1, 0, 0, 1, 0, 0];
+  const draws = [];
+  const context = {
+    translate(x, y) {
+      e += a * x + c * y;
+      f += b * x + d * y;
+    },
+    rotate(rad) {
+      const [cos, sin] = [Math.cos(rad), Math.sin(rad)];
+      [a, b, c, d] = [a * cos + c * sin, b * cos + d * sin, c * cos - a * sin, d * cos - b * sin];
+    },
+    scale(sx, sy) {
+      [a, b, c, d] = [a * sx, b * sx, c * sy, d * sy];
+    },
+    setTransform(...six) {
+      [a, b, c, d, e, f] = six;
+    },
+    // (source, dx, dy), the same with the source's own size, or a 1:1 cut of it.
+    drawImage(source, ...args) {
+      const [sx, sy, w, h, dx, dy, dw, dh] = args.length === 8 ? args : [0, 0, args[2], args[3], args[0], args[1], args[2], args[3]];
+      expect([dw, dh]).toEqual([w, h]);
+      const m = [a, b, c, d, e, f];
+      draws.push({
+        source, args, matrix: m,
+        map: ([x, y]) => [
+          m[0] * (x - sx + dx) + m[2] * (y - sy + dy) + m[4],
+          m[1] * (x - sx + dx) + m[3] * (y - sy + dy) + m[5],
+        ],
+      });
+    },
+  };
+  return { width: 0, height: 0, draws, context, getContext: () => context };
+}
+
+const pointsOf = (w, h) => [0, 0.3, 1].flatMap((u) => [0, 0.45, 1].map((v) => [u * w, v * h]));
+
+function expectPoint([x, y], [ex, ey], label) {
+  expect(Math.abs(x - ex), label).toBeLessThan(1e-9);
+  expect(Math.abs(y - ey), label).toBeLessThan(1e-9);
+}
+
+describe("the photo's turns and straightening on a canvas", () => {
+  const source = { the: "photo" };
+  beforeEach(() => vi.stubGlobal("document", { createElement: recordingCanvas }));
+  afterEach(() => vi.unstubAllGlobals());
+
+  // What buildTransformedCanvas told a canvas before it was given d4Matrix, and
+  // still does for a fraction of a turn (an agent's unchecked quarter_turns).
+  function reference(width, height, rotationDeg, flipX, flipY) {
+    const radians = (rotationDeg * Math.PI) / 180;
+    const [cos, sin] = [Math.abs(Math.cos(radians)), Math.abs(Math.sin(radians))];
+    const canvas = recordingCanvas();
+    canvas.width = Math.max(1, Math.round(width * cos + height * sin));
+    canvas.height = Math.max(1, Math.round(width * sin + height * cos));
+    canvas.context.translate(canvas.width / 2, canvas.height / 2);
+    canvas.context.rotate(radians);
+    canvas.context.scale(flipX ? -1 : 1, flipY ? -1 : 1);
+    canvas.context.drawImage(source, -width / 2, -height / 2, width, height);
+    return canvas;
+  }
+
+  for (const [name, turns] of [
+    ["every turn", [0, 90, 180, 270, -90, 360, 450]],
+    ["part of a turn", [45, 30, -60, 135, 200]],
+  ]) {
+    it(`buildTransformedCanvas puts every pixel where it always has: ${name} × flip`, () => {
+      for (const [w, h] of [[60, 40], [61, 39], [1, 1]]) {
+        for (const deg of turns) {
+          for (const flipX of [false, true]) {
+            for (const flipY of [false, true]) {
+              const label = `${w}×${h} ${deg}° ${flipX} ${flipY}`;
+              const canvas = buildTransformedCanvas(source, w, h, deg, flipX, flipY);
+              const expected = reference(w, h, deg, flipX, flipY);
+              expect([canvas.width, canvas.height], label).toEqual([expected.width, expected.height]);
+              expect(canvas.draws.length, label).toBe(1);
+              const [draw] = canvas.draws;
+              expect(draw.source).toBe(source);
+              expect(draw.args.slice(2)).toEqual([w, h]);
+              for (const point of pointsOf(w, h)) expectPoint(draw.map(point), expected.draws[0].map(point), label);
+              if (deg % 90 === 0) expect(draw.matrix.every(Number.isInteger), `${label}: ${draw.matrix}`).toBe(true);
+            }
+          }
+        }
+      }
+    });
+  }
+
+  it("cutRotatedCrop draws a straightened photo by rasterize()'s photoMatrix, for the rect it is given", () => {
+    const s1 = { w: 601, h: 399 };
+    for (const freeAngle of [0.1, 7, -12.5, 45]) {
+      for (const box of [{ x: 0.125, y: 0.25, width: 0.5, height: 0.5 }, { x: 0.31, y: 0.11, width: 0.533, height: 0.247 }]) {
+        const { size, photoMatrix: m } = rasterize(makeFrames(geometryFromLegacy({ freeAngle, normalizedCrop: box }), { s1 }));
+        const rect = { x: box.x * s1.w, y: box.y * s1.h, width: box.width * s1.w, height: box.height * s1.h };
+        const canvas = cutRotatedCrop(source, rect, freeAngle);
+        expect([canvas.width, canvas.height]).toEqual([size.w, size.h]);
+        expect(canvas.draws.length).toBe(1);
+        const [draw] = canvas.draws;
+        expect(draw.source).toBe(source);
+        for (const [x, y] of pointsOf(s1.w, s1.h)) {
+          expectPoint(draw.map([x, y]), [m[0] * x + m[1] * y + m[2], m[3] * x + m[4] * y + m[5]], `${freeAngle}°`);
+        }
+      }
+    }
+  });
+
+  it("cutRotatedCrop without an angle copies whole pixels", () => {
+    const canvas = cutRotatedCrop(source, { x: 60.4, y: 79.6, width: 300.2, height: 99.7 });
+    expect([canvas.width, canvas.height]).toEqual([300, 100]);
+    expect(canvas.draws[0].matrix).toEqual([1, 0, 0, 1, 0, 0]);
+    expect(canvas.draws[0].args).toEqual([60, 80, 300, 100, 0, 0, 300, 100]);
   });
 });

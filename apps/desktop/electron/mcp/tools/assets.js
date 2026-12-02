@@ -223,7 +223,11 @@ module.exports = (ctx) => {
                 `${path.basename(src).replace(/\.[^.]+$/, "")}_edit_${Date.now()}${ext}`,
               );
               const rect = args.rect;
-              // A HEIC or PSD is cut from the render the editor works on.
+              // A HEIC or PSD is cut from the render the editor works on. The
+              // arguments mean what they mean in shared/editGeometry.mjs: the
+              // flips, then the turns, then the angle about the middle of the
+              // rect, which is of the turned photo. Without a rect the angle
+              // keeps the photo's own size, and its corners come out empty.
               await saveGeometry({
                 processAndSave: deps.processAndSave,
                 transcodeToJpeg: deps.transcodeToJpeg,
