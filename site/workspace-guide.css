@@ -59,3 +59,27 @@ pre { margin-top: 28px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Keep the settings dialog at its native logical size. */
 .layout #mcp figure { max-width: 880px; margin-inline: auto; }
+
+/* The download pages: every build first, what to know about them after. */
+.downloads { width: min(1040px, 100% - 64px); margin: 0 auto; padding: 152px 0 96px; }
+.downloads section { position: relative; isolation: isolate; }
+#builds::before { content: ""; position: absolute; inset: -160px calc(50% - 50vw) -40px; z-index: -1; pointer-events: none; background: var(--glow-warm); mask-image: linear-gradient(to bottom, transparent, #000 18%, #000 60%, transparent); }
+.downloads .version { margin: 12px 0 0; color: var(--muted); font-size: var(--t-body); }
+.builds { list-style: none; margin: 40px 0 0; padding: 0; display: grid; gap: 8px; color: var(--text); }
+.builds li { margin: 0; padding: 18px 20px 18px 24px; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; border-radius: 18px; background: var(--surface); }
+[data-theme="light"] .builds li { background: #f5f5f7; }
+.build { font-size: var(--t-lead); line-height: 1.4; }
+.build > span { display: block; color: var(--muted); font-size: var(--t-ui); }
+.builds .button, .builds .secondary { margin: 0; min-width: 124px; }
+.downloads .tip { margin: 20px 0 0; color: var(--muted); font-size: var(--t-ui); }
+.downloads .notes { margin-top: 88px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px; }
+.notes h2 { font-size: var(--t-lead); letter-spacing: 0; }
+.notes p { margin: 10px 0 0; color: var(--muted); font-size: .9375rem; line-height: var(--lh-text); }
+.notes .inline-link { color: var(--text); text-decoration: underline; text-underline-offset: 4px; }
+@media (max-width: 800px) {
+  .downloads { width: calc(100% - 32px); padding: 112px 0 64px; }
+  .builds li { grid-template-columns: 1fr 1fr; padding: 18px; }
+  .build { grid-column: 1 / -1; margin-bottom: 6px; }
+  .builds .button, .builds .secondary { min-width: 0; padding-inline: 12px; }
+  .downloads .notes { margin-top: 56px; grid-template-columns: minmax(0, 1fr); gap: 32px; }
+}
