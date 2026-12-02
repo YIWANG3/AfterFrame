@@ -113,7 +113,7 @@ export default function SplitPanel({
   onResetRegion,
   outputDir, subfolder, onSubfolderChange, onChooseFolder, onUseOriginalFolder = null,
   folder, addToFolder, onAddToFolderChange,
-  blockedReason,
+  blockedReason, canExport,
   exporting, progress, onExport,
   onUndo, canUndo, onRedo, canRedo,
 }) {
@@ -126,7 +126,6 @@ export default function SplitPanel({
     : [];
   const coverage = rect ? `${Math.round(rect.width * 100)}% × ${Math.round(rect.height * 100)}%` : "–";
   const panelSize = outputPanels[0] ? `${outputPanels[0].width} × ${outputPanels[0].height}` : "–";
-  const canExport = !blockedReason && !exporting && !!rect && count >= MIN_SPLIT_COUNT;
   // The web bridge has no file system: panels arrive as browser downloads.
   const hasFileSystem = api.can("fileSystem");
 
