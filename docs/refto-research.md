@@ -69,7 +69,7 @@ Refto 的 MCP 和 AfterFrame 的定位很像（内嵌在 App 里，App 开着才
 
 只读：看了它写进本机的文件、安装包、CLI 的帮助，用 `Refto mcp` 握手列了工具。当时 MCP 开着、只读。
 
-**安装包**：119 MB。主程序是 Go 1.27 编译的单个可执行文件（59 MB），界面是 WKWebView；本地模型跑在 `Resources/engine/refto-engine`（Swift + MLX，33 MB），另带 ffmpeg / ffprobe / oxipng、录屏帮手和一个 Safari 扩展。`LSUIElement`：默认不进 Dock，常驻菜单栏。同一个可执行文件也是 CLI（`search / get / add / tag / run / call / status / install / mcp`，管道输出默认 JSON，`--library` 断言当前库，退出码 3 = 设置没允许、4 = 连不上）。
+**安装包**：119 MB。主程序是 Go 1.27 编译的单个可执行文件（59 MB）。主界面由 MyGo（它 fork 的 Go 桌面框架）在 Metal 上自己画，只有浏览器扩展和反馈窗口用 WKWebView（12-02 核实，起初误记成整个界面都是 WKWebView）；本地模型跑在 `Resources/engine/refto-engine`（Swift + MLX，33 MB），另带 ffmpeg / ffprobe / oxipng、录屏帮手和一个 Safari 扩展。`LSUIElement`：默认不进 Dock，常驻菜单栏。同一个可执行文件也是 CLI（`search / get / add / tag / run / call / status / install / mcp`，管道输出默认 JSON，`--library` 断言当前库，退出码 3 = 设置没允许、4 = 连不上）。
 
 **它往客户端写了什么**：
 
