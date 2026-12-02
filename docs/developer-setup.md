@@ -251,6 +251,36 @@ pip install -e ".[jimeng]" pyinstaller
 pyinstaller media-workspace.spec --distpath dist --noconfirm
 ```
 
+### Download mirror for mainland China
+
+GitHub release downloads fail for about a quarter of mainland connections, so every release
+is also copied to a Tencent Cloud COS bucket in Hong Kong (`scripts/lib/cos.mjs`):
+
+- `v<version>/<file>`: each release's installers, kept. Release notes link here.
+- `latest/AfterFrame-<build>.dmg` and `latest/AfterFrame-x64-setup.exe`: the current release under
+  names without the version. `site/download-zh.html` links here, so the site never changes; the
+  browser still saves the file under its versioned name.
+
+Only the four installers go up. Installed apps still update from GitHub.
+
+Once the GitHub release has all four files (the Windows installer comes from its workflow):
+
+```bash
+cd apps/desktop
+node scripts/mirror-release-cn.mjs v<version>
+```
+
+It downloads the installers with `gh`, checks each against the SHA-256 GitHub lists, uploads them
+to `v<version>/`, then copies them to `latest/`, and reads every file back anonymously to compare
+its size and MD5. `--dir <path>` uses files already on disk (still checked against GitHub);
+`--dry-run` stops before the upload. It needs `COS_SECRET_ID` and `COS_SECRET_KEY` in the
+environment or in the repository's `.env`: the key of a CAM sub-user that can write this bucket
+and nothing else.
+
+In the release notes, give the Download table a column for the mirror, linking
+`https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/v<version>/<file>`. The script
+says which files the notes don't link.
+
 ## Key subsystems
 
 ### Catalog & database (`db.py`)
