@@ -17,9 +17,12 @@ import {
   renderUserTemplate, resolveSource, templateFromLayers, tokenSourceOf,
 } from "../frameUserTemplates";
 import { localFileUrl } from "../../../utils/format";
+import { nextTask } from "../../../utils/nextTask";
+import { IN_MEMORY } from "../render/canvasHelpers";
 import { ensurePersonalLogos, isPersonalLogoRef, personalLogoKey } from "../render/personalLogos";
 import { prepareMockup } from "../render/mockupRender";
 import { mockupMatchFor, pickMockupId } from "../mockups";
+import { scaledSizes } from "../layerSizeFields";
 
 // The choices a registry was read with (or a profile holds): logos per brand
 // and model, and the user's camera names.
@@ -323,23 +326,38 @@ export function useFrameTool({ active, item, transformedPreview, normalizedCrop 
       if (!alive) return;
       const base = buildBaseCanvas(transformedPreview, normalizedCrop);
       const tw = 260;
+      const th = Math.max(1, Math.round((base.height * tw) / base.width));
+      const scaled = document.createElement("canvas");
+      scaled.width = tw;
+      scaled.height = th;
+      scaled.getContext("2d").drawImage(base, 0, 0, tw, th);
+      // Every thumbnail is read back, and one drawn on the GPU waits for it
+      // here, on the main thread, each time. On a slow GPU (the macOS CI
+      // machine's) those waits added up to a minute in which nothing else ran,
+      // a save included. So only the small photo is read from the GPU, once;
+      // the rest is drawn in memory, and between two templates whatever is
+      // waiting gets to run.
       const small = document.createElement("canvas");
       small.width = tw;
-      small.height = Math.max(1, Math.round((base.height * tw) / base.width));
-      small.getContext("2d").drawImage(base, 0, 0, small.width, small.height);
+      small.height = th;
+      small.getContext("2d", IN_MEMORY).drawImage(scaled, 0, 0);
       const next = new Map();
       let repAspect = small.width / small.height;
       for (const tpl of FRAME_TEMPLATES) {
+        await nextTask();
+        if (!alive) return;
         await ensureLogos(logos, tpl, small.height);
         const ready = await prepareMockup(tpl, labelledExif(exif, logos), small.width, small.height);
         if (!alive) return;
-        const framed = renderFrame({ photo: small, exif: labelledExif(exif, logos), profile, template: ready, registry: logos.registry, logoImages: logoCacheRef.current });
+        const framed = renderFrame({ photo: small, exif: labelledExif(exif, logos), profile, template: ready, registry: logos.registry, logoImages: logoCacheRef.current, inMemory: true });
         // Size uniform cells to the first (dominant "bar") template's actual
         // output, so cells adapt to the photo orientation and waste little space.
         if (tpl.id === FRAME_TEMPLATES[0].id) repAspect = framed.width / framed.height;
         next.set(tpl.id, framed.toDataURL("image/jpeg", 0.82));
       }
       for (const tpl of userTemplates) {
+        await nextTask();
+        if (!alive) return;
         await ensureLogos(logos, userLogoTemplate(tpl), small.height);
         await loadTemplateStickers(tpl);
         const personal = await personalLogosOf(tpl);
@@ -347,7 +365,7 @@ export function useFrameTool({ active, item, transformedPreview, normalizedCrop 
         if (!alive) return;
         const framed = renderUserTemplate({
           photo: small, template: ready, exif: labelledExif(exif, logos), profile, measure: measureTextWidthDOM,
-          logoFor: (ref) => logoFor(logos, ref, personal), stickerImages: stickerCacheRef.current,
+          logoFor: (ref) => logoFor(logos, ref, personal), stickerImages: stickerCacheRef.current, inMemory: true,
         });
         next.set(tpl.id, framed.toDataURL("image/jpeg", 0.82));
       }
@@ -536,14 +554,7 @@ export function useFrameTool({ active, item, transformedPreview, normalizedCrop 
         l.x = c.x + l.x * c.width;
         l.y = c.y + l.y * c.height;
         // Width-fraction / 1920-ref props: content basis → full-photo basis.
-        if (l.type === "sticker") l.scale = (l.scale ?? 0.4) * c.width;
-        else {
-          l.fontSize = (l.fontSize ?? 0) * c.width;
-          l.shadowBlur = (l.shadowBlur ?? 0) * c.width;
-          l.shadowX = (l.shadowX ?? 0) * c.width;
-          l.shadowY = (l.shadowY ?? 0) * c.width;
-          l.strokeWidth = (l.strokeWidth ?? 0) * c.width;
-        }
+        Object.assign(l, scaledSizes(l, c.width));
       }
     }
     return {

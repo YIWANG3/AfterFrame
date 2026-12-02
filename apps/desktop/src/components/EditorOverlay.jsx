@@ -55,7 +55,7 @@ import { useEditorViewport } from "./editor/state/useEditorViewport";
 import { useEditorSave } from "./editor/state/useEditorSave";
 import { useCropTool } from "./editor/state/useCropTool";
 import { initialSplitState, useSplitTool } from "./editor/state/useSplitTool";
-import { useSplitExport, resolveSplitOutputDir } from "./editor/state/useSplitExport";
+import { canExportSplit, useSplitExport, resolveSplitOutputDir } from "./editor/state/useSplitExport";
 import { useTextTool } from "./editor/state/useTextTool";
 import { useStickerImageCache } from "./editor/state/useStickerImageCache";
 import { useDepthModel } from "./editor/state/useDepthModel";
@@ -836,14 +836,25 @@ export default function EditorOverlay({
     joinFolder: folderJoin.joinFolder,
   });
 
+  // P1 split works on the plain photo: layers and canvas margins need the
+  // composited path (docs/split-carousel-plan.md, P2).
+  const splitBlockedBy = (currentLayers, canvas) => (
+    currentLayers.length > 0 || canvasActive(canvas) || canvas?.scrim ? t("split.layersBlocked") : null
+  );
+  const splitBlockedReason = splitBlockedBy(layers, editorState.canvas);
   const splitExport = useSplitExport({
     saveBasePath, sourcePath, sourceImageRef, nativeSaveSourcePathRef, editorStateRef,
     getGrader: lutTool.grader,
     getCount: () => splitToolRef.current.count,
+    getBlockedReason: () => splitBlockedBy(currentLayerHead(), editorStateRef.current.canvas),
     pushToast, t,
     // No path: App refreshes the gallery; the split hook raises its own toast.
     onSaveComplete: () => onSaveComplete?.(),
     joinFolder: folderJoin.joinFolder,
+  });
+  // The panel's button and Enter go by the same value.
+  const splitCanExport = canExportSplit({
+    blockedReason: splitBlockedReason, region: splitTool.rect, count: splitTool.count, exporting: splitExport.exporting,
   });
   const splitExportRef = useRef(null);
   splitExportRef.current = (outputDir = splitOutputDir, subfolder = splitSubfolder) => splitExport.exportSplit({ outputDir, subfolder });
@@ -1085,8 +1096,8 @@ export default function EditorOverlay({
     }
     if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
       event.preventDefault();
-      if (tool === "split") void splitExportRef.current?.();
-      else handleApply();
+      if (tool !== "split") handleApply();
+      else if (splitCanExport) void splitExportRef.current?.();
     }
     if (event.key === " ") {
       setSpacePressed(true);
@@ -1113,11 +1124,6 @@ export default function EditorOverlay({
   if (!open) return null;
 
   const edited = !stateEquals(editorState, baseSnapshotRef.current || BASE_STATE);
-  // P1 split works on the plain photo: layers and canvas margins need the
-  // composited path (docs/split-carousel-plan.md, P2).
-  const splitBlockedReason = layers.length > 0 || padActive || editorState.canvas?.scrim
-    ? t("split.layersBlocked")
-    : null;
   const dimsLabel = (() => {
     if (!sourceImage || !imageRect) return null;
     // Scale between screen and source pixels: quarter turns only — the free
@@ -1537,6 +1543,7 @@ export default function EditorOverlay({
                 addToFolder={folderJoin.addToFolder}
                 onAddToFolderChange={folderJoin.setAddToFolder}
                 blockedReason={splitBlockedReason}
+                canExport={splitCanExport}
                 exporting={splitExport.exporting}
                 progress={splitExport.progress}
                 onExport={() => splitExportRef.current?.()}

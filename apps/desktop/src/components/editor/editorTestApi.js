@@ -9,6 +9,7 @@
 // handles bag is therefore read fresh on every call, never captured.
 
 import { useEffect, useRef } from "react";
+import { nextTask } from "../../utils/nextTask";
 import { getSourceDimensions } from "./render/canvasHelpers";
 import { getStageBounds } from "./imageMath";
 import { resolveSplitOutputDir } from "./state/useSplitExport";
@@ -40,23 +41,6 @@ async function renderCaughtUp(latest, caller, timeoutMs = 5000) {
     if (performance.now() > deadline) throw new Error(`${caller}: the editor had not rendered its latest state after ${timeoutMs} ms`);
     await nextTask();
   }
-}
-
-// A task of its own, posted the way React's scheduler posts its renders and
-// effects, so those already queued run first. Not a timer: a window that is
-// hidden or covered gets its timers throttled to one a second. One channel,
-// one message per waiter, answered in order.
-let taskChannel = null;
-const taskWaiters = [];
-function nextTask() {
-  if (!taskChannel) {
-    taskChannel = new MessageChannel();
-    taskChannel.port1.onmessage = () => taskWaiters.shift()?.();
-  }
-  return new Promise((resolve) => {
-    taskWaiters.push(resolve);
-    taskChannel.port2.postMessage(null);
-  });
 }
 
 // `latest()` is the handles bag of the latest render, for a method that
@@ -139,6 +123,7 @@ function buildEditorTestApi(h, latest) {
           // Text styling the panel/gesture specs assert on.
           text: l.text, fontFamily: l.fontFamily, fontSize: l.fontSize, italic: l.italic, fillColor: l.fillColor, rotation: l.rotation,
           strokeEnabled: !!l.strokeEnabled, strokeWidth: l.strokeWidth, shadow: !!l.shadow, shadowX: l.shadowX, bgMode: l.bgMode,
+          shadowY: l.shadowY, shadowBlur: l.shadowBlur, glow: !!l.glow, glowBlur: l.glowBlur,
           bgRadius: l.bgRadius, fromPreset: !!l.fromPreset,
           // Data URLs are megabytes — expose only the kind, not the payload.
           stickerPathKind: typeof l.stickerPath === "string"

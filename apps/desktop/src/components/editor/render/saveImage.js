@@ -19,6 +19,7 @@ import { loadMockupImage } from "../mockups";
 import { mockupOutputScale } from "./mockupLayout";
 import { drawMockup, mockupHidesPhoto } from "./mockupRender";
 import { loadLayerFonts } from "./drawLayers";
+import { scaledSizes } from "../layerSizeFields";
 
 // Catalog registration is a nice-to-have — if it fails (no catalog loaded,
 // sidecar down) we still consider the save successful.
@@ -142,7 +143,6 @@ export async function saveEditedImage(ctx) {
 
   const fullW = transformedFull ? transformedFull.width : sourceWidth;
   const fullH = transformedFull ? transformedFull.height : sourceHeight;
-  const isSticker = (layer) => layer?.type === "sticker";
 
   // The photo region cut out of the basis — the crop when one is
   // active, else the whole photo. Rounded exactly like the preview basis
@@ -273,20 +273,11 @@ export async function saveEditedImage(ctx) {
     const X = layer.x * fullW;
     const Y = layer.y * fullH;
     const k = (fullW * outScale) / compW;
-    const resize = isSticker(layer)
-      ? { scale: (layer.scale ?? 0.4) * k }
-      : {
-          fontSize: (layer.fontSize ?? 0) * k,
-          shadowBlur: (layer.shadowBlur ?? 0) * k,
-          shadowX: (layer.shadowX ?? 0) * k,
-          shadowY: (layer.shadowY ?? 0) * k,
-          strokeWidth: (layer.strokeWidth ?? 0) * k,
-        };
     return {
       ...layer,
       x: (contentRect.x + (X - contentSrc.x) * outScale) / compW,
       y: (contentRect.y + (Y - contentSrc.y) * outScale) / compH,
-      ...resize,
+      ...scaledSizes(layer, k),
     };
   };
 

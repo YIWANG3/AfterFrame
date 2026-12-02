@@ -233,6 +233,23 @@ export function getSourceDimensions(source) {
   };
 }
 
+// Reading a canvas's pixels (toDataURL, getImageData, drawing it on a canvas
+// kept in memory) waits for the GPU process, on the thread that asks. These
+// context options keep a canvas in memory instead, and its pixels are just
+// there, so long as what was drawn on it is in memory too: an image, or another
+// canvas made with them.
+export const IN_MEMORY = { willReadFrequently: true };
+
+/** A canvas to draw on `ctx` from, kept where ctx's own canvas is: one on the
+ *  GPU drawn on one in memory would have to be read back first. */
+export function scratchCanvas(ctx, width, height) {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  canvas.getContext("2d", ctx.getContextAttributes?.()?.willReadFrequently ? IN_MEMORY : undefined);
+  return canvas;
+}
+
 export function releaseCanvasImage(source) {
   if (!source || typeof source.width !== "number") return;
   if (typeof HTMLImageElement !== "undefined" && source instanceof HTMLImageElement) return;

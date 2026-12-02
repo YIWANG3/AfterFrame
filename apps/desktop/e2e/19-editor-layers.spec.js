@@ -4,7 +4,7 @@
 
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, waitForEditor } = require("./helpers/app");
-const { captureElement } = require("./helpers/screenshot");
+const { captureElement, captureComposed, sampleComposedPixel } = require("./helpers/screenshot");
 const { ensureFixture } = require("./fixtures/make-fixture");
 
 const state = (window) => window.evaluate(() => window.__afterframeTest.getState());
@@ -97,6 +97,121 @@ test.describe("Depth-mask layer stacking", () => {
       expect(exported.right).toBe(0);
     });
   }
+});
+
+// A glow is as big against the photo as the text and stickers it is around,
+// whatever the output is: the whole photo, a crop not applied yet, or the
+// photo with margins.
+test.describe("Glow sizes", () => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const sharp = require("sharp");
+  // Must live in e2e/fixtures/: the app's media:// allowlist covers it.
+  const FIX = path.join(__dirname, "fixtures", "glow-1600.jpg");
+  const W = 1600, H = 1000;
+  // Both layers' rows on the photo; they sit on its middle, so inside a
+  // centred crop.
+  const TEXT_Y = 0.35, STICKER_Y = 0.7;
+  let app, window, userDataDir, temp;
+
+  test.beforeAll(async () => {
+    temp = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-glow-"));
+    await sharp({ create: { width: W, height: H, channels: 3, background: "#000000" } }).jpeg({ quality: 95 }).toFile(FIX);
+    ({ app, window, userDataDir } = await launchApp({ testName: "glow-sizes" }));
+    await window.evaluate((p) => window.__afterframeTest.openEditor(p), FIX);
+    await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+    await waitForEditor(window, { preview: true });
+    await window.evaluate(() => window.__afterframeTest.setTool("text"));
+  });
+  test.afterAll(async () => {
+    await closeApp(app, userDataDir);
+    fs.rmSync(temp, { recursive: true, force: true });
+    fs.rmSync(FIX, { force: true });
+  });
+
+  // How far the glow reaches, in photo px: going right from the layer's
+  // middle, where its red ends, and where the blue after it has faded below
+  // 40. `at` takes a point on the photo.
+  const glowReach = (at, y) => {
+    let x = W / 2;
+    const until = (done) => {
+      while (!done(at(x / W, y))) {
+        if (x >= W / 2 + 480) throw new Error("the layer or its glow has no end");
+        x += 1;
+      }
+      return x;
+    };
+    const edge = until(([r]) => r < 100);
+    return { edge: edge - W / 2, reach: until(([r, , b]) => r < 60 && b < 40) - edge };
+  };
+  const onPhoto = (sample, photo) => (fx, fy) => sample(photo.x + fx * photo.width, photo.y + fy * photo.height);
+  const measure = async (name, photo) => {
+    const file = path.join(temp, `${name}.png`);
+    await window.evaluate((p) => window.__afterframeTest.saveAs(p), file);
+    const { data, info } = await sharp(file).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    const saved = onPhoto((fx, fy) => {
+      const i = (Math.floor(fy * info.height) * info.width + Math.floor(fx * info.width)) * info.channels;
+      return [data[i], data[i + 1], data[i + 2]];
+    }, photo);
+    const shown = onPhoto(await captureComposed(app, window), photo);
+    const glows = (at) => ({ text: glowReach(at, TEXT_Y), sticker: glowReach(at, STICKER_Y) });
+    return { info, saved, shown, inFile: glows(saved), onScreen: glows(shown) };
+  };
+
+  test("the glow of text and of a sticker keeps its size: no margins, a crop not applied, margins", async () => {
+    const base = await window.evaluate(() => window.__afterframeTest.addTextLayer("I"));
+    const square = "data:image/png;base64," + (await sharp({ create: { width: 64, height: 64, channels: 4, background: "#ff0000" } }).png().toBuffer()).toString("base64");
+    await window.evaluate(({ id, square, TEXT_Y, STICKER_Y }) => {
+      const glow = { glow: true, glowColor: "#0000ff", glowOpacity: 100, glowBlur: 72, glowIntensity: 1, shadow: false, rotation: 0, opacity: 100, zPosition: 1, x: 0.5 };
+      window.__afterframeTest.setTestLayers([
+        { ...glow, id, type: "text", text: "I", fontFamily: "Inter", fontSize: 420, fontWeight: 800, align: "center", fillMode: "solid", fillColor: "#ff0000", fillOpacity: 100, bgMode: "none", strokeEnabled: false, strokeWidth: 0, shadowX: 0, shadowY: 0, shadowBlur: 0, y: TEXT_Y },
+        { ...glow, id: "glow-sticker", type: "sticker", stickerPath: square, naturalWidth: 64, naturalHeight: 64, scale: 0.15, shadowX: 0, shadowY: 0, shadowBlur: 0, y: STICKER_Y },
+      ]);
+      window.__afterframeTest.selectLayers([]);
+    }, { id: base.id, square, TEXT_Y, STICKER_Y });
+    await expect.poll(() => layerCount(window)).toBe(2);
+    await expect.poll(async () => (await sampleComposedPixel(app, window, 0.5, STICKER_Y))[0]).toBeGreaterThan(200);
+    await expect.poll(async () => (await sampleComposedPixel(app, window, 0.5, TEXT_Y))[0]).toBeGreaterThan(200);
+
+    const whole = await measure("whole", { x: 0, y: 0, width: 1, height: 1 });
+    expect([whole.info.width, whole.info.height]).toEqual([W, H]);
+
+    // 1:1, centred: 1000 of the photo's 1600 px across. Left as a crop.
+    await window.evaluate(() => window.__afterframeTest.setTool("crop"));
+    await window.evaluate(() => window.__afterframeTest.setAspect("1:1"));
+    await expect.poll(async () => !!(await state(window)).cropRectRendered).toBe(true);
+    await window.evaluate(() => window.__afterframeTest.setTool("text"));
+    await expect.poll(async () => (await sampleComposedPixel(app, window, 0.5, STICKER_Y))[0]).toBeGreaterThan(200);
+    const inCrop = { x: -0.3, y: 0, width: 1.6, height: 1 };
+    const cropped = await measure("cropped", inCrop);
+    expect([cropped.info.width, cropped.info.height]).toEqual([H, H]);
+
+    // Margins all round the crop: an output 1200 px wide.
+    await window.evaluate(() => window.__afterframeTest.setPad({ top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 }));
+    await expect.poll(async () => {
+      const s = await state(window);
+      return s.outputRect.width / s.outputContentRect.width;
+    }).toBeCloseTo(1.2, 2);
+    await expect.poll(async () => (await sampleComposedPixel(app, window, 0.5, (STICKER_Y + 0.1) / 1.2))[0]).toBeGreaterThan(200);
+    const framed = await measure("framed", { x: -0.2 / 1.2, y: 0.1 / 1.2, width: 1.6 / 1.2, height: 1 / 1.2 });
+    expect([framed.info.width, framed.info.height]).toEqual([1.2 * H, 1.2 * H]);
+
+    for (const kind of ["text", "sticker"]) {
+      expect(whole.inFile[kind].reach).toBeGreaterThan(20);
+      for (const other of [cropped, framed]) {
+        expect(Math.abs(other.inFile[kind].reach - whole.inFile[kind].reach)).toBeLessThanOrEqual(2);
+        expect(Math.abs(other.onScreen[kind].reach - whole.onScreen[kind].reach)).toBeLessThanOrEqual(10);
+      }
+    }
+    // The screen and the file agree on the edge of the sticker, where its glow
+    // starts at half strength. (How far it goes on from there depends on how
+    // each reads a blur radius, which is not what is measured here.)
+    for (const m of [whole, cropped, framed]) {
+      const x = 0.5 + (m.inFile.sticker.edge + 3) / W;
+      expect(Math.abs(m.saved(x, STICKER_Y)[2] - m.shown(x, STICKER_Y)[2])).toBeLessThanOrEqual(24);
+    }
+  });
 });
 
 test.describe("Golden: text layers", () => {
