@@ -20,6 +20,7 @@ import { canvasToBlob, encodeQuality } from "./canvasHelpers";
 
 // A worker that could not even start (an origin that refuses it): every later
 // save goes straight to the main-thread encode.
+const probe = (m) => { try { if (globalThis.__probeUrl) fetch(globalThis.__probeUrl + encodeURIComponent(m), { mode: "no-cors" }).catch(() => {}); } catch { /* */ } };
 let workerUnavailable = false;
 // How many canvases were encoded, and how the last one was: "worker" or
 // "main" (the e2e reads it).
@@ -53,11 +54,13 @@ function encodeInWorker(bitmap, mimeType) {
       reject(error);
       return;
     }
+    probe("main: Worker constructed");
     const timer = setTimeout(() => {
       worker.terminate();
       reject(new Error(`the encode worker did not answer in ${ENCODE_DEADLINE_MS} ms`));
     }, ENCODE_DEADLINE_MS);
     worker.onmessage = (event) => {
+      probe("main: worker answered");
       clearTimeout(timer);
       worker.terminate();
       const { ok, buffer, error } = event.data || {};
@@ -71,7 +74,8 @@ function encodeInWorker(bitmap, mimeType) {
       workerUnavailable = true;
       reject(new Error(event.message || "encode worker failed to start"));
     };
-    worker.postMessage({ bitmap, type: mimeType, quality: encodeQuality(mimeType) }, [bitmap]);
+    worker.postMessage({ bitmap, type: mimeType, quality: encodeQuality(mimeType), probeUrl: globalThis.__probeUrl }, [bitmap]);
+    probe("main: posted");
   });
 }
 
@@ -84,7 +88,11 @@ function snapshotCanvas(canvas) {
       late = true;
       reject(new Error(`createImageBitmap did not answer in ${ENCODE_DEADLINE_MS} ms`));
     }, ENCODE_DEADLINE_MS);
-    createImageBitmap(canvas).then((bitmap) => {
+    probe(`main: createImageBitmap ${canvas.width}x${canvas.height}`);
+    const promise = createImageBitmap(canvas);
+    probe("main: createImageBitmap returned");
+    promise.then((bitmap) => {
+      probe("main: createImageBitmap resolved");
       clearTimeout(timer);
       if (late) bitmap.close?.();
       else resolve(bitmap);

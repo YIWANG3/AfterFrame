@@ -14,6 +14,7 @@ const { launchApp, closeApp, openEditorOn, closeEditor, mcpCall, galleryCards } 
 // Each test builds on the one before (the imported logo, the saved template).
 test.describe.configure({ mode: "serial" });
 
+const { probeSave } = require("./helpers/saveProbe");
 let app, window, userDataDir, mcpPort;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-personal-logos-"));
 const SVG = path.join(tmp, "Studio Mark.svg");
@@ -126,7 +127,7 @@ test("clicked in the Border section, it goes into the frame, beside what is ther
   logoAt = { x: Math.round(onPortrait.x * 2064), y: Math.round(onPortrait.y * 2400) };
   expect(logoAt.y).toBeGreaterThan(2400); // in the bar below the photo
   const out = path.join(tmp, "portrait-with-logo.jpg");
-  await window.evaluate(async (p) => { await window.__afterframeTest.saveAs(p); }, out);
+  await probeSave(app, window, out, "logos");
   expect(await darkAt(out, logoAt)).toBe(true);
   await closeEditor(window);
 });

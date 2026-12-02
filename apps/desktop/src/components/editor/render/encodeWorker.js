@@ -5,7 +5,9 @@
 // encode happen here.
 
 self.onmessage = async (event) => {
-  const { bitmap, type, quality } = event.data;
+  const { bitmap, type, quality, probeUrl } = event.data;
+  const probe = (m) => { try { if (probeUrl) fetch(probeUrl + encodeURIComponent(m), { mode: "no-cors" }).catch(() => {}); } catch { /* */ } };
+  probe("worker: got the bitmap");
   let canvas = null;
   try {
     canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
@@ -16,7 +18,9 @@ self.onmessage = async (event) => {
       canvas.getContext("2d").drawImage(bitmap, 0, 0);
       bitmap.close();
     }
+    probe(`worker: on the canvas (${renderer ? "bitmaprenderer" : "2d"})`);
     const blob = await canvas.convertToBlob(quality == null ? { type } : { type, quality });
+    probe("worker: blob");
     const buffer = await blob.arrayBuffer();
     self.postMessage({ ok: true, buffer, type: blob.type }, [buffer]);
   } catch (error) {

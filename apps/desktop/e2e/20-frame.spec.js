@@ -11,6 +11,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const sharp = require("sharp");
 const { launchApp, closeApp, waitForEditor } = require("./helpers/app");
+const { probeSave } = require("./helpers/saveProbe");
 
 const SRC_W = 3000, SRC_H = 2000; // deliberately > PREVIEW_MAX_EDGE (2200)
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-unified-frame-"));
@@ -57,7 +58,7 @@ test.describe("Frame preset save (unified canvas)", () => {
       .toBeGreaterThan(0.05);
 
     const outPath = path.join(tmp, "framed.jpg");
-    await window.evaluate(async (p) => { await window.__afterframeTest.saveAs(p); }, outPath);
+    await probeSave(app, window, outPath, "frame");
 
     expect(fs.existsSync(outPath)).toBe(true);
     const m = await sharp(outPath).metadata();
