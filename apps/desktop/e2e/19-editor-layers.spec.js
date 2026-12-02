@@ -205,8 +205,8 @@ test.describe("Glow sizes", () => {
       }
     }
     // The screen and the file agree on the edge of the sticker, where its glow
-    // starts at half strength. How far it goes on from there is not yet the
-    // same in both: CSS and the canvas read a blur radius differently.
+    // starts at half strength. (How far it goes on from there depends on how
+    // each reads a blur radius, which is not what is measured here.)
     for (const m of [whole, cropped, framed]) {
       const x = 0.5 + (m.inFile.sticker.edge + 3) / W;
       expect(Math.abs(m.saved(x, STICKER_Y)[2] - m.shown(x, STICKER_Y)[2])).toBeLessThanOrEqual(24);
