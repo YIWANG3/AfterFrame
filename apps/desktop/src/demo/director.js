@@ -8,6 +8,7 @@
 
 import i18n from "../i18n";
 import { cameraNames, seedSampleTags } from "./seed";
+import { REPAINT_STEM, addRepaintPhoto, fakeRepaint } from "./fakeAi";
 
 const STOP = Symbol("demo stopped");
 const zh = () => i18n.language?.startsWith("zh");
@@ -114,8 +115,12 @@ function fire(el, Type, type, init = {}) {
 
 async function click(find, { meta = false, ctrl = false, button = 0, double = false } = {}) {
   const el = await waitFor(find);
+  el.scrollIntoView({ block: "nearest", inline: "nearest" });
   await moveTo(el);
-  const target = document.elementFromPoint(at.x, at.y) || el;
+  // What's under the pointer, unless something else covers the target there
+  // (a toast over the bottom of a panel): then the target itself.
+  const under = document.elementFromPoint(at.x, at.y);
+  const target = under && el.contains(under) ? under : el;
   const mods = { metaKey: meta, ctrlKey: ctrl, button, buttons: button === 2 ? 2 : 1 };
   const once = (detail) => {
     fire(target, PointerEvent, "pointerdown", mods);
@@ -212,6 +217,45 @@ const frameTemplate = (n) => () =>
     const r = el.getBoundingClientRect();
     return /·/.test(el.title) && visible(el) && r.left >= 0 && r.right <= innerWidth && !el.closest('[data-editor-wheel-scope="toolbar"]');
   })[n];
+
+// The AI tool on the rail: the one that isn't locked and isn't a core tool.
+const aiTool = () =>
+  [...document.querySelectorAll('[data-editor-wheel-scope="toolbar"] button')].find((el) => /AI/.test(el.title) && !/·/.test(el.title));
+// A style card in the repaint panel, by the start of its name.
+const styleCard = (name) => () => {
+  const label = [...document.querySelectorAll("button, [role=button]")].find((el) => el.textContent.trim().startsWith(name) && visible(el));
+  return label || null;
+};
+
+const repaintOpen = {
+  title: t("打开一张照片", "Open a photo"),
+  async run() {
+    await addRepaintPhoto();
+    await click(card(REPAINT_STEM));
+    await key("e");
+    await sleep(1800);
+    await click(aiTool);
+    await sleep(1200);
+  },
+};
+
+const repaintGenerate = {
+  title: t("挑一种风格，生成", "Pick a style, generate"),
+  async run() {
+    await click(styleCard("Baroque"));
+    await sleep(800);
+    await click(byText("button", i18n.t("repaint:generate")));
+    await sleep(4500);
+  },
+};
+
+const repaintCompare = {
+  title: t("和原图并排对比", "Side by side with the original"),
+  async run() {
+    await click(() => [...document.querySelectorAll("button[title]")].find((el) => el.title === i18n.t("repaint:compareSide")), { });
+    await sleep(4000);
+  },
+};
 
 const findByList = {
   title: t("贴入客户的编号清单", "Paste the client's list"),
@@ -405,6 +449,7 @@ function tour(name) {
     "find-by-list": [openSamples(false), findByList, listToCollection],
     collage: [openSamples(false), pickFour, makeCollage],
     tools: [openSamples(false), openEditor, addText, addFrame],
+    ai: [openSamples(false), repaintOpen, repaintGenerate, repaintCompare],
   };
   return tours[name] || tours.overview;
 }
@@ -440,7 +485,7 @@ export function startDirector() {
   overlay();
   // Dev only: the steps by hand from the console, to work on a chapter.
   if (import.meta.env.DEV && new URLSearchParams(location.search).has("manual")) {
-    window.__demo = { click, hover, key, type, clear, card, menuItem, submenuRow, sidebarCollection, newCollection, searchBox, seedSampleTags, waitFor, byText, sidebarItem, tagButton, addTagButton };
+    window.__demo = { click, hover, key, type, clear, card, menuItem, submenuRow, sidebarCollection, newCollection, searchBox, seedSampleTags, waitFor, byText, sidebarItem, tagButton, addTagButton, aiTool, styleCard, addRepaintPhoto, fakeRepaint };
     return;
   }
   for (const type of ["pointerdown", "keydown", "wheel"]) {
@@ -449,6 +494,8 @@ export function startDirector() {
   window.addEventListener("message", (event) => {
     if (event.data === "afterframe-demo:takeover") takeOver();
   });
+  // Shown, not run: the visitor's own clicks get the made-earlier result too.
+  if (new URLSearchParams(location.search).get("tour") === "ai") fakeRepaint();
   parent?.postMessage("afterframe-demo:ready", "*");
   play().catch((error) => {
     if (error !== STOP) console.warn(error);
