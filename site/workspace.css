@@ -197,23 +197,24 @@ html[lang="zh-CN"] :is(.feature h2, .hero h1, .closing h2) { word-break: keep-al
 :is(.hero h1, .feature h2, .closing h2) { font-weight: 400; }
 .hero-copy > p:not(.eyebrow):not(.hero-availability), .feature-heading > p:not(.eyebrow) { font-weight: 400; }
 
-/* The hero's live demo (demo.js) over the screenshot, faded in once it plays. */
+/* The live demos (demo.js), where there are any: no screenshot behind them. */
 [data-demo] { position: relative; }
-.demo-frame { position: absolute; inset: 0; overflow: hidden; border-radius: 10px; opacity: 0; pointer-events: none; transition: opacity .3s; }
-.demo-frame.is-ready { opacity: 1; pointer-events: auto; }
-.demo-frame iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; background: #000; }
-/* The picture behind goes once the demo has faded in: its corners are rounder. */
-[data-demo] .themed-shot { transition: visibility 0s; }
-[data-demo]:has(.demo-frame.is-ready) .themed-shot { visibility: hidden; transition-delay: .3s; }
-[data-theme="light"] .demo-frame { box-shadow: 0 16px 48px rgb(0 0 0 / 12%); }
+@media (min-width: 900px) and (prefers-reduced-motion: no-preference) and (scripting: enabled) {
+  [data-demo]:not(.demo-failed) .themed-shot { aspect-ratio: 1.6; }
+  [data-demo]:not(.demo-failed) .themed-shot > img { display: none; }
+}
+.demo-frame { position: absolute; inset: 0; overflow: hidden; border-radius: 10px; background: #000; }
+.demo-frame iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; background: #000; opacity: 0; transition: opacity .2s; }
+.demo-frame iframe.is-shown { opacity: 1; }
+[data-theme="light"] .demo-frame { background: #f2f2f3; box-shadow: 0 16px 48px rgb(0 0 0 / 12%); }
 .demo-cover { position: absolute; inset: 0; cursor: pointer; }
-/* What the tour is doing, and the button that stops it and hands the app over.
-   The visitor's, it steps into the corner as a replay button. */
-.demo-bar { position: absolute; left: 50%; bottom: 16px; translate: -50% 0; display: flex; align-items: center; gap: 14px; max-width: calc(100% - 32px); padding: 6px 6px 6px 18px; border-radius: 999px; font-size: 14px; line-height: 1.4; white-space: nowrap; color: #fff; background: rgb(24 24 27 / 78%); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); box-shadow: 0 8px 28px rgb(0 0 0 / 35%); }
-.demo-bar span { overflow: hidden; text-overflow: ellipsis; }
-.demo-bar button { padding: 8px 18px; border: 0; border-radius: 999px; font: inherit; color: #101012; background: #fff; cursor: pointer; }
-.demo-bar button:hover { background: #dedee2; }
-.is-mine .demo-bar { left: auto; right: 16px; translate: none; padding: 0; background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
-.is-mine .demo-bar span { display: none; }
-.is-mine .demo-bar button { color: #fff; background: rgb(24 24 27 / 78%); }
+/* Stops the tour and hands the app over; then replays it. */
+.demo-button { position: absolute; left: 50%; bottom: 14px; translate: -50% 0; display: flex; align-items: center; gap: 7px; padding: 8px 16px 8px 12px; border: 0; border-radius: 999px; font: inherit; font-size: 13px; line-height: 1.4; white-space: nowrap; color: #fff; background: rgb(28 28 32 / 68%); backdrop-filter: blur(20px) saturate(1.6); -webkit-backdrop-filter: blur(20px) saturate(1.6); box-shadow: 0 6px 24px rgb(0 0 0 / 28%); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity .2s, background .15s; }
+.is-ready .demo-button { opacity: 1; pointer-events: auto; }
+.demo-button:hover { background: rgb(58 58 64 / 80%); }
+.demo-button svg { width: 15px; height: 15px; }
+.demo-button svg.try { fill: currentColor; }
+.demo-button svg.replay { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.demo-button.is-waiting svg { animation: demo-turn .9s linear infinite; }
+@keyframes demo-turn { to { rotate: -360deg; } }
 [data-theme="light"] .demo-frame iframe { background: #f2f2f3; }

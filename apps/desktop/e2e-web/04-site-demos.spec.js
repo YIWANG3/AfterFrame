@@ -9,9 +9,9 @@ const STARTS = {
   tags: (page) => page.locator("button[title]", { hasText: /^fog$/ }),
   "find-by-list": (page) => page.getByTestId("find-list-input"),
   collage: (page) => page.getByTestId("collage-canvas"),
-  tools: (page) => page.getByRole("button", { name: "Dune" }),
+  tools: (page) => page.getByRole("button", { name: "Stacked" }),
   ai: (page) => page.getByRole("button", { name: "Generate", exact: true }),
-  people: (page) => page.locator('[data-person-group="linxi"]'),
+  people: (page) => page.locator('[data-person-group="xingtong"]'),
   handwriting: (page) => page.getByTestId("handwriting-text-input"),
   agent: (page) => page.locator(".af-term"),
 };
@@ -86,7 +86,7 @@ test("the page around a demo can hand it over", async ({ page }) => {
   await expect(page.locator(".af-demo-replay")).toBeVisible();
 });
 
-test("a demo in a page never scrolls the page, and leaves the caption and buttons to it", async ({ page }) => {
+test("a demo in a page waits to be played, never scrolls the page, and leaves the buttons to it", async ({ page }) => {
   // A page around it, as the home page is, with the demo half off the top.
   await page.goto("/demo.html");
   await page.setContent(`
@@ -99,11 +99,13 @@ test("a demo in a page never scrolls the page, and leaves the caption and button
     window.scrollTo(0, 1500 + 400);
   });
   const demo = page.frameLocator("iframe");
+  await expect.poll(() => page.evaluate(() => window.heard.includes("afterframe-demo:ready")), { timeout: 30_000 }).toBe(true);
+  await page.waitForTimeout(1500);
+  await expect(demo.locator(".af-demo-caption")).toHaveText("");
+  await page.evaluate(() => document.querySelector("iframe").contentWindow.postMessage("afterframe-demo:play", "*"));
   await expect(demo.locator(".af-demo-caption")).toHaveText("Your turn", { timeout: 80_000 });
   expect(await page.evaluate(() => window.scrollY)).toBe(1900);
   await expect(demo.locator(".af-demo-caption")).toBeHidden();
-  expect(await page.evaluate(() => window.heard)).toContain("afterframe-demo:ready");
-  expect(await page.evaluate(() => window.heard)).toContain("afterframe-demo:caption:Your turn");
   await page.evaluate(() => document.querySelector("iframe").contentWindow.postMessage("afterframe-demo:takeover", "*"));
   await expect.poll(() => page.evaluate(() => window.heard.includes("afterframe-demo:stopped"))).toBe(true);
   await expect(demo.locator(".af-demo-replay")).toHaveCount(0);

@@ -35,7 +35,7 @@ export function fakeRepaint() {
     const url = typeof input === "string" ? input : input?.url || "";
     if (!url.startsWith(GEMINI)) return realFetch(input, init);
     if (url.includes(":generateContent")) {
-      await new Promise((resolve) => setTimeout(resolve, 2500));
+      await new Promise((resolve) => setTimeout(resolve, 500));
       const data = await blobToBase64(await (await realFetch(afterUrl)).blob());
       return Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/jpeg", data } }] } }] });
     }

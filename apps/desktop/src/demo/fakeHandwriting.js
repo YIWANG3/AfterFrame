@@ -17,12 +17,11 @@ export const handwritingDemo = () => (zh()
   : { words: "Golden Hour", style: "brushScript", photo: "sample-12", results: { brushScript, monoScript } });
 
 export function fakeHandwriting() {
-  let job = { running: false, status: "idle" };
   Object.assign(browserBridge, {
     // The style's id stands in for its sample's path: startTextImage reads it.
     getHandwritingPresetRef: async (styleId) => styleId,
     pickHandwritingRef: async () => null,
-    getTextImageStatus: async () => job,
+    getTextImageStatus: async () => ({ running: false, status: "idle" }),
     startTextImage: async ({ prompt, refImagePath }) => {
       const demo = handwritingDemo();
       const url = prompt.includes(demo.words) && demo.results[refImagePath];
@@ -36,12 +35,8 @@ export function fakeHandwriting() {
             : `The demo has “${demo.words}” in ${styles.join(" and ")}. In the AfterFrame app, your own AI key writes any words in any style.`,
         };
       }
-      job = { running: true, status: "running" };
-      setTimeout(async () => {
-        const blob = await (await fetch(url)).blob();
-        job = { running: false, status: "succeeded", result: { output_path: URL.createObjectURL(blob) } };
-      }, 2200);
-      return job;
+      const [blob] = await Promise.all([fetch(url).then((response) => response.blob()), new Promise((done) => { setTimeout(done, 500); })]);
+      return { running: false, status: "succeeded", result: { output_path: URL.createObjectURL(blob) } };
     },
   });
 }

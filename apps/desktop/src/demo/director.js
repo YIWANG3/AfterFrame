@@ -11,6 +11,7 @@ import { stayPut } from "./stayPut";
 import { cameraNames, seedSampleTags } from "./seed";
 import { REPAINT_STEM, addRepaintPhoto, fakeRepaint } from "./fakeAi";
 import { addPeoplePhotos, fakePeople, findPeople } from "./fakePeople";
+import { fakeDepth } from "./fakeDepth";
 import { fakeHandwriting, handwritingDemo } from "./fakeHandwriting";
 import { collectFog, line, openTerminal, showInApp, typeLine } from "./fakeAgent";
 
@@ -180,6 +181,29 @@ async function drag(find, dx, dy) {
   await sleep(300);
 }
 
+// Pull a range control to a value, the pointer along with it.
+async function slide(find, to) {
+  const input = await waitFor(find);
+  await moveTo(input);
+  const r = input.getBoundingClientRect();
+  const [min, max, from] = [Number(input.min), Number(input.max), Number(input.value)];
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+  const steps = 40;
+  cursor.style.transition = "none";
+  for (let i = 0; i <= steps; i += 1) {
+    const value = Math.round(from + ((to - from) * i) / steps);
+    at.x = r.left + ((value - min) / (max - min)) * r.width;
+    cursor.style.transform = `translate(${at.x - 4}px, ${at.y - 3}px)`;
+    if (Number(input.value) !== value) {
+      setValue.call(input, String(value));
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    await sleep(22);
+  }
+  cursor.style.transition = "";
+  await sleep(300);
+}
+
 // ⌘ on a Mac, Ctrl elsewhere: what the app's "Mod" means.
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
@@ -279,7 +303,7 @@ const repaintGenerate = {
     await click(styleCard("Baroque"));
     await sleep(800);
     await click(byText("button", i18n.t("repaint:generate")));
-    await sleep(4500);
+    await sleep(2500);
   },
 };
 
@@ -302,13 +326,13 @@ async function inPeople() {
   await addPeoplePhotos();
   findPeople();
   await click(sidebarItem(i18n.t("nav:sidebar.people")));
-  await waitFor(personTile("linxi"));
+  await waitFor(personTile("xingtong"));
 }
 
 const peopleName = {
   title: t("给他们起名字", "Name them"),
   async run() {
-    for (const [id, name] of [["linxi", t("林曦", "Lin Xi")], ["chenmo", t("陈默", "Chen Mo")]]) {
+    for (const [id, name] of [["xingtong", t("星瞳", "Xingtong")], ["rena", t("芮娜", "Rena")]]) {
       await click(personName(id));
       await click(nameField);
       await type(nameField, name);
@@ -321,9 +345,9 @@ const peopleName = {
 const peopleOpen = {
   title: t("一个人的照片，一次找齐", "All of one person's photos"),
   async run() {
-    await click(personTile("linxi"));
+    await click(personTile("xingtong"));
     await sleep(2000);
-    await click(personTile("linxi"), { double: true });
+    await click(personTile("xingtong"), { double: true });
     await sleep(3000);
   },
 };
@@ -476,15 +500,45 @@ async function inEditor(stem) {
 
 async function inTextTool() {
   await inLibrary();
-  await inEditor("sample-07");
+  await inEditor("sample-05");
   await click(editorTool("editor:overlay.tools.text"));
   await waitFor(textPreset("Dune"));
 }
+
+const layerText = () => [...document.querySelectorAll("textarea")].find(visible);
 
 const addText = {
   title: t("加一行标题", "Add a title"),
   async run() {
     await click(textPreset("Dune"));
+    await sleep(600);
+    await clear(layerText);
+    await type(layerText, "PACIFIC");
+    await sleep(600);
+    // Over the rock's shoulders, half of it against the sky.
+    const title = () => document.querySelector("[data-selection-handle]")?.parentElement;
+    await drag(title, 0, -innerHeight * 0.17);
+    await sleep(700);
+  },
+};
+
+// A slider in the panel, by its label.
+const sliderOf = (label) => () => {
+  const text = [...document.querySelectorAll("span, div, label")].find((el) => el.children.length === 0 && el.textContent.trim() === label && visible(el));
+  for (let row = text; row && row !== document.body; row = row.parentElement) {
+    const input = row.querySelector('input[type="range"]');
+    if (input) return input;
+  }
+  return null;
+};
+
+const behindSubject = {
+  title: t("放到主体后面", "Behind the subject"),
+  async run() {
+    await click(byText("button", i18n.t("editor:text.depth.generate")));
+    await waitFor(byText("button", i18n.t("editor:text.depth.ready")));
+    await sleep(700);
+    await slide(sliderOf(i18n.t("editor:text.position")), 1);
     await sleep(2200);
   },
 };
@@ -510,7 +564,8 @@ async function inLibrary() {
   (await waitFor(byText("button", i18n.t("app:welcome.sample")), 30000)).click();
   await waitFor(card("sample-15"), 30000);
   seedSampleTags(zh());
-  await waitFor(() => document.querySelector('img[alt="sample-15"]')?.naturalWidth);
+  // Out of sight in the page, the browser may leave the photos for later.
+  await waitFor(() => document.querySelector('img[alt="sample-15"]')?.naturalWidth, 1500).catch((error) => { if (error === STOP) throw error; });
 }
 
 const rate = {
@@ -651,7 +706,7 @@ const TOURS = {
   tags: [inTags, [browseTags, addTag]],
   "find-by-list": [inFindByList, [findByList, listToCollection]],
   collage: [inCollage, [changeLayout, shuffleCollage, changeRatio]],
-  tools: [inTextTool, [addText, addFrame]],
+  tools: [inTextTool, [addText, behindSubject, addFrame]],
   ai: [inRepaint, [repaintGenerate, repaintCompare]],
   people: [inPeople, [peopleName, peopleOpen]],
   handwriting: [inHandwriting, [writingGenerate, writingAdd]],
@@ -668,6 +723,8 @@ async function play() {
   await sleep(500);
   cursor.style.transform = `translate(${innerWidth * 0.5}px, ${innerHeight * 0.6}px)`;
   reveal();
+  // Ready before it's on screen: the page around says when.
+  while (embedded && !allowed) await sleep(100);
   await sleep(700);
   for (const [i, step] of steps.entries()) {
     say(`${i + 1}/${steps.length} · ${step.title}`);
@@ -676,15 +733,13 @@ async function play() {
   say(t("轮到你了", "Your turn"));
 }
 
-// In the site's page the caption and the buttons are the page's own (demo.js
-// there): the app inside is scaled down, and theirs would be too small to read.
+// In the site's page the button is the page's own (demo.js there: the app is
+// scaled down, and ours would be too small), and there is no caption.
 const embedded = window.parent !== window;
-function say(text) {
-  caption.textContent = text;
-  if (embedded) window.parent.postMessage(`afterframe-demo:caption:${text}`, "*");
-}
+let allowed = false;
+function say(text) { caption.textContent = text; }
 
-// The curtain goes, and the page around fades the demo in over its picture.
+// The curtain goes, and the page around fades the demo in.
 function reveal() {
   curtain.style.opacity = "0";
   if (!stopped) cursor.style.opacity = "1";
@@ -736,12 +791,14 @@ export function startDirector() {
   }
   window.addEventListener("message", (event) => {
     if (event.data === "afterframe-demo:takeover") takeOver();
+    if (event.data === "afterframe-demo:play") allowed = true;
   });
   // Shown, not run: the visitor's own clicks get the made-earlier result too.
   const name = new URLSearchParams(location.search).get("tour");
   if (name === "ai" || name === "handwriting") fakeRepaint();
   if (name === "handwriting") fakeHandwriting();
   if (name === "people") fakePeople();
+  if (name === "tools") fakeDepth();
   play().catch((error) => {
     if (error === STOP) return;
     console.warn(error);
