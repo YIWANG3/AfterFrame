@@ -337,16 +337,22 @@ def subsec_relation(image_ids: dict[str, Any], raw_ids: dict[str, Any]) -> str:
     return SAME if str(image_subsec)[:digits] == str(raw_subsec)[:digits] else CONFLICT
 
 
+def taken_together(export: ImageCandidate, raw: Row) -> bool:
+    """Same camera model, within CAPTURE_WINDOW: the metadata route looks no
+    further at anything else."""
+    if not export.camera_model or not raw["camera_model"] or camera_veto(export, raw):
+        return False
+    image_dt, raw_dt = _parse_time(export.capture_time), _parse_time(raw["capture_time"])
+    return image_dt is not None and raw_dt is not None and abs(image_dt - raw_dt) <= CAPTURE_WINDOW
+
+
 def metadata_score(
     export: ImageCandidate, raw: Row, raw_ids: dict[str, Any] | None,
 ) -> tuple[float | None, dict[str, float]]:
     """How surely `raw` is the shot `export` came from, by what the camera
     recorded; None when this route has nothing to say: another camera model,
     more than CAPTURE_WINDOW apart, or another body or shot."""
-    if not export.camera_model or not raw["camera_model"] or camera_veto(export, raw):
-        return None, {}
-    image_dt, raw_dt = _parse_time(export.capture_time), _parse_time(raw["capture_time"])
-    if image_dt is None or raw_dt is None or abs(image_dt - raw_dt) > CAPTURE_WINDOW:
+    if not taken_together(export, raw):
         return None, {}
     image_ids, source_ids = _ids(export.capture_ids), _ids(raw_ids)
     body = serial_relation(image_ids, source_ids)
@@ -403,21 +409,29 @@ def rank_candidates(connection, export: ImageCandidate) -> list[dict[str, Any]]:
     rows: dict[str, Row] = {}
     for row in [*name_rows, *recall_by_capture(connection, export)]:
         rows.setdefault(str(row["raw_asset_id"]), row)
-    raw_ids = load_capture_ids(connection, list(rows))
+    # Only what was taken with the photo needs its capture_ids: name recall
+    # brings up to RECALL_LIMIT rows, most of them from other times.
+    together = [raw_asset_id for raw_asset_id, row in rows.items() if taken_together(export, row)]
+    raw_ids = load_capture_ids(connection, together)
     scored: list[tuple[Row, float | None, dict[str, float], float | None, dict[str, float]]] = []
     for raw_asset_id, row in rows.items():
         name_score: float | None = None
         name_features: dict[str, float] = {}
         if raw_asset_id in by_name and not veto_reasons(export, row):
             name_score, name_features = score_candidate(export, row)
-        meta_score, meta_features = metadata_score(export, row, raw_ids.get(raw_asset_id))
-        if not name_features:  # shown beside the metadata route's, for the record
-            _, name_features = score_candidate(export, row)
+        meta_score, meta_features = (
+            metadata_score(export, row, raw_ids.get(raw_asset_id)) if raw_asset_id in raw_ids else (None, {})
+        )
         scored.append((row, name_score, name_features, meta_score, meta_features))
     meta_scores = [meta for _, _, _, meta, _ in scored if meta is not None]
     if meta_scores and meta_scores.count(max(meta_scores)) > 1:
         scored = [(row, name, name_features, None, {}) for row, name, name_features, _, _ in scored]
-    scored = [entry for entry in scored if entry[1] is not None or entry[3] is not None]
+    scored = [
+        # A metadata-only candidate shows its name features too, for the record.
+        (row, name, name_features or score_candidate(export, row)[1], meta, meta_features)
+        for row, name, name_features, meta, meta_features in scored
+        if name is not None or meta is not None
+    ]
     ranked: list[tuple[bool, dict[str, Any]]] = [
         (
             meta is not None and meta >= METADATA_CERTAIN,
