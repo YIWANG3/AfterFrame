@@ -100,6 +100,10 @@ function createAppShell({
     window.webContents.on("did-fail-load", (_event, code, description, validatedURL) => {
       console.error(`[renderer:did-fail-load] ${code} ${description} ${validatedURL}`);
     });
+    // A page that stops answering (a renderer stuck in a synchronous call: no
+    // timer of its own fires) leaves nothing else in the log.
+    window.webContents.on("unresponsive", () => console.error("[renderer:unresponsive]"));
+    window.webContents.on("responsive", () => console.log("[renderer:responsive]"));
     window.webContents.on("render-process-gone", (_event, details) => {
       console.error("[renderer:gone]", details);
     });
