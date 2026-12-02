@@ -21,6 +21,7 @@ from .db import (
     load_raw_candidates_by_camera_token,
     load_raw_candidates_by_capture_window,
     load_raw_candidates_taken_between,
+    rejected_raw_sources,
     upsert_catalog_root,
     upsert_image_asset,
     upsert_raw_asset,
@@ -394,7 +395,9 @@ def recall_by_capture(connection, export: ImageCandidate) -> list[Row]:
     )
 
 
-def rank_candidates(connection, export: ImageCandidate) -> list[dict[str, Any]]:
+def rank_candidates(
+    connection, export: ImageCandidate, *, rejected: set[str] | frozenset[str] = frozenset(),
+) -> list[dict[str, Any]]:
     """Every RAW source either route accepts, best first. The name route
     scores what name recall found, as it always has; the metadata route
     scores those and what capture-time recall found. A candidate's score is
@@ -408,7 +411,10 @@ def rank_candidates(connection, export: ImageCandidate) -> list[dict[str, Any]]:
     by_name = {str(row["raw_asset_id"]) for row in name_rows}
     rows: dict[str, Row] = {}
     for row in [*name_rows, *recall_by_capture(connection, export)]:
-        rows.setdefault(str(row["raw_asset_id"]), row)
+        # One the user ruled out (`rejected`) isn't a candidate at all: not
+        # even to tie with the one that is the shot.
+        if str(row["raw_asset_id"]) not in rejected:
+            rows.setdefault(str(row["raw_asset_id"]), row)
     # Only what was taken with the photo needs its capture_ids: name recall
     # brings up to RECALL_LIMIT rows, most of them from other times.
     together = [raw_asset_id for raw_asset_id, row in rows.items() if taken_together(export, row)]
@@ -586,7 +592,8 @@ def _match_image(
     if existing and not refresh and existing["match_status"] == "auto_bound":
         return _decision_from_registry(existing)
 
-    ranked = rank_candidates(connection, export)
+    # What the user said is not this photo's RAW is never offered again.
+    ranked = rank_candidates(connection, export, rejected=rejected_raw_sources(connection, image_asset_id))
     top = ranked[0] if ranked else None
     if top and top["score"] >= thresholds.auto_bind:
         status = "auto_bound"

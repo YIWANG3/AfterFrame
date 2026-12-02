@@ -10,6 +10,7 @@ from pathlib import Path
 from . import formats
 from .ai_repaint import list_provider_models
 from .catalog import ensure_catalog
+from .config import Thresholds
 from .db import (
     add_collection_items,
     add_collection_paths,
@@ -43,6 +44,7 @@ from .db import (
     move_collection,
     move_collection_items,
     raw_pairs,
+    reject_match,
     relink_asset,
     relink_assets_from_folder,
     remove_collection_items,
@@ -343,6 +345,10 @@ def build_parser() -> argparse.ArgumentParser:
     confirm = subparsers.add_parser("confirm-match", parents=[common])
     confirm.add_argument("--image-path", type=Path, required=True)
     confirm.add_argument("--raw-asset-id", required=True)
+
+    reject = subparsers.add_parser("reject-match", parents=[common])
+    reject.add_argument("--image-path", type=Path, required=True)
+    reject.add_argument("--raw-asset-id", required=True)
 
     # Collections
     subparsers.add_parser("list-collections", parents=[common])
@@ -1967,6 +1973,14 @@ def _cmd_list_pending(args, connection, catalog, parser):
     return 0
 
 
+def _cmd_reject_match(args, connection, catalog, parser):
+    result = reject_match(
+        connection, args.image_path, args.raw_asset_id, manual_review=Thresholds().manual_review,
+    )
+    print(json.dumps({"image_path": str(args.image_path.resolve()), **result}))
+    return 0
+
+
 def _cmd_confirm_match(args, connection, catalog, parser):
     confirm_match(connection, args.image_path, args.raw_asset_id)
     # JSON, not a sentence: Electron's commands.confirmMatch parses stdout
@@ -2397,6 +2411,7 @@ COMMAND_HANDLERS = {
     "asset-detail": _cmd_asset_detail,
     "list-pending": _cmd_list_pending,
     "confirm-match": _cmd_confirm_match,
+    "reject-match": _cmd_reject_match,
     "list-repaint-history": _cmd_list_repaint_history,
     "quick-register": _cmd_quick_register,
     "create-derived": _cmd_create_derived,

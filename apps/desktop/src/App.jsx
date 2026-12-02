@@ -1453,6 +1453,7 @@ export default function App() {
     onAnnotated: () => workspace.reloadDetail?.(),
     onSelectAsset: selectRelatedAsset,
     onRelinked: () => workspace.refreshAll(),
+    onRawSourceChanged: () => workspace.refreshAll(),
     onOpenPersonGroup: openPersonGroup,
     onPeopleChanged: () => workspace.reloadDetail?.(),
     onJumpToLocation: mapDrawer.jumpToAssetLocation,

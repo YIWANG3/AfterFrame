@@ -874,11 +874,31 @@ def list_repaint_history(connection: sqlite3.Connection, asset_path: str, *, cat
     return results
 
 
+# The user's "this RAW is not where the photo came from" (reject_match):
+# matching again never offers that RAW for that photo.
+NOT_SOURCE_OF = "not_source_of"
+
+
+def rejected_raw_sources(connection: sqlite3.Connection, image_asset_id: str) -> set[str]:
+    return {
+        str(row[0])
+        for row in connection.execute(
+            "SELECT parent_asset_id FROM asset_links WHERE child_asset_id = ? AND relation_type = ?",
+            (image_asset_id, NOT_SOURCE_OF),
+        )
+    }
+
+
 def confirm_match(connection: sqlite3.Connection, image_path: Path, raw_asset_id: str) -> None:
     registry = get_registry(connection, image_path)
     if registry is None:
         raise ValueError(f"no registry entry for {image_path}")
 
+    # Confirmed after all: no longer one the user ruled out.
+    connection.execute(
+        "DELETE FROM asset_links WHERE parent_asset_id = ? AND child_asset_id = ? AND relation_type = ?",
+        (raw_asset_id, registry["image_asset_id"], NOT_SOURCE_OF),
+    )
     connection.execute(
         """
         UPDATE image_lookup_registry
@@ -896,6 +916,59 @@ def confirm_match(connection: sqlite3.Connection, image_path: Path, raw_asset_id
         confirmed_by="user",
     )
     connection.commit()
+
+
+def reject_match(
+    connection: sqlite3.Connection, image_path: Path, raw_asset_id: str, *, manual_review: float,
+) -> dict[str, Any]:
+    """The user says `raw_asset_id` is not the RAW the photo came from. That
+    is remembered (an asset link, NOT_SOURCE_OF), so matching again doesn't
+    offer it; a link that bound the two goes. The photo moves on to the next
+    candidate it scored that is still worth confirming (`manual_review` and
+    up), or to none. Returns its new status and RAW."""
+    registry = get_registry(connection, image_path)
+    if registry is None:
+        raise ValueError(f"no registry entry for {image_path}")
+    image_asset_id = str(registry["image_asset_id"])
+    link_assets(
+        connection,
+        parent_asset_id=raw_asset_id,
+        child_asset_id=image_asset_id,
+        relation_type=NOT_SOURCE_OF,
+        confidence=1.0,
+        confirmed_by="user",
+    )
+    connection.execute(
+        "DELETE FROM asset_links WHERE parent_asset_id = ? AND child_asset_id = ? AND relation_type = 'source_of'",
+        (raw_asset_id, image_asset_id),
+    )
+    rejected = rejected_raw_sources(connection, image_asset_id)
+    try:
+        candidates = json.loads(registry["candidate_json"] or "[]")
+    except ValueError:
+        candidates = []
+    remaining = [c for c in candidates if isinstance(c, dict) and str(c.get("raw_asset_id")) not in rejected]
+    following = remaining[0] if remaining and float(remaining[0].get("score") or 0) >= manual_review else None
+    status = "pending_confirmation" if following else "unmatched"
+    next_raw = str(following["raw_asset_id"]) if following else None
+    connection.execute(
+        """
+        UPDATE image_lookup_registry
+        SET raw_asset_id = ?, match_status = ?, score = ?, feature_vector_json = ?, candidate_json = ?,
+            confirmed_at = NULL, updated_at = CURRENT_TIMESTAMP
+        WHERE image_path = ?
+        """,
+        (
+            next_raw,
+            status,
+            float(remaining[0].get("score") or 0) if remaining else 0.0,
+            _json((remaining[0].get("feature_vector") or {}) if remaining else {}),
+            _json(remaining),
+            str(image_path.resolve()),
+        ),
+    )
+    connection.commit()
+    return {"status": status, "raw_asset_id": next_raw}
 
 
 def list_pending(connection: sqlite3.Connection) -> list[sqlite3.Row]:

@@ -66,6 +66,9 @@ export const CORE_IPC_METHODS = [
   ["rawPairsStatus", "workspace:raw-pairs-status", 0],
   ["setRawPairsMode", "workspace:set-raw-pairs-mode", 1],
   ["noticeRawPairs", "workspace:notice-raw-pairs", 0],
+  // A RAW source matching left to confirm: the Inspector's Confirm / Not this one.
+  ["confirmRawSource", "workspace:confirm-raw-source", 2],
+  ["rejectRawSource", "workspace:reject-raw-source", 2],
   ["relinkFromFolder", "workspace:relink-from-folder", 1],
   // Folders on disk, a read-only mirror (docs/collections-and-folders-design.md §5).
   ["listFolders", "workspace:list-folders", 0],

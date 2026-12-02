@@ -21,6 +21,7 @@ from media_workspace.db import (
     get_registry,
     init_db,
     load_raw_cache_index,
+    reject_match,
     set_catalog_path,
     upsert_image_asset,
     upsert_raw_asset,
@@ -202,6 +203,19 @@ class MatchingTest(unittest.TestCase):
         self.raw_source("20261130_Kyoto_0042.NEF", model="NIKON Z 6_3", ids={"serial": BODY, "shot_count": 18761})
         decision = self.photo("EZF_1261.JPG", ids={"serial": BODY, "shot_count": 18761})
         self.assertEqual(decision.status, "unmatched")
+
+    def test_a_copy_the_user_ruled_out_leaves_the_other_to_bind(self):
+        """Two copies of one RAW tie, so neither binds by metadata; once the
+        user says one isn't it, the other is the shot."""
+        ids = {"serial": BODY, "shot_count": 18761}
+        first = self.raw_source("20261130_Kyoto_0042.NEF", ids=ids)
+        backup = self.raw_source("Backup 0042.NEF", ids=ids)
+        decision = self.photo("EZF_1261.JPG", ids=ids)
+        self.assertEqual(decision.status, "unmatched")
+        reject_match(self.connection, decision.image_path, first, manual_review=0.7)
+        again = rematch_unchanged_image(self.connection, decision.image_path, decision.image_asset_id, refresh=True)
+        assert again is not None
+        self.assertEqual((again.status, again.raw_asset_id), ("auto_bound", backup))
 
     # ── names ──
     def test_a_name_match_stands_as_it_did(self):
