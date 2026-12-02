@@ -25,6 +25,7 @@ const aiIpc = require("./ipc/ai");
 const jobsIpc = require("./ipc/jobs");
 const browseIpc = require("./ipc/browse");
 const assetsIpc = require("./ipc/assets");
+const renditionInfoIpc = require("./ipc/renditionInfo");
 const saveFileIpc = require("./ipc/saveFile");
 const annotationIpc = require("./ipc/annotation");
 const peopleIpc = require("./ipc/people");
@@ -364,6 +365,7 @@ services.set("pipeline", createImportPipeline({
 sidecarTransport.onJobExit(() => services.pipeline.jobExited());
 browseIpc.register(host);
 assetsIpc.register(host);
+renditionInfoIpc.register(host);
 
 ipcMain.on("app:get-media-port", (event) => {
   event.returnValue = mediaHttp.port();

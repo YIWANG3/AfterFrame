@@ -52,6 +52,7 @@ export const CORE_IPC_METHODS = [
   ["ensureHdPreviews", "workspace:ensure-hd-previews", 1],
   ["ensurePreviews", "workspace:ensure-previews", 1],
   ["rawEditSource", "workspace:raw-edit-source", 1],
+  ["renditionInfo", "workspace:rendition-info", 1],
   ["refreshAssets", "workspace:refresh-assets", 1],
   ["detectEditors", "app:detect-editors", 0],
   ["openInEditor", "app:open-in-editor", 2],
