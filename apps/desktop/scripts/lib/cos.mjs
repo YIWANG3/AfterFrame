@@ -1,7 +1,7 @@
 // The download mirror for mainland China: a Tencent Cloud COS bucket in Hong
 // Kong. GitHub's release downloads fail for about a quarter of mainland
 // connections and are slow for the rest; the bucket answers from Hong Kong.
-// scripts/mirror-release-cn.mjs fills it, site/download-zh.html links to it.
+// scripts/mirror-release-cn.mjs fills it, site/download.html and download-zh.html link to it.
 //
 //   v<version>/<file>   every release, kept; the release notes link here
 //   latest/<file>       the current release under a name without the version,

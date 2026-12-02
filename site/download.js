@@ -1,30 +1,13 @@
-// Download buttons that download. Without JavaScript, or when GitHub can't be
-// reached, every [data-download] link keeps its href: the latest release's
-// page on GitHub. With it, the page works out which build fits this computer
-// and points the buttons straight at that file on GitHub, and each
-// [data-download-mirror] link at the same file on the mainland China mirror
-// (apps/desktop/scripts/lib/cos.mjs).
+// The download pages list every build with a GitHub link and a mainland China
+// mirror link (apps/desktop/scripts/lib/cos.mjs). The mirror links are fixed;
+// GitHub's file names carry the version, so each [data-github] link starts on
+// the latest release's page and is pointed at its file here, once GitHub's API
+// says what the latest release is. Without JavaScript, or when the API can't
+// be reached, the links stay on the release page.
 
 const REPO = 'YIWANG3/AfterFrame';
 export const MIRROR = 'https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com';
-
-export const BUILDS = {
-  'arm64.dmg': { zh: 'Apple 芯片，macOS 14 或更新', en: 'Apple silicon, macOS 14 or later', os: 'mac' },
-  'macOS12-arm64.dmg': { zh: 'Apple 芯片，macOS 12 或 13', en: 'Apple silicon, macOS 12 or 13', os: 'mac' },
-  'macOS12-Intel.dmg': { zh: 'Intel 芯片，macOS 12 或更新', en: 'Intel, macOS 12 or later', os: 'mac' },
-  'x64-setup.exe': { zh: 'Windows 10 或 11，64 位', en: 'Windows 10 or 11, 64-bit', os: 'windows' },
-};
-
-// The build for this computer, or null when there is none (Linux, phones).
-// arch and macVersion are what the browser could tell; a Mac it can't place
-// gets the Apple-silicon build for macOS 14, which most Macs run.
-export function pickBuild({ platform, arch, macVersion }) {
-  if (platform === 'Windows') return 'x64-setup.exe';
-  if (platform !== 'macOS') return null;
-  if (arch === 'x86') return 'macOS12-Intel.dmg';
-  if (macVersion && macVersion < 14) return 'macOS12-arm64.dmg';
-  return 'arm64.dmg';
-}
+export const BUILDS = ['arm64.dmg', 'macOS12-arm64.dmg', 'macOS12-Intel.dmg', 'x64-setup.exe'];
 
 // The release's file for a build: its exact name, so arm64.dmg never picks
 // macOS12-arm64.dmg.
@@ -35,37 +18,6 @@ export function assetUrl(release, build) {
 
 export function mirrorUrl(build) {
   return `${MIRROR}/latest/AfterFrame-${build}`;
-}
-
-function gpuArch() {
-  try {
-    const gl = document.createElement('canvas').getContext('webgl');
-    const info = gl?.getExtension('WEBGL_debug_renderer_info');
-    const renderer = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : '';
-    if (/Apple M\d/i.test(renderer)) return 'arm';
-    if (/Intel|AMD|Radeon|NVIDIA/i.test(renderer)) return 'x86';
-  } catch {}
-  return null;
-}
-
-async function describe(nav) {
-  const ua = nav.userAgent || '';
-  let platform = nav.userAgentData?.platform;
-  if (!platform) {
-    if (/Windows/.test(ua)) platform = 'Windows';
-    // An iPad asks for the desktop site with a Mac's user agent.
-    else if (/Macintosh/.test(ua) && !(nav.maxTouchPoints > 1)) platform = 'macOS';
-    else platform = 'other';
-  }
-  let arch = null;
-  let macVersion = null;
-  try {
-    const hints = await nav.userAgentData?.getHighEntropyValues(['architecture', 'platformVersion']);
-    if (hints?.architecture) arch = hints.architecture;
-    if (platform === 'macOS' && hints?.platformVersion) macVersion = parseInt(hints.platformVersion, 10);
-  } catch {}
-  if (platform === 'macOS' && !arch) arch = gpuArch();
-  return { platform, arch, macVersion };
 }
 
 async function latestRelease() {
@@ -85,27 +37,17 @@ async function latestRelease() {
   return release;
 }
 
-async function enhance() {
+async function fill() {
+  const release = await latestRelease();
   const zh = document.documentElement.lang.startsWith('zh');
-  const build = pickBuild(await describe(navigator));
-  if (!build) return;
-  const { os } = BUILDS[build];
-
-  document.querySelectorAll('[data-download-mirror]').forEach((link) => { link.href = mirrorUrl(build); });
-  document.querySelectorAll('[data-download-build]').forEach((label) => {
-    label.textContent = `${BUILDS[build][zh ? 'zh' : 'en']} · `;
-    label.hidden = false;
+  const version = release.tag_name.replace(/^v/, '');
+  document.querySelectorAll('[data-release-version]').forEach((label) => {
+    label.textContent = zh ? `最新版本 ${version}` : `Latest: ${version}`;
   });
-  document.querySelectorAll('[data-download-label]').forEach((label) => {
-    label.textContent = os === 'windows'
-      ? (zh ? '下载 Windows 版' : 'Download for Windows')
-      : (zh ? '下载 macOS 版' : 'Download for macOS');
+  document.querySelectorAll('[data-github]').forEach((link) => {
+    const url = assetUrl(release, link.dataset.github);
+    if (url) link.href = url;
   });
-
-  try {
-    const url = assetUrl(await latestRelease(), build);
-    if (url) document.querySelectorAll('[data-download]').forEach((link) => { link.href = url; });
-  } catch {}
 }
 
-if (typeof document !== 'undefined') enhance();
+if (typeof document !== 'undefined') fill().catch(() => {});

@@ -1,20 +1,13 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import test from "node:test";
-import { BUILDS, MIRROR, assetUrl, mirrorUrl, pickBuild } from "./download.js";
+import { BUILDS, MIRROR, assetUrl, mirrorUrl } from "./download.js";
 import { installers, mirrorBase } from "../apps/desktop/scripts/lib/cos.mjs";
 
-test("pickBuild: Windows, Intel Macs, older macOS, and everything else", () => {
-  assert.equal(pickBuild({ platform: "Windows", arch: "x86" }), "x64-setup.exe");
-  assert.equal(pickBuild({ platform: "Windows", arch: "arm" }), "x64-setup.exe");
-  assert.equal(pickBuild({ platform: "macOS", arch: "x86", macVersion: 15 }), "macOS12-Intel.dmg");
-  assert.equal(pickBuild({ platform: "macOS", arch: "arm", macVersion: 13 }), "macOS12-arm64.dmg");
-  assert.equal(pickBuild({ platform: "macOS", arch: "arm", macVersion: 26 }), "arm64.dmg");
-  // Safari tells neither: most Macs are Apple silicon on a current macOS.
-  assert.equal(pickBuild({ platform: "macOS", arch: null, macVersion: null }), "arm64.dmg");
-  assert.equal(pickBuild({ platform: "Linux" }), null);
-  assert.equal(pickBuild({ platform: "Android" }), null);
-  assert.equal(pickBuild({ platform: "other" }), null);
-});
+const pages = ["download.html", "download-zh.html"].map((name) => [
+  name,
+  fs.readFileSync(new URL(name, import.meta.url), "utf8"),
+]);
 
 test("assetUrl takes the exact file, so arm64.dmg never picks macOS12-arm64.dmg", () => {
   const release = {
@@ -31,8 +24,18 @@ test("assetUrl takes the exact file, so arm64.dmg never picks macOS12-arm64.dmg"
   assert.equal(assetUrl(release, "x64-setup.exe"), null);
 });
 
-test("the page's mirror links are the latest/ files the mirror script writes", () => {
+test("the builds are the latest/ files the mirror script writes", () => {
   assert.equal(MIRROR, mirrorBase());
   const written = installers("0.0.0").map((file) => `${mirrorBase()}/${file.latestKey}`);
-  assert.deepEqual(Object.keys(BUILDS).map(mirrorUrl), written);
+  assert.deepEqual(BUILDS.map(mirrorUrl), written);
+});
+
+test("both download pages list every build on GitHub and on the mirror", () => {
+  for (const [name, html] of pages) {
+    for (const build of BUILDS) {
+      assert.ok(html.includes(`data-github="${build}"`), `${name} has a GitHub link for ${build}`);
+      assert.ok(html.includes(`href="${mirrorUrl(build)}"`), `${name} has a mirror link for ${build}`);
+    }
+    assert.ok(html.includes('<script type="module" src="download.js"></script>'), `${name} loads download.js`);
+  }
 });

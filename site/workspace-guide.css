@@ -28,8 +28,6 @@ pre { margin-top: 28px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .end { text-align: center; }
 .end h2 { margin: 24px 0 32px; }
 .layout .button { margin-top: 24px; }
-.download-hint { margin-top: 14px; font-size: 12px; line-height: 1.6; color: var(--muted); }
-.download-hint a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 @media (max-width: 800px) {
   .layout { display: block; padding: 88px 12px 0; }
   aside { position: static; max-height: none; margin-bottom: 16px; padding: 12px; display: flex; gap: 4px; overflow-x: auto; }
