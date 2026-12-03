@@ -64,9 +64,15 @@ function pixelAt(canvas, fx, fy) {
   return [...context.getImageData(0, 0, 1, 1).data];
 }
 
+// What the artboard has drawn, if it is there (in a frame) and seen:
+// ArtboardCanvas's drawn(), else null.
+function seenArtboard(artboard) {
+  return artboard && isSeen(artboard.canvas) ? artboard.drawn() : null;
+}
+
 // `latest()` is the handles bag of the latest render, for a method that
 // awaits: its own `h` is the one of the render it was called in.
-function buildEditorTestApi(h, latest) {
+export function buildEditorTestApi(h, latest) {
   return {
     // The save runs the latest executeSave (executeSaveRef) once the render
     // has caught up with the edits before it (renderCaughtUp).
@@ -219,7 +225,8 @@ function buildEditorTestApi(h, latest) {
     // Sticker tool: getStickerSelection, the part of the photo selected for
     // detection ({ cx, cy, w, h } of the photo as it is turned), or null.
     ...h.stickerTool.testApi,
-    // The preview as drawn (graded at the current strength), 0..1 coords.
+    // The preview as drawn (graded at the current strength), 0..1 coords. Null in
+    // a frame, where the artboard is drawn instead (sampleVisiblePixel).
     sampleDisplayPixel: (fx = 0.5, fy = 0.5) => {
       const canvas = h.imageCanvasRef.current;
       if (!canvas?.width) return null;
@@ -227,22 +234,38 @@ function buildEditorTestApi(h, latest) {
       const y = Math.min(canvas.height - 1, Math.max(0, Math.round(fy * (canvas.height - 1))));
       return [...canvas.getContext("2d").getImageData(x, y, 1, 1).data];
     },
-    // The sharp raster over the preview (useRoiRaster): whether it is what is seen,
-    // going by the page, and the LUT it is drawn graded by then.
+    // The sharp raster (useRoiRaster): whether it is what is seen, going by the
+    // page, and the LUT it is drawn graded by then. It is over the preview, or, in a
+    // frame, what the photo on the artboard is cut out of.
     getRoi: () => {
-      const shown = isSeen(h.roiCanvasRef.current);
+      const artboard = seenArtboard(h.artboardRef.current);
+      const shown = h.artboardRef.current ? artboard?.tier === "roi" : isSeen(h.roiCanvasRef.current);
+      const gradedId = artboard ? artboard.lutId : h.roiPaintedRef.current?.gradedId;
       return {
         shown,
-        gradedId: shown ? h.roiPaintedRef.current?.gradedId ?? null : null,
+        gradedId: shown ? gradedId ?? null : null,
         key: h.roi?.key ?? null,
         box: h.roi?.box ?? null,
         scale: h.roi?.scale ?? null,
       };
     },
+    // The artboard, as it is drawn (ArtboardCanvas): { key, tier, lutId, width,
+    // height, content, settled }. Null without a frame, and before it is drawn.
+    getArtboard: () => seenArtboard(h.artboardRef.current),
     // The photo's pixel that is seen at a point of the content, 0..1 across what
-    // the crop keeps: the raster's if it is seen, else the preview's. Null when
-    // neither is, and in the tools that show the whole photo.
+    // the crop keeps: the raster's if it is seen, else the preview's. In a frame the
+    // artboard's there, which on a camera's "screen" can be the camera. Null when
+    // none is, and in the tools that show the whole photo.
     sampleVisiblePixel: (fx = 0.5, fy = 0.5) => {
+      if (h.artboardRef.current) {
+        const artboard = seenArtboard(h.artboardRef.current);
+        if (!artboard) return null;
+        const { content, width, height } = artboard;
+        return pixelAt(
+          h.artboardRef.current.canvas,
+          (content.x + fx * content.width) / width, (content.y + fy * content.height) / height,
+        );
+      }
       if (!h.frames) return null;
       const [u, v] = h.frames.P("S3n", "S2n")([fx, fy]);
       if (h.roi && isSeen(h.roiCanvasRef.current)) {

@@ -4,9 +4,9 @@
 // covers the display and cuts the photo's overflow. A photo whose orientation
 // is not the display's gets the camera turned on its side.
 //
-// Pure geometry. The canvas margins (imageMath.resolveCanvasPad), the renderer
-// (mockupRender) and the editor's preview all lay the mockup out here, so they
-// can't drift apart.
+// Pure geometry. The canvas margins (imageMath.resolveCanvasPad) and the
+// renderer (mockupRender) both lay the mockup out here, so they can't drift
+// apart.
 //
 // Two ways to show it: "screen" puts the camera around the photo, the photo
 // on its display; "stack" puts the camera above the photo, narrower than it,

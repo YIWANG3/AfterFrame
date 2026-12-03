@@ -174,6 +174,21 @@ export function swapLogo({ layer, geom, aspect }) {
   return { x: (nextCx - g.left + g.cropX) / g.fullW, scale: width / g.fullW };
 }
 
+/** Where a spot of the output (px of `geom`, its centre and size) is on `plain`, the
+ *  content as it is seen, in plain's own pixels. Only the part that is on the photo,
+ *  as there are no pixels past its edges; for a spot beside it, the edge nearest. */
+export function plainSampleRect(plain, geom, spot) {
+  const along = (centre, length, origin, content, size) => {
+    const k = size / content;
+    const from = Math.min(Math.max(0, (centre - length / 2 - origin) * k), size - 1);
+    const to = Math.min(Math.max(from + 1, (centre + length / 2 - origin) * k), size);
+    return [from, to - from];
+  };
+  const [x, width] = along(spot.cx, spot.width, geom.left, geom.contentW, plain.width);
+  const [y, height] = along(spot.cy, spot.height, geom.top, geom.contentH, plain.height);
+  return { x, y, width, height };
+}
+
 /** A canvas background's lightness, 0 (black) to 1 (white): a gradient's is
  *  the mean of its ends. */
 export function backgroundLightness(bg) {

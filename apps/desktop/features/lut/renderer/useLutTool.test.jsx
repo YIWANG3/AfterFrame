@@ -19,8 +19,8 @@ vi.mock("../../../src/components/confirm", () => ({ confirm: async () => true })
 // Grading is done when the test says so: every request waits in `jobs`.
 const pool = vi.hoisted(() => ({ jobs: [], gradeCanvas: null }));
 vi.mock("./lut/lutPool", () => ({
-  gradePixels: (id, pixels) => new Promise((resolve) => {
-    pool.jobs.push({ id, base: pixels[0], resolve: () => resolve(pixels) });
+  gradePixels: (id, pixels) => new Promise((resolve, reject) => {
+    pool.jobs.push({ id, base: pixels[0], resolve: () => resolve(pixels), reject });
   }),
   gradeCanvas: (...args) => pool.gradeCanvas(...args),
   thumbnailConcurrency: () => 2,
@@ -66,11 +66,13 @@ const photo = (mark) => ({ mark, width: 3, height: 2 });
 
 let root;
 let tool; // what the hook returned last
+const renders = []; // whether the grade was the one asked for, in each render
 function Host(props) {
   tool = useLutTool({
     open: true, active: true, previewSource: null, lut: null, editorStateRef: { current: { lut: null } },
     apply: () => {}, record: () => {}, ...props,
   });
+  renders.push(tool.gradeCurrent);
   return null;
 }
 const show = (props) => act(async () => root.render(<Host {...props} />));
@@ -566,5 +568,161 @@ describe("the save's grade", () => {
     const canvas = photo(1);
     tool.grader()(canvas);
     expect(pool.gradeCanvas).toHaveBeenCalledWith(canvas, "a", 0.5, { parallel: 3, save: true });
+  });
+});
+
+// Whether the preview is under the LUT that is chosen, and waiting until it is.
+describe("the grade that is asked for", () => {
+  const previewSource = { mark: 1, width: 600, height: 400 };
+  const gradings = []; // { id, done(), fail(error) }, under way
+  const use = (id, patch = {}, props = {}) => show({ previewSource, lut: id && { id, name: id, strength: 1, ...patch }, ...props });
+  const done = (id) => act(async () => gradings.splice(gradings.findIndex((g) => g.id === id), 1)[0].done());
+  const fail = (id) => act(async () => gradings.splice(gradings.findIndex((g) => g.id === id), 1)[0].fail(new Error("broken")));
+  // Asks, and says whether the answer has come.
+  function asking() {
+    const asked = { over: false };
+    asked.promise = tool.whenGraded().then(() => { asked.over = true; });
+    return asked;
+  }
+  const settled = async (asked) => {
+    await act(async () => {});
+    return asked.over;
+  };
+
+  beforeEach(() => {
+    gradings.length = 0;
+    pool.gradeCanvas = vi.fn((source, id) => new Promise((resolve, reject) => {
+      gradings.push({ id, done: () => resolve({ width: source.width, height: source.height }), fail: reject });
+    }));
+  });
+
+  it("is there without a LUT, without a picture, and closed", async () => {
+    await use(null);
+    expect(tool.gradeCurrent).toBe(true);
+    expect(await settled(asking())).toBe(true);
+    await use("a", {}, { previewSource: null });
+    expect(tool.gradeCurrent).toBe(true);
+    await use("a", {}, { open: false });
+    expect(tool.gradeCurrent).toBe(true);
+    expect(await settled(asking())).toBe(true);
+  });
+
+  it("is there once the LUT's grade is shown, and the wait is over then: no render sees it before", async () => {
+    await use("a");
+    expect(tool.gradeCurrent).toBe(false);
+    const asked = asking();
+    expect(await settled(asked)).toBe(false);
+    await done("a");
+    expect([tool.gradeCurrent, tool.shown, tool.gradedId, tool.gradedBytes]).toEqual([true, true, "a", null]);
+    expect(await settled(asked)).toBe(true);
+    expect(await settled(asking())).toBe(true);
+  });
+
+  it("is not there while the LUT before stands in for the one chosen", async () => {
+    await use("a");
+    await done("a");
+    await use("b");
+    expect([tool.gradeCurrent, tool.shown, tool.gradedId]).toEqual([false, true, "a"]);
+    const asked = asking();
+    await use("c"); // chosen meanwhile: that one's is waited for
+    expect(await settled(asked)).toBe(false);
+    await done("c");
+    expect([tool.gradeCurrent, tool.gradedId]).toEqual([true, "c"]);
+    expect(await settled(asked)).toBe(true);
+  });
+
+  it("is there at no strength, as nothing of it is seen, and not when the strength comes back", async () => {
+    await use("a", { strength: 0 });
+    expect(tool.gradeCurrent).toBe(true);
+    await use("a", { strength: 0.2 });
+    expect(tool.gradeCurrent).toBe(false);
+    const asked = asking();
+    await use("a", { strength: 0 });
+    expect(await settled(asked)).toBe(true);
+  });
+
+  it("is there with Compare held: the LUT is graded, whether it is seen or not", async () => {
+    await use("a");
+    await done("a");
+    await act(async () => tool.setComparing(true));
+    expect([tool.gradeCurrent, tool.shown]).toEqual([true, false]);
+  });
+
+  it("is not waited for when it can't be made", async () => {
+    await use("a");
+    const asked = asking();
+    await fail("a");
+    expect([tool.gradeCurrent, tool.shown]).toEqual([true, false]);
+    expect(await settled(asked)).toBe(true);
+    // Another LUT is; and the broken one again, as it may have been mended.
+    await use("b");
+    expect(tool.gradeCurrent).toBe(false);
+    await use(null);
+    await use("a");
+    expect(tool.gradeCurrent).toBe(false);
+    await done("a");
+    expect([tool.gradeCurrent, tool.shown]).toEqual([true, true]);
+  });
+
+  it("no thumbnail that failed ends the wait for the preview's own", async () => {
+    await use("a");
+    const asked = asking();
+    const { isLutFault } = await import("./lut/lutPool");
+    expect(isLutFault()).toBe(false);
+    for (let k = 0; k < 3; k += 1) {
+      await ask("a");
+      await act(async () => pool.jobs.splice(0).forEach((job) => job.reject(new Error("a hiccup"))));
+    }
+    expect(tool.errors.a).toBe("failed");
+    expect(tool.gradeCurrent).toBe(false);
+    expect(await settled(asked)).toBe(false);
+    await done("a");
+    expect(await settled(asked)).toBe(true);
+  });
+
+  it("of another picture is another", async () => {
+    await use("a");
+    await done("a");
+    await use("a", {}, { previewSource: { ...previewSource, mark: 2 } });
+    expect(tool.gradeCurrent).toBe(false);
+    await done("a");
+    expect(tool.gradeCurrent).toBe(true);
+  });
+
+  it("of another picture is waited for, though it could not be made of the one before", async () => {
+    await use("a");
+    await fail("a");
+    expect(tool.gradeCurrent).toBe(true);
+    renders.length = 0;
+    await use("a", {}, { previewSource: { ...previewSource, mark: 2 } });
+    expect(new Set(renders)).toEqual(new Set([false])); // from the first
+    const asked = asking();
+    expect(await settled(asked)).toBe(false);
+    await done("a");
+    expect(await settled(asked)).toBe(true);
+  });
+
+  it("ends the wait when the editor closes, or is gone", async () => {
+    await use("a");
+    const asked = asking();
+    await use("a", {}, { open: false });
+    expect(await settled(asked)).toBe(true);
+    await use("a");
+    const another = asking();
+    expect(await settled(another)).toBe(false);
+    await act(async () => root.unmount());
+    expect(await settled(another)).toBe(true);
+    expect(await settled(asking())).toBe(true);
+    root = createRoot(stubDocument());
+  });
+
+  it("is told by the size of the file it was made from", async () => {
+    library.luts = [{ id: "a", name: "a", group: "Pack", source: "user", root: "", recent: -1, bytes: 1000 }];
+    await use(null);
+    await act(async () => { await tool.refresh(); });
+    await use("a");
+    expect(tool.gradedBytes).toBe(null);
+    await done("a");
+    expect(tool.gradedBytes).toBe(1000);
   });
 });

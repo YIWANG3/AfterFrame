@@ -201,17 +201,19 @@ for (const mode of ["plain", "StrictMode"]) {
 // The same with a stage of `size`. The browser may paint between a commit and its
 // passive effects: what the edit is by the first of those is what can be seen.
 let seen; // the part of the photo the crop keeps on each stage
+let renders; // and in each render, with whether the crop is said to be in its place
 function Stage({ size }) {
   const { editorState, editorStateRef, apply, record, rebaseHistory, layersRef, commitCurrent } = useEditorHistory();
   const placement = useMemo(() => getBasePlacement(size, transformed), [size]);
   const keeps = (edit) => edit.cropRect && getNormalizedCrop(edit, getImageRect(edit, transformed, placement));
   useEffect(() => { seen.push(keeps(editorStateRef.current)); }, [size]); // eslint-disable-line react-hooks/exhaustive-deps
-  useCropTool({
+  const { cropPlaced } = useCropTool({
     open: true, previewSource, transformedPreview: transformed, viewportSize: size, placement,
     imageRect: getImageRect(editorState, transformed, placement), viewportRef: { current: null },
     editorState, editorStateRef, pointFromClient: (x, y) => ({ x, y }), apply, record, rebaseHistory, layersRef, commitCurrent,
   });
   result = { record, editorState, editorStateRef, keeps };
+  renders.push({ cropPlaced, kept: keeps(editorState) });
   return null;
 }
 
@@ -232,13 +234,23 @@ describe("a stage of another size", () => {
           root.render(mode === "StrictMode" ? <StrictMode>{stage}</StrictMode> : stage);
         });
         seen = [];
+        renders = [];
         show(viewportSize);
         act(() => result.record({ ...BASE_STATE, ...crop }));
         const kept = result.keeps(result.editorState);
         for (const size of SIZES) {
           seen = [];
+          renders = [];
           show(size);
           expect(seen).toHaveLength(1);
+          // What is drawn while rendering goes by it: the crop it renders is the crop,
+          // or it says so.
+          expect(renders[0].cropPlaced, `${size.width}`).toBe(false);
+          expect(renders.at(-1).cropPlaced).toBe(true);
+          for (const { cropPlaced, kept: now } of renders) {
+            const off = Math.max(...["x", "y", "width", "height"].map((side) => Math.abs(now[side] - kept[side])));
+            if (cropPlaced) expect(off, `${size.width}`).toBeLessThan(1e-9);
+          }
           for (const now of [seen[0], result.keeps(result.editorState)]) {
             for (const side of ["x", "y", "width", "height"]) expect(now[side], `${size.width}: ${side}`).toBeCloseTo(kept[side], 9);
           }
