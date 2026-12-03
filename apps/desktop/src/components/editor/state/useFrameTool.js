@@ -18,7 +18,7 @@ import {
 } from "../frameUserTemplates";
 import { localFileUrl } from "../../../utils/format";
 import { nextTask } from "../../../utils/nextTask";
-import { IN_MEMORY } from "../render/canvasHelpers";
+import { inMemoryCopy } from "../render/inMemoryCopy";
 import { ensurePersonalLogos, isPersonalLogoRef, personalLogoKey } from "../render/personalLogos";
 import { prepareMockup } from "../render/mockupRender";
 import { mockupMatchFor, pickMockupId } from "../mockups";
@@ -332,15 +332,13 @@ export function useFrameTool({ active, item, transformedPreview, normalizedCrop 
       scaled.height = th;
       scaled.getContext("2d").drawImage(base, 0, 0, tw, th);
       // Every thumbnail is read back, and one drawn on the GPU waits for it
-      // here, on the main thread, each time. On a slow GPU (the macOS CI
-      // machine's) those waits added up to a minute in which nothing else ran,
-      // a save included. So only the small photo is read from the GPU, once;
-      // the rest is drawn in memory, and between two templates whatever is
-      // waiting gets to run.
-      const small = document.createElement("canvas");
-      small.width = tw;
-      small.height = th;
-      small.getContext("2d", IN_MEMORY).drawImage(scaled, 0, 0);
+      // here, on the main thread, each time: on a slow GPU (the macOS CI
+      // machine's) for up to a minute, in which nothing else ran, a save
+      // included. So they are drawn in memory, from a small photo that is
+      // itself read from the GPU in a worker, and between two templates
+      // whatever is waiting gets to run.
+      const small = await inMemoryCopy(scaled);
+      if (!alive) return;
       const next = new Map();
       let repAspect = small.width / small.height;
       for (const tpl of FRAME_TEMPLATES) {
