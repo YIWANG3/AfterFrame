@@ -14,6 +14,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { createRenditionInfo } = require("./renditionInfo");
+const { createCompiledModelCache } = require("./compiledModelCache");
 const { isCompletePng, readPngText, withPngText } = require("./pngText");
 const {
   register, depthKeyOf, modelKeyOf, parseToolLine, DEPTH_PIPELINE_VERSION, DEPTH_MODEL_VERSION,
@@ -31,20 +32,24 @@ const PHOTO = { renditionKey: "r1", orientation: 1, W0: 60, H0: 40 };
 
 // The handler over a throwaway userData, a photo in it and a stubbed tool.
 //   rendition  what rendition-info answers, or a function to answer with
-//   tool       what compute-depth does: { map, stdout, stderr, code }
-// Both can be changed on what this returns; `runs` is the tool's arguments,
-// one entry a run, and while `gate` is set a run waits for it.
-function setup(t, { rendition = PHOTO, tool = {}, isPackaged = true, ...options } = {}) {
+//   tool       what compute-depth does: { map, stdout, stderr, code }, or
+//              { error } when it never starts
+//   cached     file name -> mtime: what is in the cache when the app starts
+// The first two can be changed on what this returns; `runs` is the tool's
+// arguments, one entry a run, and while `gate` is set a run waits for it.
+function setup(t, { rendition = PHOTO, tool = {}, cached = {}, isPackaged = true, ...options } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "af-depth-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   t.after(() => { process.resourcesPath = RESOURCES_PATH; });
   process.resourcesPath = path.join(dir, "Resources");
-  write(path.join(process.resourcesPath, "native", "bin", "compute-depth"), "a stub");
+  const toolPath = path.join(process.resourcesPath, "native", "bin", "compute-depth");
+  write(toolPath, "a stub");
 
   const photo = path.join(dir, "photo.jpg");
   write(photo, "photo");
-  const at = { dir, photo, rendition, tool, runs: [], gate: null, settings: {} };
+  const at = { dir, photo, toolPath, rendition, tool, runs: [], gate: null, settings: {} };
   at.cacheDir = path.join(dir, "userData", "depth-cache");
+  for (const [name, mtime] of Object.entries(cached)) write(path.join(at.cacheDir, name), name, mtime);
   at.files = () => fs.readdirSync(at.cacheDir).sort();
 
   const handlers = new Map();
@@ -63,9 +68,13 @@ function setup(t, { rendition = PHOTO, tool = {}, isPackaged = true, ...options 
       const child = Object.assign(new EventEmitter(), {
         stdin: {}, stdout: new EventEmitter(), stderr: new EventEmitter(), kill() {},
       });
-      const { map, stdout = `${line()}\n`, stderr = "", code = 0 } = at.tool;
+      const { map, stdout = `${line()}\n`, stderr = "", code = 0, error = null } = at.tool;
       void (async () => {
         await (at.gate ?? new Promise(setImmediate));
+        if (error) {
+          child.emit("error", error);
+          return;
+        }
         fs.writeFileSync(args[1], map ?? await png(518, 392));
         child.stdout.emit("data", Buffer.from(stdout));
         child.stderr.emit("data", Buffer.from(stderr));
@@ -87,6 +96,7 @@ function setup(t, { rendition = PHOTO, tool = {}, isPackaged = true, ...options 
     return file;
   };
   at.bundled = path.join(process.resourcesPath, "native", BUNDLED);
+  at.compiledModels = createCompiledModelCache({ dir: path.join(dir, "userData", "depth-models"), appVersion: "0.0.0" });
   return at;
 }
 
@@ -104,9 +114,10 @@ test("a map is made from the file the editor decodes, and kept under its key wit
   assert.deepEqual(first, { ...answer, cached: false });
 
   assert.equal(at.runs.length, 1);
-  const [input, output, model] = at.runs[0];
+  const [input, output, model, ...flags] = at.runs[0];
   assert.equal(input, "/render of the photo.jpg");
   assert.equal(model, at.bundled);
+  assert.deepEqual(flags, ["--orientation", "1", "--compiled-model", at.compiledModels.pathFor(at.bundled)]);
   // Not under its own name until it is whole, and not a name that counts as an entry.
   assert.equal(output, path.join(at.cacheDir, `.${depthKey}.${process.pid}.tmp`));
   assert.deepEqual(at.files(), [`${depthKey}.png`]);
@@ -158,7 +169,8 @@ test("a cached map that is cut short, or not one of ours, is made again", async 
   for (const [what, fields] of [
     ["another pipeline version", { v: DEPTH_PIPELINE_VERSION - 1 }],
     ["another space", { space: "S0" }],
-    ["no size of the photo", { srcW: undefined }],
+    ["no width of the photo", { srcW: undefined }],
+    ["no height of the photo", { srcH: undefined }],
     ["another picture", { renditionKey: "r2" }],
     ["another model", { modelKey: "custom:other" }],
   ]) {
@@ -213,6 +225,8 @@ test("a map of a photo of another shape than the one on screen is refused, and n
     if (same) {
       const made = await at.compute();
       assert.deepEqual([made.srcW, made.srcH], [srcW, srcH], what);
+      // Turned as the editor turns it, not by what the tool finds in the file.
+      assert.deepEqual(at.runs.at(-1).slice(3, 5), ["--orientation", String(rendition.orientation)], what);
     } else {
       assert.match(await failure(at.compute()), /read a \d+x\d+ photo where the editor shows \d+x\d+/, what);
       assert.deepEqual(at.files(), before, what);
@@ -242,6 +256,56 @@ test("a run that fails, or writes no whole map, leaves nothing behind", async (t
   assert.equal((await at.compute()).width, 640);
   at.tool = {};
   assert.equal((await at.compute({ force: true })).width, 518, "and the next try is a new run");
+});
+
+test("a tool that can't be started, or isn't there, is an error, and the next try is a new run", async (t) => {
+  const at = setup(t, { tool: { error: new Error("spawn compute-depth EACCES") } });
+  assert.equal(await failure(at.compute()), "spawn compute-depth EACCES");
+  assert.deepEqual(at.files(), []);
+  at.tool = {};
+  fs.rmSync(at.toolPath);
+  assert.match(await failure(at.compute()), /^Depth tool missing at .*compute-depth$/);
+  assert.equal(at.runs.length, 1);
+  write(at.toolPath, "a stub");
+  assert.equal((await at.compute()).cached, false);
+  assert.equal(at.runs.length, 2);
+});
+
+test("the model is compiled once and kept, the one before it is not", async (t) => {
+  const at = setup(t);
+  const compiled = at.compiledModels.pathFor(at.bundled);
+  const before = path.join(path.dirname(compiled), `${sha1("the model before")}.mlmodelc`);
+  // Nothing is dropped while the one in use is there.
+  for (const model of [compiled, before]) write(path.join(model, "model.mil"), "compiled");
+  await at.compute();
+  assert.deepEqual([compiled, before].map(fs.existsSync), [true, true]);
+  // About to be compiled: the others go first.
+  fs.rmSync(compiled, { recursive: true });
+  await at.compute({ force: true });
+  assert.ok(!fs.existsSync(before));
+  // A chosen model that already is compiled is loaded as it is.
+  at.settings = { depthModelPath: path.join(at.dir, "Chosen.mlmodelc") };
+  write(path.join(at.settings.depthModelPath, "model.mil"), "compiled");
+  await at.compute();
+  assert.deepEqual(at.runs.map((run) => run.slice(2)), [
+    [at.bundled, "--orientation", "1", "--compiled-model", compiled],
+    [at.bundled, "--orientation", "1", "--compiled-model", compiled],
+    [at.settings.depthModelPath, "--orientation", "1"],
+  ]);
+});
+
+test("a map left half made by a quit is removed when the app starts again", (t) => {
+  const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60_000);
+  const name = (text, ending) => `${sha1(text)}${ending}`;
+  const kept = {
+    // Another AfterFrame's, about to be renamed into the cache.
+    [`.${name("new", ".4321.tmp")}`]: minutesAgo(1),
+    [name("a map", ".png")]: minutesAgo(60 * 24 * 365),
+    ".DS_Store": minutesAgo(60),
+    ".notes.1.tmp": minutesAgo(60),
+  };
+  const at = setup(t, { cached: { ...kept, [`.${name("old", ".4321.tmp")}`]: minutesAgo(11) } });
+  assert.deepEqual(at.files(), Object.keys(kept).sort());
 });
 
 test("requests for one map while it is made share one run", async (t) => {

@@ -15,7 +15,7 @@ const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const sharp = require("sharp");
 const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor, lacks } = require("./helpers/app");
-const { turnHeifClockwise } = require("./helpers/images");
+const { turnHeifClockwise, writeXmpOrientation } = require("./helpers/images");
 const { REAL_IMAGE_PATHS } = require("./fixtures/make-real-images");
 const { isCompletePng, readPngText } = require("../electron/ipc/pngText");
 
@@ -47,6 +47,13 @@ async function writePhotos(dir) {
   await jpeg(scene().rotate(270), "again.jpg", 6);
   // Chromium shows a WebP as it is stored: on screen this one lies sideways.
   await scene().rotate(270).webp({ quality: 95 }).withMetadata({ orientation: 6 }).toFile(file("tag6.webp"));
+  // A turn that only the XMP has, which Chromium does not read and Image I/O
+  // does: on screen both are as they are stored. The GIF is what sips makes of
+  // a turned JPEG, upright pixels and the turn they no longer need.
+  await jpeg(scene(), "xmp3.jpg");
+  writeXmpOrientation(file("xmp3.jpg"), 3);
+  execFileSync("sips", ["-s", "format", "gif", file("tag6.jpg"), "--out", file("sips.gif")], { stdio: "ignore" });
+  await jpeg(sharp(file("sips.gif")), "gif-flat.jpg");
   // An iPhone's portrait: the turn is in the HEIC's container.
   fs.copyFileSync(HEIC_FIXTURE, file("turned.heic"));
   turnHeifClockwise(file("turned.heic"));
@@ -159,7 +166,7 @@ test.describe("Scene depth", () => {
 
     const upright = await generateDepth("upright.jpg");
     expect(upright.shown).toEqual({ width: 1200, height: 800 });
-    for (const name of ["tag2.jpg", "tag3.jpg", "tag6.jpg"]) {
+    for (const name of ["tag2.jpg", "tag3.jpg", "tag6.jpg", "xmp3.jpg"]) {
       const { shown, pixels } = await generateDepth(name);
       expect(shown, name).toEqual(upright.shown);
       expect(correlation(pixels, upright.pixels), name).toBeGreaterThan(0.95);
@@ -169,6 +176,9 @@ test.describe("Scene depth", () => {
     expect(webp.shown, "Chromium ignores a WebP's tag").toEqual({ width: 800, height: 1200 });
     expect(correlation(webp.pixels, (await generateDepth("sideways.jpg")).pixels)).toBeGreaterThan(0.95);
     expect(correlation(webp.pixels, upright.pixels)).toBeLessThan(0.5);
+
+    const gif = await generateDepth("sips.gif");
+    expect(correlation(gif.pixels, (await generateDepth("gif-flat.jpg")).pixels)).toBeGreaterThan(0.95);
 
     const heic = await generateDepth("turned.heic");
     expect(heic.shown).toEqual({ width: 533, height: 800 });

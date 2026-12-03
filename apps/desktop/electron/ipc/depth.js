@@ -3,10 +3,11 @@
 // renderer rarely re-runs the depth tool on the same image.
 //
 // A depth map is of the upright photo, as the editor shows it (S1,
-// shared/editGeometry.mjs). The tool reads the file the editor decodes
+// shared/editGeometry.mjs). The tool is given the file the editor decodes
 // (./renditionInfo.js decodedPath: a HEIC's JPEG render, the JPEG a RAW is
-// edited as) and says what it read, and a map of a photo of another shape than
-// the one on screen never gets into the cache.
+// edited as) and the orientation the editor turns it by. It says what it read,
+// and a map of a photo of another shape than the one on screen never gets into
+// the cache.
 
 const path = require("path");
 const fs = require("fs");
@@ -68,6 +69,26 @@ function parseToolLine(stdout) {
   return null;
 }
 
+// A map before it is renamed into the cache. A tool running when the app quits
+// goes on and writes one that nobody renames, and that the cache's trimming
+// (no names starting with a dot) leaves where it is. Only an old one is
+// removed: macOS runs two AfterFrames, and the other may be about to rename it.
+const PARTIAL_NAME = /^\.[0-9a-f]{40}\.\d+\.tmp$/;
+const PARTIAL_STALE_MS = 10 * 60_000;
+const partialName = (depthKey) => `.${depthKey}.${process.pid}.tmp`;
+
+function removeStalePartials(dir) {
+  let names;
+  try { names = fs.readdirSync(dir); } catch { return; }
+  for (const name of names) {
+    if (!PARTIAL_NAME.test(name)) continue;
+    const file = path.join(dir, name);
+    try {
+      if (Date.now() - fs.statSync(file).mtimeMs > PARTIAL_STALE_MS) fs.rmSync(file, { force: true });
+    } catch { /* gone while we looked */ }
+  }
+}
+
 // Two sizes of one picture: the same proportions, give or take rounding.
 const sameShape = (a, b) => Math.abs((a.w * b.h) / (a.h * b.w) - 1) <= 0.005;
 
@@ -111,6 +132,7 @@ function register({
   // model, so editing the file or swapping models invalidates automatically.
   const depthCacheDir = path.join(app.getPath("userData"), "depth-cache");
   try { fs.mkdirSync(depthCacheDir, { recursive: true }); } catch (_) {}
+  removeStalePartials(depthCacheDir);
   const depthMapPath = (depthKey) => path.join(depthCacheDir, `${depthKey}.png`);
 
   const compiledModels = createCompiledModelCache({
@@ -141,8 +163,8 @@ function register({
     // Written under another name and renamed in once it is whole: a map cut
     // short by a quit or a crash would be found by its name for good.
     const outputPath = depthMapPath(depthKey);
-    const partial = path.join(depthCacheDir, `.${depthKey}.${process.pid}.tmp`);
-    const args = [rendition.decodedPath, partial, modelPath];
+    const partial = path.join(depthCacheDir, partialName(depthKey));
+    const args = [rendition.decodedPath, partial, modelPath, "--orientation", String(rendition.orientation)];
     const compiledModelPath = compiledModels.pathFor(modelPath);
     if (compiledModelPath) {
       if (!fs.existsSync(compiledModelPath)) compiledModels.pruneExcept(compiledModelPath);
@@ -152,8 +174,9 @@ function register({
       const said = parseToolLine(await runTool(args));
       if (!said) throw new Error("compute-depth is out of date: run npm run build:native.");
       const { space, srcW, srcH } = said;
-      // The photo the tool read, against the one on screen: turned by different
-      // rules, or another file by now, its depth is not this picture's.
+      // The photo the tool read, against the one on screen: turned another way
+      // (an AVIF's container is read twice), or another file by now, its depth
+      // is not this picture's.
       const s1 = d4Dims(d4FromExif(rendition.orientation), rendition.W0, rendition.H0);
       if (!sameShape({ w: srcW, h: srcH }, s1)) {
         throw new Error(`compute-depth read a ${srcW}x${srcH} photo where the editor shows ${s1.w}x${s1.h}.`);
