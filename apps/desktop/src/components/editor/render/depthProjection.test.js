@@ -3,10 +3,12 @@ import {
   applyDepthOcclusion, buildDepthOcclusion, depthMaskForView, depthMatrixForOutput, depthPlacement,
   drawDepthField, projectDepthMask,
 } from "./depthProjection";
-import { buildDepthAlphaMask } from "./canvasHelpers";
 import { mockupById } from "../mockups";
 import { mockupOutputScale } from "./mockupLayout";
-import { resolveCanvasPad } from "../imageMath";
+import {
+  getBasePlacement, getImageRect, getNormalizedCrop, getOutputView, resolveCanvasPad, transformOutputView,
+} from "../imageMath";
+import { photoPoint } from "../../../testing/photoPoint";
 import { SoftCanvas } from "../../../testing/softCanvas";
 import { affine, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 
@@ -14,26 +16,6 @@ beforeAll(() => {
   vi.stubGlobal("document", { createElement: () => new SoftCanvas() });
   return () => vi.unstubAllGlobals();
 });
-
-// Where a point of the content (px, from its top-left) is on the photo, as
-// fractions of it: what the matrices have to agree with, and so worked out by
-// hand from the editor's state, not from them. The crop box is undone first
-// (the photo turned under it by freeAngle about the box's middle), then the
-// quarter turns clockwise, then the flips, which are the photo's own axes.
-function photoPoint(x, y, { s1, quarterTurns = 0, flipX = false, flipY = false, freeAngle = 0, normalizedCrop: crop }) {
-  const sideways = quarterTurns % 2 === 1;
-  const W2 = sideways ? s1.h : s1.w;
-  const H2 = sideways ? s1.w : s1.h;
-  const back = (-freeAngle * Math.PI) / 180;
-  const dx = x - (crop.width * W2) / 2;
-  const dy = y - (crop.height * H2) / 2;
-  let u = (crop.x + crop.width / 2) * W2 + dx * Math.cos(back) - dy * Math.sin(back) - W2 / 2;
-  let v = (crop.y + crop.height / 2) * H2 + dx * Math.sin(back) + dy * Math.cos(back) - H2 / 2;
-  for (let i = 0; i < quarterTurns; i += 1) [u, v] = [v, -u];
-  if (flipX) u = -u;
-  if (flipY) v = -v;
-  return [u / s1.w + 0.5, v / s1.h + 0.5];
-}
 
 const ORIENTS = [0, 1, 2, 3].flatMap((quarterTurns) => [false, true].flatMap((flipX) => (
   [false, true].map((flipY) => ({ quarterTurns, flipX, flipY }))
@@ -132,15 +114,27 @@ describe("the matrices", () => {
 });
 
 describe("buildDepthOcclusion", () => {
-  it("hides exactly what buildDepthAlphaMask takes away, at every depth, position and feather", () => {
+  // The alpha of a layer's mask at a depth, until the masks went with the photo:
+  // what saved edits with depth came out by.
+  function alphaBefore(depth, zPosition, feather) {
+    const z = Math.max(0, Math.min(1, zPosition));
+    const f = Math.max(0, Math.min(0.5, feather));
+    const lo = Math.max(0, z - f / 2);
+    const hi = Math.min(1, z + f / 2);
+    const d = depth / 255;
+    if (d <= lo) return 255;
+    if (d >= hi) return 0;
+    return Math.round((1 - (d - lo) / (hi - lo)) * 255);
+  }
+
+  it("hides what a mask took away before, to the bit, at every depth, position and feather", () => {
     const field = makeField(16, 16, (u, v) => Math.floor(v * 16) * 16 + Math.floor(u * 16)); // 0..255
     for (const z of [-0.5, 0, 0.02, 0.3, 0.5, 0.77, 0.98, 1, 4]) {
       for (const feather of [-1, 0, 0.08, 0.3, 0.5, 2]) {
-        const before = buildDepthAlphaMask(field.canvas, z, feather);
         const now = buildDepthOcclusion({ ...field }, z, feather);
         for (let depth = 0; depth < 256; depth += 1) {
           const [x, y] = [depth % 16, Math.floor(depth / 16)];
-          expect(now.at(x + 1, y + 1)[3], `depth ${depth}, z ${z}, feather ${feather}`).toBe(255 - before.at(x, y)[3]);
+          expect(now.at(x + 1, y + 1)[3], `depth ${depth}, z ${z}, feather ${feather}`).toBe(255 - alphaBefore(depth, z, feather));
         }
       }
     }
@@ -442,7 +436,7 @@ describe("depthMaskForView", () => {
     }
   });
 
-  // Today's view without margins: the whole turned photo, the crop a part of it.
+  // Margins as wide as what the crop took off.
   it("takes a view that is more than the content", () => {
     const state = { ...base, normalizedCrop: { x: 0.25, y: 0.1, width: 0.5, height: 0.8 } };
     const view = {
@@ -455,6 +449,50 @@ describe("depthMaskForView", () => {
     const [x, y] = affine.apply(mask.matrix, [s1.w, s1.h]);
     expect([x, y].map((n) => Math.round(n * 1e6) / 1e6)).toEqual([mask.width, mask.height]);
     expect(mask.clip.width).toBeCloseTo(mask.width / 2, 9);
+  });
+
+  it("takes the editor's own output view, crop and margins, however it is panned and scaled", () => {
+    const viewport = { width: 1440, height: 860 };
+    const preview = { width: 1600, height: 1000 };
+    const placement = getBasePlacement(viewport, preview);
+    const whole = getImageRect({ imageZoom: 1, imageOffsetX: 0, imageOffsetY: 0 }, preview, placement);
+    // As the crop tool leaves it, cropped to `box` (fractions of the photo).
+    const maskIn = (box, canvas, transform) => {
+      const [width, height] = [box.width * whole.width, box.height * whole.height];
+      const state = {
+        canvas, imageZoom: 1,
+        imageOffsetX: (0.5 - box.x - box.width / 2) * whole.width,
+        imageOffsetY: (0.5 - box.y - box.height / 2) * whole.height,
+        cropRect: { x: placement.centerX - width / 2, y: placement.centerY - height / 2, width, height },
+      };
+      const imageRect = getImageRect(state, preview, placement);
+      const normalizedCrop = getNormalizedCrop(state, imageRect);
+      const view = getOutputView(state, preview, normalizedCrop, imageRect);
+      return maskOf({ ...base, normalizedCrop }, transform ? transformOutputView(view, transform) : view);
+    };
+    const WHOLE = CROPS[0];
+    const LEFT_HALF = { x: 0, y: 0, width: 0.5, height: 1 };
+    // Where the photo is, as fractions of the mask.
+    const photoIn = (mask) => {
+      const [x, y] = affine.apply(mask.matrix, [0, 0]);
+      const [x1, y1] = affine.apply(mask.matrix, [s1.w, s1.h]);
+      return [x / mask.width, y / mask.height, (x1 - x) / mask.width, (y1 - y) / mask.height];
+    };
+    const close = (got, expected) => expected.forEach((n, i) => expect(got[i]).toBeCloseTo(n, 9));
+
+    close(photoIn(maskIn(WHOLE, null)), [0, 0, 1, 1]);
+    close(photoIn(maskIn(LEFT_HALF, null)), [0, 0, 2, 1]);
+    close(photoIn(maskIn({ x: 0.2, y: 0.1, width: 0.4, height: 0.5 }, null)), [-0.5, -0.2, 2.5, 2]);
+    for (const box of [WHOLE, LEFT_HALF]) expect(maskIn(box, null).clip).toBe(null);
+    const canvas = { pad: { top: 0.1, right: 0.2, bottom: 0.3, left: 0.2 } };
+    // 1600 × 1000 in margins of 100, 200, 300 and 200 px; then 800 × 1000, the short edge 800.
+    close(photoIn(maskIn(WHOLE, canvas)), [0.1, 100 / 1400, 0.8, 1000 / 1400]);
+    close(photoIn(maskIn(LEFT_HALF, canvas)), [160 / 1120, 80 / 1320, 1600 / 1120, 1000 / 1320]);
+    const { clip, width, height } = maskIn(LEFT_HALF, canvas);
+    close([clip.x / width, clip.y / height, clip.width / width, clip.height / height], [160 / 1120, 80 / 1320, 800 / 1120, 1000 / 1320]);
+    for (const box of [WHOLE, LEFT_HALF]) {
+      expect(maskIn(box, canvas, { scale: 1.7, x: 33, y: -12 }).key).toBe(maskIn(box, canvas).key);
+    }
   });
 
   it("has a key that stays while the view is moved, zoomed or resized, and changes with the geometry", () => {

@@ -138,23 +138,3 @@ export function zoomViewBy(transform, factor, { rect, viewport, placement, fitSc
     y: placement.centerY + (from.y - placement.centerY) * k,
   }, rect, viewport);
 }
-
-// Where the photo's depth field goes on the output, for the masks of the layers
-// behind something (TextCanvas): { sx..sh } the crop region of the field,
-// { dx..dh } the content rect as fractions of the output. Null when the output
-// is the whole photo, which the field covers edge to edge.
-export function depthMaskGeometry(view, crop) {
-  if (!view) return null;
-  const { rect, contentRect } = view;
-  const s = crop || { x: 0, y: 0, width: 1, height: 1 };
-  const d = {
-    x: (contentRect.x - rect.x) / rect.width,
-    y: (contentRect.y - rect.y) / rect.height,
-    width: contentRect.width / rect.width,
-    height: contentRect.height / rect.height,
-  };
-  const whole = (r) => Math.abs(r.x) < 1e-6 && Math.abs(r.y) < 1e-6
-    && Math.abs(r.width - 1) < 1e-6 && Math.abs(r.height - 1) < 1e-6;
-  if (whole(s) && whole(d)) return null;
-  return { sx: s.x, sy: s.y, sw: s.width, sh: s.height, dx: d.x, dy: d.y, dw: d.width, dh: d.height };
-}

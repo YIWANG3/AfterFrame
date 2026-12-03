@@ -81,6 +81,15 @@ class SoftContext {
     this.matrix = [a, b, c, d, e, f];
   }
 
+  translate(x, y) {
+    this.matrix = concat(this.matrix, [1, 0, 0, 1, x, y]);
+  }
+
+  rotate(radians) {
+    const [cos, sin] = [Math.cos(radians), Math.sin(radians)];
+    this.matrix = concat(this.matrix, [cos, sin, -sin, cos, 0, 0]);
+  }
+
   beginPath() {
     this.path = [];
   }
@@ -99,10 +108,16 @@ class SoftContext {
     this.paint(quad(this.matrix, x, y, w, h), () => color);
   }
 
-  drawImage(image, dx, dy, dw = image.width, dh = image.height) {
-    const m = concat(this.matrix, [dw / image.width, 0, 0, dh / image.height, dx, dy]);
+  // (image, dx, dy), (image, dx, dy, dw, dh), or with a part of the image first.
+  drawImage(image, ...rest) {
+    const part = rest.length === 8 ? rest.splice(0, 4) : [0, 0, image.width, image.height];
+    const [sx, sy, sw, sh] = part;
+    const [dx, dy, dw = sw, dh = sh] = rest;
+    const kx = dw / sw;
+    const ky = dh / sh;
+    const m = concat(this.matrix, [kx, 0, 0, ky, dx - sx * kx, dy - sy * ky]);
     const back = inverse(m);
-    this.paint(quad(m, 0, 0, image.width, image.height), (x, y) => image.sample(...map(back, x, y)));
+    this.paint(quad(m, ...part), (x, y) => image.sample(...map(back, x, y)));
   }
 
   // `colorAt` is asked about the middle of each pixel the polygon touches.

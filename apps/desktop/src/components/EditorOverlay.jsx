@@ -16,6 +16,7 @@ import { useEditorTestApi } from "./editor/editorTestApi";
 import { getSourceDimensions, buildTransformedCanvas, bgToCss } from "./editor/render/canvasHelpers";
 import { drawLayersOnCanvas } from "./editor/render/drawLayers";
 import { bgUsesPhoto, photoPalette, photoStyleCss } from "./editor/render/frameBackdrop";
+import { depthMaskForView, depthPlacement, drawDepthField } from "./editor/render/depthProjection";
 import { paintRoi, roiRectInS2n } from "./editor/render/roiRaster";
 import FrameBackgroundCanvas from "./editor/components/FrameBackgroundCanvas";
 import MockupCanvas from "./editor/components/MockupCanvas";
@@ -53,7 +54,7 @@ import { canExportSplit, useSplitExport, resolveSplitOutputDir } from "./editor/
 import { useTextTool } from "./editor/state/useTextTool";
 import { useLastTool } from "./editor/state/useLastTool";
 import {
-  baseViewFor, depthMaskGeometry, fitTransformFor, isWindowView, movesView, panViewBy, screenViewFor, shownTransformFor,
+  baseViewFor, fitTransformFor, isWindowView, movesView, panViewBy, screenViewFor, shownTransformFor,
   showsFrame, viewAfterStep, viewKind, zoomViewBy,
 } from "./editor/state/editorView";
 import { useStickerImageCache } from "./editor/state/useStickerImageCache";
@@ -67,6 +68,7 @@ import { POINTER_FOCUS_ATTR } from "../ui/buttonLike";
 import { LayerScope, keyPressesControl, ownsKeys, useLayer } from "../ui/layers";
 import { bool, text } from "../utils/prefs";
 import { matchShortcut } from "../shortcuts/store";
+import { geometryFromLegacy, makeFrames } from "../../shared/editGeometry.mjs";
 import { enterAction, shouldIgnoreKey } from "./editor/keys";
 import {
   PANEL_WIDTH,
@@ -654,21 +656,31 @@ export default function EditorOverlay({
   }, [roi, roiReady, roiGraded, lutTool.strength, quarterTurns, flipX, flipY, windowActive, hasImageRect]);
   const roiRect = roi && frames && windowView ? roiRectInS2n(frames, roi.box) : null;
 
-  // Paint the depth field into a display canvas with the SAME intrinsic dimensions
-  // as the source canvas. This way the two canvases share identical
-  // intrinsic-to-CSS scaling and stay pixel-aligned at any zoom.
+  // Where the photo's depth goes on the output, for the masks of the layers behind
+  // something. By the output view, not by where that is on screen: panning and
+  // zooming the view move and stretch a mask with its layer.
+  const depthMask = useMemo(() => {
+    if (!depthField || !layerTool || !outputView || !sourceImage) return null;
+    const { width, height } = getSourceDimensions(sourceImage);
+    if (!width || !height) return null;
+    const frames = makeFrames(
+      geometryFromLegacy({ quarterTurns, flipX, flipY, freeAngle, normalizedCrop }),
+      { s1: { w: width, h: height } },
+    );
+    return depthMaskForView({ frames, view: outputView, field: depthField });
+  }, [depthField, layerTool, outputView, sourceImage, quarterTurns, flipX, flipY, freeAngle, normalizedCrop]);
+
+  // The depth map over the photo: where the masks have it, turned and mirrored as
+  // the photo is. A canvas of the photo's own px, in the same box (the JSX).
   useLayoutEffect(() => {
-    if (!depthMapVisible) return;
     const canvas = depthOverlayCanvasRef.current;
-    const depthCanvas = depthField?.canvas;
-    if (!canvas || !depthCanvas || !transformedPreview) return;
+    if (!canvas || !depthMapVisible || !depthField || !transformedPreview) return;
     canvas.width = transformedPreview.width;
     canvas.height = transformedPreview.height;
-    const ctx = canvas.getContext("2d");
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(depthCanvas, 0, 0, canvas.width, canvas.height);
-  }, [depthMapVisible, depthField, transformedPreview, windowActive]);
-
+    const s1 = { w: previewSource.width, h: previewSource.height };
+    const frames = makeFrames(geometryFromLegacy({ quarterTurns, flipX, flipY }), { s1 });
+    drawDepthField(canvas.getContext("2d"), depthField, depthPlacement(depthField, s1), frames.M("S1", "S2"));
+  }, [depthMapVisible, depthField, previewSource, transformedPreview, quarterTurns, flipX, flipY, windowActive, hasImageRect]);
 
   // Layers are stored in full-photo coords and converted to the current display
   // basis at render (displayLayers, below) — pad/crop changes need no imperative
@@ -713,7 +725,7 @@ export default function EditorOverlay({
     canvasPhoto: editorState.canvas?.photo ?? null,
     canvasMockup: editorState.canvas?.mockup ?? null,
     layers,
-    depthFieldCanvas: depthField?.canvas ?? null,
+    depthField,
     depthFeather,
     drawLayersToCtx: drawTextLayersOnCanvas,
     isLayerRenderable: (layer) => isTextLayer(layer) || isStickerLayer(layer) || isOverlayLayer(layer),
@@ -1200,6 +1212,7 @@ export default function EditorOverlay({
                     {depthMapVisible && depthField && (
                       <canvas
                         ref={depthOverlayCanvasRef}
+                        data-depth-map="true"
                         className="pointer-events-none absolute block select-none"
                         style={{
                           left: `${windowView.photoRect.x - windowView.contentRect.x}px`,
@@ -1254,6 +1267,7 @@ export default function EditorOverlay({
                 {depthMapVisible && depthField && (
                   <canvas
                     ref={depthOverlayCanvasRef}
+                    data-depth-map="true"
                     className="pointer-events-none absolute block select-none"
                     style={{
                       left: `${screenImageRect.x}px`,
@@ -1278,14 +1292,14 @@ export default function EditorOverlay({
                   selectedIds={selectedIds}
                   imageRect={screenOutputRect || screenImageRect}
                   overlayRect={screenOutputView?.contentRect || screenImageRect}
-                  depthMaskGeom={depthMaskGeometry(windowView, normalizedCrop)}
                   onSelectionChange={setSelectedIds}
                   onLayersChange={applyLayersDisplay}
                   onLayersCommit={commitCurrent}
                   isLocked={(layer) => isFrameLayer(layer) !== (tool === "frame")}
                   tool={tool}
-                  depthFieldCanvas={depthField?.canvas ?? null}
+                  depthField={depthField}
                   depthFeather={depthFeather}
+                  depthMask={depthMask}
                   backgroundPanRect={screenOutputView?.contentRect || screenImageRect}
                   onBackgroundPointerDown={beginOutputViewPan}
                   onBackgroundDoubleClick={onPhotoDoubleClick}

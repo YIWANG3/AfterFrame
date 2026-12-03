@@ -4,13 +4,12 @@
 
 import api from "../../../api";
 import {
-  cutRotatedCrop,
-  buildDepthAlphaMask,
   drawScrim,
   inferMimeType,
   releaseCanvasImage,
   decodeWithin,
 } from "./canvasHelpers";
+import { applyDepthOcclusion, buildDepthOcclusion, depthMatrixForOutput, depthPlacement } from "./depthProjection";
 import { encodeCanvas } from "./encodeCanvas";
 import { canvasActive, canvasMockupAsset, getOutputDimensions, resolveCanvasPad } from "../imageMath";
 import { renderContent } from "./renderContent";
@@ -19,6 +18,7 @@ import { loadMockupImage } from "../mockups";
 import { mockupOutputScale } from "./mockupLayout";
 import { loadLayerFonts } from "./drawLayers";
 import { scaledSizes } from "../layerSizeFields";
+import { geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 
 // Catalog registration is a nice-to-have — if it fails (no catalog loaded,
 // sidecar down) we still consider the save successful.
@@ -68,7 +68,8 @@ export async function saveEditedImage(ctx) {
     canvasPhoto = null,
     canvasMockup = null,
     layers,
-    depthFieldCanvas,
+    // The photo's depth field ({ canvas, fw, fh }) or null, and its softness.
+    depthField,
     depthFeather,
     drawLayersToCtx,
     isLayerRenderable,
@@ -230,43 +231,32 @@ export async function saveEditedImage(ctx) {
   // Overlay presets darken the photo edge so on-photo text stays legible.
   drawScrim(outCtx, canvasScrim, contentRect);
 
-  // Depth mask on the OUTPUT canvas: the field maps onto the photo content
-  // sub-rect; everything outside the photo (the margins) stays fully visible.
-  const buildOutputDepthMask = (zPosition) => {
-    const alpha = buildDepthAlphaMask(depthFieldCanvas, zPosition, depthFeather);
-    const mask = document.createElement("canvas");
-    mask.width = compW;
-    mask.height = compH;
-    const mCtx = mask.getContext("2d");
-    mCtx.fillStyle = "#ffffff";
-    mCtx.fillRect(0, 0, compW, compH);
-    mCtx.clearRect(contentRect.x, contentRect.y, contentRect.width, contentRect.height);
-    mCtx.imageSmoothingEnabled = true;
-    mCtx.imageSmoothingQuality = "high";
-    const kx = alpha.width / fullW;
-    const ky = alpha.height / fullH;
-    // The depth field belongs to the photo pixels, so it turns with them.
-    const alphaCut = cutRotatedCrop(
-      alpha,
-      { x: contentSrc.x * kx, y: contentSrc.y * ky, width: contentSrc.width * kx, height: contentSrc.height * ky },
-      freeAngle,
-    );
-    mCtx.drawImage(
-      alphaCut,
-      0, 0, alphaCut.width, alphaCut.height,
-      contentRect.x, contentRect.y, contentRect.width, contentRect.height,
-    );
-    releaseCanvasImage(alphaCut);
-    releaseCanvasImage(alpha);
-    return mask;
+  // Takes from a layer, alone on `ctx`, what of it is behind the photo's nearer
+  // parts. The depth goes with the photo's own pixels: turned, mirrored,
+  // straightened and cut as they are. The margins are always in front. The
+  // geometry is worked out for the first layer that needs it: an agent's edit
+  // has no depth, nor always whole quarter turns.
+  let depthGeometry = null;
+  const hideBehindPhoto = (ctx, zPosition) => {
+    if (!depthGeometry) {
+      const s1 = quarterTurns % 2 ? { w: fullH, h: fullW } : { w: fullW, h: fullH };
+      const frames = makeFrames(geometryFromLegacy({ quarterTurns, flipX, flipY, freeAngle, normalizedCrop }), { s1 });
+      depthGeometry = {
+        placement: depthPlacement(depthField, frames.s1),
+        matrix: depthMatrixForOutput({ frames, contentRect }),
+        clip: padActive ? contentRect : null,
+      };
+    }
+    const { placement, matrix, clip } = depthGeometry;
+    applyDepthOcclusion(ctx, buildDepthOcclusion(depthField, zPosition, depthFeather), placement, matrix, clip);
   };
 
-  // Composite layers in stack order. Each renderable layer is drawn to a temp
-  // canvas, optionally masked by the depth field, then blitted to the output.
+  // Composite layers in stack order. One that goes behind something is drawn to
+  // a canvas of its own first, and what the photo hides of it taken away there.
   for (const layer of layers) {
     if (!isLayerRenderable(layer)) continue;
     const mappedLayer = mapLayer(layer);
-    const useDepth = depthFieldCanvas && layer.zPosition != null && layer.zPosition < 1;
+    const useDepth = depthField && layer.zPosition != null && layer.zPosition < 1;
     if (!useDepth) {
       drawLayersToCtx(outCtx, compW, compH, [mappedLayer]);
       continue;
@@ -274,13 +264,10 @@ export async function saveEditedImage(ctx) {
     const tmp = document.createElement("canvas");
     tmp.width = compW;
     tmp.height = compH;
-    drawLayersToCtx(tmp.getContext("2d"), compW, compH, [mappedLayer]);
-    const mask = buildOutputDepthMask(layer.zPosition);
-    const t = tmp.getContext("2d");
-    t.globalCompositeOperation = "destination-in";
-    t.drawImage(mask, 0, 0);
+    const tmpCtx = tmp.getContext("2d");
+    drawLayersToCtx(tmpCtx, compW, compH, [mappedLayer]);
+    hideBehindPhoto(tmpCtx, layer.zPosition);
     outCtx.drawImage(tmp, 0, 0);
-    releaseCanvasImage(mask);
     releaseCanvasImage(tmp);
   }
 

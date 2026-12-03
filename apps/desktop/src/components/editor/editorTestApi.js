@@ -109,7 +109,20 @@ function buildEditorTestApi(h, latest) {
     },
     addTextLayer: (text) => h.addTextLayer(text),
     setTestLayers: (next) => h.commitLayers(next),
+    // A depth field (a file's path or a data URL) as the photo's, as if it had been
+    // worked out.
     loadTestDepth: (path) => h.adoptDepthField(path),
+    // The mask a layer is shown through, going by the page, and the size it is:
+    // { url, width, height }, null without one.
+    getLayerMask: async (id) => {
+      const wrapper = document.querySelector(`[data-editor-layer-wrapper="${CSS.escape(id)}"]`);
+      const url = wrapper && /^url\("(.+)"\)$/.exec(getComputedStyle(wrapper).maskImage)?.[1];
+      if (!url) return null;
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      return { url, width: image.naturalWidth, height: image.naturalHeight };
+    },
     getLayerCount: () => h.layers.length,
     getTool: () => h.tool,
     setTool: (t) => h.setTool(t),

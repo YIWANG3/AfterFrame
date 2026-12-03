@@ -186,7 +186,7 @@ async function handleEdit(payload) {
     canvasBg: canvas.bg ? { mode: "solid", color: String(canvas.bg) } : { mode: "solid", color: "#ffffff" },
     canvasScrim: canvas.scrim || null,
     layers: builtLayers,
-    depthFieldCanvas: null,
+    depthField: null,
     depthFeather: 0,
     drawLayersToCtx: (ctx, w, h, ls) => drawLayersOnCanvas(ctx, w, h, ls, stickerCache),
     isLayerRenderable: (layer) => isTextLayer(layer) || isStickerLayer(layer) || isOverlayLayer(layer),
