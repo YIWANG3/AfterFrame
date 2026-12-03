@@ -359,7 +359,7 @@ export function layout(W, H, m = {}) {
   const framed = { x: (W - fw) / 2, y: fy, w: fw, h: fh }, frameAt = { x: W / 2 - 218 * tk, y: fy + fh + bandOf(fw) + tgap, k: tk };
   const ik = Math.min(aw / 320, 1.3, (H - foot - solo.y - solo.h - 14) / 186), infoAt = { x: W / 2 - 160 * ik, y: solo.y + solo.h + 14, k: ik };
   const finW = Math.min(W - 2 * pad, ah * .84 * HERO_AR), fin = { x: (W - finW) / 2, y: cy - (finW / HERO_AR + bandOf(finW)) / 2, w: finW, h: finW / HERO_AR };
-  const headY = phone ? H * .085 : short ? 18 : Math.max(48, H * .13);
+  const headY = m.headY ?? (phone ? H * .05 : short ? 18 : Math.max(36, H * .065));
   const room = H - (headY + headH + 36) - 24;
   const hw = up ? Math.min(W * .62, H * .42 * HERO_AR) : Math.min(W * .37, H * .46 * HERO_AR, Math.max(220, room * HERO_AR));
   const hero = { x: W / 2 - hw / 2, y: Math.max(H * (up ? .7 : .72) - hw / HERO_AR / 2, headY + headH + (up ? H * .13 : 36)), w: hw, h: hw / HERO_AR };
@@ -874,7 +874,7 @@ function start() {
       const to = E.grow[el.dataset.to], box = to.closest('.film-group'), r = inside(to, box, box.offsetWidth);
       return { from: el.dataset.from, to: el.dataset.to, w: el.offsetWidth, group: E.groups.indexOf(box), rowX: 0, rowY: r.y + 2, alias: el.textContent !== el.dataset.to };
     });
-    L = layout(pin.clientWidth, E.svh.offsetHeight, { endH: E.end.offsetHeight, sideW: E.orgSide.offsetWidth, barScroll: inside(E.lens, E.row, E.row.offsetWidth).x + 220 - LENS_X, headH: E.head.offsetHeight, headW: E.head.offsetWidth > 560 ? 560 : E.head.offsetWidth, chips, tripRow: inside(E.trip, E.orgSide, E.orgSide.offsetWidth), tripCover: coverWas() });
+    L = layout(pin.clientWidth, E.svh.offsetHeight, { endH: E.end.offsetHeight, sideW: E.orgSide.offsetWidth, barScroll: inside(E.lens, E.row, E.row.offsetWidth).x + 220 - LENS_X, headY: E.head.offsetTop, headH: E.head.offsetHeight, headW: E.head.offsetWidth > 560 ? 560 : E.head.offsetWidth, chips, tripRow: inside(E.trip, E.orgSide, E.orgSide.offsetWidth), tripCover: coverWas() });
     top = film.getBoundingClientRect().top + scrollY;
     css(E.head, 'top', `${n(L.headY)}px`);
     // Upright, the window is as tall as the stage has room for.

@@ -73,6 +73,21 @@ test('with less motion, every caption has a still of its own', async () => {
   for (const [a, b] of caps) assert.ok(rests.some((r) => r > a && r < b), `${a} to ${b}`);
 });
 
+test('every page has the same bar, with itself marked', async () => {
+  for (const zh of [false, true]) {
+    const names = ['index', 'guide', 'privacy', 'download'].map((name) => (name === 'index' && zh ? 'workspace-zh' : `${name}${zh ? '-zh' : ''}`));
+    const bars = await Promise.all(names.map(async (name) => {
+      const html = await read(`${name}.html`);
+      const [bar] = html.match(/<header class="site-bar">[\s\S]*?<\/header>/);
+      const current = [...bar.matchAll(/href="([^"]*)" aria-current="page"/g)].map(([, href]) => href);
+      assert.deepEqual(current, name.startsWith('guide') || name.startsWith('privacy') ? [`${name}.html`] : name.startsWith('download') ? ['#builds'] : []);
+      return [...bar.matchAll(/<a[^>]*?(?:class="([^"]*)")?[^>]*>(.*?)<\/a>/g)].map(([, , words]) => words);
+    }));
+    for (const bar of bars) assert.deepEqual(bar, bars[0]);
+    assert.equal(bars[0].length, 7);
+  }
+});
+
 test('the English page is in English', async () => {
   const html = (await read('index.html')).replace(/<(em|span)[^>]*lang="zh-CN"[^>]*>.*?<\/\1>/g, '').replaceAll('"中文"', '');
   assert.doesNotMatch(html, /[　-〿㐀-鿿＀-￯]/);
@@ -146,7 +161,7 @@ for (const [file] of PAGES) {
         await page.waitForSelector('.film-pin.is-set');
         await page.evaluate(() => document.fonts.ready);
         const found = await page.evaluate(() => {
-          const bar = [...document.querySelectorAll('.film-bar .brand, .film-bar nav a, .film-bar .language, .film-bar button, .film-bar .download')].map((el) => el.getBoundingClientRect()).filter((r) => r.width);
+          const bar = [...document.querySelectorAll('.site-bar .brand, .site-bar nav a, .site-bar .language, .site-bar button, .site-bar .download')].map((el) => el.getBoundingClientRect()).filter((r) => r.width);
           return [...document.querySelectorAll('.film-line')].map((line) => {
             for (const el of line.querySelectorAll('span')) el.style.transform = 'none';
             const boxes = [...line.querySelectorAll('span')].map((el) => el.getBoundingClientRect());
