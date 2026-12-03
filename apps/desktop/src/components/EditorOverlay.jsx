@@ -61,6 +61,7 @@ import {
   showsFrame, viewAfterStep, viewKind, zoomViewBy,
 } from "./editor/state/editorView";
 import { editOf, minZoomOf } from "./editor/state/cropGestures";
+import { useCarriedCrop } from "./editor/state/useCarriedCrop";
 import { useStickerImageCache } from "./editor/state/useStickerImageCache";
 import { useDepthModel } from "./editor/state/useDepthModel";
 import { useRendition } from "./editor/state/useRendition";
@@ -145,7 +146,7 @@ export default function EditorOverlay({
     editorState, editorStateRef,
     layers, layersRef,
     history, historyIndex, historyRef, historyIndexRef, baseSnapshotRef,
-    syncHistory, apply: applyState, applyLayers, record: recordState, commitCurrent,
+    syncHistory, mapHistory, apply: applyState, applyLayers, record: recordState, commitCurrent,
     commitLayers, commitLayersCoalesced, flushLayerCommit,
     undo: rawHandleUndo, redo: rawHandleRedo,
   } = useEditorHistory(editorView);
@@ -467,6 +468,7 @@ export default function EditorOverlay({
     flushLayerCommit(); // drop any pending layer scrub before wiping history
     zoomSliderMovedRef.current = false; // a slider drag cut off by closing does not carry over
     bgLiveRef.current = false;
+    carriedCrop.end();
     syncHistory([], -1);
     applyState(BASE_STATE, { zoom: 1 });
     setArtboardView(IDENTITY_VIEW_TRANSFORM); // review F7: don't carry a stale fit across photos
@@ -489,6 +491,8 @@ export default function EditorOverlay({
   const { viewportRef, viewportSize, placement, cropRect, imageRect, normalizedCrop, outputView, pointFromClient } =
     useEditorViewport({ open, transformedPreview, editorState, kind: view, cropZoom: cropView.zoom });
 
+  const carriedCrop = useCarriedCrop({ previewSource, editorStateRef, apply: applyState, mapHistory });
+
   // Once there is a photo and a stage to put it on, what it opens with is recorded,
   // the first step of the history and what Reset goes back to.
   useEffect(() => {
@@ -496,6 +500,7 @@ export default function EditorOverlay({
     const initial = createInitialSnapshot();
     baseSnapshotRef.current = cloneState(initial);
     recordState(initial, { zoom: 1 });
+    carriedCrop.begin(previewSource);
   }, [placement, transformedPreview]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The margins as laid out: the user's, widened to the canvas ratio.
