@@ -127,9 +127,9 @@ html[lang="zh-CN"] .closing h2 { padding-left: .5em; }
 .demo-controls button { display: flex; align-items: center; height: 26px; border: 0; border-radius: 999px; font: inherit; font-size: 12px; line-height: 1.4; white-space: nowrap; color: rgb(255 255 255 / 55%); background: rgb(28 28 32 / 26%); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); cursor: pointer; transition: color .15s, background .15s; }
 .demo-controls button[hidden], .demo-cover[hidden] { display: none; }
 .demo-controls button:hover { color: rgb(255 255 255 / 85%); background: rgb(28 28 32 / 62%); }
-[data-theme="light"] .demo-controls button { color: rgb(0 0 0 / 62%); background: rgb(255 255 255 / 32%); }
-[data-theme="light"] .demo-controls button:hover { color: rgb(0 0 0 / 80%); background: rgb(255 255 255 / 75%); }
-[data-theme="light"] .demo-ring .ring { stroke: rgb(0 0 0 / 10%); }
+[data-theme="light"] .demo-controls button { color: rgb(0 0 0 / 32%); background: rgb(255 255 255 / 32%); }
+[data-theme="light"] .demo-controls button:hover { color: rgb(0 0 0 / 60%); background: rgb(255 255 255 / 75%); }
+[data-theme="light"] .demo-ring .ring { stroke: rgb(0 0 0 / 6%); }
 .demo-button { gap: 5px; padding: 0 11px 0 9px; }
 .demo-ring { position: relative; justify-content: center; width: 26px; padding: 0; }
 .demo-ring span { display: flex; }
