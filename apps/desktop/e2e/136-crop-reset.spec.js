@@ -192,7 +192,7 @@ test("the crop, the angle, the turns and mirrors go back; the margins, the split
   await step(() => dragHandle('[data-crop-handle="se"]', -40, -50));
   await zoomIn();
   const before = await edit();
-  expect(before.geometry).toMatchObject({ aspectKey: "4:5", freeAngle: expect.closeTo(12, 0), quarterTurns: 1, flipX: true, flipY: false });
+  expect(before.geometry).toMatchObject({ aspectKey: "4:5", freeAngle: expect.closeTo(12, 0), quarterTurns: 3, flipX: true, flipY: false });
   expect(before.geometry.crop.w).toBeLessThan(0.95);
   expect(before.zoom).toBeGreaterThan(1);
 

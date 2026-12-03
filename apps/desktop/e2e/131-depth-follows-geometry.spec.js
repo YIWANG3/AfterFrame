@@ -239,7 +239,8 @@ const turn = async (times = 1) => {
   for (let i = 0; i < times; i++) await press(/90° R/, (a, b) => b.quarterTurns === (a.quarterTurns + 1) % 4);
 };
 const flipH = () => press(/Flip H/, (a, b) => b.flipX !== a.flipX);
-const flipV = () => press(/Flip V/, (a, b) => b.flipY !== a.flipY);
+// An orientation is a mirror left to right and turns: every mirror is one, or undoes it.
+const flipV = () => press(/Flip V/, (a, b) => b.flipX !== a.flipX);
 
 async function straighten(degrees) {
   const box = await window.getByTestId("angle-ruler").boundingBox();

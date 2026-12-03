@@ -1,15 +1,16 @@
 // Turning or mirroring a cropped photo keeps the crop: the box goes with the
 // part of the photo under it. It used to be put back to a centred one, as
-// large as the photo, with the zoom and the pan. The geometry on its own is in
-// state/cropTurns.test.js; here the buttons, the history and the saved
-// file are in it.
+// large as the photo, with the zoom and the pan. And a button does what it says to
+// the photo as it is seen: turned, straightened or mirrored already. The geometry
+// on its own is in state/cropTurns.test.js; here the buttons, the history and the
+// saved file are in it.
 
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, closeEditor } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, closeEditor, lacks } = require("./helpers/app");
 
 const W = 1200;
 const H = 800;
@@ -42,8 +43,7 @@ function expectBox(actual, expected, label) {
   }
 }
 
-// What each button does on screen, to a point of the unit square. A mirror is
-// of the photo before its turns: turned once, Flip H is seen top to bottom.
+// What each button does on screen, to a point of the unit square.
 const SEEN = {
   "90° R": ([x, y]) => [1 - y, x],
   "90° L": ([x, y]) => [y, 1 - x],
@@ -112,15 +112,69 @@ async function saveAs(name) {
   return { width: info.width, height: info.height, photoAt };
 }
 
-// The file holds the photo's `b` (fractions of the unturned photo), as `seen`
-// turns it: each point of `b` is where `seen` puts it.
-function expectContent(saved, b, seen, label) {
+// The file holds the photo's `b` (fractions of the unturned photo, which is at `angle`
+// under it, clockwise), as `seen` turns it: each point of `b` is where `seen` puts it.
+function expectContent(saved, b, seen, label, angle = 0) {
+  const [cos, sin] = [Math.cos, Math.sin].map((of) => of((angle * Math.PI) / 180));
   for (const [x, y] of [[0.1, 0.1], [0.9, 0.2], [0.5, 0.5], [0.2, 0.85], [0.75, 0.9]]) {
     const [u, v] = saved.photoAt(...seen([x, y]));
-    const off = Math.max(Math.abs(u - (b.x + x * b.width)), Math.abs(v - (b.y + y * b.height)));
+    const [dx, dy] = [(x - 0.5) * b.width * W, (y - 0.5) * b.height * H];
+    const off = Math.max(
+      Math.abs(u - (b.x + b.width / 2 + (dx * cos + dy * sin) / W)),
+      Math.abs(v - (b.y + b.height / 2 + (dy * cos - dx * sin) / H)),
+    );
     expect(off, `${label}: ${x}, ${y} of the box holds ${u}, ${v} of the photo`).toBeLessThan(0.025);
   }
 }
+
+// The point of the photo that is seen at a point of it as it is turned, both 0..1.
+async function shownAt(fx, fy) {
+  const [r, g] = await ctx.window.evaluate((at) => window.__afterframeTest.sampleDisplayPixel(...at), [fx, fy]);
+  return [(r - 20) / 215, (g - 20) / 215];
+}
+
+// As on screen: the whole photo, as `seen` turns it.
+async function expectShown(seen, label) {
+  for (const [x, y] of [[0.1, 0.1], [0.9, 0.2], [0.2, 0.85]]) {
+    const [u, v] = await shownAt(...seen([x, y]));
+    expect(Math.max(Math.abs(u - x), Math.abs(v - y)), `${label}: ${x}, ${y} of the photo is seen where ${u}, ${v} is`).toBeLessThan(0.025);
+  }
+}
+
+// The ruler pressed beside its zero: 600 px track over ±45°.
+async function straighten(px) {
+  const ruler = await ctx.window.getByTestId("angle-ruler").boundingBox();
+  const zero = { x: ruler.x + ruler.width / 2, y: ruler.y + ruler.height / 2 };
+  const before = await state();
+  await drag(zero, { x: zero.x + px, y: zero.y });
+  await expect.poll(async () => (await state()).historyIndex).toBe(before.historyIndex + 1);
+  return rendered();
+}
+
+async function addLayer() {
+  const { layers } = await state();
+  await ctx.window.evaluate(() => window.__afterframeTest.addTextLayer("Layer"));
+  await expect.poll(async () => (await state()).layers.length).toBe(layers.length + 1);
+  return pickTool("crop");
+}
+
+async function pickTool(tool) {
+  await ctx.window.getByTestId(`tool-${tool}`).click();
+  await expect.poll(async () => (await state()).tool).toBe(tool);
+  return rendered();
+}
+
+// The ratio as the edit has it. getState has only the name.
+async function ratioOf() {
+  const { artboards: [board] } = await ctx.window.evaluate(() => window.__afterframeTest.getDocument());
+  const { aspect, customAspect } = board.children.find(({ id }) => id === board.driver).geometry;
+  return { aspect, customAspect };
+}
+const UPRIGHT_CINEMA = { aspect: "custom", customAspect: { w: 1, h: 2.35 } };
+
+// The ratios of the crop panel that are shown as chosen.
+const litRatios = () => ctx.window.getByRole("button", { name: /^(Free|Original|[\d.]+:\d+)$/ })
+  .evaluateAll((all) => all.filter((one) => one.classList.contains("bg-selected")).map((one) => one.textContent.trim()));
 
 test.beforeAll(async () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-turn-crop-"));
@@ -133,6 +187,14 @@ test.beforeAll(async () => {
     () => ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p).then((d) => d?.asset_id || null), fixturePath),
     { timeout: 10_000 },
   ).toBeTruthy();
+  if (lacks("lut")) return;
+  const pack = path.join(tmp, "Turn Pack");
+  fs.mkdirSync(pack);
+  const rows = [];
+  for (const b of [1, 0]) for (const g of [1, 0]) for (const r of [1, 0]) rows.push(`${r} ${g} ${b}`);
+  fs.writeFileSync(path.join(pack, "Invert.cube"), `LUT_3D_SIZE 2\n${rows.join("\n")}\n`);
+  const { imported } = await ctx.window.evaluate((p) => window.mediaWorkspace.importLuts([p]), pack);
+  expect(imported).toHaveLength(1);
 });
 
 test.afterAll(async () => {
@@ -190,12 +252,30 @@ test("a mirror keeps the crop, turned or not", async () => {
   await press("Flip V");
   expectBox(box(await state()), b, "mirrored twice");
 
-  // Turned, Flip H mirrors the photo top to bottom, as it always has.
+  // Turned, it is still left to right as the photo is seen: on screen and in the file.
   const turned = box(await press("90° R"));
   const flipped = await press("Flip H");
-  expect([flipped.quarterTurns, flipped.flipX, flipped.flipY]).toEqual([1, true, false]);
-  expectBox(box(flipped), mapped(turned, SEEN["top-bottom"]), "turned, Flip H");
-  expectContent(await saveAs("turn-flip"), b, (p) => SEEN["top-bottom"](SEEN["90° R"](p)), "turned, Flip H");
+  const seen = (p) => SEEN["left-right"](SEEN["90° R"](p));
+  expect([flipped.quarterTurns, flipped.flipX, flipped.flipY]).toEqual([3, true, false]);
+  expectBox(box(flipped), mapped(turned, SEEN["left-right"]), "turned, Flip H");
+  await expectShown(seen, "turned, Flip H");
+  expectContent(await saveAs("turn-flip"), b, seen, "turned, Flip H");
+
+  await press("Flip H");
+  const back = await press("90° L");
+  expect([back.quarterTurns, back.flipX, back.flipY]).toEqual([0, false, false]);
+  expectBox(box(back), b, "all of it undone");
+  await expectShown((p) => p, "all of it undone");
+});
+
+test("the panel's Flip buttons are never lit", async () => {
+  const plain = await button("90° R").getAttribute("class");
+  expect(plain).not.toMatch(/bg-selected/);
+  for (const name of ["Flip H", "Flip V", "90° R", "Flip H"]) {
+    await press(name);
+    for (const each of ["Flip H", "Flip V"]) await expect(button(each)).toHaveAttribute("class", plain);
+  }
+  expect((await state()).flipX).toBe(true);
 });
 
 test("a turn swaps the crop's ratio, which the next drag keeps", async () => {
@@ -221,12 +301,87 @@ test("a turn swaps the crop's ratio, which the next drag keeps", async () => {
   expect(back.aspectKey).toBe("16:9");
   expect(ratio(back)).toBeCloseTo(16 / 9, 3);
 
-  // No preset is 1:2.35: the box keeps its shape, its sides are free.
+  // No preset is 1:2.35: it is a ratio of its own, with none of them lit.
   await ctx.window.evaluate(() => window.__afterframeTest.setAspect("2.35:1"));
   const cinema = await rendered();
+  expect(await litRatios()).toEqual(["2.35:1"]);
   const upright = await press("90° R");
-  expect(upright.aspectKey).toBe("free");
+  expect(upright.aspectKey).toBe("custom");
+  expect(await ratioOf()).toEqual(UPRIGHT_CINEMA);
+  expect(await litRatios()).toEqual([]);
   expectBox(box(upright), mapped(box(cinema), SEEN["90° R"]), "2.35:1");
+  const again = await press("90° L");
+  expect(again.aspectKey).toBe("2.35:1");
+  expect(await litRatios()).toEqual(["2.35:1"]);
+  expectBox(box(again), box(cinema), "2.35:1 again");
+});
+
+test("a ratio that is no preset outlasts a LUT and the split tool, and the next drag keeps it", async () => {
+  const ratio = (s) => s.cropRectRendered.width / s.cropRectRendered.height;
+  await ctx.window.evaluate(() => window.__afterframeTest.setAspect("2.35:1"));
+  await rendered();
+  await press("90° R");
+
+  if (!lacks("lut")) {
+    const { historyIndex } = await pickTool("lut");
+    await ctx.window.evaluate(() => window.__afterframeTest.refreshLuts());
+    await ctx.window.locator("[data-lut-cell][data-lut-group-key*='|'][data-lut-name='Invert']").click();
+    await expect.poll(async () => (await state()).historyIndex).toBe(historyIndex + 1);
+    await expect.poll(async () => (await ctx.window.evaluate(() => window.__afterframeTest.getLutState())).gradedReady, { timeout: 15_000 }).toBe(true);
+    expect(await ratioOf()).toEqual(UPRIGHT_CINEMA);
+  }
+
+  await pickTool("split");
+  await expect(ctx.window.getByTestId("split-region")).toBeVisible();
+  const before = await pickTool("crop");
+  expect(await ratioOf()).toEqual(UPRIGHT_CINEMA);
+  expect(await litRatios()).toEqual([]);
+
+  const handle = await ctx.window.locator('[data-crop-handle="se"]').boundingBox();
+  const at = { x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 };
+  await drag(at, { x: at.x - 20, y: at.y - 60 });
+  const dragged = await rendered();
+  expect(dragged.cropRectRendered.height).toBeLessThan(before.cropRectRendered.height - 60);
+  expect(ratio(dragged)).toBeCloseTo(1 / 2.35, 3);
+  const saved = await saveAs("upright-cinema");
+  expect(Math.abs(saved.width / saved.height - 1 / 2.35)).toBeLessThan(0.01);
+
+  const back = await press("90° L");
+  expect(await ratioOf()).toEqual({ aspect: "2.35:1", customAspect: null });
+  expect(await litRatios()).toEqual(["2.35:1"]);
+  expect(ratio(back)).toBeCloseTo(2.35, 2);
+});
+
+test("a straightened photo is mirrored as it is seen, the angle the other way, in one step", async () => {
+  const straightened = await straighten(50); // about 7.5°
+  expect(straightened.freeAngle).toBeGreaterThan(6.5);
+  const b = box(straightened);
+  expectContent(await saveAs("level"), b, (p) => p, "straightened", straightened.freeAngle);
+
+  for (const [name, seen] of [["Flip H", "left-right"], ["Flip V", "top-bottom"]]) {
+    const flipped = await press(name);
+    expect(flipped.freeAngle).toBe(-straightened.freeAngle);
+    expectBox(box(flipped), mapped(b, SEEN[seen]), name);
+    // What was level is level.
+    expectContent(await saveAs(`level-${seen}`), b, SEEN[seen], name, straightened.freeAngle);
+    await ctx.window.evaluate(() => window.__afterframeTest.undo());
+    const undone = await rendered();
+    expect([undone.freeAngle, undone.flipX, undone.quarterTurns, undone.crop]).toEqual([straightened.freeAngle, false, 0, straightened.crop]);
+  }
+});
+
+test("a straightened photo keeps its angle when it is turned", async () => {
+  const straightened = await straighten(50);
+  const b = box(straightened);
+  for (const name of ["90° R", "90° L"]) {
+    const turned = await press(name);
+    expect(turned.freeAngle).toBe(straightened.freeAngle);
+    expectBox(box(turned), mapped(b, SEEN[name]), name);
+    expect([turned.crop.w, turned.crop.h]).toEqual([straightened.crop.h, straightened.crop.w]);
+    expectContent(await saveAs(`level-${turned.quarterTurns}`), b, SEEN[name], name, straightened.freeAngle);
+    await ctx.window.evaluate(() => window.__afterframeTest.undo());
+    expect((await rendered()).crop).toEqual(straightened.crop);
+  }
 });
 
 // The scale slider records its step when the key is let go. A mirror clicked
@@ -256,20 +411,16 @@ test("a zoom by an arrow key still held down is a step of its own before a mirro
 
 test("a straightened, zoomed crop is kept by a mirror, a turn and a resized window", async () => {
   await cropOffCentre();
-  const ruler = await ctx.window.getByTestId("angle-ruler").boundingBox();
-  const zero = { x: ruler.x + ruler.width / 2, y: ruler.y + ruler.height / 2 };
-  await drag(zero, { x: zero.x + 50, y: zero.y }); // about 7.5°
-  const straightened = await rendered();
+  const straightened = await straighten(50); // about 7.5°
   expect(straightened.freeAngle).toBeGreaterThan(6.5);
   const b = box(straightened);
 
-  // A mirror leaves the angle as it is, sign and all.
+  // The angle is seen in the mirror too.
   const flipped = await press("Flip H");
-  expect(flipped.freeAngle).toBe(straightened.freeAngle);
+  expect(flipped.freeAngle).toBe(-straightened.freeAngle);
   expect(flipped.imageZoom).toBeCloseTo(straightened.imageZoom, 6);
   expectBox(box(flipped), mapped(b, SEEN["left-right"]), "straightened, Flip H");
-  const [u, v] = (await saveAs("straightened")).photoAt(0.5, 0.5);
-  expect(Math.max(Math.abs(u - (b.x + b.width / 2)), Math.abs(v - (b.y + b.height / 2)))).toBeLessThan(0.025);
+  expectContent(await saveAs("straightened"), b, SEEN["left-right"], "straightened, Flip H", straightened.freeAngle);
 
   // A wheel zoom right before the turn is no step; the turn keeps it, and its undo
   // comes back to it.
@@ -283,18 +434,18 @@ test("a straightened, zoomed crop is kept by a mirror, a turn and a resized wind
   await expect.poll(async () => (await state()).quarterTurns).toBe(1);
   const turned = await rendered();
   expect(turned.historyIndex).toBe(flipped.historyIndex + 1);
-  // A turn drops the angle, and nothing else.
-  expect(turned.freeAngle).toBe(0);
+  // All of it is kept, the angle too.
+  expect(turned.freeAngle).toBe(flipped.freeAngle);
   expect(turned.imageZoom).toBeCloseTo(zoomed.imageZoom, 6);
   const kept = box(turned);
   expectBox(kept, mapped(box(zoomed), SEEN["90° R"]), "straightened, 90° R");
   expectContent(
     await saveAs("straightened-turned"), mapped(box(zoomed), SEEN["left-right"]),
-    (p) => SEEN["90° R"](SEEN["left-right"](p)), "straightened, 90° R",
+    (p) => SEEN["90° R"](SEEN["left-right"](p)), "straightened, 90° R", straightened.freeAngle,
   );
   await ctx.window.evaluate(() => window.__afterframeTest.undo());
   const undone = await rendered();
-  expect([undone.quarterTurns, undone.freeAngle]).toEqual([0, straightened.freeAngle]);
+  expect([undone.quarterTurns, undone.freeAngle]).toEqual([0, flipped.freeAngle]);
   expect(undone.imageZoom).toBeCloseTo(zoomed.imageZoom, 6);
   await ctx.window.evaluate(() => window.__afterframeTest.redo());
   await rendered();
@@ -331,38 +482,42 @@ test("a straightened, zoomed crop is kept by a mirror, a turn and a resized wind
 // to a centred one, as it was before turns kept it.
 test("with a layer on the photo a turn puts the crop back to a centred one", async () => {
   const before = await cropOffCentre();
-  await ctx.window.evaluate(() => window.__afterframeTest.addTextLayer("Layer"));
-  await expect.poll(async () => (await state()).layers.length).toBe(1);
-  await ctx.window.getByTestId("tool-crop").click();
+  await addLayer();
   const turned = await press("90° R");
   expectBox(box(turned), { x: 0, y: 0, width: 1, height: 1 }, "turned, with a layer");
   await ctx.window.evaluate(() => window.__afterframeTest.undo());
   expectBox(box(await rendered()), box(before), "undone");
 });
 
+test("with a layer on a straightened photo a turn puts the angle back to 0 as well, and leaves the ratio", async () => {
+  await ctx.window.evaluate(() => window.__afterframeTest.setAspect("2.35:1"));
+  const before = await straighten(50);
+  const { layers, historyIndex } = await addLayer();
+  const turned = await press("90° R");
+  expect([turned.freeAngle, turned.aspectKey, turned.historyIndex]).toEqual([0, "2.35:1", historyIndex + 1]);
+  const { x, y, width, height } = box(turned);
+  expect([x + width / 2, y + height / 2, width].map((value) => Number(value.toFixed(6)))).toEqual([0.5, 0.5, 1]);
+  expect(turned.layers).toEqual(layers);
+  await ctx.window.evaluate(() => window.__afterframeTest.undo());
+  const undone = await rendered();
+  expect([undone.freeAngle, undone.crop, undone.layers]).toEqual([before.freeAngle, before.crop, layers]);
+});
+
 // The centred box of a straightened photo is made to fit it in the same step: nothing is
 // put right after it, as a render or a resized window later.
 test("with a layer on a straightened photo a mirror leaves the crop inside the photo, in one step", async () => {
   await cropOffCentre();
-  const ruler = await ctx.window.getByTestId("angle-ruler").boundingBox();
-  const zero = { x: ruler.x + ruler.width / 2, y: ruler.y + ruler.height / 2 };
-  await drag(zero, { x: zero.x + 80, y: zero.y }); // about 12°
-  await expect.poll(async () => (await state()).freeAngle).toBeGreaterThan(11);
-  await ctx.window.evaluate(() => window.__afterframeTest.addTextLayer("Layer"));
-  await expect.poll(async () => (await state()).layers.length).toBe(1);
-  await ctx.window.getByTestId("tool-crop").click();
-  await expect.poll(async () => (await state()).tool).toBe("crop");
-  await rendered();
-  const before = await state();
+  expect((await straighten(80)).freeAngle).toBeGreaterThan(11); // about 12°
+  const before = await addLayer();
 
   await button("Flip H").click();
   await expect.poll(async () => (await state()).flipX).toBe(true);
   const at = await state();
-  expect([at.freeAngle, at.historyIndex]).toEqual([before.freeAngle, before.historyIndex + 1]);
+  expect([at.freeAngle, at.historyIndex]).toEqual([-before.freeAngle, before.historyIndex + 1]);
   const { crop } = at;
   expect(crop.cx).toBeCloseTo(0.5, 9);
   expect(crop.cy).toBeCloseTo(0.5, 9);
-  const rad = (at.freeAngle * Math.PI) / 180;
+  const rad = (Math.abs(at.freeAngle) * Math.PI) / 180;
   // The box turned against the photo, in the photo's pixels.
   expect(crop.w * W * Math.cos(rad) + crop.h * H * Math.sin(rad)).toBeLessThan(W + 1e-6);
   expect(crop.w * W * Math.sin(rad) + crop.h * H * Math.cos(rad)).toBeLessThan(H + 1e-6);
