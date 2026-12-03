@@ -8,8 +8,10 @@ import { FIELD_CHROME } from "./fields";
 //
 // Typing keeps a local draft, so "1." or an out-of-range number does not
 // fight the controlled value: in-range numbers apply as they are typed, the
-// rest waits for blur / Enter, which clamps to [min, max]. `onCommit(value)`
-// fires once per gesture (blur after a change, scrub release) for history.
+// rest waits for blur / Enter, which clamps to [min, max]. A field that is
+// left without typing keeps its value as it is, decimals it does not show and
+// all. `onCommit(value)` fires once per gesture (blur after a change, scrub
+// release) for history.
 // `drag` makes the idle field a scrubber: drag left/right to change by `step`
 // per pixel, click to type.
 //
@@ -44,14 +46,21 @@ export default function NumberInput({
   const ref = useRef(null);
   const [draft, setDraft] = useState(null); // the field's text while it is being edited
   const focusValueRef = useRef(null);
-  const clamp = (n) => Math.min(max, Math.max(min, n));
+  // The range when the edit began. A caller may let it reach as far as the
+  // value (the editor's size fields): typing 62 over 64 passes through 6,
+  // which must not take that reach away halfway.
+  const [held, setHeld] = useState(null);
+  const lo = Math.min(min, held?.min ?? min);
+  const hi = Math.max(max, held?.max ?? max);
+  const clamp = (n) => Math.min(hi, Math.max(lo, n));
   const shown = draft ?? formatNumber(value, decimals);
 
   // Ends the edit: an empty or unparsable draft reverts, anything else is
-  // clamped and applied. Returns the value the field ends on.
+  // clamped and applied. Nothing typed (no draft) is nothing to apply: the
+  // text in the field is the value rounded. Returns the value it ends on.
   const commit = (raw) => {
     setDraft(null);
-    if (raw === "") return value;
+    if (draft === null || raw === "") return value;
     const n = Number(raw);
     if (!Number.isFinite(n)) return value;
     const next = clamp(n);
@@ -91,8 +100,8 @@ export default function NumberInput({
     <input
       ref={ref}
       type="number"
-      min={Number.isFinite(min) ? min : undefined}
-      max={Number.isFinite(max) ? max : undefined}
+      min={Number.isFinite(lo) ? lo : undefined}
+      max={Number.isFinite(hi) ? hi : undefined}
       step={step}
       value={shown}
       placeholder={placeholder}
@@ -104,11 +113,12 @@ export default function NumberInput({
         const n = Number(raw);
         // Apply as it is typed while the number is usable; "1." or 9999
         // over a cap of 2000 waits for the commit, which clamps.
-        if (raw !== "" && Number.isFinite(n) && n >= min && n <= max && n !== value) onChange?.(n);
+        if (raw !== "" && Number.isFinite(n) && n >= lo && n <= hi && n !== value) onChange?.(n);
       }}
-      onFocus={(e) => { focusValueRef.current = value; e.target.select(); }}
+      onFocus={(e) => { focusValueRef.current = value; setHeld({ min, max }); e.target.select(); }}
       onBlur={(e) => {
         const ended = commit(e.target.value);
+        setHeld(null);
         // Commit only when the value changed while focused — an idle
         // click-then-click-away must not burn an undo step.
         if (focusValueRef.current !== ended) onCommit?.(ended);
