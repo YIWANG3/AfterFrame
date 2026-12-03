@@ -23,7 +23,7 @@ import { mockupHidesPhoto, mockupRotation } from "./editor/render/mockupLayout";
 import { templateLayoutUnit } from "./editor/render/frameRender";
 import { isUserTemplate } from "./editor/frameUserTemplates";
 import { createOverlayLayer } from "./editor/textState";
-import { addLayers, orderLayers, patchLayers } from "./editor/layerEdits";
+import { addLayers, changeLayers, orderLayers, patchLayers } from "./editor/layerEdits";
 import { isFrameLayer } from "./editor/layerStack";
 import EditorHeader from "./editor/components/EditorHeader";
 import EditorLoading from "./editor/components/EditorLoading";
@@ -350,7 +350,7 @@ export default function EditorOverlay({
       const nextState = { ...now, canvas: { ...now.canvas, ...patch } };
       if (!canvasShapeEquals(now.canvas, nextState.canvas)) resetViewToFit(nextState);
       applyState(nextState);
-      applyLayers(() => adapted);
+      applyLayers((stored) => changeLayers(stored, adapted));
       commitCurrent();
     });
   }
@@ -870,7 +870,7 @@ export default function EditorOverlay({
     const adapted = await adaptFrameColors(() => res.layers, {
       pad: res.pad, bg: res.bg, aspect: keptCanvas(res, "aspect"), photo: keptCanvas(res, "photo"), mockup: res.mockup ?? null,
     });
-    return adapted ? { ...res, layers: adapted } : res;
+    return adapted ? { ...res, layers: changeLayers(res.layers, adapted) } : res;
   }
 
   function applyFramePreset(tpl) {

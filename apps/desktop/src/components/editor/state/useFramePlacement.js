@@ -11,6 +11,7 @@ import api from "../../../api";
 import { createDefaultLayer, createStickerLayer, measureTextWidthDOM } from "../textState";
 import { FRAME_FONTS } from "../frameTemplates";
 import { textForFont } from "../render/frameGlyphs";
+import { changeLayers } from "../layerEdits";
 import { isFrameLayer } from "../layerStack";
 import { outputGeometry } from "../frameUserTemplates";
 import {
@@ -107,8 +108,9 @@ export function useFramePlacement({
   // they would not read on what will be behind them: a template's dark ink
   // on a dark blurred photo, white on a light one. A change of canvas (the
   // background, a template) passes the canvas it is about to have. Colours
-  // that already read are kept. Returns the layers, or null when none changed.
-  // `layersNow()` gives the layers, once there is no more to wait for.
+  // that already read are kept. Returns what changes of the layers, id → fields
+  // (changeLayers), or null when nothing does: a logo is waited for, and they can
+  // be edited meanwhile. `layersNow()` gives them, once the LUT is not waited for.
   async function adaptFrameColors(layersNow, canvas) {
     if (bgUsesPhoto(canvas?.bg)) await whenGraded();
     const g = geometryFor(canvas);
@@ -124,18 +126,14 @@ export function useFramePlacement({
       if (onPhoto) return null;
       return g.marginLight(spot);
     };
-    let changed = false;
-    const next = [];
-    for (const layer of layersNow()) {
-      if (!isFrameLayer(layer)) { next.push(layer); continue; }
+    const changes = new Map();
+    for (const layer of layersNow().filter(isFrameLayer)) {
       if (layer.type === "text") {
         const light = lightBehind(layer);
         const color = light == null ? null : readableTextColor(layer.fillColor, light);
         if (color) {
           const dark = light < 0.55;
-          next.push({ ...layer, fillColor: color, ...(layer.shadow ? { shadowColor: dark ? "#000000" : "#ffffff" } : {}) });
-          changed = true;
-          continue;
+          changes.set(layer.id, { fillColor: color, ...(layer.shadow ? { shadowColor: dark ? "#000000" : "#ffffff" } : {}) });
         }
       } else if (layer.type === "sticker" && layer.logoRef && !isPersonalLogoRef(layer.logoRef)) {
         const light = lightBehind(layer);
@@ -143,18 +141,15 @@ export function useFramePlacement({
         const img = color ? await frameToolRef.current?.brandLogoFor?.({ ...layer.logoRef, color }) : null;
         if (img) {
           stickerImageCache.set(img.src, img);
-          next.push({
-            ...layer, logoRef: { ...layer.logoRef, color },
+          changes.set(layer.id, {
+            logoRef: { ...layer.logoRef, color },
             stickerPath: img.src, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight,
           });
-          changed = true;
-          continue;
         }
       }
-      next.push(layer);
     }
     g.release();
-    return changed ? next : null;
+    return changes.size ? changes : null;
   }
 
   // A spot (output px) as a layer position: full-photo fractions.
@@ -261,32 +256,31 @@ export function useFramePlacement({
     });
   }
   async function showCameraLogo(logoId, scope, dropped) {
-    const g = currentGeometry();
-    if (!g) return;
-    const { geom } = g;
     const isCameraLogo = (layer) => layer.type === "sticker" && layer.logoRef && !isPersonalLogoRef(layer.logoRef);
-    const layers = layersRef.current;
-    if (!layers.some(isCameraLogo)) {
+    const logos = layersRef.current.filter(isCameraLogo);
+    if (!logos.length) {
       if (logoId) await addCameraLogo({ level: scope === "model" ? "model" : "brand" }, dropped);
       return;
     }
     const labels = { brand: await frameToolRef.current.cameraLogoLabel("brand"), any: await frameToolRef.current.cameraLogoLabel() };
-    const next = [];
-    for (const layer of layers) {
-      if (!isCameraLogo(layer)) { next.push(layer); continue; }
-      const img = await frameToolRef.current.brandLogoFor(layer.logoRef);
-      if (!img) continue;
+    const images = new Map();
+    for (const { id, logoRef } of logos) images.set(id, await frameToolRef.current.brandLogoFor(logoRef));
+    // The layers and the margins can be edited while a logo is waited for: as they are now.
+    const g = currentGeometry();
+    if (dropped() || !g) return;
+    const swaps = new Map(logos.map(({ id, logoRef }) => {
+      const img = images.get(id);
+      if (!img) return [id, null];
       stickerImageCache.set(img.src, img);
-      next.push({
-        ...layer,
-        ...swapLogo({ layer, geom, aspect: img.naturalWidth / Math.max(1, img.naturalHeight) }),
+      return [id, (layer) => ({
+        ...swapLogo({ layer, geom: g.geom, aspect: img.naturalWidth / Math.max(1, img.naturalHeight) }),
         stickerPath: img.src, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight,
-        sourceLabel: layer.logoRef.scope === "brand" ? labels.brand : labels.any,
-      });
-    }
-    if (dropped()) return;
-    commitLayers(() => next);
-    setSelectedIds((ids) => new Set([...ids].filter((id) => next.some((l) => l.id === id))));
+        sourceLabel: logoRef.scope === "brand" ? labels.brand : labels.any,
+      })];
+    }));
+    commitLayers((now) => changeLayers(now, swaps));
+    const left = new Set(layersRef.current.map((layer) => layer.id));
+    setSelectedIds((ids) => new Set([...ids].filter((id) => left.has(id))));
   }
 
   // Photo info or free text into the frame: a bar's left end (then its
