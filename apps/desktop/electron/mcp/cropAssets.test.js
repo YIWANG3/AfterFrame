@@ -1,0 +1,377 @@
+// crop_assets' rect / turn / flip mode, from the agent's arguments to the file
+// on disk: the real JSON-RPC endpoint, tool and sharp pipeline
+// (../ipc/saveFile.js), with a fake sidecar. What it must land on is the
+// shared geometry (../../shared/editGeometry.mjs), the one the editor previews
+// with — above all for what only an agent asks for: a free angle without a
+// crop box, whose corners no photo covers. e2e 108-mcp-crop-heic runs the same
+// tool in the app.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const sharp = require("sharp");
+
+const { createMcpServer } = require("./server");
+const saveFile = require("../ipc/saveFile");
+const {
+  cropFits, d4FromExif, d4Invert, d4ToSharp, geometryFromLegacy, makeFrames, rasterize, sharpLattice,
+} = require("../../shared/editGeometry.mjs");
+
+const { processAndSave } = saveFile.register({
+  ipcMain: { handle() {} },
+  dialogs: {},
+  rootDir: os.tmpdir(),
+  writeImageWithSourceMetadata: async () => {},
+  media: { addAllowedMediaDir: () => {} },
+});
+
+const EXIF_TAGS = [1, 2, 3, 4, 5, 6, 7, 8];
+
+// One catalog of photos, `{ id: image path }`, served by a running MCP server.
+async function library(t, photos, { transcodeToJpeg, imageMetadata } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "af-mcp-crop-"));
+  const calls = { saves: [], registered: [], derived: [] };
+  const mcp = createMcpServer({
+    catalog: { state: () => ({ currentCatalogPath: dir, catalogHasDb: () => true }) },
+    commands: {
+      async assetDetail({ assetId }) {
+        if (!photos[assetId]) throw new Error(`unknown export asset ${assetId}`);
+        return { asset_id: assetId, image_path: photos[assetId] };
+      },
+      async quickRegister(options) {
+        calls.registered.push(options);
+        return { asset_id: `new${calls.registered.length}`, image_path: options.imagePath };
+      },
+      async createDerived(options) {
+        calls.derived.push(options);
+        return { asset_id: "ratio", image_path: "/derived/ratio.jpg", width: 4, height: 3 };
+      },
+      async readImageMetadata() {
+        return imageMetadata || null;
+      },
+    },
+    tasks: {},
+    services: {
+      saveFile: {
+        processAndSave(options) {
+          calls.saves.push(options);
+          return processAndSave(options);
+        },
+      },
+    },
+    agentBridge: {},
+    transcodeToJpeg,
+  }, { port: 0 });
+  await mcp.start();
+  t.after(async () => {
+    await new Promise((resolve) => mcp.server.close(resolve));
+    await fs.promises.rm(dir, { recursive: true, force: true });
+  });
+
+  async function crop(args) {
+    const res = await fetch(`http://127.0.0.1:${mcp.server.address().port}/mcp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "crop_assets", arguments: args } }),
+    });
+    const { result } = await res.json();
+    const text = result.content[0].text;
+    return result.isError ? { error: text } : JSON.parse(text);
+  }
+
+  // One photo, which must work: the result row.
+  async function cropOne(id, args) {
+    const { error, results } = await crop({ asset_ids: [id], ...args });
+    assert.equal(error, undefined);
+    assert.equal(results.length, 1);
+    assert.equal(results[0].error, undefined);
+    return results[0];
+  }
+
+  return { dir, calls, crop, cropOne };
+}
+
+// ── Photos ───────────────────────────────────────────────────────────────────
+
+const RED = [220, 30, 30];
+const GREEN = [30, 200, 30];
+const BLUE = [40, 40, 220];
+const YELLOW = [220, 220, 40];
+const GREY = [120, 120, 120];
+
+// `pixel(x, y)` drawn upright at width × height, and stored the way a camera
+// held at that EXIF orientation stores it.
+async function writePhoto(file, { width, height, tag = 1, pixel }) {
+  const data = Buffer.alloc(width * height * 3);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) data.set(pixel(x, y), (y * width + x) * 3);
+  }
+  const { angle, flop } = d4ToSharp(d4Invert(d4FromExif(tag)));
+  let pipeline = sharp(data, { raw: { width, height, channels: 3 } }).rotate(angle);
+  if (flop) pipeline = pipeline.flop();
+  pipeline = pipeline.withMetadata({ orientation: tag });
+  if (file.endsWith(".png")) pipeline = pipeline.png();
+  else pipeline = pipeline.jpeg({ quality: 100, chromaSubsampling: "4:4:4" });
+  await pipeline.toFile(file);
+  return file;
+}
+
+// Red, green / blue, yellow.
+const quarters = (width, height) => (x, y) => {
+  if (y < height / 2) return x < width / 2 ? RED : GREEN;
+  return x < width / 2 ? BLUE : YELLOW;
+};
+
+// Grey, with a red mark centred on (cx, cy).
+const marked = (cx, cy) => (x, y) => (Math.abs(x + 0.5 - cx) <= 6 && Math.abs(y + 0.5 - cy) <= 6 ? RED : GREY);
+
+async function readPixels(file) {
+  const { data, info } = await sharp(file).raw().toBuffer({ resolveWithObject: true });
+  const { width, height, channels } = info;
+  return {
+    width,
+    height,
+    channels,
+    at(x, y) {
+      assert.ok(x >= 0 && x < width && y >= 0 && y < height, `${x},${y} is not on the ${width}×${height} image`);
+      return [...data.subarray((y * width + x) * channels, (y * width + x + 1) * channels)];
+    },
+  };
+}
+
+// The middle of the red mark.
+function markCentre(image) {
+  let sx = 0;
+  let sy = 0;
+  let n = 0;
+  for (let y = 0; y < image.height; y += 1) {
+    for (let x = 0; x < image.width; x += 1) {
+      const [r, g, b] = image.at(x, y);
+      if (r < 190 || g > 80 || b > 80) continue;
+      sx += x + 0.5;
+      sy += y + 0.5;
+      n += 1;
+    }
+  }
+  assert.ok(n > 50, "the mark is missing");
+  return [sx / n, sy / n];
+}
+
+function countEmpty(image) {
+  let empty = 0;
+  for (let y = 0; y < image.height; y += 1) {
+    for (let x = 0; x < image.width; x += 1) {
+      const [r, g, b, alpha = 255] = image.at(x, y);
+      if (alpha < 255 || r + g + b < 100) empty += 1;
+    }
+  }
+  return empty;
+}
+
+function assertNear(actual, expected, eps, message) {
+  assert.equal(actual.length, expected.length, message);
+  actual.forEach((value, i) => {
+    assert.ok(Math.abs(value - expected[i]) <= eps, `${message}: ${actual} is not ${expected}`);
+  });
+}
+
+// What the arguments mean to the shared geometry, for a photo upright at s1.
+function framesFor(args, s1) {
+  const geometry = geometryFromLegacy({
+    quarterTurns: args.quarter_turns,
+    flipX: args.flip_x,
+    flipY: args.flip_y,
+    freeAngle: args.free_angle,
+    crop: args.rect && { x: args.rect.x, y: args.rect.y, width: args.rect.w, height: args.rect.h },
+  });
+  return { geometry, frames: makeFrames(geometry, { s1 }) };
+}
+
+// ── Tests ────────────────────────────────────────────────────────────────────
+
+test("free_angle without a rect: the photo's own size, turned about its centre, the corners empty", async (t) => {
+  const s1 = { w: 399, h: 601 };
+  const mark = [110, 190];
+  const photos = {};
+  const { dir, calls, cropOne } = await library(t, photos);
+  // A portrait phone shot, stored on its side.
+  photos.jpg = await writePhoto(path.join(dir, "portrait.jpg"), { width: s1.w, height: s1.h, tag: 6, pixel: marked(...mark) });
+  photos.png = await writePhoto(path.join(dir, "portrait.png"), { width: s1.w, height: s1.h, pixel: marked(...mark) });
+
+  for (const id of ["jpg", "png"]) {
+    for (const angle of [6, -6, 45]) {
+      const label = `${id} at ${angle}°`;
+      const result = await cropOne(id, { free_angle: angle });
+      const saved = calls.saves.at(-1);
+      assert.deepEqual(saved, {
+        sourcePath: photos[id],
+        savePath: result.path,
+        quarterTurns: 0,
+        freeAngle: angle,
+        flipX: false,
+        flipY: false,
+        crop: undefined,
+      }, label);
+
+      const image = await readPixels(result.path);
+      assert.deepEqual([image.width, image.height], [399, 601], label);
+      // The whole photo is a box the turned photo does not fill: the saved
+      // size is the geometry's, the part sharp cuts is the lattice's.
+      const { geometry, frames } = framesFor({ free_angle: angle }, s1);
+      assert.equal(cropFits(geometry, frames.s2), false, label);
+      assert.deepEqual(rasterize(frames).size, { w: 399, h: 601 }, label);
+      const { extract } = sharpLattice(frames);
+      assert.deepEqual([extract.width, extract.height], [399, 601], label);
+      assertNear(markCentre(image), frames.P("S1", "S3")(mark), 1.5, `${label}: the mark`);
+      // Transparent where the format has it, black where it does not.
+      for (const [x, y] of [[1, 1], [397, 1], [1, 599], [397, 599]]) {
+        const pixel = image.at(x, y);
+        if (id === "png") assert.equal(pixel[3], 0, `${label}: corner ${x},${y} is ${pixel}`);
+        else assert.ok(pixel.every((value) => value < 40), `${label}: corner ${x},${y} is ${pixel}`);
+      }
+    }
+  }
+});
+
+test("free_angle with a rect: the photo turns under the box, and a box inside it has no empty corner", async (t) => {
+  const s1 = { w: 399, h: 601 };
+  const rect = { x: 0.2, y: 0.3, w: 0.5, h: 0.5 };
+  const mark = [140, 280]; // in the box, off its centre (179.55, 330.55)
+  const photos = {};
+  const { dir, calls, cropOne } = await library(t, photos);
+  photos.a = await writePhoto(path.join(dir, "a.jpg"), { width: s1.w, height: s1.h, tag: 6, pixel: marked(...mark) });
+
+  for (const angle of [6, -6, 12.5]) {
+    const args = { rect, free_angle: angle };
+    const result = await cropOne("a", args);
+    assert.deepEqual(calls.saves.at(-1).crop, { x: 0.2, y: 0.3, width: 0.5, height: 0.5 });
+    const image = await readPixels(result.path);
+    assert.deepEqual([image.width, image.height], [200, 301], `${angle}°`);
+    const { geometry, frames } = framesFor(args, s1);
+    assert.equal(cropFits(geometry, frames.s2), true);
+    assert.deepEqual(rasterize(frames).size, { w: 200, h: 301 });
+    assertNear(markCentre(image), frames.P("S1", "S3")(mark), 1.5, `${angle}°: the mark`);
+    assert.equal(countEmpty(image), 0, `${angle}°`);
+  }
+});
+
+// The angle comes after the turns and the flips, so a flip never changes the
+// way it turns, and a photo's EXIF orientation never changes anything.
+test("without a rect, every EXIF orientation × turn × flip × angle is the whole photo, as the geometry places it", async (t) => {
+  const s1 = { w: 120, h: 80 };
+  const photos = {};
+  const { dir, cropOne } = await library(t, photos);
+  const edits = [
+    { quarter_turns: 1 },
+    { flip_x: true },
+    { quarter_turns: 3, flip_y: true },
+    { quarter_turns: 2, flip_x: true, flip_y: true, free_angle: 10 },
+    { quarter_turns: 1, flip_x: true, free_angle: -20 },
+    { flip_y: true, free_angle: 10 },
+  ];
+  for (const tag of EXIF_TAGS) {
+    const id = `tag${tag}`;
+    photos[id] = await writePhoto(path.join(dir, `${id}.jpg`), { width: s1.w, height: s1.h, tag, pixel: quarters(s1.w, s1.h) });
+    // As every viewer shows it: the photo really is stored at that orientation.
+    const upright = await readPixels(await sharp(photos[id]).rotate().png().toBuffer());
+    assert.deepEqual([upright.width, upright.height], [s1.w, s1.h]);
+    for (const [x, y, colour] of [[8, 8, RED], [112, 8, GREEN], [8, 72, BLUE], [112, 72, YELLOW]]) {
+      assertNear(upright.at(x, y), colour, 45, `tag ${tag}: ${x},${y} upright`);
+    }
+    for (const args of edits) {
+      const label = `tag ${tag} ${JSON.stringify(args)}`;
+      const image = await readPixels((await cropOne(id, args)).path);
+      const { frames } = framesFor(args, s1);
+      assert.deepEqual({ w: image.width, h: image.height }, rasterize(frames).size, label);
+      const toContent = frames.P("S1n", "S3");
+      for (const [u, v, colour] of [
+        [0.25, 0.25, RED], [0.75, 0.25, GREEN], [0.25, 0.75, BLUE], [0.75, 0.75, YELLOW],
+        [0.45, 0.42, RED], [0.55, 0.42, GREEN], [0.45, 0.58, BLUE], [0.55, 0.58, YELLOW],
+      ]) {
+        const [x, y] = toContent([u, v]);
+        assertNear(image.at(Math.floor(x), Math.floor(y)).slice(0, 3), colour, 45, `${label}: ${u},${v}`);
+      }
+    }
+  }
+});
+
+test("the rect is of the turned photo; a turn goes round the circle", async (t) => {
+  const s1 = { w: 399, h: 601 };
+  const photos = {};
+  const { dir, cropOne } = await library(t, photos);
+  photos.a = await writePhoto(path.join(dir, "a.jpg"), { width: s1.w, height: s1.h, tag: 6, pixel: quarters(s1.w, s1.h) });
+  for (const [args, size, corner] of [
+    [{ quarter_turns: 1 }, [601, 399], BLUE],
+    [{ quarter_turns: -1 }, [601, 399], GREEN],
+    [{ quarter_turns: 4 }, [399, 601], RED],
+    [{ rect: { x: 0.5, y: 0.5, w: 0.5, h: 0.5 } }, [199, 300], YELLOW],
+    [{ rect: { x: 0, y: 0.5, w: 0.25, h: 0.5 }, quarter_turns: 1 }, [150, 199], YELLOW],
+    [{ rect: { x: 0.8, y: 0.8, w: 0.5, h: 0.5 } }, [80, 120], YELLOW], // past the edge: cut short
+  ]) {
+    const label = JSON.stringify(args);
+    const image = await readPixels((await cropOne("a", args)).path);
+    assert.deepEqual([image.width, image.height], size, label);
+    assertNear(image.at(8, 8), corner, 45, label);
+  }
+});
+
+test("a HEIC's free_angle turns the render the editor shows, by the render's own tag", async (t) => {
+  const s1 = { w: 399, h: 601 };
+  const mark = [110, 190];
+  const photos = {};
+  const asked = [];
+  let render;
+  const { dir, calls, cropOne } = await library(t, photos, {
+    transcodeToJpeg: async (file) => {
+      asked.push(file);
+      return render;
+    },
+    imageMetadata: { camera_make: "Canon", camera_model: "Canon EOS R6m2" },
+  });
+  render = await writePhoto(path.join(dir, "render.jpg"), { width: s1.w, height: s1.h, tag: 6, pixel: marked(...mark) });
+  photos.heic = path.join(dir, "IMG_1.HEIC");
+  fs.writeFileSync(photos.heic, "not something sharp reads");
+
+  const result = await cropOne("heic", { free_angle: 6 });
+  assert.deepEqual(asked, [photos.heic]);
+  assert.equal(path.extname(result.path), ".jpg");
+  assert.equal(path.dirname(result.path), path.join(dir, "derived"));
+  // Registered as a version of the HEIC, not of its render.
+  assert.deepEqual(calls.registered, [{ imagePath: result.path, originPath: photos.heic }]);
+  const [first, retry] = calls.saves;
+  assert.equal(calls.saves.length, 2);
+  assert.equal(first.sourcePath, photos.heic);
+  assert.deepEqual({ ...retry, exif: undefined }, { ...first, sourcePath: render, exif: undefined });
+
+  const image = await readPixels(result.path);
+  assert.deepEqual([image.width, image.height], [399, 601]);
+  const { frames } = framesFor({ free_angle: 6 }, s1);
+  assertNear(markCentre(image), frames.P("S1", "S3")(mark), 1.5, "the mark");
+  const meta = await sharp(result.path).metadata();
+  assert.equal(meta.orientation, 1);
+  assert.ok(meta.exif.includes("Canon EOS R6m2"), "the original's EXIF");
+});
+
+test("a photo that cannot be cut is its own error; the others go on", async (t) => {
+  const photos = {};
+  const { dir, calls, crop } = await library(t, photos);
+  photos.good = await writePhoto(path.join(dir, "good.jpg"), { width: 60, height: 40, pixel: quarters(60, 40) });
+  photos.gone = path.join(dir, "gone.jpg");
+  const { results } = await crop({ asset_ids: ["gone", "unknown", "good"], free_angle: 5 });
+  assert.deepEqual(results.map((row) => [row.source_asset_id, !!row.error]), [["gone", true], ["unknown", true], ["good", false]]);
+  assert.match(results[1].error, /unknown export asset/);
+  assert.equal(calls.registered.length, 1);
+  assert.ok(fs.existsSync(results[2].path));
+});
+
+test("a ratio goes to the sidecar; a rect or an angle does not mix with it; an angle of 0 is none", async (t) => {
+  const { calls, crop } = await library(t, { a: "/photos/a.jpg" });
+  const { results } = await crop({ asset_ids: ["a"], ratio: "4:3", gravity: "top" });
+  assert.equal(results[0].new_asset_id, "ratio");
+  assert.deepEqual(calls.derived, [{ assetId: "a", ratio: "4:3", gravity: "top" }]);
+  assert.match((await crop({ asset_ids: ["a"], ratio: "4:3", free_angle: 3 })).error, /mutually exclusive/);
+  assert.match((await crop({ asset_ids: ["a"], free_angle: 0, quarter_turns: 0 })).error, /Pass ratio, or rect/);
+  assert.equal(calls.derived.length, 1);
+  assert.deepEqual(calls.saves, []);
+});

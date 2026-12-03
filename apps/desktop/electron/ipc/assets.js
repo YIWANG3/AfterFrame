@@ -170,7 +170,7 @@ function register({ ipcMain, shell, dialog, BrowserWindow, commands, media: { ad
     if (!rawPath || !fs.existsSync(rawPath)) return null;
     const hdPath = options?.hdPath ? String(options.hdPath) : "";
     if (!options?.neutral && hdPath && fs.existsSync(hdPath)) {
-      const sharp = require("sharp");
+      const sharp = require("../sharp");
       const hdSize = await sharp(hdPath).metadata().catch(() => null);
       if (!fullRenderNeeded(hdSize, { width: options.width, height: options.height })) return { path: hdPath, full: false };
     }
@@ -193,7 +193,7 @@ function register({ ipcMain, shell, dialog, BrowserWindow, commands, media: { ad
         // XL DNG on Windows, whose LibRaw has no JPEG XL decoder).
         console.warn("[workspace:raw-edit-source] full render failed:", err?.message || err);
         if (!hdPath) return null;
-        const hdSize = await require("sharp")(hdPath).metadata().catch(() => null);
+        const hdSize = await require("../sharp")(hdPath).metadata().catch(() => null);
         return {
           path: hdPath, full: false, renderer: null, error: String(err?.message || err),
           width: hdSize?.width || null, height: hdSize?.height || null,

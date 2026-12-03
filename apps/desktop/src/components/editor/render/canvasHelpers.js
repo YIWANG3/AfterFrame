@@ -2,6 +2,7 @@
 // No React, no closures — all inputs are passed explicitly.
 
 import { fileName } from "../../../utils/format";
+import { affine, d4FromLegacy, d4Matrix, rotatedBounds } from "../../../../shared/editGeometry.mjs";
 import { exportExtension, mimeForExport } from "../../../../shared/formats.mjs";
 
 const PREVIEW_MAX_EDGE = 2200;
@@ -310,18 +311,28 @@ export function buildDepthMaskCanvas(depthCanvas, outW, outH, zPosition, feather
   return big;
 }
 
+// The photo with the user's flips and quarter turns: S1 → S2 in
+// shared/editGeometry.mjs. The matrix is whole numbers, so every pixel is
+// copied, none resampled.
 export function buildTransformedCanvas(source, width, height, rotationDeg, flipX, flipY) {
-  const radians = (rotationDeg * Math.PI) / 180;
-  const absCos = Math.abs(Math.cos(radians));
-  const absSin = Math.abs(Math.sin(radians));
+  const orient = d4FromLegacy({ quarterTurns: rotationDeg / 90, flipX, flipY });
+  const bounds = rotatedBounds(width, height, rotationDeg);
   const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(width * absCos + height * absSin));
-  canvas.height = Math.max(1, Math.round(width * absSin + height * absCos));
+  canvas.width = Math.max(1, bounds.width);
+  canvas.height = Math.max(1, bounds.height);
   const context = canvas.getContext("2d");
   context.imageSmoothingEnabled = true;
   context.imageSmoothingQuality = "high";
+  if (Number.isInteger(orient.q)) {
+    context.setTransform(...affine.toCanvas(d4Matrix(orient, width, height)));
+    context.drawImage(source, 0, 0, width, height);
+    return canvas;
+  }
+  // Not a quarter turn, so not in D4: only an agent's unchecked quarter_turns
+  // (agent/renderBridge.js) gets here. Turned by the angle it comes to, as
+  // ipc/saveFile.js does with the same number.
   context.translate(canvas.width / 2, canvas.height / 2);
-  context.rotate(radians);
+  context.rotate((rotationDeg * Math.PI) / 180);
   context.scale(flipX ? -1 : 1, flipY ? -1 : 1);
   context.drawImage(source, -width / 2, -height / 2, width, height);
   return canvas;
@@ -331,6 +342,14 @@ export function buildTransformedCanvas(source, width, height, rotationDeg, flipX
 // by `angleDeg` about the rect's centre — the editor's free-rotation model: the
 // crop box stays axis-aligned while the photo turns underneath it around the
 // box's centre. angle 0 is an exact integer blit (no resampling).
+//
+// That is S2 → S3 in shared/editGeometry.mjs, on a whole-pixel raster: with an
+// angle, what rasterize() gives as photoMatrix for the very rect passed in. The
+// saves pass one already rounded to pixels, whose centre is up to about a pixel
+// off the crop box's. It is issued as calls, not as that matrix: ctx.rotate works
+// in float32, so setTransform with Math.cos / Math.sin, or with the box's origin
+// folded into the translation, resamples a straightened photo to slightly
+// different pixels.
 export function cutRotatedCrop(source, rect, angleDeg = 0) {
   const w = Math.max(1, Math.round(rect.width));
   const h = Math.max(1, Math.round(rect.height));

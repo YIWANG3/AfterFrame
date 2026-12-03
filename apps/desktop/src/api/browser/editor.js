@@ -25,6 +25,10 @@ export const editorMethods = {
   },
   // No file import in the browser: its logo list stays empty.
   listPersonalLogos: async () => ({ logos: [] }),
+  // Nothing to identify: the browser decodes the file itself, whose blob URL
+  // is already one per photo and session, and its stored raster is not visible
+  // to the page. A caller keys on the path instead.
+  renditionInfo: async () => null,
   stickerList: async () => [],
   getTextImageStatus: async () => null,
 };

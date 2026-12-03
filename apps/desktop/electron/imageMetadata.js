@@ -10,7 +10,7 @@
 
 const path = require("node:path");
 const fs = require("node:fs");
-const sharp = require("sharp");
+const sharp = require("./sharp");
 
 const { buildExifPayload } = require("./exif");
 const {

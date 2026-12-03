@@ -188,6 +188,43 @@ test.describe("Seamless split", () => {
     await expect(window.getByTestId("split-output-dir")).toHaveAttribute("data-path", outDir);
   });
 
+  // The split cuts the plain photo, so a layer blocks it (the panel says so and
+  // its button is off). Enter used to go past that: it wrote panels without the
+  // text, registered them and reported success.
+  test("Enter exports nothing while a text layer blocks the split, and the panels once it is gone", async () => {
+    const panels = () => fs.readdirSync(tmp).filter((name) => name.startsWith("pano-fixture_split_0")).sort();
+    // Into the photo's own folder, where the tests above wrote no panel.
+    await window.getByTestId("split-subfolder").uncheck();
+    await expect(window.getByTestId("split-output-dir")).toHaveAttribute("data-path", tmp);
+    expect(panels()).toEqual([]);
+
+    await window.evaluate(() => window.__afterframeTest.addTextLayer("Not in the panels"));
+    await expect(window.getByTestId("split-blocked")).toHaveText("Apply or remove text, sticker and border layers before splitting.");
+    await expect(window.getByTestId("split-export")).toBeDisabled();
+    // Off the checkbox, which keeps Enter to itself as any field does.
+    await window.getByTestId("tool-split").click();
+    await window.keyboard.press("Enter");
+    // An export that had started would still be running, or be done and have
+    // written its panels: look in that order.
+    expect((await splitState(window)).exporting).toBe(false);
+    expect(panels()).toEqual([]);
+    await expect(window.getByTestId("split-blocked")).toBeVisible();
+    // The export itself refuses too, whoever calls it.
+    const blockedDir = path.join(tmp, "blocked");
+    expect(await window.evaluate((dir) => window.__afterframeTest.exportSplit(dir), blockedDir)).toBeNull();
+    expect(fs.existsSync(blockedDir)).toBe(false);
+
+    await window.evaluate(() => window.__afterframeTest.undo());
+    await expect(window.getByTestId("split-blocked")).toHaveCount(0);
+    await expect(window.getByTestId("split-export")).toBeEnabled();
+    await window.keyboard.press("Enter");
+    await expect.poll(panels, { timeout: 30_000 }).toEqual([
+      "pano-fixture_split_01.jpg", "pano-fixture_split_02.jpg", "pano-fixture_split_03.jpg",
+    ]);
+    await expect.poll(async () => (await splitState(window)).exporting, { timeout: 30_000 }).toBe(false);
+    await window.getByTestId("split-subfolder").check();
+  });
+
   test("a straightened photo still splits seamlessly", async () => {
     // Free angle set in the crop tool; the split region rotates about its own
     // centre and the export cuts the region once before slicing.

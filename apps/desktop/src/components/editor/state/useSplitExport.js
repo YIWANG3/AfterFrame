@@ -9,7 +9,9 @@
 //    chosen, or sharp cannot read the original (a HEIC, a PSD): slice a transformed
 //    full-resolution canvas here (graded once when there is a LUT) and save
 //    each panel blob.
-// Text/sticker/border layers are not supported (P1): the caller blocks export.
+// Text/sticker/border layers are not supported (P1): the caller says why in
+// getBlockedReason, and canExportSplit keeps every way in (the button, Enter,
+// the e2e backdoor) to the same conditions.
 
 import { useRef, useState } from "react";
 import api from "../../../api";
@@ -17,7 +19,7 @@ import {
   buildTransformedCanvas, canvasToBlob, cutRotatedCrop, getSourceDimensions,
   inferMimeType, releaseCanvasImage,
 } from "../render/canvasHelpers";
-import { panelBoundaries, regionToPixels } from "../splitMath";
+import { MIN_SPLIT_COUNT, panelBoundaries, regionToPixels } from "../splitMath";
 import { pathSeparator } from "../../../utils/format";
 import { parentDir, pathParts } from "../pathParts";
 import { pad2 } from "../../../utils/math";
@@ -38,6 +40,11 @@ export function canvasFallbackAllowed(sourcePath, sourceImage) {
   return SHARP_UNREADABLE_FAMILIES.has(formatFor(sourcePath)?.family) && !sourceImage?.downsampled;
 }
 
+// Whether the split can be exported now: nothing blocks it, there is a region
+// cut into at least two panels, and no export is running.
+export function canExportSplit({ blockedReason, region, count, exporting }) {
+  return !blockedReason && !exporting && !!region && count >= MIN_SPLIT_COUNT;
+}
 
 // The panels take the original's format where the browser can encode it,
 // else JPEG.
@@ -64,7 +71,7 @@ export function splitPanelPaths(saveBasePath, outputDir, subfolder, count) {
 
 export function useSplitExport({
   saveBasePath, sourcePath, sourceImageRef, nativeSaveSourcePathRef, editorStateRef,
-  getGrader, getCount, pushToast, t, onSaveComplete, joinFolder,
+  getGrader, getCount, getBlockedReason, pushToast, t, onSaveComplete, joinFolder,
 }) {
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState(null);
@@ -110,11 +117,12 @@ export function useSplitExport({
 
   // Resolves to the saved panel descriptors, or null when nothing was exported.
   async function exportSplit({ outputDir, subfolder = true } = {}) {
-    if (exportingRef.current) return null;
     const s = editorStateRef.current;
     const region = s.split?.rect;
     const count = getCount();
-    if (!region || !count || !saveBasePath) return null;
+    const blockedReason = getBlockedReason();
+    if (!canExportSplit({ blockedReason, region, count, exporting: exportingRef.current })) return null;
+    if (!saveBasePath) return null;
     const savePaths = splitPanelPaths(saveBasePath, outputDir, subfolder, count);
     exportingRef.current = true;
     setExporting(true);

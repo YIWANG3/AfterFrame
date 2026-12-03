@@ -129,6 +129,21 @@ export default function useWorkspace({ pushToast, onShowMissing } = {}) {
   // must not supersede it mid-way ("Selected N photos" with nothing selected).
   // User scope changes still win — they go through the effect, not this gate.
   const revealRef = useRef(null);
+  // Settles when the reveal in flight ends (holdReveal): a background
+  // refresh waits for it instead of superseding it (refreshAll).
+  const revealSettledRef = useRef(null);
+  function holdReveal(id) {
+    revealRef.current = id;
+    let settle;
+    revealSettledRef.current = new Promise((resolve) => { settle = resolve; });
+    return () => {
+      if (revealRef.current === id) revealRef.current = null;
+      settle();
+    };
+  }
+  async function revealSettled() {
+    while (revealRef.current && revealSettledRef.current) await revealSettledRef.current;
+  }
 
   const rawDirs = useMemo(
     () => roots.filter((item) => item.root_type === "raw").map((item) => item.path),
@@ -554,7 +569,7 @@ export default function useWorkspace({ pushToast, onShowMissing } = {}) {
       && requestId === browserRequestIdRef.current
       && scopeKeyOf(scopeRef.current) === startKey
       && typedQueryRef.current === startScope.query;
-    revealRef.current = navigationId;
+    const releaseReveal = holdReveal(navigationId);
     setBrowserLoading(true);
     setBrowserLoadingMore(false);
     try {
@@ -618,7 +633,7 @@ export default function useWorkspace({ pushToast, onShowMissing } = {}) {
       const title = t(inAllAssets ? "showInAllAssets.failed" : "relatedAsset.failed");
       if (isCurrent()) pushToast?.({ title, message: error.message, tone: "error", ttl: 6000 });
     } finally {
-      if (revealRef.current === navigationId) revealRef.current = null;
+      releaseReveal();
       if (requestId === browserRequestIdRef.current) setBrowserLoading(false);
     }
   }
@@ -633,7 +648,7 @@ export default function useWorkspace({ pushToast, onShowMissing } = {}) {
     installLoadedScope(target);
     const requestId = browserRequestIdRef.current + 1;
     browserRequestIdRef.current = requestId;
-    revealRef.current = requestId;
+    const releaseReveal = holdReveal(requestId);
     setBrowserLoading(true);
     try {
       const MAX_PAGES = 12; // bounded: scans at most MAX_PAGES * PAGE_SIZE assets
@@ -675,7 +690,7 @@ export default function useWorkspace({ pushToast, onShowMissing } = {}) {
       }
       return { found, missing: [...wanted] };
     } finally {
-      if (revealRef.current === requestId) revealRef.current = null;
+      releaseReveal();
       setBrowserLoading(false);
     }
   }
@@ -829,10 +844,20 @@ export default function useWorkspace({ pushToast, onShowMissing } = {}) {
   // rendered value would still be the old one. Every browse supersedes the
   // one before it, so there is no "force": a refresh always refetches.
   async function refreshAll({ preserveView = false, browse = true, scope: explicitScope = null } = {}) {
+    // A reveal in flight (show_in_app, a related photo) is loading the place
+    // it shows. Browsing now would supersede it and leave its selection
+    // undone, while the agent was told the photo is shown (an import's
+    // finish refresh landing during a show_in_app). Browse after it, in the
+    // place it opened, keeping what it selected.
+    let afterReveal = false;
+    if (browse && !explicitScope && revealRef.current) {
+      await revealSettled();
+      afterReveal = true;
+    }
     const target = explicitScope || scopeRef.current;
     // Issue the browse first: it is the answer the user is waiting for, and
     // the sidecar is serial.
-    const browsing = browse ? loadBrowser({ scope: target, preserveView }) : Promise.resolve();
+    const browsing = browse ? loadBrowser({ scope: target, preserveView: preserveView || afterReveal }) : Promise.resolve();
     const [nextInfo, nextSummary, nextRoots, nextImportTask, nextPreviewTask, nextEnrichmentTask] = await Promise.all([
       api.getInfo(),
       api.getSummary(),

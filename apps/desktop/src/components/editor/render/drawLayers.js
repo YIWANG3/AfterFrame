@@ -6,6 +6,7 @@
 import { drawScrim, hexToRgba } from "./canvasHelpers";
 import { textBgRadius } from "./frameBackdrop";
 import { getBgPadding, applyTextCase } from "../textState";
+import { drawWithShadows, stickerShadows, textShadows } from "./layerShadows";
 
 /**
  * Draw a list of text + sticker layers onto a canvas context.
@@ -55,15 +56,9 @@ function drawStickerLayer(ctx, scale, px, py, canvasWidth, layer, stickerImageCa
   ctx.translate(px, py);
   if (layer.rotation) ctx.rotate((layer.rotation * Math.PI) / 180);
   ctx.globalAlpha = (layer.opacity ?? 100) / 100;
-  if (layer.shadow) {
-    ctx.shadowColor = hexToRgba(layer.shadowColor, (layer.shadowOpacity ?? 60) / 100);
-    ctx.shadowBlur = (layer.shadowBlur || 0) * scale;
-    ctx.shadowOffsetX = (layer.shadowX || 0) * scale;
-    ctx.shadowOffsetY = (layer.shadowY || 0) * scale;
-  }
 
-  // Composite outline + sticker onto an offscreen canvas first, so the canvas-
-  // level shadow is applied to the COMBINED silhouette (not separate halos).
+  // Composite outline + sticker onto an offscreen canvas first, so the glow
+  // and the shadow are those of the COMBINED silhouette (not separate halos).
   const pad = Math.ceil(outlinePx) + 4;
   const offW = Math.ceil(widthPx + pad * 2);
   const offH = Math.ceil(heightPx + pad * 2);
@@ -97,25 +92,7 @@ function drawStickerLayer(ctx, scale, px, py, canvasWidth, layer, stickerImageCa
   }
   offCtx.drawImage(img, pad, pad, widthPx, heightPx);
 
-  // Outer glow — draw far off-canvas with the shadow offset pulling the halo
-  // back into place, so only the glow lands (no double-stamping the sticker).
-  // ctx.shadowOffset* is DEVICE-space while our draw offset is in the rotated
-  // local frame, hence the cos/sin correction.
-  if (layer.glow) {
-    const rad = (((layer.rotation || 0) % 360) * Math.PI) / 180;
-    const L = 100000;
-    ctx.save();
-    ctx.shadowColor = hexToRgba(layer.glowColor || "#ffd76a", (layer.glowOpacity ?? 80) / 100);
-    ctx.shadowBlur = (layer.glowBlur ?? 24) * scale;
-    ctx.shadowOffsetX = Math.cos(rad) * L;
-    ctx.shadowOffsetY = Math.sin(rad) * L;
-    for (let i = 0; i < (layer.glowIntensity ?? 2); i++) {
-      ctx.drawImage(off, -widthPx / 2 - pad - L, -heightPx / 2 - pad);
-    }
-    ctx.restore();
-  }
-
-  ctx.drawImage(off, -widthPx / 2 - pad, -heightPx / 2 - pad);
+  drawWithShadows(ctx, off, -widthPx / 2 - pad, -heightPx / 2 - pad, stickerShadows(layer, scale));
   ctx.restore();
 }
 
@@ -216,10 +193,9 @@ function drawTextLayer(ctx, scale, px, py, layer) {
     ctx.fill();
   }
 
-  // Stroke + fill on an offscreen canvas (no shadow), then blit to main with
-  // shadow enabled. Makes the shadow source = merged glyph silhouette
-  // (matches CSS text-shadow + paint-order). Otherwise the canvas-level shadow
-  // would only fall under the stroke ring (a hollow shape).
+  // Stroke + fill on an offscreen canvas, whose glow and shadow are drawn from
+  // the merged glyph silhouette (matches CSS text-shadow + paint-order), not
+  // from the stroke ring alone (a hollow shape).
   const strokeLW = (layer.strokeEnabled && layer.strokeWidth > 0) ? layer.strokeWidth * scale * 2 : 0;
   const padX = Math.ceil(strokeLW + 4);
   // Each line's glyphs can extend ~0.6em above/below the line's vertical
@@ -300,35 +276,8 @@ function drawTextLayer(ctx, scale, px, py, layer) {
     });
   }
 
-  // Paint onto the main canvas with shadow enabled.
   ctx.globalAlpha = layer.opacity / 100;
-  // Outer glow — same off-canvas trick as stickers (see drawStickerLayer).
-  if (layer.glow) {
-    const rad = (((layer.rotation || 0) % 360) * Math.PI) / 180;
-    const L = 100000;
-    ctx.save();
-    ctx.shadowColor = hexToRgba(layer.glowColor || "#ffd76a", (layer.glowOpacity ?? 80) / 100);
-    ctx.shadowBlur = (layer.glowBlur ?? 24) * scale;
-    ctx.shadowOffsetX = Math.cos(rad) * L;
-    ctx.shadowOffsetY = Math.sin(rad) * L;
-    for (let i = 0; i < (layer.glowIntensity ?? 2); i++) {
-      ctx.drawImage(off, alignOffsetX - offX - L, -offY);
-    }
-    ctx.restore();
-  }
-  if (layer.shadow) {
-    ctx.shadowColor = hexToRgba(layer.shadowColor, layer.shadowOpacity / 100);
-    ctx.shadowBlur = layer.shadowBlur * scale;
-    ctx.shadowOffsetX = layer.shadowX * scale;
-    ctx.shadowOffsetY = layer.shadowY * scale;
-  }
-  ctx.drawImage(off, alignOffsetX - offX, -offY);
-  if (layer.shadow) {
-    ctx.shadowColor = "transparent";
-    ctx.shadowBlur = 0;
-    ctx.shadowOffsetX = 0;
-    ctx.shadowOffsetY = 0;
-  }
+  drawWithShadows(ctx, off, alignOffsetX - offX, -offY, textShadows(layer, scale));
 
   ctx.restore();
 }

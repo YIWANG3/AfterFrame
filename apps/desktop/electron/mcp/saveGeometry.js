@@ -11,6 +11,11 @@
 // HEIC, ImageIO writes the container's irot into the render's tag, while the
 // HEIC's EXIF orientation is a note viewers ignore. The EXIF still comes from
 // the original, as the Pillow render (Windows, Linux) keeps only that tag.
+//
+// No geometry is worked out here: the arguments go to processAndSave as they
+// are, and it takes the orientation (../../shared/editGeometry.mjs) and the crop
+// from the tag and size of the file it was handed. Only that file's are right,
+// and which file it is isn't known until sharp has tried.
 
 const { TRANSCODE_RE } = require("../../shared/formats.mjs");
 

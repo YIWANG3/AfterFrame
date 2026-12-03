@@ -11,7 +11,7 @@ const crypto = require("crypto");
 const { spawn } = require("child_process");
 const { spawnSafely } = require("../../../electron/spawnSafely");
 const { writeJsonAtomic } = require("../../../electron/settingsStore");
-const sharp = require("sharp");
+const sharp = require("../../../electron/sharp");
 
 const THUMB_MAX_EDGE = 512;
 
