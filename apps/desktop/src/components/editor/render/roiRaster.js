@@ -34,7 +34,7 @@ const stepUp = (length) => Math.ceil(length / STEP - 1e-6) * STEP;
 // by a new Image, never by a new src.
 const sourceIds = new WeakMap();
 let lastSourceId = 0;
-function sourceId(source) {
+export function sourceId(source) {
   if (!sourceIds.has(source)) sourceIds.set(source, (lastSourceId += 1));
   return sourceIds.get(source);
 }
@@ -154,6 +154,18 @@ export function roiPaint(frames, { size }) {
 // rect on screen, its CSS box.
 export function roiRectInS2n(frames, box) {
   return affine.bbox(affine.quad(frames.M("S1", "S2n"), box));
+}
+
+// What the crop keeps, on that canvas: px of it, not rounded. `crop` is in fractions
+// of the turned photo (null: all of it), and the photo turns under it about its
+// middle, here as in the preview.
+export function roiContentRect(frames, plan, crop) {
+  const { size } = roiPaint(frames, plan);
+  const rect = roiRectInS2n(frames, plan.box);
+  const { x, y, width, height } = crop || { x: 0, y: 0, width: 1, height: 1 };
+  const kx = size.w / rect.w;
+  const ky = size.h / rect.h;
+  return { x: (x - rect.x) * kx, y: (y - rect.y) * ky, width: width * kx, height: height * ky };
 }
 
 // The two together, the raster's px → S2n: where on the turned photo a pixel of

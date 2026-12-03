@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  createRoiStore, paintRoi, planRoi, renderRoi, roiCovers, roiDisplayMatrix, roiGradeKey, roiPaint, roiRectInS2n, roiServes,
+  createRoiStore, paintRoi, planRoi, renderRoi, roiContentRect, roiCovers, roiDisplayMatrix, roiGradeKey, roiPaint,
+  roiRectInS2n, roiServes,
 } from "./roiRaster";
+import { contentRect, previewCutRect } from "./renderContent";
 import {
   affine, cropFits, d4Dims, d4MapNorm, geometryFromLegacy, makeFrames, mirrorGeometry, turnGeometry,
 } from "../../../../shared/editGeometry.mjs";
@@ -424,6 +426,67 @@ describe("roiRectInS2n", () => {
 
 // When a raster there is already does, and no other is made: it stays the picture
 // while the crop drifts, and nothing is made with every notch of the wheel.
+describe("roiContentRect", () => {
+  // The crop as the editor has it: its top left corner, fractions of the turned photo.
+  const normalized = ({ cx, cy, w, h }) => ({ x: cx - w / 2, y: cy - h / 2, width: w, height: h });
+
+  it("is the crop where the raster is shown, put back on the canvas it is turned into", () => {
+    for (const { patch, label } of CASES) {
+      const roi = plan(patch);
+      const frames = framesOf(patch);
+      const crop = normalized(patch.crop);
+      const rect = roiContentRect(frames, roi, crop);
+      const { matrix } = roiPaint(frames, roi);
+      const toPaint = affine.mul(matrix, affine.invert(roiDisplayMatrix(frames, roi)));
+      const corner = (fx, fy) => affine.apply(toPaint, [crop.x + fx * crop.width, crop.y + fy * crop.height]);
+      for (const [fx, fy] of [[0, 0], [1, 0], [1, 1], [0, 1], [0.5, 0.5]]) {
+        // Fractions of the raster: its px run to thousands.
+        const { w, h } = roiPaint(frames, roi).size;
+        const [x, y] = corner(fx, fy);
+        expectPoint([(rect.x + fx * rect.width) / w, (rect.y + fy * rect.height) / h], [x / w, y / h], `${label} ${fx},${fy}`);
+      }
+    }
+  });
+
+  it("lies inside the raster, where the crop is upright", () => {
+    for (const { patch, label } of CASES.filter((c) => !c.patch.angle)) {
+      const roi = plan(patch);
+      const frames = framesOf(patch);
+      const { w, h } = roiPaint(frames, roi).size;
+      const r = previewCutRect(roiContentRect(frames, roi, normalized(patch.crop)), w, h);
+      expect(r.x >= 0 && r.y >= 0 && r.x + r.width <= w && r.y + r.height <= h, label).toBe(true);
+    }
+  });
+
+  it("of a raster with the photo's own pixels is what the save cuts", () => {
+    let compared = 0;
+    for (const { patch, label } of CASES) {
+      const roi = plan(patch);
+      if (roi.scale !== 1) continue;
+      const frames = framesOf(patch);
+      const { w: W, h: H } = frames.s2;
+      const crop = normalized(patch.crop);
+      const place = roiRectInS2n(frames, roi.box); // of the raster on the turned photo
+      const { w, h } = roiPaint(frames, roi).size;
+      const r = previewCutRect(roiContentRect(frames, roi, crop), w, h, patch.angle);
+      const saved = contentRect(crop, W, H);
+      expect({ ...r, x: r.x + Math.round(place.x * W), y: r.y + Math.round(place.y * H) }, label).toEqual(saved);
+      compared += 1;
+    }
+    expect(compared).toBeGreaterThan(20);
+  });
+
+  it("is all of the canvas and more for the whole photo, which a raster of a part does not have", () => {
+    const patch = { crop: CROPS.wide };
+    const roi = plan(patch);
+    const frames = framesOf(patch);
+    const { w, h } = roiPaint(frames, roi).size;
+    const r = roiContentRect(frames, roi, null);
+    expect(r.x < 0 && r.y < 0 && r.x + r.width > w && r.y + r.height > h).toBe(true);
+    expect(r).toEqual(roiContentRect(frames, roi, { x: 0, y: 0, width: 1, height: 1 }));
+  });
+});
+
 describe("roiCovers and roiServes", () => {
   const source = new Photo();
   const at = (patch) => ({ roi: plan(patch, { source }), frames: framesOf(patch) });

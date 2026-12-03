@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildTransformedCanvas, cutRotatedCrop, getSourceDimensions, releaseCanvasImage } from "./canvasHelpers";
-import { contentRect, renderContent } from "./renderContent";
+import { contentRect, mixContent, previewContent, previewContentRect, previewCutRect, renderContent } from "./renderContent";
 import { recorder } from "./testing/recordingContext";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -122,5 +122,102 @@ describe("contentRect", () => {
     expect(contentRect({ x: 0.1313, y: 0.0777, width: 0.613, height: 0.557 }, 601, 399)).toEqual({ x: 79, y: 31, width: 368, height: 222 });
     expect(contentRect({ x: 0.5, y: 0.5, width: 0, height: 0 }, 601, 399)).toEqual({ x: 301, y: 200, width: 1, height: 1 });
     expect(contentRect({ x: 0.42, y: -0.06, width: 0.16, height: 1.12 }, 601, 399)).toEqual({ x: 252, y: -24, width: 96, height: 447 });
+  });
+});
+
+describe("previewContentRect", () => {
+  const cut = { x: 0.1313, y: 0.0777, width: 0.613, height: 0.557 };
+
+  it("is what the save cuts, for a crop inside the photo", () => {
+    for (const crop of [null, cut, { x: 0.5, y: 0.5, width: 0, height: 0 }]) {
+      expect(previewContentRect(crop, 601, 399)).toEqual(contentRect(crop, 601, 399));
+      expect(previewContentRect(crop, 601, 399, 7.3)).toEqual(contentRect(crop, 601, 399));
+    }
+  });
+
+  it("is moved back by the pixel that rounding put past the right and the bottom edge, and is of the same size", () => {
+    // From half a pixel to the edge: both its start and its length are rounded up.
+    const half = { x: 1100.5 / 2200, y: 600.5 / 1201, width: 1099.5 / 2200, height: 600.5 / 1201 };
+    expect(contentRect(half, 2200, 1201)).toEqual({ x: 1101, y: 601, width: 1100, height: 601 });
+    expect(previewContentRect(half, 2200, 1201)).toEqual({ x: 1100, y: 600, width: 1100, height: 601 });
+  });
+
+  it("ends inside the photo at every place a crop can end at its edge", () => {
+    for (let x = 0; x < 100; x += 1) {
+      const crop = { x: x / 137, y: x / 173, width: 1 - x / 137, height: 1 - x / 173 };
+      const r = previewContentRect(crop, 2201, 1467);
+      const saved = contentRect(crop, 2201, 1467);
+      expect([r.width, r.height]).toEqual([saved.width, saved.height]);
+      expect(r.x >= 0 && r.x + r.width <= 2201 && r.y >= 0 && r.y + r.height <= 1467, `${x}`).toBe(true);
+      expect(Math.abs(r.x - saved.x) <= 1 && Math.abs(r.y - saved.y) <= 1, `${x}`).toBe(true);
+    }
+  });
+
+  it("is left past the photo with an angle: the upright box of a straightened photo may be", () => {
+    const tall = { x: 0.42, y: -0.06, width: 0.16, height: 1.12 };
+    expect(previewContentRect(tall, 601, 399, 12)).toEqual({ x: 252, y: -24, width: 96, height: 447 });
+    expect(previewCutRect({ x: -3.2, y: 4.6, width: 50.4, height: 0.2 }, 60, 40, -5)).toEqual({ x: -3, y: 5, width: 50, height: 1 });
+  });
+});
+
+describe("previewContent", () => {
+  const rect = { x: 120, y: 40, width: 300, height: 200 };
+  // The calls made on fresh recording canvases, and the canvas that came back.
+  function cutOut(options) {
+    const r = recorder();
+    vi.stubGlobal("document", r.document);
+    const base = r.picture("base", 600, 400);
+    const graded = r.picture("graded", 600, 400);
+    const out = previewContent({ base, rect, ...options, graded: options.graded ? graded : null });
+    return { log: r.log, name: r.nameOf(out), size: [out.width, out.height] };
+  }
+  const draws = (log) => log.filter(([, method]) => method === "drawImage");
+
+  it("is the preview's own cut without a LUT, and at no strength", () => {
+    for (const options of [{ graded: false }, { graded: false, strength: 0.4 }, { graded: true, strength: 0 }]) {
+      const { log, name, size } = cutOut(options);
+      expect(draws(log)).toEqual([["c0.ctx", "drawImage", "base", 120, 40, 300, 200, 0, 0, 300, 200]]);
+      expect([name, size]).toEqual(["c0", [300, 200]]);
+    }
+  });
+
+  it("is the graded copy's cut at full strength", () => {
+    const { log, name } = cutOut({ graded: true });
+    expect(draws(log)).toEqual([["c0.ctx", "drawImage", "graded", 120, 40, 300, 200, 0, 0, 300, 200]]);
+    expect(name).toBe("c0");
+  });
+
+  it("is both cuts mixed in between: added, by their shares, and the cuts let go of", () => {
+    const { log, name, size } = cutOut({ graded: true, strength: 0.3 });
+    expect([name, size]).toEqual(["c2", [300, 200]]);
+    expect(zeroed(log).sort()).toEqual(["c0", "c1"]);
+    expect(log.filter(([on]) => on === "c2.ctx")).toEqual([
+      ["c2.ctx", "globalAlpha", 0.7],
+      ["c2.ctx", "drawImage", "c1", 0, 0],
+      ["c2.ctx", "globalCompositeOperation", "lighter"],
+      ["c2.ctx", "globalAlpha", 0.3],
+      ["c2.ctx", "drawImage", "c0", 0, 0],
+    ]);
+    expect(draws(log).slice(0, 2).map(([on, , of]) => [on, of])).toEqual([["c0.ctx", "graded"], ["c1.ctx", "base"]]);
+  });
+
+  it("straightens both the same way", () => {
+    const { log } = cutOut({ graded: true, strength: 0.5, freeAngle: 7 });
+    const of = (name) => log.filter(([on]) => on === `${name}.ctx`).map(([, ...call]) => call)
+      .map((call) => (call[0] === "drawImage" ? ["drawImage", ...call.slice(2)] : call));
+    expect(of("c0")).toEqual(of("c1"));
+    expect(of("c0")).toContainEqual(["rotate", (7 * Math.PI) / 180]);
+  });
+
+  it("the shares it mixes by come to one, so what is part transparent stays so by as much", () => {
+    for (const strength of [0.1, 0.25, 0.5, 0.9]) {
+      const r = recorder();
+      vi.stubGlobal("document", r.document);
+      const canvas = mixContent(r.picture("a", 7, 5), r.picture("b", 7, 5), strength);
+      expect([canvas.width, canvas.height]).toEqual([7, 5]);
+      const shares = r.log.filter(([, key]) => key === "globalAlpha").map(([, , v]) => v);
+      expect(shares).toHaveLength(2);
+      expect(shares[0] + shares[1]).toBe(1);
+    }
   });
 });

@@ -76,6 +76,7 @@ export function useLutTool({
   const [query, setQuery] = useState("");
   const [errors, setErrors] = useState({}); // id → code
   const [graded, setGraded] = useState(null); // { key, source, canvas, bytes, at }
+  const [failed, setFailed] = useState(null); // { key, source }: the grade that could not be made
   const [grading, setGrading] = useState(false);
   const [comparing, setComparing] = useState(false);
   const [thumbVersion, setThumbVersion] = useState(0);
@@ -203,6 +204,7 @@ export function useLutTool({
   const lutId = lut?.id || null;
   const gradeKey = open && lutId && previewSource ? lutId : null;
   useEffect(() => {
+    setFailed(null);
     if (!gradeKey) {
       setGraded(null);
       return undefined;
@@ -219,6 +221,7 @@ export function useLutTool({
       .catch((error) => {
         if (cancelled) return;
         setGraded(null);
+        setFailed({ key: gradeKey, source: previewSource });
         setErrors((e) => ({ ...e, [gradeKey]: errorCode(error) }));
       })
       .finally(() => { if (!cancelled) setGrading(false); });
@@ -230,6 +233,7 @@ export function useLutTool({
   const current = gradeKey && graded && graded.source === previewSource ? graded : null;
   const gradedPreview = current?.canvas || null;
   const gradedId = current?.key || null;
+  const gradedBytes = current?.bytes ?? null;
 
   // ── preview composition ─────────────────────────────────────────────────
   // The preview graded at full strength, turned like the photo, for the
@@ -241,6 +245,28 @@ export function useLutTool({
   }, [gradedPreview, discreteRotationDeg, flipX, flipY]);
   const strength = lut?.strength ?? 1;
   const shown = !!(lut && gradedTransformed && !comparing && strength > 0);
+
+  // Is the preview under the LUT that is chosen, if any: not while that one's grade
+  // is made and the last one's, or none, stands in. One that can't be made leaves the
+  // photo as it is, and there is nothing to wait for.
+  const gradeFailed = failed?.key === gradeKey && failed?.source === previewSource;
+  const gradeCurrent = !gradeKey || strength === 0 || gradedId === gradeKey || gradeFailed;
+  // Waits until it is (or the editor closes), for what is worked out from the photo
+  // as it is seen: a frame's colours. By then it is the last LUT chosen meanwhile.
+  const gradeWaitersRef = useRef(null); // resolvers; null when there is nothing to wait for
+  useLayoutEffect(() => {
+    if (gradeCurrent) return undefined;
+    const waiters = [];
+    gradeWaitersRef.current = waiters;
+    return () => {
+      gradeWaitersRef.current = null;
+      waiters.forEach((go) => go());
+    };
+  }, [gradeCurrent]);
+  const whenGraded = useCallback(() => new Promise((resolve) => {
+    if (gradeWaitersRef.current) gradeWaitersRef.current.push(resolve);
+    else resolve();
+  }), []);
 
   // ── the sharp raster ────────────────────────────────────────────────────
   // The raster over the preview, graded by the LUT the preview shows, from the
@@ -596,9 +622,9 @@ export function useLutTool({
     library, loading, importing, query, setQuery, groups, errors,
     refresh, select, browseTo, cursor, setStrength, importPaths, addFolder, relocateFolder, removeFolder,
     setLogMark, toggleFavorite, trash, view, setView,
-    gradedPreview, gradedId, grading, comparing, setComparing,
+    gradedPreview, gradedId, gradedBytes, grading, comparing, setComparing,
     gradedTransformed, shown, strength, base, grader, testApi,
-    gradedRoi,
+    gradedRoi, gradeCurrent, whenGraded,
     requestThumb, cancelThumb, thumbFor, thumbVersion, thumbAspect: thumbBase ? thumbBase.width / thumbBase.height : 1,
   };
 }

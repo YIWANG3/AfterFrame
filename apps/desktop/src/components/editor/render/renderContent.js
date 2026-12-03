@@ -1,21 +1,41 @@
 // The photo as an edit leaves it: its turns and flips, the crop cut out of it
 // (straightened), the LUT. Nothing around it and nothing on it: the margins,
 // the background and the layers go on after (composeArtboard, saveImage).
+//
+// renderContent makes it at the photo's own resolution, for a file. previewContent
+// makes it from pictures that are turned, and graded, already: the preview's.
 
 import { buildTransformedCanvas, cutRotatedCrop, getSourceDimensions, releaseCanvasImage } from "./canvasHelpers";
+
+const wholePixels = ({ x, y, width, height }) => ({
+  x: Math.round(x),
+  y: Math.round(y),
+  width: Math.max(1, Math.round(width)),
+  height: Math.max(1, Math.round(height)),
+});
 
 /** The crop in the pixels of a W×H photo, or the whole photo without one.
  *  Rounded exactly like the preview basis (getOutputDimensions/getContentDims)
  *  so both pipelines share pixels. */
 export function contentRect(crop, W, H) {
   return crop
-    ? {
-        x: Math.round(crop.x * W),
-        y: Math.round(crop.y * H),
-        width: Math.max(1, Math.round(crop.width * W)),
-        height: Math.max(1, Math.round(crop.height * H)),
-      }
+    ? wholePixels({ x: crop.x * W, y: crop.y * H, width: crop.width * W, height: crop.height * H })
     : { x: 0, y: 0, width: W, height: H };
+}
+
+/** A rect of a W×H picture as the preview cuts it: whole pixels, of the size
+ *  contentRect gives, and moved back by the pixel that rounding can put it past the
+ *  right or the bottom edge, where the cut would end in a transparent line. With an
+ *  angle it stays: the upright box of a straightened photo may reach past it. */
+export function previewCutRect(rect, W, H, freeAngle = 0) {
+  const r = wholePixels(rect);
+  if (freeAngle) return r;
+  return { ...r, x: Math.max(0, Math.min(r.x, W - r.width)), y: Math.max(0, Math.min(r.y, H - r.height)) };
+}
+
+/** contentRect for a cut the preview makes of a W×H picture. */
+export function previewContentRect(crop, W, H, freeAngle = 0) {
+  return previewCutRect(contentRect(crop, W, H), W, H, freeAngle);
 }
 
 /**
@@ -66,4 +86,43 @@ export async function renderContent({ sourceImage, quarterTurns, flipX, flipY, f
     canvas = graded;
   }
   return { canvas, rect, fullW, fullH };
+}
+
+/** Two cuts of one size, the photo's and the photo's graded by a LUT, mixed at the
+ *  LUT's `strength`: added, each by its share. What is part transparent stays so by
+ *  as much (one drawn over the other would cover more), as in the save's mix. */
+export function mixContent(baseCut, gradedCut, strength) {
+  const canvas = document.createElement("canvas");
+  canvas.width = baseCut.width;
+  canvas.height = baseCut.height;
+  const ctx = canvas.getContext("2d");
+  ctx.globalAlpha = 1 - strength;
+  ctx.drawImage(baseCut, 0, 0);
+  ctx.globalCompositeOperation = "lighter";
+  ctx.globalAlpha = strength;
+  ctx.drawImage(gradedCut, 0, 0);
+  return canvas;
+}
+
+/**
+ * The content cut out of a picture of the photo as it is turned and mirrored (its
+ * preview), straightened, and graded if there is a graded copy of that picture. The
+ * caller owns the canvas.
+ *
+ * @param {object} o
+ * @param {HTMLCanvasElement} o.base
+ * @param {HTMLCanvasElement|null} [o.graded]  `base` under the whole of the LUT
+ * @param {number} [o.strength]  the LUT's, 0..1
+ * @param {object} o.rect  what to cut, px of `base` (previewContentRect)
+ * @param {number} [o.freeAngle]
+ */
+export function previewContent({ base, graded = null, strength = 1, rect, freeAngle = 0 }) {
+  if (!graded || strength <= 0) return cutRotatedCrop(base, rect, freeAngle);
+  const gradedCut = cutRotatedCrop(graded, rect, freeAngle);
+  if (strength >= 1) return gradedCut;
+  const baseCut = cutRotatedCrop(base, rect, freeAngle);
+  const mixed = mixContent(baseCut, gradedCut, strength);
+  releaseCanvasImage(baseCut);
+  releaseCanvasImage(gradedCut);
+  return mixed;
 }
