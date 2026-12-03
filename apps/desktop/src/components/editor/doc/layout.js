@@ -6,7 +6,7 @@
 //
 // Every length is in R. The artboard is the plane (0, 0) to (size.w, size.h).
 
-import { walkNodes } from "../../../../shared/editDocument.mjs";
+import { LEAST, walkNodes } from "../../../../shared/editDocument.mjs";
 import { affine, makeFrames, placeBox, placeDriver, rasterize, stableHash } from "../../../../shared/editGeometry.mjs";
 import { aspectRatioOf, resolveCanvasPad } from "../imageMath";
 import { mockupById, resolveMockupSpec } from "../mockups";
@@ -54,7 +54,7 @@ const NO_MARGINS = Object.freeze({ top: 0, right: 0, bottom: 0, left: 0 });
 export function resolveArtboard(doc, env) {
   const [board] = doc.artboards;
   const context = contextOf(doc, env);
-  const base = context.isFixed ? fixed(board) : hug(board, context);
+  const base = context.isFixed ? fixed(context) : hug(board, context);
   const layout = { ...base, ...context.ids, derivedFill: board.fill?.kind === "derived", key: layoutKey(doc, env) };
   const { boxes, resolved, texts } = layOut(board, layout, context);
   return { ...layout, boxes, resolved, texts, ...scaleOf(board, layout, context) };
@@ -74,8 +74,8 @@ function hug(board, context) {
   const { s3 } = context.framesOf(driver);
   const content = contentOf(board, context);
   const mockups = mockupsOf(board, content, context);
-  const camera = cameraAround(board, mockups, context);
-  const pad = resolvePad(board.size, content, camera?.spec);
+  const camera = cameraAround(mockups, context);
+  const pad = resolvePad(context.size, content, camera?.spec);
   const body = camera ? mockupBodyPad(camera.asset, camera.spec, content.w, content.h) : NO_MARGINS;
   const frames = context.framesOf(driver, placeDriver({ s3, padTopLeft: pad }));
   const box = { x: pad.left, y: pad.top, ...content };
@@ -120,7 +120,8 @@ function mockupsOf(board, content, context) {
 }
 
 // The one the artboard goes around, if it is shown.
-function cameraAround({ size: { target } }, mockups, context) {
+function cameraAround(mockups, context) {
+  const { target } = context.size;
   return Object.hasOwn(mockups, target) && context.isShown(target) ? mockups[target] : null;
 }
 
@@ -141,7 +142,7 @@ function nativeSize(board, mockups, context) {
   if (!rendition) return { R3: null, pxPerR: null };
   const frames = makeFrames(driver.geometry, { s1: rendition });
   const saved = rasterize(frames, 1).size;
-  const spec = cameraAround(board, mockups, context)?.spec;
+  const spec = cameraAround(mockups, context)?.spec;
   const limit = spec ? mockupOutputScale(mockupById(spec.id), spec, saved.w, saved.h) : 1;
   return { R3: Math.min(frames.s3.w, frames.s3.h), pxPerR: Math.min(saved.w, saved.h) * limit };
 }
@@ -187,7 +188,7 @@ function layOut(board, layout, context) {
       if (!node.place) return null; // a cell's photo: its box is the cell's (collage@1)
       const size = sizeOf(node);
       const center = placedCentre(node, size, parent);
-      if (!(size.w > 0)) return boxOfNothing(node, boxAbout(center, size, node.rotation));
+      if (!(size.w >= LEAST)) return boxOfNothing(node, boxAbout(center, size, node.rotation));
       frames = context.framesOf(node, placeBox({ s3, center, width: size.w, rotation: node.rotation }));
     }
     for (const child of node.children) boxes[child.id] = attachedBox(withWords(child), frames);
@@ -225,10 +226,13 @@ function layOut(board, layout, context) {
     return boxOfRect(affine.bbox(corners.flat()));
   }
 
-  const BOX_OF = { image: imageBox, text: (node, parent) => placedBox(withWords(node), parent), shape: (_node, parent) => boxOfRect(parent), group: groupBox, instance: instanceBox };
+  const BOX_OF = new Map([
+    ["image", imageBox], ["text", (node, parent) => placedBox(withWords(node), parent)], ["shape", (_node, parent) => boxOfRect(parent)],
+    ["group", groupBox], ["instance", instanceBox],
+  ]);
   function layOutAll(nodes, parent) {
     for (const node of nodes) {
-      const box = Object.hasOwn(BOX_OF, node.type) && BOX_OF[node.type](node, parent);
+      const box = BOX_OF.get(node.type)?.(node, parent);
       if (box) boxes[node.id] = box;
     }
   }
@@ -322,12 +326,13 @@ function contextOf(doc, env) {
     if (node.source?.kind === "source") return { w: doc.sources[node.source.sid].s1Aspect, h: 1 };
     const logoRef = logoRefOfPicture(node);
     const size = (logoRef ? naturalSize(logoImage(logoNeed(logoRef, env, sidOf(node.source.bind)), env)) : env.pictureSize?.(node.source)) ?? node.natural;
-    return size?.w > 0 && size.h > 0 ? { w: size.w, h: size.h } : { w: 1, h: 1 };
+    return size?.w >= LEAST && size.h >= LEAST ? { w: size.w, h: size.h } : { w: 1, h: 1 };
   }
   const framesOf = (node, place = null) => makeFrames(node.geometry, { s1: shapeOf(node), place });
   return {
     env,
     ids: { driver: board.driver, sids },
+    size: ["hug", "fixed"].includes(board.size.mode) ? board.size : {}, // what another mode means by its members is not known
     isFixed: board.size.mode === "fixed" || !nodes.has(board.driver),
     instances: [...nodes.values()].filter((node) => node.type === "instance"),
     isShown,

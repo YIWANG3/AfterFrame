@@ -349,6 +349,7 @@ function* unsupportedIn(doc, capabilities = null) {
     if (node.type === "text" && hasUnknownToken(node.bind)) yield { reason: "unknown-token", at: `${path}.bind` };
     for (const [key, override] of Object.entries(node.type === "instance" && isPlain(node.overrides) ? node.overrides : {})) {
       if (hasUnknownToken(override?.bind)) yield { reason: "unknown-token", at: `${path}.overrides["${key}"].bind` };
+      if (override?.source != null && !SOURCE_KINDS.includes(override.source.kind)) yield { reason: "unknown-source", at: `${path}.overrides["${key}"].source` };
     }
     if (node.type === "image") yield* unsupportedInImage(node, path, lacks);
     // Only a mask something refers to has to be worked out.
@@ -421,8 +422,15 @@ function hasUnknownToken(bind) {
 const ANCHOR_SLACK = 1e-3;
 const REGION_SLACK = 1e-9;
 
-const isNumber = (value) => typeof value === "number" && Number.isFinite(value);
-const isPositive = (value) => isNumber(value) && value > 0;
+// As big as anything the layout reads may be, and as small as what it divides by:
+// past that its own numbers would be infinite, or nothing.
+const MOST = 1e9;
+export const LEAST = 1e-9;
+
+// NaN is let through, for checkFinite to refuse.
+const inRange = (value, least = -MOST) => typeof value === "number" && !(value < least || value > MOST);
+const isNumber = (value) => inRange(value) && !Number.isNaN(value);
+const isPositive = (value) => isNumber(value) && value >= LEAST;
 const isPair = (value) => isPlain(value) && isPositive(value.w) && isPositive(value.h);
 // { w, h } or "W:H" (imageMath.aspectRatioOf).
 const isRatio = (value) => isPair(value)
@@ -509,24 +517,37 @@ function checkTemplate(component, path, add) {
     return;
   }
   if (def[parts] != null) checkLists(def, [parts], `${path}.`, add);
+  const keys = new Set(def.canvas?.scrim ? ["scrim"] : []); // resolveInstance's name for the wash
   list(def[parts]).forEach((part, i) => {
     const at = `${path}.${parts}[${i}]`;
     if (!isPlain(part)) add(at, "not-an-object");
-    else if (format === BUILTIN_FRAME_FORMAT) checkElement(part, at, add);
+    else if (format === BUILTIN_FRAME_FORMAT) checkElement(part, at, { keys, add });
     else if (format === USER_FRAME_FORMAT) checkSavedLayer(part, at, add);
   });
   if (format === BUILTIN_FRAME_FORMAT) checkStops(def.canvas?.scrim, `${path}.canvas.scrim`, add);
 }
 
-function checkElement({ anchor, soloAnchor, style }, path, add) {
-  checkNumbers(anchor, ["inset", "dx", "dy"], `${path}.anchor`, add);
-  checkNumbers(soloAnchor, ["inset", "dx", "dy"], `${path}.soloAnchor`, add);
+// What an element makes is called by its key, which is of its own in the template.
+function checkElement(element, path, { keys, add }) {
+  const { key, anchor, soloAnchor, style } = element;
+  if (typeof key !== "string" || !key || keys.has(key)) add(`${path}.key`, "element-key");
+  keys.add(key);
+  for (const [field, at] of [["anchor", anchor], ["soloAnchor", soloAnchor]]) {
+    // A `v` is an edge's name, or how far down.
+    checkNumbers(at, ["inset", "dx", "dy", ...(typeof own(at, "v") === "number" ? ["v"] : [])], `${path}.${field}`, add);
+  }
   checkNumbers(style, ["size", "rotation", "tracking"], `${path}.style`, add);
+  checkStrings(element, ["content", "sep", "color"], path, add);
+  checkStrings(style, ["font"], `${path}.style`, add);
+  checkWeight(style, "weight", `${path}.style`, add);
 }
 
 function checkSavedLayer(layer, path, add) {
   checkMeasures(layer, path, add);
-  checkNumbers(layer, ["heightS"], path, add);
+  checkNumbers(layer, ["heightS", "naturalWidth", "naturalHeight"], path, add);
+  checkStrings(layer, ["stickerPath"], path, add);
+  checkStrings(layer.logoRef, ["id", "color"], `${path}.logoRef`, add);
+  checkBind(layer.tokenSource, `${path}.tokenSource`, add);
   checkNumbers(layer.sizeS, LAYER_SIZE_FIELDS.text, `${path}.sizeS`, add);
   if (layer.pin != null) for (const axis of AXES) if (layer.pin[axis] != null && !isSoundPin(layer.pin[axis], axis)) add(`${path}.pin.${axis}`, "place");
   if (layer.type === "overlay") checkStops(layer, path, add);
@@ -537,18 +558,49 @@ function checkStops(wash, path, add) {
   list(wash?.gradient?.stops).forEach((stop, i) => { if (!isPlain(stop)) add(`${path}.gradient.stops[${i}]`, "not-an-object"); });
 }
 
-// A number, where there is one. What is not finite is for checkFinite to refuse.
-function checkNumbers(holder, fields, path, add, { least = -Infinity } = {}) {
+// A number, where there is one.
+function checkNumbers(holder, fields, path, add, { least } = {}) {
   for (const field of fields) {
     const value = own(holder, field);
-    if (value != null && (typeof value !== "number" || value < least)) add(`${path}.${field}`, "bad-number");
+    if (value != null && !inRange(value, least)) add(`${path}.${field}`, "bad-number");
   }
+}
+
+// A text, where there is one. What is put into words, or looked up by, has to be
+// one: of another type it may be no word at all ({ toString: 1 }).
+function checkStrings(holder, fields, path, add) {
+  for (const field of fields) {
+    const value = own(holder, field);
+    if (value != null && typeof value !== "string") add(`${path}.${field}`, "not-a-string");
+  }
+}
+
+// A number, or a word CSS has for one.
+function checkWeight(holder, field, path, add) {
+  if (isObject(own(holder, field))) add(`${path}.${field}`, "font-weight");
 }
 
 // What a layer's box is worked out from, and its sizes. A picture may be of no size.
 function checkMeasures(layer, path, add, { turned = true } = {}) {
   checkNumbers(layer, [...(turned ? ["rotation"] : []), "tracking", "lineHeight", ...LAYER_SIZE_FIELDS.text], path, add);
   checkNumbers(layer, ["width", "height", "scale"], path, add, { least: 0 });
+  checkStrings(layer, ["text", "fontFamily"], path, add);
+  checkWeight(layer, "fontWeight", path, add);
+}
+
+// Where words come from. What this app has no words for is for hasUnknownToken.
+function checkBind(bind, path, add) {
+  checkStrings(bind, ["content", "from", "resolved"], path, add);
+  checkStrings(own(bind, "exif"), ["sep"], `${path}.exif`, add);
+}
+
+// Which logo a picture is, and in what colour. A source of another kind is not
+// looked into.
+function checkLogo({ source, tint }, path, add) {
+  checkStrings(tint, ["color"], `${path}.tint`, add);
+  if (source?.kind !== "brand-logo" && source?.kind !== "personal-logo") return;
+  checkStrings(source, ["bind", "key"], `${path}.source`, add);
+  checkStrings(source.logoRef, ["id"], `${path}.source.logoRef`, add);
 }
 
 // NaN and the infinities are written as null, so what is read again would be
@@ -603,7 +655,7 @@ function checkArtboard(board, path, { doc, transition, add }) {
 // Margins may be negative, but leave something of the photo's short edge (1 R).
 function isSoundPad(pad) {
   const { top, right, bottom, left } = isPlain(pad) ? pad : {};
-  return [top, right, bottom, left].every(isNumber) && top + bottom > -1 && left + right > -1;
+  return [top, right, bottom, left].every(isNumber) && 1 + top + bottom >= LEAST && 1 + left + right >= LEAST;
 }
 
 // What each mode is in.
@@ -611,7 +663,7 @@ const SCALE_FIELDS = { width: "px", "long-edge": "px", factor: "k" };
 
 function checkScale(scale, path, add) {
   const field = own(SCALE_FIELDS, own(scale, "mode"));
-  if (field && (typeof scale[field] !== "number" || scale[field] <= 0)) add(`${path}.${field}`, "export-scale");
+  if (field && !inRange(scale[field], LEAST)) add(`${path}.${field}`, "export-scale");
 }
 
 // Today's frame layers, as legacyFromDoc reads them.
@@ -676,6 +728,7 @@ function checkNode(node, parent, path, context) {
   if (node.blend !== "normal") add(`${path}.blend`, "blend");
   // The photo to hug has a rule of its own for how it is turned.
   if (["image", "text", "shape"].includes(node.type)) checkMeasures(node, path, add, { turned: node !== context.driver });
+  if (node.type === "text") checkBind(node.bind, `${path}.bind`, add);
   if (node.type === "image") checkImage(node, path, context);
   if (node.type === "instance") checkInstance(node, path, context);
   if (parent.type === "image") checkAttached(node, parent, path, context);
@@ -684,6 +737,8 @@ function checkNode(node, parent, path, context) {
 
 function checkImage(layer, path, { doc, add }) {
   if (layer.source?.kind === "source" && !own(doc.sources, layer.source.sid)) add(`${path}.source`, "source");
+  checkLogo(layer, path, add);
+  checkNumbers(layer.natural, ["w", "h"], `${path}.natural`, add);
   checkLists(layer, ["adjustments", "masks", "sourceVersions"], `${path}.`, add);
   checkItems(layer.adjustments, `${path}.adjustments`, "adjustment", add);
   checkItems(layer.masks, `${path}.masks`, "mask", add);
@@ -742,8 +797,11 @@ function checkInstance(node, path, { doc, images, taken, add }) {
   for (const [key, override] of Object.entries(isPlain(node.overrides) ? node.overrides : {})) {
     const at = `${path}.overrides["${key}"]`;
     checkMeasures(override, at, add);
+    checkBind(own(override, "bind"), `${at}.bind`, add);
+    checkLogo(override ?? {}, at, add);
     if (override?.place != null && !isSoundPlace(override.place)) add(`${at}.place`, "place");
   }
+  checkNumbers(own(node.params, "mockup"), ["exposure", "radius"], `${path}.params.mockup`, add);
   const { cells } = isPlain(node.slots) ? node.slots : {};
   if (cells != null && !isPlain(cells)) add(`${path}.slots.cells`, "not-an-object");
   for (const [slot, id] of slotsOf(node)) {

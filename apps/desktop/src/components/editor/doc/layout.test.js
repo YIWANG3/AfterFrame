@@ -456,13 +456,13 @@ describe("a node's box", () => {
     expect(sizeOfBox(boxIn(sticker({ width: 0.6, geometry: geometryFromLegacy({ quarterTurns: 1 }) })).box)).toEqual([near(0.6), near(0.9)]);
     const known = resolveArtboard(plain({ artboardChildren: [sticker({ height: 0.2, natural: null })] }), { ...env, pictureSize: () => ({ w: 400, h: 100 }) });
     expect(sizeOfBox(known.boxes.k)).toEqual([near(0.8), near(0.2)]);
-    expect(sizeOfBox(boxIn(sticker({ height: 0.2, natural: { w: 0, h: 0 } })).box)).toEqual([near(0.2), near(0.2)]);
+    for (const natural of [{ w: 0, h: 0 }, { w: 1e-300, h: 200 }, { w: 300, h: 1e-300 }]) expect(sizeOfBox(boxIn(sticker({ height: 0.2, natural })).box)).toEqual([near(0.2), near(0.2)]);
   });
 
   it("is a point for a picture of no size, and for what is on it", () => {
     const place = pin({ edge: "left", d: 0.3 }, { edge: "bottom", d: 0.2 });
     const source = { kind: "library", id: "ab" };
-    for (const size of [{ height: 0 }, { width: 0 }, { scale: 0 }, {}]) {
+    for (const size of [{ height: 0 }, { width: 0 }, { scale: 0 }, {}, { width: 1e-170 }]) {
       const doc = plain({ pad: PAD, artboardChildren: [
         createImageLayer({ id: "k", source, place, rotation: 20, natural: { w: 3, h: 2 }, ...size, children: [text({ anchor: { u: 0.1, v: 0.9 }, bind: { content: "{camera_model}", from: "driver", resolved: "" } })] }),
         text({ id: "after", place }),
@@ -1124,24 +1124,53 @@ describe("a document that is sound", () => {
   const around = structuredClone(fixture.framed);
   {
     const [board] = around.artboards;
-    const [photo, frame, sig] = board.children;
+    const [, frame, sig] = board.children;
+    around.sources.s2 = structuredClone(around.sources.s1); // without EXIF
     Object.assign(board, { size: { ...board.size, target: "frame", aspect: "4:5" }, export: { scale: { mode: "width", px: 1000 } } });
-    Object.assign(frame, { params: { mockup: { ...SCREEN } }, hidden: [], overrides: { model: { text: "X", rotation: 4, place: structuredClone(sig.place) }, logo: { height: 0.1 } } });
-    around.components["builtin:bar-id@1"].def.canvas.scrim = { gradient: { stops: [{ pos: 0, color: "#000000" }, { pos: 1, color: "#000000" }] } };
-    sig.bind = { exif: { fields: ["iso"], labeled: false }, from: "driver", resolved: "ISO 1" };
+    const place = () => structuredClone(sig.place);
+    const mine = { source: { kind: "personal-logo", key: "me", bind: "driver" }, tint: { color: "#141414" } };
+    const row = { exif: { fields: ["iso"], labeled: false, sep: " " }, content: null };
+    Object.assign(frame, {
+      params: { mockup: { ...SCREEN, exposure: 0, radius: 0 } }, hidden: [],
+      overrides: {
+        model: { text: "X", rotation: 4, fontFamily: "Outfit", fontWeight: 700, place: place() },
+        lens: { bind: { content: "{lens_model}", from: "driver", resolved: "RF" } },
+        logo: { height: 0.1, ...structuredClone(mine) },
+        row: { bind: structuredClone(row) },
+        mark: { natural: { w: 2, h: 1 }, geometry: { angle: 5 } },
+      },
+    });
+    const { def } = around.components["builtin:bar-id@1"];
+    def.canvas.scrim = { gradient: { stops: [{ pos: 0, color: "#000000" }, { pos: 1, color: "#000000" }] } };
+    def.elements.push(
+      { key: "row", type: "exif", fields: ["iso", "aperture"], labeled: true, sep: " ", anchor: { region: "left", h: "center", v: 0.5, dx: 0, dy: 0 }, style: { font: "mono", weight: 400, size: 0.02, tracking: 0, rotation: 90 } },
+      { key: "mark", type: "logo", variant: "wordmark", kind: "wordmark", strict: false, color: "#141414", anchor: { region: "full", h: "left", v: "top" }, soloAnchor: { h: "center", v: 0.5 }, style: { size: 0.05, rotation: 0 } },
+    );
+    Object.assign(sig, { bind: { ...structuredClone(row), from: "driver", resolved: "ISO 1" }, fontFamily: "Outfit", fontWeight: 400 });
     board.children.push(createGroup({ id: "g", children: [
-      createImageLayer({ id: "second", source: { ...photo.source }, width: 0.5, rotation: 3, place: structuredClone(sig.place), children: [text({ id: "t2", anchor: { u: 0, v: 0 }, lineHeight: 1.1, tracking: 0 })] }),
-      createImageLayer({ id: "logo", source: { kind: "brand-logo", logoRef: { variant: "wordmark" }, bind: "driver" }, height: 0.1, place: structuredClone(sig.place) }),
+      createImageLayer({ id: "second", source: { kind: "source", sid: "s2" }, width: 0.5, rotation: 3, place: place(), children: [text({ id: "t2", anchor: { u: 0, v: 0 }, lineHeight: 1.1, tracking: 0 })] }),
+      createImageLayer({ id: "logo", source: { kind: "brand-logo", logoRef: { variant: "wordmark", id: null }, bind: "driver" }, tint: { color: "#141414" }, height: 0.1, place: place() }),
+      createImageLayer({ id: "mine", ...structuredClone(mine), width: 0.1, place: place() }),
+      createImageLayer({ id: "sticker", source: { kind: "file", path: "/s.png" }, natural: { w: 200, h: 400 }, width: 0.1, place: place() }),
+      text({ id: "elsewhere", bind: { content: "{date}", from: "second", resolved: "2026.12.03" }, place: place() }),
     ] }));
   }
   const inMine = structuredClone(fixture.framed);
   {
     const saved = JSON.parse(JSON.stringify(componentFromUserTemplate(savedTemplate())));
+    saved.def.layers[1].fontWeight = "bold";
+    saved.def.layers[3].tokenSource = { exif: { fields: ["iso"], labeled: true, sep: " " } };
+    saved.def.layers[6].geometry = { angle: 5 };
     inMine.components = { [componentId(saved.def)]: saved };
     Object.assign(inMine.artboards[0].children[1], { component: componentId(saved.def), overrides: {}, hidden: [] });
   }
-  const JUNK = [null, undefined, -1, "x", "__proto__", [], {}];
-  const world = envOf(EXIF["Canon R5"], { renditions: { s1: { w: 4000, h: 6000 } } });
+  // Among them what is nothing in words, and numbers others cannot be made of.
+  const JUNK = [null, undefined, -1, 1e-170, 1e308, "x", "__proto__", [], {}, { toString: 1, valueOf: 1 }];
+  // Measuring puts a font in words, as the editor's does.
+  const world = envOf(EXIF["Canon R5"], {
+    renditions: { s1: { w: 4000, h: 6000 } },
+    measure: (words, font) => measure(words, font) + 0 * `${font.weight} "${font.family}"`.length,
+  });
 
   // Every member, at every place.
   function* changedOnce(value) {
@@ -1191,10 +1220,13 @@ describe("a document that is sound", () => {
 
   it.each([
     ["a size of another mode", (d) => { d.artboards[0].size = { mode: "infinite" }; }],
+    ["a size of another mode with margins, a ratio and a target of its own", (d) => { d.artboards[0].size = { mode: "infinite", pad: { top: "10%" }, aspect: { w: "x", h: {} }, target: { toString: 1 } }; }],
     ["no photo to hug in it", (d) => { Object.assign(d.artboards[0], { size: { mode: "infinite" }, driver: null }); }],
+    ["no photo to hug in a size with a ratio of its own", (d) => { Object.assign(d.artboards[0], { size: { mode: "infinite", aspect: { w: { toString: 1 }, h: 1 } }, driver: null }); }],
     ["a photo from nowhere", (d) => { delete d.artboards[0].children[0].source; }],
     ["a sticker from nowhere", (d) => { d.artboards[0].children[0].children[1].source = null; }],
-    ["a node of another type", (d) => { d.artboards[0].children.push({ id: "v", type: "video", blend: "normal" }, { id: "w", type: "__proto__", blend: "normal" }); }],
+    ["a template's logo the user took from nowhere", (d) => { d.artboards[0].children[1].overrides.logo = { source: { kind: "cloud", bind: { toString: 1 } }, tint: { color: "#141414" } }; }],
+    ["a node of another type", (d) => { d.artboards[0].children.push({ id: "v", type: "video", blend: "normal" }, { id: "w", type: "__proto__", blend: "normal" }, { id: "x", type: { toString: 1 }, blend: "normal" }); }],
     ["a group of another kind, without anything in it", (d) => { d.artboards[0].children.push({ id: "g", type: "group", kind: "boolean" }); }],
     ...["frame-builtin@2", "constructor", "toString", "__proto__"].map((format) => [`a template of format ${format}`, (d) => { Object.assign(d.components["builtin:bar-id@1"], { format, def: null }); }]),
     ["a text bound to what is no list", (d) => { d.artboards[0].children[2].bind = { exif: { fields: { 0: "iso" } }, from: "driver", resolved: "" }; }],

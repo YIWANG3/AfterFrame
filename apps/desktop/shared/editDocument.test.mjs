@@ -29,6 +29,8 @@ const slicesOver = (region, patch) => ({ kind: "row", aspectKey: "3:4", custom: 
 const BAR = "builtin:bar-id@1"; // the framed example's template
 const place = () => copy(node(EXAMPLES.framed, "sig").place);
 const text = (patch) => createTextLayer({ id: "x", place: { h: { edge: "left", d: 0 }, v: { edge: "top", d: 0 }, of: "parent" }, ...patch });
+const logo = (source, patch) => createImageLayer({ id: "x", source, height: 0.1, place: place(), ...patch });
+const NO_WORD = { toString: 1, valueOf: 1 }; // not a string, and none can be made of it
 const wash = (patch) => createShapeLayer({ id: "w", mode: "solid", color: "#000000", gradient: null, edge: "bottom", coverage: 1, ...patch });
 
 // ── The examples ─────────────────────────────────────────────────────────────
@@ -166,7 +168,44 @@ const BROKEN = [
   ["a template's element as far from the edge as a word", (d) => { d.components[BAR].def.elements[0].anchor.inset = "x"; }, `components["${BAR}"].def.elements[0].anchor.inset`, "bad-number"],
   ["a template's element of a size that is a table", (d) => { d.components[BAR].def.elements[0].style.size = {}; }, `components["${BAR}"].def.elements[0].style.size`, "bad-number"],
   ["a template's logo alone as far up as a word", (d) => { d.components[BAR].def.elements[2].soloAnchor = { dy: "x" }; }, `components["${BAR}"].def.elements[2].soloAnchor.dy`, "bad-number"],
+  ["a template's element as far down as no number goes", (d) => { d.components[BAR].def.elements[0].anchor.v = 1e300; }, `components["${BAR}"].def.elements[0].anchor.v`, "bad-number"],
+  ["two of a template's elements with one key", (d) => { d.components[BAR].def.elements[2].key = "model"; }, `components["${BAR}"].def.elements[2].key`, "element-key"],
+  ["a template's element without a key", (d) => { delete d.components[BAR].def.elements[1].key; }, `components["${BAR}"].def.elements[1].key`, "element-key"],
+  ["a template's element with an empty key", (d) => { d.components[BAR].def.elements[1].key = ""; }, `components["${BAR}"].def.elements[1].key`, "element-key"],
+  ["a template's element with a table for a key", (d) => { d.components[BAR].def.elements[1].key = NO_WORD; }, `components["${BAR}"].def.elements[1].key`, "element-key"],
+  ["a template's element called like its wash", (d) => { const { def } = d.components[BAR]; def.canvas.scrim = { gradient: { stops: [] } }; def.elements[0].key = "scrim"; }, `components["${BAR}"].def.elements[0].key`, "element-key"],
   ["a template's wash with nothing for a colour", (d) => { d.components[BAR].def.canvas.scrim = { gradient: { stops: [null, null] } }; }, `components["${BAR}"].def.canvas.scrim.gradient.stops[0]`, "not-an-object"],
+  ...["content", "sep", "color"].map((field) => [`a template's element with a list for its ${field}`, (d) => { d.components[BAR].def.elements[0][field] = ["x"]; }, `components["${BAR}"].def.elements[0].${field}`, "not-a-string"]),
+  ["a template's element in a font called by a table", (d) => { d.components[BAR].def.elements[0].style.font = NO_WORD; }, `components["${BAR}"].def.elements[0].style.font`, "not-a-string"],
+  ["a template's element as heavy as a list", (d) => { d.components[BAR].def.elements[0].style.weight = [400]; }, `components["${BAR}"].def.elements[0].style.weight`, "font-weight"],
+  ["a text of what is no words", (d) => { node(d, "sig").text = NO_WORD; }, "artboards[0].children[2].text", "not-a-string"],
+  ["a text of a number", (d) => { node(d, "t1").text = 5; }, "artboards[0].children[0].children[0].text", "not-a-string"],
+  ["a text in a font called by a list", (d) => { node(d, "sig").fontFamily = ["Outfit"]; }, "artboards[0].children[2].fontFamily", "not-a-string"],
+  ["a text as heavy as a table", (d) => { node(d, "sig").fontWeight = NO_WORD; }, "artboards[0].children[2].fontWeight", "font-weight"],
+  ...["content", "from", "resolved"].map((field) => [`a binding with a table for its ${field}`, (d) => { node(d, "sig").bind = { content: "{date}", from: "driver", resolved: "", [field]: NO_WORD }; }, `artboards[0].children[2].bind.${field}`, "not-a-string"]),
+  ["a binding to EXIF set apart by a number", (d) => { node(d, "sig").bind = { exif: { fields: ["iso"], labeled: false, sep: 5 }, from: "driver", resolved: "" }; }, "artboards[0].children[2].bind.exif.sep", "not-a-string"],
+  ["a template's text the user made no words of", (d) => { node(d, "frame").overrides.model.text = NO_WORD; }, 'artboards[0].children[1].overrides["model"].text', "not-a-string"],
+  ["a template's text the user bound to no photo", (d) => { node(d, "frame").overrides.model = { bind: { content: "{date}", from: {}, resolved: "" } }; }, 'artboards[0].children[1].overrides["model"].bind.from', "not-a-string"],
+  ["a template's logo the user put in no colour", (d) => { node(d, "frame").overrides.logo = { tint: { color: [] } }; }, 'artboards[0].children[1].overrides["logo"].tint.color', "not-a-string"],
+  ["a template's logo the user made one of theirs of no name", (d) => { node(d, "frame").overrides.logo = { source: { kind: "personal-logo", key: {} } }; }, 'artboards[0].children[1].overrides["logo"].source.key', "not-a-string"],
+  ["a camera's logo of no photo", (d) => { board(d).children.push(logo({ kind: "brand-logo", logoRef: {}, bind: NO_WORD })); }, "artboards[0].children[3].source.bind", "not-a-string"],
+  ["a camera's logo that says it is one of mine, of no name", (d) => { board(d).children.push(logo({ kind: "brand-logo", logoRef: { source: "personal", id: {} }, bind: "driver" })); }, "artboards[0].children[3].source.logoRef.id", "not-a-string"],
+  ["one of my logos called by a number", (d) => { board(d).children.push(logo({ kind: "personal-logo", key: 5 })); }, "artboards[0].children[3].source.key", "not-a-string"],
+  ["a logo in no colour there is", (d) => { board(d).children.push(logo({ kind: "personal-logo", key: "me" }, { tint: { color: 5 } })); }, "artboards[0].children[3].tint.color", "not-a-string"],
+  ["a picture of a shape that is words", (d) => { node(d, "k1").natural = { w: "300", h: 100 }; }, "artboards[0].children[0].children[1].natural.w", "bad-number"],
+  ["a camera lit by a table", (d) => { node(d, "frame").params.mockup = { id: "auto", exposure: {} }; }, "artboards[0].children[1].params.mockup.exposure", "bad-number"],
+  ["a camera's corners round by a word", (d) => { node(d, "frame").params.mockup = { id: "auto", radius: "x" }; }, "artboards[0].children[1].params.mockup.radius", "bad-number"],
+  // Numbers nothing can be drawn at.
+  ["margins no artboard goes to", (d) => { board(d).size.pad.top = 1e300; }, "artboards[0].size.pad", "pad"],
+  ["margins that leave next to nothing of the photo's height", (d) => { board(d).size.pad.bottom = -1 + 1e-12; }, "artboards[0].size.pad", "pad"],
+  ["margins that leave next to nothing of its width", (d) => { Object.assign(board(d).size.pad, { left: -0.5, right: -0.5 + 1e-12 }); }, "artboards[0].size.pad", "pad"],
+  ["a crop of next to nothing", (d) => { photo(d).geometry.crop.w = 1e-300; }, "artboards[0].children[0].geometry", "geometry"],
+  ["a photo of next to no shape", (d) => { d.sources.s1.s1Aspect = 1e-300; }, 'sources["s1"].s1Aspect', "s1-aspect"],
+  ["a place further from its edge than anything is", (d) => { node(d, "sig").place.h.d = -1e300; }, "artboards[0].children[2].place", "place"],
+  ["a text of a size there is none of", (d) => { node(d, "sig").fontSize = 1e300; }, "artboards[0].children[2].fontSize", "bad-number"],
+  ["a text turned further than a turn can be told from", (d) => { node(d, "sig").rotation = -1e300; }, "artboards[0].children[2].rotation", "bad-number"],
+  ["an export of next to nothing", (d) => { board(d).export.scale = { mode: "factor", k: 1e-300 }; }, "artboards[0].export.scale.k", "export-scale"],
+  ["an export wider than anything is", (d) => { board(d).export.scale = { mode: "width", px: 1e300 }; }, "artboards[0].export.scale.px", "export-scale"],
   ...[
     ["a size that is a word", { type: "text", sizeS: { fontSize: "x" } }, ".sizeS.fontSize", "bad-number"],
     ["a size of its style that is a word", { type: "text", shadowBlur: "x" }, ".shadowBlur", "bad-number"],
@@ -174,6 +213,14 @@ const BROKEN = [
     ["a turn that is a table", { type: "sticker", rotation: {} }, ".rotation", "bad-number"],
     ["a pin that is none", { type: "text", pin: { h: { edge: "left", d: 0 }, v: { edge: "bottom" } } }, ".pin.v", "place"],
     ["nothing for a colour of its wash", { type: "overlay", gradient: { stops: [{ pos: 0 }, null] } }, ".gradient.stops[1]", "not-an-object"],
+    ["words that are none", { type: "text", text: NO_WORD }, ".text", "not-a-string"],
+    ["a picture's path that is a number", { type: "sticker", stickerPath: 5 }, ".stickerPath", "not-a-string"],
+    ["a picture as wide as a table", { type: "sticker", naturalWidth: {} }, ".naturalWidth", "bad-number"],
+    ["a picture as high as a word", { type: "sticker", naturalHeight: "9" }, ".naturalHeight", "bad-number"],
+    ["one of my logos called by a number", { type: "sticker", logoRef: { source: "personal", id: 5, color: null } }, ".logoRef.id", "not-a-string"],
+    ["a logo in no colour there is", { type: "sticker", logoRef: { variant: "wordmark", color: {} } }, ".logoRef.color", "not-a-string"],
+    ["an EXIF row set apart by a table", { type: "text", tokenSource: { exif: { fields: ["iso"], sep: {} } } }, ".tokenSource.exif.sep", "not-a-string"],
+    ["a template's token that is a list", { type: "text", tokenSource: { content: ["{date}"] } }, ".tokenSource.content", "not-a-string"],
   ].map(([what, layer, at, code]) => [
     `a template of the user's with ${what}`, (d) => { Object.assign(d.components[BAR], { format: "frame-user@1", def: { layers: [layer] } }); }, `components["${BAR}"].def.layers[0]${at}`, code,
   ]),
@@ -280,6 +327,10 @@ test("sound: what looks like one of those and is not", () => {
     ["an export in what another mode is in", (d) => { board(d).export.scale = { mode: "native", px: "x", k: {} }; }],
     ["a sticker of no size, and one that has not said", (d) => { node(d, "k1").scale = 0; photo(d).children.push(createImageLayer({ id: "x", anchor: { u: 0, v: 0 }, source: { kind: "file", path: "/s.png" } })); }],
     ["a number of nothing", (d) => { Object.assign(node(d, "sig"), { lineHeight: null, tracking: null, shadowX: -4 }); node(d, "frame").overrides.model = { fontSize: null, place: null, rotation: -4 }; }],
+    ["what a template's element leaves out, and one called like the wash it does not have", (d) => { const { elements } = d.components[BAR].def; Object.assign(elements[0], { key: "scrim", content: null, sep: null, color: null, style: { font: null, weight: null } }); elements[1].anchor.v = 0.4; }],
+    ["words that are left out, and weights there are", (d) => { Object.assign(node(d, "sig"), { text: null, fontFamily: null, fontWeight: "bold" }); Object.assign(node(d, "t1"), { fontWeight: null, bind: { exif: { fields: ["iso"], labeled: false, sep: null }, from: null, resolved: null } }); }],
+    ["a logo of no colour, a picture that has not said its shape, and a source of another kind", (d) => { board(d).children.push(logo({ kind: "personal-logo", key: "me", bind: null }, { tint: { color: null }, natural: { w: 0, h: 0 } }), logo({ kind: "cloud", key: 5, bind: {} }, { id: "other" })); }],
+    ["a picture of next to no size", (d) => { board(d).children.push(createImageLayer({ id: "x", source: { kind: "source", sid: "s1" }, width: 1e-300, place: place() })); }],
     ["a pin of a template of the user's that is left out", (d) => { Object.assign(d.components[BAR], { format: "frame-user@1", def: { layers: [{ type: "text", pin: { h: null } }, { type: "text", pin: null, sizeS: null }] } }); }],
     ["a crop wider than its picture, turned: on a 3:2 picture it fits", (d) => { Object.assign(node(d, "k1").geometry, { angle: 30, crop: { cx: 0.5, cy: 0.5, w: 1.1, h: 0.1 } }); }],
   ];
@@ -349,6 +400,7 @@ const READ_ONLY = [
   ["a template with a text that is a list", (d) => { d.components[BAR].def.elements[0].content = ["{weather}"]; }, "unknown-token", `components["${BAR}"].def.elements[0].content`],
   ["a template of the user's with a text of another token", (d) => { Object.assign(d.components["builtin:bar-id@1"], { format: "frame-user@1", def: { layers: [{ type: "overlay" }, { type: "text", tokenSource: { content: "{weather}" } }] } }); }, "unknown-token", 'components["builtin:bar-id@1"].def.layers[1].tokenSource'],
   ["a template's text the user bound to another token", (d) => { node(d, "frame").overrides.model = { bind: { content: "{weather}", from: "driver", resolved: "" } }; }, "unknown-token", 'artboards[0].children[1].overrides["model"].bind'],
+  ["a template's logo the user took from another kind of source", (d) => { node(d, "frame").overrides.logo = { source: { kind: "cloud", id: "x" } }; }, "unknown-source", 'artboards[0].children[1].overrides["logo"].source'],
   ["an export size of another kind", (d) => { board(d).export.scale = { mode: "megapixels", mp: 12 }; }, "unsupported", "artboards[0].export.scale.mode"],
   ["slices of another kind", (d) => { board(d).slices = { kind: "grid" }; }, "unsupported", "artboards[0].slices.kind"],
   ["a blend mode", (d) => { node(d, "sig").blend = "multiply"; }, "unsupported", "artboards[0].children[2].blend"],

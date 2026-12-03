@@ -338,7 +338,7 @@ function textNode(layer, { text, bind }, ctx) {
 
 function pictureNode(layer, ctx) {
   const { stickerPath: _path, naturalWidth: _w, naturalHeight: _h, sourceLabel: _label, logoRef: _ref, ...style } = styleOf(layer, ctx);
-  return createImageLayer(style);
+  return createImageLayer({ ...style, geometry: null }); // a layer of a template is not cropped
 }
 
 function logoNode(layer, { image, natural, source, tint, name = null }, ctx) {
@@ -381,7 +381,10 @@ function chosenPicture(picture, override) {
   return source ? { source, tint } : { ...picture, ...(tint ? { tint } : null) };
 }
 
-const needOf = (picture, ctx, style) => logoNeed(logoRefOfPicture(picture), ctx.env, sidOf(picture.source.bind, ctx), style);
+function needOf(picture, ctx, style) {
+  const ref = logoRefOfPicture(picture);
+  return ref && logoNeed(ref, ctx.env, sidOf(picture.source.bind, ctx), style);
+}
 
 // The logo a template has in a place on this photo, or the one the user chose for
 // it: { source, tint, variant, image }, the image null when there is none.
@@ -393,9 +396,9 @@ function logoOf(picture, override, ctx, style) {
 
 // ── What the user changed ────────────────────────────────────────────────────
 
-// What says which node it is; and a text's words and a logo's picture, which are
-// the user's already.
-const NOT_OVER = new Set(["id", "type", "element", "text", "bind", "source", "tint"]);
+// What says which node it is; a text's words and a logo's picture, which are the
+// user's already; and the shape that picture has.
+const NOT_OVER = new Set(["id", "type", "element", "text", "bind", "source", "tint", "natural", "geometry"]);
 
 // Like the node, a change is in the artboard's lengths, wherever the node goes. A
 // wash covers the photo and goes nowhere.
