@@ -109,7 +109,7 @@ function buildEditorTestApi(h, latest) {
     },
     addTextLayer: (text) => h.addTextLayer(text),
     setTestLayers: (next) => h.commitLayers(next),
-    loadTestDepth: (path) => h.loadDepthFromPath(path),
+    loadTestDepth: (path) => h.adoptDepthField(path),
     getLayerCount: () => h.layers.length,
     getTool: () => h.tool,
     setTool: (t) => h.setTool(t),

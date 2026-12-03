@@ -134,7 +134,6 @@ export default function TextCanvas({
   onLayersCommit = null,
   tool,
   depthFieldCanvas,
-  depthFieldVersion,
   depthFeather = 0.08,
   backgroundPanRect = null,
   onBackgroundPointerDown = null,
@@ -321,9 +320,9 @@ export default function TextCanvas({
   // The dep lists ARE the invalidation keys: a fresh Map whenever any of them
   // changes, nothing read inside — hence the "unnecessary dependency" opt-outs.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const alphaCache = useMemo(() => new Map(), [depthFieldCanvas, depthFieldVersion, depthFeather]);
+  const alphaCache = useMemo(() => new Map(), [depthFieldCanvas, depthFeather]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const urlCache = useMemo(() => new Map(), [depthFieldCanvas, depthFieldVersion, depthFeather, geomKey]);
+  const urlCache = useMemo(() => new Map(), [depthFieldCanvas, depthFeather, geomKey]);
   const getMaskUrl = useCallback((zPosition) => {
     if (!depthFieldCanvas || zPosition == null || zPosition >= 1) return null;
     const uKey = `${zPosition.toFixed(3)}|${geomKey}`;
@@ -356,7 +355,7 @@ export default function TextCanvas({
     const url = out.toDataURL();
     urlCache.set(uKey, url);
     return url;
-  }, [depthFieldCanvas, depthFieldVersion, depthFeather, alphaCache, urlCache, geomKey, depthMaskGeom]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [depthFieldCanvas, depthFeather, alphaCache, urlCache, geomKey, depthMaskGeom]);
 
   if ((tool !== "text" && tool !== "frame") || !imageRect) return null;
 
