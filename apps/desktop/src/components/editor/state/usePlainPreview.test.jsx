@@ -54,7 +54,7 @@ beforeEach(() => {
   strict = false;
   inChild = null;
   root = createRoot(container);
-  props = { open: true, base: picture("base"), crop: CROP };
+  props = { open: true, base: picture("base"), gradeCurrent: true, crop: CROP };
 });
 afterEach(async () => {
   await act(async () => root.unmount());

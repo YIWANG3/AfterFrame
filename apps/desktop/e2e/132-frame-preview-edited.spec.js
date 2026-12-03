@@ -35,6 +35,10 @@ const DETAIL_SIZE = [6000, 4000];
 const STRIPES = [60, 200];
 // The photo the depth map lies over: darker on the left half, as the map is.
 const STEP = [100, 156];
+// The photo light at its foot, up to this row. The corner of it that is seen is, level;
+// straightened, what is seen there is from above the row, where it would be under it
+// on the photo as it was.
+const HORIZON = 750;
 // The dark photo, light once it is inverted, and the camera it is from.
 const DARK = 40;
 const INVERTED = 255 - DARK;
@@ -45,6 +49,7 @@ const CAMERA = {
 
 let ctx;
 let tmp;
+let logo; // of mine, of one colour
 const photos = {};
 const state = () => ctx.window.evaluate(() => window.__afterframeTest.getState());
 const artboardState = () => ctx.window.evaluate(() => window.__afterframeTest.getArtboard());
@@ -55,6 +60,10 @@ async function rendered() {
   await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
   return state();
 }
+
+const twoFrames = () => ctx.window.evaluate(() => new Promise((done) => {
+  requestAnimationFrame(() => requestAnimationFrame(() => done()));
+}));
 
 async function writePhoto(name, width, height, channels, at, exif = null) {
   const pixels = Buffer.alloc(width * height * channels);
@@ -172,6 +181,14 @@ async function saved(name) {
   return picture(file);
 }
 
+// My logo into the frame of a photo that has none of mine: the colour it is given.
+async function addLogo() {
+  await ctx.window.locator(`[data-my-logo="${logo.id}"] > button`).first().click();
+  const mine = async () => (await state()).layers.filter((l) => l.logoRef?.source === "personal").map((l) => l.logoRef.color);
+  await expect.poll(async () => (await mine()).length, { timeout: 10_000 }).toBe(1);
+  return (await mine())[0];
+}
+
 // A template's thumbnail in the Frame tool, as it is now.
 async function thumbnail(template) {
   const src = await ctx.window.locator(`[data-frame-template="${template}"] img`).getAttribute("src", { timeout: 30_000 });
@@ -240,6 +257,12 @@ test.beforeAll(async () => {
   ));
   await writePhoto("step", W, H, 1, (x) => STEP[x < W / 2 ? 0 : 1]);
   await writePhoto("detail", ...DETAIL_SIZE, 1, (x, y) => STRIPES[(x + y) % 4 < 2 ? 0 : 1]);
+  await writePhoto("horizon", W, H, 1, (x, y) => (y < HORIZON ? 30 : 225));
+
+  const svg = path.join(tmp, "Studio Mark.svg");
+  fs.writeFileSync(svg, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 80"><rect x="10" y="10" width="220" height="60" fill="#1d4ed8"/></svg>');
+  ({ logo } = await ctx.window.evaluate((p) => window.mediaWorkspace.importPersonalLogo(p), svg));
+  expect(logo.tintable).toBe(true);
 });
 
 test.afterAll(async () => {
@@ -331,6 +354,15 @@ test("the templates' thumbnails are of the straightened photo", async () => {
   }
 });
 
+for (const [what, color] of [["level", "#141414"], ["straightened", "#ffffff"]]) {
+  test(`a logo on the photo is black or white by what is behind it: ${what}`, async () => {
+    await open(photos.horizon);
+    if (what === "straightened") await straighten();
+    await pickTool("frame");
+    expect(await addLogo()).toBe(color);
+  });
+}
+
 // ── The frame's text is no part of the photo ─────────────────────────────────
 
 test("the blurred margins are of the photo alone, whatever is written on it", async () => {
@@ -384,9 +416,7 @@ test.describe("under a LUT", () => {
   const lutState = () => ctx.window.evaluate(() => window.__afterframeTest.getLutState());
   const strength = (value) => ctx.window.getByTestId("lut-strength").fill(String(value));
 
-  // My logo, of one colour, and the dark photo with what its camera says of itself.
-  let logo;
-  let dark;
+  let dark; // the photo, with what its camera says of itself
 
   test.beforeAll(async () => {
     const pack = path.join(tmp, "Frame Preview Pack");
@@ -401,11 +431,6 @@ test.describe("under a LUT", () => {
     write("Invert", (c) => c.map((v) => 1 - v));
     const { imported } = await ctx.window.evaluate((p) => window.mediaWorkspace.importLuts([p]), pack);
     expect(imported).toHaveLength(2);
-
-    const svg = path.join(tmp, "Studio Mark.svg");
-    fs.writeFileSync(svg, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 80"><rect x="10" y="10" width="220" height="60" fill="#1d4ed8"/></svg>');
-    ({ logo } = await ctx.window.evaluate((p) => window.mediaWorkspace.importPersonalLogo(p), svg));
-    expect(logo.tintable).toBe(true);
 
     await writePhoto("dark", W, H, 1, () => DARK, CAMERA);
     const detail = () => ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photos.dark);
@@ -572,10 +597,7 @@ test.describe("under a LUT", () => {
       await ctx.window.locator('[data-bg-mode="blur"]').click();
       await expect.poll(async () => (await state()).canvasBg?.mode, { timeout: 10_000 }).toBe("blur");
       const bar = (await modelText()).fillColor;
-      await ctx.window.locator(`[data-my-logo="${logo.id}"] > button`).first().click();
-      const mine = async () => (await state()).layers.filter((l) => l.logoRef?.source === "personal").map((l) => l.logoRef.color);
-      await expect.poll(async () => (await mine()).length, { timeout: 10_000 }).toBe(1);
-      const [logoColor] = await mine();
+      const logoColor = await addLogo();
       await ctx.window.evaluate(() => window.__afterframeTest.applyFramePreset("blur-card"));
       await expect.poll(async () => (await state()).canvasPad?.top).toBeGreaterThan(0.01);
       const texts = [...new Set((await frameTexts()).map((l) => l.fillColor))];
@@ -604,6 +626,55 @@ test.describe("under a LUT", () => {
     expect((await lutState()).lut.name).toBe("Invert");
     expect([...new Set((await frameTexts()).map((l) => l.fillColor))]).toEqual(["#141414"]);
   });
+
+  // In the Frame tool, with the LUT of a step to be redone: its grade is still to be
+  // made then.
+  async function beforeTheGrade() {
+    await open(dark);
+    await gradeBy("Invert");
+    await pickTool("frame");
+    await expect.poll(async () => !!(await thumbnail("blur-card")).width, { timeout: 30_000 }).toBe(true); // its logos are there
+    while ((await lutState()).lut) {
+      await ctx.window.evaluate(() => window.__afterframeTest.undo());
+      await rendered();
+    }
+    return state();
+  }
+
+  test("backgrounds chosen while a LUT is graded come in the order they were chosen", async () => {
+    const { historyIndex } = await beforeTheGrade();
+    // The first waits for the grade, the second has nothing to wait for.
+    await ctx.window.evaluate(async () => {
+      window.__afterframeTest.redo();
+      await window.__afterframeTest.waitForRender();
+      document.querySelector('[data-bg-mode="blur"]').click();
+      document.querySelector('[data-bg-color="#ffffff"]').click();
+    });
+    await expect.poll(async () => (await state()).historyIndex, { timeout: 10_000 }).toBe(historyIndex + 3);
+    expect((await state()).canvasBg).toMatchObject({ mode: "solid", color: "#ffffff" });
+    await ctx.window.evaluate(() => window.__afterframeTest.undo());
+    expect((await rendered()).canvasBg).toMatchObject({ mode: "blur" });
+  });
+
+  for (const what of ["a Clear", "an undo", "another tool"]) {
+    test(`a template chosen while a LUT is graded does not come after ${what}`, async () => {
+      await beforeTheGrade();
+      await ctx.window.evaluate(async (then) => {
+        window.__afterframeTest.redo();
+        await window.__afterframeTest.waitForRender();
+        const applied = window.__afterframeTest.applyFramePreset("blur-card");
+        if (then === "another tool") document.querySelector('[data-testid="tool-text"]').click();
+        else {
+          await new Promise((done) => { setTimeout(done); }); // it waits by now
+          if (then === "a Clear") window.__afterframeTest.clearFramePreset();
+          else window.__afterframeTest.undo();
+        }
+        await applied;
+      }, what);
+      const { tool, layers, canvasPad, canvasBg } = await rendered();
+      expect([tool, layers, canvasPad?.bottom || 0, canvasBg]).toEqual([what === "another tool" ? "text" : "frame", [], 0, null]);
+    });
+  }
 
   test("a bar and the text on it are not graded", async () => {
     await open(dark);
@@ -674,11 +745,10 @@ test.describe("under a LUT", () => {
         window.__frameWatch = watch;
       }, margin);
       try {
+        await twoFrames(); // the one before the gesture is seen too
         await gesture();
         await expect.poll(async () => (await artboardState())?.lutId, { timeout: 10_000 }).toBe(lutId);
-        await ctx.window.evaluate(() => new Promise((done) => {
-          requestAnimationFrame(() => requestAnimationFrame(() => done()));
-        }));
+        await twoFrames();
       } finally {
         await ctx.window.evaluate(() => { window.__frameWatch.on = false; });
       }
@@ -814,5 +884,17 @@ test("the depth map lies over the photo in a frame too, straightened with it", a
     const [map, photo] = [meet(onScreen, fy), meet(file.at, fy)];
     expect(Math.abs(map - photo), `at ${fy}: ${map} for ${photo}`).toBeLessThan(0.015);
     expect(Math.abs(photo - 0.5), `at ${fy}: ${photo}`).toBeGreaterThan(0.03);
+  }
+
+  // On a camera's display there is no photo for it to lie over.
+  await frameWith("camera-screen");
+  await pickTool("text");
+  await ctx.window.getByLabel(/Show depth map/i).check();
+  await settled();
+  const display = inContent(await state());
+  const played = await captureComposed(ctx.app, ctx.window);
+  for (const [fx, grey] of [[0.1, STEP[0]], [0.9, STEP[1]]]) {
+    const pixel = played(...display(fx, 0.5));
+    expect(isColor(pixel, Array(3).fill(grey), 12), `on the display, at ${fx}: ${pixel}`).toBe(true);
   }
 });

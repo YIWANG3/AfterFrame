@@ -66,11 +66,13 @@ const photo = (mark) => ({ mark, width: 3, height: 2 });
 
 let root;
 let tool; // what the hook returned last
+const renders = []; // whether the grade was the one asked for, in each render
 function Host(props) {
   tool = useLutTool({
     open: true, active: true, previewSource: null, lut: null, editorStateRef: { current: { lut: null } },
     apply: () => {}, record: () => {}, ...props,
   });
+  renders.push(tool.gradeCurrent);
   return null;
 }
 const show = (props) => act(async () => root.render(<Host {...props} />));
@@ -685,6 +687,19 @@ describe("the grade that is asked for", () => {
     expect(tool.gradeCurrent).toBe(false);
     await done("a");
     expect(tool.gradeCurrent).toBe(true);
+  });
+
+  it("of another picture is waited for, though it could not be made of the one before", async () => {
+    await use("a");
+    await fail("a");
+    expect(tool.gradeCurrent).toBe(true);
+    renders.length = 0;
+    await use("a", {}, { previewSource: { ...previewSource, mark: 2 } });
+    expect(new Set(renders)).toEqual(new Set([false])); // from the first
+    const asked = asking();
+    expect(await settled(asked)).toBe(false);
+    await done("a");
+    expect(await settled(asked)).toBe(true);
   });
 
   it("ends the wait when the editor closes, or is gone", async () => {

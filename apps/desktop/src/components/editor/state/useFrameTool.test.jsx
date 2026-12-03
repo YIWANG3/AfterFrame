@@ -198,3 +198,22 @@ it("any other template waits for nothing and looks at no photo", async () => {
   }
   expect([waiting, plains]).toEqual([[], []]);
 });
+
+it("a template of the user's is laid out on the crop, in the margins its ratio gives it", async () => {
+  await show({ active: false });
+  const corner = { h: { edge: "right", d: 0.05 }, v: { edge: "bottom", d: 0.05 } };
+  const done = tool.generatePresetLayers({
+    id: "user:square", kind: "layers", canvas: { pad: { bottom: 0.125 }, aspect: "1:1" },
+    layers: [{ type: "sticker", stickerPath: "data:mark", naturalWidth: 100, naturalHeight: 50, heightS: 0.1, pin: corner }],
+  });
+  await later(300);
+  const { pad, layers: [mark] } = await done;
+  expect(pad).toEqual({ top: 0, right: 0, bottom: 0.125, left: 0 });
+  // 1100 × 990 px with its margin, 1100 × 1100 as laid out, the photo 55 px down it; the
+  // mark 176 × 88 px, 44 px from the corner. In px of the crop, which is 880.2 px high:
+  const { width, height } = props.transformedPreview;
+  expect(mark.scale * width).toBeCloseTo(176, 6);
+  expect((mark.x - CROP.x) * width).toBeCloseTo(1100 - 44 - 88, 6);
+  expect((mark.y - CROP.y) * height).toBeCloseTo(1100 - 44 - 44 - 55, 0);
+  expect([waiting, plains]).toEqual([[], []]);
+});

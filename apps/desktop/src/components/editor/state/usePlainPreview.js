@@ -26,7 +26,7 @@ import { previewContent, previewContentRect } from "../render/renderContent";
 //
 // The functions stay the same ones, and go by the latest render: after an await too.
 export function usePlainPreview({
-  open, base, graded = null, gradedId = null, gradedBytes = null, strength = 1, lutShown = false, gradeCurrent = true,
+  open, base, graded = null, gradedId = null, gradedBytes = null, strength = 1, lutShown = false, gradeCurrent,
   crop = null, freeAngle = 0, roi = null, gradedRoi = null, frames = null,
 }) {
   const plan = open
