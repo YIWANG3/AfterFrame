@@ -180,6 +180,33 @@ test.describe("Seamless split", () => {
       await window.evaluate(() => window.__afterframeTest.redo());
       await expect.poll(async () => (await state()).aspectKey).toBe("1:1");
     });
+
+    // It zoomed the crop tool, which is not on screen, and moved the crop under the
+    // region: a step, with the region somewhere else on the photo.
+    test("the wheel over the split moves neither the crop nor the region", async () => {
+      await window.evaluate(() => window.__afterframeTest.setAspect("1:1"));
+      await expect.poll(async () => (await state()).historyLength).toBe(2);
+      await window.getByTestId("tool-split").click();
+      await regionMade();
+      await window.evaluate(() => window.__afterframeTest.waitForRender());
+      const seen = async () => {
+        const { crop, imageZoom, historyIndex, historyLength } = await state();
+        return { crop, imageZoom, historyIndex, historyLength, rect: (await splitState(window)).rect };
+      };
+      const before = await seen();
+
+      await window.evaluate(() => {
+        window.__wheels = 0;
+        window.addEventListener("wheel", () => { window.__wheels += 1; }, { passive: true });
+      });
+      const box = await window.locator("[data-editor-viewport='true']").boundingBox();
+      await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      for (const [dx, dy] of [[60, 0], [-20, 0], [0, 120], [0, -240]]) await window.mouse.wheel(dx, dy);
+      await expect.poll(() => window.evaluate(() => window.__wheels), { timeout: 10_000 }).toBe(4);
+      await window.waitForTimeout(400); // past the rest after which a pan is a step
+      await window.evaluate(() => window.__afterframeTest.waitForRender());
+      expect(await seen()).toEqual(before);
+    });
   });
 
   test("count stepper reshapes the region, keeps 3:4 panels, and is undoable", async () => {
