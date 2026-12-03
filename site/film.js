@@ -35,10 +35,10 @@ const T = {
   popOpen: 2.8, pick: 2.94, leave2: [2.98, 3.2], close2: [3.08, 3.4], dive: [3.12, 3.46], popShut: 3.1,
   rest2: [3.46, 3.6],
   grow: [3.58, 4.3], black: [4.08, 4.27], rail: [4.2, 4.38], rest3: [4.36, 4.58],
-  solo: [4.56, 4.96], winOut: [4.52, 4.74], card: [4.68, 4.94],
+  solo: [4.56, 4.96], winOut: [4.52, 4.74], card: [4.74, 4.96],
   wordIn: [4.88, 5.1], tilt: [5.04, 5.38], sep: [5.08, 5.4],
   through: [5.36, 5.9], shut: [5.86, 6.2],
-  frame: [6.34, 6.62], cardFrame: 6.36, cardOut: [6.58, 6.74], centre: [6.58, 6.9], frameOff: [8.6, 8.61],
+  frame: [6.28, 6.54], cardOut: [6.72, 6.82], centre: [6.72, 6.93], frameOff: [8.6, 8.61],
 };
 const P = {
   pan1: 7.02, hand: [7.42], type: [7.52, 7.66], gen: 7.68, result: 7.78, write: [7.78, 8.28], handOut: 8.4,
@@ -52,7 +52,7 @@ const P = {
   end: 17.72, words: [18.06, 18.24],
 };
 // Between two captions there is always one on the way.
-const CAPS = [[.96, 1.74], [1.74, 3.74], [3.74, 4.6], [4.6, 6.32], [6.32, 7.1], [7.1, 8.56], [8.56, 9.72], [9.72, 10.9], [10.9, 12.1], [12.1, 13.56], [13.56, 15.58], [15.58, 16.84], [16.84, 17.76]];
+const CAPS = [[.96, 1.74], [1.74, 3.74], [3.74, 4.6], [4.6, 6.26], [6.26, 7.1], [7.1, 8.56], [8.56, 9.72], [9.72, 10.9], [10.9, 12.1], [12.1, 13.56], [13.56, 15.58], [15.58, 16.84], [16.84, 17.76]];
 
 // ── the library window, 1120 × 700 ──
 const GAL = { x: 208, y: 8 }, COL = 163.25, ROW = 167.44, TW = 151.25, TH = 113.44;
@@ -148,10 +148,9 @@ function cast(L) {
   const cy = top + (H - top - foot) / 2, ah = H - top - foot;
   const add = (id, from, moves) => { C[id] = { from, moves }; };
   const off = (r, dx, dy = 0) => ({ ...r, x: r.x + dx, y: r.y + dy });
-  const S2 = L.place(4 / 3, 278, wide ? 372 : 252), S3 = L.place(1511 / 1079, 318, 310), S4 = L.place(1.5, 299, 139.5);
+  const S2 = L.place(4 / 3, wide ? 606 : 390, 68), S3 = L.place(1511 / 1079, wide ? 640 : 300, 36, 1.15), S4 = L.place(1.5, 424, 40, 1.15);
   const panel = (p) => ({ x: p.x, y: p.y, k: p.k, o: 0 });
-  const inn = (p, u0, u1) => [u0, u1, { x: p.x, o: 1 }, out3];
-  const show = (id, p, a, b) => add(id, { ...panel(p), x: p.x + 24 }, [inn(p, a, a + .18), [b, b + .14, { o: 0 }, smooth]]);
+  const show = (id, p, a, b) => add(id, { ...panel(p), y: p.y + 14 }, [[a, a + .18, { y: p.y, o: 1 }, out3], [b, b + .14, { o: 0 }, smooth]]);
 
   // handwriting, repaint: a strip that goes by
   show('p-hand', S2.card, P.hand[0], P.handOut);
@@ -160,7 +159,7 @@ function cast(L) {
 
   // the collage: two layouts of the app's, six pictures
   const c4 = S4.photo, cw4 = Math.min(c4.w, c4.h * 1.5), c = { x: wide ? c4.x : (W - cw4) / 2, y: c4.y + (c4.h - cw4 / 1.5) / 2, w: cw4, h: cw4 / 1.5 };
-  const g = c.w * .01, rr = Math.max(8, c.w * .016);
+  const g = c.w * .01, rr = Math.max(5, c.w * .01);
   const A = [], w2 = (c.w - g) / 2, h3 = (c.h - 2 * g) / 3;
   for (let i = 0; i < 6; i += 1) A.push({ x: c.x + (i % 2) * (w2 + g), y: c.y + Math.floor(i / 2) * (h3 + g), w: w2, h: h3 });
   const B = [[0, 0, .6633, .6617], [.6733, 0, .3267, .3233], [.6733, .3383, .3267, .3233], [0, .6767, .3267, .3233], [.3367, .6767, .3267, .3233], [.6733, .6767, .3267, .3233]]
@@ -180,13 +179,13 @@ function cast(L) {
   const gather = (i) => [P.gather + i * .02, P.gather + .4 + i * .02, { ...A[i], rad: rr, o: 1 }];
   const rest = (i) => [
     [P.morph, P.morph + .34, { ...B[i] }],
-    [P.stack + (5 - i) * .025, P.stack + .34 + (5 - i) * .025, { ...off(D0, i * 5, i * 5), rad: 18 * ru }],
-    [P.drag, P.drag + .36, { ...off(hover, i * 3, i * 3), rad: 12 * ru }],
+    [P.stack + (5 - i) * .025, P.stack + .34 + (5 - i) * .025, { ...off(D0, i * 5, i * 5), rad: 11 * ru }],
+    [P.drag, P.drag + .36, { ...off(hover, i * 3, i * 3), rad: 8 * ru }],
     [P.drop + i * .012, P.drop + .16 + i * .012, { ...home, rad: 8 * sk, o: i ? 0 : 1 }],
   ];
   const pastDrop = P.sideOut + .16;
-  add('rep', { ...off(S3.photo, W), rad: 22 * ru, o: 1 }, [[P.rep[0] - .3, P.rep[0] + .12, { ...S3.photo }], gather(2), ...rest(2)]);
-  add('hand', { ...off(S2.photo, W), rad: 22 * ru, o: 1 }, [[P.pan1, P.pan1 + .42, { ...S2.photo }], [P.rep[0] - .3, P.rep[0] + .12, { ...off(S2.photo, -W * 1.02) }], [P.gather - .03, P.gather - .01, { ...far[1], rad: rr }], gather(1), ...rest(1)]);
+  add('rep', { ...off(S3.photo, W), rad: 13 * ru, o: 1 }, [[P.rep[0] - .3, P.rep[0] + .12, { ...S3.photo }], gather(2), ...rest(2)]);
+  add('hand', { ...off(S2.photo, W), rad: 13 * ru, o: 1 }, [[P.pan1, P.pan1 + .42, { ...S2.photo }], [P.rep[0] - .3, P.rep[0] + .12, { ...off(S2.photo, -W * 1.02) }], [P.gather - .03, P.gather - .01, { ...far[1], rad: rr }], gather(1), ...rest(1)]);
   const fin = L.fin;
   add('hero', { ...fin, rad: 0, o: 1 }, [[P.pan1, P.pan1 + .42, { ...off(fin, -W * 1.02) }], [P.gather - .03, P.gather - .01, { ...far[0] }], gather(0), ...rest(0), [pastDrop - .1, pastDrop, { o: 0 }, smooth]]);
 
@@ -273,19 +272,19 @@ function cast(L) {
     if (ti >= 0) {
       // Out of the row it went into, or down from above.
       const s0 = P.tags + ti * .03;
-      M.push([s0 - .02, s0 - .01, { ...home, rad: 6, o: 0 }], [s0, s0 + .06, { o: 1 }, smooth], [s0, s0 + .4, { ...T6[id], rad: 16 * Math.max(ru, .7) }], [P.tagsOut + ti * .006, P.tagsOut + .16 + ti * .006, { y: T6[id].y - H * .06, o: 0 }, smooth]);
+      M.push([s0 - .02, s0 - .01, { ...home, rad: 6, o: 0 }], [s0, s0 + .06, { o: 1 }, smooth], [s0, s0 + .4, { ...T6[id], rad: 10 * Math.max(ru, .7) }], [P.tagsOut + ti * .006, P.tagsOut + .16 + ti * .006, { y: T6[id].y - H * .06, o: 0 }, smooth]);
     }
     const g0 = P.grid + i * .012, c0 = cell(i);
     M.push([P.grid - .03, P.grid - .02, { ...off(c0, 0, H * .06), o: 0, rad: 8 }], [g0, g0 + .26, { ...c0, o: 1 }, out3]);
     const hi = hits.indexOf(id), fi = fog.indexOf(id);
-    if (hi >= 0) M.push([P.found + hi * .03, P.found + .34 + hi * .03, { ...big(hi), rad: 24 * ru }]);
+    if (hi >= 0) M.push([P.found + hi * .03, P.found + .34 + hi * .03, { ...big(hi), rad: 14 * ru }]);
     else M.push([P.dim, P.dim + .16, { o: .16 }, smooth], [P.found, P.found + .2, { o: 0 }, smooth]);
     if (hi >= 0 && fi < 0) M.push([P.asked, P.asked + .2, { o: 0 }, smooth]);
     if (hi >= 0 && fi >= 0) M.push([P.asked, P.asked + .3, { ...big(fi) }]);
-    if (hi < 0 && fi >= 0) M.push([P.asked - .02, P.asked - .01, { ...off(big(fi), W * .12, 0), rad: 24 * ru }], [P.asked + .18, P.asked + .42, { ...big(fi), o: 1 }, out3]);
+    if (hi < 0 && fi >= 0) M.push([P.asked - .02, P.asked - .01, { ...off(big(fi), W * .12, 0), rad: 14 * ru }], [P.asked + .18, P.asked + .42, { ...big(fi), o: 1 }, out3]);
     const e0 = P.end + (fi >= 0 ? fi * .01 : ((i * 7) % 15) * .012);
-    if (fi < 0) { const ex = end[id], dx = ex.x + ex.w / 2 - W / 2, dy = ex.y + ex.h / 2 - H / 2; M.push([P.end - .02, P.end - .01, { ...off(ex, dx * .8, dy * .8), rad: ex.w * .09, o: 0, b: 1 }]); }
-    M.push([e0, e0 + .46, { ...end[id], rad: end[id].w * .09, o: 1 }, fi < 0 ? out3 : smoother]);
+    if (fi < 0) { const ex = end[id], dx = ex.x + ex.w / 2 - W / 2, dy = ex.y + ex.h / 2 - H / 2; M.push([P.end - .02, P.end - .01, { ...off(ex, dx * .8, dy * .8), rad: ex.w * .058, o: 0, b: 1 }]); }
+    M.push([e0, e0 + .46, { ...end[id], rad: end[id].w * .058, o: 1 }, fi < 0 ? out3 : smoother]);
   });
   return C;
 }
@@ -307,28 +306,20 @@ export function layout(W, H, m = {}) {
   const row = up ? { ...whole, s: s * 1.02, cy: 230 } : { s: s * 1.95, cx: 540, cy: 158, ax: W / 2, ay: cy };
   const near = { s: s * (up ? 1.12 : 1.3), cx: wide ? 548 : gx, cy: wide ? 372 : winH / 2, ax: W / 2, ay: cy + (up ? 0 : H * .03) };
   const big_ = { s: s * .985, cx: 560, cy: 350, ax: W / 2, ay: cy };
-  // A picture by itself with its panel: beside it, or under it on an upright stage.
-  const place = (ar, cw, ch, maxK = 1.45) => {
-    const aw = W - 2 * pad;
-    if (wide) {
-      const k = clamp(H / 900, .62, maxK) * (short ? .9 : 1), gap = 28 * k, w = Math.min(aw - cw * k - gap, ah * .94 * ar, 1180 * Math.max(1, k));
-      const x = (W - w - gap - cw * k) / 2;
-      return { photo: { x, y: cy - w / ar / 2, w, h: w / ar }, card: { x: x + w + gap, y: cy - ch * k / 2, k } };
-    }
-    // One column: the panel as wide as the picture over it, both within the stage.
-    const gap = phone ? 14 : 26, kMax = phone ? aw / cw : Math.min(aw / cw, 1.6);
-    const k = Math.min(kMax, (ah - gap - Math.min(aw / ar, aw * .6)) / ch);
-    const h = Math.min(aw / ar, ah - gap - ch * k), w = Math.min(aw, Math.max(h * ar, cw * k));
-    const y = top + (ah - h - gap - ch * k) / 2;
-    return { photo: { x: (W - w) / 2, y, w, h }, card: { x: (W - cw * k) / 2, y: y + h + gap, k } };
+  // A picture by itself, and under it, in the middle, the one control it takes.
+  const aw = W - 2 * pad;
+  const place = (ar, cw, ch, size = 1.2) => {
+    const k = Math.min(aw / cw, wide ? clamp(H / 900, .6, 1.5) * size : phone ? size : size * 1.25), gap = (wide ? 24 : 18) * clamp(H / 900, .7, 1.4);
+    const w = Math.min(aw, (ah - gap - ch * k) * ar), hh = w / ar, y = top + (ah - hh - gap - ch * k) / 2;
+    return { photo: { x: (W - w) / 2, y, w, h: hh }, card: { x: (W - cw * k) / 2, y: y + hh + gap, k } };
   };
-  const own = place(HERO_AR, 320, 284), card = own.card;
-  // This one keeps its shape.
-  const sw = Math.min(own.photo.w, own.photo.h * HERO_AR), solo = { x: (wide ? own.photo.x : (W - sw) / 2), y: own.photo.y + (own.photo.h - sw / HERO_AR) / 2, w: sw, h: sw / HERO_AR };
+  const own = place(HERO_AR, 380, 28), card = own.card, solo = own.photo;
   const bandOf = (w) => w * 158.9 / 1320;
-  const fw = wide ? Math.min(solo.w * .955, ah * .82 * HERO_AR) : solo.w, fh = fw / HERO_AR;
-  const lift = Math.min(bandOf(solo.w), Math.max(0, solo.y - 14)), uw = Math.min(solo.w, (solo.h + lift) / (1 / HERO_AR + 158.9 / 1320));
-  const framed = wide ? { x: solo.x + (solo.w - fw) / 2, y: cy - (fh + bandOf(fw)) / 2, w: fw, h: fh } : { x: (W - uw) / 2, y: solo.y - lift, w: uw, h: uw / HERO_AR };
+  // With its frame, and the templates under it.
+  const tk = Math.min(aw / 436, wide ? clamp(H / 900, .6, 1.5) * 1.15 : 1), tgap = (wide ? 24 : 18) * clamp(H / 900, .7, 1.4);
+  const fw = Math.min(aw, (ah - tgap - 72 * tk) / (1 / HERO_AR + 158.9 / 1320)), fh = fw / HERO_AR, fy = top + (ah - fh - bandOf(fw) - tgap - 72 * tk) / 2;
+  const framed = { x: (W - fw) / 2, y: fy, w: fw, h: fh }, frameAt = { x: W / 2 - 218 * tk, y: fy + fh + bandOf(fw) + tgap, k: tk };
+  const ik = Math.min(aw / 320, 1.3, (H - foot - solo.y - solo.h - 14) / 186), infoAt = { x: W / 2 - 160 * ik, y: solo.y + solo.h + 14, k: ik };
   const finW = Math.min(W - 2 * pad, ah * .84 * HERO_AR), fin = { x: (W - finW) / 2, y: cy - (finW / HERO_AR + bandOf(finW)) / 2, w: finW, h: finW / HERO_AR };
   const headY = phone ? H * .085 : short ? 18 : Math.max(48, H * .13);
   const room = H - (headY + headH + 36) - 24;
@@ -351,7 +342,7 @@ export function layout(W, H, m = {}) {
     if (!near && !up) r.y = Math.min(r.y, H - 58 - r.h);
     pile[id] = r;
   }
-  const L = { ru: clamp(Math.min(W, H * 1.6) / 1300, .5, 1.5), W, H, wide, phone, short, cols, winH, endH: m.endH || 150, top, foot, pad, whole, push, rows, row, near, big: big_, solo, framed, fin, card, hero, pile, headY, place, chips: m.chips || [], tripRow: m.tripRow || { x: 12, y: 130, w: 168, h: 52 }, tripCover: m.tripCover || { x: 22, y: 136, w: 40, h: 40 }, coverN: COVER_N };
+  const L = { ru: clamp(Math.min(W, H * 1.6) / 1300, .5, 1.5), W, H, wide, phone, short, cols, winH, endH: m.endH || 150, top, foot, pad, whole, push, rows, row, near, big: big_, solo, framed, fin, card, frameAt, infoAt, hero, pile, headY, place, chips: m.chips || [], tripRow: m.tripRow || { x: 12, y: 130, w: 168, h: 52 }, tripCover: m.tripCover || { x: 22, y: 136, w: 40, h: 40 }, coverN: COVER_N };
   L.cast = cast(L);
   return L;
 }
@@ -395,20 +386,20 @@ export function state(U, L) {
       const order = (i * 4 + 3) % 15, e = stag(order, 15, T.land, T.flight), a = L.pile[id];
       const q = rectMix(a, inWin, e), lift = Math.sin(Math.PI * e) * L.H * .03;
       const b = a.b * (1 - smooth(clamp(e * 1.6))), drift = (a.w / L.W - .12) * Math.min(U, .6) * L.H * .5 * (1 - e);
-      S.tiles[id] = { ...q, y: q.y - lift - drift, b, r: lerp(44, 25.4, e), o: o * (1 - grow) * (1 - p('black')), sc: sc * (1 - .04 * grow) };
+      S.tiles[id] = { ...q, y: q.y - lift - drift, b, r: lerp(28, 25.4, e), o: o * (1 - grow) * (1 - p('black')), sc: sc * (1 - .04 * grow) };
       return;
     }
     // The hero: the pile, its tile, the lightbox, by itself, framed. One
     // element all the way. `crop` is what the tile cuts off each side.
     const e = stag(14, 15, T.land, T.flight);
     const CROP = (1 - 4 / 3 / HERO_AR) / 2, box = L.wide ? toStage(cam, LIGHTBOX) : L.solo;
-    let crop = CROP * e, rad = lerp(28 * L.ru, 8 * cam.s, e);
+    let crop = CROP * e, rad = lerp(17 * L.ru, 8 * cam.s, e);
     const full = (r, c) => { const d = r.w / (1 - 2 * c); return { x: r.x - d * c, y: r.y, w: d, h: r.h }; };
     let q = full(rectMix(L.hero, inWin, e), crop);
     if (grow > 0) { q = rectMix(full(inWin, CROP), box, grow); crop *= 1 - grow; rad *= 1 - grow * (L.wide ? 1 : 0); }
     const solo = p('solo', smoother), f = p('frame', smoother);
     if (solo > 0) q = rectMix(box, rectMix(rectMix(L.solo, L.framed, f), L.fin, p('centre', smoother)), solo);
-    rad = lerp(rad, 22 * L.ru, L.wide ? solo : grow) * (1 - f);
+    rad = lerp(rad, 13 * L.ru, L.wide ? solo : grow) * (1 - smooth(seg(U, 6.2, 6.3)));
     S.hero = { ...q, crop, rad, slot: w };
   });
   S.ring = p('names') * (1 - smooth(seg(U, 3.5, 3.62)));
@@ -419,7 +410,9 @@ export function state(U, L) {
   S.picked = U >= T.pick;
   S.barScroll = 243 * p('barScroll', smoother);
   S.black = L.wide ? p('black') : 0; S.rail = L.wide ? p('rail', out3) : 0; S.win = 1 - p(L.wide ? 'winOut' : 'black');
-  S.card = p(L.wide ? 'card' : 'rail', out3) * (1 - p('cardOut')); S.cardInfo = !L.wide && U < T.card[0]; S.cardFrame = U >= T.cardFrame;
+  S.card = p('card', out3) * (1 - smooth(seg(U, 6.16, 6.26)));
+  S.frameO = smooth(seg(U, 6.48, 6.58)) * (1 - p('cardOut'));
+  S.infoO = L.wide ? 0 : p('rail') * (1 - smooth(seg(U, 4.6, 4.72)));
   // Pulled apart: the sky back, the rock forward; the word starts in front of
   // the rock, goes through it, and stays between the two.
   const open = 1 - p('shut', smoother), sep = p('sep', smoother) * open, tilt = p('tilt', smoother) * open;
@@ -574,8 +567,8 @@ function start() {
     bar: $('.lib-bar'), row: $('.lib-bar__row'), ring: $('.film-ring'), lights: $('.lib-lights'), libBox: $('.film-lib'),
     tools: $$('.lib-tool, .lib-title'), d3: $('.film-3d'), bg: $('.film-bg'), fg: $('.film-fg'), word: $('.film-word'), flat: $$('.film-flat'), cut: $$('.film-flat, .film-bg, .film-fg'),
     band: $('.film-band'), head: $('.film-head'), card: $('.film-card'), capsP: $$('.film-caps p'), glow: $('.film-glow'), scrim: $('.film-scrim'),
-    cursor: $('.film-cursor'), phs: $$('.film-photos'), cardText: $('.film-card__text'), cardInfo: $('.film-card__info'), spin: $$('.mk-spin'), cardFrame: $('.film-card__frame'),
-    knob: $$('.film-card .ed-range')[1], num: $$('.film-card .ed-num')[1],
+    cursor: $('.film-cursor'), phs: $$('.film-photos'), cardInfo: $('.film-card__info'), spin: $$('.mk-spin'),
+    knob: $('.film-range'), num: $('.film-num'), frameCard: $('.film-p-frame'), info: $('.film-p-info'),
     stars: $$('.lib-rate__stars .lib-star'), lens: $('[data-chip="lens"]'), badge: $('.lib-badge'), clear: $('.lib-clear'),
     pop: $('.lib-pop--lens'), popRow: $$('.lib-pop--lens .lib-pop__row')[1],
     hand: $('.film-hand'), rep: $('.film-rep'), after: $('.film-rep__after'), afterImg: $('.film-rep__after img'), seam: $('.film-rep > i'),
@@ -739,9 +732,10 @@ function start() {
     // ── its panel ──
     const CK = L.card.k;
     see(E.card, S.card);
-    css(E.card, 'transform', `translate(${n(L.card.x + 24 * (1 - S.card))}px, ${n(L.card.y)}px) scale(${n5(CK)})`);
+    css(E.card, 'transform', `translate(${n(L.card.x)}px, ${n(L.card.y + 14 * (1 - S.card))}px) scale(${n5(CK)})`);
+    if (see(E.frameCard, S.frameO)) css(E.frameCard, 'transform', `translate(${n(L.frameAt.x)}px, ${n(L.frameAt.y)}px) scale(${n5(L.frameAt.k)})`);
+    if (see(E.info, S.infoO)) css(E.info, 'transform', `translate(${n(L.infoAt.x)}px, ${n(L.infoAt.y)}px) scale(${n5(L.infoAt.k)})`);
     once('pos', S.pos, (v) => { E.knob.style.setProperty('--v', v / 100); E.num.textContent = v; });
-    css(E.cardInfo, 'opacity', S.cardInfo ? 1 : 0); css(E.cardText, 'opacity', S.cardFrame || S.cardInfo ? 0 : 1); css(E.cardFrame, 'opacity', S.cardFrame ? 1 : 0);
     // ── the second half ──
     const C = S.cast;
     for (const id in pieces) {
@@ -815,8 +809,8 @@ function start() {
   const inside = (el, box, base) => { const r = el.getBoundingClientRect(), b = box.getBoundingClientRect(), k = b.width / base; return { x: (r.left - b.left) / k, y: (r.top - b.top) / k, w: r.width / k, h: r.height / k }; };
   const coverWas = () => { const was = E.trip.classList.contains('is-empty'); E.trip.classList.remove('is-empty'); const r = inside(E.trip.querySelector('.org-row__cover'), E.orgSide, 192); E.trip.classList.toggle('is-empty', was); return r; };
   const fit = () => {
-    const k = inside(E.knob, E.card, 320);
-    slider = { x: k.x + 6, y: k.y + 1, w: k.w - 12 };
+    const k = inside(E.knob, E.card, 380);
+    slider = { x: k.x + 9, y: k.y + k.h / 2, w: k.w - 18 };
     const chips = E.chips.map((el) => {
       const to = E.grow[el.dataset.to], box = to.closest('.film-group'), r = inside(to, box, box.offsetWidth);
       return { from: el.dataset.from, to: el.dataset.to, w: el.offsetWidth, group: E.groups.indexOf(box), rowX: 0, rowY: r.y + 2, alias: el.textContent !== el.dataset.to };
