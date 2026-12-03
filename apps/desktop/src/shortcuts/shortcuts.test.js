@@ -155,6 +155,24 @@ describe("shortcut bindings", () => {
     expect(bindingsFor("photo.trash", { ...same, "photo.trash": ["Shift+Backspace"] }, "darwin")).toEqual(["Shift+Backspace"]);
   });
 
+  it("Save As has Save's key with Shift, unless the user gave that to another action", () => {
+    const both = (overrides) => [bindingsFor("editor.save", overrides, "darwin"), bindingsFor("editor.saveAs", overrides, "darwin")];
+    expect(both({})).toEqual([["Mod+KeyS"], ["Mod+Shift+KeyS"]]);
+    expect(matchBinding("Mod+KeyS", ["editor"], {}, "darwin")).toEqual({ id: "editor.save", advance: false });
+    expect(matchBinding("Mod+Shift+KeyS", ["editor"], {}, "win32")).toEqual({ id: "editor.saveAs", advance: false });
+    // Only in the editor.
+    expect(matchBinding("Mod+Shift+KeyS", ["global", "library", "gallery"], {}, "darwin")).toBeNull();
+
+    // A key the user gave Save before there was a Save As stays Save's.
+    expect(both({ "editor.save": ["Mod+Enter"] })).toEqual([["Mod+Enter"], ["Mod+Shift+KeyS"]]);
+    const shifted = { "editor.save": ["Mod+Shift+KeyS"] };
+    expect(both(shifted)).toEqual([["Mod+Shift+KeyS"], []]);
+    expect(matchBinding("Mod+Shift+KeyS", ["editor"], shifted, "darwin")).toEqual({ id: "editor.save", advance: false });
+    expect(both({ "app.settings": ["Mod+Shift+KeyS"] })[1]).toEqual([]);
+    // The grid's keys don't meet the editor's.
+    expect(both({ "photo.addTags": ["Mod+Shift+KeyS"] })[1]).toEqual(["Mod+Shift+KeyS"]);
+  });
+
   it("keeps only valid overrides, and an empty list means no keys", () => {
     const clean = sanitizeOverrides({
       "flag.pick": ["Shift+Mod+KeyK", "Mod+KeyK", "Mod+KeyC", "nonsense"],

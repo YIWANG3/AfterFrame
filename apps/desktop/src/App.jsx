@@ -1994,6 +1994,9 @@ export default function App() {
           // preserveView keeps the user's selection and scroll depth; without it
           // the refresh only refetches page 1 and selection jumps to the first asset.
           await workspace.refreshAll?.({ preserveView: true });
+          // Overwritten: a photo the Inspector shows may not be in the grid
+          // (a version of one), which is all the refresh compares it with.
+          if (savePath && savePath === workspace.detail?.image_path) workspace.refreshShownDetail?.();
           if (savePath) {
             pushToast({
               key: "saved",

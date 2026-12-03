@@ -468,7 +468,15 @@ html.electron.fs .fixed.inset-0[data-layer="lightbox"] > .flex.shrink-0.items-st
 .fixed.inset-0[data-layer="editor"] > .h-11, .fixed.inset-0[data-layer="overlay"] > .h-10 {
   position: relative; height: 44px; justify-content: center; border-color: transparent; padding: 0 12px;
 }
-.fixed.inset-0[data-layer="editor"] > .h-11 > .absolute.left-3 { position: static; }                        /* 编辑器:文件名 · 尺寸 居中 */
+/* 编辑器:文件名 · 尺寸 居中,动作靠右。三栏都是自己的宽度:窗口窄(或带「加入文件夹」)时标题先让到一边,再从文件名开始截断,
+   不压到按钮和红绿灯上。左栏至少 88 点是给红绿灯的(见 4b),没有灯的地方不留 */
+.fixed.inset-0[data-layer="editor"] > .h-11 {
+  --head-left: 0px; display: grid; justify-content: normal; column-gap: 12px;
+  grid-template-columns: minmax(var(--head-left), 1fr) minmax(0, auto) minmax(max-content, 1fr);
+}
+html.electron.platform-darwin:not(.fs) .fixed.inset-0[data-layer="editor"] > .h-11 { --head-left: calc(88 * var(--pt) - 24px); }
+.fixed.inset-0[data-layer="editor"] > .h-11 > .editor-header-title { grid-column: 2; }
+.fixed.inset-0[data-layer="editor"] > .h-11 > .editor-header-actions { grid-column: 3; justify-self: end; }
 .fixed.inset-0[data-layer="overlay"] > .h-10 > .flex.items-center.gap-2 {                                    /* 拼图:导出 + 关闭 绝对靠右 */
   position: absolute; right: 12px; top: 50%; transform: translateY(-50%);
 }
@@ -478,6 +486,11 @@ html.electron.fs .fixed.inset-0[data-layer="lightbox"] > .flex.shrink-0.items-st
   height: 28px; padding: 0 12px; border-radius: 999px; background: var(--fill-2); color: rgb(var(--text-color));
 }
 .fixed.inset-0[data-layer="editor"] > .h-11 button.h-7:not(.w-7):hover, .fixed.inset-0[data-layer="overlay"] > .h-10 button.h-7:not(.w-7):hover { background: var(--fill-3); }
+/* 编辑器的两个保存:次要的那个不带底 */
+.fixed.inset-0[data-layer="editor"] > .h-11 button.h-7:not(.w-7):disabled:hover { background: var(--fill-2); }
+.fixed.inset-0[data-layer="editor"] > .h-11 button.h-7[data-secondary] { background: transparent; }
+.fixed.inset-0[data-layer="editor"] > .h-11 button.h-7[data-secondary]:hover { background: var(--fill-2); }
+.fixed.inset-0[data-layer="editor"] > .h-11 button.h-7[data-secondary]:disabled:hover { background: transparent; }
 .fixed.inset-0[data-layer="overlay"] > .h-10 .rounded-\[7px\].bg-app { border-radius: 999px; background: var(--fill); padding: 2px; }
 .fixed.inset-0[data-layer="overlay"] > .h-10 .rounded-\[7px\].bg-app > button { border-radius: 999px; height: 24px; padding: 0 12px; }
 .fixed.inset-0[data-layer="overlay"] > .h-10 .rounded-\[7px\].bg-app > button.bg-panel2 { background: var(--fill-3); }

@@ -1,43 +1,59 @@
-// Save / export pipeline for the editor. Owns the `saving` flag and the three
-// entry points (execute to a path, Export = pick-a-path, Quick Save = derive a
-// path), delegating the actual compositing to saveEditedImage. Extracted from
-// EditorOverlay (Phase 2).
+// The editor's two saves: Save As writes the edit to a new file, Overwrite over
+// the photo itself. Both render with saveEditedImage.
 //
-// The caller passes `buildSaveArgs(savePath)` — a closure that assembles the
+// The caller passes `buildSaveArgs(savePath)`, a closure that assembles the
 // full saveEditedImage argument object from the editor's current state. It's
 // read through a ref so `executeSave`/`executeSaveRef` always run against the
-// latest state (the E2E backdoor calls executeSaveRef after transforms). The
-// path ref is owned by EditorOverlay (its reset touches it too) and passed in.
-// `joinFolder` puts the saved asset in the folder the editor was opened from,
-// when that box is ticked.
+// latest state (the E2E backdoor calls executeSaveRef after transforms).
+// `joinFolder` puts a saved copy in the folder the editor was opened from,
+// when that box is ticked. `original` is useHeldOriginal's.
 
 import api from "../../../api";
 import { useRef, useState } from "react";
+import { confirm } from "../../confirm";
 import { saveEditedImage } from "../render/saveImage";
 import { deriveEditedFileName, replaceFileName } from "../render/canvasHelpers";
+import { overwriteTarget } from "./useHeldOriginal";
+import { UNEDITED, outputOf, sameOutput } from "./savedOutput";
+import { fileName } from "../../../utils/format";
+import { filesReplaced } from "../../../utils/replacedFiles";
 import { saveFilters } from "../../../../shared/formats.mjs";
 
 // JPEG, PNG and WebP: what the format registry says an edited photo is saved as.
 const SAVE_FILTERS = saveFilters();
 
+// The photo's previews are made again under their old names. A detail of it
+// (asset-detail) has other names for them than the grid's item.
+const previewsOf = (record) => [
+  record?.preview_path, record?.preview_hd_path, record?.image_preview_path, record?.image_preview_hd_path,
+];
+
+// The Mac's dialogs may answer in other code points than the name was read in.
+const sameFile = (a, b) => a === b || (api.platform === "darwin" && a.normalize("NFC") === b.normalize("NFC"));
+
 export function useEditorSave({
-  saveBasePath, buildSaveArgs, canSave, quickSavePathRef,
+  item, saveBasePath, original, buildSaveArgs, canSave,
   onSaveComplete, pushToast, t, joinFolder,
 }) {
-  const [saving, setSaving] = useState(false);
+  const [saving, setSaving] = useState(null); // "saveAs" | "overwrite"
   // Latest-value refs so the async callbacks don't capture stale closures.
   const buildArgsRef = useRef(buildSaveArgs); buildArgsRef.current = buildSaveArgs;
   const canSaveRef = useRef(canSave); canSaveRef.current = canSave;
   const joinFolderRef = useRef(joinFolder); joinFolderRef.current = joinFolder;
-  const savingRef = useRef(false); savingRef.current = saving;
+  // From the press to the end of the save, its dialog included: Return on a
+  // button left focused behind the confirmation presses it again.
+  const busyRef = useRef(false);
   const executeSaveRef = useRef(null);
 
-  async function executeSave(savePath) {
-    setSaving(true);
+  const offersOverwrite = api.has("overwriteOriginal");
+  const canOverwrite = offersOverwrite && overwriteTarget(item) !== null;
+  const { stay } = original;
+  const hasChanges = !sameOutput(outputOf(buildSaveArgs(null)), stay.written ?? UNEDITED);
+
+  async function save(kind, write) {
+    setSaving(kind);
     try {
-      const saved = await saveEditedImage(buildArgsRef.current(savePath));
-      await joinFolderRef.current?.([saved?.assetId]);
-      onSaveComplete?.(savePath);
+      await write();
     } catch (error) {
       pushToast?.({
         title: t("overlay.saveFailed"),
@@ -45,26 +61,74 @@ export function useEditorSave({
         ttl: 20_000,
       });
     } finally {
-      setSaving(false);
+      setSaving(null);
     }
   }
+
+  async function oneAtATime(run) {
+    if (busyRef.current || !canSaveRef.current()) return;
+    busyRef.current = true;
+    try {
+      await run();
+    } finally {
+      busyRef.current = false;
+    }
+  }
+
+  const executeSave = (savePath) => save("saveAs", async () => {
+    const saved = await saveEditedImage(buildArgsRef.current(savePath));
+    await joinFolderRef.current?.([saved?.assetId]);
+    onSaveComplete?.(savePath);
+  });
   executeSaveRef.current = executeSave;
 
-  async function handleExport() {
-    if (!canSaveRef.current() || savingRef.current) return;
+  async function overwrite() {
+    if (!stay.written) {
+      const agreed = await confirm({
+        title: t("overlay.overwriteConfirmTitle", { name: fileName(saveBasePath) }),
+        message: t("overlay.overwriteConfirmMessage"),
+        confirmLabel: t("overlay.overwrite"),
+        cancelLabel: t("actions.cancel", { ns: "common" }),
+        danger: true,
+      });
+      if (!agreed) return;
+    }
+    // Closed while it asked, or on another photo: nothing of it goes over this one.
+    if (!original.isOpen(stay)) return;
+    const args = buildArgsRef.current(saveBasePath);
+    const output = outputOf(args);
+    await save("overwrite", async () => {
+      const saved = await original.overwrite(stay, saveBasePath, (held) => saveEditedImage({
+        ...args, sourcePath: held.path, overwriteId: held.id, downsampledLabel: t("overlay.overwriteTooLarge"),
+      }));
+      stay.written = output;
+      // Before anything loads the photo again.
+      const detail = saved.assetId ? await api.getAssetDetailById(saved.assetId).catch(() => null) : null;
+      filesReplaced([saveBasePath, ...previewsOf(item), ...previewsOf(detail)]);
+      onSaveComplete?.(saveBasePath);
+    });
+  }
+
+  const handleSaveAs = () => oneAtATime(async () => {
     const defaultPath = replaceFileName(saveBasePath, deriveEditedFileName(saveBasePath));
     const savePath = await api.pickSavePath({ defaultPath, filters: SAVE_FILTERS });
     if (!savePath) return;
-    await executeSave(savePath);
-  }
-
-  async function handleQuickSave() {
-    if (!canSaveRef.current() || savingRef.current) return;
-    if (!quickSavePathRef.current) {
-      quickSavePathRef.current = replaceFileName(saveBasePath, deriveEditedFileName(saveBasePath));
+    // The photo itself was picked: an overwrite, and the system's question
+    // about replacing a file does not say that the photo goes.
+    if (canOverwrite && sameFile(savePath, saveBasePath)) {
+      if (hasChanges) await overwrite();
+    } else {
+      await executeSave(savePath);
     }
-    await executeSave(quickSavePathRef.current);
-  }
+  });
 
-  return { saving, executeSaveRef, handleExport, handleQuickSave };
+  const handleOverwrite = () => oneAtATime(async () => {
+    if (canOverwrite && hasChanges) await overwrite();
+  });
+
+  return {
+    saving, executeSaveRef, offersOverwrite, canOverwrite, hasChanges, handleSaveAs, handleOverwrite,
+    // The Save key: where the photo can't be overwritten, Save As.
+    handleSave: canOverwrite ? handleOverwrite : handleSaveAs,
+  };
 }

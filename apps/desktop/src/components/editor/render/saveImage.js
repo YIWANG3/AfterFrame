@@ -1,7 +1,7 @@
 // Export pipeline — turns the editor's current state into a saved file on disk.
-// Pure function: every dependency is passed in. Used by both `handleQuickSave`
-// and `handleExport` in EditorOverlay. The photo is renderContent's and what is
-// around it composeArtboard's, which draws the editor's preview of it too.
+// Pure function: every dependency is passed in. Used by Save As and Overwrite
+// (useEditorSave). The photo is renderContent's and what is around it
+// composeArtboard's, which draws the editor's preview of it too.
 
 import api from "../../../api";
 import {
@@ -38,9 +38,13 @@ async function registerSaved(savePath, originPath) {
  * (no overlay layers), falls back to canvas-based composition when text/sticker
  * layers exist.
  *
+ * With `overwriteId` (useHeldOriginal's copy, which `sourcePath` is the path of)
+ * the photo at `savePath` is overwritten instead: the same rendering, written in
+ * its place by the main process, which brings its catalog record up to date too.
+ *
  * @param {object} ctx - all the editor state needed to render
- * @returns {Promise<{assetId: string|null}>} the catalog asset the file was
- *   registered as (null when registration was skipped); throws on failure
+ * @returns {Promise<{assetId: string|null}>} the catalog asset the file is
+ *   (null when registration was skipped); throws on failure
  */
 // The e2e backdoor's saveAs (editorTestApi) asks for the steps of its next
 // save to be logged. Twice on CI a save hung with not one of its own timers
@@ -76,6 +80,9 @@ export async function saveEditedImage(ctx) {
     isLayerRenderable,
     // The LUT step (docs/lut-plan.md): async (canvas) => graded canvas, or null.
     gradeContent = null,
+    overwriteId = null,
+    // Why a picture smaller than the photo is not written over it.
+    downsampledLabel = "The photo is too large to be drawn at its full size",
   } = ctx;
 
   const log = nextSaveTrace;
@@ -87,21 +94,16 @@ export async function saveEditedImage(ctx) {
   const padActive = canvasActive({ pad: canvasPad, aspect: canvasAspect, mockup: canvasMockup });
   const mockupAsset = canvasMockupAsset({ mockup: canvasMockup });
 
+  const overwrite = async (edit) => ({ assetId: (await api.overwriteOriginal(overwriteId, edit))?.catalog?.asset_id ?? null });
+
   // Native sharp fast-path: full source resolution, no canvas overhead. Only
   // valid when there are zero overlay layers AND no canvas margin/scrim (sharp
   // can't do the padded-canvas composite) AND no LUT (sharp has no 3D LUT).
   if (api.has("processAndSave") && sourcePath && layers.length === 0 && !padActive && !canvasScrim && !gradeContent) {
+    const transform = { quarterTurns, freeAngle, flipX, flipY, crop: normalizedCrop };
     try {
-      await api.processAndSave({
-        sourcePath,
-        savePath,
-        quarterTurns,
-        freeAngle,
-        flipX,
-        flipY,
-        crop: normalizedCrop,
-        quality: 92,
-      });
+      if (overwriteId) return await overwrite({ transform });
+      await api.processAndSave({ sourcePath, savePath, ...transform, quality: 92 });
       return { assetId: await registerSaved(savePath, originPath) };
     } catch (nativeError) {
       console.error("[saveImage] Native sharp save failed, falling back to canvas:", nativeError);
@@ -113,6 +115,9 @@ export async function saveEditedImage(ctx) {
   if (!sourceImage || !transformedPreview) {
     throw new Error("Image not loaded");
   }
+  // useEditorImage: not the photo's own size. A copy of it may be smaller, the
+  // photo itself is not made so.
+  if (overwriteId && sourceImage.downsampled) throw new Error(downsampledLabel);
   // Text in its own font, not the fallback a canvas draws while the font
   // loads: nothing on screen may have loaded it (loadLayerFonts).
   await loadLayerFonts(layers.filter(isLayerRenderable));
@@ -279,6 +284,11 @@ export async function saveEditedImage(ctx) {
   trace("encoded");
   releaseCanvasImage(content);
   releaseCanvasImage(outputCanvas);
+  if (overwriteId) {
+    const saved = await overwrite({ bytes });
+    trace("written");
+    return saved;
+  }
   await api.saveImage(savePath, bytes, sourcePath);
   trace("written");
 

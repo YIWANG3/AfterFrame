@@ -486,7 +486,9 @@
         "run": "Run Import"
       },
       "editor": {
-        "save": "Save"
+        "save": "Overwrite",
+        "save_web": "Save",
+        "saveAs": "Save As…"
       }
     },
     "fixed": {

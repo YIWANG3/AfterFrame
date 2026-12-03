@@ -997,6 +997,7 @@ export default function useWorkspace({ pushToast, onShowMissing } = {}) {
     filteredItems,
     detail,
     reloadDetail: () => loadDetail(selectedAssetId),
+    refreshShownDetail,
     selectedAssetId,
     setSelectedAssetId,
     revealAsset,

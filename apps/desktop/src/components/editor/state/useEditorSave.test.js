@@ -1,0 +1,293 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const api = vi.hoisted(() => ({
+  platform: "darwin", has: vi.fn(), pickSavePath: vi.fn(), getAssetDetailById: vi.fn(),
+  holdOriginal: vi.fn(), releaseOriginal: vi.fn(),
+}));
+const { saveEditedImage } = vi.hoisted(() => ({ saveEditedImage: vi.fn() }));
+const { confirm } = vi.hoisted(() => ({ confirm: vi.fn() }));
+vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/effectHost")).hooks }));
+vi.mock("../../../api", () => ({ default: api }));
+vi.mock("../render/saveImage", () => ({ saveEditedImage }));
+vi.mock("../../confirm", () => ({ confirm }));
+
+import { effectHost } from "../../../testing/effectHost";
+import { timesReplaced } from "../../../utils/replacedFiles";
+import { useEditorSave } from "./useEditorSave";
+import { useHeldOriginal } from "./useHeldOriginal";
+
+const settled = () => new Promise((resolve) => { setTimeout(resolve); });
+const layer = (text) => ({ id: "t", type: "text", text });
+
+let files = 0;
+let photo, onSaveComplete, pushToast, joinFolder;
+beforeEach(() => {
+  files += 1; // replacedFiles counts over the whole run
+  photo = { asset_id: "a", asset_type: "image", image_path: `/photos/a${files}.jpg`, preview_path: `/previews/a${files}.webp` };
+  onSaveComplete = vi.fn();
+  pushToast = vi.fn();
+  joinFolder = vi.fn(async () => {});
+  api.has.mockReset().mockReturnValue(true);
+  api.pickSavePath.mockReset().mockResolvedValue("/out/copy.jpg");
+  api.getAssetDetailById.mockReset().mockImplementation(async (id) => ({ asset_id: id, image_preview_hd_path: `/previews/hd${files}.webp` }));
+  api.holdOriginal.mockReset().mockResolvedValue({ id: "1", path: "/held/1/a.jpg" });
+  api.releaseOriginal.mockReset().mockResolvedValue(undefined);
+  saveEditedImage.mockReset().mockResolvedValue({ assetId: "a" });
+  confirm.mockReset().mockResolvedValue(true);
+});
+
+// The editor around the hook: what is edited are its layers.
+function mount(patch = {}, strict = false) {
+  return effectHost(({ item, layers, ready }) => {
+    const original = useHeldOriginal(item?.asset_id ?? null);
+    const saveBasePath = item?.image_path ?? null;
+    return {
+      original,
+      ...useEditorSave({
+        item, saveBasePath, original, onSaveComplete, pushToast, joinFolder,
+        buildSaveArgs: (savePath) => ({ savePath, sourcePath: original.copyPath || saveBasePath, layers }),
+        canSave: () => ready,
+        t: (key, values) => (values?.name ? `${key} ${values.name}` : key),
+      }),
+    };
+  }, { item: photo, layers: [], ready: true, ...patch }, { strict });
+}
+
+describe("what Overwrite is for", () => {
+  it("a photo in a format an edit is saved in, where there is an original to write", () => {
+    expect(mount().result.canOverwrite).toBe(true);
+    expect(mount({ item: { ...photo, image_path: "/photos/a.heic" } }).result.canOverwrite).toBe(false);
+    expect(mount({ item: { ...photo, asset_type: "raw" } }).result.canOverwrite).toBe(false);
+    expect(mount({ item: null }).result.canOverwrite).toBe(false);
+    api.has.mockImplementation((name) => name !== "overwriteOriginal"); // the web
+    expect(mount().result.canOverwrite).toBe(false);
+  });
+
+  it("an edit", async () => {
+    const host = mount();
+    expect(host.result.hasChanges).toBe(false);
+    await host.result.handleSave();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(api.holdOriginal).not.toHaveBeenCalled();
+    expect(saveEditedImage).not.toHaveBeenCalled();
+    expect(api.pickSavePath).not.toHaveBeenCalled();
+    expect(host.render({ layers: [layer("one")] }).hasChanges).toBe(true);
+  });
+});
+
+describe.each([["", false], [" in StrictMode", true]])("Overwrite%s", (_, strict) => {
+  it("asks, then writes the edit of the photo as it was, over the photo", async () => {
+    const host = mount({ layers: [layer("one")] }, strict);
+    await host.result.handleSave();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm.mock.calls[0][0]).toMatchObject({
+      title: `overlay.overwriteConfirmTitle a${files}.jpg`, message: "overlay.overwriteConfirmMessage", danger: true,
+      confirmLabel: "overlay.overwrite", cancelLabel: "actions.cancel",
+    });
+    expect(api.holdOriginal).toHaveBeenCalledWith(photo.image_path);
+    expect(saveEditedImage).toHaveBeenCalledTimes(1);
+    expect(saveEditedImage.mock.calls[0][0]).toMatchObject({
+      savePath: photo.image_path, sourcePath: "/held/1/a.jpg", overwriteId: "1", layers: [layer("one")],
+    });
+    expect(onSaveComplete).toHaveBeenCalledWith(photo.image_path);
+    expect(joinFolder).not.toHaveBeenCalled(); // the photo is in its folders already
+    expect(pushToast).not.toHaveBeenCalled();
+  });
+
+  it("once it is asked, not again, and only when there is something new", async () => {
+    const host = mount({ layers: [layer("one")] }, strict);
+    await host.result.handleOverwrite();
+    expect(host.result.hasChanges).toBe(false);
+    await host.result.handleOverwrite();
+    expect(saveEditedImage).toHaveBeenCalledTimes(1);
+    host.render({ layers: [layer("two")] });
+    expect(host.result.hasChanges).toBe(true);
+    await host.result.handleOverwrite();
+    expect(saveEditedImage).toHaveBeenCalledTimes(2);
+    expect(saveEditedImage.mock.calls[1][0]).toMatchObject({ sourcePath: "/held/1/a.jpg", overwriteId: "1" });
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(api.holdOriginal).toHaveBeenCalledTimes(1);
+    // Taken back to the photo as it was: the file does not hold that.
+    expect(host.render({ layers: [] }).hasChanges).toBe(true);
+  });
+
+  it("asks again the next time the photo is opened", async () => {
+    const host = mount({ layers: [layer("one")] }, strict);
+    await host.result.handleOverwrite();
+    host.render({ item: null, layers: [] });
+    host.render({ item: photo });
+    expect(host.result.hasChanges).toBe(false);
+    host.render({ layers: [layer("two")] });
+    await host.result.handleOverwrite();
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(api.holdOriginal).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("Overwrite", () => {
+  it("cancelled touches nothing, and asks again", async () => {
+    confirm.mockResolvedValueOnce(false);
+    const host = mount({ layers: [layer("one")] });
+    await host.result.handleOverwrite();
+    expect(api.holdOriginal).not.toHaveBeenCalled();
+    expect(saveEditedImage).not.toHaveBeenCalled();
+    expect(host.result.hasChanges).toBe(true);
+    await host.result.handleOverwrite();
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(saveEditedImage).toHaveBeenCalledTimes(1);
+  });
+
+  it("does nothing when the editor closed or went to another photo while it asked", async () => {
+    for (const next of [null, { ...photo, asset_id: "b", image_path: "/photos/b.jpg" }]) {
+      let answer;
+      confirm.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+      const host = mount({ layers: [layer("one")] });
+      const pressed = host.result.handleOverwrite();
+      host.render({ item: next });
+      answer(true);
+      await pressed;
+      expect(api.holdOriginal).not.toHaveBeenCalled();
+      expect(saveEditedImage).not.toHaveBeenCalled();
+    }
+  });
+
+  it("writes the edit as it was when it was agreed to", async () => {
+    let made;
+    api.holdOriginal.mockReturnValueOnce(new Promise((resolve) => { made = resolve; }));
+    const host = mount({ layers: [layer("one")] });
+    const pressed = host.result.handleOverwrite();
+    await settled();
+    host.render({ layers: [layer("two")] }); // while the copy is made
+    made({ id: "1", path: "/held/1/a.jpg" });
+    await pressed;
+    expect(saveEditedImage.mock.calls[0][0].layers).toEqual([layer("one")]);
+    expect(host.result.hasChanges).toBe(true);
+  });
+
+  it("is one at a time, the question included", async () => {
+    let answer, finish;
+    confirm.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    saveEditedImage.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const host = mount({ layers: [layer("one")] });
+    const pressed = host.result.handleOverwrite();
+    await host.result.handleOverwrite();
+    await host.result.handleSaveAs();
+    answer(true);
+    await settled();
+    expect(host.result.saving).toBe("overwrite");
+    await host.result.handleSave();
+    await host.result.handleSaveAs();
+    finish({ assetId: "a" });
+    await pressed;
+    expect(host.result.saving).toBe(null);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(saveEditedImage).toHaveBeenCalledTimes(1);
+    expect(api.pickSavePath).not.toHaveBeenCalled();
+  });
+
+  it("waits for a picture to save", async () => {
+    const host = mount({ layers: [layer("one")], ready: false });
+    await host.result.handleSave();
+    await host.result.handleSaveAs();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(api.pickSavePath).not.toHaveBeenCalled();
+  });
+
+  it("that fails says so, and leaves the edit to be saved", async () => {
+    saveEditedImage.mockRejectedValueOnce(new Error("locked"));
+    const host = mount({ layers: [layer("one")] });
+    await host.result.handleOverwrite();
+    expect(pushToast).toHaveBeenCalledWith(expect.objectContaining({ title: "overlay.saveFailed", message: "locked" }));
+    expect(onSaveComplete).not.toHaveBeenCalled();
+    expect(timesReplaced(photo.image_path)).toBe(0);
+    expect(host.result).toMatchObject({ saving: null, hasChanges: true });
+    await host.result.handleOverwrite();
+    expect(confirm).toHaveBeenCalledTimes(2); // nothing was overwritten yet
+    expect(onSaveComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it("has the photo and its previews loaded anew, before the library is refreshed", async () => {
+    const seen = [];
+    onSaveComplete.mockImplementation(() => {
+      seen.push(...[photo.image_path, photo.preview_path, `/previews/hd${files}.webp`].map(timesReplaced));
+    });
+    const host = mount({ layers: [layer("one")] });
+    await host.result.handleOverwrite();
+    expect(seen).toEqual([1, 1, 1]);
+    // A photo the catalog doesn't have, or can't say more about.
+    saveEditedImage.mockResolvedValueOnce({ assetId: null });
+    host.render({ layers: [layer("two")] });
+    await host.result.handleOverwrite();
+    expect(timesReplaced(photo.image_path)).toBe(2);
+    api.getAssetDetailById.mockRejectedValueOnce(new Error("busy"));
+    host.render({ layers: [layer("three")] });
+    await host.result.handleOverwrite();
+    expect(timesReplaced(photo.image_path)).toBe(3);
+    expect(pushToast).not.toHaveBeenCalled();
+  });
+});
+
+describe("Save As", () => {
+  it("writes a copy next to the photo, whatever was overwritten", async () => {
+    const host = mount({ layers: [layer("one")] });
+    await host.result.handleOverwrite();
+    await host.result.handleSaveAs();
+    expect(api.pickSavePath.mock.calls[0][0].defaultPath).toBe(`/photos/a${files}_edited.jpg`);
+    expect(saveEditedImage.mock.calls[1][0]).toMatchObject({ savePath: "/out/copy.jpg", sourcePath: "/held/1/a.jpg" });
+    expect(saveEditedImage.mock.calls[1][0].overwriteId).toBeUndefined();
+    expect(joinFolder).toHaveBeenCalledWith(["a"]);
+    expect(onSaveComplete).toHaveBeenLastCalledWith("/out/copy.jpg");
+  });
+
+  it("does not need an edit, and is not one to Overwrite", async () => {
+    const host = mount();
+    await host.result.handleSaveAs();
+    expect(saveEditedImage).toHaveBeenCalledTimes(1);
+    expect(host.render({ layers: [layer("one")] }).hasChanges).toBe(true);
+    await host.result.handleSaveAs();
+    expect(host.result.hasChanges).toBe(true);
+  });
+
+  it("is what the Save key does where the photo can't be overwritten", async () => {
+    const host = mount({ item: { ...photo, image_path: "/photos/a.heic" }, layers: [layer("one")] });
+    await host.result.handleOverwrite();
+    expect(saveEditedImage).not.toHaveBeenCalled();
+    await host.result.handleSave();
+    expect(api.pickSavePath.mock.calls[0][0].defaultPath).toBe("/photos/a_edited.jpg");
+    expect(saveEditedImage.mock.calls[0][0].savePath).toBe("/out/copy.jpg");
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("cancelled saves nothing", async () => {
+    api.pickSavePath.mockResolvedValueOnce(null);
+    const host = mount({ layers: [layer("one")] });
+    await host.result.handleSaveAs();
+    expect(saveEditedImage).not.toHaveBeenCalled();
+  });
+
+  it("over the photo itself is an overwrite, and asks like one", async () => {
+    const name = "/photos/Zoë.jpg";
+    const host = mount({ item: { ...photo, image_path: name.normalize("NFC") }, layers: [layer("one")] });
+    api.pickSavePath.mockResolvedValue(name.normalize("NFD"));
+    confirm.mockResolvedValueOnce(false);
+    await host.result.handleSaveAs();
+    expect(saveEditedImage).not.toHaveBeenCalled();
+    await host.result.handleSaveAs();
+    expect(saveEditedImage.mock.calls[0][0]).toMatchObject({ savePath: name.normalize("NFC"), overwriteId: "1" });
+    await host.result.handleSaveAs(); // nothing new
+    expect(saveEditedImage).toHaveBeenCalledTimes(1);
+  });
+
+  it("over the photo itself is nothing once another photo is open", async () => {
+    const host = mount({ layers: [layer("one")] });
+    await host.result.handleOverwrite();
+    host.render({ layers: [layer("two")] });
+    let pick;
+    api.pickSavePath.mockReturnValueOnce(new Promise((resolve) => { pick = resolve; }));
+    const pressed = host.result.handleSaveAs();
+    host.render({ item: { ...photo, asset_id: "b", image_path: "/photos/b.jpg" } });
+    pick(photo.image_path);
+    await pressed;
+    expect(saveEditedImage).toHaveBeenCalledTimes(1);
+  });
+});
