@@ -12,6 +12,7 @@
 
 import api from "../../../api";
 import { localFileUrl } from "../../../utils/format";
+import { IN_MEMORY } from "./canvasHelpers";
 
 export const isPersonalLogoRef = (ref) => ref?.source === "personal";
 
@@ -61,7 +62,7 @@ export async function preparePersonalLogo(logo, color) {
   const canvas = document.createElement("canvas");
   canvas.width = base.naturalWidth;
   canvas.height = base.naturalHeight;
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", IN_MEMORY);
   ctx.drawImage(base, 0, 0);
   if (color && logo.tintable) {
     ctx.globalCompositeOperation = "source-in";

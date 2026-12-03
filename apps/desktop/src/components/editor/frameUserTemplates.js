@@ -16,6 +16,7 @@
 // photo's camera. Its pixels, a data: URL, are never stored.
 
 import { formatExif, resolveTokens } from "./render/frameRender";
+import { IN_MEMORY } from "./render/canvasHelpers";
 import { drawLayersOnCanvas } from "./render/drawLayers";
 import { clipToPhoto, drawCanvasBackground, drawPhotoShadow } from "./render/frameBackdrop";
 import { resolveCanvasPad } from "./imageMath";
@@ -287,9 +288,9 @@ export function templateTextLayers(tpl, { exif, profile }) {
  * Compose a photo with a user template: background, photo, then its layers.
  * Used for the panel thumbnails and by the agent's apply_frame. Library
  * stickers must already be in `stickerImages` (keyed by path); logos are added
- * as logoFor returns them.
+ * as logoFor returns them. `inMemory` as in renderFrame.
  */
-export function renderUserTemplate({ photo: given, template: asGiven, exif, profile, measure, logoFor, stickerImages = new Map() }) {
+export function renderUserTemplate({ photo: given, template: asGiven, exif, profile, measure, logoFor, stickerImages = new Map(), inMemory = false }) {
   // A camera mockup: settled for this photo, its picture loaded beforehand
   // (prepareMockup), a big photo brought down to the camera's resolution.
   const template = withMockupFor(asGiven, exif, given.naturalWidth || given.width, given.naturalHeight || given.height);
@@ -301,7 +302,7 @@ export function renderUserTemplate({ photo: given, template: asGiven, exif, prof
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(g.outW);
   canvas.height = Math.round(g.outH);
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", inMemory ? IN_MEMORY : undefined);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
   const userPad = { top: 0, right: 0, bottom: 0, left: 0, ...(template.canvas?.pad || {}) };
