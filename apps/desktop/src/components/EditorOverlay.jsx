@@ -373,6 +373,12 @@ export default function EditorOverlay({
     commitCurrent();
   }
 
+  // The crop panel's turns and mirrors.
+  function turnPhoto(change) {
+    flushZoomSlider(); // an arrow key still held on the slider is its own step, not one with the turn
+    commitTurn(change);
+  }
+
   // The changes of the frame still waiting are not made any more. A background a slider
   // has put on screen stays there, so it becomes a step of its own.
   function dropFrameChanges() {
@@ -1374,14 +1380,8 @@ export default function EditorOverlay({
                 t={t}
                 aspectKey={aspectKey}
                 onCommitAspect={commitAspect}
-                onTurn={(dir) => {
-                  flushZoomSlider(); // an arrow key still held on the slider is its own step, not one with the turn
-                  commitTurn((geometry) => turnGeometry(geometry, dir));
-                }}
-                onMirror={(axis) => {
-                  flushZoomSlider();
-                  commitTurn((geometry) => mirrorGeometry(geometry, axis));
-                }}
+                onTurn={(dir) => turnPhoto((geometry) => turnGeometry(geometry, dir))}
+                onMirror={(axis) => turnPhoto((geometry) => mirrorGeometry(geometry, axis))}
                 imageZoom={cropView.zoom}
                 minZoom={placement ? minZoomOf(editOf(editorState, cropView), transformedPreview) : 0}
                 // Live while the slider drags, one undo step when it is let

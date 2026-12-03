@@ -703,7 +703,7 @@ describe("writing the state", () => {
     const given = change(before);
     const out = T.writeState(doc, given);
     expect(T.writeState(doc, given, doc)).toEqual(out);
-    expect(T.state(out, given)).toEqual(given);
+    expect(T.state(out)).toEqual(given);
     expect(changedKeys(photoOf(doc), photoOf(out))).toEqual(ofPhoto);
     expect(changedKeys(boardOf(doc), boardOf(out))).toEqual(ofBoard);
     // The parts that are not another one are the same objects, and so are the layers.

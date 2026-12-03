@@ -15,7 +15,12 @@ const placeOf = (history) => [history.index, history.live.doc, history.state, hi
 
 // Over every step there is, on and back again.
 function walk({ history }, fail) {
+  history.commitCurrent();
   while (history.index > 0) history.undo();
+  // What there is on the first step can differ from it in what is no edit (the region the
+  // split tool begins with). Nothing comes back to that, only to the step's own.
+  history.redo();
+  history.undo();
   const places = [placeOf(history)];
   while (history.index < history.steps.length - 1) {
     history.redo();

@@ -84,9 +84,9 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
     });
     for (const step of steps) act(() => result.record(step));
   }
-  const readOf = ({ doc, turns }) => {
+  const readOf = ({ doc }) => {
     const { transition } = result.editRef.current;
-    return { state: transition.state(doc, turns), layers: transition.layers(doc) };
+    return { state: transition.state(doc), layers: transition.layers(doc) };
   };
   const steps = () => result.history.map((entry) => readOf(entry).state);
   // What the documents say of the photo's shape.
