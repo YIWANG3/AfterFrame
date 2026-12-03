@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Cache-Control"
+      content="no-cache, no-store, must-revalidate"
+    />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Expires" content="0" />
+    <meta name="theme-color" content="#080809" />
+    <meta name="robots" content="noindex" />
+    <title>AfterFrame — 本地优先的照片工作台</title>
+    <link rel="icon" href="assets/logo.png" />
+    <script src="theme.js?v=20261204-icons"></script>
+    <link rel="stylesheet" href="workspace.css?v=20261204-faint2" />
+    <link rel="stylesheet" href="film.css" />
+    <link rel="preload" as="image" href="assets/film/05.webp" fetchpriority="high" />
+    <script>if (!matchMedia("(prefers-reduced-motion: reduce)").matches) document.documentElement.classList.add("film-on");</script>
+  </head>
+  <body>
+    <a class="skip" href="#main">跳至正文</a>
+    <header>
+      <a class="brand" href="#top"
+        ><img
+          src="assets/logo.png"
+          alt=""
+          width="30"
+          height="30"
+        />AfterFrame</a
+      >
+      <nav aria-label="全站导航">
+        <a href="try/web.html">在线体验</a>
+        <a href="guide-zh.html">使用指南</a>
+        <a class="icon-link" href="https://github.com/YIWANG3/AfterFrame" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg></a>
+      </nav>
+      <a class="language icon-link" href="./" hreflang="en" aria-label="English" title="English"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg></a>
+      <a
+        class="download"
+        href="download-zh.html"
+        >下载 <span>↓</span></a
+      >
+    </header>
+    <main id="main">
+      <section class="film" id="top" aria-label="AfterFrame 的功能演示">
+        <div class="film-pin">
+          <div class="film-glow" aria-hidden="true"></div>
+          <div class="film-world" aria-hidden="true">
+            <div class="film-plate"></div>
+            <div class="film-lib">
+<div class="lib" data-theme="dark" data-filters="0" data-bar="on">
+  <aside class="lib-panel lib-side">
+    <div class="lib-side__title">我的照片</div>
+    <div class="lib-side__count">15 个素材</div>
+    <nav class="lib-nav">
+      <div class="lib-nav__row is-active"><svg class="lib-ic" viewBox="0 0 24 24" width="16" height="16" stroke-width="1.6" aria-hidden="true"><path d="m22 11-1.296-1.296a2.4 2.4 0 0 0-3.408 0L11 16"/><path d="M4 8a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2"/><circle cx="13" cy="7" r="1" fill="currentColor"/><rect x="8" y="2" width="14" height="14" rx="2"/></svg><span class="lib-nav__label">全部素材</span><span class="lib-nav__count">15</span></div>
+      <div class="lib-nav__row "><svg class="lib-ic" viewBox="0 0 24 24" width="16" height="16" stroke-width="1.6" aria-hidden="true"><path d="m16.24 7.76-1.804 5.411a2 2 0 0 1-1.265 1.265L7.76 16.24l1.804-5.411a2 2 0 0 1 1.265-1.265z"/><circle cx="12" cy="12" r="10"/></svg><span class="lib-nav__label">发现</span></div>
+      <div class="lib-nav__row "><svg class="lib-ic" viewBox="0 0 24 24" width="16" height="16" stroke-width="1.6" aria-hidden="true"><path d="M12 6v6l4 2"/><circle cx="12" cy="12" r="10"/></svg><span class="lib-nav__label">最近添加</span><span class="lib-nav__count">15</span></div>
+      <div class="lib-nav__row lib-nav__row--rated"><svg class="lib-ic" viewBox="0 0 24 24" width="16" height="16" stroke-width="1.6" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg><span class="lib-nav__label">已评分</span><span class="lib-nav__count">8</span></div>
+      <div class="lib-nav__row"><svg class="lib-ic" viewBox="0 0 24 24" width="16" height="16" stroke-width="1.6" aria-hidden="true"><path d="M12 22v-4"/><path d="M7 12c-1.5 0-4.5 1.5-5 3 3.5 1.5 6 1 6 1-1.5 1.5-2 3.5-2 5 2.5 0 4.5-1.5 6-3 1.5 1.5 3.5 3 6 3 0-1.5-.5-3.5-2-5 0 0 2.5.5 6-1-.5-1.5-3.5-3-5-3 1.5-1 4-4 4-6-2.5 0-5.5 1.5-7 3 0-2.5-.5-5-2-7-1.5 2-2 4.5-2 7-1.5-1.5-4.5-3-7-3 0 2 2.5 5 4 6"/></svg><span class="lib-nav__label">贴纸</span></div>
+      <div class="lib-nav__row"><svg class="lib-ic" viewBox="0 0 24 24" width="16" height="16" stroke-width="1.6" aria-hidden="true"><path d="M18 21a8 8 0 0 0-16 0"/><circle cx="10" cy="8" r="5"/><path d="M22 20c0-3.37-2-6.5-4-8a5 5 0 0 0-.45-8.3"/></svg><span class="lib-nav__label">人物与宠物</span></div>
+      <div class="lib-nav__row "><svg class="lib-ic" viewBox="0 0 24 24" width="16" height="16" stroke-width="1.6" aria-hidden="true"><path d="M13.172 2a2 2 0 0 1 1.414.586l6.71 6.71a2.4 2.4 0 0 1 0 3.408l-4.592 4.592a2.4 2.4 0 0 1-3.408 0l-6.71-6.71A2 2 0 0 1 6 9.172V3a1 1 0 0 1 1-1z"/><path d="M2 7v6.172a2 2 0 0 0 .586 1.414l6.71 6.71a2.4 2.4 0 0 0 3.191.193"/><circle cx="10.5" cy="6.5" r=".5" fill="currentColor"/></svg><span class="lib-nav__label">标签</span></div>
+    </nav>
+    <div class="lib-sec lib-sec--smart"><div class="lib-sec__head"><span class="lib-sec__title"><svg class="lib-ic lib-ic--down" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><b>智能合集</b></span><span class="lib-sec__acts"><i><svg class="lib-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg></i><i><svg class="lib-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></i><i><svg class="lib-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></i></span></div><div class="lib-nav"><div class="lib-nav__row"><span class="lib-nav__label film-coll">五星</span><span class="lib-nav__count">3</span></div></div></div>
+    <div class="lib-sec lib-sec--collections"><div class="lib-sec__head"><span class="lib-sec__title"><svg class="lib-ic lib-ic--down" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><b>合集</b></span><span class="lib-sec__acts"><i><svg class="lib-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg></i><i><svg class="lib-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></i><i><svg class="lib-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></i></span></div><div class="lib-nav"><div class="lib-nav__row"><span class="lib-nav__label film-coll">大苏尔</span><span class="lib-nav__count">3</span></div><div class="lib-nav__row"><span class="lib-nav__label film-coll">雾</span><span class="lib-nav__count">4</span></div><div class="lib-nav__row"><span class="lib-nav__label film-coll">夜景</span><span class="lib-nav__count">2</span></div></div></div>
+  </aside>
+
+  <main class="lib-panel lib-gallery">
+    <div class="lib-grid">
+      <div class="lib-tile" data-id="15" data-cam="Canon EOS 6D Mark II"><div class="lib-tile__img"></div><div class="lib-tile__name">sample-15.jpg</div><div class="lib-tile__size">897 × 896</div></div>
+      <div class="lib-tile" data-id="14" data-cam="Canon EOS 5D Mark IV"><div class="lib-tile__img"></div><div class="lib-tile__name">sample-14.jpg</div><div class="lib-tile__size">2400 × 1600</div></div>
+      <div class="lib-tile" data-id="13" data-cam="Canon EOS 6D"><div class="lib-tile__img"></div><div class="lib-tile__name">sample-13.jpg</div><div class="lib-tile__size">2400 × 1586</div></div>
+      <div class="lib-tile" data-id="12" data-cam="Canon EOS 5D Mark IV"><div class="lib-tile__img"></div><div class="lib-tile__name">sample-12.jpg</div><div class="lib-tile__size">2400 × 2083</div></div>
+      <div class="lib-tile" data-id="11" data-cam="Canon EOS R6 Mark III"><div class="lib-tile__img"></div><div class="lib-tile__name">sample-11.jpg</div><div class="lib-tile__size">2399 × 2400</div></div>
+      <div class="lib-tile" data-id="10" data-cam="Canon EOS R6 Mark III"><div class="lib-tile__img"></div><div class="lib-tile__name">sample-10.jpg</div><div class="lib-tile__size">2400 × 1600</div></div>
+      <div class="lib-tile" data-id="09" data-cam="CFV 100C/907X"><div class="lib-tile__img"></div><div class="lib-tile__name">sample-09.jpg</div><div class="lib-tile__size">2400 × 1800</div></div>
+      <div class="lib-tile" data-id="08" data-cam="CFV 100C/907X"><div class="lib-tile__img"></div><div class="lib-tile__name">sample-08.jpg</div><div class="lib-tile__size">2400 × 1875</div></div>
+      <div class="lib-tile" data-id="07" data-cam="CFV 100C/907X"><div class="lib-tile__img"></div><div class="lib-tile__name">sample-07.jpg</div><div class="lib-tile__size">2400 × 1628</div></div>
+      <div class="lib-tile" data-id="06" data-cam="CFV 100C/907X"><div class="lib-tile__img"></div><div class="lib-tile__name">sample-06.jpg</div><div class="lib-tile__size">2400 × 1800</div></div>
+      <div class="lib-tile" data-id="05" data-cam="Canon EOS R6m2"><div class="lib-tile__img"></div><div class="lib-tile__name">sample-05.jpg</div><div class="lib-tile__size">2400 × 1575</div></div>
+      <div class="lib-tile" data-id="04" data-cam="—"><div class="lib-tile__img"></div><div class="lib-tile__name">sample-04.jpg</div><div class="lib-tile__size">2400 × 1594</div></div>
+      <div class="lib-tile" data-id="03" data-cam="CFV 100C/907X"><div class="lib-tile__img"></div><div class="lib-tile__name">sample-03.jpg</div><div class="lib-tile__size">2400 × 1594</div></div>
+      <div class="lib-tile" data-id="02" data-cam="Canon EOS 5D Mark IV"><div class="lib-tile__img"></div><div class="lib-tile__name">sample-02.jpg</div><div class="lib-tile__size">1920 × 2400</div></div>
+      <div class="lib-tile" data-id="01" data-cam="Canon EOS 5D Mark IV"><div class="lib-tile__img"></div><div class="lib-tile__name">sample-01.jpg</div><div class="lib-tile__size">2400 × 1594</div></div>
+    </div>
+    <div class="lib-tool lib-tool--round lib-tool--add"><span class="lib-tool__btn"><svg class="lib-ic" viewBox="0 0 24 24" width="16" height="16" stroke-width="1.8" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></span></div>
+    <div class="lib-title">全部素材</div>
+    <div class="lib-tool lib-search"><svg class="lib-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg><span class="lib-search__text">搜索</span><span class="lib-search__list"><svg class="lib-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="1.6" aria-hidden="true"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></svg></span></div>
+    <div class="lib-tool lib-sort"><span class="lib-sort__btn">导入时间 ↓</span></div>
+    <div class="lib-tool lib-tool--round lib-tool--filter"><span class="lib-tool__btn"><svg class="lib-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="1.8" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg></span><span class="lib-badge">1</span></div>
+    <div class="lib-tool lib-tool--round lib-tool--activity"><span class="lib-tool__btn"><svg class="lib-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="1.8" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg></span></div>
+    <div class="lib-tool lib-tool--refresh"><span class="lib-tool__btn"><svg class="lib-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="1.8" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></span></div>
+    <div class="lib-bar">
+      <div class="lib-bar__clip"><div class="lib-bar__row">
+        <span class="lib-pill lib-rate"><span class="lib-rate__op">≥</span><span class="lib-rate__stars"><svg class="lib-ic lib-star" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg><svg class="lib-ic lib-star" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg><svg class="lib-ic lib-star" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg><svg class="lib-ic lib-star" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg><svg class="lib-ic lib-star" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg></span><span class="lib-rate__none">未评分</span></span>
+        <span class="lib-pill lib-flags"><span class="lib-flag"><svg class="lib-ic" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528"/></svg>留用</span><span class="lib-flag"><svg class="lib-ic" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="M16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528"/><path d="m2 2 20 20"/><path d="M4 22V4"/><path d="M7.656 2H8c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10.347"/></svg>排除</span><span class="lib-flag">无旗标</span></span>
+        <span class="lib-chip" data-chip="tag"><span class="lib-chip__label">标签</span><svg class="lib-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+        <span class="lib-chip" data-chip="date"><span class="lib-chip__label">日期</span><svg class="lib-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+        <span class="lib-chip" data-chip="camera"><span class="lib-chip__label">相机</span><svg class="lib-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+        <span class="lib-chip" data-chip="lens"><span class="lib-chip__label">镜头</span><svg class="lib-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+        <span class="lib-chip" data-chip="format"><span class="lib-chip__label">格式</span><svg class="lib-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+        <span class="lib-chip" data-chip="add"><span class="lib-chip__label">添加筛选</span><svg class="lib-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+      </div></div>
+      <div class="lib-bar__acts"><span class="lib-chip lib-chip--act"><svg class="lib-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg><span class="lib-clear">清除 1</span></span><span class="lib-chip lib-chip--act"><svg class="lib-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="M3 6h18"/><path d="M7 12h10"/><path d="M10 18h4"/></svg>存为智能合集</span></div>
+    </div>
+  </main>
+
+  <aside class="lib-panel lib-insp"><div class="lib-insp__scroll">
+    <div class="lib-insp__photo"><img src="assets/film/05.webp" alt="" style="width:208px;height:136.5px"><span class="lib-insp__type">JPG</span></div>
+    <div class="lib-insp__main">
+      <div class="lib-insp__name">sample-05.jpg</div>
+      <section class="lib-isec "><div class="lib-isec__head"><b>属性</b><svg class="lib-ic lib-ic--down" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div><div class="lib-isec__body"><div class="lib-kv lib-kv--rating"><span class="lib-kv__k">评分</span><span class="lib-insp__stars"><svg class="lib-ic lib-star" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg><svg class="lib-ic lib-star" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg><svg class="lib-ic lib-star" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg><svg class="lib-ic lib-star" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg><svg class="lib-ic lib-star" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg></span></div><div class="lib-kv lib-kv--flag"><span class="lib-kv__k">旗标</span><span class="lib-insp__flags"><span><svg class="lib-ic" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528"/></svg>留用</span><span><svg class="lib-ic" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="M16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528"/><path d="m2 2 20 20"/><path d="M4 22V4"/><path d="M7.656 2H8c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10.347"/></svg>排除</span></span></div><div class="lib-kv"><span class="lib-kv__k">尺寸</span><span class="lib-kv__v" data-k="尺寸">2400 × 1575</span></div><div class="lib-kv"><span class="lib-kv__k">大小</span><span class="lib-kv__v" data-k="大小">1.3 MB</span></div><div class="lib-kv"><span class="lib-kv__k">类型</span><span class="lib-kv__v" data-k="类型">JPG</span></div></div></section>
+      <section class="lib-isec"><div class="lib-isec__head lib-isec__head--lead"><svg class="lib-ic lib-ic--down" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><b>描述</b></div><div class="lib-isec__body lib-isec__body--6"><div class="lib-desc">添加描述…</div></div></section>
+      <section class="lib-isec"><div class="lib-isec__head lib-isec__head--lead"><svg class="lib-ic lib-ic--down" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><b>标签<span class="lib-tagcount">2</span></b></div><div class="lib-isec__body lib-isec__body--6"><div class="lib-tags"><div class="lib-tags__row"><span class="lib-tags__group">地点类型</span><span class="lib-tag">海岸</span></div><div class="lib-tags__row"><span class="lib-tags__group">构图手法</span><span class="lib-tag">倒影</span></div></div><span class="lib-tag lib-tag--add"><svg class="lib-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>添加</span></div></section>
+      <section class="lib-isec"><div class="lib-isec__head"><b>AI</b></div><div class="lib-isec__body lib-isec__body--6"><div class="lib-ai"><svg class="lib-ic" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/><path d="M20 2v4"/><path d="M22 4h-4"/><circle cx="4" cy="20" r="2"/></svg>用 AI 标注</div><div class="lib-ai__note">在 设置 → AI 中配置服务商以启用标注。</div></div></section>
+      <section class="lib-isec "><div class="lib-isec__head"><b>相机</b><svg class="lib-ic lib-ic--down" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div><div class="lib-isec__body"><div class="lib-kv"><span class="lib-kv__k">相机</span><span class="lib-kv__v" data-k="相机">Canon EOS R6m2</span></div><div class="lib-kv"><span class="lib-kv__k">镜头</span><span class="lib-kv__v" data-k="镜头">RF24-70mm F2.8 L IS USM</span></div></div></section>
+      <section class="lib-isec lib-isec--exposure"><div class="lib-isec__head"><b>曝光</b><svg class="lib-ic lib-ic--down" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div><div class="lib-isec__body"><div class="lib-kv"><span class="lib-kv__k">焦距</span><span class="lib-kv__v" data-k="焦距">24 mm</span></div><div class="lib-kv"><span class="lib-kv__k">光圈</span><span class="lib-kv__v" data-k="光圈">f/2.8</span></div><div class="lib-kv"><span class="lib-kv__k">快门</span><span class="lib-kv__v" data-k="快门">1/200s</span></div><div class="lib-kv"><span class="lib-kv__k">ISO</span><span class="lib-kv__v" data-k="ISO">ISO 100</span></div></div></section>
+      <section class="lib-isec "><div class="lib-isec__head"><b>日期</b><svg class="lib-ic lib-ic--down" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div><div class="lib-isec__body"><div class="lib-kv"><span class="lib-kv__k">导入时间</span><span class="lib-kv__v" data-k="导入时间">2026年12月2日 21:56</span></div><div class="lib-kv"><span class="lib-kv__k">拍摄时间</span><span class="lib-kv__v" data-k="拍摄时间">2026年5月23日 18:46</span></div><div class="lib-kv"><span class="lib-kv__k">修改时间</span><span class="lib-kv__v" data-k="修改时间">Unknown</span></div></div></section>
+    </div>
+  </div></aside>
+
+  <div class="lib-lights"><i></i><i></i><i></i></div>
+</div>
+            </div>
+            <div class="film-ring"></div>
+            <div class="film-dark"></div>
+            <div class="ed-win film-rail"><div class="ed-rail"><div class="ed-rail-in">
+    <h2>sample-05.jpg</h2>
+    <div class="ed-sec"><div class="ed-sec-h"><span>属性</span><svg class="ed-ic s12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></div><div class="ed-rows">
+      <div class="ed-row"><b>评分</b><div class="ed-stars"><button><svg class="ed-ic filled" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"></path></svg></button><button><svg class="ed-ic filled" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"></path></svg></button><button><svg class="ed-ic filled" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"></path></svg></button><button><svg class="ed-ic filled" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"></path></svg></button><button><svg class="ed-ic filled" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"></path></svg></button></div></div>
+      <div class="ed-row"><b>旗标</b><div class="ed-flags"><button><svg class="ed-ic s12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528"></path></svg>留用</button><button><svg class="ed-ic s12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528"></path><path d="m2 2 20 20"></path><path d="M4 22V4"></path><path d="M7.656 2H8c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10.347"></path></svg>排除</button></div></div>
+      <div class="ed-row"><b>尺寸</b><span>2400 × 1575</span></div>
+      <div class="ed-row"><b>大小</b><span>1.3 MB</span></div>
+      <div class="ed-row"><b>类型</b><span>JPG</span></div>
+    </div></div>
+    <div class="ed-sec"><div class="ed-sec-h"><span>相机</span><svg class="ed-ic s12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></div><div class="ed-rows">
+      <div class="ed-row"><b>相机</b><span>Canon EOS R6m2</span></div>
+      <div class="ed-row"><b>镜头</b><span>RF24-70mm F2.8 L IS USM</span></div>
+    </div></div>
+    <div class="ed-sec"><div class="ed-sec-h"><span>曝光</span><svg class="ed-ic s12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></div><div class="ed-rows">
+      <div class="ed-row"><b>焦距</b><span>24 mm</span></div>
+      <div class="ed-row"><b>光圈</b><span>f/2.8</span></div>
+      <div class="ed-row"><b>快门</b><span>1/200s</span></div>
+      <div class="ed-row"><b>ISO</b><span>ISO 100</span></div>
+    </div></div>
+    <div class="ed-sec"><div class="ed-sec-h"><span>日期</span><svg class="ed-ic s12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></div><div class="ed-rows">
+      <div class="ed-row"><b>导入时间</b><span>2026年12月2日 21:55</span></div>
+      <div class="ed-row"><b>拍摄时间</b><span>2026年5月23日 18:46</span></div>
+      <div class="ed-row"><b>修改时间</b><span>2026年5月24日 10:12</span></div>
+    </div></div>
+    <div class="ed-sec"><div class="ed-sec-h is-left"><svg class="ed-ic s12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg><span>描述</span></div><div class="ed-add-desc">添加描述…</div></div>
+    <div class="ed-sec"><div class="ed-sec-h is-left"><svg class="ed-ic s12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg><span>标签</span><span class="ed-count">3</span></div>
+      <div class="ed-tags"><div><small>地点类型</small><span class="ed-chip">海岸</span></div><div><small>构图手法</small><span class="ed-chip">倒影</span></div><div><span class="ed-chip">礁石</span></div><div><span class="ed-tag-add"><svg class="ed-ic s10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>添加</span></div></div></div>
+  </div></div></div>
+          </div>
+          <div class="film-photos" aria-hidden="true"></div>
+          <div class="film-hero" aria-hidden="true">
+            <div class="film-band"><div class="film-band__model">Canon EOS R6 Mark II</div><div class="film-band__lens">RF24-70mm F2.8 L IS USM</div><div class="film-band__logo"><svg class="ed-canon" viewBox="0 0 1000.04 209.153" preserveAspectRatio="none" fill="currentColor" aria-label="Canon"><g transform="matrix(1.2500506,0,0,1.2500506,0,-0.00246783)"><path d="m 130.62,151.03 c -37.195,0 -67.339,-30.16 -67.339,-67.362 0,-37.204 30.144,-67.335 67.339,-67.335 13.11,0 25.35,3.739 35.69,10.22 L 130.62,83.668 197.81,44.872 C 190.51,33.241 180.04,23.219 167.38,15.614 151.27,5.969 128.86,0 104.08,0 68.732,0 37.721,12.845 20.427,32.081 7.623,46.301 0,64.198 0,83.667 c 0,19.483 7.623,37.393 20.427,51.623 17.339,19.26 47.888,32.03 82.653,32.03 34.76,0 65.3,-12.78 82.65,-32.03 0.95,-1.06 1.87,-2.13 2.74,-3.24 l -2.62,-9.82 c -12.19,17.4 -32.38,28.8 -55.23,28.8"/><path d="m 353.38,163.27 -28.2,-105.2 c -4.53,-17 -20.01,-29.495 -38.44,-29.495 -4.78,0 -9.36,0.854 -13.61,2.4 l -60.71,22.076 62.44,0 10.67,39.848 C 275.18,83.991 261.7,78.571 246.94,78.571 c -29.31,0 -53.04,19.641 -53.04,43.869 0,24.23 23.73,43.9 53.04,43.9 21.1,0 39.76,-10.33 51.27,-26.2 l 6.19,23.13 48.98,0 m -86.02,-16.34 c -13.52,0 -24.48,-10.95 -24.48,-24.49 0,-13.52 10.96,-24.48 24.48,-24.48 13.52,0 24.49,10.96 24.49,24.48 0,13.54 -10.97,24.49 -24.49,24.49 z"/><path d="m 468.36,28.593 c -3.7,0 -7.2,0.818 -10.32,2.283 l -38.98,18.166 c -1.93,-11.604 -12.01,-20.449 -24.17,-20.449 -3.68,0 -7.19,0.818 -10.35,2.283 l -47.59,22.175 33.46,0 0,110.22 48.98,0 0,-97.958 c 0,-6.759 5.47,-12.261 12.25,-12.261 6.74,0 12.25,5.502 12.25,12.261 l 0,97.958 48.96,0 0,-110.22 c 0,-13.517 -10.97,-24.457 -24.49,-24.457"/><path d="m 775.52,28.593 c -3.71,0 -7.23,0.818 -10.4,2.283 l -38.94,18.166 c -1.92,-11.604 -12,-20.449 -24.16,-20.449 -3.68,0 -7.19,0.818 -10.36,2.283 l -47.57,22.175 33.45,0 0,110.22 48.97,0 0,-97.958 c 0,-6.759 5.48,-12.261 12.26,-12.261 6.76,0 12.23,5.502 12.23,12.261 l 0,97.958 49,0 0,-110.22 C 800,39.534 789.02,28.594 775.52,28.594"/><path d="m 652.01,97.959 c 0,38.311 -31.05,69.361 -69.35,69.361 -38.33,0 -69.4,-31.05 -69.4,-69.361 0,-38.301 31.07,-69.366 69.4,-69.366 38.3,0 69.35,31.066 69.35,69.366 M 585.53,49.645 c -2.18,-8.162 -10.57,-13.007 -18.73,-10.813 -8.15,2.185 -13.02,10.58 -10.83,18.741 l 23.79,88.697 c 2.2,8.17 10.57,13.01 18.73,10.85 8.16,-2.21 13.01,-10.6 10.82,-18.76 L 585.53,49.645 Z"/></g></svg></div></div>
+            <div class="film-3d">
+              <img class="film-layer film-bg" data-src="assets/film/05-bg.webp" alt="">
+              <div class="film-layer film-word"><span>PACIFIC</span></div>
+              <img class="film-layer film-fg" data-src="assets/film/05-fg.webp" alt="">
+            </div>
+            <img class="film-layer film-flat" src="assets/film/05.webp" alt="" fetchpriority="high">
+            <img class="film-layer film-flat film-flat--full" data-src="assets/film/05-2000.webp" alt="">
+          </div>
+          <div class="film-world film-over" aria-hidden="true"><div class="lib">
+  <div class="lib-pop lib-pop--lens">
+    <div class="lib-pop__seg"><span class="is-on">包含</span><span>排除</span></div>
+    <div class="lib-pop__row"><span class="lib-pop__any"><svg class="lib-ic" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>任意镜头</div>
+    <div class="lib-pop__row"><span class="lib-pop__box"><svg class="lib-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>RF24-70mm F2.8 L IS USM<span class="lib-pop__n">3</span></div>
+    <div class="lib-pop__row"><span class="lib-pop__box"><svg class="lib-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>XCD 35-75@35<span class="lib-pop__n">2</span></div>
+    <div class="lib-pop__row"><span class="lib-pop__box"><svg class="lib-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>TS-E17mm f/4L<span class="lib-pop__n">1</span></div>
+    <div class="lib-pop__row"><span class="lib-pop__box"><svg class="lib-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>XCD 35-75@40<span class="lib-pop__n">1</span></div>
+    <div class="lib-pop__row"><span class="lib-pop__box"><svg class="lib-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>XCD 35-75@65<span class="lib-pop__n">1</span></div>
+  </div>
+          </div></div>
+          <div class="ed-win film-card" data-depth="ready" aria-hidden="true">
+            <div class="film-card__page film-card__text"><div class="ed-psec" style="height:122.5px"><div class="ed-ph h20"><span>预设</span><button class="ed-ib dim"><svg class="ed-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button></div>
+      <div class="ed-presets"><button class="ed-preset is-on"><i class="p-dune">AA</i><span>Dune</span></button><button class="ed-preset"><i class="p-2049">AA</i><span>2049</span></button><button class="ed-preset"><i class="p-vert">Aa</i><span>Vertical</span></button><button class="ed-preset"><i class="p-stack">AA</i><span>Stacked</span></button></div></div><div class="ed-psec"><div class="ed-ph"><span>场景深度</span><button class="ed-clear if-ready">清除</button></div>
+      <button class="ed-gen if-none"><svg class="ed-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"></path><path d="M20 2v4"></path><path d="M22 4h-4"></path><circle cx="4" cy="20" r="2"></circle></svg>生成场景深度</button>
+      <button class="ed-gen is-ready if-ready"><svg class="ed-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"></path><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"></path><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"></path></svg>深度就绪，重新生成</button>
+      <div class="ed-ctl if-ready"><label>柔和</label><div class="ed-range" style="--v:.26667"><i></i></div><span class="ed-num">8</span><em>%</em></div>
+      <div class="ed-ctl if-ready"><label>位置</label><div class="ed-range" style="--v:.01"><i></i></div><span class="ed-num">1</span><em>%</em></div>
+      </div></div>
+            <div class="film-card__page film-card__frame"><div class="ed-psec"><div class="ed-ph"><span>模板</span></div><div class="film-thumbs"><img src="assets/film/thumb0.jpg" alt="" class="is-on"><img src="assets/film/thumb1.jpg" alt=""><img src="assets/film/thumb2.jpg" alt=""><img src="assets/film/thumb3.jpg" alt=""></div></div></div>
+          </div>
+          <svg class="film-cursor" aria-hidden="true" viewBox="0 0 24 24" width="22" height="22"><path d="M4 2.5v17.2l4.6-4.4 3 6.8 3-1.3-3-6.7h6.3z" fill="#111" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>
+          <div class="film-head">
+            <h1>所有照片，<br>都在一处。</h1>
+            <p>把不同文件夹和硬盘里的照片放进同一个目录中浏览、筛选、评分、打标签和建立合集。原片仍留在原来的位置。</p>
+            <div class="actions"><a class="primary" href="download-zh.html">下载 macOS 版 <span>↓</span></a><a class="secondary" href="try/web.html">在线体验 <span>→</span></a></div>
+          </div>
+          <div class="film-scrim"></div>
+          <div class="film-caps"><p>不同硬盘里的照片，都进同一个图库。</p><p>筛选、评分，找到要留的。</p><p>照片的信息，就在它旁边。</p><p>文字可以放在主体后面。</p><p>再加一个相框。</p></div>
+        </div>
+      </section>
+      <section class="film-stills" aria-label="AfterFrame 的功能"><figure><figcaption>不同硬盘里的照片，都进同一个图库。</figcaption><img src="assets/demo/cn-dark-overview.webp" alt="AfterFrame 的照片图库" width="1680" height="1050" loading="lazy"></figure><figure><figcaption>筛选、评分，找到要留的。</figcaption><img src="assets/demo/cn-dark-library.webp" alt="AfterFrame 的筛选栏" width="1680" height="1050" loading="lazy"></figure><figure><figcaption>文字可以放在主体后面。</figcaption><img src="assets/demo/cn-dark-tools.webp" alt="AfterFrame 的文字编辑器" width="1680" height="1050" loading="lazy"></figure></section>
+      <section class="feature" id="collections">
+        <div class="feature-heading">
+          <h2>一次拍摄，一个合集。</h2>
+          <p>
+            从访达把整个拍摄文件夹拖进来，照片导入，同名合集也建好了。合集可以层层嵌套，点上层就能看到下面所有照片。
+          </p>
+        </div>
+        <figure class="screen" data-demo="try/demo.html?lang=zh-CN&amp;tour=collections">
+<picture class="themed-shot">
+            <source data-theme-light srcset="assets/demo/cn-light-collections.webp?v=2" media="(prefers-color-scheme: light)" width="1680" height="1050" />
+            <img
+            src="assets/demo/cn-dark-collections.webp?v=2"
+            alt="AfterFrame 中文界面的多级合集"
+            width="1680"
+            height="1050"
+            fetchpriority="low"
+          />
+          </picture>
+        </figure>
+      </section>
+      <section class="feature" id="tags">
+        <div class="feature-heading">
+          <h2>同一个意思，就是同一个标签。</h2>
+          <p>
+            标签按天气、季节、时段这些分组，sunset 和日落算同一个。在标签页里改名、合并、移动、置顶。
+          </p>
+        </div>
+        <figure class="screen" data-demo="try/demo.html?lang=zh-CN&amp;tour=tags">
+<picture class="themed-shot">
+            <source data-theme-light srcset="assets/demo/cn-light-tags.webp?v=2" media="(prefers-color-scheme: light)" width="1680" height="1050" />
+            <img
+            src="assets/demo/cn-dark-tags.webp?v=2"
+            alt="AfterFrame 中文界面的标签分组页"
+            width="1680"
+            height="1050"
+            fetchpriority="low"
+          />
+          </picture>
+        </figure>
+      </section>
+      <section class="feature" id="find-by-list">
+        <div class="feature-heading">
+          <h2>编号贴进来，照片就找齐了。</h2>
+          <p>
+            收到一串编号，原样粘进去，每个编号找到几张都标出来。可以直接筛选，或者放进新合集。
+          </p>
+        </div>
+        <figure class="screen" data-demo="try/demo.html?lang=zh-CN&amp;tour=find-by-list">
+<picture class="themed-shot">
+            <source data-theme-light srcset="assets/demo/cn-light-find-by-list.webp?v=2" media="(prefers-color-scheme: light)" width="1680" height="1050" />
+            <img
+            src="assets/demo/cn-dark-find-by-list.webp?v=2"
+            alt="AfterFrame 中文界面的按清单找图"
+            width="1680"
+            height="1050"
+            fetchpriority="low"
+          />
+          </picture>
+        </figure>
+      </section>
+      <section class="feature" id="handwriting">
+        <div class="feature-heading">
+          <h2>字体给不了的，让 AI 写出来。</h2>
+          <p>
+            用自己的 AI Key 生成手写书法标题：17 个内置风格预设，或上传任意手写样例作参考；本地抠图成可随时换色的透明贴纸，再配合蒙层与外发光完成排版。
+          </p>
+        </div>
+        <figure class="screen" data-demo="try/demo.html?lang=zh-CN&amp;tour=handwriting">
+<picture class="themed-shot">
+            <source data-theme-light srcset="assets/demo/cn-light-handwriting.webp?v=2" media="(prefers-color-scheme: light)" width="1680" height="1050" />
+            <img
+            src="assets/demo/cn-dark-handwriting.webp?v=2"
+            alt="在 AfterFrame 编辑器里把 AI 生成的手写字放到照片上"
+            width="1680"
+            height="1050"
+            fetchpriority="low"
+          />
+          </picture>
+        </figure>
+      </section>
+      <section class="feature" id="collage">
+        <div class="feature-heading">
+          <h2>把一组照片，排成一张。</h2>
+          <p>
+            选择布局，逐格缩放和平移，调整间距、留白、圆角与背景后高分辨率导出。
+          </p>
+        </div>
+        <figure class="screen" data-demo="try/demo.html?lang=zh-CN&amp;tour=collage">
+<picture class="themed-shot">
+            <source data-theme-light srcset="assets/demo/cn-light-collage.webp?v=2" media="(prefers-color-scheme: light)" width="1680" height="1050" />
+            <img
+            src="assets/demo/cn-dark-collage.webp?v=2"
+            alt="AfterFrame 中文版拼图编辑器"
+            width="1680"
+            height="1050"
+            fetchpriority="low"
+          />
+          </picture>
+        </figure>
+      </section>
+      <section class="feature" id="ai">
+        <div class="feature-heading">
+          <h2>保留原图，尝试另一种画面。</h2>
+          <p>
+            使用你自己的 AI 服务和 API Key
+            重绘照片，并在同一画面比较原图与结果。
+          </p>
+        </div>
+        <figure class="screen" data-demo="try/demo.html?lang=zh-CN&amp;tour=ai">
+<picture class="themed-shot">
+            <source data-theme-light srcset="assets/demo/cn-light-ai.webp?v=2" media="(prefers-color-scheme: light)" width="1680" height="1050" />
+            <img
+            src="assets/demo/cn-dark-ai.webp?v=2"
+            alt="AfterFrame AI 重绘工具"
+            width="1680"
+            height="1050"
+            fetchpriority="low"
+          />
+          </picture>
+        </figure>
+      </section>
+      <section class="feature" id="agent">
+        <div class="feature-heading">
+          <h2>想找哪张，直接问图库。</h2>
+          <p>
+            通过本地 MCP，让 Agent 搜索、打标、裁切、导出并在应用中展示选择。
+          </p>
+        </div>
+        <figure class="screen" data-demo="try/demo.html?lang=zh-CN&amp;tour=agent">
+<picture class="themed-shot">
+            <source data-theme-light srcset="assets/demo/cn-light-agent.webp?v=2" media="(prefers-color-scheme: light)" width="1680" height="1050" />
+            <img
+            src="assets/demo/cn-dark-agent.webp?v=2"
+            alt="AfterFrame MCP 连接设置（英文界面）"
+            width="1680"
+            height="1050"
+            fetchpriority="low"
+          />
+          </picture>
+        </figure>
+      </section>
+      <section class="feature" id="people">
+        <div class="feature-heading">
+          <h2>同一个人的照片，一次找齐。</h2>
+          <p>
+            在设备本地识别并聚合同一人物，无需上传照片。集中审核、命名、纠正人物组，并直接筛选相关照片。
+          </p>
+        </div>
+        <figure class="screen" data-demo="try/demo.html?lang=zh-CN&amp;tour=people">
+<picture class="themed-shot">
+            <source data-theme-light srcset="assets/demo/cn-light-people.webp?v=2" media="(prefers-color-scheme: light)" width="1680" height="1050" />
+            <img
+            src="assets/demo/cn-dark-people.webp?v=2"
+            alt="AfterFrame 中文版本地人物识别"
+            width="1680"
+            height="1050"
+            fetchpriority="low"
+          />
+          </picture>
+          <figcaption class="screen-note">
+            演示人物图像由 AI 生成，不对应真实人物。
+          </figcaption>
+        </figure>
+      </section>
+      <section class="closing">
+        <h2>开始整理你的相册。</h2>
+        <a
+          class="primary"
+          href="download-zh.html"
+          >下载 AfterFrame <span>↓</span></a
+        >
+      </section>
+    </main>
+    <footer class="site-footer">
+      <div class="site-footer__inner">
+        <span>© 2026 AfterFrame</span><a href="try/web.html">在线体验</a><a href="workspace-zh.html">主页</a
+        ><a href="./">English</a><a href="guide-zh.html">使用指南</a
+        ><a href="privacy-zh.html">隐私政策</a
+        ><a href="https://github.com/YIWANG3/AfterFrame">GitHub</a>
+      </div>
+    </footer>
+    <script src="site.js" defer></script>
+    <script type="module" src="film.js"></script>
+    <script type="module" src="demo.js?v=20261204-icons"></script>
+  </body>
+</html>
