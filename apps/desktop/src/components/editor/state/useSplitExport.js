@@ -71,17 +71,17 @@ export function splitPanelPaths(saveBasePath, outputDir, subfolder, count) {
 
 export function useSplitExport({
   saveBasePath, sourcePath, original, sourceImageRef, editorStateRef,
-  getGrader, getCount, getBlockedReason, pushToast, t, onSaveComplete, joinFolder,
+  getGrader, getPanels, getBlockedReason, pushToast, t, onSaveComplete, joinFolder,
 }) {
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState(null);
   const exportingRef = useRef(false);
 
-  async function exportCanvasPanels({ state: s, source, count, savePaths, grade }) {
+  async function exportCanvasPanels({ state: s, source, region, count, savePaths, grade }) {
     if (!source) throw new Error("Image not loaded");
     const { width: sw, height: sh } = getSourceDimensions(source);
     const transformed = buildTransformedCanvas(source, sw, sh, s.quarterTurns * 90, s.flipX, s.flipY);
-    const regionPx = regionToPixels(s.split.rect, transformed.width, transformed.height);
+    const regionPx = regionToPixels(region, transformed.width, transformed.height);
     let cut = cutRotatedCrop(transformed, regionPx, s.freeAngle || 0);
     releaseCanvasImage(transformed);
     // A LUT grades the region once, before it is sliced.
@@ -119,8 +119,7 @@ export function useSplitExport({
     // the main process cuts the panels.
     const s = editorStateRef.current;
     const source = sourceImageRef.current;
-    const region = s.split?.rect;
-    const count = getCount(s);
+    const { region, count } = getPanels(s);
     const blockedReason = getBlockedReason();
     if (!canExportSplit({ blockedReason, region, count, exporting: exportingRef.current })) return null;
     if (!saveBasePath) return null;
@@ -152,7 +151,7 @@ export function useSplitExport({
           console.warn("[split] sharp cannot read the original, cutting the panels on the canvas:", nativeError?.message || nativeError);
         }
       }
-      if (!results) results = await exportCanvasPanels({ state: s, source, count, savePaths, grade });
+      if (!results) results = await exportCanvasPanels({ state: s, source, region, count, savePaths, grade });
       // Catalog registration is best-effort, like the single-image save.
       const assetIds = [];
       for (const panel of results) {

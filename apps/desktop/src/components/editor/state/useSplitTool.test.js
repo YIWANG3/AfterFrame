@@ -116,14 +116,14 @@ function openEditor(photo = PHOTO, viewport = VIEWPORT) {
     get regionPx() { return now.split.rectPx; },
     get count() { return now.split.count; },
     get held() { return now.split.activeInteraction; },
-    // The panels there were, and those of the edit in the same tick as `write`.
-    countsAt(write) {
-      let counts;
+    // How many panels there were, and those of the edit in the same tick as `write`.
+    panelsAt(write) {
+      let panels;
       run((e) => {
         write(e);
-        counts = [e.split.count, e.split.countOf(e.editorStateRef.current)];
+        panels = { before: e.split.count, ...e.split.panelsOf(e.editorStateRef.current) };
       });
-      return counts;
+      return panels;
     },
     get steps() { return now.history.length; },
     get step() { return now.historyIndex; },
@@ -186,24 +186,72 @@ beforeEach(() => { editor = openEditor(); });
 
 // What an export takes before the panels are rendered (useSplitExport).
 describe("the panels of the edit", () => {
+  const record = (patch) => (e) => e.record({ ...e.editorStateRef.current, ...patch });
+  // A region the user dragged: 1500 px of a photo 1000 high, two of 3:4.
+  const drag = (e) => {
+    const { split } = e.editorStateRef.current;
+    e.record({ ...e.editorStateRef.current, split: { ...split, auto: false, rect: { x: 0, y: 0, width: 1500 / 2600, height: 1 } } });
+  };
+
+  // [what is written, how many panels there were, how many there are, their ratio]
+  function expectPanels(rows) {
+    for (const [write, before, after, ratio = 3 / 4] of rows) {
+      const { before: was, count, region } = editor.panelsAt(write);
+      expect([was, count]).toEqual([before, after]);
+      expect((region.width * PHOTO.width) / (region.height * PHOTO.height) / count).toBeCloseTo(ratio, 9);
+      expect({ count, region }).toEqual({ count: editor.count, region: editor.region });
+    }
+  }
+
   it("are those of the next render", () => {
     editor.selectTool("split");
-    for (const [write, before, after] of [
+    expectPanels([
       [(e) => e.split.commitCount(2), 3, 2],
       [(e) => e.split.commitCount(null), 2, 3],
-      [(e) => e.split.commitAspect("1:1"), 3, 2],
+      [(e) => e.split.commitAspect("1:1"), 3, 2, 1],
       [(e) => e.split.commitAspect("3:4"), 2, 3],
-      [(e) => e.record({ ...e.editorStateRef.current, ...LEFT_HALF }), 3, 2],
+      [record(LEFT_HALF), 3, 2],
       [(e) => e.undo(), 2, 3],
-      // A dragged region's own: 1500 px of a photo 1000 high, two of 3:4.
-      [(e) => {
-        const { split } = e.editorStateRef.current;
-        e.record({ ...e.editorStateRef.current, split: { ...split, auto: false, rect: { x: 0, y: 0, width: 1500 / 2600, height: 1 } } });
-      }, 3, 2],
-    ]) {
-      expect(editor.countsAt(write)).toEqual([before, after]);
-      expect(editor.count).toBe(after);
-    }
+      [record({ freeAngle: 30 }), 3, 3],
+      [(e) => e.undo(), 3, 3],
+      [drag, 3, 2],
+      [record({ freeAngle: 30 }), 2, 2],
+    ]);
+  });
+
+  it("are of the crop a redo brings back, the region in the history being of the one before", () => {
+    editor.selectTool("split");
+    editor.selectTool("crop");
+    editor.record(LEFT_HALF);
+    editor.selectTool("split");
+    editor.undo();
+    expectPanels([[(e) => e.redo(), 3, 2]]);
+  });
+
+  // The crop made in the crop tool, where no region is made again.
+  it("are of the crop in another tool too", () => {
+    editor.selectTool("split");
+    editor.selectTool("crop");
+    const { count, region } = editor.panelsAt(record(LEFT_HALF));
+    expect({ count, region }).toEqual({ count: 2, region: IN_LEFT_HALF });
+    expect(editor.region).toEqual(IN_PHOTO);
+  });
+
+  it("are none before there is a region", () => {
+    expect(editor.panelsAt(record(LEFT_HALF)).region).toBe(null);
+  });
+
+  // As while the other rendition of a RAW is decoded.
+  it("of a dragged region are counted as the default ones while there is no picture", () => {
+    react.reset();
+    const split = { ...BASE_STATE.split, rect: { x: 0.1, y: 0, width: 0.5, height: 1 }, basis: PHOTO, auto: false };
+    const editorState = { ...BASE_STATE, split };
+    const { count, panelsOf } = react.render(() => useSplitTool({
+      active: true, previewSource: null, transformedPreview: null, placement: null, sourceDims: PHOTO,
+      normalizedCrop: getNormalizedCrop(editorState), editorState, editorStateRef: { current: editorState },
+      pointFromClient: (x, y) => ({ x, y }), apply() {}, record() {}, commitCurrent() {},
+    }));
+    expect([count, panelsOf(editorState)]).toEqual([3, { region: split.rect, count: 3 }]);
   });
 });
 
@@ -487,6 +535,20 @@ describe("another rendition of the photo while the region is held", () => {
       expect([editor.step, editor.steps]).toEqual([3, 4]);
     });
   }
+});
+
+// The default region is in the same place then, but made for that: else one dragged
+// next would be taken for the default one, and made again.
+it("a region is dragged on another rendition of the same shape", () => {
+  editor.selectTool("split");
+  const made = editor.region;
+  const larger = { width: 2 * PHOTO.width, height: 2 * PHOTO.height };
+  editor.show(larger);
+  expect(editor.region).toEqual(near(made));
+  expect(editor.state.split.basis).toEqual(larger);
+  editor.dragRegion(-500);
+  expect(editor.region.x).toBeLessThan(made.x - 0.05);
+  expect(editor.state.split.auto).toBe(false);
 });
 
 describe("looking at a split", () => {

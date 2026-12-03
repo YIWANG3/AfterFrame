@@ -34,7 +34,7 @@ function mount() {
         saveBasePath: PHOTO, sourcePath: original.copyPath || PHOTO, original,
         sourceImageRef: { current: null },
         editorStateRef: { current: { split: { rect: REGION }, quarterTurns: 0, freeAngle: 0, flipX: false, flipY: false } },
-        getCount: () => 2, getBlockedReason: () => null, t: (key) => key,
+        getPanels: () => ({ region: REGION, count: 2 }), getBlockedReason: () => null, t: (key) => key,
       }),
     };
   }, { owner: "a" });
@@ -100,10 +100,11 @@ describe("a split export", () => {
         },
       }),
     });
-    const state = { split: { rect: REGION }, quarterTurns: 0, freeAngle: 0, flipX: true, flipY: false, lut: { id: "L" } };
+    // The region of it is of a crop before: what is cut is what the tool says.
+    const state = { split: { rect: { ...REGION, height: 0.5 } }, quarterTurns: 0, freeAngle: 0, flipX: true, flipY: false, lut: { id: "L" } };
     const editorStateRef = { current: state };
     const sourceImageRef = { current: picture("#ff0000", "#0000ff") };
-    const getCount = vi.fn((s) => (s === state ? 2 : 3));
+    const getPanels = vi.fn((s) => (s === state ? { region: REGION, count: 2 } : { region: s.split.rect, count: 3 }));
     const getGrader = vi.fn(() => null);
     let fail;
     api.processAndSavePanels.mockReturnValueOnce(new Promise((resolve, reject) => { fail = reject; }));
@@ -111,7 +112,7 @@ describe("a split export", () => {
       const original = useHeldOriginal("a");
       return useSplitExport({
         saveBasePath: "/photos/a.heic", sourcePath: "/photos/a.heic", original, sourceImageRef, editorStateRef,
-        getCount, getGrader, getBlockedReason: () => null, t: (key) => key,
+        getPanels, getGrader, getBlockedReason: () => null, t: (key) => key,
       });
     }, {});
     const exporting = host.result.exportSplit({ outputDir: "/out", subfolder: false });
@@ -120,7 +121,8 @@ describe("a split export", () => {
     sourceImageRef.current = null;
     fail(new Error("no HEVC"));
     expect(await exporting).toHaveLength(2);
-    expect(getCount.mock.calls).toEqual([[state]]);
+    expect(getPanels.mock.calls).toEqual([[state]]);
+    expect(api.processAndSavePanels.mock.calls[0][0].region).toBe(REGION);
     expect(getGrader.mock.calls).toEqual([[{ id: "L" }]]);
     // Mirrored, both halves whole.
     expect(api.saveImage.mock.calls.map(([, file]) => file)).toEqual([[40, 60, BLUE], [40, 60, RED]]);

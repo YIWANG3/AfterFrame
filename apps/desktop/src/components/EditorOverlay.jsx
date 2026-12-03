@@ -759,7 +759,7 @@ export default function EditorOverlay({
   const splitExport = useSplitExport({
     saveBasePath, sourcePath: pixelPath, original, sourceImageRef, editorStateRef,
     getGrader: lutTool.grader,
-    getCount: (state) => splitToolRef.current.countOf(state),
+    getPanels: (state) => splitToolRef.current.panelsOf(state),
     getBlockedReason: () => splitBlockedBy(currentLayerHead(), editorStateRef.current.canvas),
     pushToast, t,
     // No path: App refreshes the gallery; the split hook raises its own toast.
