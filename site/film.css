@@ -540,7 +540,7 @@ header.film-bar { inset: auto 0 0; width: auto; max-width: none; min-height: 0; 
 .mk-style { height: 60px; padding: 9px 11px; border-radius: 8px; }
 .mk-rep .mk-style b { font-size: 12px; line-height: 18px; font-weight: 500; letter-spacing: 0; color: var(--mk-text); }
 .mk-style em { display: block; padding-top: 4px; font-size: 11px; line-height: 20px; height: 20px; box-sizing: content-box; padding-top: 4px; color: var(--mk-muted); white-space: nowrap; }
-.mk-rep:is([data-state="picked"], [data-state="busy"]) .mk-style[data-style="baroque"], .mk-style.is-on { background: var(--mk-fill-2); }
+.mk-rep:is([data-state="picked"], [data-state="busy"]) .mk-style[data-style="mine"], .mk-style.is-on { background: var(--mk-fill-2); }
 .mk-rep__foot { position: absolute; right: 12px; bottom: 14px; }
 .mk-go { display: block; height: 32px; padding: 0 12px; border-radius: 8px; background: var(--mk-accent); color: var(--mk-ink); font-size: 12px; line-height: 32px; font-weight: 500; white-space: nowrap; }
 .mk-go__b { display: none; align-items: center; gap: 6px; height: 32px; }
@@ -858,7 +858,7 @@ header.film-bar { inset: auto 0 0; width: auto; max-width: none; min-height: 0; 
 .film .mk-hand.film-strip .mk-btn { height: 44px; width: 104px; justify-content: center; padding: 0; font-size: 13px; }
 .film .mk-rep.film-strip { width: 640px; height: 36px; gap: 6px; justify-content: space-between; }
 .film .mk-rep.film-strip .mk-style { height: 36px; padding: 0 12px; font-size: 13px; line-height: 36px; white-space: nowrap; color: var(--muted); }
-.film .mk-rep.film-strip:is([data-state="picked"], [data-state="busy"]) .mk-style[data-style="baroque"] { color: var(--text); }
+.film .mk-rep.film-strip:is([data-state="picked"], [data-state="busy"]) .mk-style[data-style="mine"] { color: var(--text); }
 .film .mk-rep.film-strip .mk-go { height: 36px; padding: 0 14px; line-height: 36px; min-width: 56px; text-align: center; }
 .film .mk-rep.film-strip .mk-go__b { height: 36px; }
 .film .mk-lay.film-strip { width: 424px; height: 40px; padding: 0; justify-content: space-between; }
@@ -871,5 +871,5 @@ header.film-bar { inset: auto 0 0; width: auto; max-width: none; min-height: 0; 
   .film .mk-hand.film-strip { width: 390px; }
   .film .mk-hand.film-strip .mk-tile:not([data-style="windFlow"]) { display: none; }
   .film .mk-rep.film-strip { width: 300px; }
-  .film .mk-rep.film-strip .mk-style:not([data-style="baroque"]) { display: none; }
+  .film .mk-rep.film-strip .mk-style:not([data-style="mine"]) { display: none; }
 }
