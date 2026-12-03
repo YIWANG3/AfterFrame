@@ -1,9 +1,56 @@
+// The crop as the editor kept it until its state had it in fractions of the photo: a
+// box, a zoom and a pan in the pixels of the stage ({ cropRect, imageZoom,
+// imageOffsetX, imageOffsetY }). As it was, for the tests only: the gestures of
+// cropGestures.js are compared with it. Goes once they are meant to differ
+// (docs/edit-document.md, section 8.13).
+
 import {
   constrainCrop, d4Compose, d4Invert, d4MapNorm, d4SwapsAxes, d4Dims, d4FromLegacy,
   geometryFromLegacy, legacyFromGeometry, turnGeometry,
 } from "../../../../shared/editGeometry.mjs";
+import { clamp } from "../../../utils/math";
 import { createCenteredCrop, getAspectRatio, MIN_CROP_SIZE } from "../cropMath";
-import { clampImagePlacement, getBasePlacement, getImageRect, getNormalizedCrop, MAX_IMAGE_ZOOM } from "../imageMath";
+import { cropExtentForAngle, getBasePlacement, getImageRect, MAX_IMAGE_ZOOM } from "../imageMath";
+
+export function getNormalizedCrop(state, imageRect) {
+  const cropRect = state?.cropRect;
+  if (!cropRect || !imageRect) return null;
+  const x = (cropRect.x - imageRect.x) / imageRect.width;
+  const y = (cropRect.y - imageRect.y) / imageRect.height;
+  const width = cropRect.width / imageRect.width;
+  const height = cropRect.height / imageRect.height;
+  if (state.freeAngle) return { x, y, width, height };
+  return { x: clamp(x, 0, 1), y: clamp(y, 0, 1), width: clamp(width, 0, 1), height: clamp(height, 0, 1) };
+}
+
+export function getMinZoomForCrop(cropRect, transformedPreview, placement, freeAngle = 0) {
+  if (!cropRect || !transformedPreview || !placement) return 0;
+  const extent = cropExtentForAngle(cropRect, freeAngle);
+  return Math.max(
+    extent.width / (transformedPreview.width * placement.fitScale),
+    extent.height / (transformedPreview.height * placement.fitScale),
+  );
+}
+
+export function clampImagePlacement(state, transformedPreview, placement) {
+  if (!state.cropRect || !transformedPreview || !placement) return state;
+  const minZoom = getMinZoomForCrop(state.cropRect, transformedPreview, placement, state.freeAngle);
+  const imageZoom = clamp(state.imageZoom, minZoom, MAX_IMAGE_ZOOM);
+  const width = transformedPreview.width * placement.fitScale * imageZoom;
+  const height = transformedPreview.height * placement.fitScale * imageZoom;
+  // Clamp the photo's offset against the rotated box's extent, not the box.
+  const box = cropExtentForAngle(state.cropRect, state.freeAngle);
+  const minOffsetX = box.x + box.width - (placement.centerX + width / 2);
+  const maxOffsetX = box.x - (placement.centerX - width / 2);
+  const minOffsetY = box.y + box.height - (placement.centerY + height / 2);
+  const maxOffsetY = box.y - (placement.centerY - height / 2);
+  return {
+    ...state,
+    imageZoom,
+    imageOffsetX: clamp(state.imageOffsetX, minOffsetX, maxOffsetX),
+    imageOffsetY: clamp(state.imageOffsetY, minOffsetY, maxOffsetY),
+  };
+}
 
 // The photo as the state turns it: its orientation, size and place in the stage.
 function turnedPhoto(state, sourceSize, viewportSize) {

@@ -1,5 +1,6 @@
-// The editor's transform state — the snapshot that crop/rotate/flip/zoom edits
-// mutate and that the undo/redo history stores. Kept as a plain, cloneable
+// The editor's transform state — the snapshot that crop/rotate/flip edits mutate
+// and that the undo/redo history stores. Nothing of the window is in it: how the
+// edit is looked at is useEditorView's. Kept as a plain, cloneable
 // object with value-equality helpers. Extracted from EditorOverlay (Phase 1b).
 
 export const BASE_STATE = {
@@ -8,10 +9,9 @@ export const BASE_STATE = {
   quarterTurns: 0,
   flipX: false,
   flipY: false,
-  cropRect: null,
-  imageZoom: 1,
-  imageOffsetX: 0,
-  imageOffsetY: 0,
+  // The crop box, its centre and size as fractions of the turned photo
+  // (geometry.crop of shared/editGeometry.mjs).
+  crop: { cx: 0.5, cy: 0.5, w: 1, h: 1 },
   // Canvas expansion: the (cropped) photo becomes a sub-rect of an output
   // canvas padded by `pad` (fractions of the content short edge), filled with
   // `bg`, with an optional `scrim` gradient over the photo (overlay presets).
@@ -45,9 +45,15 @@ function lutEquals(a, b) {
   return a.id === b.id && a.strength === b.strength;
 }
 
-export function rectEquals(a, b) {
+function rectEquals(a, b) {
   if (!a || !b) return a === b;
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
+// To the bit: a gesture that changes nothing gives back the crop it had
+// (cropGestures.js).
+export function cropEquals(a, b) {
+  return a.cx === b.cx && a.cy === b.cy && a.w === b.w && a.h === b.h;
 }
 
 function padEquals(a, b) {
@@ -156,7 +162,7 @@ function splitEquals(a, b) {
 export function cloneState(state) {
   return {
     ...state,
-    cropRect: state.cropRect ? { ...state.cropRect } : null,
+    crop: { ...state.crop },
     canvas: cloneCanvas(state.canvas),
     split: cloneSplit(state.split),
     lut: state.lut ? { ...state.lut } : null,
@@ -170,10 +176,7 @@ export function stateEquals(a, b) {
     a.quarterTurns === b.quarterTurns &&
     a.flipX === b.flipX &&
     a.flipY === b.flipY &&
-    a.imageZoom === b.imageZoom &&
-    a.imageOffsetX === b.imageOffsetX &&
-    a.imageOffsetY === b.imageOffsetY &&
-    rectEquals(a.cropRect, b.cropRect) &&
+    cropEquals(a.crop, b.crop) &&
     canvasEquals(a.canvas, b.canvas) &&
     splitEquals(a.split, b.split) &&
     lutEquals(a.lut, b.lut)

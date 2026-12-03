@@ -22,7 +22,7 @@ describe("the key of a thumbnail's crop and angle", () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
-  it("goes by 1e-4: a notch of the wheel over a straightened photo is another one, rounding is not", () => {
+  it("goes by 1e-4: a crop a little larger is another one, rounding is not", () => {
     expect(key({ ...crop, width: 0.5 * 1.0019 }, 5)).not.toBe(key(crop, 5));
     expect(key({ ...crop, width: 0.5 + 1e-7 }, 5 + 1e-7)).toBe(key(crop, 5));
   });

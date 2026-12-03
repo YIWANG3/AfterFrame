@@ -88,7 +88,7 @@ describe("a selection lasts as long as the picture it is on", () => {
     });
   }
 
-  it("stays through another crop box, another ratio and what the wheel does to the box", async () => {
+  it("stays through another crop box, however little another, and another ratio", async () => {
     await show(CAT);
     await select();
     for (let i = 0; i < 12; i += 1) {

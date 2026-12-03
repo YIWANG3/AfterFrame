@@ -26,8 +26,8 @@ const MAX_STORE_BYTES = 256 * MB;
 
 // ── Planning ─────────────────────────────────────────────────────────────────
 
-// Whole steps. The hair of slack is for a length that a turn, a mirror or a
-// wheel notch put a rounding error past a step.
+// Whole steps. The hair of slack is for a length that a turn or a mirror put a
+// rounding error past a step.
 const stepDown = (length) => Math.floor(length / STEP + 1e-6) * STEP;
 const stepUp = (length) => Math.ceil(length / STEP - 1e-6) * STEP;
 
@@ -65,9 +65,8 @@ function contentBox({ M, s3 }) {
 //   size          the raster's { w, h }, whole pixels: each axis is size / box
 //
 // The box's edges and the length the scale is worked out from go in steps, so a
-// crop that moves by a few pixels (every notch of the wheel does that to a
-// straightened one) keeps its key. The scale's step is rounded towards more
-// pixels: never below targetEdge.
+// crop that moves by a few pixels (a drag, the scale slider) keeps its key. The
+// scale's step is rounded towards more pixels: never below targetEdge.
 export function planRoi({
   source, frames, previewScale,
   targetEdge = TARGET_EDGE, maxEntryBytes = MAX_ENTRY_BYTES, maxEdge = MAX_EDGE,
@@ -117,8 +116,8 @@ export function roiCovers({ box }, frames) {
 }
 
 // And is it near enough as sharp as the one planned, so that this is not worth
-// making? A straightened photo's crop drifts by a few pixels with every notch of
-// the wheel: without this each would be a raster of its own.
+// making? A crop drifts by a few pixels with every move of a drag: without this each
+// would be a raster of its own.
 export function roiServes(roi, plan) {
   return plan.scale / roi.scale <= MIN_GAIN;
 }

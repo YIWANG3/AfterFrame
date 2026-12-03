@@ -93,7 +93,7 @@ describe("the mask of a layer that is behind something", () => {
     expect(made.length).toBe(4);
   });
 
-  it("is not made again when all is as it was: a resized window's crop box comes a render late, a margin is undone", () => {
+  it("is not made again when all is as it was: a crop or a margin is undone", () => {
     const of = field();
     const canvas = host({ layers: [text("a", 0.5), text("b", 0.2)], depthField: of, depthMask: maskFor(of) });
     const before = masks(canvas);

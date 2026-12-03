@@ -3,9 +3,10 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { geometryFromLegacy, makeFrames } from "../../../shared/editGeometry.mjs";
-import { clampImagePlacement, getBasePlacement, getImageRect, getNormalizedCrop, getOutputView } from "../../../src/components/editor/imageMath";
+import { getBasePlacement, getNormalizedCrop } from "../../../src/components/editor/imageMath";
+import { panCrop, straighten } from "../../../src/components/editor/state/cropGestures";
 import { BASE_STATE } from "../../../src/components/editor/state/editorStateModel";
-import { baseViewFor, screenViewFor, viewKind } from "../../../src/components/editor/state/editorView";
+import { baseViewFor, placeEdit, screenViewFor, viewKind, zoomFor } from "../../../src/components/editor/state/editorView";
 import { DIM, dragQuad, overlayLayout, photoQuad, selectionFromDrag, stageMatrix } from "./selection";
 import StickerRegionOverlay from "./StickerRegionOverlay";
 
@@ -77,14 +78,12 @@ describe("what is over the photo", () => {
         for (const transform of [{ scale: 1, x: 0, y: 0 }, { scale: 1.7, x: -220, y: 64 }]) {
           const turned = quarterTurns ? { width: PREVIEW.h, height: PREVIEW.w } : { width: PREVIEW.w, height: PREVIEW.h };
           const placement = getBasePlacement(viewport, turned);
-          const state = clampImagePlacement({
-            ...BASE_STATE, quarterTurns, freeAngle, imageZoom: 1.4, imageOffsetX: 37, imageOffsetY: -21,
-            cropRect: { x: placement.centerX - 120, y: placement.centerY - 70, width: 240, height: 140 },
-          }, turned, placement);
-          const imageRect = getImageRect(state, turned, placement);
-          const normalizedCrop = getNormalizedCrop(state, imageRect);
-          const kind = viewKind("sticker", state.canvas);
-          const base = baseViewFor(kind, getOutputView(state, turned, normalizedCrop, imageRect));
+          const start = { crop: { cx: 0.5, cy: 0.5, w: 0.25, h: 0.2 }, zoom: 1.4, angle: 0 };
+          const { crop, zoom } = panCrop(straighten(start, freeAngle, turned), 37, -21, turned, placement);
+          const state = { ...BASE_STATE, quarterTurns, freeAngle, crop };
+          const normalizedCrop = getNormalizedCrop(state);
+          const kind = viewKind("sticker");
+          const base = baseViewFor(kind, placeEdit(state, zoomFor(kind, zoom), turned, placement).outputView);
           const { photoRect, contentRect } = screenViewFor(kind, base, transform);
 
           const frames = makeFrames(geometryFromLegacy({ quarterTurns, freeAngle, normalizedCrop }), { s1: PREVIEW });

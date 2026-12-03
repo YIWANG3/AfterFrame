@@ -1,10 +1,13 @@
 // What the test backdoor says is on screen: the photo through its window, with the
-// sharp raster over it or without, or the artboard, in a frame.
+// sharp raster over it or without, or the artboard, in a frame; and where the crop is.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { geometryFromLegacy, makeFrames } from "../../../shared/editGeometry.mjs";
 import { buildEditorTestApi } from "./editorTestApi";
+import { getBasePlacement } from "./imageMath";
 import { roiRectInS2n } from "./render/roiRaster";
+import { editOf, screenCrop } from "./state/cropGestures";
+import { BASE_STATE } from "./state/editorStateModel";
 
 // A canvas on the page that says which of its pixels is read: [its name, x, y].
 let reads;
@@ -126,4 +129,62 @@ describe("sampleVisiblePixel", () => {
 
 it("sampleDisplayPixel is of the preview, which is not there in a frame", () => {
   expect(artboard().sampleDisplayPixel()).toBe(null);
+});
+
+describe("the crop", () => {
+  const SIZE = { width: 1440, height: 860 };
+  const STATE = { ...BASE_STATE, freeAngle: 3, crop: { cx: 0.4, cy: 0.55, w: 0.3, h: 0.5 } };
+  const opened = (patch = {}) => {
+    const handles = {
+      lutTool: { testApi: {} }, stickerTool: { testApi: {} }, itemKey: 7, resetItemRef: ref(7),
+      editorState: STATE, editorStateRef: ref(STATE), layers: [], layersRef: ref([]), displayLayers: [], selectedIds: [],
+      cropView: { zoom: 1 }, cropViewRef: ref({ zoom: 1 }), baseSnapshotRef: ref(BASE_STATE), historyRef: ref([{}, {}]), historyIndexRef: ref(1),
+      previewSource: { width: 2200, height: 1467 }, viewportSize: SIZE, ...patch,
+    };
+    handles.setCropView = (next) => { handles.cropViewRef.current = next; };
+    return buildEditorTestApi(handles, () => handles);
+  };
+  const on = (state, zoom, preview) => screenCrop(editOf(state, { zoom }), preview, getBasePlacement(SIZE, preview));
+
+  it("is of the state as it is now, not of the one last rendered", () => {
+    const handles = { editorStateRef: ref(STATE), cropViewRef: ref({ zoom: 1 }) };
+    const api = opened(handles);
+    const { freeAngle, ...px } = on(STATE, 1, { width: 2200, height: 1467 });
+    expect(api.getState()).toMatchObject({ ...px, freeAngle, crop: STATE.crop, hasCrop: true });
+    const turned = { ...STATE, quarterTurns: 3, freeAngle: 0 };
+    handles.editorStateRef.current = turned;
+    api.setView({ zoom: 2.5 });
+    const now = api.getState();
+    expect(now).toMatchObject({ ...on(turned, 2.5, { width: 1467, height: 2200 }), crop: turned.crop, hasCrop: true, imageZoom: 2.5 });
+    expect([now.historyIndex, now.historyLength]).toEqual([1, 2]);
+  });
+
+  it("is nowhere before the photo is opened and the stage measured", () => {
+    for (const patch of [{ previewSource: null }, { viewportSize: { width: 0, height: 0 } }, { baseSnapshotRef: ref() }]) {
+      expect(opened(patch).getState()).toMatchObject({ cropRect: null, hasCrop: false, imageZoom: 1, crop: STATE.crop });
+    }
+  });
+
+  it("the preview is there when it is decoded, and is edited once the photo's first step is made", () => {
+    expect([opened().getPreviewReady(), opened().getEditReady()]).toEqual([true, true]);
+    expect([opened({ previewSource: null }).getPreviewReady(), opened({ previewSource: null }).getEditReady()]).toEqual([false, false]);
+    const unseeded = opened({ baseSnapshotRef: ref() });
+    expect([unseeded.getPreviewReady(), unseeded.getEditReady()]).toEqual([true, false]);
+    expect(opened({ resetItemRef: ref(6) }).getEditReady()).toBe(false);
+  });
+
+  it("waitForRender waits for a zoom, as for an edit", async () => {
+    const view = { zoom: 2 };
+    const bag = { cropView: { zoom: 1 }, cropViewRef: ref(view) };
+    let done = false;
+    const api = buildEditorTestApi({ lutTool: { testApi: {} }, stickerTool: { testApi: {} } }, () => ({
+      editorState: STATE, editorStateRef: ref(STATE), layers: [], layersRef: ref([]), ...bag,
+    }));
+    const waited = api.waitForRender().then(() => { done = true; });
+    await new Promise((resolve) => { setTimeout(resolve, 30); });
+    expect(done).toBe(false);
+    bag.cropView = view;
+    await waited;
+    expect(done).toBe(true);
+  });
 });
