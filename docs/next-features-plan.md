@@ -261,7 +261,7 @@ MCP：`search_assets` 和智能合集规则都接受 `rating_max`、`exclude`（
 **步骤**（每一步都能独立上线）
 
 1. **档案打通（小）。** 桥接表加 `getWatermarkProfile` / `saveWatermarkProfile`，用 `updateAppSettings` 存 `settings.watermarkProfile = {author, avatarFile, defaultLogoId}`。`{author}` token 其实已经实现了，只是所有调用方都传 `profile: {}`（`state/useFrameTool.js` 两处、`src/agent/renderBridge.js:221`），改成传真实档案。web 版用 localStorage。补 `frameRender.test.js`。
-2. **图层来源标记（中）。** 如上。确认编辑历史（`state/useEditDocument.js`）带得上新字段、`editorStateModel` 的相等比较覆盖它们。
+2. **图层来源标记（中）。** 如上。确认编辑历史（`state/useEditDocument.js`）带得上新字段、`shared/editDocument.mjs` 的 `docEquals` 覆盖它们。
 3. **设置里的「水印」页（中）。** 新建 `settings/WatermarkSettings.jsx`，先只做作者名。
 4. **模板持久化（中）。** 新建 `electron/ipc/frameTemplates.js`，存 `userData/afterframe/frame-templates.json`，照抄 `ai.js:24-38` 的整存整取。`useFrameTool.templates` 变成内置 ∪ 用户，用户模板的 id 加 `user:` 前缀。`generatePresetLayers` 加 `kind: "layers"` 分支：重新解析 token 和 logo。
 5. **存为模板的界面（中）。** `editor/TextPanel.jsx` 的边框区块里加保存、改名、复制、删除。保存时丢掉 data URL，只留 `logoRef`。
