@@ -241,6 +241,14 @@ describe("a layer of the template the user changed", () => {
     expect(back.scale).toBeCloseTo(barLayer("logo").scale, 9);
     expect(apart(back, barLayer("logo"), SHRUNK)).toBeLessThan(2); // a pixel or two is the preview's
 
+    // As high as the logo it stands in for, where the template makes this one higher.
+    const asHigh = inBar(changing("logo", ({ scale, naturalWidth, naturalHeight }) => ({
+      logoRef: mine, stickerPath: "data:b", naturalWidth: 300, naturalHeight: 100, scale: (scale * naturalHeight * 3) / naturalWidth,
+    })));
+    expect(Object.keys(asHigh.frame.overrides.logo)).toContain("height");
+    const { scale, naturalWidth, naturalHeight } = barLayer("logo");
+    expect(layerIn(asHigh, "logo").scale).toBeCloseTo((scale * naturalHeight * 3) / naturalWidth, 9);
+
     const mark = { variant: "wordmark", kind: null, strict: false, color: null, scope: "brand" };
     const { overrides } = inBar(changing("logo", { logoRef: mark })).frame;
     expect(overrides.logo.source).toEqual({ kind: "brand-logo", logoRef: { variant: "wordmark", kind: null, strict: false, scope: "brand" }, bind: "driver" });
