@@ -6,7 +6,7 @@
 // the pointer/commit handlers the crop UI wires up. It owns `activeInteraction`
 // (drives cursor), `pointerStateRef` (in-flight drag), and `angleDragStartRef`.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   getAspectRatio, createCenteredCrop, symmetricResize, MIN_FREE_ANGLE, MAX_FREE_ANGLE,
 } from "../cropMath";
@@ -217,8 +217,10 @@ export function useCropTool({
   // change is different: commitTransform (or undo/redo) already supplies the
   // crop in that preview's coordinate space. Remapping it again crops away
   // part of the image on a quarter turn.
+  // Before the paint: the old stage's crop would be seen on the new one as
+  // another crop.
   const prevGeometryRef = useRef({ placement, preview: transformedPreview, viewport: viewportSize });
-  useEffect(() => {
+  useLayoutEffect(() => {
     const { placement: prev, preview: prevPreview, viewport: prevViewport } = prevGeometryRef.current;
     prevGeometryRef.current = { placement, preview: transformedPreview, viewport: viewportSize };
     if (!transformedPreview || !placement || !editorStateRef.current.cropRect) return;
