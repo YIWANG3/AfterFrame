@@ -81,7 +81,9 @@ async function wheelIn() {
   await expect.poll(async () => (await state()).imageZoom).toBeGreaterThan(imageZoom * 1.1);
 }
 
-// `check` in a smaller window. (Smaller, as a CI display can refuse growth.)
+// `check` in a smaller window. (Smaller, as a CI display can refuse growth. That
+// display is as wide as the app's narrowest window, and in one narrower still the
+// ruler lies over the panel.)
 async function inSmallerWindow(check) {
   const size = await ctx.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
   const minimum = await ctx.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getMinimumSize());
@@ -91,7 +93,7 @@ async function inSmallerWindow(check) {
       const win = BrowserWindow.getAllWindows()[0];
       win.setMinimumSize(800, 480);
       win.setSize(...target);
-    }, [size[0] - 160, size[1] - 120]);
+    }, [Math.max(size[0] - 160, minimum[0]), size[1] - 120]);
     await expect.poll(async () => (await state()).stageBounds.height).toBeLessThan(before.height - 60);
     // Its width can be a measurement of its own.
     let last = null;
