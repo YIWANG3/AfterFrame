@@ -18,28 +18,29 @@ concurrency:
 
 jobs:
   changes:
-    # Whether a pull request changes documentation only
-    # (.github/scripts/docs-only.mjs has the list). The Mac and Windows jobs
-    # are left out then; `core` always runs, and so does everything on main.
+    # Whether a pull request leaves the app alone: documents, the site,
+    # scripts run by hand (.github/scripts/outside-app.mjs has the list). The
+    # Mac and Windows jobs are left out then; `core` always runs, and so does
+    # everything on main.
     # It is a job and not a `paths` filter because the checks branch
     # protection asks for have to report on every pull request.
     #
-    # No answer means everything runs: the jobs below ask for `docs_only` to
+    # No answer means everything runs: the jobs below ask for `outside_app` to
     # be 'true', and take `!cancelled()` so that this one failing, or being
     # skipped on main, does not skip them too.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      docs_only: ${{ steps.docs.outputs.docs_only }}
+      outside_app: ${{ steps.scope.outputs.outside_app }}
     steps:
       # The merge commit and its parents, without the files: names are enough.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
           sparse-checkout: .github/scripts
-      - id: docs
-        run: node .github/scripts/docs-only.mjs
+      - id: scope
+        run: node .github/scripts/outside-app.mjs
 
   core:
     runs-on: ubuntu-latest
@@ -87,7 +88,7 @@ jobs:
     # is `electron-e2e` below, which reports the shards together.
     name: electron-e2e (${{ matrix.shard }}/4)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.outside_app != 'true' }}
     runs-on: macos-15
     strategy:
       fail-fast: false
@@ -196,7 +197,7 @@ jobs:
 
   electron-e2e:
     # The required check: green only when every shard above passed, or when
-    # the shards were left out because `changes` said documentation only. A
+    # the shards were left out because `changes` said outside the app. A
     # shard that failed or was cancelled, or shards skipped for any other
     # reason, make it red; always(), because a skipped check counts as passed.
     if: always()
@@ -206,10 +207,10 @@ jobs:
       - name: Every shard passed
         env:
           RESULT: ${{ needs.electron-e2e-shard.result }}
-          DOCS_ONLY: ${{ needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'true' }}
+          OUTSIDE_APP: ${{ needs.changes.result == 'success' && needs.changes.outputs.outside_app == 'true' }}
         run: |
-          echo "shards: $RESULT, documentation only: $DOCS_ONLY"
-          test "$RESULT" = success || { test "$RESULT" = skipped && test "$DOCS_ONLY" = true; }
+          echo "shards: $RESULT, outside the app: $OUTSIDE_APP"
+          test "$RESULT" = success || { test "$RESULT" = skipped && test "$OUTSIDE_APP" = true; }
 
   windows-checks:
     # The unit suites, lint and the build on Windows (docs/windows-support-plan.md).
@@ -218,7 +219,7 @@ jobs:
     # the Electron E2E on Windows is the windows-e2e-shard job. Not
     # continue-on-error: `windows` would read a failure here as a success.
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.outside_app != 'true' }}
     runs-on: windows-latest
     timeout-minutes: 30
     env:
@@ -301,10 +302,10 @@ jobs:
       - name: The Windows checks passed
         env:
           RESULT: ${{ needs.windows-checks.result }}
-          DOCS_ONLY: ${{ needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'true' }}
+          OUTSIDE_APP: ${{ needs.changes.result == 'success' && needs.changes.outputs.outside_app == 'true' }}
         run: |
-          echo "checks: $RESULT, documentation only: $DOCS_ONLY"
-          test "$RESULT" = success || { test "$RESULT" = skipped && test "$DOCS_ONLY" = true; }
+          echo "checks: $RESULT, outside the app: $OUTSIDE_APP"
+          test "$RESULT" = success || { test "$RESULT" = skipped && test "$OUTSIDE_APP" = true; }
 
   windows-e2e-shard:
     # The whole Electron E2E suite on Windows, as electron-e2e runs it on the
@@ -315,7 +316,7 @@ jobs:
     # is `windows-e2e` below.
     name: windows-e2e (${{ matrix.shard }}/3)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.outside_app != 'true' }}
     runs-on: windows-latest
     timeout-minutes: 75
     strategy:
@@ -407,7 +408,7 @@ jobs:
       - name: Every shard passed
         env:
           RESULT: ${{ needs.windows-e2e-shard.result }}
-          DOCS_ONLY: ${{ needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'true' }}
+          OUTSIDE_APP: ${{ needs.changes.result == 'success' && needs.changes.outputs.outside_app == 'true' }}
         run: |
-          echo "shards: $RESULT, documentation only: $DOCS_ONLY"
-          test "$RESULT" = success || { test "$RESULT" = skipped && test "$DOCS_ONLY" = true; }
+          echo "shards: $RESULT, outside the app: $OUTSIDE_APP"
+          test "$RESULT" = success || { test "$RESULT" = skipped && test "$OUTSIDE_APP" = true; }

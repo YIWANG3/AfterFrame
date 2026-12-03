@@ -24,8 +24,8 @@ what a pull request needs before it can be merged.
      suite is `npm run test:e2e` (about half an hour on macOS).
    - CI runs everything on macOS (`electron-e2e`) and Windows (`windows-e2e`).
      A pull request with a red `electron-e2e` is not merged. A pull request
-     that changes documentation only runs neither, and a new push cancels the
-     run of the one before it
+     that leaves the app alone (documents, the site) runs neither, and a new
+     push cancels the run of the one before it
      ([developer setup](docs/developer-setup.md)).
 3. **New behaviour comes with an end-to-end test.** Add tests to the spec of
    that feature, or a new `apps/desktop/e2e/NN-name.spec.js` with the next free
