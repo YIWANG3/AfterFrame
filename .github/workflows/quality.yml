@@ -52,6 +52,9 @@ jobs:
 
   core:
     runs-on: ubuntu-latest
+    # Each job that does work has a limit: without one it is six hours, and a
+    # job that hangs on main holds back every run that waits for that one.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -98,6 +101,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.outside_app != 'true' }}
     runs-on: macos-15
+    timeout-minutes: 40   # the longest took 17 (2026-12-02)
     strategy:
       fail-fast: false
       matrix:
@@ -405,13 +409,10 @@ jobs:
           retention-days: 7
 
   windows-e2e:
-    # The shards together, as electron-e2e does for the Mac. continue-on-error
-    # sits here, where it sat on the single job before: a failure still marks
-    # this check red without failing the workflow.
+    # The shards together, as electron-e2e does for the Mac.
     if: always()
     needs: [changes, windows-e2e-shard]
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - name: Every shard passed
         env:
