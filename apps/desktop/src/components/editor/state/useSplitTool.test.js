@@ -71,6 +71,7 @@ const LEFT_HALF = {
 const near = (rect) => Object.fromEntries(Object.entries(rect).map(([side, value]) => [side, expect.closeTo(value, 9)]));
 const IN_PHOTO = near({ x: 175 / 2600, y: 0, width: 2250 / 2600, height: 1 });
 const IN_LEFT_HALF = near({ x: 0, y: 1 / 15, width: 0.5, height: 13 / 15 });
+const LUT = { id: "L", name: "L", strength: 1 };
 
 const pointer = (x, y) => ({
   clientX: x, clientY: y, pointerId: 1, currentTarget: {}, preventDefault() {}, stopPropagation() {},
@@ -97,22 +98,30 @@ function openEditor(photo = PHOTO, viewport = VIEWPORT) {
   };
   const render = () => { now = react.render(Editor); };
   const run = (act) => { act(now); render(); };
-  render();
-  run(({ baseSnapshotRef, record }) => {
+  const seed = () => run(({ baseSnapshotRef, syncHistory, record }) => {
     baseSnapshotRef.current = cloneState({ ...BASE_STATE, cropRect: getImageRect(BASE_STATE, photo, views[0].placement) });
+    syncHistory([], -1);
     record(baseSnapshotRef.current);
   });
+  render();
+  seed();
   return {
     get state() { return now.editorState; },
     get region() { return now.split.rect; },
     get regionPx() { return now.split.rectPx; },
     get count() { return now.split.count; },
+    get held() { return now.split.activeInteraction; },
     get steps() { return now.history.length; },
     get step() { return now.historyIndex; },
     get canRedo() { return now.historyIndex < now.history.length - 1; },
     // The header's "Edited".
     get edited() { return !stateEquals(now.editorState, now.baseSnapshotRef.current); },
     selectTool: (next) => { tool = next; render(); },
+    // The editor closed and opened on another photo: in the crop tool, seeded anew.
+    openNext() {
+      this.selectTool("crop");
+      seed();
+    },
     record: (patch) => run((e) => e.record({ ...e.editorStateRef.current, ...patch })),
     // A quarter turn, which leaves the whole of the turned photo in the crop box.
     turn: () => run((e) => e.record(centreCrop(e.editorStateRef.current, { quarterTurns: 1 }, photo, viewport))),
@@ -294,6 +303,31 @@ describe("undo in the split tool", () => {
       undoTheCrop(thereAndBack);
     });
 
+    // The LUT leaves the region where it is, so back where it was pressed there
+    // is nothing of the drag to put back.
+    const undoTheLut = () => {
+      editor.record({ lut: LUT });
+      editor.selectTool("split");
+      const before = editor.region;
+      const { auto } = editor.state.split;
+      undoHeld(there, () => {
+        editor.moveRegion(0);
+        expect(editor.state.lut).toBe(null);
+      });
+      expect(editor.state.lut).toBe(null);
+      expect(editor.region).toEqual(before);
+      expect(editor.state.split.auto).toBe(auto);
+      expect([editor.step, editor.steps]).toEqual([editor.steps - 2, editor.steps]);
+      editor.redo();
+      expect(editor.state.lut).toEqual(LUT);
+    };
+    it("stays undone back where it was pressed", undoTheLut);
+    it("stays undone there with a dragged region too", () => {
+      editor.selectTool("split");
+      editor.dragRegion(20);
+      undoTheLut();
+    });
+
     // The step it goes back to holds a region from before the photo was turned
     // or straightened, which is made again or fitted.
     const undoADrag = (change, held) => {
@@ -311,6 +345,44 @@ describe("undo in the split tool", () => {
     it("leaves it after a drag so far too", () => undoADrag(() => editor.turn(), () => editor.moveRegion(0, 200)));
     it("leaves it on a straightened photo", () => undoADrag(() => editor.record({ freeAngle: 30 }), () => {}));
   });
+});
+
+// What ends a drag is in the viewport, and out of Split that is the crop tool's.
+describe("a drag of the region cut off before its end", () => {
+  for (const [what, press, held] of [
+    ["the region", () => editor.pressRegion(), "split-move"],
+    ["a corner of it", () => editor.pressCorner(), "split-resize"],
+  ]) {
+    it(`${what}, by closing the editor: it is over on the next photo, which the mouse leaves alone`, () => {
+      editor.record({ flipX: true, lut: LUT });
+      editor.selectTool("split");
+      press();
+      editor.moveRegion(40, 20);
+      expect(editor.held).toBe(held);
+      editor.openNext();
+      expect(editor.held).toBe(null);
+      editor.selectTool("split");
+      editor.moveRegion(10);
+      editor.releaseRegion();
+      expect(editor.region).toEqual(IN_PHOTO);
+      expect(editor.state).toMatchObject({ flipX: false, lut: null, split: { auto: true } });
+      expect(editor.steps).toBe(1);
+    });
+
+    it(`${what}, by another tool: it is over back in Split, the region where it was left`, () => {
+      editor.selectTool("split");
+      press();
+      editor.moveRegion(40, 20);
+      const left = editor.region;
+      editor.selectTool("crop");
+      expect(editor.held).toBe(null);
+      editor.selectTool("split");
+      editor.moveRegion(10);
+      editor.releaseRegion();
+      expect(editor.region).toEqual(left);
+      expect(editor.steps).toBe(1);
+    });
+  }
 });
 
 describe("looking at a split", () => {

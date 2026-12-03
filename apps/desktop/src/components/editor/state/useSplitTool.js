@@ -9,7 +9,7 @@
 // made again for another one; a region the user dragged stays where it is, in
 // the crop or out of it.
 
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getImageRect } from "../imageMath";
 import {
   createDefaultSplitRect, denormalizeSplitRect, fitSplitRect, getSplitPanelAspect,
@@ -139,6 +139,16 @@ export function useSplitTool({
     }
   }, [active, bounds, cropBox?.x, cropBox?.y, cropBox?.width, cropBox?.height, transformedPreview, regionAspect, freeAngle, split.rect]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The end of a drag does not get here once the editor is closed or another tool
+  // is picked: the viewport's pointer is the crop tool's then. What was held is let
+  // go of, or the next photo's split would be moved by the mouse with no button
+  // down, to the state the last photo's drag began in.
+  useEffect(() => {
+    if (active) return;
+    pointerStateRef.current = null;
+    setActiveInteraction(null);
+  }, [active]);
+
   function withRegion(nextSplit, nextPx) {
     const s = editorStateRef.current;
     const basis = transformedPreview ? { width: transformedPreview.width, height: transformedPreview.height } : null;
@@ -219,9 +229,12 @@ export function useSplitTool({
     const point = pointFromClient(event.clientX, event.clientY);
     const angle = drag.startState.freeAngle || 0;
     // Where it was pressed, the region is as it was: not fitted, which moves the
-    // default one of a straightened crop, and no corner at the pointer.
+    // default one of a straightened crop, and no corner at the pointer. One that
+    // is there already stays with what it is in: an undo put it back, of an edit
+    // the state it was pressed in still has.
     if (point.x === drag.startPoint.x && point.y === drag.startPoint.y) {
-      if (drag.moved) apply(drag.startState);
+      if (!drag.moved || sameRegion(drag.startState.split.rect, editorStateRef.current.split?.rect)) return;
+      apply(drag.startState);
       drag.moved = false;
       return;
     }

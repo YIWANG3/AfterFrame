@@ -242,6 +242,36 @@ test("dragged out of the crop, the region stays there when the crop changes; Res
   expect(reset.right).toBeLessThan(0.32);
 });
 
+test("a drag of the region is over once the editor closes: on the next photo the mouse moves nothing", async () => {
+  await open(photos.columns);
+  await cropTo(0.48);
+  await pickTool("split");
+  const start = await splitShown();
+  const { rectPx } = await split();
+  const at = await viewport().boundingBox();
+  const middle = { x: at.x + rectPx.x + rectPx.width / 2, y: at.y + rectPx.y + rectPx.height / 2 };
+  await ctx.window.mouse.move(middle.x, middle.y);
+  await ctx.window.mouse.down();
+  await ctx.window.mouse.move(middle.x + 60, middle.y, { steps: 6 });
+  await expect.poll(async () => (await split()).rect.x).toBeGreaterThan(start.x + 0.02);
+  await ctx.window.keyboard.press("Escape");
+  await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen())).toBe(false);
+  await ctx.window.mouse.up();
+
+  await open(photos.slope);
+  await pickTool("split");
+  const shown = async () => {
+    const region = await splitShown();
+    const { cropRect, imageOffsetX, historyLength, historyIndex } = await state();
+    return { region, cropRect, imageOffsetX, historyLength, historyIndex };
+  };
+  const opened = await shown();
+  expect(opened.region.width).toBeCloseTo(1, 2);
+  await ctx.window.mouse.move(middle.x, middle.y);
+  await ctx.window.mouse.move(middle.x + 40, middle.y, { steps: 6 });
+  expect(await shown()).toEqual(opened);
+});
+
 test("of a straightened crop, the panels are its middle, turned as it is", async () => {
   await open(photos.slope);
   await cropTo(0.6);
