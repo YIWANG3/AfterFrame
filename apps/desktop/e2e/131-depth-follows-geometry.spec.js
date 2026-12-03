@@ -1,7 +1,7 @@
 // The depth field belongs to the photo's pixels: a layer is hidden behind the
 // same near parts of it however the photo is turned, mirrored, straightened and
 // cropped, with margins or a camera around it too, on screen and in the file
-// (#295). What is not the photo hides nothing.
+// (#295). What is outside the photo's rectangle hides nothing.
 //
 // The field is a test's own (loadTestDepth), so no model is needed: 64 × 64, far
 // on the left, near on the right, and near in a block in the top-left corner,
@@ -524,6 +524,7 @@ test.describe("with the depth section (macOS)", () => {
   const generate = () => window.getByRole("button", { name: /Generate scene depth/i });
   const ready = () => window.getByRole("button", { name: /Depth ready/i });
   const inferring = () => window.getByText(/Inferring depth/i);
+  const layerMask = () => hook("getLayerMask", LAYER);
 
   test("the soft edge is as wide on a turned photo, and goes the photo's way", async () => {
     await fresh({ depth: ramp });
@@ -572,6 +573,25 @@ test.describe("with the depth section (macOS)", () => {
     await expect(window.locator("[data-depth-map]")).toHaveCount(0);
   });
 
+  // Needs no model: what is on screen is found to be another file first.
+  test("a photo replaced on disk while it is open gets no depth, and the panel says to open it again", async () => {
+    await fresh({ depth: null });
+    await expect(generate()).toBeEnabled();
+    // The same grey, another file.
+    await sharp({ create: { width: W, height: H, channels: 3, background: "#808080" } }).jpeg({ quality: 60 }).toFile(FIX);
+    await generate().click();
+    const changed = window.getByText(/The photo changed on disk/);
+    await expect(changed).toBeVisible();
+    await expect(inferring()).toHaveCount(0);
+    await expect(ready()).toHaveCount(0);
+    expect(await layerMask()).toBe(null);
+
+    // Opened again it is a picture like any other.
+    await fresh({ depth: null });
+    await expect(generate()).toBeEnabled();
+    await expect(changed).toHaveCount(0);
+  });
+
   // The main process's answers, as the spec has them: `answers` is
   // { [sourcePath]: { url, hold, cached } }. `hold` keeps the inference going
   // until __depthGate.open(); `cached` answers the lookup too.
@@ -599,8 +619,6 @@ test.describe("with the depth section (macOS)", () => {
       });
     }, answers);
   }
-
-  const layerMask = () => hook("getLayerMask", LAYER);
 
   test("an inference still running when the next photo opens is the first photo's", async () => {
     await answerDepth({ [FIX]: { url: field, hold: true }, [FIX_B]: { url: ramp } });
