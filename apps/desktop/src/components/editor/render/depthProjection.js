@@ -9,8 +9,9 @@
 // photo: `placement` is the only step that scales the axes differently, and it
 // comes before any turn (docs/edit-document.md 4.8).
 //
-// Only the photo's content hides anything. The margins around it, and what is
-// past the photo's edge, are always in front.
+// Only the photo's content hides anything, and all of its rectangle does, the
+// part under a camera's body or past a rounded corner too. The margins around
+// it, and what is past the photo's edge, are always in front.
 
 import { IN_MEMORY } from "./canvasHelpers";
 import { affine, placementForField } from "../../../../shared/editGeometry.mjs";
@@ -154,7 +155,7 @@ export function depthMaskForView({ frames, view, field, maxEdge = MASK_MAX_EDGE 
 
 /** Takes away what is hidden of what is on `ctx`, and leaves all the rest as
  *  it is: outside `clip` ({ x, y, width, height }, ctx px) nothing is hidden. */
-export function applyDepthOcclusion(ctx, occlusion, placement, matrix, clip = null) {
+export function applyDepthOcclusion(ctx, occlusion, placement, matrix, clip = null, quality = "high") {
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   if (clip) {
@@ -164,7 +165,7 @@ export function applyDepthOcclusion(ctx, occlusion, placement, matrix, clip = nu
   }
   ctx.globalCompositeOperation = "destination-out";
   ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
+  ctx.imageSmoothingQuality = quality;
   ctx.setTransform(...affine.toCanvas(affine.mul(matrix, placement)));
   ctx.drawImage(occlusion, 0, 0);
   ctx.restore();
@@ -180,7 +181,9 @@ export function projectDepthMask(occlusion, placement, matrix, { width, height }
   const ctx = canvas.getContext("2d", IN_MEMORY);
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, width, height);
-  applyDepthOcclusion(ctx, occlusion, placement, matrix, clip);
+  // One is made at each step of a margin's slider, and drawing it, on the CPU,
+  // takes twice as long with "high".
+  applyDepthOcclusion(ctx, occlusion, placement, matrix, clip, "medium");
   return canvas;
 }
 

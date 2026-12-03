@@ -334,6 +334,19 @@ describe("the mask's pixels", () => {
     const mask = projectDepthMask(buildDepthOcclusion(field, 0.5, 0), affine.identity(), affine.identity(), { width: 5, height: 5 });
     expect(mask.options).toEqual({ willReadFrequently: true });
   });
+
+  it("are drawn the cheaper way in a preview's mask, which a slider makes over and over, and the best way on a save", () => {
+    const occlusion = buildDepthOcclusion(makeField(8, 8, () => 0), 0.5, 0);
+    const ctx = new SoftCanvas(5, 5).getContext("2d");
+    const smoothing = [];
+    const drawn = vi.spyOn(Object.getPrototypeOf(ctx), "drawImage").mockImplementation(function draw() {
+      smoothing.push(this.imageSmoothingQuality);
+    });
+    projectDepthMask(occlusion, affine.identity(), affine.identity(), { width: 5, height: 5 });
+    applyDepthOcclusion(ctx, occlusion, affine.identity(), affine.identity());
+    drawn.mockRestore();
+    expect(smoothing).toEqual(["medium", "high"]);
+  });
 });
 
 describe("depthMaskForView", () => {

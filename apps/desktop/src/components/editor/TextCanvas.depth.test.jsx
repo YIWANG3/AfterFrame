@@ -90,6 +90,38 @@ describe("the mask of a layer that is behind something", () => {
     expect(made.length).toBe(4);
   });
 
+  it("is not made again when all is as it was: a resized window's crop box comes a render late, a margin is undone", () => {
+    const of = field();
+    const canvas = host({ layers: [text("a", 0.5), text("b", 0.2)], depthField: of, depthMask: maskFor(of) });
+    const before = masks(canvas);
+    // The one shown again and again is never the one let go.
+    for (let i = 1; i <= 40; i += 1) {
+      canvas.render({ depthMask: maskFor(of, { normalizedCrop: { x: 0, y: 0, width: 1 - i / 100, height: 1 } }) });
+      expect(masks(canvas).a).not.toBe(before.a);
+      canvas.render({ depthMask: maskFor(of) });
+      expect(masks(canvas)).toEqual(before);
+    }
+    expect(made.length).toBe(2 * 41);
+  });
+
+  it("is let go for the ones used since, but never while it is shown", () => {
+    const of = field();
+    const at = (n) => [text("a", n / 100)];
+    const canvas = host({ layers: at(1), depthField: of, depthMask: maskFor(of) });
+    for (let n = 2; n <= 40; n += 1) canvas.render({ layers: at(n) }); // the slider over Position
+    expect(made.length).toBe(40);
+    for (let n = 40; n > 24; n -= 1) canvas.render({ layers: at(n) }); // and back
+    expect(made.length).toBe(40);
+    canvas.render({ layers: at(24) });
+    expect(made.length).toBe(41);
+
+    const many = Array.from({ length: 30 }, (_, i) => text(`t${i}`, 0.5 + i / 100));
+    canvas.render({ layers: many });
+    const all = made.length;
+    canvas.render({ layers: many.map((layer) => ({ ...layer, x: 0.1 })) });
+    expect(made.length).toBe(all);
+  });
+
   it("is not there in front of everything, without a depth field, or without a photo to put it on", () => {
     const of = field();
     const layers = [text("front", 1), text("unset", undefined), text("behind", 0.5)];
