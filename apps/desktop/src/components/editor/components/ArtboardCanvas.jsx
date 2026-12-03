@@ -8,7 +8,7 @@
 // stretched, and is drawn at the new size once that has been still for a moment.
 // Panning moves the element.
 
-import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { loadMockupImage, mockupById, mockupImageIfLoaded } from "../mockups";
 import { artboardBacking, artboardKeys } from "../render/artboardBacking";
 import { composeArtboard } from "../render/composeArtboard";
@@ -32,13 +32,12 @@ function useMockupImage(id) {
 // them, and with the window left as large as it was nothing else says so.
 function useDevicePixelRatio() {
   const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
-  const [, setSeen] = useState(dpr);
+  const [, again] = useReducer((n) => n + 1, 0); // not the density: another render may have seen it first
   useEffect(() => {
     const query = window.matchMedia?.(`(resolution: ${dpr}dppx)`);
     if (!query) return undefined;
-    const changed = () => setSeen(window.devicePixelRatio);
-    query.addEventListener("change", changed);
-    return () => query.removeEventListener("change", changed);
+    query.addEventListener("change", again);
+    return () => query.removeEventListener("change", again);
   }, [dpr]);
   return dpr;
 }

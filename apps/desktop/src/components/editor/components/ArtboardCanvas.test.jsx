@@ -220,6 +220,16 @@ describe("when it is drawn again", () => {
     root = createRoot(container);
   });
 
+  it("back on a display it was on, too, where another render knew of the one between first", async () => {
+    window.devicePixelRatio = 1;
+    await show(view(1, 3));
+    await wait(150);
+    expect(canvas.width).toBe(600);
+    await density(2);
+    await wait(150);
+    expect(canvas.width).toBe(1200);
+  });
+
   it("not while it is held: the photo and the layout are of two moments then", async () => {
     const other = { ...view(), contentRect: { ...view().contentRect, y: 80 } };
     await show({ ...other, plain: plainOf("of the old stage"), hold: true });
