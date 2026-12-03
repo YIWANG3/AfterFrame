@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mergeHandwritingPatch, mergeOwnLayers, paintFromFields, paintToFields } from "./textPanelLogic";
+import { mergeHandwritingPatch, paintFromFields, paintToFields } from "./textPanelLogic";
 
 describe("paintFromFields / paintToFields", () => {
   it("reads a layer's fill as a paint and writes the paint back to the same fields", () => {
@@ -43,20 +43,5 @@ describe("mergeHandwritingPatch", () => {
   });
   it("starts from nothing", () => {
     expect(mergeHandwritingPatch(null, { mode: "solid" })).toEqual({ mode: "solid" });
-  });
-});
-
-describe("mergeOwnLayers", () => {
-  const text = (id) => ({ id, type: "text" });
-  const frame = (id) => ({ id, type: "text", fromPreset: true });
-  it("puts a tool's reordered layers back into the slots that tool's layers held", () => {
-    const all = [text("a"), frame("f1"), text("b"), frame("f2"), text("c")];
-    const next = mergeOwnLayers(all, [text("c"), text("a"), text("b")], false);
-    expect(next.map((l) => l.id)).toEqual(["c", "f1", "a", "f2", "b"]);
-  });
-  it("drops a layer the tool took out, keeping the other tool's", () => {
-    const all = [text("a"), frame("f1"), text("b")];
-    expect(mergeOwnLayers(all, [frame("f1")], true).map((l) => l.id)).toEqual(["a", "f1", "b"]);
-    expect(mergeOwnLayers(all, [text("b")], false).map((l) => l.id)).toEqual(["f1", "b"]);
   });
 });

@@ -62,6 +62,18 @@ describe("a patch", () => {
     expect(next).toStrictEqual({ ...rest, preset: "Noir" });
   });
 
+  // It is shown one, the default at the basis' size.
+  it("writes no size the layer never had, unless that is what it changes", () => {
+    const { glowBlur: _g, ...bare } = TEXT;
+    expect(view.toDisplay([bare])[0].glowBlur).toBeCloseTo(24 * K, 9);
+    expect(patchLayers([bare], { t: { text: "Kyoto" } }, view)).toStrictEqual([{ ...bare, text: "Kyoto" }]);
+    expect(patchLayers([bare], { t: { glowBlur: 10 * K } }, view)[0].glowBlur).toBeCloseTo(10, 9);
+  });
+
+  it("is taken as it is in the basis the layers are stored in", () => {
+    expect(patchLayers(STORED, { t: { x: 0.5 } }, viewOf(null, null))[0]).toStrictEqual({ ...TEXT, x: 0.5 });
+  });
+
   it("that is a function gets the layer as it is stored by then", () => {
     const now = [{ ...TEXT, text: "Nara" }, STICKER, WASH];
     const patch = vi.fn(({ text }) => ({ text: `${text}!` }));
@@ -118,6 +130,7 @@ describe("an order", () => {
   const of = (...ids) => ids.map((id) => ({ id }));
   const order = (stored, ids) => idsOf(orderLayers(of(...stored), ids));
 
+  // A tool lists its own layers, which another's can be in between.
   it("is of the layers that are named, in the places they had", () => {
     expect(order(["a", "b", "c"], ["c", "a", "b"])).toEqual(["c", "a", "b"]);
     expect(order(["a", "f1", "b", "f2", "c"], ["c", "a", "b"])).toEqual(["c", "f1", "a", "f2", "b"]);

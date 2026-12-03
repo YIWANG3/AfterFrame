@@ -40,10 +40,6 @@ export function moveLayerBy(layers, id, direction) {
   return next;
 }
 
-export function removeLayerById(layers, id) {
-  return (layers || []).filter((l) => l.id !== id);
-}
-
 export function layerLabel(layer) {
   if (isTextLayer(layer)) return layer.text?.trim() || "Empty";
   if (isStickerLayer(layer)) return layer.sourceLabel || "Sticker";

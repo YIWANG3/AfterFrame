@@ -338,31 +338,9 @@ export function layersToDisplay(layers, transformedPreview, crop, pad) {
   return convertLayersBasis(layers, transformedPreview, STORAGE_BASIS, { crop, pad });
 }
 
-// The display basis → STORAGE. Edits go through foldDisplayEdits.
+// The display basis → STORAGE. Edits go through layerEdits.js.
 export function layersFromDisplay(layers, transformedPreview, crop, pad) {
   return convertLayersBasis(layers, transformedPreview, { crop, pad }, STORAGE_BASIS);
-}
-
-// Display layers the user edited → STORAGE. `shown` are the display layers the
-// edit started from, `stored` the ones they stand for, `convert` the display →
-// storage conversion. Only the fields that differ from `shown` are converted;
-// the rest stay exactly as stored. Converting there and back is off in the last
-// bit, and history compares layers exactly: a whole layer taken back made a
-// step (and cut the redo) out of an edit that changed nothing.
-export function foldDisplayEdits(next, shown, stored, convert) {
-  const shownById = new Map(shown.map((l) => [l.id, l]));
-  const storedById = new Map(stored.map((l) => [l.id, l]));
-  return next.map((layer) => {
-    const was = shownById.get(layer.id);
-    const kept = storedById.get(layer.id);
-    if (kept && layer === was) return kept;
-    const [converted] = convert([layer]);
-    if (!kept || !was) return converted; // a new layer
-    const folded = { ...kept };
-    for (const key of Object.keys(layer)) if (layer[key] !== was[key]) folded[key] = converted[key];
-    for (const key of Object.keys(was)) if (!(key in layer)) delete folded[key];
-    return folded;
-  });
 }
 
 // The photo rect on the stage, zoomed and panned (cropGestures.screenCrop). Canvas
