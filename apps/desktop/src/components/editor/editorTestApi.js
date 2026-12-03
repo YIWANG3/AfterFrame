@@ -129,7 +129,7 @@ export function buildEditorTestApi(h, latest) {
       return [...sample.getContext("2d").getImageData(0, 0, 1, 1).data];
     },
     addTextLayer: (text) => h.addTextLayer(text),
-    setTestLayers: (next) => h.commitLayers(next),
+    setTestLayers: (next) => h.commitLayers(() => next),
     // A depth field (a file's path or a data URL) as the photo's, as if it had been
     // worked out.
     loadTestDepth: (path) => h.adoptDepthField(path),

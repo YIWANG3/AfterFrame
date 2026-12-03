@@ -167,12 +167,12 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
   // shape, and all of them change here: the numbers the text tool has for it do not.
   it("leaves the layers where they are on the canvas, of every step and of an edit that is none yet", () => {
     open(EMBEDDED, [SQUARE]);
-    act(() => result.commitLayers(LAYERS));
+    act(() => result.commitLayers(() => LAYERS));
     act(() => result.record(SMALL));
     act(() => result.record({ ...TURNED, freeAngle: 8 }));
     act(() => result.undo());
     const dragged = LAYERS.map((layer) => (layer.id === "t" ? { ...layer, x: 0.35 } : layer));
-    act(() => result.applyLayers(dragged));
+    act(() => result.applyLayers(() => dragged));
     const read = () => result.history.map((entry) => readOf(entry).layers);
     const before = read();
     expect(before).toEqual([[], [], LAYERS, LAYERS, LAYERS]);
@@ -217,7 +217,7 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
 
   it("is no step for a layer, either", () => {
     open(EMBEDDED, [SMALL]);
-    act(() => result.commitLayers(LAYERS));
+    act(() => result.commitLayers(() => LAYERS));
     show(RENDER);
     act(() => result.commitCurrent());
     expect(at()).toEqual([2, 3]);

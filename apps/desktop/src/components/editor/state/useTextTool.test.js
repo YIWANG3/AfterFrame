@@ -23,9 +23,9 @@ function show(crop, pad = null) {
     fromDisplay: (shown) => layersFromDisplay(shown, PREVIEW, crop, pad),
   };
 }
-const commit = (next) => {
-  layers = next;
-  layersRef.current = next;
+const commit = (change) => {
+  layers = change(layers);
+  layersRef.current = layers;
   host.render({ layers });
 };
 const shown = (layer) => basis.current.toDisplay([layer])[0];
@@ -58,7 +58,7 @@ function paste() {
 function copyAll(places) {
   const added = places.map(() => add());
   const at = new Map(added.map((l, i) => [l.id, basis.current.fromDisplay([{ ...shown(l), ...places[i] }])[0]]));
-  commit(layers.map((l) => at.get(l.id) || l));
+  commit((now) => now.map((l) => at.get(l.id) || l));
   host.tree.selectLayers([...at.keys()]);
   host.render();
   host.tree.copySelection();
@@ -120,7 +120,7 @@ describe("a pasted text", () => {
   it("on a margin stays there: that is the output too", () => {
     show(null, { top: 0, right: 0, bottom: 0.5, left: 0 });
     const bar = { ...add(), y: 1.2 }; // in the margin below the photo
-    commit([bar]);
+    commit(() => [bar]);
     copy(bar);
     const pasted = paste();
     expect(pasted.y).toBeGreaterThan(1.2);

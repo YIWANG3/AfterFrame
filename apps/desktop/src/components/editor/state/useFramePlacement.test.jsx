@@ -106,7 +106,7 @@ beforeEach(async () => {
     layersRef: { get current() { return layers; } },
     stickerImageCache: new Map(),
     frameToolRef: { current: null },
-    commitLayers: (next) => { layers = next; },
+    commitLayers: (change) => { layers = change(layers); },
     setSelectedIds: () => {}, setTool: () => {}, pushToast: () => {}, t: (key) => key,
     inTurn: (task) => task(() => false),
   };

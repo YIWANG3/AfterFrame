@@ -164,7 +164,7 @@ export function useFramePlacement({
   });
 
   function addLayer(layer) {
-    commitLayers([...layersRef.current, layer]);
+    commitLayers((now) => [...now, layer]);
     setSelectedIds(new Set([layer.id]));
   }
 
@@ -285,7 +285,7 @@ export function useFramePlacement({
       });
     }
     if (dropped()) return;
-    commitLayers(next);
+    commitLayers(() => next);
     setSelectedIds((ids) => new Set([...ids].filter((id) => next.some((l) => l.id === id))));
   }
 

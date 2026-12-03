@@ -47,6 +47,15 @@ export function useEditDocument(view) {
     setHistoryIndex(edits.index);
   };
 
+  // The layers are written by a function of those there are (layerEdits.js), never as an
+  // array: one that was read before another edit would take that back. The same array
+  // given back is no edit, and ends no run of them.
+  const changing = (write) => rendering((change, ...rest) => {
+    if (typeof change !== "function") throw new TypeError("The layers are written by a function of those there are");
+    const next = change(edits.layers, edits.headLayers);
+    if (next !== edits.layers) write(next, ...rest);
+  });
+
   return {
     edit,
     editorState: edit.transition.state(edit.doc, edit.turns),
@@ -58,10 +67,10 @@ export function useEditDocument(view) {
     ...refs,
 
     apply: rendering(edits.apply),
-    applyLayers: rendering(edits.applyLayers),
+    applyLayers: changing(edits.applyLayers),
     record: rendering(edits.record),
-    commitLayers: rendering(edits.commitLayers),
-    commitLayersCoalesced: rendering((layers, signature) => {
+    commitLayers: changing(edits.commitLayers),
+    commitLayersCoalesced: changing((layers, signature) => {
       const session = sessionRef.current;
       edits.commitLayersCoalesced(layers, signature);
       // Nothing but a softness has to clear it: what else ends the run leaves it nothing

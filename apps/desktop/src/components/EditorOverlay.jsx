@@ -350,7 +350,7 @@ export default function EditorOverlay({
       const nextState = { ...now, canvas: { ...now.canvas, ...patch } };
       if (!canvasShapeEquals(now.canvas, nextState.canvas)) resetViewToFit(nextState);
       applyState(nextState);
-      applyLayers(adapted);
+      applyLayers(() => adapted);
       commitCurrent();
     });
   }
@@ -515,9 +515,9 @@ export default function EditorOverlay({
   const fromDisplay = (shown) => layersFromDisplay(shown, transformedPreview, normalizedCrop, layoutPad);
   displayBasisRef.current = { toDisplay, fromDisplay };
   const toStorage = (dl) => foldDisplayEdits(dl, displayLayers, layers, fromDisplay);
-  const applyLayersDisplay = (dl) => applyLayers(toStorage(dl));
-  const commitLayersDisplay = (dl) => commitLayers(toStorage(dl));
-  const commitLayersCoalescedDisplay = (dl, sig) => commitLayersCoalesced(toStorage(dl), sig);
+  const applyLayersDisplay = (dl) => applyLayers(() => toStorage(dl));
+  const commitLayersDisplay = (dl) => commitLayers(() => toStorage(dl));
+  const commitLayersCoalescedDisplay = (dl, sig) => commitLayersCoalesced(() => toStorage(dl), sig);
 
   const baseView = baseViewFor(view, outputView);
 
@@ -838,7 +838,6 @@ export default function EditorOverlay({
     // Layers are full-photo coords, basis-independent — the user's own layers
     // stay put; the preset's generated layers already arrive in full-photo coords.
     // Re-applying a preset REPLACES the previous preset's layers (don't stack).
-    const cur = currentLayerHead().filter((l) => !l.fromPreset);
     if (res?.stickerImages) {
       for (const [src, img] of res.stickerImages) stickerImageCache.set(src, img);
     }
@@ -849,7 +848,10 @@ export default function EditorOverlay({
     applyState(nextState);
     // The preset scrim used to be canvas metadata beneath every layer. Keep
     // that visual order, but represent it as a normal editable stack item.
-    applyLayers(res ? [...(presetOverlay ? [presetOverlay] : []), ...cur, ...res.layers] : cur);
+    applyLayers((now) => {
+      const kept = now.filter((l) => !isFrameLayer(l));
+      return res ? [...(presetOverlay ? [presetOverlay] : []), ...kept, ...res.layers] : kept;
+    });
     commitCurrent();
     resetViewToFit(nextState);
     setTool("frame");

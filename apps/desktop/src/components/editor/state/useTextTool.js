@@ -5,7 +5,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createDefaultLayer } from "../textState";
-import { isTextLayer, moveLayerBy, removeLayerById } from "../layerStack";
+import { addLayers, removeLayers } from "../layerEdits";
+import { isTextLayer, moveLayerBy } from "../layerStack";
 
 // Where pasted layers land: a little off the ones they are copies of, or in the
 // middle when one of them is not on the output there (copied in another crop).
@@ -40,11 +41,11 @@ export function useTextTool({ layers, layersRef, commit, displayBasisRef }) {
   const clipboardRef = useRef(null);
 
   function moveLayer(id, direction) {
-    commit(moveLayerBy(layers, id, direction));
+    commit((now) => moveLayerBy(now, id, direction));
   }
 
   function deleteLayer(id) {
-    commit(removeLayerById(layers, id));
+    commit((now) => removeLayers(now, [id]));
     setSelectedIds((prev) => {
       const next = new Set(prev);
       next.delete(id);
@@ -62,12 +63,11 @@ export function useTextTool({ layers, layersRef, commit, displayBasisRef }) {
 
   function addTextLayer(text) {
     // In the middle of the output, at the size it has there.
-    const [nl] = displayBasisRef.current.fromDisplay([createDefaultLayer({ text: text || "Test Text", x: 0.5, y: 0.5 })]);
-    const next = [...layers, nl];
-    commit(next);
+    const nl = createDefaultLayer({ text: text || "Test Text", x: 0.5, y: 0.5 });
+    commit((now) => addLayers(now, [nl], displayBasisRef.current));
     setSelectedIds(new Set([nl.id]));
     // Post-add count so callers (e2e) don't wait for a re-render.
-    return { id: nl.id, count: next.length };
+    return { id: nl.id, count: layersRef.current.length };
   }
 
   function copySelection() {
@@ -85,16 +85,13 @@ export function useTextTool({ layers, layersRef, commit, displayBasisRef }) {
       const { id, ...rest } = l;
       return createDefaultLayer({ ...rest, x: places[i].x, y: places[i].y });
     });
-    // Read the live layer stack (not the possibly-stale `layers` closure) so
-    // rapid paste after another mutation doesn't clobber it.
-    const currentLayers = layersRef.current || [];
-    commit([...currentLayers, ...pasted]);
+    commit((now) => [...now, ...pasted]);
     setSelectedIds(new Set(pasted.map((p) => p.id)));
   }
 
   function deleteSelection() {
     if (selectedIds.size === 0) return;
-    commit(layers.filter((l) => !selectedIds.has(l.id)));
+    commit((now) => removeLayers(now, selectedIds));
     setSelectedIds(new Set());
   }
 
