@@ -221,16 +221,18 @@ describe("keeping today's positions when the geometry changes", () => {
   const all = Object.values(LAYERS);
   const places = (layer) => ({ x: layer.x, y: layer.y, scale: layer.scale, fontSize: layer.fontSize, glowBlur: layer.glowBlur, shadowY: layer.shadowY });
 
-  it("turned, mirrored, straightened, cropped: every layer reads back where it was", () => {
+  it.each([
+    ["mirrored, straightened and cropped", framesFor({ flipX: true }, 5, CROPS[1])],
+    ["turned", framesFor({ quarterTurns: 1 })],
+    ["turned, mirrored, straightened and cropped", framesFor({ quarterTurns: 3, flipY: true }, -20, CROPS[2])],
+  ])("turned, mirrored, straightened, cropped: every layer reads back where it was on a photo that was %s", (_name, before) => {
     const blobs = blobStore();
-    for (const before of [framesFor({ flipX: true }, 5, CROPS[1]), framesFor({ quarterTurns: 1 }), framesFor({ quarterTurns: 3, flipY: true }, -20, CROPS[2])]) {
-      const nodes = all.map((layer) => attachedFromLegacy(layer, before, { blobs }));
-      eachGeometry((after, at) => {
-        rebaseAttached(nodes, before, after).forEach((node, i) => {
-          near(places(legacyFromAttached(node, after, { blobs })), places(all[i]), 1e-9, JSON.stringify(at));
-        });
+    const nodes = all.map((layer) => attachedFromLegacy(layer, before, { blobs }));
+    eachGeometry((after, at) => {
+      rebaseAttached(nodes, before, after).forEach((node, i) => {
+        near(places(legacyFromAttached(node, after, { blobs })), places(all[i]), 1e-9, JSON.stringify(at));
       });
-    }
+    });
   });
 
   it("a straightened photo's crop moved along one side only moves them too", () => {
@@ -286,9 +288,9 @@ function roundTrip({ state = editorState(), layers = [], depth = null, crop = nu
 const sameState = (back, state) => stateEquals({ ...state, ...back }, state);
 
 describe("a whole edit as a document, and back", () => {
-  it("every turn, angle and crop", () => {
+  it.each(TURNS)("every turn, angle and crop: $quarterTurns, mirrored $flipX and $flipY", (turn) => {
     const layers = Object.values(LAYERS);
-    for (const turn of TURNS) for (const freeAngle of ANGLES) for (const crop of CROPS) {
+    for (const freeAngle of ANGLES) for (const crop of CROPS) {
       const { doc, back } = roundTrip({ state: editorState({ ...turn, freeAngle, aspectKey: "2.35:1" }), layers, crop });
       const at = JSON.stringify({ turn, freeAngle, crop });
       // Eight ways of turning it, however they were written.
