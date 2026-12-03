@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  bgBlurPx, bgUsesPhoto, colorDelta, dominantColor, paletteFromPixels,
-  photoRadiusPx, photoShadow, photoStyleCss, textBgRadius, vividHex,
+  averageBlocks, bgBlurPx, bgUsesPhoto, colorDelta, dominantColor, paletteFromPixels,
+  photoPalette, photoRadiusPx, photoShadow, photoStyleCss, textBgRadius, vividHex,
 } from "./frameBackdrop";
 import { aspectRatioOf, canvasActive, resolveCanvasPad } from "../imageMath";
 
@@ -97,6 +97,104 @@ describe("photo colours", () => {
     const p = paletteFromPixels(split(20, [40, 90, 200], [200, 120, 30]), 20);
     expect(colorDelta(rgbOf(p.top), rgbOf(vividHex([40, 90, 200])))).toBeLessThan(1);
     expect(colorDelta(rgbOf(p.bottom), rgbOf(vividHex([200, 120, 30])))).toBeLessThan(1);
+  });
+});
+
+// Pixels do not exist here (no canvas in vitest): this one shrinks the way
+// Chromium does. "low", the default, reads the four pixels around one point,
+// so a big photo's noise comes through whole; the others average what each
+// pixel covers.
+function shrink(source, r, size, quality) {
+  const data = new Uint8ClampedArray(size * size * 4);
+  const { width: W, height: H } = source;
+  const kx = r.width / size, ky = r.height / size;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const box = quality === "low"
+        ? [r.x + (x + 0.5) * kx - 1, r.y + (y + 0.5) * ky - 1, 2, 2]
+        : [r.x + x * kx, r.y + y * ky, Math.max(1, kx), Math.max(1, ky)];
+      const [x0, y0] = [Math.max(0, Math.round(box[0])), Math.max(0, Math.round(box[1]))];
+      const [x1, y1] = [Math.min(W, Math.round(box[0] + box[2])), Math.min(H, Math.round(box[1] + box[3]))];
+      const sum = [0, 0, 0, 0];
+      for (let v = y0; v < y1; v++) {
+        for (let u = x0; u < x1; u++) for (let c = 0; c < 4; c++) sum[c] += source.data[(v * W + u) * 4 + c];
+      }
+      for (let c = 0; c < 4; c++) data[(y * size + x) * 4 + c] = sum[c] / ((x1 - x0) * (y1 - y0));
+    }
+  }
+  return data;
+}
+
+function stubCanvas() {
+  vi.stubGlobal("document", {
+    createElement: () => {
+      const canvas = { width: 0, height: 0 };
+      let pixels;
+      const ctx = {
+        imageSmoothingQuality: "low",
+        drawImage(source, x, y, width, height) {
+          pixels = shrink(source, { x, y, width, height }, canvas.width, ctx.imageSmoothingQuality);
+        },
+        getImageData: () => ({ data: pixels }),
+      };
+      canvas.getContext = () => ctx;
+      return canvas;
+    },
+  });
+}
+
+// A grey photo, a little blue at the top and a little brown below, under heavy
+// noise; the same numbers every run.
+function noisyPhoto(width, height) {
+  const data = new Uint8ClampedArray(width * height * 4);
+  let seed = 7;
+  const noise = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return (seed / 2 ** 32 - 0.5) * 160; };
+  for (let i = 0; i < width * height; i++) {
+    const c = i < (width * height) / 2 ? [110, 120, 150] : [150, 125, 105];
+    for (let j = 0; j < 3; j++) data[i * 4 + j] = c[j] + noise();
+    data[i * 4 + 3] = 255;
+  }
+  return { width, height, data };
+}
+
+// A photo shrunk k times, each pixel the average of k×k: the editor's preview.
+function smaller(photo, k) {
+  const width = photo.width / k, height = photo.height / k;
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      for (let c = 0; c < 4; c++) {
+        let sum = 0;
+        for (let v = 0; v < k; v++) for (let u = 0; u < k; u++) sum += photo.data[((y * k + v) * photo.width + x * k + u) * 4 + c];
+        data[(y * width + x) * 4 + c] = sum / (k * k);
+      }
+    }
+  }
+  return { width, height, data };
+}
+
+describe("photo colours at any size of the photo", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("averages an RGBA buffer in blocks", () => {
+    // 4×4 in 2×2 blocks: each block's four pixels differ, and so do the blocks.
+    const data = new Uint8ClampedArray(4 * 4 * 4).map((_, i) => i);
+    const block = (i) => (data[i] + data[i + 4] + data[i + 16] + data[i + 20]) / 4;
+    expect([...averageBlocks(data, 2, 2)]).toEqual([0, 8, 32, 40].flatMap((i) => [0, 1, 2, 3].map((c) => block(i + c))));
+  });
+
+  it("are the same for a noisy photo and its preview, whole and cropped", () => {
+    stubCanvas();
+    const photo = noisyPhoto(2400, 1600);
+    const preview = smaller(photo, 4);
+    for (const crop of [{ x: 0, y: 0, width: 1, height: 1 }, { x: 0.25, y: 0.125, width: 0.5, height: 0.75 }]) {
+      const palette = (raster) => photoPalette(raster, {
+        x: crop.x * raster.width, y: crop.y * raster.height, width: crop.width * raster.width, height: crop.height * raster.height,
+      });
+      const exported = palette(photo), shown = palette(preview);
+      expect(colorDelta(rgbOf(exported.top), rgbOf(shown.top))).toBeLessThan(1);
+      expect(colorDelta(rgbOf(exported.bottom), rgbOf(shown.bottom))).toBeLessThan(1);
+    }
   });
 });
 

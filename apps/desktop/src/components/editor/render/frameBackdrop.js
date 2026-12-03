@@ -181,6 +181,22 @@ export function paletteFromPixels(data, size) {
 
 const paletteCache = new WeakMap();
 const PALETTE_SAMPLE = 28;
+// Each sample is the average of a block of this many pixels squared, of the
+// photo scaled down with smoothing. Scaled straight to the sample without it, a
+// canvas reads only a few of a big photo's pixels, others at each size, so on a
+// noisy photo the preview and the export came out in different colours.
+const PALETTE_BLOCK = 10;
+
+/** An RGBA buffer `size * block` square averaged down to `size` square. */
+export function averageBlocks(data, size, block) {
+  const out = new Float32Array(size * size * 4);
+  const from = size * block;
+  for (let i = 0; i < from * from * 4; i++) {
+    const x = (i >> 2) % from, y = Math.floor(i / 4 / from);
+    out[(Math.floor(y / block) * size + Math.floor(x / block)) * 4 + (i & 3)] += data[i];
+  }
+  return out.map((sum) => sum / (block * block));
+}
 
 /** The two colours the photo-colour gradient runs between, for `source`
  *  (an image or canvas) cut to `srcRect` (source pixels; whole source when
@@ -195,13 +211,15 @@ export function photoPalette(source, srcRect) {
   if (!byRect) { byRect = new Map(); paletteCache.set(source, byRect); }
   if (byRect.has(key)) return byRect.get(key);
   const c = document.createElement("canvas");
-  c.width = PALETTE_SAMPLE;
-  c.height = PALETTE_SAMPLE;
+  const edge = PALETTE_SAMPLE * PALETTE_BLOCK;
+  c.width = edge;
+  c.height = edge;
   const x = c.getContext("2d", IN_MEMORY);
+  x.imageSmoothingQuality = "high";
   let palette;
   try {
-    x.drawImage(source, r.x, r.y, r.width, r.height, 0, 0, PALETTE_SAMPLE, PALETTE_SAMPLE);
-    palette = paletteFromPixels(x.getImageData(0, 0, PALETTE_SAMPLE, PALETTE_SAMPLE).data, PALETTE_SAMPLE);
+    x.drawImage(source, r.x, r.y, r.width, r.height, 0, 0, edge, edge);
+    palette = paletteFromPixels(averageBlocks(x.getImageData(0, 0, edge, edge).data, PALETTE_SAMPLE, PALETTE_BLOCK), PALETTE_SAMPLE);
   } catch {
     palette = { top: "#888888", bottom: "#444444" };
   }
