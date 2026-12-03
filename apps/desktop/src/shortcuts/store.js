@@ -11,6 +11,7 @@ import {
   bindingsFor as bindingsForOverrides,
   defaultBindings,
   eventBinding,
+  bindingKeys,
   formatBinding,
   matchBinding,
   sanitizeOverrides,
@@ -119,6 +120,11 @@ export function isBinding(event, binding) {
 
 export function formatKeys(binding) {
   return formatBinding(binding, platform, { Space: i18n.t("settings:shortcuts.keys.space") });
+}
+
+// The same keys one by one, for a row of key caps: [{ key, label }].
+export function keysOf(binding) {
+  return bindingKeys(binding, platform, { Space: i18n.t("settings:shortcuts.keys.space") });
 }
 
 // The label a menu or button shows for an action: its first key, or "".
