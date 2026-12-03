@@ -446,6 +446,7 @@
         "compare": "Compare Two Photos",
         "reveal": "Show in Finder",
         "delete": "Remove from Library",
+        "trash": "Move to Trash…",
         "deleteRejected": "Delete Rejected Photos…"
       },
       "folder": {

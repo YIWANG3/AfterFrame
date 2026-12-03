@@ -241,6 +241,8 @@ function createAppShell({
           // No accelerator: a global ⌫ would hijack typing. The renderer owns the
           // Delete/Backspace shortcut and skips it inside text fields.
           { label: t("menu.delete"), click: () => sendMenuAction("edit:delete") },
+          // No accelerator either: ⇧⌫ deletes a character in a text field.
+          { label: t("menu.trash"), click: () => sendMenuAction("edit:trash") },
           // No accelerator either (⌘⌫ deletes to the line start in a text field).
           { label: t("menu.deleteRejected"), click: () => sendMenuAction("edit:delete-rejected") },
           { type: "separator" },

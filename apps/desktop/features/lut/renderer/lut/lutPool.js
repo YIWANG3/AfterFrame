@@ -36,7 +36,9 @@ function lruSet(map, key, value, max) {
 }
 
 // A failure the UI can name: `code` is a cubeLut.mjs code, or one of
-// "missing" / "unreadable" / "failed".
+// "missing" / "unreadable" / "failed". Two are not for the UI: "worker_failed"
+// (the workers don't start: the main thread does the work) and "released"
+// (the editor closed: nobody is waiting for it any more).
 export class LutError extends Error {
   constructor(code, detail = {}) {
     super(code);
@@ -68,13 +70,15 @@ export function forgetLut(id) {
 
 // ── workers ─────────────────────────────────────────────────────────────
 
-let slots = null; // [{ worker, loaded: Map<id, Promise>, pending: Map<reqId, {resolve, reject}> }]
+// [{ worker, loaded: Map<id, Promise>, pending: Map<reqId, {resolve, reject}>,
+//    saves: how many saves it is grading for, released: the editor closed }]
+let slots = null;
 let workersBroken = false;
 let nextReq = 1;
 
 function spawn() {
   const worker = new Worker(new URL("./lutWorker.js", import.meta.url), { type: "module" });
-  const slot = { worker, loaded: new Map(), pending: new Map() };
+  const slot = { worker, loaded: new Map(), pending: new Map(), saves: 0, released: false };
   worker.onmessage = (event) => {
     const msg = event.data;
     const waiter = slot.pending.get(msg.reqId);
@@ -107,7 +111,19 @@ function workerSlots(count) {
   }
 }
 
+// Let go of by the editor, and no save left in it: a worker to be stopped.
+const isDone = (slot) => slot.released && slot.saves === 0;
+
+function stopIfDone(slot) {
+  if (!isDone(slot)) return;
+  for (const waiter of slot.pending.values()) waiter.reject(new LutError("released"));
+  slot.pending.clear();
+  slot.worker.terminate();
+}
+
 function send(slot, message, transfer = []) {
+  // A stopped worker would never answer.
+  if (isDone(slot)) return Promise.reject(new LutError("released"));
   const reqId = nextReq++;
   return new Promise((resolve, reject) => {
     slot.pending.set(reqId, { resolve, reject });
@@ -195,16 +211,17 @@ export function thumbnailConcurrency() {
 // A failure that says something about the LUT itself (unreadable, malformed)
 // rather than about this attempt.
 export function isLutFault(error) {
-  return error instanceof LutError && error.code !== "worker_failed" && error.code !== "not_loaded" && error.code !== "failed";
+  return error instanceof LutError && !["worker_failed", "released", "not_loaded", "failed"].includes(error.code);
 }
 
 /**
  * A graded copy of `source` (a canvas or anything drawable with width/height)
  * as a new canvas of the same size. Works band by band — one band of rows per
  * worker, read and written back in place — so a 100 MP photo holds the canvas
- * plus one copy of it, not three.
+ * plus one copy of it, not three. A save (`save`) goes on when the editor
+ * closes, and keeps its workers until it is done.
  */
-export async function gradeCanvas(source, id, strength = 1, { parallel = 1 } = {}) {
+export async function gradeCanvas(source, id, strength = 1, { parallel = 1, save = false } = {}) {
   const width = source.width;
   const height = source.height;
   const canvas = document.createElement("canvas");
@@ -215,6 +232,7 @@ export async function gradeCanvas(source, id, strength = 1, { parallel = 1 } = {
   const pool = workerSlots(parallel);
   if (pool) {
     const per = Math.ceil(height / pool.length);
+    if (save) for (const slot of pool) slot.saves += 1;
     try {
       await Promise.all(pool.map(async (slot, i) => {
         const y = i * per;
@@ -229,6 +247,13 @@ export async function gradeCanvas(source, id, strength = 1, { parallel = 1 } = {
       if (error.code !== "worker_failed") throw error;
       // Some bands may be graded already: start over from the source.
       ctx.drawImage(source, 0, 0);
+    } finally {
+      if (save) {
+        for (const slot of pool) {
+          slot.saves -= 1;
+          stopIfDone(slot);
+        }
+      }
     }
   }
   const lut = await inlineLut(id);
@@ -243,11 +268,13 @@ export async function gradeCanvas(source, id, strength = 1, { parallel = 1 } = {
 }
 
 // The editor closed: stop the workers and drop every cache (their parsed
-// tables are megabytes each). The next use starts them again.
+// tables are megabytes each). The next use starts them again. Work under way
+// ends as "released", not redone on the main thread for nobody; one a save is
+// grading in stops when the save is done.
 export function releaseLutWorkers() {
   for (const slot of slots || []) {
-    for (const waiter of slot.pending.values()) waiter.reject(new LutError("worker_failed"));
-    slot.worker.terminate();
+    slot.released = true;
+    stopIfDone(slot);
   }
   slots = null;
   texts.clear();

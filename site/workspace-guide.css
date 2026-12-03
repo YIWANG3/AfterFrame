@@ -1,35 +1,32 @@
-@import url("theme.css?v=20261001-lightglow2");
+@import url("theme.css?v=20261204-icons");
 .layout { width: min(1440px, 100%); margin: auto; display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 24px; padding: 108px 24px 0; }
 aside { position: sticky; top: 108px; align-self: start; max-height: calc(100svh - 132px); overflow-y: auto; padding: 24px 12px; border-radius: 20px; background: var(--surface); }
-aside p { margin: 0 12px 18px; font-size: 12px; font-weight: 600; color: var(--muted); }
-aside a { display: block; padding: 12px; border-radius: 10px; color: var(--muted); font-size: 13px; line-height: 1.5; transition: background .18s, color .18s; }
+aside p { margin: 0 12px 18px; font-size: var(--t-small); font-weight: 400; color: var(--muted); }
+aside a { display: block; padding: 12px; border-radius: 10px; color: var(--muted); font-size: var(--t-ui); line-height: 1.5; transition: background .18s, color .18s; }
 aside a:hover, aside a[aria-current="location"] { background: var(--fill); color: var(--text); }
 .layout main { min-width: 0; }
 .layout section { padding: 72px clamp(24px, 5vw, 72px); }
 .layout .intro { padding-block: 80px; border-radius: 28px; background: var(--surface); }
-.layout h1 { font-size: clamp(40px, 4.7vw, 68px); }
-.layout h2 { font-size: clamp(30px, 3.2vw, 46px); }
-.layout section > p:not(.eyebrow) { max-width: 760px; margin: 24px 0 0; color: var(--muted); font-size: 16px; line-height: 1.85; }
+.layout section > p:not(.eyebrow) { max-width: 760px; margin: 24px 0 0; color: var(--muted); font-size: 1rem; line-height: var(--lh-text); }
 .meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 28px; }
-.meta span { background: var(--fill); color: var(--muted); padding: 8px 12px; border-radius: 10px; font-size: 12px; }
-.note { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 18px; margin-top: 32px; padding: 22px; border-radius: 16px; background: var(--surface-raised); font-size: 14px; line-height: 1.7; }
+.meta span { background: var(--fill); color: var(--muted); padding: 8px 12px; border-radius: 10px; font-size: var(--t-small); }
+.note { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 18px; margin-top: 32px; padding: 22px; border-radius: 16px; background: var(--surface-raised); font-size: .9375rem; line-height: 1.65; }
 .note span { color: var(--muted); }
-ol, ul { margin: 24px 0 0; padding-left: 22px; color: var(--muted); font-size: 15px; line-height: 1.9; }
+ol, ul { margin: 24px 0 0; padding-left: 22px; color: var(--muted); font-size: 1rem; line-height: var(--lh-text); }
 li { padding-left: 4px; margin-bottom: 8px; }
 li::marker { color: var(--text); }
 .layout figure { margin-top: 32px; }
 .rows { margin-top: 32px; }
-.rows div { display: grid; grid-template-columns: .65fr 1.35fr; gap: 24px; padding: 20px; border-radius: 12px; font-size: 14px; line-height: 1.7; }
+.rows div { display: grid; grid-template-columns: .65fr 1.35fr; gap: 24px; padding: 20px; border-radius: 12px; font-size: .9375rem; line-height: 1.65; }
 .rows div:nth-child(odd) { background: var(--surface); }
 .rows span { color: var(--muted); }
 pre { margin-top: 28px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.muted { font-size: 13px !important; }
+.muted { font-size: var(--t-ui) !important; }
+.layout b { font-weight: 500; }
 .policy .inline-link, .rows .inline-link { color: var(--text); text-decoration: underline; text-underline-offset: 4px; }
 .end { text-align: center; }
 .end h2 { margin: 24px 0 32px; }
 .layout .button { margin-top: 24px; }
-.download-hint { margin-top: 14px; font-size: 12px; line-height: 1.6; color: var(--muted); }
-.download-hint a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 @media (max-width: 800px) {
   .layout { display: block; padding: 88px 12px 0; }
   aside { position: static; max-height: none; margin-bottom: 16px; padding: 12px; display: flex; gap: 4px; overflow-x: auto; }
@@ -62,3 +59,30 @@ pre { margin-top: 28px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Keep the settings dialog at its native logical size. */
 .layout #mcp figure { max-width: 880px; margin-inline: auto; }
+
+/* The download pages: one button for this computer, then the other builds. */
+.downloads { width: min(720px, 100% - 64px); margin: 0 auto; padding: 168px 0 120px; }
+.downloads section { position: relative; isolation: isolate; }
+.main-download { text-align: center; }
+.main-download::before { content: ""; position: absolute; inset: -180px calc(50% - 50vw) -80px; z-index: -1; pointer-events: none; background: var(--glow-warm); mask-image: linear-gradient(to bottom, transparent, #000 24%, #000 60%, transparent); }
+.main-download img { width: 112px; height: 112px; }
+.main-download h1 { margin-top: 28px; }
+.main-download .button { margin-top: 32px; min-height: 52px; padding: 0 28px; border-radius: 14px; font-size: var(--t-body); }
+.main-download p { margin: 16px 0 0; color: var(--muted); font-size: var(--t-ui); }
+.main-download p + p { margin-top: 6px; }
+.downloads .inline-link { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 4px; }
+.downloads .inline-link:hover { color: var(--text); text-decoration-color: currentColor; }
+.other-builds { margin-top: 112px; }
+.downloads h2 { font-size: var(--t-lead); letter-spacing: 0; }
+.other-builds ul { list-style: none; margin: 16px 0 0; padding: 0; color: var(--text); }
+.other-builds li { margin: 0; padding: 12px 0; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 28px; font-size: 1rem; line-height: 1.5; }
+.other-builds li[hidden] { display: none; }
+.other-builds .inline-link { color: var(--muted); }
+.downloads .notes { margin-top: 72px; display: grid; gap: 32px; }
+.notes p { margin: 8px 0 0; color: var(--muted); font-size: 1rem; line-height: var(--lh-text); }
+@media (max-width: 800px) {
+  .downloads { width: calc(100% - 32px); padding: 128px 0 72px; }
+  .other-builds { margin-top: 80px; }
+  .other-builds li { grid-template-columns: auto auto 1fr; gap: 4px 20px; }
+  .other-builds li > span { grid-column: 1 / -1; }
+}

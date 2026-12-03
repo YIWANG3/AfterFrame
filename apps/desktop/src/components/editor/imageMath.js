@@ -86,16 +86,19 @@ export function effectiveCanvasPad(canvas, transformedPreview, crop) {
 
 // The crop rect as fractions of the photo. Derived from the PAD-FREE geometry
 // (cropRect / zoom / offsets all live in crop space), so it stays stable when a
-// canvas margin is added or removed.
+// canvas margin is added or removed. Without an angle the box lies inside the
+// photo and the clamp takes off float noise. With one, what lies inside is the
+// turned box (cropExtentForAngle); the upright one may reach past the photo,
+// and clamped, a long crop would be saved short, or moved.
 export function getNormalizedCrop(state, imageRect) {
   const cropRect = state?.cropRect;
   if (!cropRect || !imageRect) return null;
-  return {
-    x: clamp((cropRect.x - imageRect.x) / imageRect.width, 0, 1),
-    y: clamp((cropRect.y - imageRect.y) / imageRect.height, 0, 1),
-    width: clamp(cropRect.width / imageRect.width, 0, 1),
-    height: clamp(cropRect.height / imageRect.height, 0, 1),
-  };
+  const x = (cropRect.x - imageRect.x) / imageRect.width;
+  const y = (cropRect.y - imageRect.y) / imageRect.height;
+  const width = cropRect.width / imageRect.width;
+  const height = cropRect.height / imageRect.height;
+  if (state.freeAngle) return { x, y, width, height };
+  return { x: clamp(x, 0, 1), y: clamp(y, 0, 1), width: clamp(width, 0, 1), height: clamp(height, 0, 1) };
 }
 
 // The CONTENT the border wraps: the crop sub-rect when a crop is active, else

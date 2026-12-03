@@ -221,7 +221,7 @@ export function useLutTool({
   const grader = useCallback(() => {
     const chosen = editorStateRef.current.lut;
     return chosen && chosen.strength > 0
-      ? (canvas) => gradeCanvas(canvas, chosen.id, chosen.strength, { parallel: fullSizeParallelism() })
+      ? (canvas) => gradeCanvas(canvas, chosen.id, chosen.strength, { parallel: fullSizeParallelism(), save: true })
       : null;
   }, [editorStateRef]);
 
@@ -246,7 +246,11 @@ export function useLutTool({
   }, [open, active, transformedPreview, baseReady]);
 
   const queueRef = useRef([]);
-  const inFlightRef = useRef(new Set());
+  const inFlightRef = useRef(new Set()); // { id, base }
+  // A LUT can be on screen twice (in Favourites and in its pack): count the
+  // cells that want it, and give its place in the queue up only when none do.
+  const wantedRef = useRef(new Map()); // id → cells in view with no thumbnail yet
+  const pumpRef = useRef(null);
   const retriesRef = useRef(new Map()); // id → transient failures so far
   // Work outlives a render: it reads the current base through the ref, so a
   // thumbnail made for the photo before a rotation is dropped rather than
@@ -255,20 +259,26 @@ export function useLutTool({
   thumbBaseRef.current = thumbBase;
   useEffect(() => {
     thumbsRef.current = new Map();
-    queueRef.current = [];
+    // A cell that had its thumbnail asks for the new one. One still waiting
+    // doesn't (its observer has nothing new to say), so whatever was queued,
+    // under way or asked for before there was a picture is queued here.
+    queueRef.current = thumbBase ? [...wantedRef.current.keys()] : [];
     retriesRef.current = new Map();
     setThumbVersion((v) => v + 1);
+    pumpRef.current();
   }, [thumbBase]);
 
   // Keeps one thumbnail per worker in flight (they're spread by LUT).
-  const pumpRef = useRef(null);
   pumpRef.current = () => {
     const limit = thumbnailConcurrency();
     while (inFlightRef.current.size < limit && queueRef.current.length) {
       const id = queueRef.current.shift();
       const base = thumbBaseRef.current;
-      if (!base || thumbsRef.current.has(id) || inFlightRef.current.has(id)) continue;
-      inFlightRef.current.add(id);
+      if (!base || thumbsRef.current.has(id)) continue;
+      // Under way for the picture before is no reason to skip it for this one.
+      if ([...inFlightRef.current].some((job) => job.id === id && job.base === base)) continue;
+      const job = { id, base };
+      inFlightRef.current.add(job);
       gradePixels(id, base.pixels.slice(), 1)
         .then((pixels) => {
           if (base !== thumbBaseRef.current) return;
@@ -292,16 +302,13 @@ export function useLutTool({
           }
         })
         .finally(() => {
-          inFlightRef.current.delete(id);
+          inFlightRef.current.delete(job);
           setThumbVersion((v) => v + 1);
           pumpRef.current();
         });
     }
   };
 
-  // A LUT can be on screen twice (in Favourites and in its pack): count the
-  // cells that want it, and give its place in the queue up only when none do.
-  const wantedRef = useRef(new Map()); // id → cells in view
   const requestThumb = useCallback((id) => {
     wantedRef.current.set(id, (wantedRef.current.get(id) || 0) + 1);
     if (!thumbBaseRef.current || thumbsRef.current.has(id) || queueRef.current.includes(id)) return;

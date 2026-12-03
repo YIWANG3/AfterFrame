@@ -445,6 +445,7 @@
         "compare": "对比两张照片",
         "reveal": "在访达中显示",
         "delete": "从图库移除",
+        "trash": "移到废纸篓…",
         "deleteRejected": "删除排除的照片…"
       },
       "folder": {

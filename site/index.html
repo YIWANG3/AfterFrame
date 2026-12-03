@@ -17,8 +17,8 @@
     <link rel="canonical" href="https://yiwang3.github.io/AfterFrame/" />
     <title>AfterFrame — Local-first photo management</title>
     <link rel="icon" href="assets/logo.png" />
-    <script src="theme.js?v=20261001-window6"></script>
-    <link rel="stylesheet" href="workspace.css?v=20261202-download" />
+    <script src="theme.js?v=20261204-icons"></script>
+    <link rel="stylesheet" href="workspace.css?v=20261204-faint2" />
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
@@ -34,13 +34,12 @@
       <nav aria-label="Site navigation">
         <a href="try/web.html">Try in browser</a>
         <a href="guide.html">Usage Guide</a
-        ><a href="https://github.com/YIWANG3/AfterFrame">GitHub</a>
+        ><a class="icon-link" href="https://github.com/YIWANG3/AfterFrame" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg></a>
       </nav>
-      <a class="language" href="workspace-zh.html">中文</a>
+      <a class="language icon-link" href="workspace-zh.html" hreflang="zh-CN" aria-label="中文" title="中文"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg></a>
       <a
         class="download"
-        data-download
-        href="https://github.com/YIWANG3/AfterFrame/releases/latest"
+        href="download.html"
         >Download <span>↓</span></a
       >
     </header>
@@ -48,7 +47,6 @@
       <section class="hero" id="top">
         <div class="hero-masthead">
         <div class="hero-copy">
-          <p class="eyebrow brand-wordmark">AfterFrame</p>
           <h1>All your photos,<br />in one place.</h1>
           <p>
             Bring photos from different folders and drives into one catalog to
@@ -58,152 +56,132 @@
           <div class="actions">
             <a
               class="primary"
-              data-download
-              href="https://github.com/YIWANG3/AfterFrame/releases/latest"
-              ><span data-download-label>Download for macOS</span> <span>↓</span></a
+              href="download.html"
+              >Download for macOS <span>↓</span></a
             ><a class="secondary" href="try/web.html"
               >Try in browser <span>→</span></a
             >
           </div>
-          <div class="download-hint"><span data-download-build hidden></span><a href="https://github.com/YIWANG3/AfterFrame/releases/latest">Other builds</a> · In mainland China: <a data-download-mirror href="download-zh.html" lang="zh-CN">国内下载</a></div>
-          <p class="hero-availability">macOS 12+ · Windows 10+ · Local-first</p>
         </div>
-        <figure class="brand-stage" aria-hidden="true">
-          <picture class="brand-art">
-            <source data-theme-light srcset="assets/brand/logo-backdrop-white.webp?v=20261001-glow1" media="(prefers-color-scheme: light)" width="3200" height="3200" />
-            <img src="assets/brand/logo-backdrop-black.webp?v=20261001-window6" alt="AfterFrame neon frame logo"
-            width="3200" height="3200" fetchpriority="high" decoding="async" />
-          </picture>
-        </figure>
         </div>
-        <figure class="screen hero-screen">
+        <figure class="screen hero-screen" data-demo="try/demo.html?lang=en">
 <picture class="themed-shot">
-            <source data-theme-light srcset="assets/en/light/library.webp?v=20261001-window6" media="(prefers-color-scheme: light)" width="4320" height="2760" />
+            <source data-theme-light srcset="assets/demo/en-light-overview.webp?v=2" media="(prefers-color-scheme: light)" width="1680" height="1050" />
             <img
-            src="assets/en/library.webp?v=20261001-window6"
+            src="assets/demo/en-dark-overview.webp?v=2"
             alt="AfterFrame photo catalog in English"
-            width="3024"
-            height="1898"
+            width="1680"
+            height="1050"
+            fetchpriority="low"
           />
           </picture>
         </figure>
       </section>
       <section class="feature" id="library">
         <div class="feature-heading">
-          <p class="eyebrow">Library</p>
           <h2>Filter, rate, find the keeper.</h2>
           <p>
             Combine camera, lens, tag, format, exposure, date, and rating
             filters. In the full-size view, press I and the camera, exposure,
             date, and place sit right beside the photo.
           </p>
-          <a class="more" href="guide.html#library"
-            >Manage a library <span>→</span></a
-          >
         </div>
-        <figure class="screen">
+        <figure class="screen" data-demo="try/demo.html?lang=en&amp;tour=library">
 <picture class="themed-shot">
-            <source data-theme-light srcset="assets/en/light/lightbox-details.webp?v=20261201-collections" media="(prefers-color-scheme: light)" width="4320" height="2760" />
+            <source data-theme-light srcset="assets/demo/en-light-library.webp?v=2" media="(prefers-color-scheme: light)" width="1680" height="1050" />
             <img
-            src="assets/en/lightbox-details.webp?v=20261201-collections"
+            src="assets/demo/en-dark-library.webp?v=2"
             alt="AfterFrame full-size view with photo details in English"
-            width="4320"
-            height="2760"
+            width="1680"
+            height="1050"
+            fetchpriority="low"
           />
           </picture>
         </figure>
       </section>
       <section class="feature" id="collections">
         <div class="feature-heading">
-          <p class="eyebrow">Collections</p>
           <h2>One shoot, one collection.</h2>
           <p>
             Drag a shoot&rsquo;s folder in from Finder: the photos are imported into a collection of the same name. Collections nest as deep as you like, and a parent shows everything under it.
           </p>
         </div>
-        <figure class="screen">
+        <figure class="screen" data-demo="try/demo.html?lang=en&amp;tour=collections">
 <picture class="themed-shot">
-            <source data-theme-light srcset="assets/en/light/collections.webp?v=20261201-collections" media="(prefers-color-scheme: light)" width="4320" height="2760" />
+            <source data-theme-light srcset="assets/demo/en-light-collections.webp?v=2" media="(prefers-color-scheme: light)" width="1680" height="1050" />
             <img
-            src="assets/en/collections.webp?v=20261201-collections"
+            src="assets/demo/en-dark-collections.webp?v=2"
             alt="AfterFrame nested collections in English"
-            width="4320"
-            height="2760"
-            loading="lazy"
+            width="1680"
+            height="1050"
+            fetchpriority="low"
           />
           </picture>
         </figure>
       </section>
       <section class="feature" id="tags">
         <div class="feature-heading">
-          <p class="eyebrow">Tags</p>
           <h2>Tags that know they mean the same.</h2>
           <p>
             Tags sort into groups like weather, season, and time of day, and <em>sunset</em> and 日落 count as one. Rename, merge, move, and pin them from the Tags page.
           </p>
         </div>
-        <figure class="screen">
+        <figure class="screen" data-demo="try/demo.html?lang=en&amp;tour=tags">
 <picture class="themed-shot">
-            <source data-theme-light srcset="assets/en/light/tags.webp?v=20261201-collections" media="(prefers-color-scheme: light)" width="4320" height="2760" />
+            <source data-theme-light srcset="assets/demo/en-light-tags.webp?v=2" media="(prefers-color-scheme: light)" width="1680" height="1050" />
             <img
-            src="assets/en/tags.webp?v=20261201-collections"
+            src="assets/demo/en-dark-tags.webp?v=2"
             alt="AfterFrame tag groups page in English"
-            width="4320"
-            height="2760"
-            loading="lazy"
+            width="1680"
+            height="1050"
+            fetchpriority="low"
           />
           </picture>
         </figure>
       </section>
       <section class="feature" id="find-by-list">
         <div class="feature-heading">
-          <p class="eyebrow">Find by list</p>
           <h2>Paste the numbers, get the photos.</h2>
           <p>
             Paste a list of picks exactly as it was sent. Each number shows how many photos it matched; filter to them or put them in a new collection.
           </p>
         </div>
-        <figure class="screen">
+        <figure class="screen" data-demo="try/demo.html?lang=en&amp;tour=find-by-list">
 <picture class="themed-shot">
-            <source data-theme-light srcset="assets/en/light/find-by-list.webp?v=20261201-collections" media="(prefers-color-scheme: light)" width="4320" height="2760" />
+            <source data-theme-light srcset="assets/demo/en-light-find-by-list.webp?v=2" media="(prefers-color-scheme: light)" width="1680" height="1050" />
             <img
-            src="assets/en/find-by-list.webp?v=20261201-collections"
+            src="assets/demo/en-dark-find-by-list.webp?v=2"
             alt="AfterFrame Find by List dialog in English"
-            width="4320"
-            height="2760"
-            loading="lazy"
+            width="1680"
+            height="1050"
+            fetchpriority="low"
           />
           </picture>
         </figure>
       </section>
       <section class="feature" id="tools">
         <div class="feature-heading">
-          <p class="eyebrow">Type and frames</p>
           <h2>Put type behind the subject.</h2>
           <p>
             Add type, borders, and camera frames, then use an on-device depth
             model to place text behind the subject.
           </p>
-          <a class="more" href="guide.html#edit"
-            >Explore editing tools <span>→</span></a
-          >
         </div>
-        <figure class="screen">
+        <figure class="screen" data-demo="try/demo.html?lang=en&amp;tour=tools">
 <picture class="themed-shot">
-            <source data-theme-light srcset="assets/en/light/editor-text-depth.webp?v=20261001-window6" media="(prefers-color-scheme: light)" width="4320" height="2760" />
+            <source data-theme-light srcset="assets/demo/en-light-tools.webp?v=2" media="(prefers-color-scheme: light)" width="1680" height="1050" />
             <img
-            src="assets/en/editor-text-depth.webp?v=20261001-window6"
+            src="assets/demo/en-dark-tools.webp?v=2"
             alt="AfterFrame depth-aware text editor in English"
-            width="3024"
-            height="1898"
-            loading="lazy"
+            width="1680"
+            height="1050"
+            fetchpriority="low"
           />
           </picture>
         </figure>
       </section>
       <section class="feature" id="handwriting">
         <div class="feature-heading">
-          <p class="eyebrow">AI Handwriting</p>
           <h2>Titles no font could give you.</h2>
           <p>
             Generate handwritten calligraphy with your own AI key — 17 style
@@ -211,116 +189,100 @@
             into a recolorable sticker, finished with overlay washes and outer
             glow.
           </p>
-          <a class="more" href="guide.html#edit"
-            >See the text tools <span>→</span></a
-          >
         </div>
-        <figure class="screen handwriting-showcase">
-          <img
-            src="assets/editor-handwriting-gallery.jpg"
-            alt="Four finished night photography pieces with AI-generated handwriting made in AfterFrame"
-            width="3000"
-            height="4000"
-            loading="lazy"
+        <figure class="screen" data-demo="try/demo.html?lang=en&amp;tour=handwriting">
+<picture class="themed-shot">
+            <source data-theme-light srcset="assets/demo/en-light-handwriting.webp?v=2" media="(prefers-color-scheme: light)" width="1680" height="1050" />
+            <img
+            src="assets/demo/en-dark-handwriting.webp?v=2"
+            alt="A handwritten title generated by AI and placed on a photo in AfterFrame's editor"
+            width="1680"
+            height="1050"
+            fetchpriority="low"
           />
+          </picture>
         </figure>
       </section>
       <section class="feature" id="collage">
         <div class="feature-heading">
-          <p class="eyebrow">Collage</p>
           <h2>Arrange a shoot into one image.</h2>
           <p>
             Choose a layout, pan and zoom each cell, adjust gaps, padding,
             corners, and background, then export at high resolution.
           </p>
         </div>
-        <figure class="screen">
+        <figure class="screen" data-demo="try/demo.html?lang=en&amp;tour=collage">
 <picture class="themed-shot">
-            <source data-theme-light srcset="assets/en/light/collage-batch.webp?v=20261001-window6" media="(prefers-color-scheme: light)" width="4320" height="2760" />
+            <source data-theme-light srcset="assets/demo/en-light-collage.webp?v=2" media="(prefers-color-scheme: light)" width="1680" height="1050" />
             <img
-            src="assets/en/collage-batch.webp?v=20261001-window6"
+            src="assets/demo/en-dark-collage.webp?v=2"
             alt="AfterFrame collage editor in English"
-            width="3024"
-            height="1898"
-            loading="lazy"
+            width="1680"
+            height="1050"
+            fetchpriority="low"
           />
           </picture>
         </figure>
       </section>
       <section class="feature" id="ai">
         <div class="feature-heading">
-          <p class="eyebrow">AI Repaint</p>
           <h2>Keep the original. Try another version.</h2>
           <p>
             Use your own AI provider and API key to repaint a photo, then
             compare the original and result in the same view.
           </p>
-          <a class="more" href="guide.html#ai"
-            >Configure an AI provider <span>→</span></a
-          >
         </div>
-        <figure class="screen">
+        <figure class="screen" data-demo="try/demo.html?lang=en&amp;tour=ai">
 <picture class="themed-shot">
-            <source data-theme-light srcset="assets/en/light/ai-repaint.webp?v=20261001-window6" media="(prefers-color-scheme: light)" width="4320" height="2760" />
+            <source data-theme-light srcset="assets/demo/en-light-ai.webp?v=2" media="(prefers-color-scheme: light)" width="1680" height="1050" />
             <img
-            src="assets/en/ai-repaint-compare.webp?v=20261001-window6"
+            src="assets/demo/en-dark-ai.webp?v=2"
             alt="AfterFrame AI Repaint tools"
-            width="3024"
-            height="1898"
-            loading="lazy"
+            width="1680"
+            height="1050"
+            fetchpriority="low"
           />
           </picture>
         </figure>
       </section>
       <section class="feature" id="agent">
         <div class="feature-heading">
-          <p class="eyebrow">MCP</p>
           <h2>Ask for the photos you mean.</h2>
           <p>
             With the local MCP server, an agent can search, tag, crop, export,
             and show selections in the app.
           </p>
-          <div class="command">
-            <span>Claude Code</span>
-            <code>claude mcp add --transport http afterframe http://127.0.0.1:41706/mcp</code>
-            <span>Codex CLI</span>
-            <code>codex mcp add afterframe --url http://127.0.0.1:41706/mcp</code>
-          </div>
-          <a class="more" href="guide.html#mcp"
-            >Connect an agent <span>→</span></a
-          >
         </div>
-        <figure class="screen">
+        <figure class="screen" data-demo="try/demo.html?lang=en&amp;tour=agent">
 <picture class="themed-shot">
-            <source data-theme-light srcset="assets/en/light/agent-mcp.webp?v=20261001-window6" media="(prefers-color-scheme: light)" width="2640" height="2040" />
+            <source data-theme-light srcset="assets/demo/en-light-agent.webp?v=2" media="(prefers-color-scheme: light)" width="1680" height="1050" />
             <img
-            src="assets/en/agent-mcp.webp?v=20261001-window6"
+            src="assets/demo/en-dark-agent.webp?v=2"
             alt="AfterFrame MCP integration in English"
-            width="2640"
-            height="2040"
-            loading="lazy"
+            width="1680"
+            height="1050"
+            fetchpriority="low"
           />
           </picture>
         </figure>
       </section>
       <section class="feature" id="people">
         <div class="feature-heading">
-          <p class="eyebrow">People</p>
           <h2>Find every photo of the same person.</h2>
           <p>
             On-device face recognition groups matching photos without uploading
             them. Review, name, correct, and filter each person from one view.
           </p>
         </div>
-        <figure class="screen">
+        <figure class="screen" data-demo="try/demo.html?lang=en&amp;tour=people">
 <picture class="themed-shot">
-            <source data-theme-light srcset="assets/en/light/people.webp?v=20261001-window6" media="(prefers-color-scheme: light)" width="4320" height="2760" />
+            <source data-theme-light srcset="assets/demo/en-light-people.webp?v=2" media="(prefers-color-scheme: light)" width="1680" height="1050" />
             <img
-            src="assets/en/people.webp?v=20261001-window6"
+            src="assets/demo/en-dark-people.webp?v=2"
             alt="AfterFrame on-device people recognition in English"
-            width="3024"
-            height="1898"
-            loading="lazy"
+            width="1680"
+            height="1050"
+            fetchpriority="low"
           />
           </picture>
           <figcaption class="screen-note">
@@ -329,16 +291,12 @@
         </figure>
       </section>
       <section class="closing">
-        <p class="brand-wordmark">AfterFrame</p>
-        <p class="eyebrow">macOS 12+ · Windows 10+</p>
-        <h2>Start organizing<br />your albums.</h2>
+        <h2>Start organizing your albums.</h2>
         <a
           class="primary"
-          data-download
-          href="https://github.com/YIWANG3/AfterFrame/releases/latest"
+          href="download.html"
           >Download AfterFrame <span>↓</span></a
         >
-        <div class="download-hint"><span data-download-build hidden></span><a href="https://github.com/YIWANG3/AfterFrame/releases/latest">Other builds</a> · In mainland China: <a data-download-mirror href="download-zh.html" lang="zh-CN">国内下载</a></div>
       </section>
     </main>
     <footer class="site-footer">
@@ -350,6 +308,6 @@
       </div>
     </footer>
     <script src="site.js" defer></script>
-    <script type="module" src="download.js"></script>
+    <script type="module" src="demo.js?v=20261204-icons"></script>
   </body>
 </html>

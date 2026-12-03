@@ -5,6 +5,7 @@ import {
   gradientColorAt, gradientStops, gradientToCss, gradientWithStops,
   normalizeScrim, parseCssColor, scrimCoverageRect, scrimToCss,
 } from "./canvasHelpers";
+import { clampImagePlacement, getBasePlacement, getImageRect, getNormalizedCrop } from "../imageMath";
 import { createOverlayLayer } from "../textState";
 import { geometryFromLegacy, makeFrames, rasterize } from "../../../../shared/editGeometry.mjs";
 
@@ -239,6 +240,38 @@ describe("the photo's turns and straightening on a canvas", () => {
         for (const [x, y] of pointsOf(s1.w, s1.h)) {
           expectPoint(draw.map([x, y]), [m[0] * x + m[1] * y + m[2], m[3] * x + m[4] * y + m[5]], `${freeAngle}°`);
         }
+      }
+    }
+  });
+
+  // The crop tool's box, rounded to the photo's pixels as saveImage rounds it,
+  // longer than the photo is high: the cut is that long, not the photo's height.
+  it("cutRotatedCrop cuts the whole of a straightened photo's narrow crop", () => {
+    const photo = { width: 3000, height: 1000 };
+    const placement = getBasePlacement({ width: 1440, height: 900 }, photo);
+    const full = getImageRect({ imageZoom: 1, imageOffsetX: 0, imageOffsetY: 0 }, photo, placement);
+    const cropRect = { x: placement.centerX - full.height / 10, y: full.y, width: full.height / 5, height: full.height };
+    for (const freeAngle of [45, -45]) {
+      const state = clampImagePlacement(
+        { cropRect, freeAngle, imageZoom: 0, imageOffsetX: 150, imageOffsetY: 0 }, photo, placement,
+      );
+      const box = getNormalizedCrop(state, getImageRect(state, photo, placement));
+      const rect = {
+        x: Math.round(box.x * photo.width),
+        y: Math.round(box.y * photo.height),
+        width: Math.round(box.width * photo.width),
+        height: Math.round(box.height * photo.height),
+      };
+      const canvas = cutRotatedCrop(source, rect, freeAngle);
+      expect([canvas.width, canvas.height], `${freeAngle}°`).toEqual([234, 1170]);
+      const [draw] = canvas.draws;
+      expect(draw.args.slice(0, 2)).toEqual([-940, -500]); // the box's centre on the canvas's
+      // Both ends of the cut come from the photo: no corner is past its edge.
+      const [a, b, c, d, e, f] = draw.matrix;
+      for (const [x, y] of [[0, 0], [234, 0], [0, 1170], [234, 1170]]) {
+        const photoX = a * (x - e) + b * (y - f) + 940; // the matrix is a turn: its transpose undoes it
+        const photoY = c * (x - e) + d * (y - f) + 500;
+        expect(photoX >= 0 && photoX <= photo.width && photoY >= 0 && photoY <= photo.height, `${photoX}, ${photoY}`).toBe(true);
       }
     }
   });

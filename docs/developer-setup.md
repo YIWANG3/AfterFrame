@@ -55,10 +55,21 @@ npm run test:coverage       # unit suites + e2e, reported side by side
 
 The root commands set the sidecar `PYTHONPATH` automatically. Every PR runs the
 whole Electron suite (`.github/workflows/quality.yml`) on macOS (`electron-e2e`)
-and on Windows (`windows-e2e`, informational, one retry), in shards (four on
+and on Windows (`windows-e2e`, one retry), in shards (four on
 the Mac, three on Windows; each check waits for its shards): a new
 `e2e/*.spec.js` is in CI on both as soon as it exists. To rerun one shard's
-part locally: `npx playwright test --shard=2/4` in `apps/desktop`. A spec for a feature a
+part locally: `npx playwright test --shard=2/4` in `apps/desktop`.
+
+GitHub gives the account five Macs at a time, so two things keep CI off them:
+a push to a PR cancels the run of its previous commit, and a PR that leaves the
+app alone (only `docs/`, `site/`, the root `scripts/`, the Markdown at the root
+and `LICENSE`: `.github/scripts/outside-app.mjs`) runs `core` alone, with the
+other three required checks reporting green. One other file in the PR, or a
+list of changes that can't be had, runs everything; so does every push to
+`main`, where nothing is cancelled. A push cancels whatever the PR still has
+running, so wait for a run you want the result of.
+
+A spec for a feature a
 build locks (macOS-only for now, or off in the macOS 12 builds) skips there with
 `test.skip(lacks("feature"), "why")` from `e2e/helpers/app.js`. A spec that
 cannot run on the GitHub VMs (no GPU/WebGL, fs-watch timing) opts out in the
@@ -258,7 +269,7 @@ is also copied to a Tencent Cloud COS bucket in Hong Kong (`scripts/lib/cos.mjs`
 
 - `v<version>/<file>`: each release's installers, kept. Release notes link here.
 - `latest/AfterFrame-<build>.dmg` and `latest/AfterFrame-x64-setup.exe`: the current release under
-  names without the version. `site/download-zh.html` links here, so the site never changes; the
+  names without the version. The download pages (`site/download.html`, `download-zh.html`) link here, so they never change; the
   browser still saves the file under its versioned name.
 
 Only the four installers go up. Installed apps still update from GitHub.

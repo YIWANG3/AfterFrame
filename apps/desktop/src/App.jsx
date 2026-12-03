@@ -470,6 +470,11 @@ export default function App() {
   // both files.)
   const copyTargetIds = () => (lightboxOpen && workspace.selectedAssetId ? [workspace.selectedAssetId] : targetAssetIds());
 
+  // What the Trash shortcut and Edit › Move to Trash act on: as Copy does, and
+  // only photos of the grid, whose files are known (the Inspector can show one
+  // that isn't in it: a version the search leaves out).
+  const trashTargetIds = () => (api.can("fileSystem") ? copyTargetIds().filter((id) => itemById.has(id)) : []);
+
   // The photos as files on the clipboard — what Finder's Copy does: ⌘V in
   // Finder makes copies, WeChat / Notes get the file. Files the catalog knows
   // are gone (exists_on_disk false) are left out and said so in the toast.
@@ -517,6 +522,12 @@ export default function App() {
     } else if (action === "edit:delete") {
       if (editable || editorItem || viewMode !== "assets") return;
       void deleteAssets(targetAssetIds());
+    } else if (action === "edit:trash") {
+      if (editable || viewMode !== "assets") return;
+      // Not from under the editor, a dialog or anything else open over the photos.
+      const owner = keyOwner();
+      if (owner && owner.options.name !== "lightbox") return;
+      void deleteFromDisk(trashTargetIds());
     } else if (action === "edit:delete-rejected") {
       if (editorItem) return;
       void deleteRejected();
@@ -1305,6 +1316,12 @@ export default function App() {
         const ids = targetAssetIds();
         if (!ids.length) return false;
         void deleteAssets(ids);
+        return true;
+      }
+      case "photo.trash": {
+        const ids = trashTargetIds();
+        if (!ids.length) return false;
+        void deleteFromDisk(ids);
         return true;
       }
       case "photo.deleteRejected":
