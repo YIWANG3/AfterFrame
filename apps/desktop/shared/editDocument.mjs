@@ -64,8 +64,8 @@ export const SOURCE_KINDS = Object.freeze([
   "blob", "library", "file", "personal-logo",
 ]);
 
-const BUILTIN_FRAME_FORMAT = "frame-builtin@1";
-const USER_FRAME_FORMAT = "frame-user@1";
+export const BUILTIN_FRAME_FORMAT = "frame-builtin@1";
+export const USER_FRAME_FORMAT = "frame-user@1";
 const COLLAGE_FORMAT = "collage@1";
 // The list a template's `def` is made of, by its format.
 const TEMPLATE_PARTS = Object.freeze({ [BUILTIN_FRAME_FORMAT]: "elements", [USER_FRAME_FORMAT]: "layers", [COLLAGE_FORMAT]: "cells" });
@@ -104,7 +104,7 @@ export const LAYER_SIZE_FIELDS = deepFreeze({
   image: ["shadowX", "shadowY", "shadowBlur", "glowBlur"],
 });
 
-function deepFreeze(value) {
+export function deepFreeze(value) {
   for (const member of Object.values(value)) if (isObject(member)) deepFreeze(member);
   return Object.freeze(value);
 }
