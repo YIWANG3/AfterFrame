@@ -149,6 +149,7 @@ export function buildEditorTestApi(h, latest) {
           strokeEnabled: !!l.strokeEnabled, strokeWidth: l.strokeWidth, shadow: !!l.shadow, shadowX: l.shadowX, bgMode: l.bgMode,
           shadowY: l.shadowY, shadowBlur: l.shadowBlur, glow: !!l.glow, glowBlur: l.glowBlur,
           bgRadius: l.bgRadius, fromPreset: !!l.fromPreset,
+          presetId: l.presetId ?? null, presetKey: l.presetKey ?? null,
           // Data URLs are megabytes — expose only the kind, not the payload.
           stickerPathKind: typeof l.stickerPath === "string"
             ? (l.stickerPath.startsWith("data:") ? "data" : "path")
@@ -208,6 +209,9 @@ export function buildEditorTestApi(h, latest) {
     getLastEncode: () => lastEncode(),
     // LUT tool (docs/lut-plan.md): getLutState, refreshLuts — the hook's own.
     ...h.lutTool.testApi,
+    // Sticker tool: getStickerSelection, the part of the photo selected for
+    // detection ({ cx, cy, w, h } of the photo as it is turned), or null.
+    ...h.stickerTool.testApi,
     // The preview as drawn (graded at the current strength), 0..1 coords. Null in
     // a frame, where the artboard is drawn instead (sampleVisiblePixel).
     sampleDisplayPixel: (fx = 0.5, fy = 0.5) => {

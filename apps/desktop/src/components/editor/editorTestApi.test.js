@@ -39,7 +39,7 @@ const ref = (current = null) => ({ current });
 
 // The editor with the photo through its window: the preview, and the raster over it.
 const photo = (patch = {}) => buildEditorTestApi({
-  lutTool: { testApi: {} }, frames: frames(), roi: { key: "box", box: BOX, scale: 0.5 },
+  lutTool: { testApi: {} }, stickerTool: { testApi: {} }, frames: frames(), roi: { key: "box", box: BOX, scale: 0.5 },
   imageCanvasRef: ref(canvasOf("preview", 2200, 1100)), roiCanvasRef: ref(canvasOf("raster", 1200, 350)),
   roiPaintedRef: ref({ gradedId: null }), artboardRef: ref(), ...patch,
 });

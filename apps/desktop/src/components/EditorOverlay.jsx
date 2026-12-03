@@ -1,6 +1,7 @@
 import api from "../api";
 import { Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { geometryFromLegacy } from "../../shared/editGeometry.mjs";
 import { fileName } from "../utils/format";
 import { needsOnDemandHd, useOnDemandHdPreview } from "../hooks/useOnDemandHdPreviews";
 import useRawEditSource from "../hooks/useRawEditSource";
@@ -266,7 +267,6 @@ export default function EditorOverlay({
   // Decoded sticker images for the layer renderer — the editor core's: layers
   // carry stickers whether or not the sticker feature is present.
   const stickerImageCache = useStickerImageCache(layers);
-  const stickerTool = useStickerTool({ assetId: item?.asset_id });
 
   const { depthModel, pickDepthModel: handlePickDepthModel, resetDepthModel: handleResetDepthModel } =
     useDepthModel({
@@ -646,6 +646,15 @@ export default function EditorOverlay({
     [transformedPreview, normalizedCrop],
   );
 
+  // Sticker tool: the part of the photo that is selected, and the picture of it
+  // that detection looks at, held as on screen. No geometry until the edit has its
+  // crop box.
+  const geometry = useMemo(
+    () => (normalizedCrop ? geometryFromLegacy({ quarterTurns, flipX, flipY, freeAngle, normalizedCrop }) : null),
+    [quarterTurns, flipX, flipY, freeAngle, normalizedCrop],
+  );
+  const stickerTool = useStickerTool({ itemKey, source: sourceImage, previewSource, geometry });
+
   // The feature modules' tool hooks by rail key, for the table-driven overlay
   // (each hook is called above by name — rules of hooks).
   const featureTools = { lut: lutTool, sticker: stickerTool };
@@ -854,7 +863,7 @@ export default function EditorOverlay({
     }
     // Apply state + layers live, then commit a single combined (atomic) entry.
     const presetOverlay = res?.scrim
-      ? createOverlayLayer({ ...res.scrim, sourceLabel: t("text.overlayLayer"), fromPreset: true })
+      ? createOverlayLayer({ ...res.scrim, sourceLabel: t("text.overlayLayer"), fromPreset: true, presetId: res.presetId, presetKey: "scrim" })
       : null;
     applyState(nextState);
     // The preset scrim used to be canvas metadata beneath every layer. Keep
@@ -887,9 +896,12 @@ export default function EditorOverlay({
   }
 
   // The template whose layers the frame has now, by the id they carry (so
-  // after an undo it is the one on screen); null when it has none.
+  // after an undo it is the one on screen); null when it has none. A built-in's
+  // scrim on its own is none: with the rest deleted (or nothing to show on a
+  // photo without EXIF), another ratio leaves it as the user has it, rather
+  // than lay the whole template out again.
   function currentPreset() {
-    const id = currentLayerHead().find((l) => l.fromPreset && l.presetId)?.presetId;
+    const id = currentLayerHead().find((l) => l.fromPreset && l.presetId && l.presetKey !== "scrim")?.presetId;
     return id ? frameToolRef.current?.templates?.find((t) => t.id === id) || null : null;
   }
 
@@ -961,7 +973,7 @@ export default function EditorOverlay({
     imageRect, screenOutputRect, screenOutputView, viewTransform: shownTransform, placement, viewportSize,
     commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef,
     deleteLayer: handleDeleteLayer, moveLayer: handleMoveLayer, selectLayers, undo: handleUndo, redo: handleRedo,
-    lutTool, sourcePath, imageCanvasRef, roi, roiCanvasRef, roiPaintedRef, frames, artboardRef,
+    lutTool, stickerTool, sourcePath, imageCanvasRef, roi, roiCanvasRef, roiPaintedRef, frames, artboardRef,
     splitToolRef, splitDestRef, splitExportingRef, splitExportRef, saveBasePath,
   });
 
@@ -1318,9 +1330,9 @@ export default function EditorOverlay({
 
             {/* The active feature tool's canvas overlay (manifest
                 `editorTool.overlay`): today the Sticker tool's drag-to-draw
-                marquee that limits subject detection to a sub-rect when
-                VisionKit can't find the subject in the full frame. With Space
-                held it lets the pointer through to the photo (pointer-events is
+                marquee that limits subject detection to a part of the photo when
+                VisionKit can't find the subject in all of it. With Space held it
+                lets the pointer through to the photo (pointer-events is
                 inherited), which moves the view. */}
             {ActiveOverlay && imageRect && (
               <div className={spacePressed ? "pointer-events-none" : undefined} onDoubleClick={onPhotoDoubleClick}>
@@ -1526,6 +1538,9 @@ export default function EditorOverlay({
                     pushToast={pushToast}
                     region={stickerTool.region}
                     onClearRegion={stickerTool.clear}
+                    renderInput={stickerTool.renderInput}
+                    cropped={stickerTool.cropped}
+                    ready={stickerTool.ready}
                   />
                 </Suspense>
               </div>
