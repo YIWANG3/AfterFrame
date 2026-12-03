@@ -437,6 +437,7 @@ for (const [what, grab, moved] of cropDrags) {
     await open(photos.columns);
     await cropTo(0.5);
     await holdCropDrag(grab, moved);
+    await expectSoundDocument(ctx.window);
     await ctx.window.keyboard.press("Escape");
     await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen())).toBe(false);
     await ctx.window.mouse.up();

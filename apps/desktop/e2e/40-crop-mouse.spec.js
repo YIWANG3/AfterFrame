@@ -435,6 +435,7 @@ test("a slider drag cut off by closing leaves nothing behind; a wheel zoom befor
   await ctx.window.mouse.move(box.x + 4, box.y + box.height / 2);
   await ctx.window.mouse.down();
   await ctx.window.mouse.move(box.x + box.width * 0.3, box.y + box.height / 2, { steps: 5 });
+  await expectSoundDocument(ctx.window);
   await ctx.window.keyboard.press("Escape");
   await ctx.window.mouse.up();
   await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(false);
