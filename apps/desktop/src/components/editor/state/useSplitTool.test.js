@@ -51,8 +51,9 @@ const react = vi.hoisted(() => {
 });
 vi.mock("react", async (original) => ({ ...(await original()), ...react.hooks }));
 
+import { turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { getBasePlacement, getNormalizedCrop } from "../imageMath";
-import { carryCrop, centreTurn, cropFromScreen, panCrop, screenCrop } from "./cropGestures";
+import { carryCrop, centredTurnEdit, cropFromScreen, panCrop, screenCrop } from "./cropGestures";
 import { BASE_STATE } from "./editorStateModel";
 import { useCarriedCrop } from "./useCarriedCrop";
 import { useEditDocument } from "./useEditDocument";
@@ -144,7 +145,9 @@ function openEditor(photo = PHOTO, viewport = VIEWPORT) {
     },
     record: (patch) => run((e) => e.record({ ...e.editorStateRef.current, ...patch })),
     // A quarter turn, which leaves the whole of the turned photo in the crop box.
-    turn: () => run((e) => e.record(centreTurn({ state: e.editorStateRef.current }, { quarterTurns: 1 }, photo).state)),
+    turn: () => run(({ geometryRef: { current: geometry }, recordGeometry }) => (
+      recordGeometry(centredTurnEdit(geometry, turnGeometry(geometry, 1), photo).geometry)
+    )),
     // What a click on a layer that does not move it ends with.
     commitCurrent: () => run((e) => e.commitCurrent()),
     undo: () => run((e) => e.undo()),

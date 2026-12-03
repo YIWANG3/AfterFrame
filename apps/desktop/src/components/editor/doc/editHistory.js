@@ -2,11 +2,6 @@
 // React, and no timer. The document is the truth; what today's tools read and write
 // of it is transition.js's.
 //
-// Each of them is a { doc, turns }: the document, and by which turns and mirrors the
-// photo came to its orientation, which the crop panel's buttons show and the document
-// does not say. They are part of the edit until layers follow a turn
-// (docs/edit-document.md, section 11, D3).
-//
 // A step also has the crop tool's zoom its crop was seen at. That is no edit and makes
 // no step, but a crop that an undo brings back at the zoom of another one would be a
 // box larger than the window.
@@ -35,9 +30,6 @@ export function sameView(a, b) {
     || (from.angle === to.angle && from.orient.q === to.orient.q && from.orient.flop === to.orient.flop && cropEquals(from.crop, to.crop));
 }
 
-const turnsOf = ({ quarterTurns, flipX, flipY }) => ({ quarterTurns, flipX, flipY });
-const sameTurns = (a, b) => a.quarterTurns === b.quarterTurns && a.flipX === b.flipX && a.flipY === b.flipY;
-
 /**
  * @param {{ get: () => { zoom }, set: (view: { zoom }) => void }} cropView  where the
  *   crop tool's zoom is (useEditorView)
@@ -47,10 +39,10 @@ export function createEditHistory(cropView) {
   let transition; // of the photo there is
   let aspect; // its shape, w / h; null without one
   let blank; // its document, nothing done to it
-  let live; // { doc, turns, transition }: another object for another edit
-  let steps = []; // [{ doc, turns, cropView }]
+  let live; // { doc, transition }: another object for another edit
+  let steps = []; // [{ doc, cropView }]
   let index = -1;
-  let baseline = null; // { doc, turns }
+  let baseline = null; // { doc }
   let pending = null; // the signature of a run of edits that is no step yet
   let problems = []; // [{ code, path }]
   let kept = 0; // how many blobs the last pruning left
@@ -63,10 +55,10 @@ export function createEditHistory(cropView) {
     blank = blankOf(photo);
   }
   begin(NO_PHOTO);
-  live = { doc: blank, turns: turnsOf(BASE_STATE), transition };
+  live = { doc: blank, transition };
 
   const head = () => steps[index];
-  const stateOf = ({ doc, turns }) => transition.state(doc, turns);
+  const stateOf = ({ doc }) => transition.state(doc);
   const layersOf = ({ doc }) => transition.layers(doc);
 
   function zoomTo({ zoom }) {
@@ -83,8 +75,8 @@ export function createEditHistory(cropView) {
     kept = blobs.size();
   }
 
-  function setLive(doc, turns = live.turns) {
-    if (doc !== live.doc || turns !== live.turns) live = { doc, turns, transition };
+  function setLive(doc) {
+    if (doc !== live.doc) live = { doc, transition };
     if (blobs.size() > kept) prune();
   }
 
@@ -113,10 +105,10 @@ export function createEditHistory(cropView) {
 
   function push() {
     const at = head();
-    if (at && sameTurns(at.turns, live.turns) && docEquals(at.doc, live.doc)) return;
+    if (at && docEquals(at.doc, live.doc)) return;
     check(live.doc);
-    const { doc, turns } = live;
-    const next = [...steps.slice(0, index + 1), { doc, turns, cropView: cropView.get() }].slice(-MAX_STEPS);
+    const { doc } = live;
+    const next = [...steps.slice(0, index + 1), { doc, cropView: cropView.get() }].slice(-MAX_STEPS);
     setSteps(next, next.length - 1);
   }
 
@@ -126,8 +118,7 @@ export function createEditHistory(cropView) {
   // the zoom it began at.
   function apply(state, { zoom = cropView.get().zoom, stash = true } = {}) {
     if (stash) stashView();
-    const turns = turnsOf(state);
-    setLive(transition.writeState(live.doc, state, head()?.doc), sameTurns(turns, live.turns) ? live.turns : turns);
+    setLive(transition.writeState(live.doc, state, head()?.doc));
     zoomTo({ zoom });
   }
 
@@ -165,7 +156,7 @@ export function createEditHistory(cropView) {
     stashView();
     const view = sameView(to.doc, live.doc) ? cropView.get() : to.cropView;
     index += by;
-    setLive(to.doc, to.turns);
+    setLive(to.doc);
     zoomTo(view);
   }
 
@@ -194,8 +185,7 @@ export function createEditHistory(cropView) {
     get blobs() { return blobs; },
     stateOf,
     layersOf,
-    /** Whether a { doc } is another edit than the one the photo was opened with. The turns
-     *  it came by are not compared: where they end is in the document. */
+    /** Whether a { doc } is another edit than the one the photo was opened with. */
     isEdited: ({ doc }) => !docEquals(doc, baseline?.doc ?? blank),
 
     /** Nothing is open: no edit, no step, no baseline. */
@@ -204,7 +194,7 @@ export function createEditHistory(cropView) {
       baseline = null;
       problems = [];
       begin(NO_PHOTO);
-      live = { doc: blank, turns: turnsOf(BASE_STATE), transition };
+      live = { doc: blank, transition };
       setSteps([], -1);
       zoomTo({ zoom: 1 });
     },
@@ -230,7 +220,7 @@ export function createEditHistory(cropView) {
       // Each over the one before it, as it was made: what they share, they go on sharing.
       // The masks, which are of no shape, are neither in the state nor in the layers.
       const again = (at, over) => {
-        const doc = transition.writeLayers(transition.writeState(over, was.state(at.doc, at.turns)), was.layers(at.doc));
+        const doc = transition.writeLayers(transition.writeState(over, was.state(at.doc)), was.layers(at.doc));
         return { ...at, doc: patchPhoto(doc, { masks: photoOf(at.doc).masks }) };
       };
       baseline = baseline && again(baseline, blank);
@@ -239,7 +229,7 @@ export function createEditHistory(cropView) {
     },
 
     setBaseline(state) {
-      baseline = { doc: transition.writeState(blank, state), turns: turnsOf(state) };
+      baseline = { doc: transition.writeState(blank, state) };
     },
 
     apply,
@@ -247,6 +237,15 @@ export function createEditHistory(cropView) {
     record(state, view) {
       flushLayerCommit();
       apply(state, view);
+      push();
+    },
+    /** Another geometry of the photo, as a command makes it (turnGeometry …), as a step.
+     *  The v1 layers are the same ones, as after any write of the state. */
+    recordGeometry(geometry, { zoom = cropView.get().zoom } = {}) {
+      flushLayerCommit();
+      stashView();
+      setLive(transition.setGeometry(live.doc, geometry, head()?.doc));
+      zoomTo({ zoom });
       push();
     },
     commitLayers(layers) {
@@ -276,10 +275,7 @@ export function createEditHistory(cropView) {
     /** What is not an edit, made to every step and to the baseline. The live state is
      *  the caller's to apply. */
     mapHistory(map) {
-      const mapped = (at, before) => {
-        const state = map(stateOf(at));
-        return { ...at, doc: transition.writeState(at.doc, state, before), turns: turnsOf(state) };
-      };
+      const mapped = (at, before) => ({ ...at, doc: transition.writeState(at.doc, map(stateOf(at)), before) });
       baseline = baseline && mapped(baseline, null);
       rewriteSteps(mapped);
     },

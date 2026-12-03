@@ -64,7 +64,7 @@ function Editor({ source, kind }) {
   const { viewportSize, placement, outputView } = viewport;
   const carried = useCarriedCrop({ previewSource: source, editorStateRef, apply, mapHistory });
   useArtboardFit({
-    kind, hasPicture: !!transformedPreview, viewportSize, rotation: quarterTurns * 90, editorState, editorStateRef,
+    kind, hasPicture: !!transformedPreview, viewportSize, turned: quarterTurns % 2 === 1, editorState, editorStateRef,
     fit: (state) => view.setArtboardView(fitTransformFor(kind, state, { transformedPreview, viewportSize, placement })),
   });
   useLayoutEffect(() => {
@@ -157,6 +157,22 @@ describe("the artboard's view", () => {
     editor.apply(turned);
     await rest();
     expect(commits.at(-1).rect).toEqual(fitted(turned, EMBEDDED, LARGE));
+  });
+
+  // The state has a mirror top to bottom as one left to right and half a turn.
+  it("of a photo mirrored, or turned upside down, is where it was: the picture is as large as before", async () => {
+    await open("artboard");
+    const moved = { scale: 3, x: 9, y: 9 };
+    for (const [from, to] of [[[0, false], [2, true]], [[0, false], [2, false]], [[1, false], [3, true]]]) {
+      const at = ([quarterTurns, flipX]) => ({ ...CROPPED, quarterTurns, flipX });
+      editor.apply(at(from));
+      await rest();
+      editor.setArtboardView(moved);
+      await rest();
+      editor.apply(at(to));
+      await rest();
+      expect(editor.artboardView).toEqual(moved);
+    }
   });
 
   it("of another rendition is fitted to the crop as it is on that", async () => {

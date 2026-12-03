@@ -47,7 +47,7 @@ describe("the crop in the editor state", () => {
   // The zoom, a box or a pan in pixels: useEditorView's, and worked out.
   it("is all there is of it: nothing of the window it is looked at in", () => {
     expect(Object.keys(BASE_STATE).sort()).toEqual([
-      "aspectKey", "canvas", "crop", "flipX", "flipY", "freeAngle", "lut", "quarterTurns", "split",
+      "aspectKey", "canvas", "crop", "customAspect", "flipX", "flipY", "freeAngle", "lut", "quarterTurns", "split",
     ]);
     expect(Object.keys(cloneState(BASE_STATE)).sort()).toEqual(Object.keys(BASE_STATE).sort());
   });
@@ -69,6 +69,32 @@ describe("the crop in the editor state", () => {
   });
 });
 
+describe("a ratio of its own in the editor state", () => {
+  const CUSTOM = cloneState({ ...BASE_STATE, aspectKey: "custom", customAspect: { w: 1, h: 2.35 } });
+
+  it("is none to begin with, and in a state that does not say", () => {
+    expect(BASE_STATE.customAspect).toBe(null);
+    const { customAspect: _none, ...older } = BASE_STATE;
+    expect(cloneState(older).customAspect).toBe(null);
+    expect(stateEquals(older, BASE_STATE)).toBe(true);
+  });
+
+  it("is copied with the state", () => {
+    const copy = cloneState(CUSTOM);
+    expect(copy.customAspect).toEqual({ w: 1, h: 2.35 });
+    expect(copy.customAspect).not.toBe(CUSTOM.customAspect);
+    expect(stateEquals(copy, CUSTOM)).toBe(true);
+  });
+
+  it("is an edit by either of its numbers", () => {
+    for (const customAspect of [{ w: 1, h: 2.4 }, { w: 2, h: 2.35 }, null]) {
+      const other = cloneState({ ...CUSTOM, customAspect });
+      expect(stateEquals(CUSTOM, other)).toBe(false);
+      expect(stateEquals(other, CUSTOM)).toBe(false);
+    }
+  });
+});
+
 describe("the geometry of another state", () => {
   const OPENED = cloneState({ ...BASE_STATE, split: { ...BASE_STATE.split, aspectKey: "4:5" } });
   // What Reset is not of, all of it other than what the photo was opened with.
@@ -84,7 +110,10 @@ describe("the geometry of another state", () => {
     split: { aspectKey: "1:1", custom: { width: 2, height: 1 }, count: 3, rect: LEFT, basis: BASIS, auto: false },
     lut: { id: "L", name: "Warm", strength: 0.5 },
   };
-  const GEOMETRY = { aspectKey: "1:1", freeAngle: 12, quarterTurns: 1, flipX: true, flipY: true, crop: { cx: 0.4, cy: 0.5, w: 0.3, h: 0.6 } };
+  const GEOMETRY = {
+    aspectKey: "custom", customAspect: { w: 1, h: 2.35 }, freeAngle: 12, quarterTurns: 1, flipX: true, flipY: true,
+    crop: { cx: 0.4, cy: 0.5, w: 0.3, h: 0.6 },
+  };
 
   it("is every slot of the state with the rest of it", () => {
     expect([...Object.keys(GEOMETRY), ...Object.keys(KEPT)].sort()).toEqual(Object.keys(BASE_STATE).sort());

@@ -5,6 +5,9 @@
 
 export const BASE_STATE = {
   aspectKey: "free",
+  // The ratio where `aspectKey` is "custom", { w, h }: one that is no preset, as 2.35:1
+  // is on its side.
+  customAspect: null,
   freeAngle: 0,
   quarterTurns: 0,
   flipX: false,
@@ -162,6 +165,7 @@ function splitEquals(a, b) {
 export function cloneState(state) {
   return {
     ...state,
+    customAspect: state.customAspect ? { ...state.customAspect } : null,
     crop: { ...state.crop },
     canvas: cloneCanvas(state.canvas),
     split: cloneSplit(state.split),
@@ -169,9 +173,13 @@ export function cloneState(state) {
   };
 }
 
+function ratioEquals(a, b) {
+  return a.aspectKey === b.aspectKey && a.customAspect?.w === b.customAspect?.w && a.customAspect?.h === b.customAspect?.h;
+}
+
 export function stateEquals(a, b) {
   return (
-    a.aspectKey === b.aspectKey &&
+    ratioEquals(a, b) &&
     a.freeAngle === b.freeAngle &&
     a.quarterTurns === b.quarterTurns &&
     a.flipX === b.flipX &&
@@ -186,7 +194,7 @@ export function stateEquals(a, b) {
 // The state with the geometry of another: the ratio, the angle, the turns, the mirrors and
 // the crop. All else is the same objects, and it is the state itself where none of that
 // is different.
-export function withGeometryOf(state, { aspectKey, freeAngle, quarterTurns, flipX, flipY, crop }) {
-  const next = { ...state, aspectKey, freeAngle, quarterTurns, flipX, flipY, crop };
+export function withGeometryOf(state, { aspectKey, customAspect, freeAngle, quarterTurns, flipX, flipY, crop }) {
+  const next = { ...state, aspectKey, customAspect, freeAngle, quarterTurns, flipX, flipY, crop };
   return stateEquals(state, next) ? state : next;
 }

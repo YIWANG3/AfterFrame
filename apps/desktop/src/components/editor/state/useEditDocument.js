@@ -8,7 +8,7 @@
 // pointer handlers and what else cannot wait for a render.
 
 import { useRef, useState } from "react";
-import { featherOf } from "../doc/commands";
+import { featherOf, photoOf } from "../doc/commands";
 import { createEditHistory } from "../doc/editHistory";
 
 // A run of same-kind layer edits (a slider scrub, a typing burst) is one step once
@@ -22,6 +22,7 @@ function createSession({ cropViewRef, setCropView }) {
     layerCommitTimer: null,
     refs: {
       editRef: { get current() { return edits.live; } },
+      geometryRef: { get current() { return photoOf(edits.live.doc).geometry; } },
       editorStateRef: { get current() { return edits.state; } },
       layersRef: { get current() { return edits.layers; } },
       depthFeatherRef: { get current() { return edits.feather; } },
@@ -49,7 +50,7 @@ export function useEditDocument(view) {
 
   return {
     edit,
-    editorState: edit.transition.state(edit.doc, edit.turns),
+    editorState: edit.transition.state(edit.doc),
     layers: edit.transition.layers(edit.doc),
     depthFeather: featherOf(edit.doc),
     /** The header's mark. Undone by all that Undo takes back, layers included. */
@@ -60,6 +61,7 @@ export function useEditDocument(view) {
     apply: rendering(edits.apply),
     applyLayers: rendering(edits.applyLayers),
     record: rendering(edits.record),
+    recordGeometry: rendering(edits.recordGeometry),
     commitLayers: rendering(edits.commitLayers),
     commitLayersCoalesced: rendering((layers, signature) => {
       const session = sessionRef.current;

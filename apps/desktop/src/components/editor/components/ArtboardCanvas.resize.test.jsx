@@ -49,7 +49,7 @@ function Editor({ size, base, state }) {
   useEffect(() => resized([{ contentRect: size }]), [size]);
   const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
   useArtboardFit({
-    kind: "artboard", hasPicture: true, viewportSize, rotation: 0, editorState: state, editorStateRef: { current: state },
+    kind: "artboard", hasPicture: true, viewportSize, turned: false, editorState: state, editorStateRef: { current: state },
     fit: (next) => setView(fitTransformFor("artboard", next, { transformedPreview: base, viewportSize, placement })),
   });
   const plain = usePlainPreview({ open: true, base, gradeCurrent: true, crop, freeAngle: 0 });

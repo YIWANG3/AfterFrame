@@ -75,7 +75,7 @@ import { POINTER_FOCUS_ATTR } from "../ui/buttonLike";
 import { LayerScope, keyPressesControl, ownsKeys, useLayer } from "../ui/layers";
 import { bool, text } from "../utils/prefs";
 import { matchShortcut } from "../shortcuts/store";
-import { geometryFromLegacy, makeFrames } from "../../shared/editGeometry.mjs";
+import { geometryFromLegacy, makeFrames, mirrorGeometry, turnGeometry } from "../../shared/editGeometry.mjs";
 import { enterAction, shouldIgnoreKey } from "./editor/keys";
 import {
   PANEL_WIDTH,
@@ -140,13 +140,13 @@ export default function EditorOverlay({
   // Unified undo/redo: ONE timeline over the transform state, the layer stack and the
   // depth's softness, so Cmd+Z and every panel Undo button reverse the same last action.
   const {
-    edit, editRef, edited: editIsEdited,
+    edit, editRef, geometryRef, edited: editIsEdited,
     editorState, editorStateRef,
     layers, layersRef,
     depthFeather, depthFeatherRef, setDepthFeather,
     history, historyIndex, historyRef, historyIndexRef, baseSnapshotRef,
     end: endEdit, seed: seedEdit, setPhoto: setEditedPhoto, getProblems: getDocumentProblems,
-    mapHistory, apply: applyState, applyLayers, record: recordState, commitCurrent,
+    mapHistory, apply: applyState, applyLayers, record: recordState, recordGeometry, commitCurrent,
     commitLayers, commitLayersCoalesced, clearLayers, flushLayerCommit,
     undo: rawHandleUndo, redo: rawHandleRedo,
   } = useEditDocument(editorView);
@@ -527,7 +527,7 @@ export default function EditorOverlay({
   // photo under the box, which is an edit; the rest is the view's alone.
   const {
     activeInteraction,
-    commitAspect, commitTransform,
+    commitAspect, commitTurn,
     beginCropResize, beginImagePan,
     handlePointerMove, handlePointerEnd,
     beginAngleDrag, updateAngle, endAngleDrag,
@@ -536,7 +536,7 @@ export default function EditorOverlay({
   } = useCropTool({
     open: open && tool !== "split", previewSource, transformedPreview, viewportSize, placement,
     viewportRef, editorStateRef, cropViewRef, setCropView, pointFromClient,
-    apply: applyState, record: recordState, commitCurrent, layersRef,
+    apply: applyState, record: recordState, recordGeometry, commitCurrent, geometryRef, layersRef,
     view: { kind: view, pan: panView, zoom: zoomView },
   });
 
@@ -567,7 +567,7 @@ export default function EditorOverlay({
   // The camera the photo plays back on, when the frame has one.
   const mockupAsset = canvasMockupAsset(editorState.canvas);
   useArtboardFit({
-    kind: view, hasPicture: !!transformedPreview, viewportSize, rotation: discreteRotationDeg,
+    kind: view, hasPicture: !!transformedPreview, viewportSize, turned: quarterTurns % 2 === 1,
     editorState, editorStateRef, fit: resetViewToFit,
   });
   const shownTransform = shownTransformFor(view, artboardView, baseView, viewportSize);
@@ -1374,12 +1374,13 @@ export default function EditorOverlay({
                 t={t}
                 aspectKey={aspectKey}
                 onCommitAspect={commitAspect}
-                quarterTurns={quarterTurns}
-                flipX={flipX}
-                flipY={flipY}
-                onCommitTransform={(patch) => {
+                onTurn={(dir) => {
                   flushZoomSlider(); // an arrow key still held on the slider is its own step, not one with the turn
-                  commitTransform(patch);
+                  commitTurn((geometry) => turnGeometry(geometry, dir));
+                }}
+                onMirror={(axis) => {
+                  flushZoomSlider();
+                  commitTurn((geometry) => mirrorGeometry(geometry, axis));
                 }}
                 imageZoom={cropView.zoom}
                 minZoom={placement ? minZoomOf(editOf(editorState, cropView), transformedPreview) : 0}

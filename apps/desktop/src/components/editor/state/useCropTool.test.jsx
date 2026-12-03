@@ -13,9 +13,10 @@ vi.mock("./useViewportWheel", () => ({
   useViewportWheel: () => ({ flushCommit: () => calls.push("wheel"), cancelCommit }),
 }));
 
+import { geometryFromLegacy, mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { getBasePlacement } from "../imageMath";
 import {
-  carryCrop, centreTurn, editOf, keepTurn, minZoomOf, panCrop, resizeCrop, screenCrop, straighten, turnedSize, zoomCrop,
+  carryCrop, centredTurnEdit, editOf, minZoomOf, panCrop, resizeCrop, screenCrop, straighten, turnedSize, turnEdit, zoomCrop,
 } from "./cropGestures";
 import { BASE_STATE, stateEquals } from "./editorStateModel";
 import { useCarriedCrop } from "./useCarriedCrop";
@@ -58,41 +59,46 @@ function CropTool(over = {}) {
   const props = {
     open: true, previewSource, viewportSize, editorStateRef: { current: state }, cropViewRef: { current: { zoom: ZOOM } },
     apply: () => calls.push("apply"), commitCurrent: () => calls.push("commit"),
-    record: (next, view) => calls.push({ state: next, ...view }), layersRef: { current: [] }, ...over,
+    recordGeometry: (geometry, view) => calls.push({ geometry, ...view }),
+    geometryRef: { current: geometryFromLegacy(state) }, layersRef: { current: [] }, ...over,
   };
   act(() => root.render(<Host {...props} />));
   return result;
 }
 
-describe("commitTransform", () => {
-  const from = { state, zoom: ZOOM };
+const LEFT = (geometry) => turnGeometry(geometry, -1);
+const RIGHT = (geometry) => turnGeometry(geometry, 1);
+const FLIP_H = (geometry) => mirrorGeometry(geometry, "h");
+
+describe("commitTurn", () => {
+  const from = { geometry: geometryFromLegacy(state), zoom: ZOOM };
+  const turnOf = (edit, change) => turnEdit(edit, change(edit.geometry), previewSource, viewportSize);
 
   it("is one step, after a wheel pan still waiting to be one", () => {
-    const patch = { quarterTurns: 1, freeAngle: 0 };
-    CropTool().commitTransform(patch);
-    expect(calls).toEqual(["wheel", keepTurn(from, patch, previewSource, viewportSize)]);
+    CropTool().commitTurn(RIGHT);
+    expect(calls).toEqual(["wheel", turnOf(from, RIGHT)]);
   });
 
   it("starts from the crop and the zoom the wheel left, not from the ones last rendered", () => {
-    const wheeled = { ...state, crop: { ...state.crop, cx: 0.6 } };
-    const patch = { flipX: true };
-    CropTool({ editorStateRef: { current: wheeled }, cropViewRef: { current: { zoom: 2 } } }).commitTransform(patch);
-    expect(calls[1]).toEqual(keepTurn({ state: wheeled, zoom: 2 }, patch, previewSource, viewportSize));
-    expect([calls[1].zoom, calls[1].state.crop.cx]).toEqual([2, 0.4]);
+    const wheeled = { geometry: geometryFromLegacy({ ...state, crop: { ...state.crop, cx: 0.6 } }), zoom: 2 };
+    CropTool({ geometryRef: { current: wheeled.geometry }, cropViewRef: { current: { zoom: 2 } } }).commitTurn(FLIP_H);
+    expect(calls[1]).toEqual(turnOf(wheeled, FLIP_H));
+    expect([calls[1].zoom, calls[1].geometry.crop.cx]).toEqual([2, 0.4]);
   });
 
   it("puts the crop back to a centred one when the photo has a layer, which does not follow a turn yet", () => {
-    for (const layer of [{ type: "text" }, { type: "sticker" }, { type: "overlay" }]) {
-      calls.length = 0;
-      const patch = { quarterTurns: 1, freeAngle: 0 };
-      CropTool({ layersRef: { current: [layer] } }).commitTransform(patch);
-      expect(calls).toEqual(["wheel", centreTurn(from, patch, previewSource, viewportSize)]);
-      expect(calls[1]).not.toEqual(keepTurn(from, patch, previewSource, viewportSize));
+    for (const layer of [{ type: "text" }, { type: "sticker" }, { type: "overlay" }, { type: "text", fromPreset: true }]) {
+      for (const change of [RIGHT, FLIP_H]) {
+        calls.length = 0;
+        CropTool({ layersRef: { current: [layer] } }).commitTurn(change);
+        expect(calls).toEqual(["wheel", centredTurnEdit(from.geometry, change(from.geometry), previewSource)]);
+        expect(calls[1]).not.toEqual(turnOf(from, change));
+      }
     }
   });
 
   it("does nothing until the photo is decoded", () => {
-    CropTool({ previewSource: null }).commitTransform({ flipX: true });
+    CropTool({ previewSource: null }).commitTurn(FLIP_H);
     expect(calls).toEqual([]);
   });
 });
@@ -103,7 +109,10 @@ const photoOf = ({ width, height }) => ({ s1: { w: width, h: height }, source: n
 function Editor({ open, size = viewportSize, source = previewSource }) {
   const view = useEditorView();
   const edits = useEditDocument(view);
-  const { editorState: { quarterTurns }, editorStateRef, apply, record, layersRef, mapHistory, baseSnapshotRef, setPhoto } = edits;
+  const {
+    editorState: { quarterTurns }, editorStateRef, geometryRef, apply, record, recordGeometry, layersRef, mapHistory,
+    baseSnapshotRef, setPhoto,
+  } = edits;
   const transformedPreview = useMemo(() => source && turnedSize({ quarterTurns }, source), [source, quarterTurns]);
   const carried = useCarriedCrop({ previewSource: source, editorStateRef, apply, mapHistory });
   useLayoutEffect(() => {
@@ -112,7 +121,7 @@ function Editor({ open, size = viewportSize, source = previewSource }) {
   const crop = useCropTool({
     open, previewSource: source, transformedPreview, viewportSize: size, placement: getBasePlacement(size, transformedPreview),
     viewportRef: { current: null }, editorStateRef, cropViewRef: view.cropViewRef, setCropView: view.setCropView,
-    pointFromClient: (x, y) => ({ x, y }), apply, record, layersRef,
+    pointFromClient: (x, y) => ({ x, y }), apply, record, recordGeometry, geometryRef, layersRef,
     commitCurrent: () => {
       calls.push("commit");
       edits.commitCurrent();
@@ -253,7 +262,7 @@ for (const mode of ["plain", "StrictMode"]) {
       press["a handle of the box"]();
       for (const x of [820, 1300, 760]) {
         move(x, 400);
-        const to = resizeCrop(edit, "e", { x, y: 400 }, "free", transformed, placement);
+        const to = resizeCrop(edit, "e", { x, y: 400 }, { aspectKey: "free" }, transformed, placement);
         expect(result.editorState.crop).toEqual(to.crop);
         expect(result.cropView.zoom).toBe(to.zoom);
       }
@@ -313,7 +322,7 @@ for (const mode of ["plain", "StrictMode"]) {
       press["a handle of the box"]();
       show(viewportSize);
       move(850, 400);
-      const to = resizeCrop(edit, "e", { x: 850, y: 400 }, "free", transformed, placement);
+      const to = resizeCrop(edit, "e", { x: 850, y: 400 }, { aspectKey: "free" }, transformed, placement);
       expect([result.editorState.crop, result.cropView.zoom]).toEqual([to.crop, to.zoom]);
     });
   });
@@ -449,7 +458,7 @@ for (const mode of ["plain", "StrictMode"]) {
       for (const moves of [1, 2]) {
         open({ crop: BASE_STATE.crop });
         act(() => result.commitAspect("1:1"));
-        act(() => result.commitTransform({ quarterTurns: 1, freeAngle: 0 }));
+        act(() => result.commitTurn(RIGHT));
         const turned = turnedSize({ quarterTurns: 1 }, previewSource);
         const edit = editOf(result.editorState, result.cropView);
         const there = getBasePlacement(viewportSize, turned);
@@ -460,7 +469,7 @@ for (const mode of ["plain", "StrictMode"]) {
         act(() => result.undo());
         for (let i = 0; i < moves; i += 1) move(x - 61 - i, y - 61 - i);
         release(0, 0);
-        const at61 = resizeCrop(edit, "se", { x: x - 60 - moves, y: y - 60 - moves }, "1:1", turned, there);
+        const at61 = resizeCrop(edit, "se", { x: x - 60 - moves, y: y - 60 - moves }, { aspectKey: "1:1" }, turned, there);
         expect(result.editorState).toMatchObject({ quarterTurns: 1, aspectKey: "1:1", crop: at61.crop });
         expect(shapeOn(result.editorState, turned)).toBeCloseTo(1, 9);
       }
@@ -469,7 +478,7 @@ for (const mode of ["plain", "StrictMode"]) {
     // As it always was: a drag puts back the whole of the state it began in.
     it("another edit that lands: the next move is of the state the drag began in", () => {
       const expected = {
-        "a handle of the box": resizeCrop(start, "e", { x: 770, y: 390 }, "free", transformed, placement),
+        "a handle of the box": resizeCrop(start, "e", { x: 770, y: 390 }, { aspectKey: "free" }, transformed, placement),
         "the photo under it": panCrop(start, -30, -10, transformed, placement),
       };
       for (const [name, begin] of Object.entries(press)) {
@@ -595,6 +604,74 @@ for (const mode of ["plain", "StrictMode"]) {
       const to = zoomCrop(live, 4, transformed);
       expect(result.editorState).toMatchObject({ crop: to.crop, freeAngle: 6 });
       expect(result.cropView.zoom).toBe(to.zoom);
+    });
+  });
+
+  describe(`turns and mirrors (${mode})`, () => {
+    // Before there is a render between them.
+    it("pressed twice at once, a turn is two of them, each a step", () => {
+      open();
+      act(() => {
+        result.commitTurn(RIGHT);
+        result.commitTurn(RIGHT);
+      });
+      expect(at()).toEqual([3, 4]);
+      const { cx, cy, w, h } = state.crop;
+      expect(result.editorState).toMatchObject({ quarterTurns: 2, flipX: false, flipY: false });
+      const turned = result.editorState.crop;
+      for (const [key, value] of Object.entries({ cx: 1 - cx, cy: 1 - cy, w, h })) expect(turned[key], key).toBeCloseTo(value, 12);
+      act(() => result.undo());
+      expect(result.editorState.quarterTurns).toBe(1);
+      act(() => result.undo());
+      expect(result.editorState).toEqual(state);
+    });
+
+    it("leave the rest of the edit alone", () => {
+      open({ lut: { id: "a", name: "A", strength: 0.5 } });
+      for (const layers of [[], [{ id: "t1", type: "text", text: "Hi", x: 0.5, y: 0.5, fontSize: 60 }]]) {
+        act(() => result.commitLayers(layers));
+        const before = result.editorState;
+        const layersBefore = result.layers;
+        for (const change of [RIGHT, FLIP_H]) {
+          act(() => result.commitTurn(change));
+          for (const slot of ["lut", "canvas", "split"]) expect(result.editorState[slot]).toBe(before[slot]);
+          expect(result.layers).toBe(layersBefore);
+        }
+      }
+    });
+
+    // No preset is 1:2.35.
+    it("of 2.35:1: on its side it is a ratio of its own, which holds until another is chosen or it is turned back", () => {
+      open({ crop: BASE_STATE.crop });
+      act(() => result.commitAspect("2.35:1"));
+      const wide = result.editorState;
+      act(() => result.commitTurn(RIGHT));
+      const ratio = { aspectKey: "custom", customAspect: { w: 1, h: 2.35 } };
+      const turned = turnedSize({ quarterTurns: 1 }, previewSource);
+      const there = getBasePlacement(viewportSize, turned);
+      const shape = () => (result.editorState.crop.w * turned.width) / (result.editorState.crop.h * turned.height);
+      expect(result.editorState).toMatchObject(ratio);
+      expect(shape()).toBeCloseTo(1 / 2.35, 9);
+
+      // Other edits go through the v1 state, and leave it.
+      act(() => result.record({ ...result.editorState, lut: { id: "a", name: "A", strength: 0.5 } }));
+      expect(result.editorState).toMatchObject(ratio);
+      const { cropRect } = screenCrop(editOf(result.editorState, result.cropView), turned, there);
+      const [x, y] = [cropRect.x + cropRect.width, cropRect.y + cropRect.height];
+      act(() => result.beginCropResize("se", pointer(x, y)));
+      move(x - 20, y - 70);
+      release(x - 20, y - 70);
+      expect(result.editorState).toMatchObject(ratio);
+      expect(shape()).toBeCloseTo(1 / 2.35, 9);
+      expect(result.editorState.crop.h).toBeLessThan(0.9);
+
+      act(() => result.commitTurn(LEFT));
+      expect(result.editorState).toMatchObject({ aspectKey: "2.35:1", customAspect: null });
+      for (let i = 0; i < 3; i += 1) act(() => result.undo());
+      act(() => result.commitAspect("1:1"));
+      expect(result.editorState).toMatchObject({ aspectKey: "1:1", customAspect: null });
+      for (let i = 0; i < 2; i += 1) act(() => result.undo());
+      expect(result.editorState).toEqual(wide);
     });
   });
 }

@@ -4,11 +4,12 @@
 // state/useEditDocument.test.jsx), so it stays until layers follow a turn (D3 of
 // docs/edit-document.md, section 11).
 //
-// The softness of the depth was in none of its steps. It is here as it is an edit now,
-// the way an edit of a layer goes into them.
+// Two things are here as they are now. The softness of the depth, which was in none of
+// the steps, goes into them as an edit of a layer does. And an orientation is written
+// in one way, whichever turns and mirrors it was made by.
 
 import { DEFAULT_FEATHER } from "../../../../shared/editDocument.mjs";
-import { d4FromLegacy } from "../../../../shared/editGeometry.mjs";
+import { d4FromLegacy, d4ToLegacy, legacyFromGeometry } from "../../../../shared/editGeometry.mjs";
 import { dropEditedSources } from "../frameUserTemplates";
 import { cloneState, cropEquals, stateEquals } from "../state/editorStateModel";
 
@@ -37,6 +38,8 @@ function sameView(a, b) {
   return from.q === to.q && from.flop === to.flop && a.freeAngle === b.freeAngle && cropEquals(a.crop, b.crop);
 }
 
+const orientedAsRead = (state) => ({ ...state, ...d4ToLegacy(d4FromLegacy(state)) });
+
 export function legacyHistory() {
   const h = { state: null, layers: [], feather: DEFAULT_FEATHER, zoom: 1, entries: [], index: -1, base: null, pending: null };
   const head = () => h.entries[h.index];
@@ -57,7 +60,7 @@ export function legacyHistory() {
   };
   h.apply = (state, { zoom = h.zoom, stash: stashes = true } = {}) => {
     if (stashes) stash();
-    h.state = cloneState(state);
+    h.state = cloneState(orientedAsRead(state));
     h.zoom = zoom;
   };
   h.applyLayers = (layers) => {
@@ -68,6 +71,11 @@ export function legacyHistory() {
     h.flushLayerCommit();
     h.apply(state, view);
     push();
+  };
+  // A command's geometry, as the state of it is read.
+  h.recordGeometry = (geometry, view) => {
+    const { normalizedCrop: _box, ...read } = legacyFromGeometry(geometry);
+    h.record({ ...h.state, ...read, crop: geometry.crop }, view);
   };
   h.commitLayers = (layers) => {
     h.flushLayerCommit();
