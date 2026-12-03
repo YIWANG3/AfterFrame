@@ -1,0 +1,158 @@
+// What a pointer move, a step and a rendition cost with fifty layers, by how often
+// something is converted and not by time (docs/edit-document.md, 3.13): the limits hold
+// on a slow machine too, and a conversion too many is seen at once.
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { cloneLayers } from "../layerStack";
+import { BASE_STATE } from "../state/editorStateModel";
+import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
+import { createEditHistory } from "./editHistory";
+
+const { calls, counted } = vi.hoisted(() => {
+  const all = {};
+  const count = (as, call) => (...args) => {
+    all[as] = (all[as] ?? 0) + 1;
+    return call(...args);
+  };
+  // A module with its functions of these names counted, as what they are here.
+  const module = (names) => async (original) => {
+    const real = await original();
+    return { ...real, ...Object.fromEntries(Object.entries(names).map(([name, as]) => [name, count(as, real[name])])) };
+  };
+  return { calls: all, counted: { count, module } };
+});
+vi.mock("./legacyLayers", counted.module({ attachedFromLegacy: "written", legacyFromAttached: "read", rebaseAttached: "rebased" }));
+vi.mock("./legacy", counted.module({
+  docFromLegacy: "docFromLegacy", legacyFromDoc: "legacyFromDoc", canvasToLegacy: "canvas", slicesToLegacy: "split", lutToLegacy: "lut",
+}));
+vi.mock("../../../../shared/editDocument.mjs", counted.module({ docEquals: "docEquals", validateDoc: "validateDoc", stableHash: "stableHash" }));
+vi.mock("../layerStack", counted.module({ layersEqual: "layersEqual" }));
+vi.mock("./blobStore", async (original) => {
+  const real = await original();
+  const createBlobStore = () => {
+    const store = real.createBlobStore();
+    return { ...store, put: counted.count("put", store.put) };
+  };
+  return { ...real, createBlobStore, blobKeysOf: counted.count("keys", real.blobKeysOf) };
+});
+
+const pixels = (what) => `data:image/png;base64,${what}`;
+const times = (n, make) => Array.from({ length: n }, (_, i) => make(i));
+// 25 texts, 15 stickers, five of them pixels, five washes and five of the frame's.
+const FIFTY = [
+  ...times(25, (i) => createDefaultLayer({ id: `t${i}`, text: `t${i}`, x: 0.1, y: i / 30, glow: true })),
+  ...times(15, (i) => createStickerLayer(
+    { stickerPath: i < 5 ? pixels(i) : `/l/${i}.png`, naturalWidth: 900, naturalHeight: 600, sourceLabel: "c" }, { id: `s${i}`, x: 0.3, y: 0.4, scale: 0.2 },
+  )),
+  ...times(5, (i) => createOverlayLayer({ id: `o${i}`, sourceLabel: "w", edge: "left", coverage: 0.4 })),
+  ...times(5, (i) => ({ ...createDefaultLayer({ id: `f${i}`, text: `f${i}` }), fromPreset: true, presetId: "p", presetKey: `k${i}` })),
+];
+const ANCHORED = 40; // what of them a straightening moves on the photo
+
+let h;
+// Read as the tools do after every write.
+const read = () => [h.layers, h.state];
+beforeEach(() => {
+  let view = { zoom: 1 };
+  h = createEditHistory({ get: () => view, set: (next) => { view = next; } });
+  h.setPhoto({ s1: { w: 6048, h: 4024 } });
+  h.setBaseline(BASE_STATE);
+  h.record({ ...BASE_STATE, freeAngle: 5, crop: { cx: 0.5, cy: 0.5, w: 0.7, h: 0.7 } });
+  h.commitLayers(FIFTY);
+  read();
+});
+
+function costOf(write) {
+  for (const key of Object.keys(calls)) delete calls[key];
+  write();
+  read();
+  return { ...calls };
+}
+
+const moved = (layers, ...ids) => layers.map((layer) => (ids.includes(layer.id) ? { ...layer, x: layer.x + 0.01 } : layer));
+const canvasWith = (patch) => ({ ...h.state, canvas: { ...h.state.canvas, ...patch } });
+const cropWith = (patch) => ({ ...h.state, crop: { ...h.state.crop, ...patch } });
+const splitWith = (patch) => ({ ...h.state, split: { ...h.state.split, ...patch } });
+
+describe("a pointer move", () => {
+  // A layer that has changed is converted as it was and as it is, and read once.
+  it.each([
+    ["of one layer", () => h.applyLayers(moved(h.layers, "t3")), { written: 2, read: 1 }],
+    ["of one layer, the others copies", () => h.applyLayers(moved(cloneLayers(h.layers), "t3")), { written: 2, read: 1 }],
+    ["of a picture", () => h.applyLayers(moved(h.layers, "s9")), { written: 2, read: 1 }],
+    ["of a picture of pixels", () => h.applyLayers(moved(h.layers, "s1")), { written: 2, read: 1, put: 2 }],
+    ["of ten layers", () => h.applyLayers(moved(h.layers, ...times(10, (i) => `t${i}`))), { written: 20, read: 10 }],
+    ["of one of the frame's", () => h.applyLayers(moved(h.layers, "f1")), {}],
+    ["that moves nothing", () => h.applyLayers(h.layers), {}],
+    ["that moves nothing, with copies", () => h.applyLayers(cloneLayers(h.layers)), {}],
+    ["that moves nothing, with copies through and through", () => h.applyLayers(structuredClone(h.layers)), {}],
+    ["of the order", () => h.applyLayers([...h.layers.slice(1), h.layers[0]]), {}],
+    ["of a margin", () => h.apply(canvasWith({ pad: { top: 0.1, right: 0, bottom: 0, left: 0 } })), { canvas: 1 }],
+    ["of a LUT's strength", () => h.apply({ ...h.state, lut: { id: "a", name: "A", strength: 0.4 } }), { lut: 1 }],
+    ["of the split's region", () => h.apply(splitWith({ rect: { x: 0.1, y: 0, width: 0.4, height: 1 }, auto: false })), { split: 1 }],
+    ["of the photo under the crop, at an angle", () => h.apply(cropWith({ cx: 0.51 })), { rebased: ANCHORED }],
+    ["of the ruler", () => h.apply({ ...h.state, freeAngle: 6 }), { rebased: ANCHORED }],
+    ["of the crop about its centre", () => h.apply(cropWith({ w: 0.5 })), {}],
+  ])("%s", (_name, move, expected) => {
+    expect(costOf(move)).toEqual(expected);
+  });
+
+  it("back to where the step has it converts nothing", () => {
+    const [layers, state] = read();
+    h.applyLayers(moved(layers, "t3", "s1"));
+    read();
+    expect(costOf(() => h.applyLayers(layers))).toEqual({});
+    h.apply({ ...state, freeAngle: 6 });
+    read();
+    expect(costOf(() => h.apply(state))).toEqual({});
+  });
+
+  it("makes no text of anything, a hundred times", () => {
+    const stringify = vi.spyOn(JSON, "stringify");
+    for (let i = 0; i < 100; i += 1) {
+      h.applyLayers(moved(cloneLayers(h.layers), "t3"));
+      h.apply(cropWith({ w: 0.5 + i / 1000 }));
+      read();
+    }
+    expect(stringify).not.toHaveBeenCalled();
+    stringify.mockRestore();
+  });
+});
+
+describe("a step", () => {
+  it("compares and checks the document once, goes over the pixels of all, and converts nothing more", () => {
+    h.applyLayers(moved(h.layers, "t3"));
+    read();
+    expect(costOf(() => h.commitCurrent())).toEqual({ docEquals: 1, validateDoc: 1, keys: 1 + 3 });
+    expect(costOf(() => h.commitCurrent())).toEqual({ docEquals: 1 });
+  });
+
+  it("back and on converts nothing", () => {
+    h.record({ ...h.state, freeAngle: 6 });
+    read();
+    expect(costOf(() => h.undo())).toEqual({});
+    expect(costOf(() => h.redo())).toEqual({});
+  });
+});
+
+describe("what is made to every step", () => {
+  // Ten steps, each with one layer moved.
+  beforeEach(() => {
+    for (let i = 0; i < 10; i += 1) h.commitLayers(moved(h.layers, `t${i}`));
+    read();
+  });
+
+  it("is, where nothing attached depends on it, no conversion", () => {
+    expect(costOf(() => h.mapHistory((state) => ({ ...state, crop: { ...state.crop, h: 0.6 } })))).toEqual({ keys: 1 + 12 });
+  });
+
+  it("of a photo of another shape, converts the layers once and then what the steps changed", () => {
+    expect(costOf(() => h.setPhoto({ s1: { w: 1620, h: 1078 } }))).toEqual({
+      docFromLegacy: 1, canvas: 1, split: 1, lut: 1, written: 45 + 10 * 2, read: 45 + 10, put: 5, keys: 1 + 12,
+    });
+  });
+
+  it("of one of the same shape, is nothing", () => {
+    expect(costOf(() => h.setPhoto({ s1: { w: 3024, h: 2012 } }))).toEqual({ docFromLegacy: 1 });
+  });
+});
