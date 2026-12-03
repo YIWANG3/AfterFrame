@@ -202,7 +202,7 @@ export default function TextPanel({
   const [tokenMissing, setTokenMissing] = useState(null);
   const addFrameInfo = async (key) => {
     const added = await onAddFrameInfo?.(key, TOKEN_SOURCES[key]);
-    setTokenMissing(added ? null : key);
+    setTokenMissing(added === false ? key : null);
   };
 
   // The layer source whose picker is open (features/index.js `layerSources`), or null.

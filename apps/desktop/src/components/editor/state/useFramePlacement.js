@@ -6,7 +6,7 @@
 // is from the content as it is seen (usePlainPreview), and commits the new
 // layer into the shared history.
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import api from "../../../api";
 import { createDefaultLayer, createStickerLayer, measureTextWidthDOM } from "../textState";
 import { FRAME_FONTS } from "../frameTemplates";
@@ -66,27 +66,31 @@ const isLogoFileDrag = (event) => [...(event.dataTransfer?.items || [])]
   .some((entry) => entry.kind === "file" && (entry.type === "image/svg+xml" || entry.type === "image/png"));
 
 // `plain` and `whenGraded` as in useFrameTool. What waits for the LUT does so
-// before it reads the state or the layers, which may change meanwhile.
+// before it reads the state or the layers, which may change meanwhile. `inTurn`:
+// what is placed comes after what was asked for before (EditorOverlay's
+// frameTurns): a template still on its way would take it out again.
 export function useFramePlacement({
-  transformedPreview, normalizedCrop, freeAngle = 0, plain, whenGraded, editorStateRef, layersRef, stickerImageCache, frameToolRef,
-  commitLayers, setSelectedIds, setTool, pushToast, t,
+  transformedPreview, normalizedCrop, freeAngle, plain, whenGraded, editorStateRef, layersRef, stickerImageCache, frameToolRef,
+  commitLayers, setSelectedIds, setTool, pushToast, t, inTurn,
 }) {
-  const { layoutPlain, palette } = plain;
+  const { layoutPlain, palette } = plain; // by the latest render, as the geometry is
+  const geometryRef = useRef(null);
+  geometryRef.current = { transformedPreview, normalizedCrop, freeAngle };
   // The turned preview's full size and the output geometry (crop + margins)
   // of `canvas` (the editor's as of now by default), or null without a picture.
   function geometryFor(canvas) {
-    const source = transformedPreview;
+    const { transformedPreview: source, normalizedCrop: crop, freeAngle: angle } = geometryRef.current;
     if (!source) return null;
     const pad = canvas?.pad || {};
     const fullW = source.width || source.naturalWidth;
     const fullH = source.height || source.naturalHeight;
-    const geom = outputGeometry({ fullW, fullH, crop: normalizedCrop, pad });
-    const layout = outputGeometry({ fullW, fullH, crop: normalizedCrop, pad: effectiveCanvasPad(canvas, source, normalizedCrop) });
+    const geom = outputGeometry({ fullW, fullH, crop, pad });
+    const layout = outputGeometry({ fullW, fullH, crop, pad: effectiveCanvasPad(canvas, source, crop) });
     // How light the photo is at a spot, as it is seen: cut when it is first
     // asked, and kept for the other spots until release().
     let content = null;
     const photoLight = (spot) => {
-      content ??= layoutPlain(source, normalizedCrop, freeAngle);
+      content ??= layoutPlain(source, crop, angle);
       return photoLightness(content, geom, spot);
     };
     const release = () => {
@@ -164,70 +168,83 @@ export function useFramePlacement({
     setSelectedIds(new Set([layer.id]));
   }
 
+  // Where a logo goes (placeLogo), with the geometry it was worked out in; null
+  // without a picture.
+  function spotForLogo(aspect) {
+    const g = currentGeometry();
+    if (!g) return null;
+    const { geom, pad } = g;
+    return { g, spot: placeLogo({ geom, pad, aspect, occupied: layerBoxes(layersRef.current, geom, measureTextWidthDOM) }) };
+  }
+  // The same, and whether what is behind it there is dark; null when dropped, too.
+  // Only where that is the photo, or made of it, is there a LUT to wait for.
+  async function spotForTintedLogo(aspect, dropped) {
+    let placed = spotForLogo(aspect);
+    if (placed && (placed.spot.region === "photo" || bgUsesPhoto(editorStateRef.current.canvas?.bg))) {
+      await whenGraded();
+      placed = dropped() ? null : spotForLogo(aspect);
+    }
+    if (!placed) return null;
+    const { g, spot } = placed;
+    const light = spot.region === "photo" ? g.photoLight(spot) : g.marginLight(spot);
+    g.release();
+    return { ...placed, dark: light < 0.55 };
+  }
+
   // "My logo" into the frame. Where and at what size come from logoPlacement
   // (a bar's right end, or beside what is already there; the photo's corner
   // with no bar); a recolourable logo goes black on a light background and
   // white on a dark one; the others keep their colours.
-  async function placePersonalLogo(logo) {
-    if (logo?.tintable) await whenGraded();
-    const g = currentGeometry();
-    if (!g || !logo) return;
-    const { pad, fullW, geom } = g;
-    const spot = placeLogo({
-      geom, pad, aspect: logo.width / Math.max(1, logo.height),
-      occupied: layerBoxes(layersRef.current, geom, measureTextWidthDOM),
-    });
-    let color = null;
-    if (logo.tintable) {
-      const light = spot.region === "photo" ? g.photoLight(spot) : g.marginLight(spot);
-      color = light < 0.55 ? "#ffffff" : "#141414";
-      g.release();
-    }
+  const placePersonalLogo = (logo) => inTurn(async (dropped) => {
+    if (!logo) return;
+    const aspect = logo.width / Math.max(1, logo.height);
+    const placed = logo.tintable ? await spotForTintedLogo(aspect, dropped) : spotForLogo(aspect);
+    if (!placed) return;
+    const { g, spot } = placed;
+    const color = logo.tintable ? (placed.dark ? "#ffffff" : "#141414") : null;
     const img = await preparePersonalLogo(logo, color);
+    if (dropped()) return;
     stickerImageCache.set(img.src, img);
     addLayer(createStickerLayer(
       { stickerPath: img.src, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight, sourceLabel: logo.name },
       {
         ...layerPosition(spot, g),
-        scale: spot.width / fullW,
+        scale: spot.width / g.fullW,
         logoRef: { source: "personal", id: logo.id, color },
         fromPreset: true, // part of the frame
       },
     ));
-  }
+  });
 
   // One of the camera's logos into the frame: from the brand row (`level`
   // "brand": Sony's "symbol" α or its "wordmark", or the brand's logo of mine)
   // or the model row (its own logo), placed like my logos and coloured for
   // what is behind it. A template finds it again for the next photo's camera.
-  async function placeCameraLogo({ level = "brand", variant } = {}) {
-    await whenGraded();
-    const g = currentGeometry();
+  async function addCameraLogo({ level = "brand", variant } = {}, dropped) {
     const tool = frameToolRef.current;
-    if (!g || !tool?.cameraLogo) return;
-    const { pad, fullW, geom } = g;
+    if (!tool?.cameraLogo) return;
     const ref = { variant: variant || "wordmark", kind: null, strict: false, color: "#141414", ...(level === "brand" ? { scope: "brand" } : {}) };
     const probe = await tool.brandLogoFor(ref);
     if (!probe) return;
-    const spot = placeLogo({
-      geom, pad, aspect: probe.naturalWidth / Math.max(1, probe.naturalHeight),
-      occupied: layerBoxes(layersRef.current, geom, measureTextWidthDOM),
-    });
-    const light = spot.region === "photo" ? g.photoLight(spot) : g.marginLight(spot);
-    g.release();
-    if (light < 0.55) ref.color = "#ffffff";
+    const placed = await spotForTintedLogo(probe.naturalWidth / Math.max(1, probe.naturalHeight), dropped);
+    if (!placed) return;
+    const { g, spot } = placed;
+    if (placed.dark) ref.color = "#ffffff";
     const img = (await tool.brandLogoFor(ref)) || probe;
+    const sourceLabel = await tool.cameraLogoLabel(level);
+    if (dropped()) return;
     stickerImageCache.set(img.src, img);
     addLayer(createStickerLayer(
-      { stickerPath: img.src, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight, sourceLabel: await tool.cameraLogoLabel(level) },
+      { stickerPath: img.src, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight, sourceLabel },
       {
         ...layerPosition(spot, g),
-        scale: spot.width / fullW,
+        scale: spot.width / g.fullW,
         logoRef: ref,
         fromPreset: true, // part of the frame
       },
     ));
   }
+  const placeCameraLogo = (mark) => inTurn((dropped) => addCameraLogo(mark, dropped));
 
   // Give the camera's brand, or just its model, one of my logos (null: take
   // that choice back). The camera logos already in this frame follow, each
@@ -237,14 +254,20 @@ export function useFramePlacement({
     const tool = frameToolRef.current;
     if (!tool) return;
     const logoId = logo?.id || null;
-    await tool.setCameraLogo(logoId, scope);
+    const chosen = tool.setCameraLogo(logoId, scope);
+    await inTurn(async (dropped) => {
+      await chosen;
+      await showCameraLogo(logoId, scope, dropped);
+    });
+  }
+  async function showCameraLogo(logoId, scope, dropped) {
     const g = currentGeometry();
     if (!g) return;
     const { geom } = g;
     const isCameraLogo = (layer) => layer.type === "sticker" && layer.logoRef && !isPersonalLogoRef(layer.logoRef);
     const layers = layersRef.current;
     if (!layers.some(isCameraLogo)) {
-      if (logoId) await placeCameraLogo({ level: scope === "model" ? "model" : "brand" });
+      if (logoId) await addCameraLogo({ level: scope === "model" ? "model" : "brand" }, dropped);
       return;
     }
     const labels = { brand: await frameToolRef.current.cameraLogoLabel("brand"), any: await frameToolRef.current.cameraLogoLabel() };
@@ -261,15 +284,16 @@ export function useFramePlacement({
         sourceLabel: layer.logoRef.scope === "brand" ? labels.brand : labels.any,
       });
     }
+    if (dropped()) return;
     commitLayers(next);
     setSelectedIds((ids) => new Set([...ids].filter((id) => next.some((l) => l.id === id))));
   }
 
   // Photo info or free text into the frame: a bar's left end (then its
   // centre, its right end), dark on a light background and light on a dark
-  // one; with no bar, the photo's bottom-left corner. Returns whether there
-  // was anything to add (a photo without a lens has no lens line).
-  function addFrameText({ text: asGiven, tokenSource = null, secondary = false }) {
+  // one; with no bar, the photo's bottom-left corner. Gives whether there was
+  // anything to add (a photo without a lens has no lens line).
+  const addFrameText = ({ text: asGiven, tokenSource = null, secondary = false }) => inTurn(() => {
     const g = currentGeometry();
     if (!g || !asGiven) return false;
     const { pad, fullW, geom } = g;
@@ -294,7 +318,7 @@ export function useFramePlacement({
       fromPreset: true, // part of the frame
     }));
     return true;
-  }
+  });
 
   // An SVG or PNG dragged in from Finder becomes one of my logos, placed at once.
   const [logoDropActive, setLogoDropActive] = useState(false);

@@ -47,6 +47,7 @@ import { useEditorImage } from "./editor/state/useEditorImage";
 import { useRoiRaster } from "./editor/state/useRoiRaster";
 import { usePlainPreview } from "./editor/state/usePlainPreview";
 import { useSettledPalette } from "./editor/state/useSettledPalette";
+import { useTurns } from "./editor/state/useTurns";
 import { useEditorViewport } from "./editor/state/useEditorViewport";
 import { useEditorSave } from "./editor/state/useEditorSave";
 import { useCropTool } from "./editor/state/useCropTool";
@@ -229,6 +230,11 @@ export default function EditorOverlay({
     setTool("crop");
   }
   const lastToolRef = useLastTool(tool, toolOwner);
+  // Changes of the frame wait for different things (logos, fonts, a LUT's grade): they
+  // are made in the order they were asked for, so a later choice is what stays. One
+  // still waiting is not made any more after an undo, a Clear or another tool, on
+  // another photo, or once the editor is closed.
+  const frameTurns = useTurns(toolOwner);
   // The LUT tool grades a RAW on its own render of it (useLutSource): once
   // the tool is opened on a RAW, that render stands in for the picture.
   const lutSource = useLutSource({ open, active: tool === "lut", item, isRaw, available: lutAvailable });
@@ -300,6 +306,7 @@ export default function EditorOverlay({
 
   // Soft reset (panel "Reset"): clear layers as an undoable step.
   function layerReset() {
+    frameTurns.drop();
     commitLayers([]);
     setSelectedIds(new Set());
     clearSceneDepth();
@@ -355,19 +362,24 @@ export default function EditorOverlay({
 
   // A canvas change that can leave the frame's text or logo unreadable (the
   // background): what would not read is recoloured in the same history step.
-  async function recordCanvasReadable(patch) {
-    const s = editorStateRef.current;
-    const adapted = await adaptFrameColors(currentLayerHead, { ...s.canvas, ...patch });
-    if (!adapted) {
-      recordCanvas(patch);
-      return;
-    }
-    const now = editorStateRef.current;
-    const nextState = { ...now, canvas: { ...now.canvas, ...patch } };
-    if (!canvasShapeEquals(now.canvas, nextState.canvas)) resetViewToFit(nextState);
-    applyState(nextState);
-    applyLayers(adapted);
-    commitCurrent();
+  // `patchOf` gives the change of the canvas there is when it is made.
+  function recordCanvasReadable(patchOf) {
+    return frameTurns.take(async (dropped) => {
+      const { canvas } = editorStateRef.current;
+      const adapted = await adaptFrameColors(currentLayerHead, { ...canvas, ...patchOf(canvas) });
+      if (dropped()) return;
+      const now = editorStateRef.current;
+      const patch = patchOf(now.canvas);
+      if (!adapted) {
+        recordCanvas(patch);
+        return;
+      }
+      const nextState = { ...now, canvas: { ...now.canvas, ...patch } };
+      if (!canvasShapeEquals(now.canvas, nextState.canvas)) resetViewToFit(nextState);
+      applyState(nextState);
+      applyLayers(adapted);
+      commitCurrent();
+    });
   }
 
   // The photo's corners / shadow while a slider drags (no history), then
@@ -391,6 +403,7 @@ export default function EditorOverlay({
   // viewTransform isn't in the transform history: an undo or redo that crossed a
   // border or crop change fits it again so the output stays centered (review F5).
   function stepHistory(step) {
+    frameTurns.drop();
     flushWheelCommit?.(); // land a pending wheel edit as its own step first (F8)
     flushZoomSlider();
     const before = editorStateRef.current;
@@ -882,13 +895,17 @@ export default function EditorOverlay({
     return adapted ? { ...res, layers: adapted } : res;
   }
 
-  async function applyFramePreset(tpl) {
-    const res = await frameToolRef.current?.generatePresetLayers?.(tpl);
-    if (!res) return;
-    setCanvasPreset(await withReadableColors(res));
+  function applyFramePreset(tpl) {
+    return frameTurns.take(async (dropped) => {
+      const res = await frameToolRef.current?.generatePresetLayers?.(tpl);
+      if (!res || dropped()) return;
+      const readable = await withReadableColors(res);
+      if (!dropped()) setCanvasPreset(readable);
+    });
   }
 
   function clearFramePreset() {
+    frameTurns.drop();
     setCanvasPreset(null);
   }
 
@@ -907,9 +924,11 @@ export default function EditorOverlay({
   // canvas, with the margins, background and photo style as they are now, so
   // nothing is left off it, in colours that read on that background. Edits
   // made to those layers go with the old layout. Without a template, just
-  // the change.
-  async function relayoutCanvas(patch) {
+  // the change (`patchOf` as in recordCanvasReadable).
+  const relayoutCanvas = (patchOf) => frameTurns.take(async (dropped) => {
     const s = editorStateRef.current;
+    const patch = patchOf(s.canvas);
+    if (!patch) return;
     const tpl = currentPreset();
     if (!tpl || !contentDims) {
       recordCanvas(patch);
@@ -932,9 +951,14 @@ export default function EditorOverlay({
         ...(tpl.canvas?.mockup && canvas.mockup ? { mockup: canvas.mockup } : {}),
       },
     });
-    if (res) setCanvasPreset(await withReadableColors(res), { relayout: true });
-    else recordCanvas(patch);
-  }
+    if (dropped()) return;
+    if (!res) {
+      recordCanvas(patch);
+      return;
+    }
+    const readable = await withReadableColors(res);
+    if (!dropped()) setCanvasPreset(readable, { relayout: true });
+  });
 
   // Another camera or way of holding it: laid out again. The display's
   // corners, the camera's exposure and reflection move nothing: just the
@@ -950,7 +974,7 @@ export default function EditorOverlay({
       else recordState(next);
       return;
     }
-    relayoutCanvas({ mockup });
+    relayoutCanvas((now) => now.mockup && { mockup: { ...now.mockup, ...patch } });
   }
 
   const {
@@ -959,7 +983,7 @@ export default function EditorOverlay({
   } = useFramePlacement({
     transformedPreview, normalizedCrop, freeAngle, plain, whenGraded: lutTool.whenGraded,
     editorStateRef, layersRef, stickerImageCache, frameToolRef,
-    commitLayers, setSelectedIds, setTool, pushToast, t,
+    commitLayers, setSelectedIds, setTool, pushToast, t, inTurn: frameTurns.take,
   });
 
   // e2e backdoor (editorTestApi.js): the handles are passed fresh each render.
@@ -977,6 +1001,7 @@ export default function EditorOverlay({
   // Switching tools resets the depth-map debug overlay for every tool except
   // text (which owns the depth toggle).
   const selectTool = (next) => {
+    if (next !== tool) frameTurns.drop();
     setTool(next);
     if (next !== "text") setDepthMapVisible(false);
     // Text and Frame each edit their own layers: a selection that belongs to
@@ -1457,25 +1482,27 @@ export default function EditorOverlay({
                 }}
                 onCanvasPadCommit={() => recordState(editorStateRef.current)}
                 onCanvasBg={(nextBg, { live = false } = {}) => {
-                  const s = editorStateRef.current;
                   // A slider mid-drag: show it, record on release.
                   if (live) {
+                    const s = editorStateRef.current;
                     applyState({ ...s, canvas: { ...s.canvas, bg: nextBg } });
                     return;
                   }
-                  const patch = { bg: nextBg };
-                  // A background made from the photo needs room to show: with
-                  // no margin of the user's own yet, give it one, and the photo
-                  // soft corners and a shadow so it sits on it. A canvas ratio
-                  // doesn't count: it only widens one axis, and picking it
-                  // before or after the background ends the same.
-                  if (bgUsesPhoto(nextBg) && !bgUsesPhoto(s.canvas?.bg)) {
-                    if (!hasPad(s.canvas?.pad)) patch.pad = { top: 0.08, right: 0.08, bottom: 0.08, left: 0.08 };
-                    if (!s.canvas?.photo) patch.photo = { radius: 15, shadow: 45 };
-                  }
-                  recordCanvasReadable(patch);
+                  recordCanvasReadable((canvas) => {
+                    const patch = { bg: nextBg };
+                    // A background made from the photo needs room to show: with
+                    // no margin of the user's own yet, give it one, and the photo
+                    // soft corners and a shadow so it sits on it. A canvas ratio
+                    // doesn't count: it only widens one axis, and picking it
+                    // before or after the background ends the same.
+                    if (bgUsesPhoto(nextBg) && !bgUsesPhoto(canvas?.bg)) {
+                      if (!hasPad(canvas?.pad)) patch.pad = { top: 0.08, right: 0.08, bottom: 0.08, left: 0.08 };
+                      if (!canvas?.photo) patch.photo = { radius: 15, shadow: 45 };
+                    }
+                    return patch;
+                  });
                 }}
-                onCanvasAspect={(aspect) => relayoutCanvas({ aspect })}
+                onCanvasAspect={(aspect) => relayoutCanvas(() => ({ aspect }))}
                 onCanvasPhoto={applyCanvasPhoto}
                 onCanvasPhotoCommit={() => recordState(editorStateRef.current)}
                 canvasMockup={mockupAsset ? editorState.canvas.mockup : null}
