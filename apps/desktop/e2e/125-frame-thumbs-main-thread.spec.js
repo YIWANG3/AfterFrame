@@ -30,7 +30,7 @@ test.describe("Frame template thumbnails", () => {
 
   test("they are drawn in memory, one task at a time, with the photo in them", async () => {
     await window.evaluate(() => {
-      const log = { thumbs: [], reads: [], copies: [] };
+      const log = { thumbs: [], reads: [], copies: [], workers: [] };
       window.__thumbLog = log;
       const inMemory = (canvas) => !!canvas.getContext("2d")?.getContextAttributes().willReadFrequently;
       const sizeOf = (c) => `${c.width}x${c.height}`;
@@ -59,6 +59,13 @@ test.describe("Frame template thumbnails", () => {
         }
         return drawImage.call(this, source, ...rest);
       };
+      const RealWorker = window.Worker;
+      window.Worker = class extends RealWorker {
+        constructor(url, options) {
+          super(url, options);
+          log.workers.push(String(url));
+        }
+      };
     });
     await window.evaluate(() => window.__afterframeTest.setTool("frame"));
     const cells = window.locator("[data-frame-template]");
@@ -69,12 +76,12 @@ test.describe("Frame template thumbnails", () => {
 
     const log = await window.evaluate(() => window.__thumbLog);
     expect(log.reads).toEqual([]);
-    // Into the thumbnails (one is at most a few hundred px): the small photo
-    // they all start from, once a pass.
-    const passes = log.thumbs.length / count;
-    expect(Number.isInteger(passes)).toBe(true);
-    expect(log.copies.filter((c) => c.source === "260x163")).toHaveLength(passes);
-    expect(log.copies.filter((c) => c.source !== "260x163" && Number(c.onto.split("x")[0]) > 100)).toEqual([]);
+    // Nor is a canvas on the GPU drawn into one: the small photo they start
+    // from comes out of a worker. (The 28 px copy of the preview is the
+    // panel's photo-colour swatch, read when the panel opens.)
+    expect(log.copies.filter((c) => c.onto !== "28x28" || c.source !== "1600x1000")).toEqual([]);
+    expect(log.workers.filter((url) => /readPixelsWorker/.test(url)).length).toBeGreaterThan(0);
+    expect(log.thumbs.length % count).toBe(0);
     // No two in one task.
     const tasks = log.thumbs.map((t) => t.task);
     expect(new Set(tasks).size).toBe(tasks.length);

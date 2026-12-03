@@ -15,7 +15,7 @@
 // as a save must end; the warning says which of the two did not answer. (The
 // saves that waited until the test gave up on CI, from 2026-11-30, were not
 // that: the main thread itself was held, where no deadline runs either, by the
-// Frame tool's thumbnails. See useFrameTool.)
+// Frame tool's thumbnails. See useFrameTool and inMemoryCopy.)
 
 import { canvasToBlob, encodeQuality } from "./canvasHelpers";
 
