@@ -1,8 +1,8 @@
 # 编辑器的图层文档：画板、图层树、唯一的变换核心、按树渲染
 
-> **状态（2026-12-02）**：方向是图层文档，PR0a 到 PR0d、PR1、PR1b 和几个前置小修已经做完（见梳理文档的勾选；PR1b 落地时对照代码的更正写在第 11 节那一条里），其余还没动。2026-12-01 产品负责人定了新方向：AfterFrame 的编辑器按简化的 Figma / Sketch 来想，一份结构化的 JSON 描述整个文件，里面是画板和图层树；文字、形状、图片都是图层，边框水印是一份结构化的模板数据，LUT 是图片图层的属性，深度文字是图片和文字成了一组，AI 重绘是挑一个图层来重绘；界面要把图层显示出来。本版取代同一天的两阶段版（照片阶段 → 单向的边框或拆图输出），那一版留在 git 历史的 f9ef2076 里。2026-12-02 产品负责人逐项定了 13.3 的 28 个问题，同时收窄了范围：边框就是图层（画板比图片大，再加文字、logo），不另设模式；拼图只排版、图层锁定，保留自己的界面，不并进编辑器（第 10 项）；拆图工具里图层锁定，切整张画板的成品（第 11 项）；PS 式的调整层先不做，格式里只登记（第 16 项）；右侧工具栏终态去掉、迁移期保留，新建图层的插入栏放在右上角，「模板」改叫「边框」（第 28 项）。问题清单与核实结论见 [review/2026-12-01-编辑管线梳理.md](review/2026-12-01-编辑管线梳理.md)；界面草图在设计画布 <https://claude.ai/artifact/2zQL1kR4GFuKuEySYovARs>（八个画板，2026-12-02 画好；插入栏在右上角，第一排是从打开照片到套边框的流程，能在 Play 里点着走）。
+> **状态（2026-12-03）**：方向是图层文档，第 0、1 阶段（PR0a 到 PR0d、PR1、PR1b、PR2、PR3、R1 和几个前置小修）和 D1 已经做完，D2 起还没动（第 11 节；落地和原设计不同的地方写在各 PR 那一条里，别的节写的是现在的样子）。编辑器还没有用上文档：D1 只放进了文档模块、排版和与今天互转的适配器，界面走的仍是 `editorState` 加图层数组。2026-12-01 产品负责人定了新方向：AfterFrame 的编辑器按简化的 Figma / Sketch 来想，一份结构化的 JSON 描述整个文件，里面是画板和图层树；文字、形状、图片都是图层，边框水印是一份结构化的模板数据，LUT 是图片图层的属性，深度文字是图片和文字成了一组，AI 重绘是挑一个图层来重绘；界面要把图层显示出来。本版取代同一天的两阶段版（照片阶段 → 单向的边框或拆图输出），那一版留在 git 历史的 f9ef2076 里。2026-12-02 产品负责人逐项定了 13.3 的 28 个问题，同时收窄了范围：边框就是图层（画板比图片大，再加文字、logo），不另设模式；拼图只排版、图层锁定，保留自己的界面，不并进编辑器（第 10 项）；拆图工具里图层锁定，切整张画板的成品（第 11 项）；PS 式的调整层先不做，格式里只登记（第 16 项）；右侧工具栏终态去掉、迁移期保留，新建图层的插入栏放在右上角，「模板」改叫「边框」（第 28 项）。问题清单与核实结论见 [review/2026-12-01-编辑管线梳理.md](review/2026-12-01-编辑管线梳理.md)；界面草图在设计画布 <https://claude.ai/artifact/2zQL1kR4GFuKuEySYovARs>（八个画板，2026-12-02 画好；插入栏在右上角，第一排是从打开照片到套边框的流程，能在 Play 里点着走）。
 
-下文的代码事实对照 depth-orientation 工作树核对：它在 main 617bc043 之上只多了这一系列文档提交，代码与 617bc043 相同（已核对 `git diff --stat`）。核对基准是 617bc043；main 之后又往前走了 9 个提交（到 de991f80），其中 #413 改了 `render/saveImage.js`、`render/encodeCanvas.js`、`editorTestApi.js`，#420 新增了 `electron/mcp/skill/SKILL.md` 和 e2e `122-agent-clients.spec.js`（已核对 `git diff --stat 617bc043 origin/main`）。每个 PR 动手前按当时的 main 重新核对它引用的代码。写「已核对」的看过代码；写「读代码报告」的来自本版的三份调研（今天编辑器的界面、各功能到图层模型的对照、Sketch / Figma / Lightroom 等的文档模型），没有逐条复核；从上一版带过来、上一版标了「已核对」的照旧写「已核对」；需要运行时才能确认的单独标出。行号会漂移，以函数名定位为主。
+下文的代码事实对照 depth-orientation 工作树核对：它在 main 617bc043 之上只多了这一系列文档提交，代码与 617bc043 相同（已核对 `git diff --stat`）。核对基准是 617bc043；main 之后又往前走了 9 个提交（到 de991f80），其中 #413 改了 `render/saveImage.js`、`render/encodeCanvas.js`、`editorTestApi.js`，#420 新增了 `electron/mcp/skill/SKILL.md` 和 e2e `122-agent-clients.spec.js`（已核对 `git diff --stat 617bc043 origin/main`）。第 0、1 阶段和 D1 落地后（main 1754154b 加 D1b），这些 PR 涉及的段落已照代码改过；3.x、4.7 里 D1 实现的部分以 `shared/editDocument.mjs` 和 `doc/` 的代码为准。每个 PR 动手前按当时的 main 重新核对它引用的代码。写「已核对」的看过代码；写「读代码报告」的来自本版的三份调研（今天编辑器的界面、各功能到图层模型的对照、Sketch / Figma / Lightroom 等的文档模型），没有逐条复核；从上一版带过来、上一版标了「已核对」的照旧写「已核对」；需要运行时才能确认的单独标出。行号会漂移，以函数名定位为主。
 
 路径约定：路径相对仓库根目录，但省略公共前缀 `apps/desktop/`（`shared/…`、`electron/…`、`features/…`、`e2e/…`、`e2e-web/…`、`native/…`、`src/…` 都在它下面）；编辑器内部的文件再省略 `src/components/editor/`，例如 `render/saveImage.js` 即 `apps/desktop/src/components/editor/render/saveImage.js`；`EditorOverlay.jsx` 在 `src/components/` 下，其余不在编辑器目录里的渲染端文件带 `src/` 写（例如 `src/agent/renderBridge.js`、`src/components/CollageOverlay.jsx`）。仓库根目录下的 `services/`、`tests/`、`docs/`、`scripts/` 写全（`scripts/bench-editor/` 在仓库根目录，不是 `apps/desktop/scripts/`）。
 
@@ -26,10 +26,10 @@
    - **批量加边框、粘贴编辑**：把模板或某些图层属性套到多份文档上。
 4. **根因与几何核心（上一版原样保留）**：编辑器没有规范的源坐标空间，裁剪框存屏幕像素，图层存「转过的照片」S2 的比例，贴纸选区被 sharp 当成未应用 EXIF 的 S0，深度图从不声明自己在哪个空间，每个使用方各自重算旋转、镜像、拉直、裁剪，取整也各不相同（F1 到 F9、F23、F27）。修法照旧：纯 ESM 的 `shared/editGeometry.mjs` 独占 D4 代数、S1 到 S3 的矩阵和唯一的取整规则，渲染端只见 S1，EXIF 只在主进程出现。现在每个图片图层一份，外加一个「图片内容 → 画板」的放置矩阵（4.3）。
 5. **文档只存与分辨率、视口无关的量。** 画板上的长度以主图内容短边 R 为单位（3.3），附着节点用父图片的 S1n 和 W1/1920（上一版的照片锚），画板上的节点用钉边（上一版的画布锚，就是用户模板 v1 的 `pinAxis`、`placeAxis`）。缩放、平移、选择等视图状态不进文档、不进撤销。
-6. **派生数据按源存**：深度、主体蒙版按渲染件身份算一次，带一个冻结的「到 S1」放置矩阵，用时乘上这个图层的完整变换（第 5 节）。贴纸检测的输入由渲染端按当前几何渲染成 PNG 字节送进主进程（PR3，不变）。
+6. **派生数据按源存**：深度、主体蒙版按渲染件身份算一次，带一个冻结的「到 S1」放置矩阵，用时乘上这个图层的完整变换（第 5 节）。贴纸检测的输入由渲染端按当前几何渲染成 PNG 字节送进主进程（PR3，已做）。
 7. **渲染按树走**：渲染计划遍历图层树，每个图片图层一条管线（几何 → 调整槽位 → 带蒙版的子节点），组按自己的规则合成（第 6 节）。执行器可换：先做 Canvas 2D；文档只有一个贴合画板、只改了几何的图片图层时保存走 sharp；GPU 执行器以后做。预览和导出走同一份计划；图层改为画布绘制（R5，即上一版的 PR13）仍是必做，而且是图层界面的前提。
 8. **持久化不变**：文档就是 recipe，存在 `asset_links`（`relation_type = 'edit_source'`，parent 为输出、child 为每一个源），文档引用的图片复制进 `<catalog>/edit-assets`；再次编辑打开这份文档；MCP `edit_asset` 的简写照旧可用，`apply_frame` 变成「在资产的文档上套模板实例」（第 9 节）。
-9. **分阶段上线，今天的编辑器每一步都能用**（第 11 节）：独立小修 → 几何核心、不烘焙的「完成」、#295、贴纸、边框预览与导出同源 → 文档模型和适配器（界面不变）→ 图层面板（U1）→ 按树渲染、持久化和其余图层界面交错进行（11.1）。#295 在主链第三个 PR（PR1 → PR1b → PR2）修好，有没有边框都修。
+9. **分阶段上线，今天的编辑器每一步都能用**（第 11 节）：独立小修 → 几何核心、不烘焙的「完成」、#295、贴纸、边框预览与导出同源 → 文档模型和适配器（界面不变）→ 图层面板（U1）→ 按树渲染、持久化和其余图层界面交错进行（11.1）。#295 已修好（深度 PR2，贴纸 PR3），有没有边框都修。
 10. **换掉的**：两个阶段、单向输出和「输出」和类型、两条撤销历史、「返回改照片」、上一版的 PR 顺序（PR1c、PR1d、PR5 到 PR13 重新划分）。成品照片 F 不再是阶段边界，变成「图片组渲染结果」的缓存（5.6）。
 
 ### 1.1 取舍记录
@@ -38,8 +38,8 @@
 |---|---|---|
 | 文档形状 | 画板加图层树 | 产品负责人定的方向。两半今天已经都在：照片图层（坐标跟着照片走）和边框图层（`fromPreset`，钉在输出边上），只是按「角色」区分；树按「父节点」区分，角色字段和各种按角色过滤的代码都可以删（读代码报告：功能对照） |
 | 长度单位 | R（主图内容的短边）；文档里不存像素，也不存 point | Sketch 的 frame 是 point，Figma 会把超过 4096 px 的图压小（读代码报告：文档模型调研）；照片要按原分辨率导出。今天的留白（`canvas.pad`）、用户模板 v1 的钉边与 `sizeS` 本来就是短边单位（已核对 `frameUserTemplates.js`） |
-| 深度组 | 图片图层自己带 `children`，不另设「深度组」节点 | 遮挡是把子节点在底图的前景处挖掉（`destination-in`，6.2），露出下面已经画好的内容；只有底图和子节点之间没有别的东西时，露出来的才是底图。子节点直接挂在图片上就保证了这一点。模板 scrim 排在子节点最前面时，挖空处露出的是盖了 scrim 的照片（与今天相同）（Sketch、Figma 的蒙版按兄弟顺序生效，重排会悄悄改变被遮的东西）。同时给了跟随裁剪、转向的 S1n 坐标 |
-| 模板 | 实例加文档内的模板快照，按稳定的元素键记覆盖；位置也可以覆盖 | 拍板第 17 项（重排保留用户改动）的直接实现。Figma 的实例不许覆盖位置，拖一下就得分离、丢掉以后的更新；Sketch 按稳定的 id 路径记覆盖（读代码报告：文档模型调研）。内置模板今天没有元素键，套用时还会丢掉元素序号（已核对 `useFrameTool.generatePresetLayers`），D1 补上 |
+| 深度组 | 图片图层自己带 `children`，不另设「深度组」节点 | 遮挡是把子节点在底图的前景处挖掉（`destination-out`，6.2），露出下面已经画好的内容；只有底图和子节点之间没有别的东西时，露出来的才是底图。子节点直接挂在图片上就保证了这一点。模板 scrim 排在子节点最前面时，挖空处露出的是盖了 scrim 的照片（与今天相同）（Sketch、Figma 的蒙版按兄弟顺序生效，重排会悄悄改变被遮的东西）。同时给了跟随裁剪、转向的 S1n 坐标 |
+| 模板 | 实例加文档内的模板快照，按稳定的元素键记覆盖；位置也可以覆盖 | 拍板第 17 项（重排保留用户改动）的直接实现。Figma 的实例不许覆盖位置，拖一下就得分离、丢掉以后的更新；Sketch 按稳定的 id 路径记覆盖（读代码报告：文档模型调研）。内置模板的元素键 D1a 已补上，套用时记在层上（`presetKey`） |
 | 约束 | 钉边是存下来的真相，框每次从文档算出来，不按缩放增量回放 | Figma、Sketch 的约束按每次缩放的增量应用，结果依赖缩放历史、会累积取整（读代码报告：文档模型调研，未逐条核实）；这里裁剪会反复改，裁进去再裁回来必须完全复原 |
 | 两种旋转 | 拉直在图片图层的裁剪里（像 Lightroom）；图层旋转在画板上（像 Figma）；画板转横竖是一个命令，不存成变换 | 4.6 |
 | 调整放在哪 | 图片图层的属性；PS 式的调整层先不做，格式里只登记节点类型（13.3 第 16 项） | 调整层会把它下面的 logo 一起调，正是「LUT 不能碰 logo」这一类问题；产品负责人 12-02 提过要调整层，拼图锁定之后它的主要用处（几格统一调色）没有了，决定先不做；Sketch 的 `colorControls`、Figma 的 `ImagePaint.filters`、Lightroom 的 `crs:` 都把调色放在图片自己身上（读代码报告：文档模型调研） |
@@ -85,7 +85,16 @@
 
 ## 3. 文档模型
 
-位置：`shared/editDocument.mjs`（schema 常量、默认值、`normalizeDoc`、`validateDoc`、`migrateDoc`、`docEquals`、`stableHash`、`LAYER_SIZE_FIELDS`，无 DOM，主进程和渲染端都能用）；`doc/legacy.js`（与今天内存状态互转，3.13）；`doc/agentRecipe.js`（MCP 简写）；`doc/components.js`（模板与组件快照）；`doc/layout.js`（排版：贴合、钉边、模板解析，要量文字，只在渲染端）；`doc/commands.js`（纯的文档转移函数）。Sidecar 只把文档当不透明 JSON。
+位置（除 `doc/commands.js` 外 D1 都已放进来）：
+
+- `shared/editDocument.mjs`：schema 常量、默认值和各部分的构造函数、`normalizeDoc`、`validateDoc`、`migrateDoc`、`docEquals`、`withoutIds`、`LAYER_SIZE_FIELDS`，转出 `stableHash`。无 DOM，主进程和渲染端都能用。
+- `doc/legacy.js`（整份编辑与文档互转，3.13）、`doc/legacyLayers.js`（单个图层）、`doc/legacyFrame.js`（今天的边框是哪个模板、改了什么）、`doc/pictures.js`（贴纸、logo、手写字的源）、`doc/photoDoc.js`（两条迁移共用的单照片文档）。
+- `doc/agentRecipe.js`：MCP 简写。
+- `doc/components.js`（模板与组件快照）、`doc/userTemplate.js`（从文档存用户模板，7.4）。
+- `doc/layout.js`（排版：贴合、钉边，要量文字，只在渲染端）、`doc/resolveInstance.js`（模板解析）、`doc/boxes.js`（R 里的框）、`doc/bindings.js`（EXIF 绑定与 logo）、`doc/nodeSizes.js`（尺寸字段换单位）、`doc/projectLayers.js`（附着节点的投影）。
+- `doc/commands.js`：纯的文档转移函数，D2 起。
+
+Sidecar 只把文档当不透明 JSON。
 
 ### 3.1 顶层
 
@@ -97,7 +106,7 @@ EditDocument = {
   sources: { [sid]: Source }, // 用到的目录资产；不进撤销历史
   components: { [cid]: Component },   // 用到的模板的快照（3.9）
   artboards: [Artboard],      // 数组，免得以后多画板要升版本；本版 validateDoc 要求正好 1 个
-  encode: { format: null | "jpeg" | "png" | "webp", quality: 1..100 /* 默认 92 */ },
+  encode: { format: null | "jpeg" | "png" | "webp", quality: 1..100 /* 默认 92 */ },   // 别的 format 只读打开（3.11）
 }
 ```
 
@@ -119,9 +128,10 @@ SourceRef =                    // 图片图层的 source 字段
   | { kind: "source", sid }                    // sources 里的目录资产：照片、拼图的每一格
   | { kind: "asset", sha1 }                    // <catalog>/edit-assets 里的文件（保存时复制进来的一切，9.1）
   | { kind: "blob", sha1 }                     // 只在会话里：内存 blob 仓库（手写字原图、刚抠出来的主体），保存时变成 asset
-  | { kind: "library", id }                    // 贴纸库条目（会话里；保存时复制成 asset）
+  | { kind: "library", id, path? }             // 贴纸库条目（会话里；保存时复制成 asset）；path 只是线索，目前没有按 id 查路径的地方
+  | { kind: "file", path }                     // 磁盘上的一个文件：手写字的原图、不在库里的贴纸（会话里；保存时复制成 asset）
   | { kind: "personal-logo", key }             // 我的 logo（会话里；保存时复制成 asset）
-  | { kind: "brand-logo", logoRef, bind }      // 内置品牌 logo，随应用发布，只存引用；bind 是哪个图片图层的相机（默认主图）
+  | { kind: "brand-logo", logoRef, bind }      // 内置品牌 logo，随应用发布，只存引用；bind 是哪个图片图层的相机，默认 "driver"（主图）
   | { kind: "mockup", id /* 或 "auto" */, bind }   // 机模相机图，随应用发布；"auto" 按 bind 的 EXIF 选相机
 ```
 
@@ -151,6 +161,7 @@ Fill =
   | { kind: "gradient", gradient }                    // 今天画布底色的渐变（多色标）
   | { kind: "derived", from: imageLayerId,            // 从某个图片图层取：今天的「虚化」「照片取色」
       mode: "blur" | "palette",
+      // mode 是别的值：只读打开（3.11）
       blur?: number,                                  // 同今天 frameBackdrop 的单位（短边的百分比）
       angle?: number }                                // palette 的渐变角度
       // 取样源是 from 的 plain：几何加调整、不带子节点（5.6）。「改成可编辑」把当时的取色冻成 gradient（paletteGradient 已有）
@@ -166,8 +177,9 @@ Slices = {                     // 今天拆图的设置，区域改成画板的�
   aspectKey: "1:1" | "3:4" | "2:3" | "9:16" | "4:5" | "custom",
   custom: { w, h } | null,     // 1..100
   count: int | null,           // null = 自动；2..10
+  auto?: boolean,              // true = 区域是默认的，跟着画板重算；这时 region 可以不写
   region: { x, y, w, h },      // 画板归一化、轴对齐的角点式框
-}
+}                              // 过渡期另有 basis、legacy（3.13）
 ```
 
 **长度单位 R（像素语义）**。画板上的一切长度（钉边的距离、留白、圆角、底色的模糊）都以 R 为单位，文字和效果的尺寸字段以 R/1920 为单位（同上一版的边框图层，也就是用户模板 v1 `sizeS` 乘 1920）：
@@ -258,7 +270,9 @@ ImageLayer = LayerCommon & Rotatable & (Place | Anchor | {}) & {
   style: null | { radius: 0..100, shadow: 0..100 },   // 今天的 canvas.photo：照片圆角、阴影，单位相对这张图在画板上框的短边（frameBackdrop 单位）
   // 贴纸、logo、手写字的样式沿用今天贴纸图层的扁平字段（不改成效果列表，免得多一轮迁移和 e2e 改动）：
   //   shadow*, glow*, outlineWidth, outlineColor, outlineOpacity（outlineWidth 是贴纸自然像素，同今天）
-  tint?: { color } | { auto: true },    // logo 单色着色、手写字上色（今天的 logoRef.color、handwriting.fill）；auto = 按身后的明暗挑黑白
+  tint?: { color } | { fill } | { auto: true },    // logo 单色着色（今天的 logoRef.color）、手写字上色（fill，今天的 handwriting.fill）；auto = 按身后的明暗挑黑白
+  natural?: { w, h },          // 图片像素尺寸的提示（今天的 naturalWidth/Height）；渲染以解码出来的尺寸为准（F19）
+  pixels?: SourceRef,          // 只在会话里：今天的画法用的已着色像素（贴纸、logo、手写字），迁回 v1 时读它
   matte?: { kind: "luminance", noiseCut, gain, alphaFloor },   // 手写字的亮度抠图（render/handwritingMatte.js 的参数）
   generation?: { kind: "handwriting", text, prompt, styleId, provider, model, refImage? },   // 只是记录，渲染不读
   children: AttachedNode[],    // 附着在这张图上的节点（图片组；有深度时是深度组）；附着的图片自己没有这个字段
@@ -385,7 +399,7 @@ Group = LayerCommon & {
 ```js
 Instance = LayerCommon & {
   type: "instance",
-  component: cid,              // components 里的 key，例如 "builtin:bar-id@1"、"user:<id>@1"
+  component: cid,              // components 里的 key：内置是 "builtin:<id>@<version>"，用户模板的 id 自己带 "user:"，是 "<id>@<version>"
   slots: {
     photo?: imageLayerId,               // 边框模板、机模：模板里「照片」的位置放哪个图片图层（默认主图）
     cells?: { [cellKey]: imageLayerId }, // 拼图（collage@1，U5）：每个格子放哪个图片图层；cellKey 是版式里格子的稳定键
@@ -399,7 +413,7 @@ Instance = LayerCommon & {
   overrides: { [elementKey]: { [field]: value } },   // 用户改过的字段：文字内容、样式、位置（pins）
   hidden: elementKey[],        // 用户删掉的元素
 }
-// 实例的子节点不存：排版时由组件快照、params、overrides、绑定的 EXIF 和量出的文字框解析出来（7.3），只在内存里缓存。
+// 实例的子节点不存（没有 children 字段）：排版时由组件快照、params、overrides、绑定的 EXIF 和量出的文字框解析出来（7.3），只在内存里缓存。
 // 解析出的屏幕、格子这类裁切框由插槽引用的存储节点填充：框来自解析，框里的图片来自 artboard.children。
 // 分离（detach）一个元素：把它解析出来的节点复制成画板上的普通节点（钉边按当时的位置），键加进 hidden。
 // 分离整个实例：所有元素都这样做，实例删掉；插槽引用的主图留在画板上，照旧贴合，size.target 改回主图。
@@ -409,44 +423,56 @@ Component = {                  // 文档里的模板快照：重新打开、再�
   id, version, name,
   origin: "builtin" | "user",
   format: "frame-builtin@1" | "frame-user@1" | "collage@1",   // 决定用哪个解析器（7.2）；collage@1 从 U5 起
-  def: object,                 // 模板本身：内置的是今天 FRAME_TEMPLATES 里那一项（加上元素键），用户的是 v1 模板文件的内容，
+  def: object,                 // 模板本身，冻结的 JSON 副本：内置的按 id 从 FRAME_TEMPLATES 取那一项（带元素键；不取 withMockupFor
+                               // 之类为某张照片改过的副本，那种会少元素），用户的是 v1 模板文件的内容，
                                // 拼图是版式的格子（每格加 key）
 }
 ```
 
 - 套用模板：画板拿到模板给的默认值（`pad`、`aspect`、`fill`、主图的 `style`，今天 `canvas.preset` 记的那份 defaults），加一个实例节点（7.3）。默认值写进画板之后就是画板自己的值，用户改留白不算覆盖。
-- 留白换单位：内置模板的 `canvas.pad` 以 `layoutRef` 为单位（4.7），写进画板时乘 `layoutRef / R` 换成 R：不带机模时就是 × 1.5，带机模时 `layoutRef` 取 1.5 × 短边与相机图 `layoutRef` 的较大值。这与今天 `useFrameTool` 里的 `k = g.wref / short` 相同（已核对 `state/useFrameTool.js` 的 `generatePresetLayers`、`render/frameRender.js` 的 `geometry()`）。用户模板 v1 的 pad 本来就是短边单位，也就是 R，不换。
+- 留白换单位：内置模板的 `canvas.pad` 以 `layoutRef` 为单位（4.7），写进画板时乘 `layoutRef / R` 换成 R：不带机模时就是 × 1.5，带机模时 `layoutRef` 取 1.5 × 短边与相机图 `layoutRef` 的较大值。这与今天 `state/presetLayers.js` 的 `builtinCanvas` 相同（`render/frameRender.js` 的 `geometry()` 给 `wref`）。用户模板 v1 的 pad 本来就是短边单位，也就是 R，不换。
 - 插槽的引用：一个图片图层最多被一个插槽引用；图层面板把它显示在实例的对应行下面（机模屏幕；拼图在自己的界面里，没有图层面板，8.8），数据里它仍在 `artboard.children`。交换拼图的两格就是交换 `slots.cells` 里的两个引用。
-- 元素键：`def.elements[i].key`，稳定的字符串，D1 给每个内置模板元素加上；用户模板 v1 的 `layers[i]` 没有键，转换时按下标生成 `"l<i>"`（用户模板不会自己升版本，下标稳定）。
-- 覆盖：只记用户改过的字段。自动配色（`adaptFrameColors`）改的颜色不算覆盖；用户改过颜色才记 `color` 并让 `autoColor` 为 false。模板升版本后不认识的元素键照样留着，不生效（像 Sketch）。
+- 元素键：`def.elements[i].key`，稳定的字符串，内置模板的元素都有（D1a）；模板 scrim 的键是 `"scrim"`；用户模板 v1 的 `layers[i]` 没有键，按存下来的下标生成 `"l<i>"`（用户模板不会自己升版本，下标稳定）。内置模板的排版按 `id@version` 冻结在 `fixtures/frameTemplates.json` 里，单测逐项比，改排版就要升 `version`。
+- 覆盖：只记用户改过的字段。自动配色（`adaptFrameColors`）改的颜色不算覆盖；用户改过颜色才记 `fillColor`，`autoColor` 随之为 false。模板升版本后不认识的元素键照样留着，不生效（像 Sketch）。
+  - 尺寸和位置一律用画板单位（R/1920、`place` 钉边），照片上的元素也是：先合并覆盖，再挂到插槽的图片上。
+  - `text` 去掉绑定；`bind` 重新解析；`source`、`tint` 只用于 logo（按新的源重新找图，模板在这台相机上没有 logo 的位置也能这样填上）。改过的字算进它那一组的上下排列。
+  - 一项或一个字段为 null 等于没写；`id`、`type`、`element` 和不认识的元素键不生效，图片的 `natural`、`geometry` 不能覆盖，`place` 对 `wash` 不生效。
+  - `hidden` 在解析之后才去掉，所以藏一行不会让同组的其他行重新居中。
 - 拖动、缩放、旋转一个模板元素：记成位置覆盖（钉边），元素仍跟着模板走内容和样式、保留绑定（相机名、logo），另给显式的「分离」（13.3 第 5 项）；这和上一版拍板第 17 项「变成普通边框图层」的可见行为差别只在「以后换模板版本时它还跟不跟」。
 - 模板放在照片上的元素（overlay 一类的 scrim、图内文字）在解析时挂到插槽里的图片上，画在用户附着节点之下（7.3）。它们不被深度遮挡（同今天的边框图层）。
 
 ### 3.10 不变量（`validateDoc`）
 
-- 正好 1 个画板；所有节点 `id` 在整份文档里唯一；`adjustments`、`masks` 的 `id` 在各自的图片图层里唯一，每项有整数 `v ≥ 1`。
-- 贴合画板：`driver` 存在，是 `artboard.children` 里的图片图层（可以同时被 `slots.photo` 引用，比如机模屏幕），`fit: "crop"`，`rotation` 为 0；`target` 是主图或一个插槽引用主图的实例。固定画板：`aspect` 为正。
-- 附着节点：有 Anchor（`shape: "wash"` 除外）；没有 children 字段，不能是组或实例；`occlusion` 指向父图片 `masks` 里存在的一项，指向深度蒙版时有 `z ∈ [0, 1]`。调整的 `mask` 同理，指向同一图层的蒙版。没有被引用的蒙版可以存在，不进缓存键。
-- 画板、组里的节点：有 Place（贴合画板的主图、被实例插槽引用的图片、`shape: "wash"` 除外）；clip 组有 `width`、`height`。
-- `Instance.component` 在 `components` 里；`overrides`、`hidden` 里不认识的键保留、不报错。
+- 收任何 JSON 值（Agent 会直接喂文档），从不抛错，返回 `{ path, code }` 列表；`{ transition }` 放行过渡形态，`{ forWrite }` 另外拒绝这个应用画不了的东西（代码就是 3.11 的原因）和非有限的数。某一部分的类型不对就原样留着并报错，不当成空的。只原样传下去的字段不查。
+- 正好 1 个画板，有 `size.mode`；节点和源的 `id` 是非空字符串、不是 `Object.prototype` 上的名字，节点 `id` 在整份文档里唯一，不能以 `<某个实例的 id>/` 开头（那是解析出来的节点用的）；`adjustments`、`masks` 的 `id` 在各自的图片图层里唯一，每项有整数 `v ≥ 1`。嵌套最多 100 层。
+- 排版要算的数都在 ±1e9 以内；比例、裁剪、`{ w, h }` 一类的宽高、clip 组和导出的尺寸至少 1e-9。`export.scale` 的 `px`、`k` 为正；给了的 `rotation`、`tracking`、`lineHeight`、尺寸字段是数；图片的 `width`、`height`、`scale` ≥ 0（0 合法，窄于 1e-9 R 的画板图片当作一个点）。
+- 要变成字、或者拿去查表的值是字符串或不写：节点、覆盖、用户模板图层的 `text`、`fontFamily`、`fontWeight`（字重也可以是数），绑定的 `content`、`from`、`resolved`、`exif.sep`，内置元素的 `content`、`sep`、`color`、`style.font`、`style.weight`，logo 的 `source.bind`、`source.key`、`logoRef` 的 id 和颜色、`tint.color`，`stickerPath`。
+- 贴合画板：`driver` 存在，是 `artboard.children` 里的图片图层（可以同时被 `slots.photo` 引用，比如机模屏幕），`fit: "crop"`，`rotation` 为 0；`target` 是主图或一个插槽引用主图的实例；留白可以是负的，但上加下、左加右都要大于 -1，留下至少 1e-9 R 的照片。固定画板：`aspect` 为正。
+- 附着节点：有 Anchor（`shape: "wash"` 除外），在 [0, 1] 里（余量 1e-3；照片 `overflow` 为 true 时可以在外面）；没有 children 字段，不能是组或实例；`occlusion` 指向父图片 `masks` 里存在的一项，指向深度蒙版时有 `z ∈ [0, 1]`。调整的 `mask` 同理，指向同一图层的蒙版。没有被引用的蒙版可以存在，不进缓存键。
+- 画板、组里的节点：有 Place（贴合画板的主图、被实例插槽引用的图片、`shape: "wash"` 除外），没有 `occlusion`；普通组和实例没有 Place；clip 组有 `width`、`height`；文字、形状、实例没有 `children`。
+- `Instance.component` 在 `components` 里；`overrides`、`hidden` 里不认识的键保留、不报错；每项覆盖是对象（null 等于没写，`slots.photo`、`slots.cells` 同样），里面的 `place` 和数照节点的规则查。
+- 认识的 `format` 的组件有 `def` 对象，它的 `elements`、`layers`、`cells`（按 format）不写或者是对象的列表。`frame-builtin@1` 的每个元素有非空的 `key`，在模板里唯一，模板有 `canvas.scrim` 时不能叫 `"scrim"`；元素的锚（`inset`、`dx`、`dy`、数值的 `v`）、样式的字号、旋转、字距，用户模板图层的尺寸和钉边，`wash` 的色标也查。
 - 插槽：`slots.photo`、`slots.cells` 的值是 `artboard.children` 里存在的图片图层，一个图片图层最多被一个插槽引用；被 `cells` 引用的是 `fit: "fill"`；没有 Place 的图片图层要么是贴合画板的主图，要么被插槽引用。
-- 固定画板（本版只有拼图）：子节点只有一个拼图实例和被它 `slots.cells` 引用的图片图层；这些图片的 `adjustments`、`masks`、`children` 为空，`geometry` 只有 `crop` 可以不是默认值（13.3 第 10 项）。
+- 固定画板（本版只有拼图）：子节点只有一个拼图实例和被它 `slots.cells` 引用的图片图层；这些图片的 `adjustments`、`masks`、`children` 为空，`geometry` 只有 `crop` 和它的约束 `aspect`、`customAspect` 可以不是默认值（13.3 第 10 项）。照片只认 `slots.cells`。
 - `type: "adjustment"` 只登记，写入路径拒绝（3.6 末尾）。
-- 过渡例外（只在 D2、D3 的内存里，D4 删掉，3.13）：画板可以带 `legacyFrame`；附着节点的锚点可以落在 [0, 1] 之外。
+- 过渡例外（只在 D2、D3 的内存里，D4 删掉，3.13）：画板可以带 `legacyFrame`（null，或 `{ layers: 对象列表, order: 列表, … }`）；附着节点的锚点可以落在 [0, 1] 之外；`slices.legacy`（到 R3）。
 - `blend` 是 `"normal"`；切片区域在 [0, 1] 里、宽高为正。
-- `geometry.overflow` 为 false 时 `cropFits` 成立（S2 的形状由源的 `s1Aspect` 与 `orient` 推出，在任意等比尺度下判断）。
+- `geometry.overflow` 是布尔；为 false 时 `cropFits` 成立（S2 的形状由源的 `s1Aspect` 与 `orient` 推出，在任意等比尺度下判断；文档里没有形状的图片只按任何形状都成立的条件判断）。
 - 文档里没有屏幕像素、预览像素或任何来自视口的值；同一份文档在 2200 px 预览、45 MP 原图、同取景的另一份 RAW 渲染件上排版完全相同。
 
 ### 3.11 版本与只读
 
-- `schema: "afterframe.edit"`、`version: 2`；每项调整和蒙版带 `v`，每个图片图层带 `process`。`migrateDoc` 只接受 v1、v2。文档格式在 RC1（recipe 持久化）才对外冻结，之前的 PR 可以改字段而无需迁移。
+- `schema: "afterframe.edit"`、`version: 2`；每项调整和蒙版带 `v`，每个图片图层带 `process`。`migrateDoc` 只接受 v2（更新的版本交给只读规则，v1 从没写进过文件），别的抛错；`version` 不是数按更新的版本算。文档格式在 RC1（recipe 持久化）才对外冻结，之前的 PR 可以改字段而无需迁移。
 - 出现下面任何一种情况，整份文档只读打开，永不覆盖写回，只能「编辑这个文件」（9.3）：
   - `version` 高于当前应用；
-  - 有不认识的节点类型、组的种类、`SourceRef.kind`、模板 `format`、绑定的 token；
-  - 有不认识的调整或蒙版 kind，或某项的 `v`、某个图层的 `process` 高于当前应用；`geometry.warp` 是当前应用不支持的；
+  - 有不认识的节点类型、组的种类、`SourceRef.kind`（覆盖里的 `source` 也算）、模板 `format`、绑定的 token（组件快照和覆盖里的 `bind` 也查；绑定的 `exif` 不是对象、`fields` 不是列表，内置模板的文字 `content` 不是字符串，同样算不认识的 token）；
+  - 有没见过的取值（原因 `unsupported`）：底色、尺寸、导出倍率、切片的种类，派生底色的 `mode`，`encode.format`，`blend`、`fit`、`place.of`，`matte` 的种类，多于一个画板；嵌套过深（`too-deep`）；
+  - 有不认识或没实现的调整、蒙版 kind，或某项的 `v`、某个图层的 `process` 高于当前应用；`geometry.warp` 是当前应用不支持的；
   - 有这台机器上没有任何执行器支持的调整（例如 Windows 版今天没有 LUT 工具，已核对 `electron/capabilities.js` 与 `features/lut/manifest.mjs`）；
   - 有被引用的派生蒙版在这台机器上算不出来（Windows 和 macOS 12 版没有深度，已核对 `electron/capabilities.test.js`、`mac-builds.cjs`）。
-- `normalizeDoc` 原样保留不认识的字段和项，返回 `{ doc, readOnly: null | { reason } }`。写入路径（编辑器、MCP `edit_asset` 的 `recipe` 参数）拒绝登记了但没实现的 kind。
+- `normalizeDoc` 原样保留不认识的字段和项，返回 `{ doc, readOnly: null | { reason, at } }`；传进来的 `capabilities` 决定后两种。
+- 只读的文档照样排版，认识多少排多少：不认识的 `size.mode` 按没有留白、没有比例的贴合排（没有主图时按 1:1 的固定画板），不认识的节点类型没有框，不认识的模板格式没有节点，不认识的 EXIF 字段没有字。
+- 写入路径（编辑器、MCP `edit_asset` 的 `recipe` 参数）拒绝登记了但没实现的 kind。
 - 没有采用 Sketch 的 `compatibilityVersion`（`minReader`）：加新 kind 只升那一项的 `v`，已经够用；以后真有「旧版能画、只是丢掉新字段」的改动再加。
 
 ### 3.12 示例：带边框模板和深度组的一张照片
@@ -465,6 +491,7 @@ Component = {                  // 文档里的模板快照：重新打开、再�
     "builtin:bar-id@1": {
       "id": "bar-id", "version": 1, "name": "信息条 · 机型", "origin": "builtin", "format": "frame-builtin@1",
       "def": {
+        "family": "bar",
         "canvas": { "pad": { "bottom": 0.122 }, "bg": { "type": "solid", "color": "#ffffff" } },
         "elements": [
           { "key": "model", "type": "text", "content": "{camera_model}", "group": "info",
@@ -500,7 +527,7 @@ Component = {                  // 文档里的模板快照：重新打开、再�
             "lut": { "id": "k2383", "name": "Kodak 2383", "hash": null, "input": "display" } } ],
         "masks": [
           { "id": "depth", "kind": "depth", "v": 1, "feather": 0.08,
-            "model": { "key": "bundled:DepthAnythingV2SmallF16:1", "name": "DepthAnythingV2SmallF16" } } ],
+            "model": { "key": "bundled:DepthAnythingV2SmallF16.mlpackage:1", "name": "DepthAnythingV2SmallF16" } } ],
         "style": null,
         "children": [
           { "id": "t1", "type": "text", "name": null, "visible": true, "locked": false,
@@ -572,7 +599,7 @@ Component = {                  // 文档里的模板快照：重新打开、再�
     "children": [
       { "id": "p1", "type": "image", "source": { "kind": "source", "sid": "s1" }, "fit": "fill",
         "geometry": { "orient": { "q": 0, "flop": false }, "angle": 0,
-                      "crop": { "cx": 0.5, "cy": 0.46, "w": 0.75, "h": 0.94 },
+                      "crop": { "cx": 0.5, "cy": 0.48, "w": 0.48, "h": 0.9 },
                       "aspect": "custom", "customAspect": { "w": 4, "h": 5 }, "overflow": false, "warp": null },
         "adjustments": [], "masks": [], "children": [], "…": "…" },
       { "id": "p2", "type": "image", "source": { "kind": "source", "sid": "s2" }, "fit": "fill", "children": [], "…": "…" },
@@ -589,7 +616,7 @@ Component = {                  // 文档里的模板快照：重新打开、再�
 }
 ```
 
-说明：格子的框由实例解析（`def.cells` 加 `params.collage`），每格的照片 `fit: "fill"`、`crop` 的比例锁在格子比例上；照片在 `children` 里的先后不决定绘制顺序，四格在实例的位置上按版式顺序画。今天的拼图版式没有格子键，转换时按下标生成 `"c<i>"`（版式是静态表，下标稳定）。拼图在自己的界面里做，没有图层面板；下面只是这份数据的结构：
+说明：四张照片都是 3:2 横幅（`crop` 的 0.48 × 0.9 在 3:2 上是 4:5），单测用的就是这份（`shared/fixtures/edit-document.json`）。格子的框由实例解析（`def.cells` 加 `params.collage`），每格的照片 `fit: "fill"`、`crop` 的比例锁在格子比例上；照片在 `children` 里的先后不决定绘制顺序，四格在实例的位置上按版式顺序画。今天的拼图版式没有格子键，转换时按下标生成 `"c<i>"`（版式是静态表，下标稳定）。拼图在自己的界面里做，没有图层面板；下面只是这份数据的结构：
 
 ```
 画板 拼图（4:5，宽 4096）
@@ -602,34 +629,40 @@ Component = {                  // 文档里的模板快照：重新打开、再�
 
 ### 3.13 从今天的内存状态迁移：`docFromLegacy`
 
-参数 `({ editorState, layers, depth, presetCanvasRef }, { imageRect, s1, measure })`。今天编辑状态在 `state/editorStateModel.js` 的 `BASE_STATE`（几何、`lut`、`canvas`、`split`），图层是一个数组，照片图层和边框图层（`fromPreset: true`）混在里面，深度羽化在 `useSceneDepth` 的 `useState` 里，模板默认值在 `presetCanvasRef`（已核对，见上一版 3.4 与 7.3）。
+参数 `({ editorState, layers, depth }, { normalizedCrop, s1, source, blobs, frame, … })`（`doc/legacy.js`）：`normalizedCrop` 是 `imageMath.getNormalizedCrop` 的结果（null 是整幅），`s1` 是全尺寸源的宽高（预览的宽高取过整），`blobs` 存图层带的 `data:` 像素；`frame` 选形态，`"legacy"` 是过渡形态，`"instance"` 是最终形态，后者另要 `env`（就是排版的 env，4.7：图层当初排版用到的东西都要在，logo 已加载，照片的 sid 是 `"s1"`）、`layoutShort`（图层排版时那张预览的短边像素）和 `userTemplates`。今天编辑状态在 `state/editorStateModel.js` 的 `BASE_STATE`（几何、`lut`、`canvas`、`split`），图层是一个数组，照片图层和边框图层（`fromPreset: true`）混在里面，深度羽化在 `useSceneDepth` 的 `useState` 里，模板默认值在 `presetCanvasRef`（已核对，见上一版 3.4 与 7.3）。
 
 - 源与画板：一个源 `s1`；一个贴合画板，`driver` 是新建的图片图层 `photo`。
-- 主图的几何：`orient = d4FromLegacy(state)`；`angle = state.freeAngle`；`crop` = `getNormalizedCrop(state, imageRect)` 的中心与宽高（null 视为整幅）；`aspect = state.aspectKey`；`warp = null`；`process = 1`。
+- 主图的几何：`orient = d4FromLegacy(state)`；`angle = state.freeAngle`；`crop` = `normalizedCrop` 的中心与宽高（正好是整幅的裁剪读回来是 null）；`aspect = state.aspectKey`；`warp = null`；`process = 1`。
 - 调整：`state.lut`（`{ id, name, strength }`，没有 hash）变成 `adjustments[0] = { id: "lut", kind: "lut", v: 1, enabled: true, mask: null, strength, lut: { id, name, hash: null, input: "display" } }`，`hash` 在保存写 recipe 时补；没有 LUT 时为空。
-- 蒙版：任一图层 `zPosition < 1` 或 `depth` 不为 null 时建 `{ id: "depth", kind: "depth", v: 1, feather, model }`，`feather` 取 `depth.feather`，没有时取今天的默认 0.08；`model` 取 `depth.modelKey`（PR2 起随深度结果返回），没有时为 null。
+- 蒙版：任一图层（过渡形态里边框图层也算）`zPosition < 1` 或 `depth` 不为 null 时建 `{ id: "depth", kind: "depth", v: 1, feather, model }`，`feather` 取 `depth.feather`，没有时取今天的默认 0.08；`model` 取 `depth.modelKey`（`useSceneDepth` 给出，PR2），没有时为 null。
 - 蒙层（`type: "overlay"`）：今天的蒙层没有 x、y，导出时铺满照片内容（`saveImage.mapLayer` 把 `overlayRect` 设成 `contentRect`，已核对），所以不按中心判断。
   - 没有模板身份的（文字面板加的）：一律成为主图的附着 `wash`，铺满 S3（与今天的 `overlayRect = contentRect` 一致），在附着节点里保持它们在数组里的相对顺序。
-  - 模板带来的：内置模板的 scrim 是 `EditorOverlay.jsx` 的 `setCanvasPreset` 用 `createOverlayLayer({ ...res.scrim, fromPreset: true })` 单独建的，放在数组第 0 位，不经过 `generatePresetLayers`；用户模板里的 overlay 层走 `state/useFrameTool.js` 的 `userTemplateLayers`，同样带 `fromPreset: true`（已核对）。D1 起这两处都记上 `presetId` 和 `presetKey`（scrim 记 `"scrim"`，用户模板记 `"l<i>"`），`createOverlayLayer` 今天只留蒙层自己的字段，要放行这两个。D4 起它们归进实例（下面「边框图层」第一条），解析成插槽图片的附着 `wash`，排在用户附着节点之前（7.3）；万一遇到没有模板身份的边框蒙层，当作主图附着节点里的第 0 个 `wash`。
-- 照片图层（`fromPreset` 不为 true，蒙层除外）：v1 的 x、y 是 S2 全幅比例。按今天的渲染规则算出它在 S3 里的位置 `p3 = (x·W2 − c.x + W3/2, y·H2 − c.y + H3/2)`（`saveImage.mapLayer` 只做平移）。
+  - 模板带来的：内置模板的 scrim 是 `EditorOverlay.jsx` 的 `setCanvasPreset` 用 `createOverlayLayer` 单独建的，放在数组第 0 位，不经过 `builtinPresetLayers`；用户模板里的 overlay 层走 `state/presetLayers.js`，同样带 `fromPreset: true`（已核对）。这两处都记 `presetId` 和 `presetKey`（scrim 记 `"scrim"`，用户模板记 `"l<i>"`，由 `frameUserTemplates.layersFromTemplate` 按存下来的下标记，因为解析不出东西的层会被跳过），`createOverlayLayer` 放行这两个（D1a）。`currentPreset` 跳过 `presetKey` 是 `"scrim"` 的层：不然只剩 scrim 时换比例会把整个模板重排一遍。最终形态里它们归进实例（下面「边框图层」第一条），解析成插槽图片的附着 `wash`，排在用户附着节点之前（7.3）；万一遇到没有模板身份的边框蒙层，当作主图附着节点里的第 0 个 `wash`。
+- 照片图层（`fromPreset` 不为 true，蒙层除外，`legacyLayers.attachedFromLegacy`）：v1 的 x、y 是 S2 全幅比例。按今天的渲染规则算出它在 S3 里的位置 `p3 = (x·W2 − c.x + W3/2, y·H2 − c.y + H3/2)`（`saveImage.mapLayer` 只做平移）。
   - 中心落在内容矩形里：成为主图的附着节点，`(u, v) = P(S3→S1n)(p3)`，`P` 用含 angle 的照片矩阵（迁移那一刻位置不变）；尺寸 `× W2 / W1`（q 为偶数时恒等）；`zPosition < 1` 变成 `occlusion: { mask: "depth", invert: false, z: zPosition }`（0 也照样迁），否则 null。
-  - 中心落在留白里（今天照片文字可以拖进留白）：D4 起成为画板上的节点，钉边由 `pinAxis` 在画板上求，尺寸 `× W2 / R3`（R3 = min(W3, H3)），没有遮挡。D2、D3 的过渡形态里它仍是附着节点，按上一条求锚点，锚点落在 [0, 1] 之外。
-- 边框图层（`fromPreset: true`）：下面两条是 D4 起的迁移；D2、D3 的过渡形态里它们原样放在 `artboard.legacyFrame`（见本节的「过渡形态」）。
-  - 带模板身份的（`presetId` 加 D1 起记下的 `presetKey`）：归进一个实例。实例的 `component` 是这个模板的快照；把当前图层与模板在同一张照片上解析出的元素逐字段比较，内容和样式不同的字段记成覆盖，位置与解析结果相差超过 1e-4 R 的记成位置覆盖；模板里有、图层里没有的元素记进 `hidden`。
+  - 中心落在留白里（今天照片文字可以拖进留白）：最终形态里成为画板上的节点（`placedFromLegacy`），钉边由 `pinAxis` 在画板上求，尺寸 `× W2 / R3`（R3 = min(W3, H3)），没有遮挡。过渡形态里它仍是附着节点，按上一条求锚点，锚点落在 [0, 1] 之外。
+- 边框图层（`fromPreset: true`）：下面几条是最终形态的迁移（`doc/legacyFrame.js`）；过渡形态里它们原样放在 `artboard.legacyFrame`（见本节的「过渡形态」）。
+  - 带模板身份的（`presetId` 加 D1 起记下的 `presetKey`）：归进一个实例。实例的 `component` 是这个模板的快照；比较的对象是「文档里这个模板在这张照片上解析出的样子」，不是套用时的样子，所以只套过、没动过的边框只留下实例。
+    - 分三轮比：内容、样式、位置，每一轮都对着带上前几轮覆盖的排版比（换了 logo 高度就变，字变长中心就变）。余量是 `max(1e-4, 2 / layoutShort)`：尺寸字段按相对值，位置按 R 的绝对值。
+    - 改过字的文字只记 `text`，文档里保持模板给它的对齐边（今天改字后绕中心不变，这是有意的差别）；改过大小的文字，对齐边会让它挪位时另记 `place`。
+    - 自动挑的颜色不算覆盖：`readableTextColor`、`readableLogoColor` 从模板颜色能走到的、照片上采样出来的黑白、它们带的阴影，以及底色换成另一类时应用给的颜色。
+    - 下面这些成为自己的节点，对应的元素记进 `hidden`，其余各行按没有它来比：被清空或没有字的行、用户模板里换过的图片、模板这次做不出来的元素（例如缺 logo）、在主体后面的边框层（`zPosition < 1`；在照片上时成为附着节点，遮挡只属于照片）。粘贴出来的同键图层，第一个是元素，其余是自己的节点。
+    - 模板里有、图层里没有的元素记进 `hidden`，按这张照片上解析出来的元素算。没有图层就认不出模板（v1 不给没有图层的边框记模板），只留下画布设置，有机模时是朴素的相机模板；模板已经不在了，所有图层都成为节点。
+    - 实例的位置是它第一个有 `place` 的图层的位置，有机模时紧跟在照片之后；模板自己的元素之间按模板的顺序；照片上的元素在用户附着节点之下（7.3）。
   - 用户在边框工具里自己加的（照片信息、文字、我的 logo、相机 logo、从访达拖进来的 logo；今天也带 `fromPreset: true`，N16）：画板上的普通节点，钉边同上，`tokenSource` 变成 `bind`，`logoRef` 变成 `brand-logo` 源。
-- 画布：`canvas.pad`、`aspect` 进画板；`bg` 进 `fill`（`palette`、`blur` 变成 `derived`，`from: "photo"`）；`canvas.photo` 进主图的 `style`；`canvas.mockup` 进实例的 `params.mockup`，`size.target` 设成这个实例（今天机模是画布设置，套了机模模板时才有，读代码报告）；`presetCanvasRef` 的 defaults 只用来判断哪个模板，不单独存（N14）。`canvas.scrim`（界面里已经没有入口，只有 MCP `edit_asset` 会传，读代码报告）变成主图附着节点里的第 0 个 `wash`，画在用户的照片文字之下，与今天的顺序相同。
-- 贴纸图层：`stickerPath` 是 `data:` URL 的进内存 blob 仓库（`blob` 源），是库文件路径的变成 `library` 源，`logoRef` 的变成 `brand-logo` 或 `personal-logo` 源；`sourceLabel` 进 `name`；`naturalWidth/Height` 只作提示（渲染时以解码出来的尺寸为准，F19）。
-- 拆图状态：D2 之前不迁移（只在内存里），D2 暂存成 `slices` 加 `legacy: true`（区域仍是 S2n），R3 换成画板坐标（11 节）。
-- 迁移出来的 id 固定（`"photo"`、`"lut"`、`"depth"`，图层保留今天的 id），同一份 v1 状态每次迁出同一份文档。
-- `legacyFromDoc(doc)` 做反方向，供 D2、D3 期间今天的界面继续读 `editorState` 和 `layers` 形状；往返误差 ≤ 1e-9。D4 起它读最近一次排版的结果（实例解析出的元素按画板顺序展开），只剩 R2 之前的旧保存路径（`saveImage`）和测试后门的 `getState()` 在用。
+- 画布：`canvas.pad`、`aspect` 进画板；`bg` 进 `fill`（`palette`、`blur` 变成 `derived`，`from: "photo"`）；`canvas.photo` 进主图的 `style`；`canvas.mockup` 进实例的 `params.mockup`，`size.target` 设成这个实例（今天机模是画布设置，套了机模模板时才有，读代码报告）；`presetCanvasRef` 不参与，模板由图层上的身份认（N14）。有留白没有底色的最终形态里填白（`composeArtboard` 就这样画）；没有留白的底色照留（R2 决定画不画）；`{ color }` 的底色读回来是 `{ mode: "solid", color }`。`canvas.scrim`（界面里已经没有入口，只有 MCP `edit_asset` 会传，读代码报告）变成主图附着节点里的第 0 个 `wash`，画在用户的照片文字之下，与今天的顺序相同；读回 v1 时是一个蒙层，不再是 `canvas.scrim`。
+- 贴纸图层（`doc/pictures.js`）：`stickerPath` 是 `data:` URL 的进内存 blob 仓库（`blob` 源），是库文件路径的变成 `library` 源，别的路径是 `file` 源，`logoRef` 的变成 `brand-logo` 或 `personal-logo` 源（颜色进 `tint.color`），手写字是原图的 `file` 源加 `matte` 和 `tint.fill`；画法还要的已着色像素放在 `pixels`；`sourceLabel` 进 `name`；`naturalWidth/Height` 只作提示（渲染时以解码出来的尺寸为准，F19）。
+- 拆图状态：两种形态都暂存成 `slices` 加 `legacy: true`（字段名同 `Slices`，另有 `basis`、`auto`，区域仍是 S2n），R3 换成画板坐标（11 节）。`docEquals` 比切片沿用今天的 `splitEquals`：不看 `auto`、`basis`，没有区域等于默认区域。
+- 迁移出来的 id 固定（`"photo"`、`"lut"`、`"depth"`，最终形态另有 `"frame"`、`"scrim"`），图层保留今天的 id；没有 id、id 重复、占用保留名（最终形态里 `frame/…` 也算）的图层取第一个空的 `legacy-<n>`。同一份 v1 状态每次迁出同一份文档。
+- `legacyFromDoc(doc, { s1, blobs, layout })` 做反方向，供 D2、D3 期间今天的界面继续读 `editorState` 和 `layers` 形状；往返误差 ≤ 1e-9（没转过的照片逐位相同）。最终形态要给它最近一次的排版结果 `layout`，按绘制顺序展开：模板在照片上的元素、附着节点、画板上的节点；画板上的都带 `fromPreset: true`，拖进留白的照片文字也是（「存为模板」因此会带上它，今天不带，D4 定）。隐藏的节点不给出；组、画板上的 `wash`、第二张照片、没有 `layout` 时画板上的任何节点都抛 RangeError。D4 起它读最近一次排版的结果，只剩 R2 之前的旧保存路径（`saveImage`）和测试后门的 `getState()` 在用。
 
-**过渡形态（D2、D3）**。D2 让文档成为编辑器的真相，但边框图层要到 D4 才换成实例和钉边，中间这两步用一个固定的过渡形态，`docFromLegacy` 带 `{ frame: "legacy" }` 选项产出它（D1 两种形态都实现、都测，D4 删掉这个选项）：
-- 边框图层（`fromPreset: true`，含模板 scrim）原样存成 `artboard.legacyFrame = { layers: [v1 图层], order: [id] }`：图层是 S2 比例、带 `fromPreset`、`presetId`、`presetKey`；`order` 是今天整个图层数组的 id 顺序（照片图层和边框图层交错，scrim 在第 0 位，套模板时模板层排在已有图层之后，已核对 `setCanvasPreset` 的 `[scrim, ...cur, ...res.layers]`）。`legacyFromDoc` 按 `order` 把附着节点和边框图层拼回 `layers`，所以保存的上下关系和今天一样；它不解析实例、不量文字、不等资源，是同步的，能按文档记忆化。
+**过渡形态（D2、D3）**。D2 让文档成为编辑器的真相，但边框图层要到 D4 才换成实例和钉边，中间这两步用一个固定的过渡形态，`docFromLegacy` 带 `{ frame: "legacy" }` 选项产出它（两种形态 D1 都已实现、都测，D4 删掉这个选项）：
+- 边框图层（`fromPreset: true`，含模板 scrim）原样存成 `artboard.legacyFrame = { layers: [v1 图层], order: [id], mockup, scrim }`（后两项是 `canvas.mockup`、`canvas.scrim`）：图层是 S2 比例、带 `fromPreset`、`presetId`、`presetKey`；`order` 是今天整个图层数组的 id 顺序（照片图层和边框图层交错，scrim 在第 0 位，套模板时模板层排在已有图层之后，已核对 `setCanvasPreset` 的 `[scrim, ...cur, ...res.layers]`）。`legacyFromDoc` 按 `order` 把附着节点和边框图层拼回 `layers`，所以保存的上下关系和今天一样；它不解析实例、不量文字、不等资源，是同步的，能按文档记忆化。
 - 照片图层一律成为主图的附着节点，拖进留白的也是（锚点落在 [0, 1] 之外，3.10 的过渡例外），所以照片文字照旧能拖进留白，父节点不会来回变。
-- 写：面板照旧提交 v1 形状的图层数组。`state/useEditDocument.js` 按 id 与上一份 `legacyFromDoc` 的结果比较，翻成 `doc/commands.js` 里的少量命令：`addAttached`、`removeNode`、`setNodeFields`、`reorderChildren`；单个照片图层的换算与 `docFromLegacy` 用同一个函数（`attachedFromLegacy(layer, frames)`）。边框图层和整个数组的顺序整组写回 `legacyFrame`。不整份重跑 `docFromLegacy`。
+- 写：面板照旧提交 v1 形状的图层数组。`state/useEditDocument.js` 按 id 与上一份 `legacyFromDoc` 的结果比较，翻成 `doc/commands.js` 里的少量命令：`addAttached`、`removeNode`、`setNodeFields`、`reorderChildren`；单个照片图层的换算与 `docFromLegacy` 用同一个函数（`attachedFromLegacy(layer, frames)`）；几何变了而图层按 v1 不动时用 `rebaseAttached`（D2 保持今天的位置，D3 删掉）。边框图层和整个数组的顺序整组写回 `legacyFrame`。不整份重跑 `docFromLegacy`。
 - `validateDoc` 在过渡期接受 `legacyFrame` 和越界的锚点；文档这时只在内存里（RC1 才持久化），所以没有只读和迁移的问题。D4 把 `legacyFrame` 换成实例和画板节点、把留白里的附着节点换父节点到画板，然后从 `doc/legacy.js`、`validateDoc` 里删掉过渡形态。
 
-MCP 的简写（`renderBridge.handleEdit` 今天的参数：位置是 S2 比例、字号 `size × 1920` 以转过的全幅宽为基准、翻转按 S1 顺序）走 `docFromAgentRecipe`，规则与上面相同：中心在内容里的图层附着在主图上，在留白里的成为画板节点（e2e `28-mcp-render` 那条放在下留白里的说明文字照旧出现）；`scrim` 是主图附着节点的第 0 个 `wash`（与今天的输出相同）；不给裁剪只给 `free_angle` 时带 `geometry.overflow: true`，输出与今天相同：与照片同尺寸、四角空着（JPEG 黑角、PNG 透明；读代码，黑角没实际跑过；拍板第 16 项）。
+MCP 的简写（`renderBridge.handleEdit` 今天的参数：位置是 S2 比例、字号 `size × 1920` 以转过的全幅宽为基准、翻转按 S1 顺序）走 `docFromAgentRecipe`，规则与上面相同：中心在内容里的图层附着在主图上，在留白里的成为画板节点（e2e `28-mcp-render` 那条放在下留白里的说明文字照旧出现）；`scrim` 是主图附着节点的第 0 个 `wash`（与今天的输出相同）；没有留白时 `fill` 为 null，`bg` 不起作用（同今天），中心落在照片之外的图层成为画板节点（不然锚点在 [0, 1] 之外；只是被裁剪切掉的仍附着），钉边用 `placedFromLegacy` 求；画板上的节点画在照片上的一切之上，今天是按传入的顺序画（RC1 定要不要保住）；不是整数的 `quarter_turns` 抛错，今天照画（RC1 定）；不给裁剪只给 `free_angle` 时带 `geometry.overflow: true`，输出与今天相同：与照片同尺寸、四角空着（JPEG 黑角、PNG 透明；读代码，黑角没实际跑过；拍板第 16 项）。
 
 ## 4. 坐标与几何
 
@@ -709,15 +742,15 @@ export function placementForField({ fw, fh }, s1), stableHash(value);
 
 ### 4.5 EXIF（同上一版 2.5）
 
-- 渲染端只在 S1 工作。PR1 新增平台无关的 `workspace:rendition-info`，返回 `{ renditionKey, orientation, W0, H0, decodedPath }`。加载时断言解码尺寸等于 `d4Dims(d4FromExif(orientation), W0, H0)`（按渲染件等比缩放），抓渲染件与原件取景不一致；不一致时这个图层不走 sharp 原生路径并记日志。
+- 渲染端只在 S1 工作。PR1 新增平台无关的 `workspace:rendition-info`，返回 `{ renditionKey, orientation, W0, H0, decodedPath }`。加载时断言解码尺寸等于 `d4Dims(d4FromExif(orientation), W0, H0)`（按渲染件等比缩放），抓渲染件与原件取景不一致；不一致时这个图层不走 sharp 原生路径并记日志。渲染端的派生数据经 `state/useRendition.js` 拿 `{ renditionKey, s1 }`（#463，每次打开编辑器重问；只在有深度的构建里问）。
 - 「orientation」一律指**渲染端实际解码的那个文件**的标签：JPEG、PNG 是原件自己的 EXIF；sips 转码件（HEIC 等）保留 EXIF，HEIC 的有效方向是 irot，由转码写进转码件的标签（`electron/mcp/saveGeometry.js` 已经这样处理），sharp 读 HEIC 头时 `width`/`height` 已经按 irot 转过、不给标签（实测：把夹具的 irot 改成 3，读到 533×800 而不是 800×533，没有标签），拿它问原件会混两套空间，所以 HEIC 用转码件；WebP 的标签 Chromium 不用（方向恒为 1），BMP 读文件头；RAW 读渲染件 JPEG（HD 预览或中性渲染）的标签。
 - sharp 管线用 `d4ToSharp(compose(G, E))`，照旧 `.rotate(angle).flop()`，再做自由角的 `rotate` 加 `extract`，整数来自计划。
 - 降采样的源：`useEditorImage` 在 `Image.decode()` 失败时用 `createImageBitmap` 解出最长 2200 px 的画布并标 `downsampled`。这种源只算预览档：没有「full」档，没有 `exactBlit`，不走 sharp。保存和切片的每一条画布路径都守这条规则（今天拆图的 LUT 画布路径不查 `downsampled`，已核对 `state/useSplitExport.js`，N17）。
-- 原生工具不再收到 S0：`native/compute-depth.swift` 改用 `CGImageSourceCreateThumbnailAtIndex`（`kCGImageSourceCreateThumbnailFromImageAlways: true`，不加它会拿到内嵌小缩略图；`WithTransform: true`；`MaxPixelSize: 1536`，照 `native/image-features.swift` 的写法），得到正立图后 `VNImageRequestHandler(cgImage:, orientation: .up)`，在 stdout 一行带前缀的 JSON 里声明 `{ "space": "S1", "width", "height", "srcW", "srcH" }`；带方向标签的 WebP 例外，不带 `WithTransform`（下一条）；`extract-sticker` 只收渲染端产出、不带方向标签的 PNG。
-- 今天的 `VNImageRequestHandler(url:, options: [:])` **应用方向，输出的场已经是 S1**（2026-12-02 用真模型实测，macOS 26.6.2、M3 Pro；0.5.29 里的工具输出逐像素相同）。JPEG 的标签 1 到 8，PNG、TIFF 的 1、5、6、8，HEIC 和 AVIF 的容器方向都和正立图的场一致；HEIC 的 irot 和 EXIF 标签不一致时跟 irot，与编辑器显示的转码件是同一条规则。场是整张照片 `scaleFill` 到 518×392，没有裁切，所以 5.3 的 `placement = S(W1/fw, H1/fh)` 成立。
-  - **唯一对不上的是方向标签不是 1 的 WebP**：Vision 应用这个标签，`rendition-info` 按 Chromium 的做法不用它（方向恒为 1），所以场相对 S1 是转过的。`WithTransform: true` 的写法结果和今天一样，治不了它；实测不带 `WithTransform`、或者显式把方向 1 传给 Vision 都对。不要把 `rendition-info` 的方向一律传下去：AVIF 的 irot 在 sharp 里读成方向 1、尺寸已转，按 1 处理会弄错 AVIF。
-  - 没测：macOS 26 之前和 Intel，PSD、BMP，输入尺寸不同的自选模型。「Chromium 不用 WebP 的标签」出自 `renditionInfo.js` 和它的单测，还没拿一张标签 6 的 WebP 在 Electron 里直接解码验过。
-  - 所以 #295 的错（F1 到 F3）全在场没有经过转向、镜像、拉直和裁剪，不在 EXIF；旧的深度缓存除了这种 WebP 都没有转错，PR2 让旧条目失效是因为键换了、空间要声明。
+- 深度工具按渲染端的说法定方向（#458）：`native/compute-depth.swift` 收 `rendition-info` 的 `decodedPath`（渲染端实际解码的文件，HEIC、PSD、TIFF 就是屏幕上那张 JPEG）和 `--orientation`，用 `CGImageSourceCreateThumbnailAtIndex`（`kCGImageSourceCreateThumbnailFromImageAlways: true`，不加它会拿到内嵌小缩略图）解出存储的像素，再把方向交给 `VNImageRequestHandler(cgImage:, orientation:)`；只有 AVIF 和 HEIC 带 `WithTransform`，由容器自己的旋转框转，方向传 `.up`。`MaxPixelSize` 按长宽比算：短边留够 784（内置模型短边 392 的两倍）或自选模型的输入边，长边在 1536 和 8192 之间。stdout 除原来两行外多一行 `AFDEPTH {"space":"S1","width","height","srcW","srcH"}`。`extract-sticker` 只收渲染端产出、不带方向标签的 PNG。
+- 为什么不让系统自己找方向：#458 之前的 `VNImageRequestHandler(url:, options: [:])` 应用方向，输出的场大多已经是 S1（2026-12-02 用真模型实测，macOS 26.6.2、M3 Pro；0.5.29 里的工具输出逐像素相同）。JPEG 的标签 1 到 8，PNG、TIFF 的 1、5、6、8，HEIC 和 AVIF 的容器方向都和正立图的场一致；HEIC 的 irot 和 EXIF 标签不一致时跟 irot，与编辑器显示的转码件是同一条规则。场是整张照片 `scaleFill` 到 518×392，没有裁切，所以 5.3 的 `placement = S(W1/fw, H1/fh)` 成立。
+  - 对不上的有两种：方向标签不是 1 的 WebP，和方向只写在 XMP 里的照片（例如 sips 从转过的 JPEG 做的 GIF）。Image I/O 认 JPEG、PNG、GIF 的 XMP `tiff:Orientation`、PNG 的 Raw profile EXIF 和 WebP 的标签，编辑器都不用（`electron/ipc/renditionInfo.js`）。反过来，AVIF 的 irot 在 sharp 里读成方向 1、尺寸已转，所以 AVIF、HEIC 的方向不能照 `rendition-info` 传，要由容器转。#458 用真工具比了 121 个文件（各种标签、XMP、Raw profile、irot、imir 的组合），都与同样像素的普通 PNG 一致。
+  - 没测：macOS 14、15 和 Intel 的实际运行，自选模型，AVIF、HEIC 序列。
+  - 所以 #295 的错（F1 到 F3）全在场没有经过转向、镜像、拉直和裁剪，不在 EXIF；旧的深度缓存除了这两种都没有转错，旧条目失效是因为键换了、空间要声明。
 
 ### 4.6 两种旋转和画板转横竖
 
@@ -734,26 +767,30 @@ export function placementForField({ fw, fh }, s1), stableHash(value);
 
 ```js
 resolveArtboard(doc, env) => Layout
-// env = { renditions: { [sid]: { w, h } }, exif: { [sid]: Exif }, profile /* 水印档案 */, measure /* DOM 量字 */,
-//         resources /* 已加载的 logo 图、字体、机模图 */, sample /* 取某个图片图层 plain 的明暗，给自动配色 */ }
-// Layout = { R3, size: { w, h } /* R */, pxPerR, boxes: { [nodeId]: { quad, matrix } }, resolved: { [instanceId]: Node[] },
-//            pad /* 解析后的 */, bands, key }
+// env = { measure /* DOM 量字，唯一必给的 */, renditions: { [sid]: { w, h } }, exif: { [sid]: Exif }, profile /* 水印档案 */,
+//         registry /* 相机 logo 表 */, logoImage(need | ref) /* 已加载的 logo 图 */, label: { [sid]: string }, pictureSize(source),
+//         hasGlyph(family, char), sampleBase(rect /* R */) /* 画板那一块的明暗，给照片上的文字 */,
+//         version /* 表或上面哪个函数的回答会变时就变 */ }
+// Layout = { size: { w, h } /* R */, pad /* 解析后的 */, bands, boxes: { [nodeId]: { quad, matrix } }, resolved: { [instanceId]: Node[] },
+//            texts /* 有绑定的文字的内容 */, mockups /* 机模的几何和定下来的参数 */, driver, photo: { sid, box, toS1n, unit },
+//            sids, derivedFill, R3, pxPerR /* 渲染件未知时为 null */, key }   // 全是普通数据
+// 今天还没有调用方：编辑器 D4 接，测试和 docFromLegacy 在用
 ```
 
 步骤：
-1. 每个图片图层：`makeFrames(geometry, renditions[sid])` 得到 W3、H3。
+1. 每个图片图层：`makeFrames(geometry, …)` 得到 W3、H3，照片的形状取 `source.s1Aspect`，不取渲染件（2200 px 预览的宽高取过整，用它排版会随分辨率挪动）。渲染件只给 `R3` 和 `pxPerR`。
 2. R：贴合画板取主图的 R3 = min(W3, H3)，主图框为 `(W3/R3, H3/R3)`；固定画板取画板短边为 1。
-3. 贴合目标的外框：目标是主图时就是主图框；目标是带机模的实例时，按机模的布局函数（今天的 `render/mockupLayout.js` 的 `mockupLayout`、`mockupBodyPad`）在主图框外加机身，得到外框、屏幕矩形，以及模板「带状区域」用的边界（今天的 `bandPx`：机身之外的留白，不是机身本身）。
-4. 留白：`pad`（R）加在外框外；有 `aspect` 时把窄边均匀补宽（今天 `imageMath.js` 的 `resolveCanvasPad` 的规则，已核对它存在）。得到画板尺寸和主图框的位置。
+3. 贴合目标的外框：目标是主图时就是主图框；目标是带机模的实例时，按机模的布局函数（今天的 `render/mockupLayout.js` 的 `mockupLayout`、`mockupBodyPad`）在主图框外加机身，得到外框、屏幕矩形，以及模板「带状区域」用的边界（今天的 `bandPx`：机身之外的留白，不是机身本身）。目标被隐藏时没有相机，外框和 `pxPerR` 的上限都不算它。只解析主图的边框：`slots.photo` 指向别的图片的实例、`collage@1`（U5）解析成空。
+4. 留白：`pad`（R）加在外框外；有 `aspect` 时把窄边均匀补宽（`imageMath.js` 的 `resolveCanvasPad`，固定按 2000 px 的短边算：它没有留白时把差一个像素以内的当作已经符合，直接用预览的尺寸，结果会随分辨率变）。得到画板尺寸和主图框的位置。
 5. 节点，按 children 顺序：
-   - 带 Place 的：参照框是父框（画板，或 clip 组的框）；外接框按内容量（文字用 `measure`，图片用 `width` 或 `height` 和内容比例，`wash` 铺满父框）；位置按 `placeAxis`；`rotation` 绕中心。
-   - 实例：按组件的 `format` 解析（7.3），再按元素键合并 `overrides`、去掉 `hidden`；有位置覆盖的元素用覆盖里的钉边。解析出的屏幕、格子框里放插槽引用的图片（4.3 的贴合或格子放置）。
-   - 附着节点：经父图片的矩阵投影（`doc/projectLayers.js` 的 `projectAttached`，上一版的 `projectPhotoLayer`）。
-6. 导出尺寸：`pxPerR`（3.3），画板像素 = 各边留白先各自取整，再加上主图的整数尺寸（`rasterize(frames, 1).size`），保证 `native` 时主图一比一画上去（e2e 111）。
+   - 带 Place 的：参照框是父框（画板，或 clip 组的框）；外接框按内容量（文字在 1920 px/R 上用 `measure` 量，量大小写转换之前的字，与用户模板的钉边同一做法；图片用 `width` 或 `height` 和内容比例，没有尺寸的图片是一个点；`wash` 铺满父框）；位置按 `placeAxis`；`rotation` 绕中心。
+   - 实例：按组件的 `format` 解析（7.3，`doc/resolveInstance.js`），再按元素键合并 `overrides`、去掉 `hidden`；有位置覆盖的元素用覆盖里的钉边；没有 `place` 的解析节点在插槽的照片上。屏幕、格子框里放插槽引用的图片（4.3 的贴合或格子放置）。
+   - 附着节点：经父图片的矩阵投影（`doc/projectLayers.js` 的 `projectAttached(node, { frames, toTarget, target })`，`toTarget` 是 M(S3 → 目标 px)，给出的位置和尺寸是 `drawLayersOnCanvas` 要的形状，`wash` 给 `overlayRect`）。
+6. 导出尺寸：`pxPerR`（3.3；`resolveArtboard` 只算到这里，下面的取整归 R2），画板像素 = 各边留白先各自取整，再加上主图的整数尺寸（`rasterize(frames, 1).size`），保证 `native` 时主图一比一画上去（e2e 111）。
 
 性质：
 - 是文档加环境的纯函数，按 `layoutKey`（5.1）缓存；排版本身不是撤销的一步。
-- 资源齐了才同步可算。今天重新排版是异步的，要等 logo、字体和机模图（`loadLogos`、`ensureFrameFontsLoaded`、`prepareMockup`、`ensureLogos`，读代码报告）；`env.resources` 缺什么由 `needsResources(doc)` 列出，加载完再排。
+- 资源齐了才同步可算。今天重新排版是异步的，要等 logo、字体和机模图（`loadLogos`、`ensureFrameFontsLoaded`、`prepareMockup`、`ensureLogos`，读代码报告）；要用哪些 logo 和字体由 `needsResources(doc, env)` 列出（不管加载没有；一行文字的字体连它顶替上一行时的字体一起列），加载完再排。logo 没加载完就排出来的文档不能拿去迁移（缺 logo 的元素会变成重复的节点，D4）。
 - 裁剪拖动时只显示这张图的工作区（裁剪模式），「完成」时才重排（13.3 第 4 项）；转向、改留白、换比例、换机模、换相机、换模板立即重排。
 - 钉边是真相、框是算出来的：裁进去再裁回来，排版逐位相同（单测）。
 - 单位：内置模板的元素尺寸以 `layoutRef = 1.5 × 短边`（乘 `adjust.margin`，编辑器里固定）为单位，带机模的取 `max(1.5 × 短边, 相机图的 layoutRef)`，用户模板 v1 以短边为单位（已核对 `render/frameRender.js` 的 `layoutRef`、`geometry()`、`templateLayoutUnit` 与 `frameUserTemplates.js`）。解析器把它们换成节点的 R/1920 尺寸字段。
@@ -761,7 +798,7 @@ resolveArtboard(doc, env) => Layout
 ### 4.8 规则（堵住这一类 bug）
 
 1. 旋转只在等比像素空间里做；各向异性缩放只出现在 `placement` 里，并在任何旋转之前相乘（F3）。
-2. D4 命令在同一次 reducer 里改写裁剪框：中心经 `d4MapNorm`，`d4SwapsAxes` 时宽高互换，`angle ← angle · d4Det(g)`；贴纸选区随 geometryKey 变化清掉；附着节点和派生栅格住在 S1，不需要改写（F9、F1）；画板上的节点住在 A，靠钉边重排，也不改写。
+2. D4 命令在同一次 reducer 里改写裁剪框：中心经 `d4MapNorm`，`d4SwapsAxes` 时宽高互换，`angle ← angle · d4Det(g)`；贴纸选区在转向、镜像、改角度时清掉（改裁剪不清，5.4）；附着节点和派生栅格住在 S1，不需要改写（F9、F1）；画板上的节点住在 A，靠钉边重排，也不改写。
 3. 镜像按钮作用在 S2（屏幕）轴（N1）。
 4. 任何使用方都从 `makeFrames` 和 `resolveArtboard` 拿几何；`buildTransformedCanvas`、`cutRotatedCrop`、`getContentDims`、`cropRectToPixels`、`getOutputDimensions`、散用的 `resolveCanvasPad` 和 `mockupOutputScale`、`saveImage` 里的 `contentSrc` 变成薄包装或删除（F11）。
 5. 取整：角度为 0 时画布与 sharp 都用 `boxToPx`（N9；它把超出照片的框移回来，今天 sharp 和 `regionToPixels` 是截短、画布留透明列，所以采用它的 PR（R2、`crop_assets`、R3）就是行为变化，PR 里要写）；角度不为 0 时 `sharpLattice` 先按 `rotatedBounds` 算出 sharp 的整数 `extract`，再反推画布用的框心 `centreS2 = (W2/2, H2/2) + R(-angle)·(left + cw/2 − bw/2, top + ch/2 − bh/2)`，两条路径采样同一网格（F17）。这条公式的前提（libvips 把照片中心放在旋转外接框正中）经 PR1 对真实 sharp 实测**不成立**：420 例里用它算出来的框心最多差 1.20 px，按「像素下标加取整后的框原点」算最多差 0.008 px；`centreS2` 以 `shared/editGeometry.mjs` 的 `sharpLattice` 为准，`extract` 的整数与今天 saveFile 相同，但有两处例外：框心正好落在半像素上时取整可能差 1 px（居中的裁剪会碰到，约 4.8%），贴边的拉直框（悬出不超过 5e-4 × 短边）最多差约 2.5 px。今天的 `saveImage`、`regionToPixels` 先把框取整再调 `cutRotatedCrop`，所以它绕的是取整后的框心，和 `photoMatrix` 最多差约 1 px（F17）。切片的整数区域嵌进同一网格（6.5）。
@@ -784,8 +821,8 @@ sourceKey(L)      = renditionKey（source 源）| sha1（asset、blob、library�
                     | 品牌 logo、机模：解析后的资源身份 sha1(注册表条目 id | 文件 hash) 加 tint，不是 logoRef 或 "auto" 本身
                     // 一个 logoRef 最终是哪张图取决于 bind 那张图的 EXIF（厂商、机型）和应用里的 logo 偏好（7.5），
                     // "auto" 的机模同理；只拿 logoRef 当键，粘贴编辑、批量套边框时缓存里的 logo 会串到别的照片上
-modelKey          = 内置 "bundled:<文件名>:<DEPTH_MODEL_VERSION>"；自选 sha1(realpath(模型包) | 包内每个文件的 (相对路径, size, floor(mtimeMs)))   // F29
-depthKey(sid)     = sha1(DEPTH_PIPELINE_VERSION = 2 | renditionKey | modelKey)
+modelKey          = 内置 "bundled:<文件名>:<DEPTH_MODEL_VERSION>"；自选 "custom:" + sha1(realpath(模型包)，包内每个文件的 (相对路径, size, mtime))   // F29
+depthKey(sid)     = sha1(DEPTH_PIPELINE_VERSION = 2 | renditionKey | modelKey)   // 主进程，electron/ipc/depth.js
 geometryKey(L)    = stableHash(L.geometry)
 adjustKey(L)      = stableHash(L 启用的 adjustments 去掉 id 和 lut.name，LUT 带文件 hash；
                                带 mask 的项把 MaskRef 换成被引用蒙版的派生键（depthKey 等）加它的参数（feather、invert、z）)
@@ -794,49 +831,55 @@ preLutKey(L)      = 同上，只取第 5 槽之前的启用调整（今天为空
 contentKey(L)     = sha1(L.process | sourceKey | geometryKey | adjustKey | scaleTier)     // plain：几何加调整、不带子节点
 contentKey0(L)    = sha1(L.process | sourceKey | geometryKey | preLutKey | scaleTier)     // LUT 之前：LUT 缩略图底图
 finishedKey(L)    = sha1(contentKey | stableHash(L.children 去掉 id) | 被引用蒙版的派生键与参数 | 照片上的模板元素的解析结果)
-layoutKey         = stableHash(画板的 size、fill、export；实例的 component、params、overrides、hidden；各图片图层的 S3 尺寸；
-                               绑定用到的 EXIF；水印档案的作者名；字体与 logo 资源是否就绪)
+layoutKey         = stableHash(画板的 size、export.scale、driver、底色是不是派生的；所有节点（带 id）去掉调整、蒙版、style、名字、锁定、不透明度等
+                               不影响位置的字段；整个 components；各源的 s1Aspect；env 的 renditions、exif、profile、label、version)   // doc/layout.js
 ```
 
-键里不带任何 `id`：粘贴后 id 不同、改 LUT 的显示名都不该让缓存失效。内置模型不用 mtime（应用每次更新都会改 mtime）；今天的键只取 `path.basename(modelPath)`（已核对 `electron/ipc/depth.js`），所以同名模型会撞键（F29，PR0c）。图片组的渲染只在子节点用到的字体加载完、贴纸图片解码完、需要的深度场就绪之后才入缓存，所以键里不带字体状态。
+键里不带任何 `id`：粘贴后 id 不同、改 LUT 的显示名都不该让缓存失效。唯一的例外是 `layoutKey`，排版结果的框按 id 取；`env.version` 代表 logo 表和 `env` 里的函数，资源就绪也靠它。去 id 用 `editDocument.withoutIds`：它去掉文字的 `bind.from`，但留着 logo、机模的 `source.bind`，所以 `sourceKey` 仍要把它解析成实际的资源。内置模型不用 mtime（应用每次更新都会改 mtime），换模型文件时升 `DEPTH_MODEL_VERSION`，单测把它和下载清单里的 `dirHash` 绑在一起。图片组的渲染只在子节点用到的字体加载完、贴纸图片解码完、需要的深度场就绪之后才入缓存，所以键里不带字体状态。
 
-### 5.2 派生数据仓库：`derived/derivedStore.js`（同上一版）
+### 5.2 派生数据仓库：`derived/derivedStore.js`（已做，PR2b）
 
 ```js
-createDerivedStore({ maxEntries, maxBytes }) => {
-  get(key) => { status: "missing" | "pending" | "ready" | "error", value, error },
-  ensure(key, compute) => Promise<value>,   // 按键去重；结果只存进自己的键
+createDerivedStore({ maxEntries, maxBytes, bytesOf }) => {
+  get(key) => { status: "missing" | "pending" | "ready" | "error", value, error },   // 没变之前是同一个对象
+  ensure(key, compute, { force }) => Promise<value>,   // 按键去重；结果只存进自己的键；force 重算期间旧值还在
+  put(key, value, since) => boolean,                   // 存一个在别处算好的值；since 之后仓库清过就不存
   subscribe(listener) => unsubscribe,
-  evict(predicate),
+  evict(predicate), clear(), generation, bytes,
 }
 ```
-使用方只显示「当前键」下的条目：照片 A 的慢推理完成时落在 A 的键下，永远画不到照片 B 上（F24 的通用解）；缓存查找（`checkOnly`）和之后的解码也走 `ensure`。PR1b 的 ROI 栅格、R1 的 plain 预览缓存先各自带一个小 LRU，PR2 引入仓库后并进来。
+使用方只显示「当前键」下的条目：照片 A 的慢推理完成时落在 A 的键下，永远画不到照片 B 上（F24 的通用解）；缓存查找（`checkOnly`）和之后的解码也走 `ensure`。
+
+- 超过上限时先丢最久没用的；正在算的和刚存进去的不丢。`bytesOf` 抛错时这个键记为错误、旧值留着，给不出有限数的不计大小。
+- `useSceneDepth` 的仓库在编辑器关闭时清空。关闭时还没算完的深度不再显示（磁盘上的图留着），重新打开按「生成」，接上还在跑的那次或直接命中。「这张照片上一次显示的场」按一次停留记，不按照片记。
+- ROI 栅格（LRU 256 MB）和 plain 预览（`render/plainPreview.js`，裁好的图 64 MB，外加一张混好的）各自带缓存，没有并进来（可选的 PR2c）。
 
 ### 5.3 深度
 
 - 每个源一份深度场：深度是图片图层的**源**上的派生数据，图层自己只存 `masks` 里的 `{ kind: "depth", feather, model }`。
-- 计算（同上一版）：主进程 `workspace:compute-depth` 收 `{ sourcePath, checkOnly, force }`，`sourcePath` 是当前编辑用的渲染件，返回 `{ outputPath, width, height, space: "S1", renditionKey, modelKey }`。缓存文件 `<userData>/depth-cache/<depthKey>.png`，元数据写进 PNG 的 tEXt 块（今天 `pruneToBudget` 只统计和删除 `*.png`，已核对，旁边多一个 `.json` 就永远删不掉）；没有元数据的旧条目视为未命中；解析工具输出时找带前缀的那一行 JSON（今天固定取 `lines[1]`，已核对）。
-- 放置：`placement = S(W1/fw, H1/fh)`。
-- alpha：`buildDepthAlphaMask` 的循环不变，在 FIELD 空间里按 (depthKey, z 取 3 位小数, feather) 算并缓存。
-- 投影：`projectDepthAlpha(alpha, placement, matrix, size, clip)`（新文件 `render/depthProjection.js`）：画布先填白（clip 外 = 在前），再在 clip 里 `setTransform(matrix · placement)` 画 alpha。目标：
+- 计算（PR2a，`electron/ipc/depth.js`）：主进程 `workspace:compute-depth` 收 `{ sourcePath, checkOnly, force }`，`sourcePath` 是当前编辑用的渲染件，返回 `{ outputPath, cached, width, height, space: "S1", srcW, srcH, renditionKey, modelKey, depthKey }`（width、height 是场的，srcW、srcH 是正立照片的）。`checkOnly` 没命中时 `outputPath` 为 null、键照给；`rendition-info` 给不出这个文件时 `checkOnly` 返回 null，否则报错。照片的形状和工具说的对不上时拒绝这张图。
+- 缓存文件 `<userData>/depth-cache/<depthKey>.png`，元数据 `{ v, space, srcW, srcH, renditionKey, modelKey }` 写进 PNG 的 tEXt 块（`pruneToBudget` 只统计和删除 `*.png`，旁边多一个 `.json` 就永远删不掉）；没有元数据、写了一半的条目视为未命中。先写临时文件再改名，同一个键同时只跑一次；启动时删掉 10 分钟以上的 `.tmp`。
+- 放置：`placement = S(W1/fw, H1/fh)`。实现里场的最外一圈像素各多铺一格（`buildDepthOcclusion` 出 `(fw+2) × (fh+2)`，`depthPlacement` 相应平移一格），照片边缘落在目标的两个像素之间时不会和空白混色。
+- 遮挡量（`buildDepthOcclusion(field, z, feather)`）：在 FIELD 空间里算每个像素遮掉多少，按 (z, feather) 缓存在场对象上，每个场最多留 8 份。
+- 投影（`render/depthProjection.js`）：不先填白，而是用 `destination-out` 把被遮的部分从图层上挖掉，clip（内容矩形）之外不碰，所以保存不需要一张输出大小的遮罩画布。`applyDepthOcclusion` 直接作用在图层画布上；`projectDepthMask` 给 CSS 用，白底上挖同样的部分；`drawDepthField` 画调试图。clip 是整个内容矩形：机模「填满」时相机机身下面、照片圆角外面的部分照样遮挡图层。目标：
   - 渲染计划（R2 起）：附着节点在父图片的图片组栅格里合成（S3 框；子节点超出时按 13.3 第 26 项扩到它们的外接框，6.2），`matrix = M(S1→S3)`（目标尺度）加栅格的偏移，clip 是 S3 的内容框（框外 = 在前）。父图片连同子节点再按放置矩阵画上画板，所以遮罩自动跟着图层在画板上的位置。
-  - 画布预览（R5 之前由 DOM 画图层）：`View(A) · M(S3→A) · M(S1→S3)`。没有留白时 `M(S3→A)` 只是缩放（裁剪结果视图，PR1b），有留白时是留白平移加 `outScale`（今天的合成视图）。遮罩画布按 S3 比例、长边上限 1024，CSS `mask-size: 100% 100%`。这一段就是主图的放置矩阵，是永久代码，PR2 一次写对两种视图。
-  - 今天保存时的 `saveImage.buildOutputDepthMask`：PR2 改成在 S3 里投影，留白一侧照旧填白（在前）。
+  - 画布预览（R5 之前由 DOM 画图层，`depthMaskForView`）：从输出视图（`outputView`，不含平移缩放）取矩阵，等于 `M(S3→A) · M(S1→S3)` 放到遮罩上；没有留白时 `M(S3→A)` 只是缩放，有留白时是留白平移加 `outScale`。遮罩长边最多 1024：有留白、比例或机模时就是 1024（留白的边要清楚），没有时每个场像素给 2 px。CSS `mask-size: 100% 100%`，用 `"medium"` 平滑（保存和调试图用 `"high"`）。这一段就是主图的放置矩阵，是永久代码。一张遮罩连编码约 7 ms（24 MP、有留白，实测），所以遮罩 URL 跨几何留最近 `max(16, 2 × 图层数)` 张。
+  - 保存（`saveImage` 的 `hideBehindPhoto`，`depthMatrixForOutput`）：在图层画布上按 `M(S1→S3)` 加内容矩形挖。
   - 深度调试图（在裁剪窗口里的 CSS 旋转容器里面）：`M(S1→S2)`。
-  - 投影缓存键：(alphaKey, 矩阵取 1e-4, 尺寸)。
+  - 遮罩的键：照片归一化坐标的矩阵取 1e-4（先取到 1e-6，免得浮点误差决定进位）、尺寸、clip，再加 z。
 - 画板上的节点永远在前：遮挡只发生在图片组里。
-- 渲染件切换（F25，RAW 进 LUT 工具时换成中性渲染）：新的 renditionKey 先查缓存；未命中且两份 S1 宽高比相差 < 0.5%，把场挪到新键下继续用（S1n 相同）；否则清掉。
+- 渲染件切换（F25，RAW 进 LUT 工具时换成中性渲染）：新的 renditionKey 先查缓存；未命中且两份 S1 宽高比相差 < 0.5%，继续用原来的场（S1n 相同）；否则没有（`state/sceneDepthModel.js` 的 `pickDepthField`）。文件在打开期间被换掉时，「生成」提示关掉重开，不把新文件的深度套在旧画面上。
 
-### 5.4 贴纸检测（同上一版，改成「选中的图片图层」）
+### 5.4 贴纸检测（PR3 已做；今天对照片做，以后改成「选中的图片图层」）
 
-- 抠贴纸是对选中的图片图层（默认主图）做的动作。选区 `{ cx, cy, w, h }` 在这个图层的 S2n，跟随 `angle`，与裁剪框同语义，可以超出裁剪框（拍板第 10 项），所以贴纸工具用工作区视图 W。
-- 输入：渲染端用计划的 `{ kind: "layer", stage: "geometry", region }` 目标（PR3 先是同逻辑的 `render/renderPhotoRegion.js`）渲染一张不含任何调整的栅格，长边上限 4096，`encodeCanvas` worker 编成 PNG，经 `api.stickerDetect({ pngBytes })` 送进主进程；主进程写成 scratch 目录里的 `input.png` 再跑 `extract-sticker`，不再调用 sharp 的 `metadata()`、`extract()`（F5、F26）。没有选区时输入是这个图层的裁剪框（F6）。
-- 选区在 (itemKey, renditionKey, geometryKey) 变化时清掉（F27）。
+- 抠贴纸是对选中的图片图层（默认主图）做的动作。选区 `{ cx, cy, w, h }` 在这个图层的 S2n，跟随 `angle`，与裁剪框同语义，可以超出裁剪框（拍板第 10 项），不能超出照片：拖到转过的照片边上为止，空角会让 Vision 把整张照片当主体。所以贴纸工具用工作区视图 W。没有选区而有裁剪时，裁剪框外压暗，没有框线和手柄。
+- 输入：渲染端用 `render/renderPhotoRegion.js`（R2 起是计划的 `{ kind: "layer", stage: "geometry", region }` 目标）渲染一张不含任何调整的栅格，长边上限 4096，`encodeCanvas` worker 编成 PNG，经 `api.stickerDetect({ pngBytes })` 送进主进程；主进程写成 scratch 目录里的 `input.png` 再跑 `extract-sticker`，检测这条路不再用 sharp（F5、F26）。没有选区时输入是这个图层的裁剪框（F6）。角度为 0 且不缩小时逐像素照抄；缩到 4096 时每条边按自己的取整各伸缩不到半个像素，正好是整个框。一边不到 32 px 时渲染端先用用户的语言提示，主进程再按 PNG 头查一次。
+- 选区在换照片、换解码的图（RAW 换渲染件、重新打开）、转向、镜像、改角度时清掉，撤销也不带回来（F27）；改裁剪和滚轮不清。键是 (itemKey, 解码的图, orient 加 angle)，不看 renditionKey 和整个 geometryKey。
 - 新、可选（13.3 第 15 项）：「放成图层」把抠出来的主体作为这张图的附着图片图层，放在原位：需要抠图在输入里的外接框（`extract-sticker` 报告了遮罩外接框，读代码报告）和 S2n → S1n 的换算（`editGeometry` 已有）。这样不用深度，主体也能压住文字。
 
 ### 5.5 LUT（同上一版 4.5，改成「这个图片图层」）
 
-- 预览：在这个图层的 `previewSource`（S1，长边 ≤ `PREVIEW_MAX_EDGE = 2200`）上调色，按 (renditionKey@preview, preLutKey, lut.id, hash) 缓存，强度在绘制时用透明度混合（同今天 `useLutTool`，已核对）。
+- 预览：在这个图层的 `previewSource`（S1，长边 ≤ `PREVIEW_MAX_EDGE = 2200`）上调色，按 (renditionKey@preview, preLutKey, lut.id, hash) 缓存，强度在绘制时混合：无边框的视图是调过的图按透明度盖在原图上，画板的预览（`renderContent.mixContent`，R1）把两张裁好的图按比例相加，半透明的像素保住自己的透明度；前者在半透明像素上会偏（梳理文档 N22，R4 统一）。
 - 导出：几何后调色（同今天 `saveImage` 的顺序），浮点混合强度。剩下的差别按 F31 属于预期近似，由一致性测试的容差覆盖。
 - LUT 缩略图显示这个图层裁剪后的内容（拍板第 8 项；PR1b 先切到裁剪，R4 起底图是 contentKey0）。
 - 多个图片图层各调各的：导出时每个有 LUT 的图层一遍整幅调色（预览按 contentKey 缓存）；拼图格不能调色（13.3 第 10 项）。
@@ -851,11 +894,11 @@ createDerivedStore({ maxEntries, maxBytes }) => {
 | 自动配色：画板文字的 `autoColor`（今天 `useFramePlacement` 的 `photoLightness`、`marginLightness`、`adaptFrameColors`）；照片上模板文字的黑白（`frameRender` 的 `sampleLuminance`） | 插槽图片的 plain |
 | 机模「叠放」布局的显示屏（Ref）、模板缩略图、切片缩略图 | 图片组的渲染 |
 
-取色只需要很小的副本（`PALETTE_SAMPLE = 28`，已核对 `render/frameBackdrop.js`），但要先平均再取样：直接缩到 28×28 时画布只读大图里的几个像素，噪点多的高像素照片在预览和导出里会取出不同的颜色，#454 已改成先平滑缩到 280×280、再按 10×10 的块平均（Pe，独立小修，不等 R1）；模糊背景的工作副本至少是输出宽的 `min(1, 10/radius)` 倍（radius = blur% × 0.08 × 短边），或者直接从全分辨率 plain 取，导出像素才和今天一样（同上一版）。全分辨率保存时不同时留两张整幅栅格：先得到 plain，缩出取样用的副本，再在同一张画布上画子节点。
+取色只需要很小的副本（`PALETTE_SAMPLE = 28`，已核对 `render/frameBackdrop.js`），但要先平均再取样：直接缩到 28×28 时画布只读大图里的几个像素，噪点多的高像素照片在预览和导出里会取出不同的颜色，#454 已改成先平滑缩到 280×280、再按 10×10 的块平均（Pe，独立小修）。还剩一处：颜色按色相挑，两种色相差不多强时预览可能挑了文件里的另一种，清晰的栅格到了以后又可能换一种（噪点多的照片上 484 例里 10 例）。模糊背景的工作副本至少是输出宽的 `min(1, 10/radius)` 倍（radius = blur% × 0.08 × 短边），或者直接从全分辨率 plain 取，导出像素才和今天一样（同上一版）。全分辨率保存时不同时留两张整幅栅格：先得到 plain，缩出取样用的副本，再在同一张画布上画子节点。
 
 ### 5.7 缩略图
 
-- 模板缩略图：在小尺寸的画板上解析这个组件，主图用小尺寸的图片组渲染、取样用小尺寸的 plain；键 (finishedKey, 组件 id 与版本, exifKey, 画板设置)。缩略图就是套用后的样子，裁剪、拉直、LUT、照片上的字都与导出一致。今天的缩略图从未调色、未拉直的整幅预览切裁剪，带 `cropKey` 量化和 200 ms 防抖（读代码报告）；裁剪拖动时缩略图不用跟，「完成」后按新键重算，防抖可以删。
+- 模板缩略图：在小尺寸的画板上解析这个组件，主图用小尺寸的图片组渲染、取样用小尺寸的 plain；键 (finishedKey, 组件 id 与版本, exifKey, 画板设置)。缩略图就是套用后的样子，裁剪、拉直、LUT、照片上的字都与导出一致。R1 起缩略图从调过色、拉直过的 plain 预览画，键是 `usePlainPreview` 的 `layoutKey`（几何取到约 1/10 万，滚轮缩放的浮点误差不重做）加 EXIF，等选中的 LUT 调好色再做，裁剪变动合并到停下来；还不画照片上的字（R2 之后），每次重进边框工具都会重做一遍（`listFrameTemplates` 每次给新数组，R1 之前就这样）。
 - LUT 缩略图：contentKey0 的 280 px 底图，逐个 LUT 调色。
 - 目录里输出文件的预览：sidecar 在注册时生成；覆盖同一路径时输出指纹变了就强制重新生成（N7）。
 
@@ -865,7 +908,7 @@ createDerivedStore({ maxEntries, maxBytes }) => {
 |---|---|---|
 | 文件被替换或 EXIF 被改写 | renditionKey | 这个源的派生全部未命中；文档照样能用，`fingerprint` 提示变化 |
 | RAW 渲染件切换 | renditionKey | 内容类重算；深度按 5.3 查找、挪用或清掉 |
-| 转向、镜像、拉直、裁剪某个图片图层 | 它的 geometryKey | 它的 plain、图片组渲染重算；是主图时 layoutKey 也变（重新贴合、重排）；深度场不动；贴纸选区清掉 |
+| 转向、镜像、拉直、裁剪某个图片图层 | 它的 geometryKey | 它的 plain、图片组渲染重算；是主图时 layoutKey 也变（重新贴合、重排）；深度场不动；贴纸选区清掉（只改裁剪时留着，5.4） |
 | 调 LUT 或其他调整 | 它的 adjustKey | 它的 plain、图片组渲染重算；派生底色、自动配色跟着变 |
 | 改附着节点 | finishedKey | 只重算这个图片组 |
 | 改画板、实例、画板上的节点 | layoutKey | 只重排和重画画板；图片的 plain 不动 |
@@ -919,7 +962,7 @@ ResolvedMask = { ref, key, params, matrix /* 蒙版栅格 px → S3 px，派生�
 
 1. 内容：源经 `source.matrix` 重采样到这个图层的 S3 栅格（`exactBlit` 时整数拷贝；只有 D4 时沿用 `buildTransformedCanvas` 的两步，先转出整幅再整数裁切，保住 e2e 111 的逐像素比较；有角度时单矩阵一次重采样）。
 2. 调整：按 3.6 的槽位执行 `adjust`。这时的栅格就是 plain。
-3. 子节点：照片上的模板元素（scrim 等）先画，然后按顺序画附着节点，不调色；带 `occlusion` 的节点乘投影后的蒙版（今天只有深度，`destination-in`），蒙版在 S3 内容框外是「在前」。子节点超出 S3 时，按 13.3 第 26 项不裁：图片组的栅格扩到 S3 与子节点外接框的并集，plain 画在其中的偏移处（以后加了 `clipChildren` 开关并打开时，栅格就是 S3）。这时的栅格就是图片组的渲染。
+3. 子节点：照片上的模板元素（scrim 等）先画，然后按顺序画附着节点，不调色；带 `occlusion` 的节点按投影后的蒙版挖掉被遮的部分（今天只有深度，`destination-out`，5.3），S3 内容框外不挖。子节点超出 S3 时，按 13.3 第 26 项不裁：图片组的栅格扩到 S3 与子节点外接框的并集，plain 画在其中的偏移处（以后加了 `clipChildren` 开关并打开时，栅格就是 S3）。这时的栅格就是图片组的渲染。
 4. 合成到父节点：先画阴影（`style.shadow`，在框外），再按 `style.radius` 圆角裁切 plain（圆角只裁照片本身，不裁子节点，同今天 `saveImage` 的 `clipToPhoto` 之后才画图层），乘 `opacity`，经 `place` 画上去。`place` 是整数平移且缩放为 1、没有旋转时整数拷贝（`native` 导出的主图就是这样，保住「原样字节」）。
 
 ### 6.3 组和实例的合成
@@ -956,7 +999,7 @@ Executor = {
 ### 6.6 预览与导出一致
 
 - 同一份计划：预览是 `view` 目标，导出是 `export` 目标，执行器相同。
-- R4 之前预览底图是今天的画布加 CSS（R1 起边框底图由 `composeArtboard` 画，与导出同一函数）；R4 起底图由 `PlanCanvas` 画计划的 view 目标；R5 起文字、贴纸、蒙层也由执行器画，DOM 只留交互（6.7）。
+- R4 之前：没有边框时预览底图是今天的画布加 CSS；有边框时是 `components/ArtboardCanvas.jsx` 用 `composeArtboard` 画的一张画布，与保存、模板缩略图、`apply_frame` 同一函数（R1-a 合并了后三者，R1-b 换了预览）；R4 起底图由 `PlanCanvas` 画计划的 view 目标；R5 起文字、贴纸、蒙层也由执行器画，DOM 只留交互（6.7）。
 - 所有 DOM 元素的位置都由计划给出的框经同一个 View 矩阵换算。
 
 ### 6.7 必须保留 DOM 的部分（同上一版 5.3）
@@ -988,7 +1031,7 @@ Executor = {
 
 | format | `def` 是什么 | 元素尺寸单位 | 解析器 |
 |---|---|---|---|
-| `frame-builtin@1` | `FRAME_TEMPLATES` 里那一项，每个元素加 `key`（D1） | `layoutRef = 1.5 × 短边`；带机模的取 `max(1.5 × 短边, 相机图的 layoutRef)` | `resolveBuiltin`，移植自 `render/frameRender.js` 的 `buildFrameLayers` |
+| `frame-builtin@1` | `FRAME_TEMPLATES` 里那一项，每个元素有 `key` | `layoutRef = 1.5 × 短边`；带机模的取 `max(1.5 × 短边, 相机图的 layoutRef)` | `resolveBuiltin`（`doc/resolveInstance.js`），移植自 `render/frameRender.js` 的 `buildFrameLayers`；两份并存到 R2，单测逐字段对比 |
 | `frame-user@1` | 用户模板 v1 的内容 | 短边（`sizeS`、`heightS`、`pin.d`） | `resolveUser`，移植自 `frameUserTemplates.js` 的 `layersFromTemplate` |
 | `collage@1`（U5） | 拼图版式：归一化的格子，每格一个稳定的 `key`（今天的版式没有键，按下标生成 `"c<i>"`）；间距、外边距、圆角、边缘融合是实例的 `params.collage` | 画板短边（R） | `resolveCollage`，移植自 `src/components/collage/collageRender.js` 的 `computeCellRects`；解析出格子框，框里放 `slots.cells` 引用的图片（3.9） |
 
@@ -1001,22 +1044,22 @@ Executor = {
   2. 画板上已有的边框实例被替换（本版一个画板最多一个边框实例），用户自己加的画板节点、附着节点都保留（上一版 11.2 第 6 项，修 N16）；
   3. 模板给的默认值写进画板：`pad`（内置模板按 `layoutRef / R` 换成 R，带机模时 `layoutRef` 取相机图那一边的较大值；用户模板 v1 不换，3.9）、`aspect`、`fill`（`type: "solid"` 在读入时规范成 `kind: "solid"`，N18）、主图的 `style`，以及实例的 `params.mockup`；有机模时 `size.target` 设成这个实例的 id，没有机模时设回主图；
   4. 重排（4.7）。
-- 解析（`resolveInstance(instance, component, layout, env)`）：按 format 解析出节点（文字、logo 图片、`wash`、机模的相机图与屏幕 clip），每个节点带元素键；按键合并覆盖，去掉 `hidden`。
+- 解析（`resolveInstance(instance, component, layout, env)`）：按 format 解析出节点（文字、logo 图片、`wash`），id 是 `<实例 id>/<键>`，带元素键 `element`，logo 另带 `src`；按键合并覆盖，去掉 `hidden`。内置元素按对齐的那一边钉（纵向总是居中）；画板上的文字 `autoColor` 为 true，照片上的和用户定过颜色的为 false。没有 `place` 的节点在插槽的照片上。机模不解析成节点，是几何（`layout.mockups`，7.6），由 R1、R2 的画法用。
 - 挂在照片上的元素（`region: "full"` 的图内文字、模板画布的 scrim）解析成插槽图片的附着节点，画在用户附着节点之下：scrim 的位置与今天相同（今天编辑器、`frameRender.drawFrameBase`、`saveImage` 都把 scrim 放在照片之上、所有图层之下，上一版已核对）。图内模板文字与用户照片文字今天的先后取决于数组里的插入顺序：套模板时模板的层排在已有图层之后，之后再加的图层排在模板层之后（已核对 `EditorOverlay.jsx` 的 `setCanvasPreset`：`[scrim, ...cur, ...res.layers]`）。新规则统一放在用户的之下（13.3 第 9 项）。
-- 照片上的模板文字黑白自动（今天 `sampleLuminance`）从插槽图片的 plain 取样（5.6）。
+- 照片上的模板文字黑白自动（今天 `sampleLuminance`）从插槽图片的 plain 取样（5.6；今天的编辑器 R1 起取自 plain 预览）。
 
 ### 7.4 覆盖与重排（拍板第 17 项的新写法）
 
 - 重排的时机：主图「完成」裁剪、转向、改留白、换比例、换机模、换相机（EXIF 或 `params.mockup.id`）、换模板、换水印档案的作者名。不再有「再进入边框阶段」。
-- 用户改过的文字内容和样式按元素键记进 `overrides`，重排时保留；自动配色不算覆盖。
+- 用户改过的文字内容和样式按元素键记进 `overrides`（规则见 3.9），重排时保留；自动配色不算覆盖。改过字的文字保持模板给它的对齐边。
 - 拖动、缩放、旋转过的元素：记成位置覆盖（钉边），内容、样式、绑定照旧随模板；要不跟模板走就用显式的「分离」（13.3 第 5 项）。
 - 属性面板对一个实例显示：模板名、改过的元素（带一个点）、「恢复这一项」「全部恢复」「分离」。内置模板升了版本时（快照的 `version` 低于应用里的）显示「有新版本」，点了才换快照；不认识的元素键留着、不生效。
-- 「存为模板」把当前画板（留白、比例、底色、主图样式、机模）和画板上的节点（实例元素按解析后的结果、用户节点）存成用户模板 v1（今天 `templateFromLayers` 的算法：钉边由 `pinAxis` 求，尺寸 `sizeS = 值 / 1920`，因为 R 就是短边）。写模板时 `sizeS` 和样式里的原值都写，读时优先 `sizeS`，版本号不升（旧版应用只认自己的 `TEXT_SIZE_FIELDS`，会丢 `glowBlur`，PR0d）。库贴纸在模板里多记一个 sha1，`stickerPath` 照旧写，旧版应用读得懂。
+- 「存为模板」把当前画板（留白、比例、底色、主图样式、机模）和画板上的节点（实例元素按解析后的结果、用户节点），连同模板在照片上的元素，存成用户模板 v1（`doc/userTemplate.js` 的 `userTemplateFromArtboard`，经 `legacyFromDoc` 走今天的 `templateFromLayers`：钉边由 `pinAxis` 求，尺寸 `sizeS = 值 / 1920`，因为 R 就是短边；照片自己的相机存成 `"auto"`）。写模板时 `sizeS` 和样式里的原值都写，读时优先 `sizeS`，版本号不升（旧版应用只认自己的 `TEXT_SIZE_FIELDS`，会丢 `glowBlur`，PR0d）。模板的格式不变（库贴纸不另记 sha1），所以存出来和今天编辑器存的一样；写时去掉 `presetKey`（`cleanTemplates` 会把它写进文件，D1a）。
 
 ### 7.5 EXIF 绑定与 logo
 
 - 绑定（`bind`）读 `from` 的 EXIF，默认主图；只有多图时才需要选。`{author}` 来自应用的水印档案（设置 › 水印），没有作者名时模板里的作者行为空并折叠。
-- 品牌 logo：`brand-logo` 源，`logoRef` 照旧（`variant`、`kind`、`strict`、`color`、`scope`），`bind` 指向哪个图片图层的相机；用户在「相机 logo」里换的品牌、机型 logo 是应用级偏好（userData，已有），不进文档。我的 logo：`personal-logo` 源，`tint: { auto: true }` 时按身后的明暗挑黑白（今天 `placePersonalLogo`）。
+- 品牌 logo：`brand-logo` 源，`logoRef` 照旧（`variant`、`kind`、`strict`、`scope`），颜色在图层的 `tint` 里（3.5，`logoRef` 不带），`bind` 指向哪个图片图层的相机（`"driver"` 是主图；覆盖里的 `source.bind` 同样）；用户在「相机 logo」里换的品牌、机型 logo 是应用级偏好（userData，已有），不进文档。我的 logo：`personal-logo` 源，`tint: { auto: true }` 时按身后的明暗挑黑白（今天 `placePersonalLogo`）。
 - 自动摆放（`logoPlacement.placeLogo` 避开已占用的框、`swapLogo` 换 logo 时保持横条一端和字重）留作界面助手：在排版结果的画板框上算，输出钉边。
 
 ### 7.6 机模
@@ -1024,13 +1067,13 @@ Executor = {
 - `params.mockup = { id: "auto" | id, fit: "contain" | "fill", rotation: "auto" | 0 | ±90, layout: "screen" | "stack", reflection, exposure, radius }`，就是今天的 `canvas.mockup`。`"auto"` 按主图 EXIF 找相机（`mockups.js` 的 `resolveMockupSpec`、`mockupOfMaker`，已核对）；`rotation: "auto"` 在照片方向与相机屏幕方向不同时转 −90°。
 - 解析结果：相机图（图片图层，`mockup` 源）、屏幕 clip（圆角矩形来自机模数据的 `screen`）、反光（形状）。「屏幕」布局下屏幕里是插槽的主图，「叠放」布局下屏幕里是一个 `ref`。相机图的亮度是 `params.mockup.exposure`（今天按 2^stops 调相机图的亮度，显示参考），不是图片管线里的 `exposure` 调整。
 - 画板贴合实例（外框含机身），导出尺寸自动乘 `min(1, mockupOutputScale)`（3.3）。
-- 今天预览用 `components/MockupCanvas.jsx` 另画一套，「屏幕」布局下调过色的照片被藏起来（读代码报告，F12）；R1 起由 `composeArtboard` 画，与导出同一函数，`MockupCanvas.jsx` 删掉。
+- 预览里的相机由 `composeArtboard` 画在 `ArtboardCanvas` 上，与导出同一函数，显示屏里是调过色、拉直过的照片（R1；以前 `MockupCanvas.jsx` 另画一套，F12）。
 
 ### 7.7 派生底色、照片圆角和阴影
 
 - 「虚化」「照片取色」是画板的 `fill: { kind: "derived", from: 主图 }`，从主图的 plain 取样（5.6）；「改成可编辑」把当时的取色冻成渐变。
 - 照片圆角、阴影是主图的 `style`。第一次选照片类底色时自动设留白 0.08、圆角 15、阴影 45（今天 `EditorOverlay.jsx` 的 `onCanvasBg`，读代码报告），照旧，是同一步撤销里的命令。
-- 今天预览的 `components/FrameBackgroundCanvas.jsx` 既不调色也不拉直（F12）；R1 起删掉。
+- 预览的底色、阴影、圆角都在 `ArtboardCanvas` 上画，取样自调过色、拉直过的 plain（R1；以前 `FrameBackgroundCanvas.jsx` 和 CSS 画，既不调色也不拉直，F12）。边框面板的取色板跟着 plain，停下 150 ms 后更新（`state/useSettledPalette.js`）。
 
 ### 7.8 批量套用
 
@@ -1113,7 +1156,7 @@ Executor = {
 
 - 深度在图片的属性里：生成场景深度、正在推断、深度就绪重新生成；柔和；显示深度图；模型。
 - 图层面板里照片行有深度标记；附着节点行显示 z；把一个文字行拖进照片（或右键「附着到照片」）它就能被遮挡，拖出去就失去遮挡（U3；可撤销）。
-- 文字、贴纸的检查器里「深度位置」滑杆只在附着于有深度的图片时出现。画板上的节点没有这个滑杆（同今天的边框图层）。
+- 文字、贴纸的检查器里「深度位置」滑杆只在附着于有深度的图片时出现。画板上的节点没有这个滑杆（D4 去掉；今天边框里的 logo 和贴纸的检查器里有，能被遮挡，边框文字没有）。
 
 ### 8.8 拼图（画板 Collage；只排版，保留自己的界面）
 
@@ -1169,7 +1212,8 @@ viewMatrix(view, layout, stageSize) => Affine  // fit(stage, A 或 W) ∘ zoom/p
 
 ### 8.14 测试钩子与文案
 
-- 保留：`tool-<label>`、`data-layer-row`、`data-editor-section=<label>`、`data-frame-*`、`lut-*`、`split-*`，以及 R1 挪到新元素上的 `canvas[data-frame-background]`、`[data-frame-mockup][data-mockup-ready]`、`[data-frame-photo]`。
+- 保留：`tool-<label>`、`data-layer-row`、`data-editor-section=<label>`、`data-frame-*`、`lut-*`、`split-*`，以及画板画布（`ArtboardCanvas`）上的 `data-frame-background`、`data-frame-mockup`、`data-mockup-ready`、`data-artboard-tier`，照片窗口上的 `data-frame-photo`。
+- 后门（`editorTestApi.js`）：`getLayerMask(id)`（图层的遮罩，PR2b）、`getStickerSelection()`（PR3）、`getArtboard()`（画板画布的键、档位、尺寸、是否停稳，R1）；有边框时 `getRoi` 说的是画板上的照片取自哪张栅格，`sampleVisiblePixel` 取画板上那一点（机模「屏幕」布局下可能是相机），`sampleDisplayPixel` 为 null。
 - 新增：`insert-text`、`insert-frame`、`insert-sticker`、`insert-image`、`insert-shape`（U6），`layers-panel`、`artboard-row`、`data-layer-id`、`data-layer-kind`、`data-layer-depth`、`layer-visibility`、`layer-lock`、`instance-override`。
 - 所有新文案进 `src/i18n/locales/en/` 和 `zh-CN/`（功能自己的文案在 `features/*/renderer/locales/`）；中文不用破折号；`.afcatalog` 说「文件夹」。
 
@@ -1246,22 +1290,22 @@ recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不�
 
 通用要求（AGENTS.md）：每个 PR 在前一个合并后从 main 切出，不堆叠，一个分支一件事；在自己的 `.claude/worktrees/<名字>` 里做（不放 scratchpad），先链接 `node_modules`、`native/bin`、`native/exiftool`、深度模型；完成前跑 `npm run check` 和列出的 e2e（渲染端改动后先 `cd apps/desktop && npm run build`），PR 描述写明跑了哪些命令、输出是什么；新的用户可见行为都有 e2e；现有 spec 因有意的行为变化而改时在 PR 里说明，绝不为变绿放宽；改默认值或既有行为要在 PR 里明说；所有新文案进 `src/i18n/locales/en/` 和 `zh-CN/`；改了 Swift 工具要 `npm run build:native`（用 Xcode 工具链），改了主进程或 sidecar 要提醒重启 dev。
 
-新 e2e spec 写成 `NNN-名字.spec.js`，动手时取 main 上下一个空号（main 到 de991f80 时最大的号是 `122-agent-clients.spec.js`，已核对）。
+新 e2e spec 写成 `NNN-名字.spec.js`，动手时取 main 上下一个空号（main 到 1754154b 加 D1b 时最大的是 132，下一个 133；web 端最大的是 `e2e-web/06`，下一个 07）。
 
 ### 11.1 列表与依赖
 
 | 阶段 | PR | 一句话 | 依赖 |
 |---|---|---|---|
-| 0 独立小修 | PR0a | 拆图 Enter 守卫 `canExportSplit`（F16） | 无；要在 PR1b 之前 |
+| 0 独立小修（已做完） | PR0a | 拆图 Enter 守卫 `canExportSplit`（F16） | 无；要在 PR1b 之前 |
 | | PR0b | 机模叠放布局的圆角与阴影用 `outShort`（F15） | 无；要在 R1 之前 |
 | | PR0c | 深度缓存键（F29） | 无；要在 PR2 之前 |
 | | PR0d | 发光与贴纸阴影的尺寸换算，加 `sampleComposedPixel`（F13） | 无；要在 PR2、R1 之前 |
-| 1 核心与用户报告的问题 | PR1 | 共享几何模块与 `workspace:rendition-info`（纯重构） | 无 |
-| | PR1b | 不烘焙的「完成」、裁剪结果视图、ROI（已做完） | PR1、PR0a |
-| | PR2 | 深度跟随编辑（#295），有无边框都修 | PR1b、PR0c、PR0d |
-| | PR3 | 贴纸从渲染像素检测 | PR1b |
-| | R1 | 边框预览与导出同一套画法（画板合成函数） | PR1b、PR0b、PR0d |
-| 2 文档 | D1 | 文档模块、模板组件与适配器（界面不变） | PR1b |
+| 1 核心与用户报告的问题（已做完） | PR1 | 共享几何模块与 `workspace:rendition-info`（纯重构） | 无 |
+| | PR1b | 不烘焙的「完成」、裁剪结果视图、ROI（#461） | PR1、PR0a |
+| | PR2 | 深度跟随编辑（#295），有无边框都修（2a #458、2b #463；可选的 2c 没做） | PR1b、PR0c、PR0d |
+| | PR3 | 贴纸从渲染像素检测（#462） | PR1b |
+| | R1 | 边框预览与导出同一套画法（画板合成函数；R1-a #459、R1-b #465） | PR1b、PR0b、PR0d |
+| 2 文档 | D1 | 文档模块、模板组件与适配器（界面不变；D1a #460、D1b #467，已做完） | PR1b |
 | | D2 | 一份文档、一条撤销历史，视图移出 | D1、PR2、PR3 |
 | | D3 | 附着节点与 D4 命令 | D2 |
 | | D4 | 画板节点与模板实例：约束重排、覆盖、去掉角色字段 | D3、R1 |
@@ -1297,11 +1341,11 @@ recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不�
 | PR13 图层改为画布绘制 | R5 |
 | 新的 | U1 到 U4、U6（图层界面），U5（拼图存 recipe） |
 
-建议的合并顺序（不堆叠，所以是一条线）：PR0a 到 PR0d 随时 → PR1 → PR1b → PR2 → PR3 → R1 → D1 → D2 → D3 → D4 → U1 → R2 → U2 → R3 → R4 → R5 → RC1 → U3 → U4 → U6 → RC2 → U5。U1 紧跟 D4，是图层界面最早能看到的一步；如果想更早给人看，U1 可以先出一个只读版（只列图层树、选中），放在 D2 之后。U1 在 R2 之前合并，保存还走旧路径，所以 U1 对排序和隐藏有限制（见 U1）。
+建议的合并顺序（不堆叠，所以是一条线）：PR0a 到 PR0d 随时 → PR1 → PR1b → PR2 → PR3 → R1 → D1 → D2 → D3 → D4 → U1 → R2 → U2 → R3 → R4 → R5 → RC1 → U3 → U4 → U6 → RC2 → U5。U1 紧跟 D4，是图层界面最早能看到的一步；如果想更早给人看，U1 可以先出一个只读版（只列图层树、选中），放在 D2 之后。U1 在 R2 之前合并，保存还走旧路径，所以 U1 对排序和隐藏有限制（见 U1）。到 D1 都已合并，**下一步是 D2**。
 
 为什么是这个顺序：
 - PR1b 在 PR2、PR3 之前：「完成」先删掉整团烘焙代码，深度和贴纸永远不用处理烘焙过的源（F4、F23）。
-- PR2 紧跟 PR1b：#295 是 GitHub 上唯一一条真实用户报的编辑问题（上一版已核对 issue 列表；本次确认 #295 仍是 OPEN），也是营销主推的「做封面」功能。有留白的合成视图里那段遮罩投影就是主图的放置矩阵 `M(S3→A)`，在图层模型里是永久代码，PR2 写一次两种视图都对。
+- PR2 紧跟 PR1b：#295 是 GitHub 上唯一一条真实用户报的编辑问题（上一版已核对 issue 列表），也是营销主推的「做封面」功能。有留白的合成视图里那段遮罩投影就是主图的放置矩阵 `M(S3→A)`，在图层模型里是永久代码，PR2 写一次两种视图都对。
 - R1 在 D 阶段之前：F12（边框预览用的是没调色、没拉直的照片）是高严重度问题，修法（一个画板合成函数，预览和导出共用）在 R2 里直接变成节点画法，不是过渡代码。
 - D1 到 D4 在 R2 到 R5 之前：先让数据对，渲染才有东西可走；D1 到 D4 期间今天的界面经适配器照常工作（D2、D3 用 3.13 的过渡形态）。
 - R5 在 U3 之前：编组、裁切、多选变换要预览和导出用同一套画法才可信。
@@ -1337,7 +1381,7 @@ recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不�
 - 文件：
   - `components/CropPanel.jsx`：「应用」改「完成」（`crop-done`）。`TextPanel.jsx`：去掉「应用」（文字、边框两种模式）。
   - `EditorOverlay.jsx`：删除烘焙代码（`promoteBakedSource`、`handleApply`、`handleTextApply`、`frozenSourceRef`、`bakedItem` 与 `sourceBaked`、`carryLutRef`、`nativeSaveSourcePathRef`）；`finishCrop()` 先让没落地的滚轮、滑杆、角度尺各成一步（正在拖裁剪框或照片时不响应），再回到 `state/useLastTool.js` 记的上一个非裁剪工具（这张照片还没用过别的工具时是文字）；焦点原来来自键盘时移到工具栏上回到的那个工具。Enter 由 `keys.js` 的 `enterAction` 定：裁剪里是「完成」，拆图里导出（`canExportSplit`），其他不响应，长按的重复键不算；所有工具照旧 `preventDefault`，免得再点一次指针留下焦点的控件。
-  - 新 `state/editorView.js`：每个工具显示什么（`workspace` 裁剪，`split` 拆图，`browse` 贴纸和 AI，`artboard` 文字、边框、LUT，`content` 只有机模「屏幕」布局下的 LUT）、怎么适配、拖动和滚动时视图怎么动。文字、边框、LUT 走一个裁剪窗口（没有留白时留白为零），CSS 旋转在窗口内绕窗口中心，F28 从构造上消失，深度调试图挂在窗口里。
+  - 新 `state/editorView.js`：每个工具显示什么（`workspace` 裁剪，`split` 拆图，`browse` 贴纸和 AI，`artboard` 文字、边框、LUT；当时另有 `content`，只给机模「屏幕」布局下的 LUT，R1 删了）、怎么适配、拖动和滚动时视图怎么动。文字、边框、LUT 走一个裁剪窗口（没有留白时留白为零），CSS 旋转在窗口内绕窗口中心，F28 从构造上消失，深度调试图挂在窗口里。
   - 删除 `render/bakeCrop.js`、`render/bakeCrop.test.js`、`canvasHelpers.js` 的 `buildDepthMaskCanvas`；`imageMath.js` 删 `hasPad` 捷径（`getOutputDimensions`、`layerFractionToPhoto`、`photoToLayerFraction`、`basisWidth`、`getOutputView` 里的）与 `bakeLayersIntoCrop`，`getBasePlacement` 去掉没人传的参数，适配去掉 1 倍封顶（小裁剪放大到撑满舞台）。
   - `state/useFrameTool.js` 的 `placeLayers` 换算抽成 `state/placeOnPhoto.js`，`padZero` 分支和 `hasPad` 捷径在同一个提交里删。
   - `features/lut/renderer/useLutSource.js` 去掉 `"baked"`；`useLutTool.js` 的缩略图按裁剪、拉直、转向画（`lut/lutThumb.js`），高清栅格在预览的调色落地后另调一份。
@@ -1348,72 +1392,103 @@ recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不�
 - 测试：新 e2e `128-done-keeps-history`、`129-split-starts-at-crop`、`130-turn-keeps-crop`、`e2e-web/05-web-done`；重写（意图变化在 PR 里说明）：`19-editor-layers` 的「Overlay layers」Apply 用例、`18-editor-transform` 的「pad=0 时 outputRect === imageRect」、`40-crop-mouse` 的两个用例（翻转现在保住裁剪和缩放：一个靠翻转造出「没记录的缩放」，改用缩小窗口；一个靠翻转把缩放清回 1，改成和翻转后的缩放比）；`114-text-apply-frame-font` 的第 1 个用例随文字「应用」删掉，「没有任何东西载过字体就保存」由 `112-text-save-font` 守着；更新：`03-editor`、`04-sticker`、`33-split`、`41-text-layer-panel` 的辅助函数、`67-lut`、`68-remembered-choices`、`69-flags-tags-shortcuts`、`80-repaint-reference`。`21-canvas-pad` 不改。
 - 行为（拍板第 1、8 项）：「应用」不再烘焙、不清历史，改名「完成」；文字、边框面板的「应用」去掉；没有留白时文字、边框、LUT 工具显示裁剪结果；LUT 缩略图显示裁剪后的内容；新文字落在裁剪结果中心；文字面板的数值按裁剪结果的宽度显示（半宽裁剪下 72 显示成 144，存的值不变）；Enter 在裁剪工具里是「完成」，在拆图里导出，其他工具里不响应；裁剪之外拖动、横向滚动只平移视图；拆图的默认区域是裁剪结果；没有图层的照片转向、镜像保住裁剪框。上一版放在这里的「存为新版本并继续编辑」挪到 U4（它在图层模型里是压平一个图片图层，13.3 第 17 项）。
 - 更正（和原设计对不上、按代码改的）：
-  1. 有留白时不是「保持今天的合成视图」：LUT 工具原来在有留白时显示工作区，现在也显示画板（13.1 第 8 项）；只有机模「屏幕」布局退成只显示裁剪后的照片（那种布局的照片在预览里没调色，拖强度看不到变化），R1 之后改回画板。有留白的小裁剪同样放大到撑满舞台。
+  1. 有留白时不是「保持今天的合成视图」：LUT 工具原来在有留白时显示工作区，现在也显示画板（13.1 第 8 项）；机模「屏幕」布局当时退成只显示裁剪后的照片，R1 起也是画板。有留白的小裁剪同样放大到撑满舞台。
   2. 改裁剪时不重新适配（竖向滚轮靠裁剪框的大小改变画面大小）。重新适配的时机：换一种视图、换图、窗口或转向变了、留白的形状变了、撤销重做跨过输出形状、双击。
   3. N10 的入口有三个：LUT、AI、贴纸里拖照片，空格拖动，拉直后贴纸选区外的照片角；贴纸和 AI 因此也套视图变换。横向滚动在裁剪之外只平移视图（N2 的横向一半，原来在 D2）：不然去掉封顶以后，位移会被视图缩放放大，48 px 的小框到十几倍。竖向滚轮不变，仍缩放裁剪框和照片、记一步（D2）；裁剪框小到 48 px 就不能再小，这时改为只缩放视图。
   4. `padZero` 原计划在 D4 删，提前到这里：捷径一删，它会让零留白时的边框层换算两次。`resolveCanvasPad` 另加一条：裁剪结果和画布比例只差一个像素的取整时不补边（6000×4000 的 1:1 裁剪是 4001×4000，补半个像素是文件边上一条浅线）。F14 到这里全部修好。
-  5. 深度遮罩只裁到内容（`depthMaskGeometry`），转向、镜像、拉直仍不对，等 PR2；`buildDepthMaskCanvas` 只有文字「应用」在用，已删。
+  5. 深度遮罩当时只裁到内容（`depthMaskGeometry`），转向、镜像、拉直不对；PR2b 解决，`depthMaskGeometry` 已删。`buildDepthMaskCanvas` 只有文字「应用」在用，已删。
   6. ROI 是小版本：内容长边 2200 px（和原来「应用」之后重建的预览一样清晰），比预览清晰 1.1 倍以上才做，整张照片不做。它是 S1 里一块不转、不镜像、不拉直、不调色的照片，所以一张给所有转向和 LUT 用，键只有源、框、倍率；裁剪和视图静止 150 ms 后才做，拖着的时候不做。单条上限 96 MB、边长 8192，LRU 256 MB。`downsampled` 的源和机模的显示屏不做。按设备像素出图的完整版另开 PR。
   7. 拆图的默认区域提前做（13.1 第 14b 项，原来在 R3；产品负责人 2026-12-02 定）：没按「完成」、只是裁剪过也取裁剪结果；自动的区域跟着裁剪重算，拖过的不动、片数不变，仍能拖出裁剪。切文字、切边框等 R3。
   8. 转向、镜像保住裁剪的最小版提前做（13.1 第 5 项，原来在 D3；产品负责人 2026-12-02 定）：**只在照片上没有任何图层时保住**。有文字、贴纸、蒙层或边框图层时照旧重置成居中裁剪，因为图层到 D3 才跟着转，保住裁剪会让图层落到框外、保存的文件里就没有它，裁剪工具又不画图层，当场看不出来。镜像语义不动（仍在 S1 轴上、不取反角度，N1、N3 在 D3）。
   9. RAW 裁剪后「完成」再进 LUT，会换成中性渲染（原来「应用」过就停在内嵌 JPEG）。裁剪按屏幕像素带过去：机内比例和 RAW 不同、窗口又宽时会偏，D2 把裁剪存成归一化以后消失。
-- 有意接受、后面恢复的：不能在编辑器里压平图层后继续拆图（U4、R3）；图层不跟转向（F9，D3）；改裁剪后边框文字不重排（D4）；边框预览的模糊背景、机模屏幕、模板缩略图没调色没拉直（R1）；LUT 工具的画板上不画图层（原来也不画；图层界面）；裁剪之外标题只显示原图尺寸（U1）；在裁剪里改过的文字样式，记住的数值随那次裁剪（D3，撤销和改裁剪不会写它）；同一照片上多次「应用」的累积裁剪没有了，拉直总范围 ±45°；裁剪面板的「重置」照旧连留白一起清、留下边框图层（随 N12 改，D2）。
+- 有意接受、后面恢复的：不能在编辑器里压平图层后继续拆图（U4、R3）；图层不跟转向（F9，D3）；改裁剪后边框文字不重排（D4）；边框预览的模糊背景、机模屏幕、模板缩略图没调色没拉直（R1 已改）；LUT 工具的画板上不画图层（原来也不画；图层界面）；裁剪之外标题只显示原图尺寸（U1）；在裁剪里改过的文字样式，记住的数值随那次裁剪（D3，撤销和改裁剪不会写它）；同一照片上多次「应用」的累积裁剪没有了，拉直总范围 ±45°；裁剪面板的「重置」照旧连留白一起清、留下边框图层（随 N12 改，D2）。
 
 ### PR2 深度跟随编辑（#295：F1、F2、F3、F24、F25，N6）
+已做完，分成 PR2a（主进程，#458，不依赖 PR1b）和 PR2b（渲染端，#463）。可选的 PR2c 没做：把 ROI 栅格的缓存并进 `derived/derivedStore.js`。
 - 依赖：PR1b、PR0c、PR0d。
-- 先测的已经测完（4.5）：今天的工具输出就是 S1，EXIF 和 irot 都对，只有带方向标签的 WebP 不对；结果写进 PR 描述。
-- 文件：
-  - `native/compute-depth.swift`：正立 CGImage 输入、stdout JSON 声明空间（4.5）。
-  - `electron/ipc/depth.js`：键加 `DEPTH_PIPELINE_VERSION = 2`、renditionKey 取自 `rendition-info`、模型键换成 5.1 的格式；工具输出找带前缀的那一行；元数据进 PNG tEXt；返回 `space`、`renditionKey`、`modelKey`。
-  - 新 `derived/derivedStore.js`（ROI 缓存并进来）。
-  - `state/useSceneDepth.js`：按 renditionKey 走仓库，记下 `modelKey`（D1 的 `docFromLegacy` 要用）；羽化仍在这里，D2 移走。
-  - 新 `render/depthProjection.js`（原来要改调它的 `buildDepthMaskCanvas` 已随文字「应用」在 PR1b 删掉）。
-  - `render/saveImage.js` 的 `buildOutputDepthMask`：在 S3 里按 `M(S1→S3) · placement` 投影，留白一侧照旧填白（在前）。
-  - `TextCanvas.jsx`：`depthMaskGeom`（PR1b 起由 `state/editorView.js` 的 `depthMaskGeometry` 给）换成 `depthMask { matrix, width, height, clip }`，两种视图一个写法：没有留白是 `View(S3) · M(S1→S3)`，有留白是 `View(A) · M(S3→A) · M(S1→S3)`（`M(S3→A)` 是留白平移加 `outScale`，从今天合成视图的几何取）；`getMaskUrl` 按矩阵缓存。
-  - `EditorOverlay.jsx`：深度调试图 effect、渲染件切换的查找。`editorTestApi.js`：`getLayerMask(id)`。
+- PR2a 的文件：
+  - `native/compute-depth.swift`：收 `decodedPath` 和 `--orientation`，多打一行 `AFDEPTH`（4.5）。
+  - `electron/ipc/depth.js`、`pngText.js`：键、元数据、同键只跑一次、返回的字段（5.1、5.3）。没有 `AFDEPTH` 行的旧二进制报错并提示重新编译，不写缓存。
+- PR2b 的文件：
+  - 新 `derived/derivedStore.js`（5.2）、`state/sceneDepthModel.js`、`state/useRendition.js`、`render/depthProjection.js`；`state/useSceneDepth.js` 按键走仓库，计算前先 `checkOnly` 问主进程用的是哪个模型，给出 `modelKey`（D1 的 `docFromLegacy` 要用）；羽化仍在这里，D2 移走。
+  - `render/saveImage.js` 的 `hideBehindPhoto` 取代 `buildOutputDepthMask`；`TextCanvas.jsx` 的 `depthMask { width, height, matrix, clip, placement, key }` 由 `depthMaskForView` 给，两种视图一个写法；`buildDepthAlphaMask`、`depthMaskGeometry` 删除。
+  - `EditorOverlay.jsx`：深度调试图、渲染件切换的查找。`editorTestApi.js`：`getLayerMask(id)`。测试工具 `src/testing/softCanvas.js`、`effectHost.js`、`photoPoint.js`。
   - 所有矩阵来自 `makeFrames(geometryFromLegacy(editorState), …)`，不需要文档。
-- 测试：vitest `render/depthProjection.test.js`（四象限质心，8 个 D4 × 角度 {0, 12.5, -30} × 裁剪 × {无留白, 留白, 机模屏幕}）；node `electron/ipc/depth.test.js`（版本进键、带前缀行的解析、PNG 元数据读写、旧条目未命中、预算清理）；新 e2e `NNN-depth-follows-geometry.spec.js`（`loadTestDepth` 左近右远的合成场，全宽文字 z = 0.5；转 90°、水平翻、垂直翻、拉直 12°、拉直后平移视图、裁剪、套 bar-id 后的预览与保存；断言 `getLayerMask`、`sampleComposedPixel` 的预览、保存像素三者一致且落在预测的一侧；边框文字永远不被遮挡）；`07-depth` 扩展 tag 6 的 JPEG、HEIC 与 WebP（真模型）；`19-editor-layers`、`114-text-apply-frame-font`。
-- 行为（拍板第 12 项）：深度遮挡跟随旋转、镜像、拉直、裁剪，有边框时也对（修 bug）；升级后每张照片的深度重算一次（约 2 秒）。
+- 和原设计不同的：方向不由工具自己找（4.5）；遮挡用 `destination-out` 从图层上挖，不先填白再画 alpha，保存不再多要一张输出大小的画布（5.3）；ROI 缓存没并进来。
+- 测试：`electron/ipc/depth.test.js`、`pngText.test.js`、`render/depthProjection.test.js`、`derived/derivedStore.test.js`、`state/sceneDepthModel.test.js`、`TextCanvas.depth.test.jsx` 等；e2e `131-depth-follows-geometry`（遮罩、屏幕、保存的文件对同一份独立算出来的参照；慢的深度、打开期间换文件），`07-depth` 加真模型的方向、重开和 RAW 进 LUT。
+- 行为（拍板第 12 项）：深度遮挡跟随旋转、镜像、拉直、裁剪，有边框时也对；升级后每张照片的深度重算一次；推断没完成时关掉编辑器，回来要再按「生成」（接上还在跑的那次）；文字面板重置后还没算完的深度不再冒出来。
+- 没测：45 MP、多个带遮挡图层的保存内存。
 
 ### PR3 贴纸从渲染像素检测（F5、F6、F26、F27）
-- 依赖：PR1b（renditionKey 来自 PR1 的 `rendition-info`，不依赖 PR2，Windows 上也成立）。
-- 文件：`features/sticker/electron/stickers.js`（`workspace:sticker-detect` 收 `{ pngBytes }`，写 scratch `input.png`，像素级最小尺寸检查，去掉 sharp）；新 `render/renderPhotoRegion.js`（R2 时变成计划的 `layer` 目标）；`features/sticker/renderer/StickerPanel.jsx`（`handleDetect` 先渲染输入）；`features/sticker/renderer/StickerRegionOverlay.jsx`（在工作区上画，输出 `{ cx, cy, w, h }`）；`features/sticker/renderer/useStickerTool.js`（选区按 (itemKey, renditionKey, geometryKey) 失效）；`EditorOverlay.jsx`（把 `Frames` 和视图传给叠加层；贴纸工具保留工作区视图）。
-- 测试：`features/sticker/electron/stickers.test.js`（字节路径、过小、无 sharp）；e2e `04-sticker` 扩展：tag 6 夹具加转向加镜像加选区，抠图内容与选区对应，转向后选区清空，无选区时用裁剪框；`37-heic-import` 新增 HEIC 选区检测；`43-sticker-library` 通过。
-- 行为（拍板第 10 项）：无选区时检测裁剪后的内容，裁剪框外压暗（产品负责人 2026-12-02 定）；抠图跟随转向、镜像、拉直；输入长边上限 4096；不含 LUT。
+已做完（#462）。落地的规则写在 5.4。
+- 依赖：PR1b（不依赖 PR2，Windows 上也成立）。
+- 文件：`features/sticker/electron/stickers.js`（`workspace:sticker-detect` 收 `{ pngBytes }`，写 scratch `input.png`，按 PNG 头查最小尺寸）；新 `render/renderPhotoRegion.js`（R2 时变成计划的 `layer` 目标）；`features/sticker/renderer/` 的 `StickerPanel.jsx`（先渲染输入）、`StickerRegionOverlay.jsx`（在工作区上画，props 仍是 `{ imageRect, tool }`，`frames` 由 `useTool` 给）、`useStickerTool.js` 与新 `selection.js`（选区和它的键）。`state/useCropTool.js` 在舞台大小变化后的重映射改成 layout effect，`EditorOverlay` 的重新适配跟在后面，没裁剪的照片不会闪一帧裁剪态。
+- 测试：`stickers.test.js`、`renderPhotoRegion.test.js`、`selection.test.js` 等；e2e `04-sticker`（tag、转向、镜像、拉直加选区，裁剪，尺寸，LUT，过小，什么会清掉选区，真工具的抠图），`37-heic-import` 加一张 HEIC，`43-sticker-library` 通过；`128-done-keeps-history` 的 13c 手势不变，面板的句子换成裁剪过的那句。
+- 行为（拍板第 10 项）：没有选区时检测裁剪后的内容，裁剪框外压暗（产品负责人 2026-12-02 定，没有框线和手柄）；抠图跟随转向、镜像、拉直；选区不能拖出照片；输入长边上限 4096；不含 LUT；浏览器解不开的大图用编辑器手上的 2200 px 图。
+- 和原设计不同的：选区的键是 (itemKey, 解码的图, orient 加 angle)，不看 `renditionKey` 和整个 `geometryKey`，改裁剪不清选区。
 
 ### R1 边框预览与导出同一套画法（F12 的边框部分）
+已做完，分成 R1-a（抽出合成函数，不改行为，#459）和 R1-b（预览改用它，#465）；取色先平均再取样由 #454 先做（5.6）。
 - 依赖：PR1b、PR0b、PR0d。
-- 文件：
-  - 新 `render/renderContent.js`：`renderContent(state, scale, res) → plain`（今天 `saveImage` 无留白分支里的几何加 LUT，不画图层），预览档按（几何、LUT）缓存。
-  - 新 `render/composeArtboard.js`：今天 `saveImage` 留白分支里的底色（含模糊、取色；取色先平均再取样已由 #454 单独做完，5.6）、机模、照片阴影、圆角裁切、scrim；输入是 plain 和画布设置。`render/saveImage.js` 改调这两个函数，导出逐字节不变。
-  - 新 `components/ArtboardCanvas.jsx`：用同一个 `composeArtboard` 画预览底图，取代 `components/FrameBackgroundCanvas.jsx`、`components/MockupCanvas.jsx` 和 `previewContentRect`；LUT 工具在机模「屏幕」布局下改回显示画板（`state/editorView.js` 的 `content` 删掉）；`canvas[data-frame-background]`、`[data-frame-mockup][data-mockup-ready]`、`[data-frame-photo]` 挪到新元素上，断言含义不变。图层仍由 DOM 的 `TextCanvas` 画在上面。
-  - `state/useFrameTool.js`：模板缩略图从小尺寸 plain 画；`generatePresetLayers` 的明暗采样取 plain。`state/useFramePlacement.js`：`photoLightness`、`marginLightness`、`adaptFrameColors` 取 plain。`render/frameRender.js` 的 `renderFrame`、`frameUserTemplates.js` 的 `renderUserTemplate` 加 `sample` 参数（缺省等于 `photo`，`src/frame-lab.js` 和 Agent 的 `apply_frame` 输出不变）。
-- 测试：单测：没有留白、不转向、无角度时 `renderContent` 与今天的保存逐字节相同，`composeArtboard(renderContent(…))` 等于今天有留白的保存；新 e2e `NNN-frame-preview-edited.spec.js`：强 LUT 加拉直 7° 套「虚化 · 卡片」「照片取色 · 卡片」，预览（`sampleComposedPixel`）的留白颜色与保存一致、开 LUT 后会变；机模「屏幕」模板的显示屏上是调过色的照片；模板缩略图带 LUT；横条底色和边框文字像素严格等于模板颜色（没被调色）；照片边上一大块白字，有字和没字两次保存的模糊留白相同。更新 `80-frame-backgrounds`、`100-frame-mockup`（hook 挪位，断言不变）。
-- 行为：边框预览（模糊、取色、机模、模板缩略图、自动配色）看到的是调过色、拉直过的照片，与导出一致；模板文字的自动配色改按调过色的照片算，结果可能和今天不同。
+- R1-a 的文件：
+  - `render/renderContent.js`：`renderContent({ sourceImage, quarterTurns, flipX, flipY, freeAngle, normalizedCrop, gradeContent, trace })` 是保存里的几何加 LUT，不画图层；解码由调用方做。
+  - `render/composeArtboard.js`：底色（含模糊、取色）、机模、照片阴影、圆角裁切、照片；不画 scrim，由调用方画（保存画在相机显示屏上，模板不画）。保存、内置和用户模板（缩略图、`apply_frame`）共用它。
+  - `render/frameBackdrop.js`：`drawCanvasBackground` 可以直接收取好的颜色，`mixedPalette` 按 LUT 强度混两份取样，不再读像素。
+- R1-b 的文件：
+  - `render/plainPreview.js`、`state/usePlainPreview.js`：预览用的 plain（裁过、拉直过、调过色），有清晰的 ROI 栅格时从栅格切，否则从预览切；缓存是 64 MB 的裁好的图加一张混好的。裁的框落在整像素、夹在图内、从千分之一像素取整（`src/utils/math.js` 的 `steady`）；`getContentDims` 同样，只有导出的 `contentRect` 还带半像素的浮点误差（R2、N9）。
+  - `components/ArtboardCanvas.jsx`、`render/artboardBacking.js`：一张画布，落在整设备像素上，上限长边 4096、16 MP；滚轮缩放或窗口改大小时先拉伸，停 150 ms 后按新尺寸重画一次（几何键取到约 1/10 万，`LAYOUT_STEPS`）；裁剪还没落定（`cropPlaced` 为假）时不重画（`hold`）。取代 `FrameBackgroundCanvas.jsx`、`MockupCanvas.jsx`、CSS 的阴影和圆角和 `state/editorView.js` 的 `content`；图层仍由 DOM 的 `TextCanvas` 画在上面。
+  - `state/useFrameTool.js`：模板缩略图从 plain 画（键 `layoutKey`，等 LUT 调好）；自动配色的明暗取自 plain（`layoutPlain`），只在用到照片像素的地方等。`state/useSettledPalette.js`：面板取色板停 150 ms 后更新。`state/useTurns.js`：边框改动按请求的顺序执行。
+- 测试：单测比较的是画布调用序列和冻结的旧代码（vitest 没有真画布），R1-a 另在浏览器里比过一次像素（1602 张全同）；新 e2e `132-frame-preview-edited`、`e2e-web/06-web-frame-preview`；`128-done-keeps-history` 里圆角和阴影改按画板像素查、LUT 工具显示相机。
+- 行为：边框预览（模糊、取色、机模、模板缩略图、自动配色）看到的是调过色、拉直过的照片，与导出一致；自动配色按调过色的照片算，结果可能和以前不同，贴着照片边或裁剪边的取样只看画框里有的部分；LUT 工具在机模「屏幕」布局下也显示相机。还在等的边框改动会被撤销、重做、清除、重置、换工具、换照片、关闭丢掉，还在等的模糊强度则成为单独的一步。
+- 还没有一致的：照片取色在两种色相差不多强时预览和文件可能不同（5.6）；模板缩略图不画照片上的字，拆图的缩略图仍切自未调色、未拉直的预览（N13，R3）；图层仍由 DOM 画（R5）。没量：帧间隔、内存。
+- 原来写在这里的 `renderFrame`、`renderUserTemplate` 的 `sample` 参数没加，D4 之前没有人传它。
 
 ### D1 文档模块、模板组件与适配器（界面不变）
+已做完，分成 D1a（模板元素的身份，#460）和 D1b（文档模块、排版、适配器，#467）。编辑器还没有用它们，只有 `layerSizeFields.js` 从 `editDocument.mjs` 读尺寸字段表。
 - 依赖：PR1b（用到 PR1 的 `editGeometry`）。
-- 文件：
-  - 新 `shared/editDocument.mjs`（3.1 到 3.11 的 schema 常量和默认值、`normalizeDoc`、`validateDoc`、`migrateDoc`、`docEquals`、`LAYER_SIZE_FIELDS`；`stableHash` 从 `shared/editGeometry.mjs` 引入（PR1 已有），`layerSizeFields.js` 并进来；登记 `type: "adjustment"`，写入路径拒绝，3.6 末尾）与 `shared/editDocument.test.mjs`（加进 `test:electron`）。
-  - 新 `doc/legacy.js`（`docFromLegacy`、`legacyFromDoc`、`attachedFromLegacy`，3.13；过渡形态和最终形态都实现）、`doc/agentRecipe.js`（`docFromAgentRecipe`）、`doc/components.js`（`componentFromBuiltin`、`componentFromUserTemplate`、`userTemplateFromArtboard`）、`doc/layout.js`（`resolveArtboard`、`resolveBuiltin`、`resolveUser`，4.7；这一步只给测试和适配器用）、`doc/projectLayers.js`（`projectAttached`，先只给测试用）。
-  - `frameTemplates.js`：每个元素加 `key`，每个模板加 `version: 1`（不改排版）。`state/useFrameTool.js` 的 `generatePresetLayers` 在生成的层上记 `presetKey`（今天解构时丢掉的元素身份），`userTemplateLayers` 给用户模板的层记 `presetKey: "l<i>"`；`EditorOverlay.jsx` 的 `setCanvasPreset` 给模板 scrim 记 `presetId` 和 `presetKey: "scrim"`（它不经过 `generatePresetLayers`）；`textState.js` 的 `createOverlayLayer` 放行 `presetId`、`presetKey`（今天只留蒙层自己的字段）。
-- 测试：照片图层、边框图层每种类型的 v1 → v2 → v1 往返误差 ≤ 1e-9（过渡形态，含 `legacyFrame.order` 还原出原来的数组顺序）；最终形态里留白里的照片文字迁成画板节点、再迁回来位置不变；蒙层：用户加的迁成主图的附着 `wash`、相对顺序不变，带 scrim 的图内叠加模板迁移后 scrim 归进实例、`legacyFromDoc` 还原出同样的字段和顺序（保存像素的对比放在 D4 的 e2e）；`validateDoc` 的每条不变量；`stableHash` 不带 id；`state.lut`、`zPosition`（含 0）、羽化迁成 `adjustments`、`occlusion`、深度蒙版，有 `zPosition < 1` 但没有深度场时也建蒙版；不认识的字段、节点类型、kind、更新的 `v`、`process`、非空的 `warp` 都只读并给原因；每个内置模板 × 三种照片形状 × {无机模, 屏幕, 叠放}，`resolveBuiltin` 与今天 `buildFrameLayers` 的结果相同（6.8 第 2 条）；用户模板 v1 → 组件 → v1 无损；元素键在每个模板里唯一；MCP 简写迁移夹具（没有留白时全附着；有留白时中心在内容外的成为画板节点；scrim；只给 `free_angle` 时 `overflow`）。
-- 行为：无。
+- D1a 的文件：`frameTemplates.js` 每个元素有 `key`、每个模板有 `version`，排版冻结在 `fixtures/frameTemplates.json`（`id@version`，单测逐项比）；生成图层的纯函数移到 `state/presetLayers.js`；套用时图层记 `presetKey`（内置是元素键，用户模板是 `"l<i>"`，内置的 scrim 是 `"scrim"`，scrim 另记 `presetId`）。两处守卫：`currentPreset` 跳过 scrim（3.13）；`templateFromLayers` 去掉 `presetKey`，不进模板文件。
+- D1b 的文件：`shared/editDocument.mjs` 和第 3 节列的 `doc/` 模块；`frameUserTemplates.js` 多导出四个函数，`buildFrameLayers` 加一条注释。夹具 `shared/fixtures/edit-document.json` 不打进应用包。
+- 和原设计不同的：
+  1. 模块比原来分得细（第 3 节的列表）；`userTemplateFromArtboard` 在 `doc/userTemplate.js`，`applyTemplate` 这些命令不在 D1。
+  2. 照片的形状取 `s1Aspect`，比例规则按 2000 px 算（4.7），`env`、Layout 的形状以代码为准。
+  3. 机模是排版里的几何，不是解析出的节点；只解析主图的边框，拼图版式（U5）、别的照片的边框解析成空。
+  4. 只读的原因多了 `unsupported`、`unimplemented-mask`、`newer-mask`、`too-deep`（3.11），不变量比原来多查了一批（3.10）。
+  5. logo 的颜色在 `tint`（3.5）；手写字的源是原图文件，已着色的像素另放在只在会话里的 `pixels`。
+  6. 侧边竖条的 `edgeInsetY` 只有 0.015·L，没有今天的 2 px 下限。
+  7. 排版时会调用 `createDefaultLayer`、`createStickerLayer`，用掉 `textState` 的 id 计数（同 `generatePresetLayers`），接线后断言 `text-1` 的测试要知道。
+- 测试：第 3 节的每条规则；三十个模板 × 照片形状 × 机模 × EXIF 与今天的 `buildFrameLayers → builtinPresetLayers → placeOnPhoto` 逐字段对比；图层逐种往返（误差 ≤ 1e-9）；三十个模板套上不动，迁移不记任何覆盖；MCP 简写与今天的处理器对比；`validateDoc` 喂乱数据不抛错、`layout.test.js` 的单成员模糊测试。没比像素，没用真的 DOM 量字、字体和 logo 图。
+- 行为：无。已有的单测期望没有改。
 
 ### D2 一份文档、一条撤销历史，视图移出（F10、F21、N2、N4、N8、N12）
+**下一步**（依赖都已合并）。
 - 依赖：D1、PR2（羽化还在 `useSceneDepth` 里）、PR3（贴纸选区进视图状态）。
+- 做之前要知道的（D1 留下的）：
+  - 图层和它往返一次的结果永远不 `layersEqual`（字段顺序不同）：比较变化要拿两次 `legacyFromDoc` 的结果比。
+  - 没有 id、id 重复的图层读回来会改名（`legacy-<n>`）。
+  - 几何变了而图层按今天的规则不动时，锚点和尺寸用 `legacyLayers.rebaseAttached` 换算（D3 删）。
+  - 粘贴模板的文字会连 `presetKey` 一起拷，一个键可能出现两次；改过字的文字留着键，只丢 `tokenSource`。图层的 `presetKey` 今天不影响任何行为（除了 `"scrim"`，3.13）。
+  - `doc/pictures.js` 的 `HANDWRITING_MATTE` 抄自 `render/handwritingMatte.js` 的默认值，没有东西保证两边一致，接线时合成一份。
 - 文件：新 `state/useEditDocument.js`（取代 `state/useEditorHistory.js`；条目 `{ doc, cropView }`），新 `state/useEditorView.js`（8.13 的 `EditorView`），新 `doc/blobStore.js`，新 `doc/commands.js`（这一步只有 `addAttached`、`removeNode`、`setNodeFields`、`reorderChildren`）；文档用 3.13 的过渡形态：边框图层原样在 `artboard.legacyFrame`，照片图层是主图的附着节点，拖进留白的锚点可以在 [0, 1] 之外。读：编辑器其余代码经 `legacyFromDoc`（同步，按文档记忆化）读今天的 `editorState` 和 `layers` 形状，所以面板不用改。写：面板照旧提交 v1 形状的图层数组，`useEditDocument` 按 id 与上一份 `legacyFromDoc` 的结果比较，翻成上面那几个命令（单个图层的换算用 `attachedFromLegacy`），边框图层整组写回 `legacyFrame`，不整份重跑 `docFromLegacy`，所以图层的 id 和父节点不会来回变；删除 `state/rebaseViewport.js` 及其测试；`state/useCropTool.js`（手势写文档和视图，删重映射 effect）；`state/useViewportWheel.js`（竖向只缩放视图；横向只在裁剪工具里平移框下的图，这一半 PR1b 已做）；`state/useEditorViewport.js`（`normalizedCrop` 由文档推导）；拆图设置暂存成 `artboard.slices` 加 `legacy: true`（区域仍是 S2n，R3 换坐标）；羽化移进主图 `masks` 里深度蒙版的 `feather`（还没有深度蒙版时滑杆显示默认 0.08，第一次拖动时建蒙版，和这次拖动同一步）；重置改成文档命令（8.13）；`state/useEditorSave.js` 与保存参数读 `documentRef`（F21）；`features/lut/renderer/useLutTool.js` 读主图的 `adjustments`；`editorTestApi.js`：新增 `getDocument()`、`getView()`、`getFrames("preview" | "full")`，`getState()` 继续返回今天的全部字段（由文档和视图推导，直到最后一个用到它的 spec 迁完），`setTestLayers` 接受 v1 图层并经 `docFromLegacy` 转换。
 - 测试：vitest 手势数学（屏幕 → 文档 → 屏幕恒等、视口变化不变、与 `clampImagePlacement` 在大窗口下一致到 1e-6）；新 e2e `NNN-editor-resize-history.spec.js`（历史中途缩放窗口，撤销后归一化裁剪不变，缩放后「重置」正确；裁剪面板的重置不清拆图设置）；`03-editor`、`18-editor-transform`、`40-crop-mouse`（滚轮不再加一步历史）、`109-wheel-zoom`（滚轮缩放不再进撤销，复位改为设视图；spec 更新并说明）、`21-canvas-pad`、`33-split`、`90-edit-survives-window-blur`、`91-ui-scale`、`19-editor-layers`、`06-save`。
 - 行为（拍板第 7 项）：滚轮缩放不进撤销（裁剪工具之外横向滚动只平移视图已在 PR1b）；羽化可撤销；裁剪面板的重置不再清拆图设置。
 
 ### D3 附着节点与 D4 命令（F9 的照片部分、F13 收尾、F22、N1、N3）
 - 依赖：D2。
+- 做之前要知道的：`projectAttached` 给出的还是文档节点，替换 `saveImage.mapLayer` 之前要把画法认的 `type`（`sticker`、`overlay`）、`stickerPath`、`zPosition` 还回去；`drawLayers` 要认 `wash` 的 `rotation`（照片不能做图层旋转之前恒为 0，13.3 第 24 项）。
 - 文件：使用方直接吃主图的附着节点（S1n 锚、W1/1920 尺寸、`occlusion`；D2 起文档里存的已经是它们，这一步去掉照片图层经 `legacyFromDoc` 换回 S2 比例的那一段）；`doc/projectLayers.js` 投入使用，`TextCanvas.jsx`、`TextPanel.jsx` 吃解析后的图层；`imageMath.js` 删 `layersToDisplay`、`layersFromDisplay`、`convertLayersBasis` 的照片一半、`rescaleLayerSize`；`state/useTextTool.js` 与 `TextPanel` 加字用 `anchorAtContentCentre`；`components/CropPanel.jsx` 的按钮改为 `turnGeometry`、`mirrorGeometry` 的一次性动作，`useCropTool.commitTransform` 删除，连同 PR1b 的 `state/transformCrop.js`（没有图层时才保住裁剪的过渡，13.1 第 5 项）；`render/saveImage.js` 的 `mapLayer` 对附着节点改用 `projectAttached`；`TextPanel.jsx` 的 `TEXT_STYLE_PREF` 换新键、按锚点单位读写（旧键读一次、换算、丢弃）；深度滑杆写 `occlusion.z`，拉到 100% 写 null。边框图层这一步不动（仍在 `legacyFrame` 里，S2 比例，`legacyFromDoc` 照旧给出）；拖进留白的照片文字仍是附着节点（3.13 的过渡形态，锚点可以在 [0, 1] 之外），D4 再换父节点。
 - 测试：vitest `doc/projectLayers.test.js`（D4 × 角度 × 裁剪往返；分辨率无关）；新 e2e `NNN-layers-follow-turns.spec.js`（彩色标记上的照片文字在转向、镜像、拉直后仍在标记上、相对大小不变；保存探针）；更新 `18-editor-transform`（转向保留裁剪、比例互换，翻转按屏幕轴，PR 里说明）、`19-editor-layers`、`114-text-apply-frame-font`（今天用到 `zPosition` 的两个 spec）、`41-text-layer-panel`、`112-text-save-font`、`113-font-kerning`、`26-mcp-parity`。
 - 行为（拍板第 3、4、5、6、15 项）：照片文字的位置跟随转向、镜像、拉直，字形正立；转向保留裁剪与角度，比例互换（2.35:1 存成自定义），有没有图层都一样（PR1b 起没有图层的照片已经保住裁剪）；镜像取反角度；翻转按钮按屏幕轴、变为一次性动作。
 
 ### D4 画板节点与模板实例（F8 收尾、F9 的边框部分、N14、N15、N16；拍板第 17 项）
 - 依赖：D3、R1。
+- 做之前要知道、要定的（D1、R1 留下的）：
+  - 文字工具拖进留白的文字算不算进「存为模板」：`legacyFromDoc` 给画板上的图层都带 `fromPreset: true`，所以文档存的模板会带上它，今天不带。
+  - logo 没加载完就排出来的文档不能拿去迁移：缺 logo 的元素会变成重复的节点。
+  - 拖动过的照片上文字，自动黑白今天停在排版时的取样，`resolveInstance` 按模板的位置取样；要定用哪个。
+  - 模板自己的留白要按 `layoutRef / R` 换算（`frameRender.templateLayoutUnit`，Layout 不给），换相机时 `pad` 按两个单位的比例换。
+  - 改过字的模板文字在最终形态里保持对齐边，今天改字后保持居中。
+  - `renderFrame`、`renderUserTemplate` 的 `sample` 参数（缺省等于 `photo`）从 R1 挪到这里，需要时再加。
+  - 边框里的 logo、贴纸的「深度位置」滑杆在这里去掉（13.3 第 7 项，8.7）。
 - 文件：
   - 去掉 3.13 的过渡形态：`legacyFrame` 换成实例和画板节点，留白里的附着节点换父节点到画板，`doc/legacy.js` 的 `{ frame: "legacy" }` 选项和 `validateDoc` 的过渡例外删掉。边框图层成为画板节点（钉边）或实例元素；`doc/layout.js` 投入使用：重排是文档的纯函数，触发时机按 7.4（裁剪「完成」、转向、留白、比例、机模、相机、换模板）；资源没齐时先加载再排（`needsResources`）。
   - 实例：`setCanvasPreset` 变成 `applyTemplate`，只替换实例，用户的画板节点保留（N16）；`presetCanvasRef` 删掉（N14）；覆盖按元素键记（`useFrameTool` 和文字面板提交模板元素的内容或样式时写 `overrides`，`adaptFrameColors` 只作用在 `autoColor` 的节点）；拖动模板元素按 13.3 第 5 项的结论记位置覆盖或分离；scrim 成为插槽图片附着节点里的第 0 个 `wash`（今天的顺序）。
@@ -1427,6 +1502,13 @@ recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不�
 
 ### R2 渲染计划走图层树（F11、F17、F18、F20、F31、N9、N18）
 - 依赖：D4（也用到 PR2、PR3）。
+- 做之前要知道、要定的（R1、D1 留下的）：
+  - 4.7 第 6 步的「各边留白先各自取整再加照片」不在 `resolveArtboard` 里，它只算到 `pxPerR`；导出的 `contentRect` 还带半像素的浮点误差（N9，预览那边 R1 已去掉）。
+  - 没有留白却有底色要不要画（迁移照留，今天不画）。
+  - 照片上的模板 logo：编辑器里没有阴影，缩略图和 `apply_frame` 有，要选一边。
+  - `composeArtboard` 不画 scrim，调用方各画各的，走计划后归到节点画法里。
+  - `buildFrameLayers` 和 `resolveBuiltin` 是两份，收成一份；侧边竖条的 `edgeInsetY` 见 D1 第 6 条。
+  - 模板缩略图还不画照片上的字；`listFrameTemplates` 每次给新数组，重进边框工具会重做缩略图。
 - 文件：新 `render/renderPlan.js`（`planDocument`，第 6 节）、`render/executors/`（6.4 的接口、`canvas2d` 执行器和选择规则）、sharp 适配器（6.5，不放进 `render/executors/`）、`render/saveDocument.js`（`render/saveImage.js` 删除或变成薄包装）、`render/encodeOutput.js`（`encodeCanvas` 加 quality；WebP 把原始 RGBA 交给 sharp 只编码一次）；R1 的 `renderContent`、`composeArtboard` 变成计划里的节点画法；`frameRender.renderFrame`、`frameUserTemplates.renderUserTemplate`、`useFrameTool` 的缩略图改走计划的 thumbnail 目标；`renderPhotoRegion` 并进 `layer` 目标；`apply_frame`、`crop_assets` 的源走 `editSourceFor`（新 `editSource.js`，从 `EditorOverlay` 的 `resolvedSourcePath` 移出）；`electron/ipc/saveFile.js` 的 `processAndSave` 接受计划整数与 quality；`src/agent/renderBridge.js`（`handleEdit` 经 `docFromAgentRecipe` 走 `saveDocument`，删掉 `saveEditedImage` 的旧签名和 `canvasScrim`；`handleFrame` 在资产的文档上 `applyTemplate` 后走 `saveDocument`；拼图走 `encodeOutput`）；`src/agent/frameOptions.js` 变成 `frameOptionsToCommands`；`normalizeDoc`、`applyTemplate` 读入时 `type: "solid"` 规范成 `kind`（N18）；计划按 4.5 给降采样的源只出预览档（没有 full、`exactBlit`，不走 sharp），`saveDocument` 和 sharp 适配器都守这条（查漏的降采样源）；`frameRender` 的 `adjust` 旋钮（`{ text, margin }`）今天没有调用方传别的值（已核对：编辑器固定 `ADJUST = { text: 1, margin: 1 }`，`renderBridge`、`src/frame-lab.js` 都不传），`resolveBuiltin` 固定为 1，不进文档、不进 MCP 参数；`electron/mcp/tools/render.js` 给 `edit_asset`、`apply_frame` 加 `quality`，`electron/mcp/toolSchemas.test.js` 覆盖。
 - 测试：vitest `render/renderPlan.test.js` 快照（6.8 第 3 条，含打乱 `adjustments` 后计划不变）；`render/executors/index.test.js`（`canvas2d` 只支持第 5 槽的 LUT 和 process 1；预览和保存选到同一个执行器；没有执行器支持时只读并给原因；保存中途失败报错、不换执行器）；sharp 适配器单测（条件满足时参数与今天 `processAndSave` 的相同；有调整、附着节点、留白时不走 sharp）；`saveFile.test.js` 扩展角度、贴边、中心网格；`src/agent/frameOptions.test.js` 重写，与编辑器边框面板的结果一致；e2e `06-save`、`107-straighten-save`（收紧为标记位置加平均差 ≤ 1 级）、`111-canvas-save-worker`、`67-lut`、`80-frame-backgrounds`、`100-frame-mockup`、`54-frame-user-templates`、`20-frame`、`28-mcp-render`（新增 RAW 的 `edit_asset`、`apply_frame`；`quality` 改变文件大小；只给 `free_angle` 时输出与今天相同）、`26-mcp-parity`、`09-agent-bridge`、`27-agent-mcp`、`108-mcp-crop-heic`（新增 RAW 的 `crop_assets`）、`112-text-save-font`、`63-save-dialog`（WebP 只编码一次）；计划单测加一条：降采样的源加文字时不出 full 档、不走 sharp。
 - 行为：拉直导出最多 1 px 的对齐变化；WebP 只编码一次；`edit_asset`、`apply_frame` 新增 `quality`，RAW 可用；`apply_frame` 按编辑器的规则给边框文字配色。
@@ -1439,7 +1521,8 @@ recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不�
 
 ### R4 预览底图走计划（F19、F31 的预览侧）
 - 依赖：R2。
-- 文件：新 `components/PlanCanvas.jsx` 画计划的 view 目标（画板底色、图片、ROI 档、深度调试图），取代 R1 的 `ArtboardCanvas.jsx` 和今天的照片画布；`TextCanvas.jsx` 的输入换成计划给的框和遮罩；新 `render/stickerOutline.js`，`render/drawLayers.js`、`features/sticker/renderer/StickerPanel.jsx` 的 `bakeOutline` 与 `OutlinePreview`、`TextCanvas` 的贴纸共用（F19）；渲染时贴纸尺寸以解码出来的图片为准，`features/sticker/electron/stickers.js` 新存的条目记录加描边后的尺寸（旧条目不回填）；`features/lut/renderer/LutPanel.jsx` 缩略图底图用 contentKey0；`editorTestApi.renderPreviewAt(scale)`。
+- 无边框视图的 LUT 混合（把调过的图按透明度盖上去）在半透明像素上会偏，画板的预览已按比例相加（5.5），在这里统一。
+- 文件：新 `components/PlanCanvas.jsx` 画计划的 view 目标（画板底色、图片、ROI 档、深度调试图），取代 R1 的 `ArtboardCanvas.jsx`、`usePlainPreview` 和今天的照片画布；`TextCanvas.jsx` 的输入换成计划给的框和遮罩；新 `render/stickerOutline.js`，`render/drawLayers.js`、`features/sticker/renderer/StickerPanel.jsx` 的 `bakeOutline` 与 `OutlinePreview`、`TextCanvas` 的贴纸共用（F19）；渲染时贴纸尺寸以解码出来的图片为准，`features/sticker/electron/stickers.js` 新存的条目记录加描边后的尺寸（旧条目不回填）；`features/lut/renderer/LutPanel.jsx` 缩略图底图用 contentKey0；`editorTestApi.renderPreviewAt(scale)`。
 - 测试：新 e2e `NNN-preview-export-parity.spec.js`（6.8 第 5 条；先只比底图，图层用 `sampleComposedPixel` 截屏比）；`113-font-kerning`、`41-text-layer-panel`、`115-focus-layers`、`80-frame-backgrounds`、`100-frame-mockup`、`67-lut`、`43-sticker-library`、`24-handwriting`、`21-canvas-pad`；`scripts/bench-editor/` 拖动帧时间前后对比写进 PR。
 - 行为：预览描边与导出同一算法（大描边不再被裁、角变圆）。
 
@@ -1452,6 +1535,7 @@ recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不�
 
 ### RC1 recipe 持久化、再次编辑与 MCP（F30、F20 收尾、N7、N8 收尾、N19）
 - 依赖：R2。
+- 要定的（D1 留下的）：MCP 简写里照片上的图层和留白里的图层的先后（`docFromAgentRecipe` 让画板上的一律在照片之上，今天按传入的顺序）；非整数的 `quarter_turns`（`docFromAgentRecipe` 抛错，今天照画）。
 - 文件：
   - Sidecar：`services/sidecar/src/media_workspace/derived.py`（`register_image_file(edit_recipe=None)`、链接事务、指纹变化强制重生预览、`create_derived_crop` 写只有几何的 recipe）、`services/sidecar/src/media_workspace/cli.py`（`quick-register --edit-recipe-file`、`get-edit-recipe`、`list-edit-outputs`）、db 帮助函数、`services/sidecar/src/media_workspace/db/maintenance.py`（edit-assets GC）。
   - Electron：`electron/sidecar/commands.js`、`electron/ipc/assets.js`（`quickRegister` 的选项对象）、新 `electron/ipc/editAssets.js`、`shared/ipcChannels.mjs`、`src/api` 的浏览器垫片（无目录时门控掉）；`src/components/CollageOverlay.jsx` 的两处调用和 `renderBridge.handleCollage` 改用选项对象。
@@ -1506,14 +1590,14 @@ recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不�
 ## 12. 风险
 
 - **范围**：这是一次编辑器重写，25 个顺序 PR，几乎每个都动 1619 行的 `EditorOverlay.jsx`（已核对行数）和几十个 e2e。缓解：D 阶段先用 `docFromLegacy`、`legacyFromDoc` 让今天的界面照常工作，`getState()` 的推导字段保留到最后，每步都能单独发布。
-- **D4 是最大的一步**：边框图层换成画板节点和实例、重排换成纯函数、角色字段删掉、两个图层列表换成按树推导，外加一批 spec 重写。缓解：D1 先落「`resolveBuiltin` 与今天 `buildFrameLayers` 逐项相同」的单测，D4 只换使用方；`getState().layers` 的兼容字段让旧 spec 先不动。
-- **模板解析的一致性**：30 个内置模板里有组内居中、空行折叠、单 logo 居中、被 logo 说过的字段、厂商判断、自动黑白，移植时任何一处不同都会让已有用户的边框变样。缓解：6.8 第 2 条的逐模板对照单测在 D1 就跑。
+- **D4 是最大的一步**：边框图层换成画板节点和实例、重排换成纯函数、角色字段删掉、两个图层列表换成按树推导，外加一批 spec 重写。缓解：「`resolveBuiltin` 与今天 `buildFrameLayers` 逐项相同」的单测 D1 已落，D4 只换使用方；`getState().layers` 的兼容字段让旧 spec 先不动。
+- **模板解析的一致性**：30 个内置模板里有组内居中、空行折叠、单 logo 居中、被 logo 说过的字段、厂商判断、自动黑白，移植时任何一处不同都会让已有用户的边框变样。缓解：6.8 第 2 条的逐模板对照单测（D1 已在跑）。
 - **重排是异步的**：今天要等 logo、字体、机模图（读代码报告）。改成「资源齐了才同步排」后，第一次打开带边框的照片会多一次等待；裁剪拖动时不实时重排（13.3 第 4 项）。
 - **文字测量只在渲染端**：主进程只能拼只有几何的文档；带文字、带模板的 recipe 必须在渲染端渲染（MCP 照旧走 `askRenderer`）。
 - **多源 recipe**：`asset_links` 的唯一键是 (parent, child, relation_type)（已核对），一份文档挂在多行上，靠引用行指向完整的那一行；源被删时 sidecar 会删两端的链接（上一版已核对 `maintenance.py`），完整那一行没了，引用行就悬空，读取时要能报「recipe 缺失」。
 - **舞台变窄**：图层面板占掉约 250 pt，小窗口里照片更小。缓解：可收起并记住。
 - **选择模型变复杂**：一个选择跨整棵树、跨工具；今天按工具过滤选择的代码（读代码报告）要整段换掉。图层行的显示、锁定按钮一直显示、不做悬停（8.2），e2e 不用先悬停。
-- **PR2 与 D3 都动深度**：PR2 在今天的状态上把遮罩做对，D3 把 `zPosition` 换成 `occlusion`；两步之间的回归靠 `NNN-depth-follows-geometry` 守着。
+- **PR2 与 D3 都动深度**：PR2 在今天的状态上把遮罩做对，D3 把 `zPosition` 换成 `occlusion`；两步之间的回归靠 `131-depth-follows-geometry` 守着。
 - **成品照片的时延与内存**：每个图片组的预览渲染要等字体、贴纸、深度场；全分辨率保存时不同时留两张整幅栅格（5.6）；多图画板（拼图）的全分辨率导出是 N 张图各渲染一遍，内存按格子大小算（未实测）。
 - **ROI 内存（PR1b）**、**重采样一致性**、**compute-depth 方向**、**渲染件取景**、**原生工具重编与开发环境**、**edit-assets 增长**、**测试 API 依赖**、**Web 外壳**：同上一版第 10 节，原样适用（ROI 建议 256 MB 的 LRU；容差测试配合标记位置；Vision 的方向已测，见 4.5；`s1Aspect` 变化超过 0.5% 重新适配；改 Swift 要 `npm run build:native` 并重启 dev，用户的 dev app 跑在主工作树上，每个 PR 在自己的 worktree 里做；edit-assets 放在目录（`.afcatalog` 文件夹）里，要 GC；`shared/` 保持无 DOM，持久化与原生路径用能力门控）。
 - **调整与蒙版先定格式**、**8 位与色彩空间**：同上一版，未实现的 kind 编辑器没有入口、写入路径拒绝；8 位 sRGB 记为已知限制，只开放 LUT。
