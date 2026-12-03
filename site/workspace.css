@@ -124,11 +124,11 @@ html[lang="zh-CN"] .closing h2 { padding-left: .5em; }
    stops the tour and hands the app over. */
 .demo-controls { position: absolute; left: 50%; bottom: 12px; translate: -50% 0; display: flex; gap: 6px; opacity: 0; pointer-events: none; transition: opacity .2s; }
 .is-ready .demo-controls { opacity: 1; pointer-events: auto; }
-.demo-controls button { display: flex; align-items: center; height: 26px; border: 0; border-radius: 999px; font: inherit; font-size: 12px; line-height: 1.4; white-space: nowrap; color: rgb(255 255 255 / 55%); background: rgb(28 28 32 / 26%); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); cursor: pointer; transition: color .15s, background .15s; }
+.demo-controls button { display: flex; align-items: center; height: 26px; border: 0; border-radius: 999px; font: inherit; font-size: 12px; line-height: 1.4; white-space: nowrap; --ink: 255 255 255; --ink-alpha: .55; color: rgb(var(--ink) / var(--ink-alpha)); background: rgb(28 28 32 / 26%); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); cursor: pointer; transition: color .15s, background .15s; }
 .demo-controls button[hidden], .demo-cover[hidden] { display: none; }
-.demo-controls button:hover { color: rgb(255 255 255 / 85%); background: rgb(28 28 32 / 62%); }
-[data-theme="light"] .demo-controls button { color: rgb(0 0 0 / 32%); background: rgb(255 255 255 / 32%); }
-[data-theme="light"] .demo-controls button:hover { color: rgb(0 0 0 / 60%); background: rgb(255 255 255 / 75%); }
+.demo-controls button:hover { --ink-alpha: .85; background: rgb(28 28 32 / 62%); }
+[data-theme="light"] .demo-controls button { --ink: 0 0 0; --ink-alpha: .32; background: rgb(255 255 255 / 32%); }
+[data-theme="light"] .demo-controls button:hover { --ink-alpha: .6; background: rgb(255 255 255 / 75%); }
 [data-theme="light"] .demo-ring .ring { stroke: rgb(0 0 0 / 6%); }
 .demo-button { gap: 5px; padding: 0 11px 0 9px; }
 .demo-ring { position: relative; justify-content: center; width: 26px; padding: 0; }
@@ -136,7 +136,8 @@ html[lang="zh-CN"] .closing h2 { padding-left: .5em; }
 .demo-ring .ring { position: absolute; inset: 0; width: 100%; height: 100%; rotate: -90deg; fill: none; stroke: rgb(255 255 255 / 10%); stroke-width: 2; }
 .demo-ring .done { stroke: currentColor; stroke-dasharray: 1; stroke-dashoffset: calc(1 - var(--progress, 0)); transition: stroke-dashoffset .12s linear; }
 .is-mine .ring { display: none; }
-.demo-controls .icon { width: 11px; height: 11px; fill: currentColor; }
+/* Opacity, not a see-through stroke: where two strokes meet it would be darker. */
+.demo-controls .icon { color: rgb(var(--ink)); opacity: var(--ink-alpha); width: 11px; height: 11px; fill: currentColor; }
 .demo-ring .icon { width: 9px; height: 9px; }
 .demo-controls .icon.replay { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .is-waiting .icon { animation: demo-turn .9s linear infinite; }
