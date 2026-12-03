@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { cropExtentForAngle } from "./imageMath";
 import {
   CROP_COUNT_SLACK,
   createDefaultSplitRect,
@@ -84,6 +85,29 @@ describe("splitMath", () => {
     expect(grown.y + grown.height).toBeLessThanOrEqual(450 + 1e-6);
   });
 
+  // A region made in a small crop may be under the crop tool's 48 px minimum, and
+  // its minimum, 432 px wide here, wider than the photo.
+  it("resizes a small region without a jump, keeping its aspect", () => {
+    const photo = { x: 20, y: 10, width: 351, height: 526 };
+    const strip = { x: 20, y: 200, width: 351, height: 39 };
+    const small = { x: 150, y: 200, width: 90, height: 10 };
+    const corners = (rect) => ({
+      nw: { x: rect.x, y: rect.y },
+      ne: { x: rect.x + rect.width, y: rect.y },
+      sw: { x: rect.x, y: rect.y + rect.height },
+      se: { x: rect.x + rect.width, y: rect.y + rect.height },
+    });
+    const near = (rect) => Object.fromEntries(Object.entries(rect).map(([side, value]) => [side, expect.closeTo(value, 9)]));
+    for (const rect of [strip, small]) {
+      for (const [handle, corner] of Object.entries(corners(rect))) {
+        expect(resizeSplitRect(rect, handle, corner, photo, 9), handle).toEqual(near(rect));
+      }
+    }
+    expect(resizeSplitRect(small, "se", { x: 168, y: 212 }, photo, 9)).toEqual(near(small));
+    expect(resizeSplitRect(small, "se", { x: 285, y: 260 }, photo, 9)).toEqual(near({ ...small, width: 135, height: 15 }));
+    expect(resizeSplitRect(small, "nw", { x: -500, y: -500 }, photo, 9)).toEqual(near({ x: 20, y: 210 - 220 / 9, width: 220, height: 220 / 9 }));
+  });
+
   it("round-trips normalized rects", () => {
     const rect = { x: 400, y: 150, width: 300, height: 100 };
     const n = normalizeSplitRect(rect, bounds);
@@ -152,7 +176,37 @@ describe("splitMath in a crop", () => {
     // The crop tool leaves no such crop: this one sticks out of the photo, turned.
     const fitted = createDefaultSplitRect(left, 1.5, 30, bounds);
     expect(fitted.width).toBeLessThan(400);
-    expect(sticksOut(fitted, bounds, 0)).toBeLessThan(2);
+    const { x, y, width, height } = cropExtentForAngle(fitted, 30);
+    // Its 2px aside, which do not shrink with it.
+    expect(height).toBeGreaterThan(bounds.height - 1e-9);
+    expect(Math.min(x + 1 - bounds.x, y + 1 - bounds.y)).toBeGreaterThan(0);
+    expect(Math.min(bounds.x + bounds.width - (x + width - 1), bounds.y + bounds.height - (y + height - 1))).toBeGreaterThan(0);
+  });
+
+  it("moves it off each edge the turned crop sticks out of", () => {
+    for (const at of [{ x: 100, y: 150 }, { x: 1100, y: 150 }, { x: 600, y: 50 }, { x: 600, y: 250 }]) {
+      const box = { ...at, width: 200, height: 200 };
+      const rect = createDefaultSplitRect(box, 1, 30, bounds);
+      expect(rect).not.toEqual(box);
+      expect([rect.width, rect.height]).toEqual([200, 200]);
+      expect(fitSplitRect(rect, bounds, 30)).toEqual(rect);
+    }
+  });
+
+  it("takes a region to lie in the crop to a pixel and a half on each side", () => {
+    for (const angle of [0, 30]) {
+      const rad = (angle * Math.PI) / 180;
+      for (const [i, j] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        // By that much in the turned crop's own frame.
+        const moved = (by) => ({
+          ...part,
+          x: part.x + by * (i * Math.cos(rad) + j * Math.sin(rad)),
+          y: part.y + by * (j * Math.cos(rad) - i * Math.sin(rad)),
+        });
+        expect(splitRegionBox(moved(1.4), part, bounds, angle), `${i} ${j}`).toBe(part);
+        expect(splitRegionBox(moved(1.6), part, bounds, angle), `${i} ${j}`).toBe(bounds);
+      }
+    }
   });
 
   it("reshapes a region in the crop it lies in, else in the photo", () => {
@@ -185,6 +239,14 @@ describe("splitMath in a crop", () => {
     }
   });
 
+  // It touches both edges, and is kept the 2px fit keeps clear of them.
+  it("keeps a region reshaped in a crop in the photo's corner in the photo", () => {
+    const extent = cropExtentForAngle(part, 30);
+    const corner = { ...part, x: part.x - extent.x - 1 + bounds.x, y: part.y - extent.y - 1 + bounds.y };
+    const next = reshapeSplitRect({ ...corner, x: corner.x + 50, width: 100 }, corner, 1.5, 30, bounds);
+    expect(next).toEqual({ x: expect.closeTo(corner.x + 1), y: expect.closeTo(corner.y + 1), width: 300, height: 200 });
+  });
+
   it("counts the panels of a crop that is all but as wide as them", () => {
     expect(resolveSplitCount(2995, 1000, 3 / 4, null)).toBe(3);
     expect(resolveSplitCount(2995, 1000, 3 / 4, null, CROP_COUNT_SLACK)).toBe(4);
@@ -211,6 +273,8 @@ describe("splitMath in a crop", () => {
     expect(regionToPixels(turned, 3000, 9000)).toEqual({ x: -200, y: 1800, width: 3400, height: 600 });
     const panels = splitRectToPanels(turned, 4, 3000, 9000);
     expect(panels.map((panel) => panel.width)).toEqual([850, 850, 850, 850]);
+    expect(regionToPixels({ x: -0.1, y: 0.4, width: 1, height: 0.1 }, 1000, 1000)).toMatchObject({ x: -100, width: 1000 });
+    expect(regionToPixels({ x: 0.1, y: 0.4, width: 1, height: 0.1 }, 1000, 1000)).toMatchObject({ x: 100, width: 1000 });
     // Rounding alone takes none past the edge.
     expect(regionToPixels({ x: 0.2504, y: 0, width: 0.7496, height: 1 }, 1001, 801)).toEqual({ x: 251, y: 0, width: 750, height: 801 });
     expect(regionToPixels({ x: 0.25, y: 1e-17, width: 0.75, height: 1 }, 1002, 801)).toEqual({ x: 251, y: 0, width: 751, height: 801 });

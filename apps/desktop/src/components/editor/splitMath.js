@@ -8,7 +8,7 @@
 //  • NORMALIZED rects — fractions of the transformed photo; what the editor
 //    state stores and what the export sends to the main process.
 
-import { getAspectRatio, resizeCropRect } from "./cropMath";
+import { getAspectRatio, MIN_CROP_SIZE, resizeCropRect } from "./cropMath";
 import { cropExtentForAngle } from "./imageMath";
 import { panelBoundaries } from "../../../shared/splitGeometry.mjs";
 import { clamp } from "../../utils/math";
@@ -115,13 +115,15 @@ function turnAboutBox(rect, box, angle) {
   };
 }
 
-// What a dragged region is reshaped in: the crop if it lies in there, to half a
-// pixel, else the photo. `cropBox` is splitCropBox's.
+// What a dragged region is reshaped in: the crop if it lies in there, else the
+// photo. To 1.5 px: the 2px fitSplitRect keeps a turned region clear of the
+// photo's edge can move one that fills the crop by up to 1 px each way. `cropBox`
+// is splitCropBox's.
 export function splitRegionBox(rect, cropBox, bounds, freeAngle = 0) {
   if (cropBox === bounds) return bounds;
   const { x, y, width, height } = turnAboutBox(rect, cropBox, freeAngle);
-  const inside = x > cropBox.x - 0.5 && x + width < cropBox.x + cropBox.width + 0.5
-    && y > cropBox.y - 0.5 && y + height < cropBox.y + cropBox.height + 0.5;
+  const inside = x > cropBox.x - 1.5 && x + width < cropBox.x + cropBox.width + 1.5
+    && y > cropBox.y - 1.5 && y + height < cropBox.y + cropBox.height + 1.5;
   return inside ? cropBox : bounds;
 }
 
@@ -181,13 +183,25 @@ export function moveSplitRect(rect, bounds, deltaX, deltaY, freeAngle = 0) {
 
 // Corner drag with the aspect locked. cropMath's fixed-aspect resize already
 // anchors the opposite corner and clamps to a {width,height} box, so run it in
-// bounds-local coordinates and translate back.
+// bounds-local coordinates and translate back. A region made in a small crop may
+// be under its minimum, which would make it jump to that, and lose its aspect
+// where that is wider than the photo: such a one is resized enlarged, so that
+// the minimum is the size it has.
 export function resizeSplitRect(rect, handle, point, bounds, regionAspect, freeAngle = 0) {
-  const local = { x: rect.x - bounds.x, y: rect.y - bounds.y, width: rect.width, height: rect.height };
-  const localPoint = { x: point.x - bounds.x, y: point.y - bounds.y };
-  const resized = resizeCropRect(local, handle, localPoint, { width: bounds.width, height: bounds.height }, regionAspect);
+  const scale = Math.max(1, MIN_CROP_SIZE / Math.min(rect.width, rect.height));
+  const local = {
+    x: (rect.x - bounds.x) * scale, y: (rect.y - bounds.y) * scale, width: rect.width * scale, height: rect.height * scale,
+  };
+  const localPoint = { x: (point.x - bounds.x) * scale, y: (point.y - bounds.y) * scale };
+  const localBounds = { width: bounds.width * scale, height: bounds.height * scale };
+  const resized = resizeCropRect(local, handle, localPoint, localBounds, regionAspect);
   return fitSplitRect(
-    { x: resized.x + bounds.x, y: resized.y + bounds.y, width: resized.width, height: resized.height },
+    {
+      x: resized.x / scale + bounds.x,
+      y: resized.y / scale + bounds.y,
+      width: resized.width / scale,
+      height: resized.height / scale,
+    },
     bounds,
     freeAngle,
   );

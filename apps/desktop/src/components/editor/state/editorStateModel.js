@@ -25,8 +25,9 @@ export const BASE_STATE = {
   // body is margin the pad goes around.
   canvas: { pad: { top: 0, right: 0, bottom: 0, left: 0 }, bg: null, scrim: null, aspect: null, photo: null, mockup: null },
   // Seamless split (docs/split-carousel-plan.md): panel aspect preset, panel
-  // count (null = automatic from the photo's shape) and the covered region as
-  // FRACTIONS of the transformed photo, so it survives viewport resizes.
+  // count (null = automatic from the crop's shape, or a dragged region's own)
+  // and the covered region as FRACTIONS of the transformed photo, so it
+  // survives viewport resizes.
   // `basis` remembers the preview size the region was made for; a quarter
   // turn changes it and the tool regenerates the default region.
   // `custom` is the W:H pair used when aspectKey === "custom".
@@ -136,8 +137,8 @@ function cloneSplit(split) {
 }
 
 // The default region is not an edit: it is made when the split tool is first
-// looked at, and follows from the photo, the panel ratio and the count. So two
-// of them are equal, and one is equal to a region not made yet.
+// looked at, and follows from the photo, its crop and angle, the panel ratio and
+// the count. So two of them are equal, and one is equal to a region not made yet.
 function regionEquals(a, b) {
   if ((a.auto || !a.rect) && (b.auto || !b.rect)) return true;
   return rectEquals(a.rect, b.rect);

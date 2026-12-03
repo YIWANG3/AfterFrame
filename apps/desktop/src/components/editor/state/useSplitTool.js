@@ -130,9 +130,11 @@ export function useSplitTool({
       apply({ ...s, split: { ...current, rect, basis, auto: true } });
       return;
     }
+    // Half a pixel is let be at an angle, where the fit keeps 2px clear of the
+    // edge. Without one it keeps none, and a panel would reach past the photo.
     const px = denormalizeSplitRect(current.rect, bounds);
     const fitted = fitSplitRect(px, bounds, angle);
-    if (!nearlyEqualRect(px, fitted)) {
+    if (!nearlyEqualRect(px, fitted, angle ? 0.5 : 1e-6)) {
       apply({ ...s, split: { ...current, rect: normalizeSplitRect(fitted, bounds, angle) } });
     }
   }, [active, bounds, cropBox?.x, cropBox?.y, cropBox?.width, cropBox?.height, transformedPreview, regionAspect, freeAngle, split.rect]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -188,6 +190,7 @@ export function useSplitTool({
       mode: "split-resize",
       handle,
       pointerId: event.pointerId,
+      startPoint: pointFromClient(event.clientX, event.clientY),
       startState: cloneState(editorStateRef.current),
       startRect: rectPx,
     };
@@ -215,6 +218,13 @@ export function useSplitTool({
     if (!drag || drag.pointerId !== event.pointerId || !bounds) return;
     const point = pointFromClient(event.clientX, event.clientY);
     const angle = drag.startState.freeAngle || 0;
+    // Where it was pressed, the region is as it was: not fitted, which moves the
+    // default one of a straightened crop, and no corner at the pointer.
+    if (point.x === drag.startPoint.x && point.y === drag.startPoint.y) {
+      if (drag.moved) apply(drag.startState);
+      drag.moved = false;
+      return;
+    }
     const nextPx = drag.mode === "split-move"
       ? moveSplitRect(drag.startRect, bounds, point.x - drag.startPoint.x, point.y - drag.startPoint.y, angle)
       : resizeSplitRect(drag.startRect, drag.handle, point, bounds, regionAspect, angle);
