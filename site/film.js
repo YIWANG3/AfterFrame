@@ -12,6 +12,14 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const smooth = (t) => t * t * (3 - 2 * t);
 const smoother = (t) => t * t * t * (t * (6 * t - 15) + 10); // at rest at both ends
 const out3 = (t) => 1 - (1 - t) ** 3;
+// A box with continuous corners: each one the superellipse |x|⁴ + |y|⁴ = 1,
+// as one cubic. `r` is the radius of the round corner it looks as big as.
+const squircle = (x0, y0, x1, y1, r) => {
+  const R = Math.min(r * 1.84, (x1 - x0) / 2, (y1 - y0) / 2), q = R * .09, f = (v) => Math.round(v * 100) / 100;
+  if (R < .5) return `inset(${f(y0)}px 0 0 ${f(x0)}px)`;
+  const p = (...v) => v.map(f).join(' ');
+  return `path("M${p(x0 + R, y0)}L${p(x1 - R, y0)}C${p(x1 - q, y0, x1, y0 + q, x1, y0 + R)}L${p(x1, y1 - R)}C${p(x1, y1 - q, x1 - q, y1, x1 - R, y1)}L${p(x0 + R, y1)}C${p(x0 + q, y1, x0, y1 - q, x0, y1 - R)}L${p(x0, y0 + R)}C${p(x0, y0 + q, x0 + q, y0, x0 + R, y0)}Z")`;
+};
 const rectMix = (a, b, t) => ({ x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t), w: lerp(a.w, b.w, t), h: lerp(a.h, b.h, t) });
 
 // The film's own time, U. The page scrolls PACE screens for one of it.
@@ -26,22 +34,22 @@ const T = {
   leave1: [2.28, 2.54], close1: [2.4, 2.76], rows: [2.54, 2.9], barScroll: [2.56, 2.8],
   popOpen: 2.8, pick: 2.94, leave2: [2.98, 3.2], close2: [3.08, 3.4], dive: [3.12, 3.46], popShut: 3.1,
   rest2: [3.46, 3.6],
-  grow: [3.58, 4.3], black: [3.9, 4.24], rail: [4.12, 4.36], rest3: [4.36, 4.58],
+  grow: [3.58, 4.3], black: [4.08, 4.27], rail: [4.2, 4.38], rest3: [4.36, 4.58],
   solo: [4.56, 4.96], winOut: [4.52, 4.74], card: [4.68, 4.94],
   wordIn: [4.88, 5.1], tilt: [5.04, 5.38], sep: [5.08, 5.4],
   through: [5.36, 5.9], shut: [5.86, 6.2],
   frame: [6.34, 6.62], cardFrame: 6.36, cardOut: [6.58, 6.74], centre: [6.58, 6.9], frameOff: [8.6, 8.61],
 };
 const P = {
-  pan1: 7.02, hand: [7.3], type: [7.42, 7.6], gen: 7.64, result: 7.78, write: [7.78, 8.28], handOut: 8.4,
-  rep: [8.78], repPick: 8.94, repGo: 9.0, wipe: [9.08, 9.52], repOut: 9.6,
-  gather: 9.66, lay: 10.08, layPick: 10.24, morph: 10.26, layOut: 10.8,
-  stack: 10.86, side: 10.94, drag: 11.34, over: 11.62, drop: 11.74, counted: 11.84, sideOut: 12.02,
-  tags: 11.94, chips: 12.4, groups: 12.44, sort: 12.62, tagsOut: 13.46,
-  people: 13.5, ring: 14.0, lift: 14.18, merge: 14.66, name: 14.98, typeName: [15.06, 15.16], named: 15.22, peopleOut: 15.56,
-  grid: 15.6, dlg: 15.78, paste: 15.98, found1: [16.02, 16.14], dim: 16.16, found: 16.3, dlgOut: 16.82,
-  term: 16.86, ask: [16.98, 17.2], lines: [17.22, 17.5], asked: 17.3, termOut: 17.74,
-  end: 17.72, words: [18.02, 18.2],
+  pan1: 7.02, hand: [7.42], type: [7.52, 7.66], gen: 7.68, result: 7.78, write: [7.78, 8.28], handOut: 8.4,
+  rep: [8.78], repPick: 8.98, repGo: 9.03, wipe: [9.08, 9.52], repOut: 9.6,
+  gather: 9.66, lay: 10.18, layPick: 10.3, morph: 10.32, layOut: 10.8,
+  stack: 10.86, side: 11.12, drag: 11.34, over: 11.62, drop: 11.74, counted: 11.84, sideOut: 12.02,
+  tags: 11.94, chips: 12.4, groups: 12.44, sort: 12.62, tagsOut: 13.38,
+  people: 13.52, ring: 14.0, lift: 14.18, merge: 14.66, name: 14.98, typeName: [15.06, 15.16], named: 15.22, peopleOut: 15.52,
+  grid: 15.64, dlg: 15.78, paste: 15.98, found1: [16.02, 16.14], dim: 16.16, found: 16.3, dlgOut: 16.78,
+  term: 16.92, ask: [17.04, 17.22], lines: [17.22, 17.5], asked: 17.3, termOut: 17.74,
+  end: 17.72, words: [18.06, 18.24],
 };
 // Between two captions there is always one on the way.
 const CAPS = [[.96, 1.74], [1.74, 3.74], [3.74, 4.6], [4.6, 6.32], [6.32, 7.1], [7.1, 8.56], [8.56, 9.72], [9.72, 10.9], [10.9, 12.1], [12.1, 13.56], [13.56, 15.58], [15.58, 16.84], [16.84, 17.76]];
@@ -53,22 +61,22 @@ const ORDER = ['15', '14', '13', '12', '11', '10', '09', '08', '07', '06', '05',
 const KEEP1 = ['11', '10', '09', '08', '07', '06', '05', '02']; // four stars and up
 const KEEP2 = ['11', '10', '05']; // … shot with the RF24-70mm
 const RATE = [['15', '14', '13', '12', '04', '03', '01'], ['09', '08', '07', '06', '02']];
-const slot = (i, top) => ({ x: GAL.x + 8 + (i % 4) * COL, y: GAL.y + top + Math.floor(i / 4) * ROW, w: TW, h: TH });
+const slot = (i, top, cols = 4) => ({ x: GAL.x + 8 + (i % cols) * COL, y: GAL.y + top + Math.floor(i / cols) * ROW, w: TW, h: TH });
 const LIGHTBOX = { x: 0, y: 61.25, w: 880, h: 577.5 };
 
 // Where the photos are to start with: round the words, the hero under them.
 // [x, y] of the middle in fractions of the stage, width as one of its width.
 const PILE = {
-  '15': [.255, .16, .1], '14': [.075, .2, .19], '13': [.965, .5, .17], '12': [.785, .285, .13],
-  '11': [.12, .52, .185], '10': [.925, .2, .2], '09': [.28, .44, .1], '08': [.7, .115, .075],
-  '07': [.8, .58, .17], '06': [.36, .105, .07], '04': [.065, .81, .2], '03': [.945, .8, .19],
-  '02': [.245, .8, .15], '01': [.745, .82, .15],
+  '15': [.225, .37, .115, 0], '14': [.0, .16, .29, 1], '13': [.965, .5, .165, .5], '12': [.8, .36, .105, .5],
+  '11': [.115, .53, .17, 0], '10': [.9, .165, .19, 0], '09': [.215, .68, .07, 1], '08': [.7, .075, .06, 1],
+  '07': [.8, .625, .155, 0], '06': [.3, .085, .065, 1], '04': [.015, .9, .31, 1], '03': [.995, .89, .31, 1],
+  '02': [.25, .84, .13, .5], '01': [.765, .86, .09, 1],
 };
 const PILE_PHONE = {
-  '15': [.16, .55, .2], '14': [.08, .67, .25], '13': [.94, .68, .26], '12': [.83, .565, .22],
-  '11': [.24, .86, .24], '10': [.94, .8, .26], '09': [.06, .8, .22], '08': [.5, .52, .19],
-  '07': [.75, .875, .25], '06': [.34, .545, .17], '04': [.1, .94, .28], '03': [.9, .95, .28],
-  '02': [.36, .97, .22], '01': [.62, .97, .22],
+  '15': [.15, .565, .2, 0], '14': [-.02, .5, .36, 1], '13': [.95, .67, .26, .5], '12': [.83, .56, .22, .5],
+  '11': [.08, .7, .25, 0], '10': [.93, .79, .25, 0], '09': [.5, .9, .15, 1], '08': [.56, .515, .14, 1],
+  '07': [.74, .87, .25, 0], '06': [.36, .535, .14, 1], '04': [.03, .94, .48, 1], '03': [1.02, .945, .46, 1],
+  '02': [.28, .86, .24, .5], '01': [.1, .805, .16, 1],
 };
 
 const PEOPLE = ['breeze', 'suit', 'fan', 'shade'];
@@ -104,17 +112,16 @@ const PPL_SCATTER_PHONE = {
   'shade-3': [.13, .735, .21], 'fan-3': [.38, .72, .215], 'suit-3': [.625, .74, .21], 'breeze-3': [.868, .723, .21],
 };
 const END_PILE = {
-  '05': [.5, .843, .146], '06': [.66, .823, .112], '03': [.789, .758, .107], '07': [.871, .614, .097], '13': [.88, .426, .098],
-  '04': [.805, .27, .107], '08': [.685, .198, .097], '12': [.558, .188, .104], '10': [.437, .181, .097], '15': [.319, .209, .102],
-  '14': [.192, .266, .097], '11': [.124, .425, .108], '02': [.123, .635, .108], '09': [.236, .757, .099], '01': [.347, .823, .105],
+  '05': [.5, .79, .2, 0], '10': [.205, .27, .155, 0], '07': [.775, .7, .145, 0], '11': [.8, .29, .14, 0], '09': [.235, .68, .13, 0],
+  '13': [.375, .155, .1, .5], '12': [.625, .14, .1, .5], '02': [.905, .5, .105, .5], '15': [.1, .5, .1, .5],
+  '08': [.5, .09, .055, 1], '06': [.345, .83, .07, 1], '01': [.66, .86, .07, 1],
+  '14': [1.0, .13, .28, 1], '04': [.0, .87, .31, 1], '03': [.985, .9, .27, 1],
 };
 const END_PILE_PHONE = {
-  '15': [.23, .142, .21], '10': [.5, .139, .23], '12': [.77, .144, .22],
-  '14': [.15, .23, .23], '04': [.47, .229, .24], '13': [.81, .231, .23],
-  '11': [.25, .319, .23], '07': [.72, .317, .24],
-  '02': [.17, .676, .235], '06': [.832, .674, .235],
-  '09': [.155, .769, .23], '05': [.5, .775, .4], '03': [.845, .768, .23],
-  '01': [.29, .886, .235], '08': [.7, .887, .245],
+  '05': [.5, .745, .42, 0], '10': [.2, .2, .28, 0], '07': [.8, .86, .26, 0], '11': [.76, .215, .25, 0], '09': [.2, .86, .24, 0],
+  '13': [.46, .115, .2, .5], '12': [.49, .3, .18, .5], '02': [.87, .345, .2, .5], '15': [.13, .345, .2, .5],
+  '08': [.74, .1, .11, 1], '06': [.12, .69, .13, 1], '01': [.9, .68, .13, 1],
+  '14': [1.0, .04, .5, 1], '04': [.0, .985, .5, 1], '03': [1.02, .985, .46, 1],
 };
 
 // ── the second half: everything on the stage is a list of moves ──
@@ -131,79 +138,81 @@ const at = (entry, U) => {
 };
 const mid = (x, y, w, h) => ({ x: x - w / 2, y: y - h / 2, w, h });
 // The whole picture behind a visible box, as "cover" has it, and what's cut.
-const cover = (r, ar) => {
+const cover = (r, ar, fy = .5) => {
   const w = Math.max(r.w, r.h * ar), h = w / ar;
-  return { x: r.x - (w - r.w) / 2, y: r.y - (h - r.h) / 2, w, h, cx: (w - r.w) / 2 / w, cy: (h - r.h) / 2 / h };
+  return { x: r.x - (w - r.w) / 2, y: r.y - (h - r.h) * fy, w, h, cx: (w - r.w) / 2 / w, cy: (h - r.h) * fy / h, cb: (h - r.h) * (1 - fy) / h };
 };
 
 function cast(L) {
-  const { W, H, wide, top, foot, pad } = L, C = {};
+  const { W, H, wide, top, foot, pad, ru } = L, C = {};
   const cy = top + (H - top - foot) / 2, ah = H - top - foot;
   const add = (id, from, moves) => { C[id] = { from, moves }; };
   const off = (r, dx, dy = 0) => ({ ...r, x: r.x + dx, y: r.y + dy });
-  const S2 = L.place(4 / 3, 278, 372), S3 = L.place(1511 / 1079, 318, 310), S4 = L.place(1.5, 299, 139.5);
+  const S2 = L.place(4 / 3, 278, wide ? 372 : 252), S3 = L.place(1511 / 1079, 318, 310), S4 = L.place(1.5, 299, 139.5);
   const panel = (p) => ({ x: p.x, y: p.y, k: p.k, o: 0 });
   const inn = (p, u0, u1) => [u0, u1, { x: p.x, o: 1 }, out3];
   const show = (id, p, a, b) => add(id, { ...panel(p), x: p.x + 24 }, [inn(p, a, a + .18), [b, b + .14, { o: 0 }, smooth]]);
 
   // handwriting, repaint: a strip that goes by
   show('p-hand', S2.card, P.hand[0], P.handOut);
-  show('p-rep', S3.card, P.rep[0], P.repOut);
+  show('p-rep', S3.card, P.rep[0] + .12, P.repOut);
   show('p-lay', S4.card, P.lay, P.layOut);
 
   // the collage: two layouts of the app's, six pictures
-  const c = S4.photo, g = c.w * .01, rr = c.w * .012;
-  const A = [], w3 = (c.w - 2 * g) / 3, h2 = (c.h - g) / 2;
-  for (let i = 0; i < 6; i += 1) A.push({ x: c.x + (i % 3) * (w3 + g), y: c.y + Math.floor(i / 3) * (h2 + g), w: w3, h: h2 });
+  const c4 = S4.photo, cw4 = Math.min(c4.w, c4.h * 1.5), c = { x: wide ? c4.x : (W - cw4) / 2, y: c4.y + (c4.h - cw4 / 1.5) / 2, w: cw4, h: cw4 / 1.5 };
+  const g = c.w * .01, rr = Math.max(8, c.w * .016);
+  const A = [], w2 = (c.w - g) / 2, h3 = (c.h - 2 * g) / 3;
+  for (let i = 0; i < 6; i += 1) A.push({ x: c.x + (i % 2) * (w2 + g), y: c.y + Math.floor(i / 2) * (h3 + g), w: w2, h: h3 });
   const B = [[0, 0, .6633, .6617], [.6733, 0, .3267, .3233], [.6733, .3383, .3267, .3233], [0, .6767, .3267, .3233], [.3367, .6767, .3267, .3233], [.6733, .6767, .3267, .3233]]
     .map(([x, y, w, h]) => ({ x: c.x + x * c.w, y: c.y + y * c.h, w: w * c.w, h: h * c.h }));
 
   // collections: the six, held by the pointer, put down on a row
-  const sk = wide ? clamp(ah / 356 * .9, .7, 2) : Math.min(1.3, (ah - 150) / 427, (W - 40) / 192);
-  const side = wide ? { x: W / 2 - 96 * sk, y: cy - 178 * sk, k: sk } : { x: W / 2 - 96 * sk, y: top, k: sk };
+  const sk = wide ? clamp(ah / 356 * .9, .7, 2) : Math.min(2, (ah - 28 - Math.min(W * .4, 240) / 1.5) / 356, (W - 60) / 192);
+  const side = wide ? { x: W / 2 - 96 * sk, y: cy - 178 * sk, k: sk } : { x: W / 2 - 96 * sk, y: top + Math.max(0, (ah - 356 * sk - 28 - Math.min(W * .4, 240) / 1.5) / 2), k: sk };
   add('side', { ...side, x: side.x + (wide ? W * .17 : 24), o: 0 }, [[P.side, P.side + .2, { o: 1 }, smooth], [P.drag, P.drag + .4, { x: side.x }], [P.sideOut, P.sideOut + .16, { o: 0 }, smooth]]);
-  const dw = wide ? Math.min(W * .27, 420) : Math.min(W * .36, 150), dh = dw / 1.5;
-  const D0 = wide ? mid(W * .27, cy, dw, dh) : mid(W * .5, H - foot - dh * .55, dw, dh);
+  const dw = wide ? Math.min(W * .27, 420) : Math.min(W * .4, 240), dh = dw / 1.5;
+  const D0 = wide ? mid(W * .27, cy, dw, dh) : mid(W * .5, side.y + 356 * sk + 28 + dh / 2, dw, dh);
   const rowR = L.tripRow, cov = L.tripCover; // measured on the sidebar, in its own pixels
   const hover = mid(side.x + (rowR.x + rowR.w * .62) * sk, side.y + (rowR.y + rowR.h * .7) * sk, dw * .5, dh * .5);
   const home = { x: side.x + cov.x * sk, y: side.y + cov.y * sk, w: cov.w * sk, h: cov.h * sk };
-  const order = ['hero', 'hand', 'rep', '07', '09', '13'];
-  const far = [{ ...A[0], x: -A[0].w - 10 }, { ...A[1], y: -A[1].h - 10 }, null, { ...A[3], x: A[3].x - A[3].w, y: H + 10 }, { ...A[4], y: H + 10 }, { ...A[5], x: W + 10 }];
-  const gather = (i) => [P.gather + i * .03, P.gather + .42 + i * .03, { ...A[i], rad: rr, o: 1 }];
+  const order = ['hero', 'hand', 'rep', '07', '12', '10'];
+  const far = A.map((r, i) => ({ ...r, x: i % 2 ? W + 10 : -r.w - 10 }));
+  const gather = (i) => [P.gather + i * .02, P.gather + .4 + i * .02, { ...A[i], rad: rr, o: 1 }];
   const rest = (i) => [
-    [P.morph, P.morph + .38, { ...B[i] }],
-    [P.stack + (5 - i) * .025, P.stack + .34 + (5 - i) * .025, { ...off(D0, i * 5, i * 5), rad: 10 }],
-    [P.drag, P.drag + .36, { ...off(hover, i * 3, i * 3), rad: 7 }],
+    [P.morph, P.morph + .34, { ...B[i] }],
+    [P.stack + (5 - i) * .025, P.stack + .34 + (5 - i) * .025, { ...off(D0, i * 5, i * 5), rad: 18 * ru }],
+    [P.drag, P.drag + .36, { ...off(hover, i * 3, i * 3), rad: 12 * ru }],
     [P.drop + i * .012, P.drop + .16 + i * .012, { ...home, rad: 8 * sk, o: i ? 0 : 1 }],
   ];
   const pastDrop = P.sideOut + .16;
-  add('rep', { ...off(S3.photo, W), rad: 0, o: 1 }, [[P.rep[0] - .3, P.rep[0] + .12, { ...S3.photo }], gather(2), ...rest(2)]);
-  add('hand', { ...off(S2.photo, W), rad: 0, o: 1 }, [[P.pan1, P.pan1 + .42, { ...S2.photo }], [P.rep[0] - .3, P.rep[0] + .12, { ...off(S2.photo, -W * 1.02) }], [P.gather - .01, P.gather, { ...far[1] }], gather(1), ...rest(1)]);
+  add('rep', { ...off(S3.photo, W), rad: 22 * ru, o: 1 }, [[P.rep[0] - .3, P.rep[0] + .12, { ...S3.photo }], gather(2), ...rest(2)]);
+  add('hand', { ...off(S2.photo, W), rad: 22 * ru, o: 1 }, [[P.pan1, P.pan1 + .42, { ...S2.photo }], [P.rep[0] - .3, P.rep[0] + .12, { ...off(S2.photo, -W * 1.02) }], [P.gather - .03, P.gather - .01, { ...far[1], rad: rr }], gather(1), ...rest(1)]);
   const fin = L.fin;
-  add('hero', { ...fin, rad: 0, o: 1 }, [[P.pan1, P.pan1 + .42, { ...off(fin, -W * 1.02) }], [P.gather - .02, P.gather - .01, { ...far[0] }], gather(0), ...rest(0), [pastDrop - .1, pastDrop, { o: 0 }, smooth]]);
+  add('hero', { ...fin, rad: 0, o: 1 }, [[P.pan1, P.pan1 + .42, { ...off(fin, -W * 1.02) }], [P.gather - .03, P.gather - .01, { ...far[0] }], gather(0), ...rest(0), [pastDrop - .1, pastDrop, { o: 0 }, smooth]]);
 
   // tags: six photos with theirs, three groups
-  const tagIds = ['03', '12', '07', '04', '06', '10'], T6 = {};
-  const gk = wide ? Math.min(1.3, (W - 2 * pad - 48) / 3 / 260, ah / 600) : Math.min(.92, (W - 2 * pad - 12) / 2 / 260);
+  const tagIds = ['07', '04', '03', '12', '06', '10'], T6 = {}, tg = wide ? 16 : 10;
+  const line = Math.min(W - 2 * pad, L.short ? (ah - 57) / .397 * .95 : H * 1.3), tw = wide ? (line - 5 * tg) / 6 : (W - 2 * pad - 2 * tg) / 3;
+  const gw = wide ? 260 : 196, gk = wide ? (line - 48) / 780 : Math.min(1.5, (W - 2 * pad - 12) / 2 / gw), ck = Math.min(1.2, tw / 150);
+  const group = (i, x, y) => add(`g${i}`, { x, y: y + 16, k: gk, o: 0 }, [[P.groups + i * .03, P.groups + .2 + i * .03, { y, o: 1 }, out3], [P.tagsOut, P.tagsOut + .16, { o: 0 }, smooth]]);
   if (wide) {
-    const tg = 16, tw = Math.min((Math.min(W - 2 * pad, 1320) - 5 * tg) / 6, ah * .36), x0 = W / 2 - (6 * tw + 5 * tg) / 2, y0 = top + Math.max(0, (ah - (tw * .75 + 80 + 212 * gk)) / 2);
+    const x0 = W / 2 - line / 2, y0 = top + Math.max(0, (ah - (tw * .75 + 80 + 212 * gk)) / 2), gy = y0 + tw * .75 + 34 * ck + 40;
     tagIds.forEach((id, i) => { T6[id] = { x: x0 + i * (tw + tg), y: y0, w: tw, h: tw * .75 }; });
-    const gy = y0 + tw * .75 + 80;
-    [0, 1, 2].forEach((i) => add(`g${i}`, { x: W / 2 + (i - 1) * (260 * gk + 24) - 130 * gk, y: gy + 16, k: gk, o: 0 }, [[P.groups + i * .03, P.groups + .2 + i * .03, { y: gy, o: 1 }, out3], [P.tagsOut, P.tagsOut + .16, { o: 0 }, smooth]]));
+    for (let i = 0; i < 3; i += 1) group(i, x0 + i * (260 * gk + 24), gy);
   } else {
-    const tg = 10, tw = (W - 2 * pad - 2 * tg) / 3, th = Math.min(tw * .75, ah * .14);
-    tagIds.forEach((id, i) => { T6[id] = { x: pad + (i % 3) * (tw + tg), y: top + Math.floor(i / 3) * (th + 46), w: tw, h: th }; });
-    const gy = top + 2 * (th + 46) + 14, gx = [W / 2 - 260 * gk - 6, W / 2 - 260 * gk - 6, W / 2 + 6], gyy = [gy, gy + 224 * gk, gy];
-    [0, 1, 2].forEach((i) => add(`g${i}`, { x: gx[i], y: gyy[i] + 16, k: gk, o: 0 }, [[P.groups + i * .03, P.groups + .2 + i * .03, { y: gyy[i], o: 1 }, out3], [P.tagsOut, P.tagsOut + .16, { o: 0 }, smooth]]));
+    const rg = 34 * ck + 22, bh = 238 * gk, th = Math.min(tw * .9, (ah - 2 * rg - 12 - bh) / 2), y0 = top + Math.max(0, (ah - 2 * (th + rg) - 12 - bh) / 2);
+    tagIds.forEach((id, i) => { T6[id] = { x: pad + (i % 3) * (tw + tg), y: y0 + Math.floor(i / 3) * (th + rg), w: tw, h: th }; });
+    const gy = y0 + 2 * (th + rg) + 12, x0 = W / 2 - gw * gk - 6;
+    group(0, x0, gy); group(1, x0, gy + 106 * gk); group(2, W / 2 + 6, gy);
   }
   // The chips: under their photo, then to their row.
-  const seen = {}, ck = wide ? Math.min(1.2, T6['03'].w / 150) : .62;
+  const seen = {};
   L.chips.forEach((ch, i) => {
     const r = T6[ch.from], n = seen[ch.from] = (seen[ch.from] ?? -1) + 1;
     const before = L.chips.slice(0, i).filter((q) => q.from === ch.from).reduce((s, q) => s + q.w * ck + 8, 0);
     const G0 = C[`g${ch.group}`].moves[0][2], gx = C[`g${ch.group}`].from.x, k = C[`g${ch.group}`].from.k;
     const to = { x: gx + (18 + ch.rowX) * k - 14 * k, y: G0.y + ch.rowY * k, k: k };
-    const a = P.chips + i * .012, b = P.sort + i * .035;
+    const a = P.chips + i * .012, b = P.sort + i * .03;
     add(`chip${i}`, { x: r.x + before, y: r.y + r.h + 4, k: ck, o: 0 }, [[a, a + .14, { y: r.y + r.h + 12, o: 1 }, out3], [b, b + .26, { ...to }], [b + .25, b + .31, { o: 0 }, smooth]]);
     ch.lands = b + .25;
     ch.n = n;
@@ -211,22 +220,23 @@ function cast(L) {
 
   // people
   const pu = wide ? Math.min(W, H * 1.75) : Math.min(W, H * .56), scat = wide ? PPL_SCATTER : PPL_SCATTER_PHONE;
-  const pk = wide ? 2 * Math.min(W / 1440, H / 900) : 1.25 * Math.min(W / 390, (ah + 120) / 760);
-  const ppl = wide ? { breeze: [.2, .435], suit: [.4, .435], fan: [.6, .435], shade: [.8, .435] } : { breeze: [.28, .25], suit: [.72, .25], fan: [.28, .55], shade: [.72, .55] };
+  const pk = wide ? 2 * Math.min(W / 1440, H / 900) : Math.min(1.5 * W / 390, ah / 2 / 222);
+  const pstep = 222 * pk, pa = (cy - pstep / 2 - 30 * pk) / H, pb = pa + pstep / H;
+  const ppl = wide ? { breeze: [.2, .435], suit: [.4, .435], fan: [.6, .435], shade: [.8, .435] } : { breeze: [.27, pa], suit: [.73, pa], fan: [.27, pb], shade: [.73, pb] };
   PEOPLE.forEach((s, pi) => {
     const [px, py] = ppl[s], PX = px * W, PY = py * H;
     for (let n = 0; n < 4; n += 1) {
-      const id = `${s}-${n}`, [fx, fy, fw] = scat[id], w = fw * pu, r = mid(fx * W, fy * H * (wide ? .96 : 1), w, w * 1.25), i = pi * 4 + n;
-      const a = P.people + ((i * 5) % 16) * .018;
-      add(`por-${id}`, { ...off(r, 0, H * .12), o: 0 }, [[a, a + .34, { ...r, o: 1 }, out3], [P.lift + .1, P.lift + .46, { o: 0 }, smooth], ]);
+      const id = `${s}-${n}`, [fx, fy, fw] = scat[id], w = fw * pu, r = mid(fx * W, wide ? fy * H * .95 : top + w * .625 + 8 + (fy - .16) / .58 * (ah - w * 1.25 - 16), w, w * 1.25), i = pi * 4 + n;
+      const a = P.people + ((i * 5) % 16) * .012;
+      add(`por-${id}`, { ...off(r, 0, H * .04), o: 0 }, [[a, a + .3, { ...r, o: 1 }, out3], [P.lift + .1, P.lift + .46, { o: 0 }, smooth], ]);
       const fc = FACES[id], fr = mid(r.x + fc[0] * w, r.y + fc[1] * w * 1.25, fc[2] * w, fc[2] * w);
       const o4 = [1, 0, 2, 3].indexOf(n), [ox, oy] = [[-.27, -.25], [.29, -.22], [-.24, .28], [.28, .27]][o4], t = 104 * pk, d = .62 * t;
       const b = P.lift + ((i * 7) % 16) * .012;
       add(`face-${id}`, { ...fr, o: 0, ring: 0 }, [[P.ring + i * .006, P.ring + .14 + i * .006, { o: 1, ring: 2.5 }, smooth], [b, b + .42, { ...mid(PX + ox * t, PY + oy * t, d, d), ring: 0 }], [P.merge, P.merge + .26, { ...(n === L.coverN[s] ? mid(PX, PY, t, t) : mid(PX, PY, t * .7, t * .7)) }], [P.merge + .18, P.merge + .28, { o: 0 }, smooth]]);
     }
-    add(`person-${s}`, { x: PX - 72.5 * pk, y: PY - 52 * pk, k: pk, o: 0 }, [[P.merge + .14, P.merge + .26, { o: 1 }, smooth], [P.peopleOut + pi * .02, P.peopleOut + .18 + pi * .02, { o: 0 }, smooth]]);
+    add(`person-${s}`, { x: PX - 72.5 * pk, y: PY - 52 * pk, k: pk, o: 0 }, [[P.merge + .14, P.merge + .26, { o: 1 }, smooth], [P.peopleOut, P.peopleOut + .16, { o: 0 }, smooth]]);
   });
-  { const [px, py] = ppl.breeze, k = pk * .84; add('pop', { x: Math.max(pad, px * W - 124 * k), y: py * H + 66 * pk + 10, k, o: 0 }, [[P.name, P.name + .12, { y: py * H + 66 * pk, o: 1 }, out3], [P.named, P.named + .1, { o: 0 }, smooth]]); }
+  { const [px, py] = ppl.breeze, k = Math.min(pk * .84, (px * W - pad) * 2 / 248), y = py * H + 100 * pk; add('pop', { x: px * W - 124 * k, y: y + 10, k, o: 0 }, [[P.name, P.name + .12, { y, o: 1 }, out3], [P.named, P.named + .1, { o: 0 }, smooth]]); }
 
   // the list, then the agent: the panel on one side, the photos on the other
   const dk = wide ? clamp(Math.min((W * .44 - pad) / 440, ah / 420), .6, 1.5) : Math.min(1, (W - 2 * pad) / 440);
@@ -240,32 +250,42 @@ function cast(L) {
   const cell = (i) => ({ x: gx0 + (i % cols) * (cw + gg), y: gy0 + Math.floor(i / cols) * (cw * .75 + gg), w: cw, h: cw * .75 });
   const bw = Math.min((aw - gg) / 2, (ahh - gg) / 2 / .75) * (wide ? .94 : 1), bx0 = ax + (aw - (2 * bw + gg)) / 2, by0 = ay + (ahh - (1.5 * bw + gg)) / 2;
   const big = (i) => ({ x: bx0 + (i % 2) * (bw + gg), y: by0 + Math.floor(i / 2) * (bw * .75 + gg), w: bw, h: bw * .75 });
-  const hits = ['02', '07', '12', '13'], fog = ['07', '04', '02', '01'];
+  const hits = ['13', '12', '07', '02'], fog = ['07', '04', '02', '01'];
   const end = {}, ep = wide ? END_PILE : END_PILE_PHONE, eu = wide ? Math.min(W, H * 1.75) : Math.min(W, H * .56);
-  for (const [id, [x, y, w]] of Object.entries(ep)) end[id] = mid(x * W, (wide ? y * .93 : y * .98) * H, w * eu * (wide ? 1.1 : 1), w * eu * (wide ? 1.1 : 1) / (id === '05' ? HERO_AR : 4 / 3));
+  for (const [id, [x, y, w, b]] of Object.entries(ep)) end[id] = { b, ...mid(x * W, (wide ? y * .95 : y * .98) * H, w * eu, w * eu / (id === '05' ? HERO_AR : 4 / 3)) };
+  if (!wide) {
+    // Clear of the words, whatever the stage's height.
+    const a = H * .476 - L.endH / 2 - 18, z = H * .476 + L.endH / 2 + 18;
+    for (const id in end) {
+      const r = end[id];
+      if (ep[id][2] > .44 && id !== '05') continue;
+      if (r.y + r.h / 2 < H * .476) r.y = Math.min(r.y, a - r.h); else r.y = Math.min(Math.max(r.y, z), H - 58 - r.h);
+    }
+  }
   ORDER.forEach((id, i) => {
     const key = id === '05' ? 'hero' : id;
     const entry = C[key] || (C[key] = { from: { ...mid(W / 2, H * 1.3, 200, 150), o: 0, rad: 8 }, moves: [] });
+    entry.from.b = 0;
     const M = entry.moves;
     const k = order.indexOf(id);
-    if (id !== '05' && k > 0) { entry.from = { ...far[k], rad: 0, o: 1 }; M.push(gather(k), ...rest(k)); }
+    if (id !== '05' && k > 0) { entry.from = { ...far[k], rad: 0, o: 1, b: 0 }; M.push(gather(k), ...rest(k)); }
     const ti = tagIds.indexOf(id);
     if (ti >= 0) {
       // Out of the row it went into, or down from above.
       const s0 = P.tags + ti * .03;
-      M.push([s0 - .02, s0 - .01, { ...home, rad: 6, o: 0 }], [s0, s0 + .06, { o: 1 }, smooth], [s0, s0 + .4, { ...T6[id], rad: 8 }], [P.tagsOut + ti * .015, P.tagsOut + .2 + ti * .015, { y: T6[id].y - H * .06, o: 0 }, smooth]);
+      M.push([s0 - .02, s0 - .01, { ...home, rad: 6, o: 0 }], [s0, s0 + .06, { o: 1 }, smooth], [s0, s0 + .4, { ...T6[id], rad: 16 * Math.max(ru, .7) }], [P.tagsOut + ti * .006, P.tagsOut + .16 + ti * .006, { y: T6[id].y - H * .06, o: 0 }, smooth]);
     }
     const g0 = P.grid + i * .012, c0 = cell(i);
-    M.push([P.grid - .03, P.grid - .02, { ...off(c0, 0, H * .1), o: 0, rad: 6 }], [g0, g0 + .3, { ...c0, o: 1 }, out3]);
+    M.push([P.grid - .03, P.grid - .02, { ...off(c0, 0, H * .06), o: 0, rad: 8 }], [g0, g0 + .26, { ...c0, o: 1 }, out3]);
     const hi = hits.indexOf(id), fi = fog.indexOf(id);
-    if (hi >= 0) M.push([P.found + hi * .03, P.found + .34 + hi * .03, { ...big(hi), rad: 10 }]);
+    if (hi >= 0) M.push([P.found + hi * .03, P.found + .34 + hi * .03, { ...big(hi), rad: 24 * ru }]);
     else M.push([P.dim, P.dim + .16, { o: .16 }, smooth], [P.found, P.found + .2, { o: 0 }, smooth]);
     if (hi >= 0 && fi < 0) M.push([P.asked, P.asked + .2, { o: 0 }, smooth]);
-    if (hi >= 0 && fi >= 0) M.push([P.asked, P.asked + .36, { ...big(fi) }]);
-    if (hi < 0 && fi >= 0) M.push([P.asked - .02, P.asked - .01, { ...off(big(fi), W * .12, 0), rad: 10 }], [P.asked + .06, P.asked + .36, { ...big(fi), o: 1 }, out3]);
-    const e0 = P.end + ((i * 7) % 15) * .012;
-    if (fi < 0) { const ex = end[id], dx = ex.x + ex.w / 2 - W / 2, dy = ex.y + ex.h / 2 - H / 2; M.push([P.end - .02, P.end - .01, { ...off(ex, dx * .8, dy * .8), rad: 10, o: 0 }]); }
-    M.push([e0, e0 + .46, { ...end[id], rad: 10, o: 1 }, fi < 0 ? out3 : smoother]);
+    if (hi >= 0 && fi >= 0) M.push([P.asked, P.asked + .3, { ...big(fi) }]);
+    if (hi < 0 && fi >= 0) M.push([P.asked - .02, P.asked - .01, { ...off(big(fi), W * .12, 0), rad: 24 * ru }], [P.asked + .18, P.asked + .42, { ...big(fi), o: 1 }, out3]);
+    const e0 = P.end + (fi >= 0 ? fi * .01 : ((i * 7) % 15) * .012);
+    if (fi < 0) { const ex = end[id], dx = ex.x + ex.w / 2 - W / 2, dy = ex.y + ex.h / 2 - H / 2; M.push([P.end - .02, P.end - .01, { ...off(ex, dx * .8, dy * .8), rad: ex.w * .09, o: 0, b: 1 }]); }
+    M.push([e0, e0 + .46, { ...end[id], rad: end[id].w * .09, o: 1 }, fi < 0 ? out3 : smoother]);
   });
   return C;
 }
@@ -274,15 +294,19 @@ function cast(L) {
 export function layout(W, H, m = {}) {
   const headH = m.headH || 290;
   const wide = W / H > 1, phone = !wide && W <= 720, short = wide && H < 560;
-  const top = phone ? 26 : short ? 14 : 36, foot = !wide ? 148 : short ? 52 : W < 1240 ? 132 : 92, pad = phone ? 12 : 32;
-  const s = Math.max(.05, Math.min((W - pad * 2) / (phone ? 664 : 1120), (H - top - foot) / 700));
-  const cy = top + (H - top - foot) / 2, ah = H - top - foot;
-  const whole = { s, cx: phone ? 540 : 560, cy: 350, ax: W / 2, ay: cy };
-  const push = phone ? { ...whole, s: s * 1.04 } : { s: s * 1.1, cx: 540, cy: 318, ax: W / 2, ay: cy };
-  const rows = phone ? { ...whole, s: s * 1.06, cy: 300 } : { s: s * 1.44, cx: 540, cy: 236, ax: W / 2, ay: cy };
-  const row = phone ? { ...whole, s: s * 1.35, cx: 455, cy: 250 } : { s: s * 1.95, cx: 540, cy: 158, ax: W / 2, ay: cy };
-  const near = { s: s * (phone ? 1.15 : 1.3), cx: 548, cy: 372, ax: W / 2, ay: cy + (phone ? 0 : H * .03) };
-  const big_ = phone ? { s: W / 700, cx: 772, cy: 350, ax: W / 2, ay: cy } : { s: s * .985, cx: 560, cy: 350, ax: W / 2, ay: cy };
+  const top = phone ? (H < 700 ? 16 : 26) : short ? 14 : 36, foot = !wide ? (H < 700 ? 126 : 148) : short ? 56 : W < 1240 ? 138 : 100, pad = phone ? 14 : 32;
+  const cy = top + (H - top - foot) / 2, ah = H - top - foot, up = !wide;
+  // Upright, the gallery by itself: three photos across on a phone, four on a tablet.
+  const cols = phone ? 3 : 4;
+  const s = Math.max(.05, phone ? Math.min((W - 2 * pad) / 498, ah / 740) : up ? (W - 2 * pad) / 672 : Math.min((W - pad * 2) / 1120, ah / 700));
+  const winH = wide ? 700 : Math.min(phone ? 930 : 800, Math.round(ah / s));
+  const gx = phone ? 455 : 540;
+  const whole = { s, cx: wide ? 560 : gx, cy: winH / 2, ax: W / 2, ay: cy };
+  const push = up ? whole : { s: s * 1.1, cx: 540, cy: 318, ax: W / 2, ay: cy };
+  const rows = up ? { ...whole, s: s * 1.02, cy: Math.min(winH / 2, 380) } : { s: s * 1.44, cx: 540, cy: 236, ax: W / 2, ay: cy };
+  const row = up ? { ...whole, s: s * 1.02, cy: 230 } : { s: s * 1.95, cx: 540, cy: 158, ax: W / 2, ay: cy };
+  const near = { s: s * (up ? 1.12 : 1.3), cx: wide ? 548 : gx, cy: wide ? 372 : winH / 2, ax: W / 2, ay: cy + (up ? 0 : H * .03) };
+  const big_ = { s: s * .985, cx: 560, cy: 350, ax: W / 2, ay: cy };
   // A picture by itself with its panel: beside it, or under it on an upright stage.
   const place = (ar, cw, ch, maxK = 1.45) => {
     const aw = W - 2 * pad;
@@ -291,29 +315,32 @@ export function layout(W, H, m = {}) {
       const x = (W - w - gap - cw * k) / 2;
       return { photo: { x, y: cy - w / ar / 2, w, h: w / ar }, card: { x: x + w + gap, y: cy - ch * k / 2, k } };
     }
-    const gap = phone ? 18 : 28;
-    let k = clamp((W - 2 * pad) / cw, .6, phone ? 1 : 1.3), w = aw;
-    if (w / ar + gap + ch * k > ah) k = Math.max(.6, (ah - gap - w / ar) / ch);
-    if (w / ar + gap + ch * k > ah) w = Math.max(aw * .6, (ah - gap - ch * k) * ar);
-    const y = top + (ah - w / ar - gap - ch * k) / 2;
-    return { photo: { x: (W - w) / 2, y, w, h: w / ar }, card: { x: (W - cw * k) / 2, y: y + w / ar + gap, k } };
+    // One column: the panel as wide as the picture over it, both within the stage.
+    const gap = phone ? 14 : 26, kMax = phone ? aw / cw : Math.min(aw / cw, 1.6);
+    const k = Math.min(kMax, (ah - gap - Math.min(aw / ar, aw * .6)) / ch);
+    const h = Math.min(aw / ar, ah - gap - ch * k), w = Math.min(aw, Math.max(h * ar, cw * k));
+    const y = top + (ah - h - gap - ch * k) / 2;
+    return { photo: { x: (W - w) / 2, y, w, h }, card: { x: (W - cw * k) / 2, y: y + h + gap, k } };
   };
-  const { photo: solo, card } = place(HERO_AR, 320, 284);
+  const own = place(HERO_AR, 320, 284), card = own.card;
+  // This one keeps its shape.
+  const sw = Math.min(own.photo.w, own.photo.h * HERO_AR), solo = { x: (wide ? own.photo.x : (W - sw) / 2), y: own.photo.y + (own.photo.h - sw / HERO_AR) / 2, w: sw, h: sw / HERO_AR };
   const bandOf = (w) => w * 158.9 / 1320;
   const fw = wide ? Math.min(solo.w * .955, ah * .82 * HERO_AR) : solo.w, fh = fw / HERO_AR;
-  const framed = wide ? { x: solo.x + (solo.w - fw) / 2, y: cy - (fh + bandOf(fw)) / 2, w: fw, h: fh } : { ...solo, y: solo.y - Math.min(bandOf(fw) * .9, solo.y - 8) };
+  const lift = Math.min(bandOf(solo.w), Math.max(0, solo.y - 14)), uw = Math.min(solo.w, (solo.h + lift) / (1 / HERO_AR + 158.9 / 1320));
+  const framed = wide ? { x: solo.x + (solo.w - fw) / 2, y: cy - (fh + bandOf(fw)) / 2, w: fw, h: fh } : { x: (W - uw) / 2, y: solo.y - lift, w: uw, h: uw / HERO_AR };
   const finW = Math.min(W - 2 * pad, ah * .84 * HERO_AR), fin = { x: (W - finW) / 2, y: cy - (finW / HERO_AR + bandOf(finW)) / 2, w: finW, h: finW / HERO_AR };
-  const headY = Math.round(phone ? H * .085 : short ? 18 : Math.max(48, H * .13));
+  const headY = phone ? H * .085 : short ? 18 : Math.max(48, H * .13);
   const room = H - (headY + headH + 36) - 24;
-  const hw = phone ? Math.min(W * .62, H * .5 * HERO_AR) : Math.min(W * .37, H * .46 * HERO_AR, Math.max(220, room * HERO_AR));
-  const hero = { x: W / 2 - hw / 2, y: Math.max(H * (phone ? .7 : .72) - hw / HERO_AR / 2, headY + headH + (phone ? 110 : 36)), w: hw, h: hw / HERO_AR };
-  if (!phone) hero.y = Math.min(hero.y, Math.max(headY + headH + 30, H - 40 - hero.h));
+  const hw = up ? Math.min(W * .62, H * .42 * HERO_AR) : Math.min(W * .37, H * .46 * HERO_AR, Math.max(220, room * HERO_AR));
+  const hero = { x: W / 2 - hw / 2, y: Math.max(H * (up ? .7 : .72) - hw / HERO_AR / 2, headY + headH + (up ? H * .13 : 36)), w: hw, h: hw / HERO_AR };
+  if (!up) hero.y = Math.min(hero.y, Math.max(headY + headH + 30, H - 40 - hero.h));
   const pile = {};
-  for (const [id, [x, y, w]] of Object.entries(phone ? PILE_PHONE : PILE)) {
-    const pw = phone ? w * W : w * Math.min(W, H * 1.75);
-    const r = { x: x * W - pw / 2, y: y * H - pw * .375, w: pw, h: pw * .75 };
-    if (phone) r.y = Math.max(r.y, headY + headH + 14 + (y - .52) * H * .4);
-    else if (r.y < headY + headH + 10) {
+  for (const [id, [x, y, w, b = 0]] of Object.entries(up ? PILE_PHONE : PILE)) {
+    const pw = up ? w * Math.min(W, H * .6) : w * Math.min(W, H * 1.75);
+    const r = { x: x * W - pw / 2, y: y * H - pw * .375, w: pw, h: pw * .75, b }, near = b === 1 && w > .25;
+    if (up) r.y = Math.max(r.y, headY + headH + (near ? -10 : 16) + (y - .52) * H * .4);
+    else if (near) { /* past the edge, over everything */ } else if (r.y < headY + headH + 10) {
       // Nothing behind the words: pushed out to its side.
       const half = (m.headW || 560) / 2 + 22;
       if (x < .5) r.x = Math.min(r.x, W / 2 - half - pw); else r.x = Math.max(r.x, W / 2 + half);
@@ -321,10 +348,10 @@ export function layout(W, H, m = {}) {
       const half = hw / 2 - pw * .12;
       if (x < .5) r.x = Math.min(r.x, W / 2 - half - pw); else r.x = Math.max(r.x, W / 2 + half);
     }
-    r.y = Math.min(r.y, H - 58 - r.h);
+    if (!near && !up) r.y = Math.min(r.y, H - 58 - r.h);
     pile[id] = r;
   }
-  const L = { W, H, wide, phone, short, top, foot, pad, whole, push, rows, row, near, big: big_, solo, framed, fin, card, hero, pile, headY, place, chips: m.chips || [], tripRow: m.tripRow || { x: 12, y: 130, w: 168, h: 52 }, tripCover: m.tripCover || { x: 22, y: 136, w: 40, h: 40 }, coverN: COVER_N };
+  const L = { ru: clamp(Math.min(W, H * 1.6) / 1300, .5, 1.5), W, H, wide, phone, short, cols, winH, endH: m.endH || 150, top, foot, pad, whole, push, rows, row, near, big: big_, solo, framed, fin, card, hero, pile, headY, place, chips: m.chips || [], tripRow: m.tripRow || { x: 12, y: 130, w: 168, h: 52 }, tripCover: m.tripCover || { x: 22, y: 136, w: 40, h: 40 }, coverN: COVER_N };
   L.cast = cast(L);
   return L;
 }
@@ -353,29 +380,35 @@ export function state(U, L) {
   const stag = (i, n, [a, b], len, e = smoother) => { const s = a + (b - a - len) * (n > 1 ? i / (n - 1) : 0); return e(seg(U, s, s + len)); };
   ORDER.forEach((id, i) => {
     const k1 = KEEP1.indexOf(id), k2 = KEEP2.indexOf(id);
-    let w = slot(i, top), o = 1, sc = 1;
-    if (k1 >= 0) w = rectMix(w, slot(k1, top), stag(k1, KEEP1.length, T.close1, .26));
+    let w = slot(i, top, L.cols), o = 1, sc = 1;
+    if (k1 >= 0) {
+      // Across first when it changes column, then up: nobody's path crosses another.
+      const t = stag(k1, KEEP1.length, T.close1, .26, (v) => v), z = slot(k1, top, L.cols), same = i % L.cols === k1 % L.cols;
+      w = { ...w, x: lerp(w.x, z.x, smoother(same ? t : clamp(t * 2))), y: lerp(w.y, z.y, smoother(same ? t : clamp(t * 2 - 1))) };
+    }
     else { const g = stag(RATE[0].indexOf(id), RATE[0].length, T.leave1, .16, smooth); o *= 1 - g; sc = 1 - .12 * g; }
-    if (k2 >= 0) w = rectMix(w, slot(k2, top), stag(k2, KEEP2.length, T.close2, .24));
+    if (k2 >= 0) w = rectMix(w, slot(k2, top, L.cols), stag(k2, KEEP2.length, T.close2, .24));
     else if (k1 >= 0) { const g = stag(RATE[1].indexOf(id), RATE[1].length, T.leave2, .14, smooth); o *= 1 - g; sc = 1 - .12 * g; }
     S.slots[id] = { x: w.x, y: w.y, o: o * (1 - p('black')) };
     const inWin = toStage(cam, w);
     if (id !== '05') {
       const order = (i * 4 + 3) % 15, e = stag(order, 15, T.land, T.flight), a = L.pile[id];
       const q = rectMix(a, inWin, e), lift = Math.sin(Math.PI * e) * L.H * .03;
-      S.tiles[id] = { ...q, y: q.y - lift, o: o * (1 - grow) * (1 - p('black')), sc: sc * (1 - .04 * grow) };
+      const b = a.b * (1 - smooth(clamp(e * 1.6))), drift = (a.w / L.W - .12) * Math.min(U, .6) * L.H * .5 * (1 - e);
+      S.tiles[id] = { ...q, y: q.y - lift - drift, b, r: lerp(44, 25.4, e), o: o * (1 - grow) * (1 - p('black')), sc: sc * (1 - .04 * grow) };
       return;
     }
     // The hero: the pile, its tile, the lightbox, by itself, framed. One
     // element all the way. `crop` is what the tile cuts off each side.
     const e = stag(14, 15, T.land, T.flight);
-    const CROP = (1 - 4 / 3 / HERO_AR) / 2;
-    let crop = CROP * e, rad = lerp(14, 8 * cam.s, e);
+    const CROP = (1 - 4 / 3 / HERO_AR) / 2, box = L.wide ? toStage(cam, LIGHTBOX) : L.solo;
+    let crop = CROP * e, rad = lerp(28 * L.ru, 8 * cam.s, e);
     const full = (r, c) => { const d = r.w / (1 - 2 * c); return { x: r.x - d * c, y: r.y, w: d, h: r.h }; };
     let q = full(rectMix(L.hero, inWin, e), crop);
-    if (grow > 0) { q = rectMix(full(inWin, CROP), toStage(cam, LIGHTBOX), grow); crop *= 1 - grow; rad *= 1 - grow; }
+    if (grow > 0) { q = rectMix(full(inWin, CROP), box, grow); crop *= 1 - grow; rad *= 1 - grow * (L.wide ? 1 : 0); }
     const solo = p('solo', smoother), f = p('frame', smoother);
-    if (solo > 0) q = rectMix(toStage(cam, LIGHTBOX), rectMix(rectMix(L.solo, L.framed, f), L.fin, p('centre', smoother)), solo);
+    if (solo > 0) q = rectMix(box, rectMix(rectMix(L.solo, L.framed, f), L.fin, p('centre', smoother)), solo);
+    rad = lerp(rad, 22 * L.ru, L.wide ? solo : grow) * (1 - f);
     S.hero = { ...q, crop, rad, slot: w };
   });
   S.ring = p('names') * (1 - smooth(seg(U, 3.5, 3.62)));
@@ -385,13 +418,14 @@ export function state(U, L) {
   S.pop = U >= T.popOpen && U < T.popShut;
   S.picked = U >= T.pick;
   S.barScroll = 243 * p('barScroll', smoother);
-  S.black = p('black'); S.rail = p('rail', out3); S.win = 1 - p('winOut');
-  S.card = p('card', out3) * (1 - p('cardOut')); S.cardFrame = U >= T.cardFrame;
+  S.black = L.wide ? p('black') : 0; S.rail = L.wide ? p('rail', out3) : 0; S.win = 1 - p(L.wide ? 'winOut' : 'black');
+  S.card = p(L.wide ? 'card' : 'rail', out3) * (1 - p('cardOut')); S.cardInfo = !L.wide && U < T.card[0]; S.cardFrame = U >= T.cardFrame;
   // Pulled apart: the sky back, the rock forward; the word starts in front of
   // the rock, goes through it, and stays between the two.
   const open = 1 - p('shut', smoother), sep = p('sep', smoother) * open, tilt = p('tilt', smoother) * open;
   const go = p('through', smoother);
   const wordIn = p('wordIn');
+  S.spin = U * 1440 % 360;
   S.d3 = { on: U >= T.wordIn[0] && U < P.sideOut, rx: 6 * tilt, ry: -15 * tilt, bg: -125 * sep, bgS: 1 + .08 * sep, fg: 120 * sep, word: lerp(190, 0, go) * (sep + (1 - sep) * .002), turn: 8 * Math.sin(Math.PI * go) * sep, front: go < .5, wordO: wordIn, wordY: 30 * (1 - wordIn), sc: 1 - .1 * tilt };
   S.pos = Math.round(lerp(100, 1, go));
   S.frame = p('frame', smoother) * (1 - p('frameOff'));
@@ -400,14 +434,14 @@ export function state(U, L) {
   S.cast = {};
   if (S.p2) {
     for (const id in L.cast) S.cast[id] = at(L.cast[id], U);
-    const visible = (r, ar) => { const f = cover(r, ar); return { ...f, rad: r.rad || 0, o: r.o ?? 1 }; };
+    const visible = (r, ar, fy) => { const f = cover(r, ar, fy); return { ...f, rad: r.rad || 0, o: r.o ?? 1 }; };
     for (const id of ORDER) {
       if (id === '05') continue;
       const r = S.cast[id], f = visible(r, 4 / 3);
-      S.tiles[id] = { x: f.x, y: f.y, w: f.w, h: f.h, cx: f.cx, cy: f.cy, o: r.o, sc: 1, rad: r.rad };
+      S.tiles[id] = { x: f.x, y: f.y, w: f.w, h: f.h, cx: f.cx, cy: f.cy, cb: f.cb, o: r.o, sc: 1, rad: r.rad, b: r.b || 0 };
     }
-    const h = S.cast.hero, f = visible(h, HERO_AR);
-    S.hero = { ...f, crop: f.cx, cropY: f.cy, slot: S.hero.slot };
+    const h = S.cast.hero, f = visible(h, HERO_AR, .2);
+    S.hero = { ...f, crop: f.cx, cropY: f.cy, cropB: f.cb, slot: S.hero.slot };
     S.heroO = h.o;
   } else S.heroO = 1;
   S.num = smooth(seg(U, P.found, P.found + .2)) * (1 - smooth(seg(U, P.dlgOut, P.dlgOut + .16)));
@@ -428,18 +462,21 @@ export function state(U, L) {
   S.ask = Math.round(37 * seg(U, ...P.ask)); S.lines = Math.floor(7.001 * seg(U, ...P.lines)); S.caret = U >= P.term + .1 && U < P.lines[0];
   S.end = smooth(seg(U, ...P.words));
   S.glow = Math.max(.8 * (1 - S.chrome.plate), .3 * (1 - S.black), .34 * smooth(seg(U, 4.5, 4.9)), .8 * smooth(seg(U, P.end, P.end + .5)));
+  let drag = null;
   if (U > P.stack && U < P.drop + .3) {
-    const hr = S.cast.hero;
-    S.cursor = { x: hr.x + hr.w * .55, y: hr.y + hr.h * .6, o: smooth(seg(U, P.stack + .3, P.stack + .42)) * (1 - smooth(seg(U, P.drop + .06, P.drop + .16))), down: U < P.drop };
+    // The pointer stays where it let go.
+    const hr = S.cast.hero, held = at(L.cast.hero, Math.min(U, P.drop));
+    drag = { x: held.x + held.w * .55, y: held.y + held.h * .6, o: smooth(seg(U, P.stack + .36, P.stack + .46)) * (1 - smooth(seg(U, P.drop + .06, P.drop + .16))), down: U < P.drop };
     S.badgeAt = { x: hr.x + hr.w - 14, y: hr.y - 14 };
-  } else if (U > P.rep[0] && U < P.wipe[0]) S.cursor = { x: 0, y: 0, o: 0 };
+  }
   S.cap = CAPS.findIndex(([a, b]) => U >= a && U < b);
-  S.scrim = smooth(seg(U, .92, 1.14)) * (1 - smooth(seg(U, 4.08, 4.3)));
+  S.scrim = Math.max(1 - smooth(seg(U, 4.06, 4.18)), smooth(seg(U, P.end, P.end + .3)));
   // The pointer, in the window's own pixels, then on the panel's slider.
   const C = (pts) => { for (let i = 1; i < pts.length; i++) if (U <= pts[i][0]) { const t = smooth(seg(U, pts[i - 1][0], pts[i][0])); return { x: lerp(pts[i - 1][1], pts[i][1], t), y: lerp(pts[i - 1][2], pts[i][2], t) }; } const l = pts.at(-1); return { x: l[1], y: l[2] }; };
   const tip = toStage(cam, { ...C([[1.9, 430, 330], [2.2, 303, 83], [2.4, 303, 83], [2.76, 500, 83], [2.82, 500, 83], [2.92, 620, 146], [2.96, 620, 146], [3, 620, 176], [3.06, 620, 176], [3.3, 700, 260]]), w: 0, h: 0 });
-  S.cursor = { x: tip.x, y: tip.y, o: smooth(seg(U, 1.92, 2)) * (1 - smooth(seg(U, 3.06, 3.16))), down: [T.stars, T.popOpen, T.pick].some((t) => U >= t - .02 && U < t + .03), slider: false };
-  if (U > 5) S.cursor = { slider: true, o: smooth(seg(U, 5.24, 5.34)) * (1 - smooth(seg(U, 5.94, 6.04))), down: U >= T.through[0] - .02 && U < T.through[1], pos: lerp(1, .01, go) };
+  S.cursor = drag || { x: 0, y: 0, o: 0 };
+  if (U <= 5) S.cursor = { x: tip.x, y: tip.y, o: smooth(seg(U, 1.92, 2)) * (1 - smooth(seg(U, 3.06, 3.16))), down: [T.stars, T.popOpen, T.pick].some((t) => U >= t - .02 && U < t + .03), slider: false };
+  else if (U < 6.2) S.cursor = { slider: true, o: smooth(seg(U, 5.24, 5.34)) * (1 - smooth(seg(U, 5.94, 6.04))), down: U >= T.through[0] - .02 && U < T.through[1], pos: lerp(1, .01, go) };
   return S;
 }
 
@@ -466,7 +503,7 @@ function makeClock({ read, write, tau }) {
 }
 
 // ── pieces that set their own state ──
-const FIND_TEXT = '要这几张：1702、1707，1712 还有 1713';
+const FIND_TEXT = '要这几张：1713、1712，1707 还有 1702';
 const FIND_HITS = { 1702: '02', 1707: '07', 1712: '12', 1713: '13', 1721: null };
 function findDialog(el, { text = '', found = 0, name = '' }) {
   const $ = (q) => el.querySelector(q);
@@ -535,9 +572,9 @@ function start() {
     world: $('.film-world'), over: $('.film-over'), lib: $('.film-lib .lib'), overLib: $('.film-over .lib'), hero: $('.film-hero'),
     plate: $('.film-plate'), dark: $('.film-dark'), rail: $('.film-rail'), side: $('.lib-side'), gallery: $('.lib-gallery'), insp: $('.lib-insp'),
     bar: $('.lib-bar'), row: $('.lib-bar__row'), ring: $('.film-ring'), lights: $('.lib-lights'), libBox: $('.film-lib'),
-    tools: $$('.lib-tool, .lib-title'), d3: $('.film-3d'), bg: $('.film-bg'), fg: $('.film-fg'), word: $('.film-word'), flat: $$('.film-flat'),
+    tools: $$('.lib-tool, .lib-title'), d3: $('.film-3d'), bg: $('.film-bg'), fg: $('.film-fg'), word: $('.film-word'), flat: $$('.film-flat'), cut: $$('.film-flat, .film-bg, .film-fg'),
     band: $('.film-band'), head: $('.film-head'), card: $('.film-card'), capsP: $$('.film-caps p'), glow: $('.film-glow'), scrim: $('.film-scrim'),
-    cursor: $('.film-cursor'), phs: $('.film-photos'), cardText: $('.film-card__text'), cardFrame: $('.film-card__frame'),
+    cursor: $('.film-cursor'), phs: $$('.film-photos'), cardText: $('.film-card__text'), cardInfo: $('.film-card__info'), spin: $$('.mk-spin'), cardFrame: $('.film-card__frame'),
     knob: $$('.film-card .ed-range')[1], num: $$('.film-card .ed-num')[1],
     stars: $$('.lib-rate__stars .lib-star'), lens: $('[data-chip="lens"]'), badge: $('.lib-badge'), clear: $('.lib-clear'),
     pop: $('.lib-pop--lens'), popRow: $$('.lib-pop--lens .lib-pop__row')[1],
@@ -546,14 +583,39 @@ function start() {
     orgSide: $('.film-side .org-side'), trip: $('[data-id="trip"]'), drag: $('.film-badge'),
     groups: $$('.film-group'), grow: byId('.film-grow', 'tag'), chips: $$('.film-chip'),
     por: byId('.film-por'), face: byId('.film-face'), person: byId('.film-person'), nameField: $('.film-pop .ppl-pop'), nameText: $('.film-pop b'), namePop: $('.film-pop'),
-    dlg: $('.find-dlg'), term: $('.find-term'), note: $('.film-note'), end: $('.film-end'),
+    dlg: $('.find-dlg'), term: $('.find-term'), note: $('.film-note'), svh: $('.film-svh'), end: $('.film-end'),
   };
+  const soft = Object.fromEntries($$('.film-ph').map((el) => [el.dataset.id, [...el.querySelectorAll('img')]]));
   const photos = byId('.film-ph'), tiles = byId('.lib-tile');
   const pieces = { 'p-hand': $('.film-p-hand'), 'p-rep': $('.film-p-rep'), 'p-lay': $('.film-p-lay'), 'p-dlg': $('.film-p-dlg'), 'p-term': $('.film-p-term'), side: $('.film-side'), pop: E.namePop };
   $$('.lib-insp__stars .lib-star').forEach((el) => el.classList.add('is-on'));
 
   // The big pictures after the first screen's, in the film's order; until a
   // layer can be drawn the film does without it.
+  // The captions, a character at a time: what one turns on is bright, the rest quiet.
+  for (const line of E.capsP) {
+    let i = 0;
+    const cut = (node) => {
+      const out = [];
+      for (const part of node.textContent.match(/[A-Za-z]+|\s+|./gu) || []) {
+        if (!part.trim()) { out.push(document.createTextNode('\u00a0')); continue; }
+        const el = document.createElement('span');
+        el.textContent = part;
+        el.style.setProperty('--i', i);
+        i += 1;
+        out.push(el);
+      }
+      return out;
+    };
+    const parts = [...line.childNodes].map((node) => {
+      const box = document.createElement(node.nodeName === 'B' ? 'b' : 'i');
+      box.append(...cut(node));
+      return box;
+    });
+    line.replaceChildren(...parts.flatMap((part, k) => (k ? [document.createElement('wbr'), part] : [part])));
+  }
+  // The details, on the panel under the photo where there's no room beside it.
+  for (const sec of [...$$('.film-rail .ed-sec')].slice(0, 3)) E.cardInfo.append(sec.cloneNode(true));
   let layers = false, draw = null;
   const ready = (el) => { el.src = el.dataset.src; return el.decode().catch(() => {}); };
   const later = async () => {
@@ -561,10 +623,11 @@ function start() {
     await Promise.all([ready(E.bg), ready(E.fg)]);
     layers = E.bg.naturalWidth > 0 && E.fg.naturalWidth > 0;
     clock.put();
+    // Everything else in the order the film comes to it.
     const full = $('.film-flat--full');
-    await ready(full);
-    full.classList.add('is-ready');
-    for (const el of $$('img[data-src]')) if (!el.src) { if (el.closest('.film-pors')) ready(el); else await ready(el); }
+    const first = [full, ...$$('.film-hand img, .mk-hand img, .film-rep img, .film-side img, .film-pors img')].filter((el) => !el.src);
+    full.decode && ready(full).then(() => full.classList.add('is-ready'));
+    for (const el of first.slice(1)) { if (el.closest('.film-pors')) el.fetchPriority = 'low'; el.src = el.dataset.src; }
     draw = await writeOn($('.film-hand canvas'));
     clock.put();
   };
@@ -582,10 +645,10 @@ function start() {
   const see = (el, o, shown = 'visible') => { css(el, 'visibility', o < .004 ? 'hidden' : shown); if (o >= .004) css(el, 'opacity', n(o)); return o >= .004; };
   const once = (key, value, f) => { if (prev[key] !== value) { prev[key] = value; f(value); } };
   // A picture laid out `base` wide, shown in a box: scaled, cut, rounded.
-  const put = (el, f, base) => {
-    const k = f.w / base;
+  const put = (el, f, base, clip = el) => {
+    const k = f.w / base, h = base * f.h / f.w, cx = f.cx || 0, cy = f.cy || 0, cb = f.cb ?? cy;
     css(el, 'transform', `translate(${n(f.x)}px, ${n(f.y)}px) scale(${n5(k)})`);
-    css(el, 'clipPath', `inset(${n(f.cy * 100)}% ${n(f.cx * 100)}% round ${n(f.rad / k)}px)`);
+    css(clip, 'clipPath', squircle(base * cx, h * cy, base * (1 - cx), h * (1 - cb), f.rad / k));
   };
   let slider = { x: 0, y: 0, w: 0 }, L, top = 0, prev = {}, capAt = 0, capTimer = 0;
 
@@ -627,33 +690,39 @@ function start() {
       css(E.lights, 'opacity', n(S.chrome.plate));
       css(E.ring, 'opacity', n(S.ring)); css(E.ring, 'transform', `translate(${n(S.hero.slot.x)}px, ${n(S.hero.slot.y)}px)`);
       css(E.dark, 'opacity', n(S.black));
-      see(E.rail, S.rail, 'inherit'); css(E.rail, 'transform', `translateX(${n(28 * (1 - S.rail))}px)`);
+      see(E.rail, S.rail, 'inherit'); css(E.rail.firstElementChild, 'transform', `translateX(${n(28 * (1 - S.rail))}px)`);
     }
     css(E.over, 'visibility', U > T.popOpen - .1 && U < T.popShut + .3 ? 'visible' : 'hidden');
     // the grid's photos end with the panel
-    css(E.phs, 'clipPath', U > T.push[0] && U < T.grow[0] ? `inset(0 0 ${n(Math.max(0, L.H - (c.ay + (692 - c.cy) * c.s)))}px 0)` : 'none');
+    for (const box of E.phs) css(box, 'clipPath', U > T.land[1] && U < T.grow[0] ? `inset(-200px -200px ${n(L.H - (c.ay + (L.winH - 8 - c.cy) * c.s))}px -200px)` : 'none');
     see(E.glow, S.glow);
     // ── the photos ──
     for (const id in photos) {
       const q = S.tiles[id], el = photos[id];
       if (!see(el, q.o)) continue;
-      if (S.p2) put(el, q, 480);
+      // Out of focus: the first blur comes over the sharp one, which goes; then the second.
+      const b = q.b || 0, [sharp, a1, b1] = soft[id];
+      css(a1, 'opacity', n(clamp(b * 4) * (1 - clamp(b * 4 - 3)))); css(b1, 'opacity', n(clamp(b * 4 - 2)));
+      css(sharp, 'opacity', n(1 - clamp(b * 4 - 1)));
+      if (S.p2) put(el, q, 480, sharp);
       else {
         const k = q.w * q.sc / 480;
         css(el, 'transform', `translate(${n(q.x + q.w * (1 - q.sc) / 2)}px, ${n(q.y + q.h * (1 - q.sc) / 2)}px) scale(${n5(k)})`);
-        css(el, 'clipPath', 'inset(0% 0% round 25.4px)');
+        css(sharp, 'clipPath', squircle(0, 0, 480, 360, q.r));
       }
     }
-    css(E.phs, '--num', n(S.num));
+    for (const box of E.phs) css(box, '--num', n(S.num));
     const h = S.hero, k = h.w / 1320, d = S.d3, d3 = d.on && layers;
     if (see(E.hero, S.heroO)) {
       css(E.hero, 'transform', `translate(${n(h.x)}px, ${n(h.y)}px) scale(${n5(k)})`);
       const flatNow = !d.on || (d.rx === 0 && d.fg === 0);
-      css(E.hero, 'clipPath', flatNow && S.frame === 0 && (h.crop > 0 || h.rad > 0 || h.cropY > 0) ? `inset(${n((h.cropY || 0) * 100)}% ${n(h.crop * 100)}% round ${n(h.rad / k)}px)` : 'none');
+      // Cut and rounded on each layer: the box itself has to keep its depth.
+      const HH = 866.58, cut = squircle(1320 * h.crop, HH * (h.cropY || 0), 1320 * (1 - h.crop), HH * (1 - (h.cropB ?? h.cropY ?? 0)), h.rad / k);
+      for (const el of E.cut) css(el, 'clipPath', cut);
+      css(E.word, 'clipPath', flatNow && (h.crop > 0 || h.cropY > 0) ? cut : 'none');
       css(E.d3, 'visibility', d.on ? 'inherit' : 'hidden');
       css(E.bg, 'visibility', d3 ? 'inherit' : 'hidden'); css(E.fg, 'visibility', d3 ? 'inherit' : 'hidden');
       for (const el of E.flat) css(el, 'visibility', d3 ? 'hidden' : 'inherit');
-      css(E.d3, 'zIndex', 1);
       if (d.on) {
         const deep = !flatNow;
         css(E.d3, 'transformStyle', deep ? 'preserve-3d' : 'flat');
@@ -665,27 +734,28 @@ function start() {
         css(E.word, 'opacity', n(d.wordO));
       }
       css(E.band, 'visibility', S.frame > 0 ? 'inherit' : 'hidden');
-      css(E.band, 'clipPath', `inset(-90px -90px ${n((1 - S.frame) * 158.9 - 90 * S.frame)}px -90px)`);
+      css(E.band, 'clipPath', `inset(-90px -90px ${n((1 - S.frame) * 158.9 - 90 * seg(S.frame, .9, 1))}px -90px)`);
     } else for (const el of [E.d3, E.bg, E.fg, E.band, ...E.flat]) css(el, 'visibility', 'hidden');
     // ── its panel ──
     const CK = L.card.k;
     see(E.card, S.card);
     css(E.card, 'transform', `translate(${n(L.card.x + 24 * (1 - S.card))}px, ${n(L.card.y)}px) scale(${n5(CK)})`);
     once('pos', S.pos, (v) => { E.knob.style.setProperty('--v', v / 100); E.num.textContent = v; });
-    css(E.cardText, 'opacity', S.cardFrame ? 0 : 1); css(E.cardFrame, 'opacity', S.cardFrame ? 1 : 0);
+    css(E.cardInfo, 'opacity', S.cardInfo ? 1 : 0); css(E.cardText, 'opacity', S.cardFrame || S.cardInfo ? 0 : 1); css(E.cardFrame, 'opacity', S.cardFrame ? 1 : 0);
     // ── the second half ──
     const C = S.cast;
     for (const id in pieces) {
       const q = C[id], el = pieces[id];
       if (see(el, q ? q.o : 0)) css(el, 'transform', `translate(${n(q.x)}px, ${n(q.y)}px) scale(${n5(q.k)})`);
     }
-    for (const [el, id, ar, base] of [[E.hand, 'hand', 4 / 3, 1320], [E.rep, 'rep', 1511 / 1079, 1320]]) {
+    for (const [el, id, ar, base, fy] of [[E.hand, 'hand', 4 / 3, 1320, .2], [E.rep, 'rep', 1511 / 1079, 1320, .4]]) {
       const q = C[id], on = q && q.x < L.W && q.x + q.w > 0 && q.y < L.H;
-      if (see(el, on ? q.o : 0)) put(el, { ...cover(q, ar), rad: q.rad }, base);
+      if (see(el, on ? q.o : 0)) put(el, { ...cover(q, ar, fy), rad: q.rad }, base);
     }
     if (draw) once('write', S.write, (v) => draw(v));
     css(E.after, 'clipPath', `inset(0 ${n((1 - S.wipe) * 100)}% 0 0)`);
-    css(E.seam, 'transform', `translateX(${n(1320 * S.wipe)}px)`); css(E.seam, 'opacity', S.wipe > 0 && S.wipe < 1 ? 1 : 0);
+    css(E.seam, 'transform', `translateX(${n(1320 * S.wipe)}px)`); css(E.seam, 'opacity', S.wipe > 0 && S.wipe < 1 && E.afterImg.naturalWidth ? 1 : 0);
+    if (S.hand === 'busy' || S.rep === 'busy') for (const el of E.spin) css(el, 'rotate', `${n(S.spin)}deg`);
     once('hand', S.hand, (v) => { E.mkHand.dataset.state = v; });
     once('typed', S.typed, (v) => { E.handText.textContent = '山野晚风'.slice(0, v); E.handInput.classList.toggle('is-empty', !v); });
     once('rep', S.rep, (v) => { E.mkRep.dataset.state = v; });
@@ -737,6 +807,7 @@ function start() {
       E.pop.classList.toggle('has-pick', v);
       E.popRow.classList.toggle('is-on', v);
     });
+    once('set', true, () => pin.classList.add('is-set'));
     pin.dataset.u = n(U);
   };
 
@@ -747,12 +818,15 @@ function start() {
     const k = inside(E.knob, E.card, 320);
     slider = { x: k.x + 6, y: k.y + 1, w: k.w - 12 };
     const chips = E.chips.map((el) => {
-      const to = E.grow[el.dataset.to], box = to.closest('.film-group'), r = inside(to, box, 260);
+      const to = E.grow[el.dataset.to], box = to.closest('.film-group'), r = inside(to, box, box.offsetWidth);
       return { from: el.dataset.from, to: el.dataset.to, w: el.offsetWidth, group: E.groups.indexOf(box), rowX: 0, rowY: r.y + 2, alias: el.textContent !== el.dataset.to };
     });
-    L = layout(pin.clientWidth, pin.offsetHeight, { headH: E.head.offsetHeight, headW: E.head.offsetWidth > 560 ? 560 : E.head.offsetWidth, chips, tripRow: inside(E.trip, E.orgSide, 192), tripCover: coverWas() });
+    L = layout(pin.clientWidth, E.svh.offsetHeight, { endH: E.end.offsetHeight, headH: E.head.offsetHeight, headW: E.head.offsetWidth > 560 ? 560 : E.head.offsetWidth, chips, tripRow: inside(E.trip, E.orgSide, 192), tripCover: coverWas() });
     top = film.getBoundingClientRect().top + scrollY;
-    css(E.head, 'top', `${L.headY}px`);
+    css(E.head, 'top', `${n(L.headY)}px`);
+    // Upright, the window is as tall as the stage has room for.
+    film.style.setProperty('--win-h', `${L.winH}px`);
+    film.style.setProperty('--gal-w', `${L.phone ? 494 : 664}px`);
   };
   // The two layouts the collage goes through, among the panel's nine.
   E.tplB = Math.max(0, E.tpl.findIndex((el) => el.dataset.id === '6-big-5' || el.dataset.tpl === '6-big-5'));
@@ -761,7 +835,7 @@ function start() {
   film.style.setProperty('--film-screens', END * PACE + 1);
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   const frozen = new URLSearchParams(location.search).get('at');
-  const RESTS = [0, 1.6, 2.5, 3.55, 4.5, 6.3, 6.95, 8.4, 9.6, 10.75, 12.0, 13.45, 15.45, 16.75, 17.7, END];
+  const RESTS = [0, 1.6, 2.92, 3.55, 4.5, 6.3, 6.95, 8.39, 9.58, 10.79, 11.93, 13.36, 15.5, 16.76, 17.72, END];
   const read = () => {
     if (frozen !== null) return clamp(+frozen, 0, END);
     const U = clamp((scrollY - top) / (L.H * PACE), 0, END);
@@ -778,21 +852,29 @@ function start() {
   theme();
   new MutationObserver(theme).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
   // Promoted while they move; let go at rest, so they're drawn sharp.
+  let raw = 0, vw = innerWidth;
+  const keep = () => { if (innerWidth === vw && E.svh.offsetHeight === L.H) raw = (scrollY - top) / L.H; };
   addEventListener('scroll', () => {
+    keep();
     pin.classList.add('is-moving');
     clearTimeout(idle);
     idle = setTimeout(() => pin.classList.remove('is-moving'), 600);
     clock.kick();
   }, { passive: true });
-  // A resize keeps the moment.
-  new ResizeObserver(() => {
-    const W = pin.clientWidth, H = pin.offsetHeight;
-    if (W === L.W && H === L.H) return;
-    const raw = (scrollY - top) / L.H;
+  // A resize, a turn of the phone, keeps the moment.
+  const resized = () => {
+    if (pin.clientWidth === L.W && E.svh.offsetHeight === L.H) return;
     fit();
+    vw = innerWidth;
     if (frozen === null && raw > 0) scrollTo({ top: top + raw * L.H, behavior: 'instant' });
     clock.put();
-  }).observe(pin);
+  };
+  const sized = new ResizeObserver(resized);
+  sized.observe(pin);
+  sized.observe(E.svh);
+  keep();
   document.fonts?.ready.then(() => { fit(); clock.put(); });
 }
-if (typeof document !== 'undefined') start();
+if (typeof document !== 'undefined') {
+  try { start(); } catch (error) { document.documentElement.classList.remove('film-on'); throw error; }
+}
