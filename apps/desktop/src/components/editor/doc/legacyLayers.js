@@ -31,8 +31,7 @@ function positionAt([px, py], { s2, s3, crop }) {
 
 // Without an angle the crop has no say in it, and the numbers go through no
 // matrix: on a photo that is not turned they come back to the last bit. A layer's
-// keys come back in another order, which layersEqual takes for a change: compare two
-// layers that both came back, or with valueEquals.
+// keys come back in another order: compare layers with valueEquals.
 function anchorAt(position, frames) {
   const [u, v] = frames.angle
     ? frames.P("S3", "S1n")(contentPoint(position, frames))

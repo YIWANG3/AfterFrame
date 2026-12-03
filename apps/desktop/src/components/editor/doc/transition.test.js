@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { createTextLayer, deepFreeze, docEquals, validateDoc, valueEquals } from "../../../../shared/editDocument.mjs";
 import { geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
-import { cloneLayers } from "../layerStack";
 import { BASE_STATE, cloneState } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { createBlobStore } from "./blobStore";
 import { addAttached, boardOf, patchBoard, patchPhoto, photoOf, setNodeFields } from "./commands";
 import { docFromLegacy, legacyFromDoc } from "./legacy";
+import { cloneLayers } from "./legacyHistory.reference";
 import { PHOTO_ID } from "./photoDoc";
 import { createTransition } from "./transition";
 
