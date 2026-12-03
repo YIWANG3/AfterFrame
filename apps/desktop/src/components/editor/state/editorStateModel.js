@@ -31,7 +31,8 @@ export const BASE_STATE = {
   // `basis` remembers the preview size the region was made for; a quarter
   // turn changes it and the tool regenerates the default region.
   // `custom` is the W:H pair used when aspectKey === "custom".
-  split: { aspectKey: "3:4", custom: { width: 3, height: 4 }, count: null, rect: null, basis: null },
+  // `auto`: the region is the default one, not one the user dragged.
+  split: { aspectKey: "3:4", custom: { width: 3, height: 4 }, count: null, rect: null, basis: null, auto: true },
   // The LUT graded over the photo (docs/lut-plan.md): { id, name, strength }
   // with strength 0..1, or null. In the history, so choosing one, clearing it
   // and each strength change undo like any other edit. Applied last, to the
@@ -131,7 +132,16 @@ function cloneSplit(split) {
     count: s.count ?? null,
     rect: s.rect ? { ...s.rect } : null,
     basis: s.basis ? { ...s.basis } : null,
+    auto: s.auto,
   };
+}
+
+// The default region is not an edit: it is made when the split tool is first
+// looked at, and follows from the photo, the panel ratio and the count. So two
+// of them are equal, and one is equal to a region not made yet.
+function regionEquals(a, b) {
+  if ((a.auto || !a.rect) && (b.auto || !b.rect)) return true;
+  return rectEquals(a.rect, b.rect);
 }
 
 function splitEquals(a, b) {
@@ -140,7 +150,7 @@ function splitEquals(a, b) {
   const ca = sa.custom || BASE_STATE.split.custom;
   const cb = sb.custom || BASE_STATE.split.custom;
   return sa.aspectKey === sb.aspectKey && ca.width === cb.width && ca.height === cb.height
-    && (sa.count ?? null) === (sb.count ?? null) && rectEquals(sa.rect, sb.rect);
+    && (sa.count ?? null) === (sb.count ?? null) && regionEquals(sa, sb);
 }
 
 export function cloneState(state) {
