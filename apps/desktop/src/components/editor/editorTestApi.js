@@ -16,6 +16,7 @@ import { resolveSplitOutputDir } from "./state/useSplitExport";
 import { stateEquals } from "./state/editorStateModel";
 import { layersEqual } from "./state/useEditorHistory";
 import { lastEncode } from "./render/encodeCanvas";
+import { roiRectInS2n } from "./render/roiRaster";
 import { traceNextSave } from "./render/saveImage";
 
 // An edit lands in editorStateRef / layersRef at once and in the rendered
@@ -41,6 +42,26 @@ async function renderCaughtUp(latest, caller, timeoutMs = 5000) {
     if (performance.now() > deadline) throw new Error(`${caller}: the editor had not rendered its latest state after ${timeoutMs} ms`);
     await nextTask();
   }
+}
+
+// A canvas on the page that is seen: shown, not hidden, with a size.
+function isSeen(canvas) {
+  if (!canvas?.isConnected || !canvas.width) return false;
+  const { display, visibility } = getComputedStyle(canvas);
+  const { width, height } = canvas.getBoundingClientRect();
+  return display !== "none" && visibility === "visible" && width > 0 && height > 0;
+}
+
+// The pixel at fractions of a canvas, [r, g, b, a]. Copied to a canvas of its own
+// to be read: reading one over and over would have it moved off the GPU.
+function pixelAt(canvas, fx, fy) {
+  const at = (f, size) => Math.min(size - 1, Math.max(0, Math.floor(f * size)));
+  const sample = document.createElement("canvas");
+  sample.width = 1;
+  sample.height = 1;
+  const context = sample.getContext("2d");
+  context.drawImage(canvas, at(fx, canvas.width), at(fy, canvas.height), 1, 1, 0, 0, 1, 1);
+  return [...context.getImageData(0, 0, 1, 1).data];
 }
 
 // `latest()` is the handles bag of the latest render, for a method that
@@ -191,6 +212,30 @@ function buildEditorTestApi(h, latest) {
       const x = Math.min(canvas.width - 1, Math.max(0, Math.round(fx * (canvas.width - 1))));
       const y = Math.min(canvas.height - 1, Math.max(0, Math.round(fy * (canvas.height - 1))));
       return [...canvas.getContext("2d").getImageData(x, y, 1, 1).data];
+    },
+    // The sharp raster over the preview (useRoiRaster): whether it is what is seen,
+    // going by the page, and the LUT it is drawn graded by then.
+    getRoi: () => {
+      const shown = isSeen(h.roiCanvasRef.current);
+      return {
+        shown,
+        gradedId: shown ? h.roiPaintedRef.current?.gradedId ?? null : null,
+        key: h.roi?.key ?? null,
+        box: h.roi?.box ?? null,
+        scale: h.roi?.scale ?? null,
+      };
+    },
+    // The photo's pixel that is seen at a point of the content, 0..1 across what
+    // the crop keeps: the raster's if it is seen, else the preview's. Null when
+    // neither is, and in the tools that show the whole photo.
+    sampleVisiblePixel: (fx = 0.5, fy = 0.5) => {
+      if (!h.frames) return null;
+      const [u, v] = h.frames.P("S3n", "S2n")([fx, fy]);
+      if (h.roi && isSeen(h.roiCanvasRef.current)) {
+        const rect = roiRectInS2n(h.frames, h.roi.box);
+        return pixelAt(h.roiCanvasRef.current, (u - rect.x) / rect.w, (v - rect.y) / rect.h);
+      }
+      return isSeen(h.imageCanvasRef.current) ? pixelAt(h.imageCanvasRef.current, u, v) : null;
     },
     // Split tool (read through refs so the values are always current).
     getSplitState: () => {

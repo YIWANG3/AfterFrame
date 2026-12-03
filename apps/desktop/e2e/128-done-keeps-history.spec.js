@@ -3,7 +3,8 @@
 // baked. So what is laid out in there (a new text, a pasted one, a template, a
 // depth mask, a LUT's thumbnails) goes by the crop, what is on screen is what is
 // saved, and an undo past the crop brings the rest of the photo back. And out of
-// the crop tool the hand moves the view, not the photo under the crop.
+// the crop tool the hand moves the view, not the photo under the crop. What it
+// shows of a tight crop is as sharp as the photo is, not as the preview.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -18,6 +19,20 @@ const COLUMNS = [10, 90, 170, 250];
 const GREY = 128;
 // The white disc on the marker photo, in its pixels.
 const DISC = { x: 990, y: 400, r: 70 };
+// The photo that looks like no turn or mirror of itself: lighter to the right and
+// less so downwards, white and black discs on it, some off the crop that is made.
+const RAMP_SIZE = [4800, 3200];
+const RAMP_DISCS = [
+  { x: 900, y: 700, r: 120, grey: 255 }, { x: 2050, y: 1500, r: 90, grey: 255 },
+  { x: 1700, y: 620, r: 100, grey: 0 }, { x: 700, y: 1550, r: 130, grey: 0 },
+  { x: 3300, y: 900, r: 150, grey: 255 }, { x: 4100, y: 2600, r: 150, grey: 0 }, { x: 1500, y: 2850, r: 120, grey: 255 },
+];
+// The photo of detail the preview cannot hold: stripes 4 px from one to the next
+// along both axes, and in the middle a disc without any.
+const DETAIL_SIZE = [6000, 4000];
+const STRIPES = [60, 200];
+const DETAIL_DISC = { x: 3000, y: 2000, r: 40 };
+const inDisc = (x, y, disc) => (x - disc.x) ** 2 + (y - disc.y) ** 2 < disc.r ** 2;
 
 let ctx;
 let tmp;
@@ -179,6 +194,12 @@ test.beforeAll(async () => {
   await writeGrey("columns", 1200, 800, (x) => COLUMNS[Math.floor(x / 300)]);
   await writeGrey("marker", 1600, 1000, (x, y) => (Math.hypot(x - DISC.x, y - DISC.y) < DISC.r ? 255 : GREY));
   await writeGrey("large", 4200, 2800, () => GREY);
+  await writeGrey("ramp", ...RAMP_SIZE, (x, y) => (
+    RAMP_DISCS.find((disc) => inDisc(x, y, disc))?.grey ?? 60 + (80 * x) / RAMP_SIZE[0] + (60 * y) / RAMP_SIZE[1]
+  ));
+  await writeGrey("detail", ...DETAIL_SIZE, (x, y) => (
+    inDisc(x, y, DETAIL_DISC) ? GREY : STRIPES[(x + y) % 4 < 2 ? 0 : 1]
+  ));
   await writeGrey("exif", 2400, 1600, () => GREY, {
     exif: { IFD0: { Make: "Canon", Model: "Canon EOS R6m2" }, IFD2: { FNumber: "28/10", ExposureTime: "1/250", ISOSpeedRatings: "400" } },
   });
@@ -318,6 +339,132 @@ test("a straightened photo keeps its place in the window when the view is panned
     expect(Math.abs(other.y - still.y) * after.outputRect.height, `${label}: ${other.y} for ${still.y}`).toBeLessThan(3);
   }
 });
+
+// ── How sharp it is ──────────────────────────────────────────────────────────
+
+const roi = () => ctx.window.evaluate(() => window.__afterframeTest.getRoi());
+const twoFrames = () => ctx.window.evaluate(() => new Promise((done) => {
+  requestAnimationFrame(() => requestAnimationFrame(() => done()));
+}));
+
+// The raster over the preview is what is seen, graded by this LUT or by none.
+async function expectRoi(gradedId = null) {
+  await expect.poll(async () => {
+    const { shown, gradedId: by } = await roi();
+    return shown ? by : "the preview";
+  }, { timeout: 15_000 }).toBe(gradedId);
+  await twoFrames();
+  return roi();
+}
+
+// In the crop tool: zoomed all the way in, so a twentieth of the photo's width and
+// height is in the box.
+async function cropTight() {
+  await ctx.window.getByRole("slider", { name: /image scale/i }).focus();
+  await ctx.window.keyboard.press("End");
+  await expect.poll(async () => (await state()).imageZoom).toBeGreaterThan(19.9);
+  const s = await rendered();
+  expect(cropWidth(s)).toBeCloseTo(0.05, 4);
+  return s;
+}
+
+// How much the stripes show, beside the disc: the variance of the greys.
+function contrast(at, n = 120) {
+  const greys = [];
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) greys.push(at(0.03 + (0.3 * (i + 0.5)) / n, 0.05 + (0.9 * (j + 0.5)) / n)[0]);
+  const mean = greys.reduce((sum, grey) => sum + grey, 0) / greys.length;
+  return greys.reduce((sum, grey) => sum + (grey - mean) ** 2, 0) / greys.length;
+}
+
+test("a tight crop shows the photo's own detail, not the preview's", async () => {
+  await open(photos.detail);
+  await cropTight();
+  await pickTool("text");
+  await expectFitted();
+  const { box } = await expectRoi();
+  expect(box.w).toBeLessThan(DETAIL_SIZE[0] / 10);
+
+  const shown = contrast(await captureComposed(ctx.app, ctx.window));
+  const saved = await save("detail.png");
+  expect([saved.width, saved.height]).toEqual([300, 200]);
+  const inFile = contrast(saved.at);
+  // The same part of the preview, as it was blown up before.
+  const preview = await ctx.window.evaluate((zoom) => {
+    const canvas = document.querySelector("[data-editor-viewport] canvas:not([data-roi])");
+    const [w, h] = [canvas.width / zoom, canvas.height / zoom].map(Math.round);
+    const copy = document.createElement("canvas");
+    copy.width = w;
+    copy.height = h;
+    const context = copy.getContext("2d");
+    context.drawImage(canvas, Math.round((canvas.width - w) / 2), Math.round((canvas.height - h) / 2), w, h, 0, 0, w, h);
+    return { w, h, data: [...context.getImageData(0, 0, w, h).data] };
+  }, 20);
+  const inPreview = contrast((fx, fy) => [preview.data[(Math.floor(fy * preview.h) * preview.w + Math.floor(fx * preview.w)) * 4]]);
+  const label = `shown ${shown}, in the file ${inFile}, in the preview ${inPreview}`;
+  expect(inPreview, label).toBeLessThan(0.15 * inFile);
+  expect(shown, label).toBeGreaterThan(0.3 * inFile);
+  expect(shown, label).toBeGreaterThan(5 * inPreview);
+
+  // In the crop tool, where the whole photo is shown, there is none.
+  await pickTool("crop");
+  expect((await roi()).shown).toBe(false);
+  await expect(ctx.window.locator("[data-roi]")).toHaveCount(0);
+});
+
+// What the crop keeps of the photo, on screen and in the file.
+async function expectShownAsSaved(name) {
+  await expectFitted();
+  await expectRoi();
+  const { outputRect: out, outputContentRect: content } = await state();
+  const within = (at) => (fx, fy) => at(
+    (content.x - out.x + fx * content.width) / out.width, (content.y - out.y + fy * content.height) / out.height,
+  );
+  const shown = within(await captureComposed(ctx.app, ctx.window));
+  const saved = within((await save(`${name}.jpg`)).at);
+  const points = Array.from({ length: 225 }, (_, i) => [((i % 15) + 0.5) / 15, (Math.floor(i / 15) + 0.5) / 15]);
+  const off = points.map(([fx, fy]) => Math.abs(shown(fx, fy)[0] - saved(fx, fy)[0]));
+  expect(off.reduce((sum, d) => sum + d, 0) / off.length, `${name}: how far off`).toBeLessThan(4);
+  for (const [disc, pick] of [["white", ([r]) => r > 230], ["black", ([r]) => r < 28]]) {
+    const [a, b] = [find(shown, pick), find(saved, pick)];
+    expect(Math.min(a.count, b.count), `${name}: the ${disc} discs`).toBeGreaterThan(200);
+    expect(Math.abs(a.x - b.x), `${name}: the ${disc} discs, across: ${a.x} for ${b.x}`).toBeLessThan(0.005);
+    expect(Math.abs(a.y - b.y), `${name}: the ${disc} discs, down: ${a.y} for ${b.y}`).toBeLessThan(0.005);
+  }
+}
+
+for (const [name, steps] of [
+  ["upright", []],
+  ["turned", ["90° R"]],
+  ["mirrored", ["Flip H"]],
+  ["straightened", ["straighten"]],
+  ["turned, mirrored and straightened", ["90° R", "Flip H", "straighten"]],
+]) {
+  test(`the sharp picture is the part of the photo that is saved, where it is saved, in a frame too: ${name}`, async () => {
+    await open(photos.ramp);
+    await cropTo(0.5);
+    await cropToHeight(0.6);
+    await dragBy(await middle(), -40, -25); // off the photo's edges
+    const cropped = await rendered();
+    expect(cropped.cropRectRendered.x - cropped.imageRect.x).toBeGreaterThan(20);
+    expect(cropped.cropRectRendered.y - cropped.imageRect.y).toBeGreaterThan(12);
+    for (const step of steps) {
+      if (step === "straighten") {
+        await straighten();
+        continue;
+      }
+      const { historyIndex } = await state();
+      await ctx.window.getByRole("button", { name: step, exact: true }).click();
+      await expect.poll(async () => (await state()).historyIndex).toBe(historyIndex + 1);
+    }
+    await pickTool("text");
+    await expectShownAsSaved(name);
+
+    await pickTool("frame");
+    await ctx.window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
+    await expect.poll(async () => (await state()).canvasPad?.bottom).toBeGreaterThan(0.05);
+    await expectShownAsSaved(`${name}, framed`);
+  });
+}
 
 // ── Moving the view ──────────────────────────────────────────────────────────
 
@@ -899,8 +1046,9 @@ test.describe("the LUT tool", () => {
     fs.mkdirSync(pack);
     fs.writeFileSync(path.join(pack, "Half.cube"), cube((v) => v / 2));
     fs.writeFileSync(path.join(pack, "Same.cube"), cube((v) => v));
+    fs.writeFileSync(path.join(pack, "Quarter.cube"), cube((v) => v / 4));
     const { imported } = await ctx.window.evaluate((p) => window.mediaWorkspace.importLuts([p]), pack);
-    expect(imported).toHaveLength(2);
+    expect(imported).toHaveLength(3);
   });
 
   async function pickLutTool() {
@@ -984,6 +1132,72 @@ test.describe("the LUT tool", () => {
     await expect.poll(async () => cropWidth(await state())).toBeCloseTo(1, 3);
     await expectThumb(1.5, [10, 250]);
     expect((await state()).tool).toBe("lut");
+  });
+
+  test("the sharp picture is never seen graded otherwise than the preview, for a single frame", async () => {
+    await open(photos.detail);
+    await cropTight();
+    await pickLutTool();
+    await expectFitted();
+    await expectRoi();
+
+    // The grey in the middle of the crop, as it is seen in each frame while
+    // `gesture` goes on and until the sharp picture is there again, graded by the
+    // LUT chosen then (`plain`: by none): what it is of, without repeats.
+    const GREYS = { photo: GREY, Half: GREY / 2, Quarter: GREY / 4 };
+    const nameOf = (grey) => (grey === null ? "no crop"
+      : Object.keys(GREYS).find((name) => Math.abs(GREYS[name] - grey) <= 5) ?? `grey ${grey}`);
+    const seenWhile = async (gesture, { plain = false } = {}) => {
+      await ctx.window.evaluate(() => {
+        const watch = { on: true, greys: [] };
+        const frame = () => {
+          if (!watch.on) return;
+          watch.greys.push(window.__afterframeTest.sampleVisiblePixel(0.5, 0.5)?.[0] ?? null);
+          requestAnimationFrame(frame);
+        };
+        requestAnimationFrame(frame);
+        window.__frameWatch = watch;
+      });
+      try {
+        await twoFrames();
+        await gesture();
+        await expectRoi(plain ? null : (await lutState()).lut.id);
+      } finally {
+        await ctx.window.evaluate(() => { window.__frameWatch.on = false; });
+      }
+      const names = (await ctx.window.evaluate(() => window.__frameWatch.greys)).map(nameOf);
+      return names.filter((name, i) => name !== names[i - 1]);
+    };
+    const undoLut = () => ctx.window.evaluate(() => window.__afterframeTest.undo());
+
+    expect(await seenWhile(() => cell("Half").click())).toEqual(["photo", "Half"]);
+    expect((await lutState()).lut.strength).toBe(1);
+    // As sharp as without one.
+    const shown = contrast(await captureComposed(ctx.app, ctx.window));
+    const inFile = contrast((await save("detail-graded.png")).at);
+    expect(shown, `shown ${shown}, in the file ${inFile}`).toBeGreaterThan(0.3 * inFile);
+
+    expect(await seenWhile(() => cell("Quarter").click())).toEqual(["Half", "Quarter"]);
+    const strength = ctx.window.getByTestId("lut-strength");
+    expect(await seenWhile(() => strength.fill("0"), { plain: true })).toEqual(["Quarter", "photo"]);
+    expect(await seenWhile(() => strength.fill("100"))).toEqual(["photo", "Quarter"]);
+    await ctx.window.getByTestId("lut-compare").hover();
+    expect(await seenWhile(() => ctx.window.mouse.down(), { plain: true })).toEqual(["Quarter", "photo"]);
+    expect(await seenWhile(() => ctx.window.mouse.up())).toEqual(["photo", "Quarter"]);
+    expect(await seenWhile(undoLut)).toEqual(["Quarter", "Half"]);
+    expect(await seenWhile(undoLut, { plain: true })).toEqual(["Half", "photo"]);
+
+    // The picture graded first, and then the sharp one: of another crop, on the way
+    // in from the crop tool.
+    expect(await seenWhile(() => cell("Half").click())).toEqual(["photo", "Half"]);
+    const before = await roi();
+    await pickTool("crop");
+    await ctx.window.getByRole("slider", { name: /image scale/i }).focus();
+    for (let i = 0; i < 5; i++) await ctx.window.keyboard.press("PageDown");
+    await expect.poll(async () => (await state()).imageZoom).toBeLessThan(13);
+    await rendered();
+    expect(await seenWhile(() => pickTool("lut"))).toEqual(["no crop", "Half"]);
+    expect((await roi()).key).not.toBe(before.key);
   });
 
   test("with a frame it shows the artboard: the margins, the graded photo, no layers", async () => {

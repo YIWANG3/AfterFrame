@@ -415,12 +415,13 @@ export function encodeQuality(mimeType) {
 // only moves work off the main thread, and the draw decodes the photo itself
 // if it has to. Resolves true once decoded, false when the decode failed or
 // is still going. On CI a save twice waited until the test gave up, stuck
-// before it wrote anything (2026-11-30, 12-01): a save must end.
+// before it wrote anything (2026-11-30, 12-01): a save must end. `label` says
+// in the log whose draw it is ahead of.
 export const DECODE_DEADLINE_MS = 3000;
-export function decodeWithin(image, ms = DECODE_DEADLINE_MS) {
+export function decodeWithin(image, label, ms = DECODE_DEADLINE_MS) {
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
-      console.warn(`[saveImage] the photo had not decoded after ${ms} ms; drawing it anyway`);
+      console.warn(`[${label}] the photo had not decoded after ${ms} ms; drawing it anyway`);
       resolve(false);
     }, ms);
     image.decode().then(() => true, () => false).then((decoded) => {

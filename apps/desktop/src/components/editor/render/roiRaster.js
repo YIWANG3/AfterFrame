@@ -45,6 +45,11 @@ function isFullPhoto(source) {
   return typeof HTMLImageElement !== "undefined" && source instanceof HTMLImageElement && !source.downsampled;
 }
 
+// What of the photo the content is: the box around it, S1 px. Not cut to the photo.
+function contentBox({ M, s3 }) {
+  return affine.bbox(affine.quad(M("S3", "S1"), { x: 0, y: 0, w: s3.w, h: s3.h }));
+}
+
 // Where in the photo to cut, and how many pixels to make of it. Null when the
 // preview is as good, or near enough.
 //
@@ -73,7 +78,7 @@ export function planRoi({
   const worthIt = (scale) => scale / previewScale > MIN_GAIN;
   if (!worthIt(Math.min(1, targetEdge / contentEdge))) return null;
 
-  const content = affine.bbox(affine.quad(frames.M("S3", "S1"), { x: 0, y: 0, w: s3.w, h: s3.h }));
+  const content = contentBox(frames);
   const [left, right] = outsetSpan(content.x, content.w, s1.w);
   const [top, bottom] = outsetSpan(content.y, content.h, s1.h);
   const box = { x: left, y: top, w: right - left, h: bottom - top };
@@ -96,6 +101,25 @@ export function planRoi({
 function outsetSpan(start, length, limit) {
   const outset = length * OUTSET;
   return [Math.max(0, stepDown(start - outset)), Math.min(limit, stepUp(start + length + outset))];
+}
+
+// Is all the photo there is in the content in this raster's box? Then it may be
+// shown, whichever crop it was made for: it is put where its box is on the photo.
+export function roiCovers({ box }, frames) {
+  const content = contentBox(frames);
+  const { s1 } = frames;
+  const inside = (start, length, low, high, limit) => (
+    Math.max(0, start) >= low - 1e-3 && Math.min(limit, start + length) <= high + 1e-3
+  );
+  return inside(content.x, content.w, box.x, box.x + box.w, s1.w)
+    && inside(content.y, content.h, box.y, box.y + box.h, s1.h);
+}
+
+// And is it near enough as sharp as the one planned, so that this is not worth
+// making? A straightened photo's crop drifts by a few pixels with every notch of
+// the wheel: without this each would be a raster of its own.
+export function roiServes(roi, plan) {
+  return plan.scale / roi.scale <= MIN_GAIN;
 }
 
 // The key of a raster's copy graded by a LUT, { id, bytes }. `bytes` is the LUT
@@ -138,6 +162,30 @@ export function roiDisplayMatrix(frames, plan) {
   const { size, matrix } = roiPaint(frames, plan);
   const rect = roiRectInS2n(frames, plan.box);
   return affine.mul(affine.translate(rect.x, rect.y), affine.scale(rect.w / size.w, rect.h / size.h), matrix);
+}
+
+// Draws the raster on the canvas it is shown on; over it, at `strength`, the copy
+// of it graded by a LUT (the mix the preview shows and the save computes). False,
+// and nothing drawn, when one of them has been released.
+export function paintRoi(canvas, frames, roi, graded = null, strength = 1) {
+  if (!roi.canvas.width || (graded && !graded.width)) return false;
+  const { size, matrix } = roiPaint(frames, roi);
+  if (canvas.width !== size.w || canvas.height !== size.h) {
+    canvas.width = size.w;
+    canvas.height = size.h;
+  }
+  const context = canvas.getContext("2d");
+  context.setTransform(1, 0, 0, 1, 0, 0);
+  context.globalAlpha = 1;
+  context.clearRect(0, 0, size.w, size.h);
+  context.setTransform(...affine.toCanvas(matrix));
+  context.drawImage(roi.canvas, 0, 0);
+  if (graded) {
+    context.globalAlpha = strength;
+    context.drawImage(graded, 0, 0);
+    context.globalAlpha = 1;
+  }
+  return true;
 }
 
 // ── Keeping ──────────────────────────────────────────────────────────────────

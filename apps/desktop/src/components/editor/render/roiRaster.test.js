@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createRoiStore, planRoi, renderRoi, roiDisplayMatrix, roiGradeKey, roiPaint, roiRectInS2n } from "./roiRaster";
+import {
+  createRoiStore, paintRoi, planRoi, renderRoi, roiCovers, roiDisplayMatrix, roiGradeKey, roiPaint, roiRectInS2n, roiServes,
+} from "./roiRaster";
 import {
   affine, cropFits, d4Dims, d4MapNorm, geometryFromLegacy, makeFrames, mirrorGeometry, turnGeometry,
 } from "../../../../shared/editGeometry.mjs";
@@ -417,6 +419,143 @@ describe("roiRectInS2n", () => {
     close(rectOf({ q: 1, flop: false }), [0.4, 0.1, 0.5, 0.2]);
     close(rectOf({ q: 2, flop: false }), [0.7, 0.4, 0.2, 0.5]);
     close(rectOf({ q: 3, flop: false }), [0.1, 0.7, 0.5, 0.2]);
+  });
+});
+
+// When a raster there is already does, and no other is made: it stays the picture
+// while the crop drifts, and nothing is made with every notch of the wheel.
+describe("roiCovers and roiServes", () => {
+  const source = new Photo();
+  const at = (patch) => ({ roi: plan(patch, { source }), frames: framesOf(patch) });
+
+  it("a raster covers the crop it was made for, at every orientation and angle", () => {
+    for (const { patch, label } of CASES) {
+      const { roi, frames } = at(patch);
+      expect(roiCovers(roi, frames), label).toBe(true);
+      expect(roiServes(roi, roi), label).toBe(true);
+    }
+  });
+
+  it("and a turn or a mirror of it, where the photo's own pixels are the same", () => {
+    let turned = geometry({ angle: 12.5, crop: CROPS.wide });
+    const { roi } = at(turned);
+    for (const step of ["turn", "turn", "mirror", "turn", "mirror"]) {
+      turned = step === "turn" ? turnGeometry(turned, 1) : mirrorGeometry(turned, "h");
+      expect(roiCovers(roi, framesOf(turned))).toBe(true);
+    }
+  });
+
+  it("covers a crop that moved or grew within its outset, not one that went past it on any side", () => {
+    const { roi } = at({ crop: CROPS.wide });
+    // The box reaches at least 5% of the content past it, and at most a step more.
+    const room = { x: 0.05 * CROPS.wide.w, y: 0.05 * CROPS.wide.h };
+    const past = { x: room.x + 130 / S1.w, y: room.y + 130 / S1.h };
+    for (const sign of [1, -1]) {
+      for (const [field, axis] of [["cx", "x"], ["cy", "y"]]) {
+        const moved = (by) => framesOf({ crop: { ...CROPS.wide, [field]: CROPS.wide[field] + sign * by } });
+        expect(roiCovers(roi, moved(room[axis] * 0.99))).toBe(true);
+        expect(roiCovers(roi, moved(past[axis]))).toBe(false);
+      }
+    }
+    expect(roiCovers(roi, framesOf({ crop: { ...CROPS.wide, w: 0.54, h: 0.43 } }))).toBe(true);
+    expect(roiCovers(roi, framesOf({ crop: { ...CROPS.wide, w: 0.6 } }))).toBe(false);
+    expect(roiCovers(roi, framesOf({ crop: { ...CROPS.wide, h: 0.5 } }))).toBe(false);
+    expect(roiCovers(roi, framesOf({ crop: CROPS.tight }))).toBe(true);
+    expect(roiCovers(roi, framesOf({}))).toBe(false);
+  });
+
+  it("asks for nothing past the photo's edge, where there is nothing to show", () => {
+    const { roi, frames } = at({ crop: CROPS.corner });
+    expect(roi.box.x + roi.box.w).toBe(S1.w);
+    expect(roiCovers(roi, frames)).toBe(true);
+    expect(roiCovers(roi, framesOf({ crop: { ...CROPS.corner, cx: CROPS.corner.cx + 1e-9, w: CROPS.corner.w + 0.02 } }))).toBe(true);
+  });
+
+  it("serves until another would be a tenth sharper, as the preview does", () => {
+    const { roi } = at({ crop: CROPS.wide });
+    const narrower = (w) => at({ crop: { ...CROPS.wide, w, h: 0.3 } }).roi;
+    expect(roiServes(roi, narrower(0.47))).toBe(true);
+    expect(roiServes(roi, narrower(0.42))).toBe(false);
+    expect(roiServes(roi, at({ crop: CROPS.tight }).roi)).toBe(false);
+    // One that is sharper than it need be does all the more.
+    expect(roiServes(at({ crop: CROPS.tight }).roi, roi)).toBe(true);
+  });
+
+  it("one raster lasts a straightened crop through many notches of the wheel", () => {
+    const crops = Array.from({ length: 12 }, (_, k) => ({ angle: 12.5, crop: { ...CROPS.wide, w: 0.5 + (k * 12) / S1.w, h: 0.4 + (k * 8) / S1.h } }));
+    const first = at(crops[0]).roi;
+    expect(new Set(crops.map((patch) => at(patch).roi.key)).size).toBeGreaterThan(3);
+    for (const patch of crops) {
+      const { roi, frames } = at(patch);
+      expect(roiCovers(first, frames) && roiServes(first, roi)).toBe(true);
+    }
+  });
+});
+
+describe("paintRoi", () => {
+  // Where each draw puts the raster's corners, and how strongly.
+  function paintedCanvas() {
+    const draws = [];
+    let transform = null;
+    let cleared = 0;
+    const context = {
+      globalAlpha: 1,
+      setTransform(...t) { transform = t; },
+      clearRect() { cleared += 1; },
+      drawImage(image, x, y) {
+        const [a, b, c, d, e, f] = transform;
+        const corner = (px, py) => [a * px + c * py + e, b * px + d * py + f];
+        draws.push({ image, alpha: context.globalAlpha, from: corner(x, y), to: corner(x + image.width, y + image.height) });
+      },
+    };
+    const canvas = { width: 0, height: 0, getContext: () => context };
+    return { canvas, draws, context, cleared: () => cleared };
+  }
+  const roiAt = (patch) => {
+    const roi = plan(patch);
+    return { ...roi, canvas: { width: roi.size.w, height: roi.size.h } };
+  };
+
+  it("draws the raster turned and mirrored as the photo is, corner to corner", () => {
+    for (const orient of D4) {
+      const patch = { orient, crop: CROPS.wide };
+      const roi = roiAt(patch);
+      const { canvas, draws } = paintedCanvas();
+      expect(paintRoi(canvas, framesOf(patch), roi)).toBe(true);
+      expect([canvas.width, canvas.height]).toEqual(orient.q % 2 ? [roi.size.h, roi.size.w] : [roi.size.w, roi.size.h]);
+      expect(draws).toHaveLength(1);
+      const [u0, v0] = d4MapNorm(orient, 0, 0);
+      const [u1, v1] = d4MapNorm(orient, 1, 1);
+      expect(draws[0]).toMatchObject({
+        image: roi.canvas, alpha: 1,
+        from: [u0 * canvas.width, v0 * canvas.height], to: [u1 * canvas.width, v1 * canvas.height],
+      });
+    }
+  });
+
+  it("the graded copy over it at the strength, the plain one again without", () => {
+    const roi = roiAt({ crop: CROPS.wide });
+    const graded = { ...roi.canvas };
+    const frames = framesOf({ crop: CROPS.wide });
+    const { canvas, draws, context, cleared } = paintedCanvas();
+    expect(paintRoi(canvas, frames, roi, graded, 0.6)).toBe(true);
+    expect(draws.map((draw) => [draw.image, draw.alpha])).toEqual([[roi.canvas, 1], [graded, 0.6]]);
+    expect(draws[1].to).toEqual(draws[0].to);
+    expect(context.globalAlpha).toBe(1);
+    paintRoi(canvas, frames, roi);
+    expect(draws).toHaveLength(3);
+    expect(draws[2]).toMatchObject({ image: roi.canvas, alpha: 1 });
+    expect(cleared()).toBe(2); // what is part transparent is not drawn over the one before
+  });
+
+  it("draws nothing of a raster, or a copy, that has been released", () => {
+    const frames = framesOf({ crop: CROPS.wide });
+    const gone = { width: 0, height: 0 };
+    const { canvas, draws } = paintedCanvas();
+    const roi = roiAt({ crop: CROPS.wide });
+    expect(paintRoi(canvas, frames, { ...roi, canvas: gone })).toBe(false);
+    expect(paintRoi(canvas, frames, roi, gone, 1)).toBe(false);
+    expect(draws).toEqual([]);
   });
 });
 

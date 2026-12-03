@@ -23,6 +23,7 @@ import {
 } from "./editor/render/canvasHelpers";
 import { drawLayersOnCanvas, loadLayerFonts } from "./editor/render/drawLayers";
 import { bgUsesPhoto, photoPalette, photoStyleCss } from "./editor/render/frameBackdrop";
+import { paintRoi, roiRectInS2n } from "./editor/render/roiRaster";
 import FrameBackgroundCanvas from "./editor/components/FrameBackgroundCanvas";
 import MockupCanvas from "./editor/components/MockupCanvas";
 import { mockupHidesPhoto, mockupRotation } from "./editor/render/mockupLayout";
@@ -51,6 +52,7 @@ import { editorToolFeatures } from "../../features/index.js";
 import { BASE_STATE, cloneState, stateEquals } from "./editor/state/editorStateModel";
 import { useEditorHistory } from "./editor/state/useEditorHistory";
 import { useEditorImage } from "./editor/state/useEditorImage";
+import { useRoiRaster } from "./editor/state/useRoiRaster";
 import { useEditorViewport } from "./editor/state/useEditorViewport";
 import { useEditorSave } from "./editor/state/useEditorSave";
 import { useCropTool } from "./editor/state/useCropTool";
@@ -139,6 +141,8 @@ export default function EditorOverlay({
   const folderJoin = useAddToFolder({ open, collections, sourceCollectionId, onAddToCollection });
   const fileSaveFolder = api.can("fileSystem") ? folderJoin.folder : null;
   const imageCanvasRef = useRef(null);
+  const roiCanvasRef = useRef(null);
+  const roiPaintedRef = useRef(null); // what it shows, for the test api: { gradedId }
   const editorRootRef = useRef(null);
   const depthOverlayCanvasRef = useRef(null);
   const nativeSaveSourcePathRef = useRef(null);
@@ -716,11 +720,20 @@ export default function EditorOverlay({
     : null;
   const windowView = isWindowView(view) ? screenOutputView : null;
   const framed = showsFrame(view, editorState.canvas);
-  // The two draw effects below key on presence, not identity: imageRect is a
+  // On a camera's "screen" the mockup draws the photo, on its display.
+  const mockupHasPhoto = !!(framed && mockupAsset && mockupHidesPhoto(editorState.canvas.mockup));
+  // The draw effects below key on presence, not identity: imageRect is a
   // fresh object every render and windowView flips with the tool, which mounts
   // another canvas. They draw before the paint: that one is never seen empty.
   const windowActive = !!windowView;
   const hasImageRect = !!imageRect;
+
+  // The part of the photo the crop keeps, sharp, over the preview: that is all of
+  // the photo at 2200 px, so a tight crop of it is soft.
+  const { roi, frames } = useRoiRaster({
+    open, active: open && isWindowView(view) && !mockupHasPhoto, busy: viewPanning || !!activeInteraction,
+    source: sourceImage, previewSource, viewTransform, quarterTurns, flipX, flipY, freeAngle, normalizedCrop,
+  });
 
   // LUT tool (docs/lut-plan.md): the graded preview is drawn over the photo
   // at the chosen strength, and the save gets the LUT as a full-size step.
@@ -728,7 +741,7 @@ export default function EditorOverlay({
     open, active: tool === "lut", previewSource, editorStateRef, lut: editorState.lut,
     // No thumbnails of the camera's JPEG only to throw them away.
     base: lutSource.base, baseReady: !lutSource.rendering,
-    discreteRotationDeg, flipX, flipY, freeAngle, normalizedCrop, sourcePath,
+    discreteRotationDeg, flipX, flipY, freeAngle, normalizedCrop, roi, sourcePath,
     apply: applyState, record: recordState, pushToast,
   });
 
@@ -759,6 +772,29 @@ export default function EditorOverlay({
       context.globalAlpha = 1;
     }
   }, [transformedPreview, hasImageRect, windowActive, lutTool.shown, lutTool.gradedTransformed, lutTool.strength]);
+
+  // The raster over it, and which of the two is seen, in one go: the raster as long
+  // as it is graded as the preview is, the preview wherever there is none. Under the
+  // raster the preview is hidden, or a photo that is part transparent would be there
+  // twice. Set here and not in the JSX, so that no frame shows the one of now with
+  // the pixels of before.
+  const roiGraded = lutTool.shown ? lutTool.gradedRoi : null;
+  const roiReady = !!roi && (!lutTool.shown || !!roiGraded);
+  useLayoutEffect(() => {
+    const canvas = roiCanvasRef.current;
+    const painted = !!canvas && roiReady && paintRoi(canvas, frames, roi, roiGraded?.canvas, lutTool.strength);
+    roiPaintedRef.current = painted ? { gradedId: roiGraded?.id ?? null } : null;
+    // Inherited rather than "visible": the photo's window may be hidden.
+    if (canvas) canvas.style.visibility = painted ? "" : "hidden";
+    if (imageCanvasRef.current) imageCanvasRef.current.style.visibility = painted ? "hidden" : "";
+    // Of the crop, `frames` only moves the raster (the JSX): what is drawn goes by
+    // the turns and mirrors.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roi, roiReady, roiGraded, lutTool.strength, quarterTurns, flipX, flipY, windowActive, hasImageRect]);
+  useLayoutEffect(() => {
+    roi?.store.pin(roi.key, lutTool.gradedRoi?.key, lutTool.roiGrading?.from);
+  }, [roi, lutTool.gradedRoi, lutTool.roiGrading]);
+  const roiRect = roi && frames && windowView ? roiRectInS2n(frames, roi.box) : null;
 
   // Paint the depth field into a display canvas with the SAME intrinsic dimensions
   // as the source canvas. This way the two canvases share identical
@@ -1035,7 +1071,7 @@ export default function EditorOverlay({
     imageRect, screenOutputRect, screenOutputView, viewTransform: shownTransform, placement, viewportSize,
     commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef,
     deleteLayer: handleDeleteLayer, moveLayer: handleMoveLayer, selectLayers, undo: handleUndo, redo: handleRedo,
-    lutTool, sourcePath, imageCanvasRef,
+    lutTool, sourcePath, imageCanvasRef, roi, roiCanvasRef, roiPaintedRef, frames,
     splitToolRef, splitDestRef, splitExportingRef, splitExportRef, saveBasePath,
   });
 
@@ -1259,8 +1295,7 @@ export default function EditorOverlay({
                     left: `${windowView.contentRect.x}px`, top: `${windowView.contentRect.y}px`,
                     width: `${windowView.contentRect.width}px`, height: `${windowView.contentRect.height}px`,
                     ...(framed ? photoStyleCss(editorState.canvas?.photo, Math.min(windowView.contentRect.width, windowView.contentRect.height)) : {}),
-                    // On a camera's "screen" the mockup draws the photo, on its display.
-                    ...(framed && mockupAsset && mockupHidesPhoto(editorState.canvas.mockup) ? { visibility: "hidden" } : {}),
+                    ...(mockupHasPhoto ? { visibility: "hidden" } : {}),
                     cursor: photoCursor,
                   }}
                   // In Text and Frame the layers' canvas is over it, with its own.
@@ -1281,6 +1316,21 @@ export default function EditorOverlay({
                         height: `${windowView.photoRect.height}px`,
                       }}
                     />
+                    {/* Its pixels, and whether it or the preview is seen, are the
+                        layout effect's. */}
+                    {roiRect && (
+                      <canvas
+                        ref={roiCanvasRef}
+                        data-roi="true"
+                        className="pointer-events-none absolute block select-none"
+                        style={{
+                          left: `${windowView.photoRect.x - windowView.contentRect.x + roiRect.x * windowView.photoRect.width}px`,
+                          top: `${windowView.photoRect.y - windowView.contentRect.y + roiRect.y * windowView.photoRect.height}px`,
+                          width: `${roiRect.w * windowView.photoRect.width}px`,
+                          height: `${roiRect.h * windowView.photoRect.height}px`,
+                        }}
+                      />
+                    )}
                     {depthMapVisible && depthFieldImageRef.current && (
                       <canvas
                         ref={depthOverlayCanvasRef}

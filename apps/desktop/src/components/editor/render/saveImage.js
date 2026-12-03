@@ -124,7 +124,7 @@ export async function saveEditedImage(ctx) {
   // below would decode them again on the main thread: 140 to 160 ms for 45 MP
   // on the first save after opening. decode() does it off the main thread.
   if (typeof HTMLImageElement !== "undefined" && sourceImage instanceof HTMLImageElement) {
-    await decodeWithin(sourceImage);
+    await decodeWithin(sourceImage, "saveImage");
   }
   trace("decoded");
   // Quarter turns + flips only: that is the basis the preview, the crop rect and

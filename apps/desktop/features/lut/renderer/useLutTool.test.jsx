@@ -6,10 +6,14 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createRoiStore } from "../../../src/components/editor/render/roiRaster";
 import { useLutTool } from "./useLutTool";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
-vi.mock("../../../src/api", () => ({ default: { has: () => false } }));
+const library = vi.hoisted(() => ({ luts: null }));
+vi.mock("../../../src/api", () => ({
+  default: { has: (name) => name === "listLuts" && !!library.luts, listLuts: async () => ({ luts: library.luts }) },
+}));
 vi.mock("../../../src/components/confirm", () => ({ confirm: async () => true }));
 
 // Grading is done when the test says so: every request waits in `jobs`.
@@ -84,6 +88,7 @@ const underWay = () => pool.jobs.map((job) => `${job.id} of photo ${job.base}`);
 
 beforeEach(() => {
   const container = stubDocument();
+  library.luts = null;
   pool.jobs = [];
   pool.gradeCanvas = vi.fn(() => new Promise(() => {}));
   root = createRoot(container);
@@ -228,6 +233,250 @@ describe("LUT thumbnails and the crop", () => {
     expect(tool.thumbAspect).toBe(1);
     await show({ previewSource: picture, normalizedCrop: crop(0.6) });
     expect(tool.thumbAspect).toBeCloseTo(0.9, 2);
+  });
+});
+
+// The sharp raster over the preview (useRoiRaster), graded by the LUT the preview
+// shows: `tool.gradedRoi`. Grading is done when the test says so.
+describe("the sharp raster's grade", () => {
+  const previewSource = { mark: 1, width: 600, height: 400 };
+  const gradings = []; // { of: "preview" | "roi", id, options, done(), fail(error) }, under way
+  let roi;
+  // A raster of this many megapixels.
+  const raster = (key, mp = 2) => {
+    const size = { w: 2000, h: mp * 500 };
+    return { key, size, canvas: { width: size.w, height: size.h }, store: roi?.store ?? createRoiStore() };
+  };
+  const use = (id, patch = {}) => show({ previewSource, roi, lut: id && { id, name: id, strength: 1, ...patch } });
+  const underWay = () => gradings.map(({ of, id }) => `${of} by ${id}`);
+  const finish = (of) => act(async () => {
+    const [job] = gradings.splice(gradings.findIndex((g) => g.of === of), 1);
+    job.done();
+  });
+  const wait = (ms) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  // The preview's grade has landed, and been there for a while.
+  async function landed() {
+    await finish("preview");
+    await wait(150);
+  }
+  const listed = (...luts) => act(async () => {
+    library.luts = luts.map(([id, bytes]) => ({ id, name: id, group: "Pack", source: "user", root: "", recent: -1, bytes }));
+    await tool.refresh();
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    gradings.length = 0;
+    roi = null;
+    roi = raster("crop 1");
+    pool.gradeCanvas = vi.fn((source, id, strength, options) => new Promise((resolve, reject) => {
+      const canvas = { width: source.width, height: source.height, mark: source.mark };
+      gradings.push({ of: source === previewSource ? "preview" : "roi", source, id, options, canvas, done: () => resolve(canvas), fail: reject });
+    }));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("comes after the preview's own, once that has been there for 150 ms", async () => {
+    await use("a");
+    await wait(1000);
+    expect(underWay()).toEqual(["preview by a"]);
+    await finish("preview");
+    expect(tool.shown).toBe(true);
+    expect(tool.gradedRoi).toBe(null);
+    await wait(149);
+    expect(underWay()).toEqual([]);
+    await wait(1);
+    expect(underWay()).toEqual(["roi by a"]);
+    const { source, canvas } = gradings[0];
+    expect(source).toBe(roi.canvas);
+    expect(tool.roiGrading).toEqual({ key: "crop 1|a:undefined", from: "crop 1" });
+    await finish("roi");
+    expect(tool.gradedRoi).toMatchObject({ id: "a", key: "crop 1|a:undefined" });
+    expect([tool.gradedRoi.canvas.width, tool.gradedRoi.canvas.height]).toEqual([2000, 1000]);
+    expect(tool.gradedRoi.canvas).not.toBe(canvas); // a copy of it: the other is released
+    expect(canvas.width).toBe(0);
+    expect(roi.store.get("crop 1|a:undefined")).toBe(tool.gradedRoi.canvas);
+    expect(tool.roiGrading).toBe(null);
+    await wait(1000);
+    expect(underWay()).toEqual([]);
+  });
+
+  it("a raster that comes later is graded at once", async () => {
+    const late = roi;
+    roi = null;
+    await use("a");
+    await landed();
+    expect(tool.gradedRoi).toBe(null);
+    roi = late;
+    await use("a");
+    await wait(0);
+    expect(underWay()).toEqual(["roi by a"]);
+  });
+
+  it("by one worker up to 4 megapixels, by all of them above", async () => {
+    await use("a");
+    await landed();
+    expect(gradings[0].options).toEqual({ parallel: 1 });
+    await finish("roi");
+    roi = raster("large", 4.2);
+    await use("a");
+    await wait(0);
+    expect(gradings[0].options).toEqual({ parallel: 3 });
+  });
+
+  it("follows the preview: the old LUT's until the new one's grade is shown, then none until its own", async () => {
+    await use("a");
+    await landed();
+    await finish("roi");
+    await use("b");
+    expect(tool.gradedId).toBe("a");
+    expect(tool.gradedRoi.id).toBe("a");
+    await finish("preview");
+    expect(tool.gradedId).toBe("b");
+    expect(tool.gradedRoi).toBe(null);
+    await wait(150);
+    await finish("roi");
+    expect(tool.gradedRoi.id).toBe("b");
+    // Back at the first, its copy is still there.
+    await use("a");
+    await finish("preview");
+    expect(tool.gradedRoi.id).toBe("a");
+    await wait(1000);
+    expect(underWay()).toEqual([]);
+  });
+
+  it("is none of a LUT taken off, and of no LUT", async () => {
+    await use("a");
+    await landed();
+    await finish("roi");
+    await use(null);
+    expect(tool.shown).toBe(false);
+    expect(tool.gradedRoi).toBe(null);
+    await wait(1000);
+    expect(underWay()).toEqual([]);
+  });
+
+  it("the strength, at 0 too, and holding Compare grade nothing again", async () => {
+    await use("a");
+    await landed();
+    await finish("roi");
+    const { canvas } = tool.gradedRoi;
+    for (const strength of [0.5, 0, 1]) await use("a", { strength });
+    await act(async () => tool.setComparing(true));
+    expect(tool.shown).toBe(false);
+    await act(async () => tool.setComparing(false));
+    await wait(1000);
+    expect(tool.gradedRoi.canvas).toBe(canvas);
+    expect(underWay()).toEqual([]);
+  });
+
+  it("LUTs the arrow keys pass are not queued: one is graded at a time, and then the one stopped on", async () => {
+    for (const id of ["a", "b", "c"]) {
+      await use(id);
+      await finish("preview");
+      await wait(60);
+    }
+    expect(underWay()).toEqual([]);
+    await wait(90);
+    expect(underWay()).toEqual(["roi by c"]);
+    for (const id of ["d", "e", "f"]) {
+      await use(id);
+      await landed();
+      expect(underWay()).toEqual(["roi by c"]);
+    }
+    await finish("roi");
+    await wait(0);
+    expect(underWay()).toEqual(["roi by f"]);
+    expect(tool.gradedRoi).toBe(null);
+    await finish("roi");
+    expect(tool.gradedRoi.id).toBe("f");
+  });
+
+  it("a LUT on its way out, while the next one's preview is made, is not graded either", async () => {
+    await use("a");
+    await finish("preview");
+    await wait(60);
+    await use("b");
+    await wait(1000);
+    expect(tool.gradedId).toBe("a");
+    expect(underWay()).toEqual(["preview by b"]);
+  });
+
+  it("another raster has its own, and the first's is there again with it", async () => {
+    await use("a");
+    await landed();
+    await finish("roi");
+    const [first, { canvas }] = [roi, tool.gradedRoi];
+    roi = raster("crop 2");
+    await use("a");
+    expect(tool.gradedRoi).toBe(null);
+    await wait(0);
+    expect(gradings[0].source).toBe(roi.canvas);
+    await finish("roi");
+    expect(tool.gradedRoi.key).toBe("crop 2|a:undefined");
+    roi = first;
+    await use("a");
+    expect(tool.gradedRoi.canvas).toBe(canvas);
+  });
+
+  it("one whose raster is gone is dropped", async () => {
+    await use("a");
+    await landed();
+    const { canvas } = gradings[0];
+    roi.store.clear(); // another photo, or closed
+    await finish("roi");
+    expect(canvas.width).toBe(0);
+    expect(roi.store.bytes).toBe(0);
+    expect(tool.gradedRoi).toBe(null);
+  });
+
+  it("one that fails is not tried again, the next LUT's is", async () => {
+    await use("a");
+    await landed();
+    await act(async () => gradings.splice(0)[0].fail(new Error("out of memory")));
+    await wait(1000);
+    expect(underWay()).toEqual([]);
+    expect(tool.gradedRoi).toBe(null);
+    expect(tool.shown).toBe(true);
+    await use("b");
+    await landed();
+    expect(underWay()).toEqual(["roi by b"]);
+  });
+
+  it("is of the file the preview was graded by: not by another put in its place", async () => {
+    await listed(["x", 1000]);
+    await use("x");
+    await landed();
+    await finish("roi");
+    expect(tool.gradedRoi.key).toBe("crop 1|x:1000");
+    // Replaced on disk: the preview keeps the old grade, and so does its raster.
+    await listed(["x", 1001]);
+    expect(tool.gradedRoi.key).toBe("crop 1|x:1000");
+    // A raster of another crop would be graded by the new file.
+    roi = raster("crop 2");
+    await use("x");
+    await wait(1000);
+    expect(underWay()).toEqual([]);
+    expect(tool.gradedRoi).toBe(null);
+    // Chosen again, both are by the new one.
+    await use(null);
+    await use("x");
+    await landed();
+    await finish("roi");
+    expect(tool.gradedRoi.key).toBe("crop 2|x:1001");
+  });
+
+  it("is dropped when the file is replaced while it is made", async () => {
+    await listed(["x", 1000]);
+    await use("x");
+    await landed();
+    await listed(["x", 1001]);
+    const { canvas } = gradings[0];
+    await finish("roi");
+    expect(canvas.width).toBe(0);
+    expect(roi.store.bytes).toBe(0);
+    await wait(1000);
+    expect(underWay()).toEqual([]);
   });
 });
 

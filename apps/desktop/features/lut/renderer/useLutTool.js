@@ -6,12 +6,13 @@
 // changes how much of it is drawn over the photo (globalAlpha), the same mix
 // the save computes, so dragging it costs nothing.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import api from "../../../src/api";
 import { confirm } from "../../../src/components/confirm";
 import { numberIn, readPref, writePref } from "../../../src/utils/prefs";
-import { buildTransformedCanvas } from "../../../src/components/editor/render/canvasHelpers";
+import { buildTransformedCanvas, releaseCanvasImage } from "../../../src/components/editor/render/canvasHelpers";
+import { roiGradeKey } from "../../../src/components/editor/render/roiRaster";
 import { affine } from "../../../shared/editGeometry.mjs";
 import {
   forgetLut, fullSizeParallelism, gradeCanvas, gradePixels, isLutFault, LutError, lutPoolInfo, releaseLutWorkers,
@@ -22,15 +23,33 @@ import { lutThumbFrame, lutThumbGeometryKey } from "./lut/lutThumb";
 // A crop or an angle still moving under the open tool (the wheel) has the
 // thumbnails made again once it has been still this long.
 const THUMB_SETTLE_MS = 200;
+// A LUT the arrow keys only pass has its preview made, but not its copy of the
+// sharp raster: that one is made once the preview has been there this long.
+const ROI_SETTLE_MS = 150;
+const ROI_ONE_WORKER_PX = 4e6; // a larger one is graded by as many as a save
 
 // One scan shared by every editor session: rescanning on each open is cheap
 // (the main process caches headers) but there is no need to.
 let cachedLibrary = null;
+// The size of a LUT's file, as last scanned: a file replaced in place keeps its id.
+const lutBytes = (id) => cachedLibrary?.luts?.find((l) => l.id === id)?.bytes;
 
 // A LUT chosen on a photo with none yet starts at the strength last set
 // (utils/prefs.js): someone who grades at 60 % keeps grading at 60 %.
 const STRENGTH_PREF = "lut.strength";
 const startStrength = (current) => current?.strength ?? readPref(STRENGTH_PREF, 1, numberIn(0, 1));
+
+// A copy of a canvas whose pixels were worked on in memory (gradeCanvas), where a
+// canvas is drawn from: the raster is drawn again with every step of the strength
+// slider. The other one is released.
+function drawnCopy(graded, { w, h }) {
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  canvas.getContext("2d").drawImage(graded, 0, 0);
+  releaseCanvasImage(graded);
+  return canvas;
+}
 
 function errorCode(error) {
   return error instanceof LutError ? error.code : error?.code || "failed";
@@ -39,12 +58,13 @@ function errorCode(error) {
 // `base` and `baseReady` come from useLutSource (what the LUT grades, and
 // whether that picture is on screen yet); `discreteRotationDeg`, `flipX`
 // and `flipY` turn the graded preview like the photo, and with `freeAngle` and
-// `normalizedCrop` the thumbnails too; `sourcePath` is only reported by the
+// `normalizedCrop` the thumbnails too; `roi` is the sharp raster laid over the
+// preview, if there is one (useRoiRaster); `sourcePath` is only reported by the
 // test api.
 export function useLutTool({
   open, active, previewSource, editorStateRef, lut,
   base = null, baseReady = true, discreteRotationDeg = 0, flipX = false, flipY = false,
-  freeAngle = 0, normalizedCrop = null, sourcePath = null,
+  freeAngle = 0, normalizedCrop = null, roi = null, sourcePath = null,
   apply, record, pushToast,
 }) {
   const { t } = useTranslation("lut");
@@ -53,7 +73,7 @@ export function useLutTool({
   const [importing, setImporting] = useState(false);
   const [query, setQuery] = useState("");
   const [errors, setErrors] = useState({}); // id → code
-  const [graded, setGraded] = useState(null); // { key, canvas }
+  const [graded, setGraded] = useState(null); // { key, source, canvas, bytes, at }
   const [grading, setGrading] = useState(false);
   const [comparing, setComparing] = useState(false);
   const [thumbVersion, setThumbVersion] = useState(0);
@@ -186,11 +206,12 @@ export function useLutTool({
       return undefined;
     }
     let cancelled = false;
+    const bytes = lutBytes(gradeKey);
     setGrading(true);
     gradeCanvas(previewSource, gradeKey, 1)
       .then((canvas) => {
         if (cancelled) return;
-        setGraded({ key: gradeKey, source: previewSource, canvas });
+        setGraded({ key: gradeKey, source: previewSource, canvas, bytes, at: performance.now() });
         setErrors((e) => (e[gradeKey] ? { ...e, [gradeKey]: undefined } : e));
       })
       .catch((error) => {
@@ -218,6 +239,47 @@ export function useLutTool({
   }, [gradedPreview, discreteRotationDeg, flipX, flipY]);
   const strength = lut?.strength ?? 1;
   const shown = !!(lut && gradedTransformed && !comparing && strength > 0);
+
+  // ── the sharp raster ────────────────────────────────────────────────────
+  // The raster over the preview, graded by the LUT the preview shows, from the
+  // same file: `gradedRoi` is null until there is one, and the editor then leaves
+  // the raster out. It is made after the preview's own grade, so a LUT is seen as
+  // soon as before, and one at a time; kept with the raster (its store), so coming
+  // back to a LUT costs the preview's grade only.
+  const [roiGrade, setRoiGrade] = useState(null); // { key, id, canvas }
+  const [roiGrading, setRoiGrading] = useState(null); // { key, from: the raster's key }
+  const roiFailedRef = useRef(null); // a key not to try again
+  const roiWanted = roi && current ? roiGradeKey(roi.key, { id: current.key, bytes: current.bytes }) : null;
+  const gradedRoi = roiWanted && roiGrade?.key === roiWanted ? roiGrade : null;
+  useLayoutEffect(() => {
+    if (!roiWanted) return undefined;
+    const { key: id, bytes, at } = current;
+    const { store } = roi;
+    const kept = store.get(roiWanted);
+    if (kept) {
+      setRoiGrade((was) => (was?.canvas === kept ? was : { key: roiWanted, id, canvas: kept }));
+      return undefined;
+    }
+    // Not for a LUT on its way out, nor by a file put in the old one's place since.
+    if (id !== gradeKey || bytes !== lutBytes(id) || roiGrading || roiFailedRef.current === roiWanted) return undefined;
+    const grade = async () => {
+      const since = store.generation;
+      setRoiGrading({ key: roiWanted, from: roi.key });
+      try {
+        const parallel = roi.size.w * roi.size.h > ROI_ONE_WORKER_PX ? fullSizeParallelism() : 1;
+        const canvas = drawnCopy(await gradeCanvas(roi.canvas, id, 1, { parallel }), roi.size);
+        if (bytes === lutBytes(id)) store.put(roiWanted, canvas, since);
+        else releaseCanvasImage(canvas);
+      } catch (error) {
+        if (error?.code !== "released") roiFailedRef.current = roiWanted; // the preview stays
+      } finally {
+        setRoiGrading(null); // and this effect finds it in the store
+      }
+    };
+    const timer = setTimeout(grade, Math.max(0, at + ROI_SETTLE_MS - performance.now()));
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roiWanted, gradeKey, roiGrading, library]);
 
   // ── save ────────────────────────────────────────────────────────────────
   // The chosen LUT as a full-resolution step for the save and split paths:
@@ -523,6 +585,7 @@ export function useLutTool({
     setLogMark, toggleFavorite, trash, view, setView,
     gradedPreview, gradedId, grading, comparing, setComparing,
     gradedTransformed, shown, strength, base, grader, testApi,
+    gradedRoi, roiGrading,
     requestThumb, cancelThumb, thumbFor, thumbVersion, thumbAspect: thumbBase ? thumbBase.width / thumbBase.height : 1,
   };
 }
