@@ -84,7 +84,7 @@ describe("the wheel on the editor", () => {
   });
 
   const viewOf = (kind) => ({ kind, pan: vi.fn(), zoom: vi.fn() });
-  function openOn(kind, state, zoom = 1) {
+  function openOn(kind, state, zoom = 1, { open = true } = {}) {
     view = viewOf(kind);
     applied = [];
     commits = 0;
@@ -92,7 +92,7 @@ describe("the wheel on the editor", () => {
     cropViewRef = { current: { zoom } };
     host = hookHost(useViewportWheel, {
       viewportRef: { current: { clientHeight: HEIGHT, addEventListener: (_, run) => { listener = run; }, removeEventListener: () => {} } },
-      open: true, transformedPreview, placement, editorStateRef: stateRef, cropViewRef, view,
+      open, transformedPreview, placement, editorStateRef: stateRef, cropViewRef, view,
       setCropView: (next) => { cropViewRef.current = next; },
       applyState(next, { zoom } = {}) {
         applied.push(next);
@@ -209,6 +209,17 @@ describe("the wheel on the editor", () => {
     expect(commits).toBe(0);
     vi.advanceTimersByTime(20);
     expect([applied.length, commits]).toEqual([1, 1]);
+  });
+
+  it("does nothing in the split tool, which is not `open`, but is kept from the page", () => {
+    for (const kind of ["workspace", ...VIEWS]) {
+      openOn(kind, cropped(300, 200), 1, { open: false });
+      for (const over of [{ deltaX: 40 }, { deltaY: NOTCH }, { ctrlKey: true, deltaY: -5 }]) {
+        expect(turn(over).preventDefault).toHaveBeenCalled();
+      }
+      expect([applied, commits, cropViewRef.current]).toEqual([[], 0, { zoom: 1 }]);
+      expect([view.pan.mock.calls, view.zoom.mock.calls]).toEqual([[], []]);
+    }
   });
 
   it("goes by the tool as it is when the wheel is turned", () => {

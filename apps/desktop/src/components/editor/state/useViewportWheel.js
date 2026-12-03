@@ -22,7 +22,8 @@ export function wheelAction(event, kind, pageHeight) {
 }
 
 // Wires native wheel events on the editor viewport (wheelAction). `view`: what the
-// tool shows and how to move it, { kind, pan(dx, dy), zoom(factor) }.
+// tool shows and how to move it, { kind, pan(dx, dy), zoom(factor) }. Not `open` (the
+// split tool), the wheel does nothing: the event is only kept from the page.
 //
 // Wheel events from the side panel and tool rail are excluded (they handle
 // their own scrolling).
@@ -83,6 +84,7 @@ export function useViewportWheel({
       const { transformedPreview: tp, placement: pl, view: shown } = ctxRef.current || {};
       if (!tp || !pl) return;
       event.preventDefault();
+      if (!open) return;
       const action = wheelAction(event, shown.kind, el.clientHeight);
       if (!action) return;
       if (action.type === "pan-view") {
