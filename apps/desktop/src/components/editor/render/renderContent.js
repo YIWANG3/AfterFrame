@@ -5,6 +5,7 @@
 // renderContent makes it at the photo's own resolution, for a file. previewContent
 // makes it from pictures that are turned, and graded, already: the preview's.
 
+import { steady } from "../../../utils/math";
 import { buildTransformedCanvas, cutRotatedCrop, getSourceDimensions, releaseCanvasImage } from "./canvasHelpers";
 
 const wholePixels = ({ x, y, width, height }) => ({
@@ -18,23 +19,19 @@ const cropIn = (crop, W, H) => (crop
   ? { x: crop.x * W, y: crop.y * H, width: crop.width * W, height: crop.height * H }
   : { x: 0, y: 0, width: W, height: H });
 
-/** The crop in the pixels of a W×H photo, or the whole photo without one.
- *  Rounded exactly like the preview basis (getOutputDimensions/getContentDims)
- *  so both pipelines share pixels. */
+/** The crop in the pixels of a W×H photo, or the whole photo without one. Rounded
+ *  like the preview basis (getOutputDimensions/getContentDims), so both pipelines
+ *  share pixels; but not from steady lengths, which only a zoom on screen needs. */
 export function contentRect(crop, W, H) {
   return wholePixels(cropIn(crop, W, H));
 }
 
-// Zooming a crop leaves it where it is but for float noise, 1e-12 of a pixel. Many
-// begin or end on half a pixel (a square of a 3:2 preview, 2200×1467, begins at
-// 366.5), where that much decides the rounding: to the thousandth, it doesn't.
-const steady = (v) => Math.round(v * 1000) / 1000;
-
 /** A rect of a W×H picture as the preview cuts it: whole pixels, of the size
- *  contentRect gives, and moved back by the pixel that rounding can put it past the
- *  right or the bottom edge, where the cut would end in a transparent line. With an
- *  angle it stays: the upright box of a straightened photo may reach past it. The
- *  same cut all through a zoom (steady), as a cut that is another is made anew. */
+ *  getContentDims gives (and contentRect, but for a length within a thousandth of half
+ *  a pixel), and moved back by the pixel that rounding can put it past the right or the
+ *  bottom edge, where the cut would end in a transparent line. With an angle it stays:
+ *  the upright box of a straightened photo may reach past it. The same cut all through
+ *  a zoom (steady), as a cut that is another is made anew. */
 export function previewCutRect(rect, W, H, freeAngle = 0) {
   const r = wholePixels({ x: steady(rect.x), y: steady(rect.y), width: steady(rect.width), height: steady(rect.height) });
   if (freeAngle) return r;

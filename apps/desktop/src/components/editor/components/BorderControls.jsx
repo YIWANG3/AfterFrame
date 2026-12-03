@@ -53,8 +53,7 @@ export default function BorderControls({
   const photoBg = bgUsesPhoto(bg) ? bg.mode : null;
   const bgColor = bg?.color || "#ffffff";
   const grad = bg?.gradient || DEFAULT_GRAD;
-  // Same renderer as the live canvas background, so the swatch preview (incl.
-  // gradient opacity) can't diverge from what the border actually shows.
+  // The swatch's CSS; the artboard draws the background on its canvas (composeArtboard).
   const swatchBg = bgToCss(photoBg ? { color: bgColor } : (bg || { color: bgColor }));
   const photoStyle = { radius: 0, shadow: 0, ...(photo || {}) };
   const setPhoto = (patch) => onPhoto?.({ ...photoStyle, ...patch });

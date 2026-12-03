@@ -16,8 +16,15 @@ vi.mock("react", async (original) => {
 
 import { hookHost } from "../../../testing/hookHost";
 import { WHEEL_ZOOM_STEP, wheelZoomFactor } from "../../../utils/wheelZoom";
-import { clampImagePlacement, getBasePlacement, getImageRect, getNormalizedCrop } from "../imageMath";
+import { createCenteredCrop } from "../cropMath";
+import {
+  clampImagePlacement, getBasePlacement, getImageRect, getNormalizedCrop, getOutputView, transformOutputView,
+} from "../imageMath";
+import { MOCKUPS } from "../mockups";
+import { artboardBacking, artboardKeys } from "../render/artboardBacking";
+import { previewContentRect } from "../render/renderContent";
 import { BASE_STATE } from "./editorStateModel";
+import { fitTransformFor } from "./editorView";
 import { useViewportWheel, wheelAction } from "./useViewportWheel";
 
 const transformedPreview = { width: 1600, height: 1000 };
@@ -103,14 +110,14 @@ describe("the wheel on the editor", () => {
   });
 
   const viewOf = (kind) => ({ kind, pan: vi.fn(), zoom: vi.fn() });
-  function openOn(kind, state) {
+  function openOn(kind, state, geometry = { transformedPreview, placement }) {
     view = viewOf(kind);
     applied = [];
     commits = 0;
     stateRef = { current: state };
     host = hookHost(useViewportWheel, {
       viewportRef: { current: { clientHeight: HEIGHT, addEventListener: (_, run) => { listener = run; }, removeEventListener: () => {} } },
-      open: true, transformedPreview, placement, editorStateRef: stateRef, view,
+      open: true, ...geometry, editorStateRef: stateRef, view,
       applyState: (next) => { applied.push(next); stateRef.current = next; },
       commitState: () => { commits += 1; },
     });
@@ -239,6 +246,39 @@ describe("the wheel on the editor", () => {
       expect(stateRef.current.imageZoom).toBeCloseTo(20 / WHEEL_ZOOM_STEP, 12);
       expect(stateRef.current.cropRect.width).toBeCloseTo(300 / WHEEL_ZOOM_STEP, 9);
     });
+  });
+
+  // On half a pixel, or with margins that are half a side, what is drawn would change
+  // back and forth by float noise, and the artboard be drawn anew each time.
+  const even = (v) => ({ top: v, right: v, bottom: v, left: v });
+  it.each([
+    ["a 16:9 crop on a 9:16 canvas", [2200, 1467], 16 / 9, { pad: even(0.06), aspect: "9:16" }],
+    ["a 4:3 crop of an upright photo on a square", [1650, 2200], 4 / 3, { pad: even(0.08), aspect: "1:1" }],
+    ["a 9:16 crop of an upright photo on a camera", [1650, 2200], 9 / 16, { pad: even(0.07), mockup: { id: MOCKUPS[0]?.id, fit: "contain", rotation: "auto" } }],
+    ["a 3:2 crop in margins of three quarters", [2200, 1467], 3 / 2, { pad: even(0.75) }],
+    ["a 3:4 crop on a canvas of its ratio, in margins of a half", [2200, 1650], 3 / 4, { pad: even(0.5), aspect: "3:4" }],
+  ])("a zoom leaves what the artboard shows as it is: %s", (_, [width, height], ratio, canvas) => {
+    const picture = { width, height };
+    for (const viewport of [{ width: 1440, height: 900 }, { width: 1512, height: 861 }, { width: 1728, height: 1003 }, { width: 1280, height: 800 }]) {
+      const at = { transformedPreview: picture, placement: getBasePlacement(viewport, picture) };
+      const whole = getImageRect(BASE_STATE, picture, at.placement);
+      const { centerX, centerY } = at.placement;
+      openOn("artboard", clampImagePlacement({
+        ...BASE_STATE, canvas: { ...BASE_STATE.canvas, ...canvas }, cropRect: createCenteredCrop(whole.width, whole.height, ratio, centerX, centerY),
+      }, picture, at.placement), at);
+      const fit = fitTransformFor("artboard", stateRef.current, { transformedPreview: picture, viewportSize: viewport, placement: at.placement });
+      const drawn = new Set();
+      for (let n = 0; n < 100; n++) {
+        turn({ ctrlKey: true, deltaY: n % 40 < 20 ? -2.1 : 1.7 });
+        const imageRect = getImageRect(stateRef.current, picture, at.placement);
+        const crop = getNormalizedCrop(stateRef.current, imageRect);
+        const shown = transformOutputView(getOutputView(stateRef.current, picture, crop, imageRect), fit);
+        const plainKey = JSON.stringify(previewContentRect(crop, width, height));
+        drawn.add(artboardKeys({ ...shown, backing: artboardBacking({ ...shown, dpr: 2 }), plainKey }).content);
+      }
+      expect([...drawn], `${viewport.width}×${viewport.height}`).toHaveLength(1);
+      expect(applied).toHaveLength(100);
+    }
   });
 
   it("over the panel or the tools it is theirs", () => {

@@ -81,8 +81,10 @@ describe("artboardKeys", () => {
   });
 
   it("a zoom changes nothing else with the margins a layout commonly has", () => {
-    // The last two take 1/64 of a side, half way between two steps of a hundred thousandth.
-    for (const [side, other] of [[0.0125, 0.0125], [0.05, 0.05], [0.0625, 0.0625], [0.1, 0.1], [0.2, 0.2], [0.025, 0.075], [0.075, 0.025]]) {
+    // With the last of them it is a half of the artboard, or of a side, in one way or other.
+    for (const [side, other] of [
+      [0.0125, 0.0125], [0.05, 0.05], [0.0625, 0.0625], [0.1, 0.1], [0.2, 0.2], [0.025, 0.075], [0.075, 0.025], [0.5, 0.5], [0.75, 0.75], [0, 1], [1.5, 0.5],
+    ]) {
       const seen = new Set();
       for (let scale = 0.3; scale < 3; scale *= 1.0173) {
         const [w, h] = [900 * scale, 600 * scale];

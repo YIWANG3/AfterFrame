@@ -30,9 +30,10 @@ export function artboardBacking({ rect, contentRect, dpr = 1, maxEdge = MAX_EDGE
 }
 
 // The layout is told apart in steps of this share of a side, less than a pixel of the
-// canvas. A prime: the share a margin takes is a plain fraction and does not fall half
-// way between two steps, where a rounding error in the view would move it back and forth.
-const LAYOUT_STEPS = 99991;
+// canvas. Not a whole number of them, nor a fraction: the share a margin takes is a
+// plain fraction, a half often, and must not fall half way between two steps, where a
+// rounding error in the view would move it back and forth.
+const LAYOUT_STEPS = 1e5 * Math.SQRT1_2;
 const inSteps = (part, whole) => Math.round((part / whole) * LAYOUT_STEPS);
 
 // What the canvas shows, as two strings:

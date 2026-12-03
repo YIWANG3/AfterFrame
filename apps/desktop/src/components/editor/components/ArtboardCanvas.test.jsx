@@ -10,7 +10,7 @@ import ArtboardCanvas from "./ArtboardCanvas";
 const composed = vi.hoisted(() => []);
 vi.mock("../render/composeArtboard", () => ({ composeArtboard: (ctx, options) => composed.push(options) }));
 
-// Two cameras, whose pictures load when the test says so.
+// Two cameras, with wide displays, whose pictures load when the test says so.
 const cameras = vi.hoisted(() => ({ assets: {}, loaded: {}, waiting: {} }));
 vi.mock("../mockups", () => ({
   mockupById: (id) => cameras.assets[id] || null,
@@ -26,6 +26,13 @@ const load = (id) => act(async () => {
 // `sizes` the ones it was given.
 let canvas;
 let sizes;
+// The screen's pixel density, as matchMedia says when it changes; `queries` are the ones
+// listened to.
+let queries;
+const density = (dpr) => act(async () => {
+  window.devicePixelRatio = dpr;
+  for (const { media, changed } of [...queries]) if (media !== `(resolution: ${dpr}dppx)`) changed();
+});
 class FakeNode {
   constructor(tag, document) {
     Object.assign(this, { nodeType: 1, nodeName: tag, tagName: tag, ownerDocument: document, style: {}, attributes: {} });
@@ -62,12 +69,17 @@ function stubDocument() {
   vi.stubGlobal("document", document);
   vi.stubGlobal("window", {
     document, devicePixelRatio: 2, addEventListener: () => {}, removeEventListener: () => {}, HTMLIFrameElement: class {},
+    matchMedia: (media) => ({
+      addEventListener: (_, changed) => queries.push({ media, changed }),
+      removeEventListener: (_, changed) => { queries = queries.filter((query) => query.changed !== changed); },
+    }),
   });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   return new FakeNode("DIV", document);
 }
 
-// The artboard as the view shows it, 600×500 at a zoom of 1.
+// The artboard as the view shows it, 600×500 at a zoom of 1, its photo laid out as
+// 2000×1200.
 const view = (scale = 1, x = 0, y = 0) => ({
   rect: { x, y, width: 600 * scale, height: 500 * scale },
   contentRect: { x: x + 50 * scale, y: y + 50 * scale, width: 500 * scale, height: 300 * scale },
@@ -95,13 +107,15 @@ beforeEach(() => {
   vi.useFakeTimers();
   composed.length = 0;
   sizes = [];
+  queries = [];
   strict = false;
   paletteAsked = 0;
   handle = { current: null };
-  Object.assign(cameras, { assets: { a: { id: "a" }, b: { id: "b" } }, loaded: {}, waiting: {} });
+  const shape = { size: [1000, 700], screen: { x: 0.2, y: 0.2, w: 0.6, h: 0.6 } };
+  Object.assign(cameras, { assets: { a: { id: "a", ...shape }, b: { id: "b", ...shape } }, loaded: {}, waiting: {} });
   container = stubDocument();
   root = createRoot(container);
-  props = { ...view(), bg: { color: "#fff" }, photoStyle: null, mockup: null, plain: plainOf("photo") };
+  props = { ...view(), contentDims: { width: 2000, height: 1200 }, bg: { color: "#fff" }, photoStyle: null, mockup: null, plain: plainOf("photo") };
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -172,7 +186,53 @@ describe("when it is drawn again", () => {
     await show(view(1, -340.5, 77.25));
     await wait(1000);
     expect(composed).toHaveLength(1);
-    expect(canvas.style).toMatchObject({ left: "-340.5px", top: "77.25px", width: "600px", height: "500px" });
+    // To the screen's pixels, two of them for one.
+    expect(canvas.style).toMatchObject({ left: "-340.5px", top: "77.5px", width: "600px", height: "500px" });
+  });
+
+  it("lies on as many of the screen's pixels as it has, from a whole one, however it is zoomed and moved", async () => {
+    for (const dpr of [1, 1.25, 1.5, 2]) {
+      await density(dpr);
+      for (const scale of [0.3371, 0.777, 1.0049, 1.61]) {
+        await show(view(scale, 13.37, -8.1));
+        await wait(150);
+        const at = Object.fromEntries(["left", "top", "width", "height"].map((side) => [side, parseFloat(canvas.style[side]) * dpr]));
+        expect([at.width, at.height], `${scale} at ${dpr}`).toEqual([expect.closeTo(canvas.width, 9), expect.closeTo(canvas.height, 9)]);
+        for (const side of ["left", "top"]) expect(at[side]).toBeCloseTo(Math.round(at[side]), 9);
+        expect(Math.abs(at.left - 13.37 * dpr) <= 0.5 && Math.abs(at.top + 8.1 * dpr) <= 0.5).toBe(true);
+      }
+    }
+  });
+
+  it("on another display it is drawn by its pixels, once it has been there for 150 ms, though nothing else changes", async () => {
+    for (const [dpr, width] of [[1, 600], [1.5, 900], [2, 1200]]) {
+      const before = composed.length;
+      await density(dpr);
+      expect(composed).toHaveLength(before);
+      expect(handle.current.drawn().settled).toBe(false);
+      await wait(150);
+      expect(composed).toHaveLength(before + 1);
+      expect(canvas.width).toBe(width);
+      expect(queries.map(({ media }) => media)).toEqual([`(resolution: ${dpr}dppx)`]);
+    }
+    await act(async () => root.unmount());
+    expect(queries).toEqual([]);
+    root = createRoot(container);
+  });
+
+  it("not while it is held: the photo and the layout are of two moments then", async () => {
+    const other = { ...view(), contentRect: { ...view().contentRect, y: 80 } };
+    await show({ ...other, plain: plainOf("of the old stage"), hold: true });
+    expect(composed).toHaveLength(1);
+    expect(handle.current.drawn().settled).toBe(false);
+    await show({ ...view(1.1), plain: plainOf("photo"), hold: false });
+    expect(composed).toHaveLength(1); // it has that
+    await wait(150);
+    expect(composed).toHaveLength(2); // at its new size
+    await show({ ...other, plain: plainOf("another"), hold: true });
+    await show({ hold: false });
+    expect(composed).toHaveLength(3);
+    expect(last().photo.of).toBe("another");
   });
 
   it("a zoom stretches it, and it is drawn once, at the new size, when that has been still for 150 ms", async () => {
@@ -244,7 +304,7 @@ describe("when it is drawn again", () => {
 describe("the camera's picture", () => {
   it("is not waited for, and goes in as soon as it has loaded", async () => {
     await show({ mockup: { id: "a", fit: "contain" } });
-    expect(last().mockup).toEqual({ asset: { id: "a" }, spec: { id: "a", fit: "contain" }, image: null });
+    expect(last().mockup).toEqual({ asset: cameras.assets.a, spec: { id: "a", fit: "contain", rotation: 0 }, image: null });
     expect(canvas.attributes["data-mockup-ready"]).toBe("false");
     await load("a");
     expect(composed).toHaveLength(2);
@@ -280,6 +340,17 @@ describe("the camera's picture", () => {
     await show({ mockup: { id: "gone" } });
     expect(last().mockup).toBe(null);
     expect(canvas.attributes).not.toHaveProperty("data-frame-mockup");
+  });
+
+  it("is turned as the margins were laid out for it, not by a size on screen a hair off that one", async () => {
+    // Upright by 1.02 and as good as 1.02: turned from the one, not from the other.
+    const onScreen = { contentRect: { x: 50, y: 50, width: 548.24, height: 558.85 } };
+    for (const [contentDims, rotation] of [[{ width: 687, height: 701 }, -90], [{ width: 701, height: 715 }, 0]]) {
+      await show({ ...onScreen, contentDims, mockup: { id: "a", rotation: "auto" } });
+      expect(last().mockup.spec.rotation).toBe(rotation);
+      await show({ mockup: { id: "a", rotation: 90 } });
+      expect(last().mockup.spec.rotation).toBe(90);
+    }
   });
 
   it("comes in StrictMode too, where the effects run, are cleaned up and run again", async () => {

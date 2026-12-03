@@ -2,7 +2,7 @@
 // where the image rect lives, how to fit it to the stage, how to clamp
 // pan/zoom so the crop frame stays fully covered.
 
-import { clamp } from "../../utils/math";
+import { clamp, steady } from "../../utils/math";
 import { mockupById } from "./mockups";
 import { mockupBodyPad } from "./render/mockupLayout";
 import { scaledSizes } from "./layerSizeFields";
@@ -136,14 +136,15 @@ export function outputShapeEquals(a, b) {
 
 // The CONTENT the border wraps: the crop sub-rect when a crop is active, else
 // the full photo. Rounded the same way the save path rounds its export rect
-// (renderContent.contentRect) so preview fractions and saved pixels share one basis.
+// (renderContent.contentRect) so preview fractions and saved pixels share one basis,
+// and the same all through a zoom (steady), as the cut the preview shows is.
 export function getContentDims(transformedPreview, crop) {
   const w = transformedPreview.width;
   const h = transformedPreview.height;
   if (!crop) return { width: w, height: h };
   return {
-    width: Math.max(1, Math.round(crop.width * w)),
-    height: Math.max(1, Math.round(crop.height * h)),
+    width: Math.max(1, Math.round(steady(crop.width * w))),
+    height: Math.max(1, Math.round(steady(crop.height * h))),
   };
 }
 

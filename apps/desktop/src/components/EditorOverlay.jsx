@@ -540,7 +540,7 @@ export default function EditorOverlay({
   // The wheel works in every tool but Split: in the others it zooms the crop box
   // and the photo too, and pans the view.
   const {
-    activeInteraction,
+    activeInteraction, cropPlaced,
     commitAspect, commitTransform,
     beginCropResize, beginImagePan,
     handlePointerMove, handlePointerEnd,
@@ -1186,10 +1186,12 @@ export default function EditorOverlay({
                     ref={artboardRef}
                     rect={windowView.rect}
                     contentRect={windowView.contentRect}
+                    contentDims={contentDims}
                     bg={editorState.canvas?.bg}
                     photoStyle={editorState.canvas?.photo}
                     mockup={mockupAsset ? editorState.canvas.mockup : null}
                     plain={plain}
+                    hold={!cropPlaced}
                   />
                 )}
                 <div

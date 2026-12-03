@@ -4,13 +4,15 @@
 // and the screen's pixel density. The layers go over it.
 //
 // What is in it changes in one step, in the frame it changes in. While only its size
-// on screen changes (a wheel, the window) the canvas is stretched, and is drawn at the
-// new size once that has been still for a moment. Panning moves the element.
+// on screen changes (a wheel, the window, the screen's pixel density) the canvas is
+// stretched, and is drawn at the new size once that has been still for a moment.
+// Panning moves the element.
 
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { loadMockupImage, mockupById, mockupImageIfLoaded } from "../mockups";
 import { artboardBacking, artboardKeys } from "../render/artboardBacking";
 import { composeArtboard } from "../render/composeArtboard";
+import { mockupRotation } from "../render/mockupLayout";
 
 const RESIZE_SETTLE_MS = 150;
 
@@ -26,23 +28,43 @@ function useMockupImage(id) {
   return loaded && loaded.id === id ? loaded.image : mockupImageIfLoaded(id);
 }
 
-// `rect` and `contentRect` are the artboard and the photo on screen; `bg`,
-// `photoStyle` and `mockup` are the canvas's settings (`mockup` with its camera
-// settled); `plain` is usePlainPreview's. `ref` gets { canvas, drawn() }, what is on
-// the canvas, for the test api:
+// The screen's pixels per CSS pixel. Another display, or a zoom of the page, changes
+// them, and with the window left as large as it was nothing else says so.
+function useDevicePixelRatio() {
+  const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+  const [, setSeen] = useState(dpr);
+  useEffect(() => {
+    const query = window.matchMedia?.(`(resolution: ${dpr}dppx)`);
+    if (!query) return undefined;
+    const changed = () => setSeen(window.devicePixelRatio);
+    query.addEventListener("change", changed);
+    return () => query.removeEventListener("change", changed);
+  }, [dpr]);
+  return dpr;
+}
+
+// `rect` and `contentRect` are the artboard and the photo on screen, `contentDims` the
+// size the margins are laid out on (getContentDims); `bg`, `photoStyle` and `mockup`
+// are the canvas's settings (`mockup` with its camera settled); `plain` is
+// usePlainPreview's. While `hold` is on, the rest is not yet of one moment (useCropTool's
+// cropPlaced), and nothing is drawn. `ref` gets { canvas, drawn() }, what is on the
+// canvas, for the test api:
 //   drawn()  { key, tier, lutId, width, height, content, settled }, null before
 //            anything is: the plain preview drawn, the canvas's size, the photo's rect
 //            on it, and whether it is as large and shows what was last asked of it
-export default function ArtboardCanvas({ rect, contentRect, bg, photoStyle, mockup, plain, ref }) {
+export default function ArtboardCanvas({ rect, contentRect, contentDims, bg, photoStyle, mockup, plain, hold = false, ref }) {
   const canvasRef = useRef(null);
   const asset = mockupById(mockup?.id);
   const image = useMockupImage(asset?.id);
+  // Held upright or not as the margins were laid out for it. By the size on screen,
+  // which is not in whole pixels, a photo about as wide as high could go the other way.
+  const camera = asset && { ...mockup, rotation: mockupRotation(asset, mockup, contentDims.width, contentDims.height) };
 
-  const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+  const dpr = useDevicePixelRatio();
   const backing = artboardBacking({ rect, contentRect, dpr });
-  const keys = artboardKeys({ rect, contentRect, backing, plainKey: plain.key, bg, photoStyle, mockup });
+  const keys = artboardKeys({ rect, contentRect, backing, plainKey: plain.key, bg, photoStyle, mockup: camera });
 
-  const drawnRef = useRef(null); // what is on the canvas: { keys, key, tier, lutId, content }
+  const drawnRef = useRef(null); // what is on the canvas: { keys, image, key, tier, lutId, content }
   function draw() {
     const canvas = canvasRef.current;
     const photo = plain.get();
@@ -59,10 +81,10 @@ export default function ArtboardCanvas({ rect, contentRect, bg, photoStyle, mock
     ctx.imageSmoothingQuality = "high";
     composeArtboard(ctx, {
       W, H, contentRect: content, short: Math.min(content.width, content.height), photo,
-      bg, photoStyle, mockup: asset && { asset, spec: mockup, image },
+      bg, photoStyle, mockup: asset && { asset, spec: camera, image },
       palette: bg?.mode === "palette" ? plain.palette() : undefined,
     });
-    drawnRef.current = { keys, key: plain.key, tier: plain.tier, lutId: plain.lutId, content };
+    drawnRef.current = { keys, image, key: plain.key, tier: plain.tier, lutId: plain.lutId, content };
   }
 
   const latest = useRef(null);
@@ -70,8 +92,10 @@ export default function ArtboardCanvas({ rect, contentRect, bg, photoStyle, mock
     latest.current = { draw, keys };
   });
   useLayoutEffect(() => {
+    const drawn = drawnRef.current;
+    if (hold || (drawn?.keys.content === keys.content && drawn.image === image)) return;
     latest.current.draw();
-  }, [keys.content, image]);
+  }, [keys.content, image, hold]);
   useLayoutEffect(() => {
     const timer = setTimeout(() => {
       if (drawnRef.current?.keys.size !== latest.current.keys.size) latest.current.draw();
@@ -94,6 +118,11 @@ export default function ArtboardCanvas({ rect, contentRect, bg, photoStyle, mock
     },
   }), []);
 
+  // By the screen's pixels, so that the canvas's lie on them one to one. A box between
+  // them is moved to them edge by edge, one wider or narrower than the canvas more often
+  // than not, and what is on it would be drawn a second time, softer.
+  const snap = (v) => Math.round(v * dpr) / dpr;
+
   return (
     <canvas
       ref={canvasRef}
@@ -103,8 +132,8 @@ export default function ArtboardCanvas({ rect, contentRect, bg, photoStyle, mock
       data-artboard-tier={plain.tier ?? undefined}
       className="pointer-events-none absolute block"
       style={{
-        left: `${rect.x}px`, top: `${rect.y}px`,
-        width: `${rect.width}px`, height: `${rect.height}px`,
+        left: `${snap(rect.x)}px`, top: `${snap(rect.y)}px`,
+        width: `${snap(rect.width)}px`, height: `${snap(rect.height)}px`,
       }}
     />
   );
