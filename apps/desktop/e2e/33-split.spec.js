@@ -1,5 +1,6 @@
-// Seamless split tool (docs/split-carousel-plan.md): defaults, count/aspect
-// commits, the UI export into the <stem>_split subfolder, pixel-exact
+// Seamless split tool (docs/split-carousel-plan.md): defaults, what undo and
+// "Edited" make of the default region, count/aspect commits, the UI export
+// into the <stem>_split subfolder, pixel-exact
 // seamlessness against the source, and registration into the version stack.
 // Drives the real tool rail / panel buttons; reads state through the
 // __afterframeTest backdoor; asserts on the files with sharp.
@@ -80,6 +81,105 @@ test.describe("Seamless split", () => {
     await expect(window.getByTestId("split-overlay")).toBeVisible();
     await expect(window.getByTestId("split-output-dir")).toHaveAttribute("data-path", outDir);
     await expect(window.getByTestId("split-subfolder")).toBeChecked();
+  });
+
+  // The tool makes the default region itself, when it is first opened: it has
+  // to be there again after an undo, and is not an edit of the photo.
+  test.describe("the default region", () => {
+    const state = () => window.evaluate(() => window.__afterframeTest.getState());
+    const edited = () => window.getByText("Edited", { exact: true });
+    const regionMade = () => expect.poll(async () => (await splitState(window)).rect, { timeout: 10_000 }).toBeTruthy();
+
+    // The photo as it was opened, on the crop tool, with nothing to undo.
+    const reopen = async () => {
+      await window.evaluate(() => window.__afterframeTest.closeEditor());
+      await expect.poll(() => window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(false);
+      await window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
+      await waitForEditor(window, { preview: true });
+      expect((await state()).historyLength).toBe(1);
+    };
+    test.beforeEach(reopen);
+    test.afterAll(async () => {
+      await reopen();
+      await window.getByTestId("tool-split").click();
+      await regionMade();
+    });
+
+    test("undoing a crop from the split tool keeps a region, and the crop can be redone", async () => {
+      // The crop box starts as the whole photo and stays centred; its right
+      // edge goes where the pointer is, so this leaves the photo's left half.
+      const box = await window.locator("[data-editor-viewport='true']").boundingBox();
+      const full = (await state()).cropRectRendered;
+      const y = box.y + full.y + full.height / 2;
+      await window.mouse.move(box.x + full.x + full.width - 12, y);
+      await window.mouse.down();
+      await window.mouse.move(box.x + full.x + full.width * 0.75, y, { steps: 12 });
+      await window.mouse.up();
+      await expect.poll(async () => (await state()).historyLength, { timeout: 5_000 }).toBe(2);
+      const cropped = (await state()).cropRect;
+      expect(Math.abs(cropped.width / full.width - 0.5)).toBeLessThan(0.02);
+      await expect(edited()).toHaveCount(1);
+
+      await window.getByTestId("tool-split").click();
+      await regionMade();
+      await window.keyboard.press("ControlOrMeta+z");
+      // "Edited" goes with the render that undoes the crop. The step it goes
+      // back to is from before the region was made.
+      await expect(edited()).toHaveCount(0);
+      await regionMade();
+      await expect(window.getByTestId("split-overlay")).toBeVisible();
+      await expect(window.getByTestId("split-export")).toBeEnabled();
+      let s = await state();
+      expect(s.cropRect).toEqual(full);
+      expect([s.historyIndex, s.historyLength]).toEqual([0, 2]);
+
+      await window.keyboard.press("ControlOrMeta+Shift+z");
+      await expect(edited()).toHaveCount(1);
+      await regionMade();
+      await expect(window.getByTestId("split-overlay")).toBeVisible();
+      await expect(window.getByTestId("split-export")).toBeEnabled();
+      s = await state();
+      expect(s.cropRect).toEqual(cropped);
+      expect([s.historyIndex, s.historyLength]).toEqual([1, 2]);
+    });
+
+    test("looking at a split does not mark the photo Edited", async () => {
+      await window.getByTestId("tool-split").click();
+      await regionMade();
+      await expect(window.getByTestId("split-overlay")).toBeVisible();
+      await expect(edited()).toHaveCount(0);
+      await window.getByTestId("tool-crop").click();
+      await expect(window.getByTestId("split-overlay")).toHaveCount(0);
+      await expect(edited()).toHaveCount(0);
+      // Its settings are edits.
+      await window.getByTestId("tool-split").click();
+      await window.getByRole("button", { name: "Fewer panels" }).click();
+      await expect(edited()).toHaveCount(1);
+    });
+
+    // A click on a layer commits what there is to commit. That was the region
+    // the split tool had just made: one more undo step, and no redo left.
+    test("after a look at the split, clicking a text layer adds no undo step", async () => {
+      const { id } = await window.evaluate(() => window.__afterframeTest.addTextLayer("Still here"));
+      await expect.poll(async () => (await state()).historyLength).toBe(2);
+      await window.evaluate(() => window.__afterframeTest.setAspect("1:1"));
+      await expect.poll(async () => (await state()).historyLength).toBe(3);
+      await window.evaluate(() => window.__afterframeTest.undo());
+      await window.evaluate(() => window.__afterframeTest.waitForRender());
+      expect((await state()).historyIndex).toBe(1);
+
+      await window.getByTestId("tool-split").click();
+      await regionMade();
+      await window.getByTestId("tool-text").click();
+      await window.evaluate(() => window.__afterframeTest.selectLayers([]));
+      await expect.poll(async () => (await state()).selectedIds).toEqual([]);
+      await window.locator(`[data-editor-layer-wrapper="${id}"]`).locator("div").first().click();
+      await expect.poll(async () => (await state()).selectedIds).toEqual([id]);
+      const s = await state();
+      expect([s.historyIndex, s.historyLength]).toEqual([1, 3]);
+      await window.evaluate(() => window.__afterframeTest.redo());
+      await expect.poll(async () => (await state()).aspectKey).toBe("1:1");
+    });
   });
 
   test("count stepper reshapes the region, keeps 3:4 panels, and is undoable", async () => {
@@ -186,6 +286,43 @@ test.describe("Seamless split", () => {
     ]);
     await window.getByTestId("split-subfolder").check();
     await expect(window.getByTestId("split-output-dir")).toHaveAttribute("data-path", outDir);
+  });
+
+  // The split cuts the plain photo, so a layer blocks it (the panel says so and
+  // its button is off). Enter used to go past that: it wrote panels without the
+  // text, registered them and reported success.
+  test("Enter exports nothing while a text layer blocks the split, and the panels once it is gone", async () => {
+    const panels = () => fs.readdirSync(tmp).filter((name) => name.startsWith("pano-fixture_split_0")).sort();
+    // Into the photo's own folder, where the tests above wrote no panel.
+    await window.getByTestId("split-subfolder").uncheck();
+    await expect(window.getByTestId("split-output-dir")).toHaveAttribute("data-path", tmp);
+    expect(panels()).toEqual([]);
+
+    await window.evaluate(() => window.__afterframeTest.addTextLayer("Not in the panels"));
+    await expect(window.getByTestId("split-blocked")).toHaveText("Apply or remove text, sticker and border layers before splitting.");
+    await expect(window.getByTestId("split-export")).toBeDisabled();
+    // Off the checkbox, which keeps Enter to itself as any field does.
+    await window.getByTestId("tool-split").click();
+    await window.keyboard.press("Enter");
+    // An export that had started would still be running, or be done and have
+    // written its panels: look in that order.
+    expect((await splitState(window)).exporting).toBe(false);
+    expect(panels()).toEqual([]);
+    await expect(window.getByTestId("split-blocked")).toBeVisible();
+    // The export itself refuses too, whoever calls it.
+    const blockedDir = path.join(tmp, "blocked");
+    expect(await window.evaluate((dir) => window.__afterframeTest.exportSplit(dir), blockedDir)).toBeNull();
+    expect(fs.existsSync(blockedDir)).toBe(false);
+
+    await window.evaluate(() => window.__afterframeTest.undo());
+    await expect(window.getByTestId("split-blocked")).toHaveCount(0);
+    await expect(window.getByTestId("split-export")).toBeEnabled();
+    await window.keyboard.press("Enter");
+    await expect.poll(panels, { timeout: 30_000 }).toEqual([
+      "pano-fixture_split_01.jpg", "pano-fixture_split_02.jpg", "pano-fixture_split_03.jpg",
+    ]);
+    await expect.poll(async () => (await splitState(window)).exporting, { timeout: 30_000 }).toBe(false);
+    await window.getByTestId("split-subfolder").check();
   });
 
   test("a straightened photo still splits seamlessly", async () => {

@@ -286,13 +286,15 @@ module.exports = (ctx) => {
       description:
         "Manual RAW↔JPEG pairing. Actions: 'list_pending' — processed images whose RAW match is ambiguous " +
         "(each with candidate RAW assets); 'confirm_match' (image_path, raw_asset_id) — confirm which RAW " +
-        "belongs to an image. To register new RAW folders, use import_directory with raw_dirs.",
+        "belongs to an image; 'reject_match' (image_path, raw_asset_id) — that RAW is not the image's: it is " +
+        "never offered for it again, and the image moves on to its next candidate worth confirming, or to none. " +
+        "To register new RAW folders, use import_directory with raw_dirs.",
       inputSchema: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["list_pending", "confirm_match"] },
-          image_path: { type: "string", description: "For confirm_match" },
-          raw_asset_id: { type: "string", description: "For confirm_match" },
+          action: { type: "string", enum: ["list_pending", "confirm_match", "reject_match"] },
+          image_path: { type: "string", description: "For confirm_match and reject_match" },
+          raw_asset_id: { type: "string", description: "For confirm_match and reject_match" },
         },
         required: ["action"],
       },
@@ -305,6 +307,12 @@ module.exports = (ctx) => {
         if (args.action === "confirm_match") {
           if (!args.image_path || !args.raw_asset_id) throw new Error("image_path and raw_asset_id are required.");
           const result = await commands.confirmMatch({ imagePath: String(args.image_path), rawAssetId: String(args.raw_asset_id) });
+          deps.broadcastCatalogChanged?.("assets");
+          return result;
+        }
+        if (args.action === "reject_match") {
+          if (!args.image_path || !args.raw_asset_id) throw new Error("image_path and raw_asset_id are required.");
+          const result = await commands.rejectMatch({ imagePath: String(args.image_path), rawAssetId: String(args.raw_asset_id) });
           deps.broadcastCatalogChanged?.("assets");
           return result;
         }

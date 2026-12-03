@@ -145,16 +145,20 @@ test("Integrations tab shows the live MCP endpoint and copies a working config",
   // The snippets are built from the port this instance actually bound, not a default.
   const url = `http://127.0.0.1:${ctx.mcpPort}/mcp`;
   await expect(ctx.window.getByText(new RegExp(`${url} · \\d+ tools`))).toBeVisible();
+  // The snippets sit under "Set up by hand", below the one-click rows (e2e 122),
+  // and use the name this build registers under: afterframe-dev unpackaged.
+  const name = await ctx.app.evaluate(({ app }) => (app.isPackaged ? "afterframe" : "afterframe-dev"));
+  await ctx.window.getByRole("button", { name: "Set up by hand" }).click();
   await expect(ctx.window.locator("[data-mcp-snippet='claudeCode']"))
-    .toHaveText(`claude mcp add --transport http afterframe ${url}`);
+    .toHaveText(`claude mcp add --transport http ${name} ${url}`);
   const desktop = JSON.parse(await ctx.window.locator("[data-mcp-snippet='claudeDesktop']").innerText());
-  expect(desktop.mcpServers.afterframe).toEqual({ command: "npx", args: ["-y", "mcp-remote", url] });
+  expect(desktop.mcpServers[name]).toEqual({ command: "npx", args: ["-y", "mcp-remote", url] });
 
   const jsonRow = ctx.window.locator("[data-mcp-snippet='json']");
   await jsonRow.locator("xpath=..").getByRole("button", { name: "Copy" }).click();
   await expect(jsonRow.locator("xpath=..").getByRole("button", { name: "Copied" })).toBeVisible();
   const clip = JSON.parse(await ctx.app.evaluate(({ clipboard }) => clipboard.readText()));
-  expect(clip.mcpServers.afterframe).toEqual({ type: "http", url });
+  expect(clip.mcpServers[name]).toEqual({ type: "http", url });
 });
 
 test("About tab renders the product blurb", async () => {

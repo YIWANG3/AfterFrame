@@ -29,6 +29,13 @@ function register({ ipcMain, shell, dialog, BrowserWindow, commands, media: { ad
   ipcMain.handle("workspace:set-raw-pairs-mode", withCatalog(getCatalogState, null, (_event, mode) => commands.setRawPairsMode(mode)));
   ipcMain.handle("workspace:notice-raw-pairs", withCatalog(getCatalogState, null, () => commands.noticeRawPairs()));
 
+  // "Add RAW Sources" left a match to confirm (pending_confirmation): the
+  // Inspector confirms it, or says it is not this photo's RAW.
+  ipcMain.handle("workspace:confirm-raw-source", withCatalog(getCatalogState, null, (_event, imagePath, rawAssetId) =>
+    commands.confirmMatch({ imagePath, rawAssetId })));
+  ipcMain.handle("workspace:reject-raw-source", withCatalog(getCatalogState, null, (_event, imagePath, rawAssetId) =>
+    commands.rejectMatch({ imagePath, rawAssetId })));
+
   // Relink a missing asset to a new on-disk location. With no newPath we open a
   // native file picker. Returns the sidecar result verbatim, including the
   // {status:"fingerprint_mismatch"} case so the renderer can confirm + retry.
@@ -163,7 +170,7 @@ function register({ ipcMain, shell, dialog, BrowserWindow, commands, media: { ad
     if (!rawPath || !fs.existsSync(rawPath)) return null;
     const hdPath = options?.hdPath ? String(options.hdPath) : "";
     if (!options?.neutral && hdPath && fs.existsSync(hdPath)) {
-      const sharp = require("sharp");
+      const sharp = require("../sharp");
       const hdSize = await sharp(hdPath).metadata().catch(() => null);
       if (!fullRenderNeeded(hdSize, { width: options.width, height: options.height })) return { path: hdPath, full: false };
     }
@@ -186,7 +193,7 @@ function register({ ipcMain, shell, dialog, BrowserWindow, commands, media: { ad
         // XL DNG on Windows, whose LibRaw has no JPEG XL decoder).
         console.warn("[workspace:raw-edit-source] full render failed:", err?.message || err);
         if (!hdPath) return null;
-        const hdSize = await require("sharp")(hdPath).metadata().catch(() => null);
+        const hdSize = await require("../sharp")(hdPath).metadata().catch(() => null);
         return {
           path: hdPath, full: false, renderer: null, error: String(err?.message || err),
           width: hdSize?.width || null, height: hdSize?.height || null,

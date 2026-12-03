@@ -470,3 +470,99 @@ test("a RAW from a camera too new for any decoder shows the JPEG the camera embe
   expect(await sharp(hd).metadata()).toMatchObject({ width: 2400, height: 1600, orientation: 6 });
   await ctx.window.keyboard.press("Escape");
 });
+
+test("Add RAW Sources finds a camera JPEG's RAW renamed and kept in another folder, by body and shot", async () => {
+  test.setTimeout(150_000);
+  // #416: RAWs renamed by a rule on a NAS, the camera's JPEGs elsewhere under
+  // the camera's names, so no name is shared. fixtures/raw/renamed holds
+  // copies of luna-morning.dng/.jpg (all taken in the same second) with the
+  // body serial, ImageUniqueID and sub-seconds a camera writes, put in with
+  //   exiftool -o <out> -ExifIFD:SerialNumber=<s> -ExifIFD:ImageUniqueID=<id> -ExifIFD:SubSecTimeOriginal=<ss> <src>
+  //   Luna morning 001.dng  LU0001234, …4ed1, 25  the JPEG's own shot
+  //   Luna morning 002.dng  LU0001234, …4ee2, 58  the next frame of a burst
+  //   Second body 001.dng   LU0005678, …09a1, 25  another body, same instant
+  //   DSC_1261.jpg          LU0001234, …4ed1, 25
+  const renamed = path.join(RAW_FIXTURES, "renamed");
+  const nas = path.join(work.root, "nas", "2026", "08-18 Morning");
+  const pictures = path.join(work.root, "camera-jpegs");
+  fs.mkdirSync(nas, { recursive: true });
+  fs.mkdirSync(pictures);
+  for (const name of fs.readdirSync(renamed).filter((n) => n.endsWith(".dng"))) {
+    fs.copyFileSync(path.join(renamed, name), path.join(nas, name));
+  }
+  fs.copyFileSync(path.join(renamed, "DSC_1261.jpg"), path.join(pictures, "DSC_1261.jpg"));
+
+  const status = await importAndWait({ raw_dirs: [nas], image_dirs: [pictures] });
+  expect(status.phases.scan_sources, JSON.stringify(status.result)).toMatchObject({ indexed: 3, discovered: 3 });
+  expect(status.phases.match_processed_media).toMatchObject({ processed: 1, status_counts: { auto_bound: 1 } });
+
+  const photo = (await browseByName()).get("DSC_1261.jpg");
+  expect(photo.match_status).toBe("auto_bound");
+  expect(photo.raw_path).toMatch(/2026-08-18 Luna morning 001\.dng$/);
+  const detail = await tool("get_asset", { asset_id: photo.asset_id });
+  expect(detail.feature_vector).toMatchObject({ same_body: 1, same_shot: 1, exact_stem_key: 0 });
+  const candidates = detail.candidates.map((c) => path.basename(c.path));
+  expect(candidates[0]).toBe("2026-08-18 Luna morning 001.dng");
+  // Neither the other body nor the burst's next frame is offered.
+  expect(candidates).not.toContain("2026-08-18 Luna morning 002.dng");
+  expect(candidates).not.toContain("2026-08-18 Second body 001.dng");
+
+  await tool("show_in_app", { asset_ids: [photo.asset_id] });
+  await expect(ctx.window.locator(`[data-asset-id="${photo.asset_id}"][data-selected='true']`)).toBeVisible({ timeout: 5_000 });
+  await expect(ctx.window.getByTestId("inspector-raw-source")).toContainText("2026-08-18 Luna morning 001.dng", { timeout: 5_000 });
+});
+
+test("the Inspector marks a RAW source left to confirm, and confirms it or rules it out", async () => {
+  test.setTimeout(150_000);
+  // Two exports matched only by name (no EXIF, square crops: 0.88, below
+  // auto-bind), each to confirm against its DNG among the RAW sources.
+  const dir = path.join(work.root, "to-confirm");
+  fs.mkdirSync(dir);
+  for (const name of ["luna-morning", "luna-evening"]) {
+    await sharp(path.join(RAW_FIXTURES, `${name}.jpg`)).extract({ left: 224, top: 0, width: 576, height: 576 }).jpeg()
+      .toFile(path.join(dir, `${name}-3.jpg`));
+  }
+  // The RAW sources again (unchanged, so not read): the test stands on its
+  // own when an earlier one failed and the file restarted without its state.
+  const status = await importAndWait({ raw_dirs: [work.rawDir], image_dirs: [dir] });
+  expect(status.phases.match_processed_media).toMatchObject({ status_counts: { pending_confirmation: 2 } });
+  const rows = await browseByName();
+  const morning = rows.get("luna-morning-3.jpg");
+  const evening = rows.get("luna-evening-3.jpg");
+  const pending = ctx.window.getByTestId("inspector-raw-source-pending");
+
+  async function select(row) {
+    await tool("show_in_app", { asset_ids: [row.asset_id] });
+    await expect(ctx.window.locator(`[data-asset-id="${row.asset_id}"][data-selected='true']`)).toBeVisible({ timeout: 5_000 });
+    await expect(ctx.window.getByTestId("inspector-asset-title")).toHaveText(path.basename(row.image_path));
+  }
+
+  // Shown as the source, but marked: until now it looked bound.
+  await select(morning);
+  await expect(ctx.window.getByTestId("inspector-raw-source")).toContainText("luna-morning.dng");
+  await expect(pending).toContainText("To confirm");
+  await ctx.window.getByTestId("inspector-raw-source-confirm").click();
+  await expect(pending).toHaveCount(0);
+  await expect(ctx.window.getByTestId("inspector-raw-source")).toContainText("luna-morning.dng");
+  expect((await tool("get_asset", { asset_id: morning.asset_id })).match_status).toBe("manual_confirmed");
+  const withRaw = await tool("search_assets", { has_raw: true, limit: 50 });
+  expect(withRaw.assets.map((a) => a.asset_id)).toContain(morning.asset_id);
+
+  // Not this one: nothing else was worth confirming, so it is unlinked.
+  await select(evening);
+  await expect(ctx.window.getByTestId("inspector-raw-source")).toContainText("luna-evening.dng");
+  await ctx.window.getByTestId("inspector-raw-source-reject").click();
+  await expect(ctx.window.getByText("Not linked")).toBeVisible({ timeout: 5_000 });
+  await expect(pending).toHaveCount(0);
+  const rejected = await tool("get_asset", { asset_id: evening.asset_id });
+  expect(rejected.match_status).toBe("unmatched");
+  expect(rejected.raw_path).toBeNull();
+
+  // Importing the folder again matches it again, but never offers that RAW.
+  await importAndWait({ raw_dirs: [work.rawDir], image_dirs: [dir] });
+  const again = await tool("get_asset", { asset_id: evening.asset_id });
+  expect(again.match_status).toBe("unmatched");
+  expect(again.candidates.map((c) => path.basename(c.path))).not.toContain("luna-evening.dng");
+  const stillPending = await tool("raw_pairing", { action: "list_pending" });
+  expect(stillPending.pending.map((p) => path.basename(p.image_path))).not.toContain("luna-evening-3.jpg");
+});

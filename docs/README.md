@@ -40,6 +40,7 @@
 | [immich-integration-research.md](immich-integration-research.md) | 调研（2026-12-01）：以 Immich 为源、AfterFrame 做管理前端，能做；本质是第二种图库来源（Immich 目录库），分 0 实测 / 1 只读 / 2 写回 / 3 工具 / 4 快通道；阶段 0 已在本机 Immich v3.4.2 实测通过（第 8 节，脚本在 `scripts/immich-spike/`，普通相机 RAW 未验）；第 7 节 4 项待拍板 |
 | [plugin-architecture-research.md](plugin-architecture-research.md) | 计划（2026-11-01）：本体做资源管理、编辑功能迁成 feature module、公开 API 先做处理器型；第 5 节是 LUT / AI 重绘 / 贴纸的代码地图，第 6 节是准备 PR 和 PR 1；第 8 节待拍板 |
 | [feature-modules-plan.md](feature-modules-plan.md) | 进行中（2026-11-02）：编辑功能迁成 feature module 的逐 PR 实施计划。四个准备 PR（#252–#255）、PR 1 LUT（#257）、PR 2 AI 重绘（#258）、PR 3 贴纸提取（#259）已合入；清单 v1 冻结已合入（#260，§12）；i18n 搬进各功能 namespace 已做（§13） |
+| [edit-document.md](edit-document.md) | 设计稿（2026-12-01，12-02 定完待定问题），方向是图层文档，取代同日的两阶段版（在 git 历史 f9ef2076 里），仍未动代码：编辑器按简化的 Figma / Sketch 做，一份结构化文档描述画板和图层树（图片、文字、形状、编组、模板实例；LUT 是图片图层的属性，深度文字是图片和文字成组），加唯一几何模块、按图层树渲染、带图层面板和右上角插入栏的新界面（第 8 节；设计画布已画好八个画板）；边框就是图层，拼图只排版、保留自己的界面，拆图工具里图层锁定；迁移分 PR0a 到 PR3、R1 到 R5、D1 到 D4、RC1、RC2、U1 到 U6（第 11 节）；起因和 31 条问题见 [review/2026-12-01-编辑管线梳理.md](review/2026-12-01-编辑管线梳理.md)；第 13 节是上一版决定的去留和 2026-12-02 定下的 28 项 |
 
 ## 已完成的计划（历史记录；实现以代码为准）
 

@@ -5,6 +5,7 @@
 import { clamp } from "../../utils/math";
 import { mockupById } from "./mockups";
 import { mockupBodyPad } from "./render/mockupLayout";
+import { scaledSizes } from "./layerSizeFields";
 
 export const PANEL_WIDTH = 320;
 export const PANEL_GAP = 24;
@@ -281,9 +282,9 @@ function photoToLayerFraction(px, py, transformedPreview, crop, pad) {
   return { fx: (px * g.fullW - g.cropX + g.ox) / g.outW, fy: (py * g.fullH - g.cropY + g.oy) / g.outH };
 }
 
-// The pixel width a layer's size fields are relative to. Text fontSize / stroke /
-// shadow (rendered at width/1920) and sticker scale (a width fraction) are all
-// expressed against the CURRENT output basis: the full photo when pad=0, or the
+// The pixel width a layer's size fields are relative to. Font size, stroke,
+// shadow and glow (rendered at width/1920, layerSizeFields) and sticker scale
+// (a width fraction) are all expressed against the CURRENT output basis: the full photo when pad=0, or the
 // composed output (cropped content + margins) when pad>0. So when the basis
 // changes, sizes must be rescaled by oldBasisW/newBasisW to stay visually fixed.
 function basisWidth(transformedPreview, crop, pad) {
@@ -291,19 +292,9 @@ function basisWidth(transformedPreview, crop, pad) {
   return contentGeom(transformedPreview, crop, pad).outW;
 }
 
-// The size fields that are basis-width relative (mirror saveImage's `k` rescale).
+// Every size field is basis-width relative (mirrors saveImage's `k` rescale).
 function rescaleLayerSize(layer, k) {
-  if (k === 1) return layer;
-  if (layer.type === "overlay") return layer;
-  if (layer.type === "sticker") return { ...layer, scale: (layer.scale ?? 0.4) * k };
-  return {
-    ...layer,
-    fontSize: (layer.fontSize ?? 0) * k,
-    shadowBlur: (layer.shadowBlur ?? 0) * k,
-    shadowX: (layer.shadowX ?? 0) * k,
-    shadowY: (layer.shadowY ?? 0) * k,
-    strokeWidth: (layer.strokeWidth ?? 0) * k,
-  };
+  return k === 1 ? layer : { ...layer, ...scaledSizes(layer, k) };
 }
 
 // Re-express each layer from one output basis into another, keeping it visually

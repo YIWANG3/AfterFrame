@@ -20,22 +20,26 @@ const sharp = require("sharp");
 const { register, rotatedBounds } = require("./saveFile");
 
 // register() only needs ipcMain.handle to exist; we call the returned functions
-// directly rather than going through IPC.
+// directly rather than going through IPC, and a panel export through its
+// handler. A panel reaches the writer as a lossless PNG: kept by path.
+const handlers = new Map();
+const writtenPanels = new Map();
 const { processAndSave } = register({
-  ipcMain: { handle() {} },
+  ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
   dialogs: {},
   rootDir: os.tmpdir(),
-  writeImageWithSourceMetadata: async () => {},
+  writeImageWithSourceMetadata: async (target, buffer) => { writtenPanels.set(target, buffer); },
   media: { addAllowedMediaDir: () => {} },
 });
+const processAndSavePanels = (options) => handlers.get("workspace:process-and-save-panels")({}, options);
 
 // 2x3 grayscale ramp — asymmetric on both axes, so every one of the eight
 // orientations produces a distinct result.
 const RAW_PIXELS = Buffer.from([1, 2, 3, 4, 5, 6]);
 
-async function writeOriented(dir, orientation) {
+async function writeOriented(dir, orientation, pixels = { data: RAW_PIXELS, width: 2, height: 3 }) {
   const file = path.join(dir, `o${orientation}.jpg`);
-  const buffer = await sharp(RAW_PIXELS, { raw: { width: 2, height: 3, channels: 1 } })
+  const buffer = await sharp(pixels.data, { raw: { width: pixels.width, height: pixels.height, channels: 1 } })
     .withMetadata({ orientation })
     .jpeg({ quality: 100 })
     .toBuffer();
@@ -114,6 +118,90 @@ test("processAndSave matches the canvas preview for every orientation × turn ×
         }
       }
     }
+  }
+});
+
+// 7x5, every pixel its own value: odd sides make every crop edge round, and
+// any other region of it, or the same one mirrored, differs.
+const CROP_PIXELS = { data: Buffer.from(Array.from({ length: 35 }, (_, i) => i * 7)), width: 7, height: 5 };
+
+// Off-centre on both axes, so a crop mirrored to the wrong side shows.
+const OFF_CENTRE_CROPS = [
+  { x: 0, y: 0, width: 0.5, height: 1 },
+  { x: 0.1, y: 0.3, width: 0.55, height: 0.4 },
+  { x: 0.6, y: 0.5, width: 0.4, height: 0.5 },
+  { x: 0.15, y: 0, width: 0.2, height: 0.3 },
+];
+
+// The crop rect is stated in the picture the preview shows.
+function cropGrid({ width, height, rows }, crop) {
+  const left = Math.round(crop.x * width);
+  const top = Math.round(crop.y * height);
+  const w = Math.min(width - left, Math.max(1, Math.round(crop.width * width)));
+  const h = Math.min(height - top, Math.max(1, Math.round(crop.height * height)));
+  return { width: w, height: h, rows: rows.slice(top, top + h).map((row) => row.slice(left, left + w)) };
+}
+
+// With no rotation to do, sharp extracts before it flops, so a photo whose
+// only turn is a mirror (a lone Flip H, EXIF orientation 2, or any mix that
+// comes to the same) had its crop cut from the un-mirrored picture: the other
+// side of the photo was saved.
+test("a crop cuts the region the preview shows, for every orientation × turn × flip", async (t) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-savefile-crop-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+
+  for (const orientation of [1, 2, 3, 4, 5, 6, 7, 8]) {
+    const source = await writeOriented(dir, orientation, CROP_PIXELS);
+    for (const quarterTurns of [0, 1, 2, 3]) {
+      for (const flipX of [false, true]) {
+        for (const flipY of [false, true]) {
+          const preview = await previewReference(source, { quarterTurns, flipX, flipY });
+          for (const [i, crop] of OFF_CENTRE_CROPS.entries()) {
+            const label = `o${orientation}_q${quarterTurns}_x${flipX ? 1 : 0}_y${flipY ? 1 : 0}_c${i}`;
+            const savePath = path.join(dir, `${label}.png`);
+            const result = await processAndSave({ sourcePath: source, savePath, quarterTurns, flipX, flipY, crop });
+            const expected = cropGrid(preview, crop);
+            assert.deepEqual(await grayGrid(savePath), expected, `${label}: the saved crop is not the one the preview shows`);
+            assert.deepEqual([result.width, result.height], [expected.width, expected.height], label);
+          }
+        }
+      }
+    }
+  }
+});
+
+// A split cuts its region the same way, then slices it into panels.
+test("the panels of a mirrored, cropped split are the preview's, left to right", async (t) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-savefile-panels-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+
+  const region = { x: 0.1, y: 0.2, width: 0.55, height: 0.6 };
+  const cases = [
+    // These come to a mirror and nothing else.
+    { orientation: 1, flipX: true },
+    { orientation: 2, flipX: false },
+    { orientation: 4, flipX: false, quarterTurns: 2 },
+    { orientation: 6, flipX: true, quarterTurns: 1 },
+    // A mirror the file's own undoes, and one with a turn.
+    { orientation: 2, flipX: true },
+    { orientation: 6, flipX: true },
+  ];
+  // Each source is written once: on Windows sharp still holds a file it has
+  // read, and it cannot be written over.
+  const sources = new Map();
+  for (const orientation of new Set(cases.map((c) => c.orientation))) {
+    sources.set(orientation, await writeOriented(dir, orientation, CROP_PIXELS));
+  }
+  for (const { orientation, quarterTurns = 0, flipX } of cases) {
+    const label = `o${orientation}_q${quarterTurns}_x${flipX ? 1 : 0}`;
+    const sourcePath = sources.get(orientation);
+    const savePaths = [1, 2].map((n) => path.join(dir, `${label}_${n}.png`));
+    const results = await processAndSavePanels({ sourcePath, savePaths, region, quarterTurns, flipX });
+    const panels = await Promise.all(savePaths.map((file) => grayGrid(writtenPanels.get(file))));
+    const joined = panels[0].rows.map((row, y) => [...row, ...panels[1].rows[y]]);
+    const expected = cropGrid(await previewReference(sourcePath, { quarterTurns, flipX, flipY: false }), region);
+    assert.deepEqual(joined, expected.rows, `${label}: the panels are not the region the preview shows`);
+    assert.deepEqual(results.map((r) => [r.width, r.height]), panels.map((p) => [p.width, p.height]), label);
   }
 });
 
@@ -279,3 +367,42 @@ test("every dialog label the save IPC asks for is in both dictionaries", () => {
     for (const key of keys) assert.ok(dictionary[key], `${locale}/dialog.json lacks ${key}`);
   }
 });
+
+// Another program rewrites the photo, or renames a new one over it, while the
+// app is open: the next save cuts from what is on disk now. A WebP's old
+// pixels used to come out of libvips's cache instead (../sharp.js).
+for (const how of ["rewrite", "rename"]) {
+  test(`a photo replaced on disk (${how}) is saved as it is now`, async (t) => {
+    const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-replaced-"));
+    t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+    const picture = (format, width, height, background) =>
+      sharp({ create: { width, height, channels: 3, background } }).toFormat(format).toBuffer();
+
+    for (const format of ["webp", "jpeg", "png"]) {
+      const sourcePath = path.join(dir, `photo.${format}`);
+      fs.writeFileSync(sourcePath, await picture(format, 600, 400, "#ff0000"));
+      const first = await processAndSave({ sourcePath, savePath: path.join(dir, `first-${format}.png`) });
+      assert.deepEqual([first.width, first.height], [600, 400], format);
+
+      const replacement = await picture(format, 400, 600, "#0000ff");
+      if (how === "rewrite") {
+        fs.writeFileSync(sourcePath, replacement);
+      } else {
+        fs.writeFileSync(`${sourcePath}.new`, replacement);
+        fs.renameSync(`${sourcePath}.new`, sourcePath);
+      }
+
+      const savePath = path.join(dir, `second-${format}.png`);
+      const second = await processAndSave({ sourcePath, savePath });
+      assert.deepEqual([second.width, second.height], [400, 600], format);
+      const [red, , blue] = await sharp(savePath).removeAlpha().raw().toBuffer();
+      assert.ok(blue > 200 && red < 60, `${format}: still the old pixels (r ${red}, b ${blue})`);
+
+      // Cropped and turned, too: the numbers come from metadata() of the file.
+      const turned = await processAndSave({
+        sourcePath, savePath: path.join(dir, `turned-${format}.png`), quarterTurns: 1, crop: { x: 0, y: 0, width: 0.5, height: 1 },
+      });
+      assert.deepEqual([turned.width, turned.height], [300, 400], format);
+    }
+  });
+}
