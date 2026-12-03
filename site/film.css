@@ -9,9 +9,19 @@ html.film-on { scroll-behavior: auto; overflow-anchor: none; }
 .film-on .film { height: calc(100svh * var(--film-screens, 17) + 100lvh - 100svh); overflow: clip; }
 .film-svh { position: absolute; left: 0; top: 0; height: 100svh; visibility: hidden; }
 .film-pin { position: sticky; top: 0; height: 100svh; contain: layout style; isolation: isolate; }
-html:not(.film-on) .film-pin > :not(.film-head, .film-end) { display: none; }
-html:not(.film-on) .film-pin { contain: none; height: auto; }
-html:not(.film-on) :is(.film-head, .film-end) { position: static; padding: 120px 24px 40px; margin: 0 auto; translate: none; visibility: visible; opacity: 1; }
+/* Without the script, or in a browser too old for it: a plain page. The words,
+   one picture, the captions as a list. Simple selectors, for old browsers. */
+.film-still { display: none; }
+.film-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+html:not(.film-on) .film-pin { contain: none; position: static; height: auto; max-width: 1000px; margin: 0 auto; padding: 0 24px; }
+html:not(.film-on) .film-pin > * { display: none; }
+html:not(.film-on) .film-pin > .film-head, html:not(.film-on) .film-pin > .film-end { display: block; position: static; width: auto; max-width: 680px; margin: 0 auto; padding: 72px 0 48px; visibility: visible; opacity: 1; translate: none; }
+html:not(.film-on) .film-pin > .film-still { display: block; width: 100%; height: auto; border-radius: 16px; }
+html:not(.film-on) .film-pin > .film-caps { display: block; position: static; height: auto; max-width: 680px; margin: 0 auto; padding: 56px 0 0; }
+html:not(.film-on) .film-caps p { position: static; opacity: 1; padding: 10px 0; font-size: 22px; transition: none; }
+html:not(.film-on) .film-end__links { display: flex; flex-wrap: wrap; }
+html:not(.film-on) header.film-bar { position: static; padding: 20px 24px 0; }
+html:not(.film-on) .film-bar nav { margin-left: auto; }
 /* Nothing of the stage before the script has put it in its place. */
 .film-on .film-pin:not(.is-set) > :not(.film-head, .film-glow) { visibility: hidden; }
 /* The site's bar, quiet and out of the picture: at the bottom, beside the line. */
@@ -42,7 +52,7 @@ header.film-bar { inset: auto 0 0; width: auto; max-width: none; min-height: 0; 
 .film-coll { margin-left: 0; }
 .film-over { visibility: hidden; pointer-events: none; }
 .film .film-over .lib { overflow: visible; clip-path: none; }
-.film .lib-pop--lens { display: block; left: 496.5px; opacity: 0; transform: translateY(-4px) scale(.98); transform-origin: 20px 0; transition: opacity .14s ease-in, transform .14s ease-in; }
+.film .lib-pop--lens { display: block; left: var(--lens-x, 468.5px); opacity: 0; transform: translateY(-4px) scale(.98); transform-origin: 20px 0; transition: opacity .14s ease-in, transform .14s ease-in; }
 .film .lib[data-pop="lens"] .lib-pop--lens { opacity: 1; transform: none; transition: opacity .18s cubic-bezier(.2,.8,.2,1), transform .18s cubic-bezier(.2,.8,.2,1); }
 .film .lib-star { transition: fill .12s, color .12s; }
 .film-ring { position: absolute; left: 0; top: 0; width: 151.25px; height: 113.44px; border-radius: 10px; box-shadow: 0 0 0 1.5px rgb(6 6 7), 0 0 0 3.5px rgb(245 245 245); opacity: 0; }
@@ -118,19 +128,22 @@ header.film-bar { inset: auto 0 0; width: auto; max-width: none; min-height: 0; 
 .film-glow::after { content: ""; position: absolute; inset: 0; opacity: .05; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 1.2 -.1'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E"); }
 [data-theme="light"] .film-glow::after { opacity: .035; }
 .film-head { position: absolute; left: 50%; top: max(48px, 13svh); width: min(680px, 100% - 48px); translate: -50% 0; text-align: center; }
-.film-head h1 { font-size: var(--t-display); padding-left: .5em; }
+.film-head h1 { font-size: var(--t-display); }
+/* The last mark of a Chinese line is half blank: the same on the left centres it. */
+html[lang="zh-CN"] :is(.film-head h1, .film-end h2) { padding-left: .5em; }
 .film-head > p span { display: inline-block; }
 .film-head > p { margin: 20px auto 0; max-width: 30em; color: var(--muted); font-size: var(--t-lead); line-height: var(--lh-text); }
 .film-head .actions { justify-content: center; }
 .film-scrim { position: absolute; inset: auto 0 calc(100svh - 100lvh); height: calc(120px + 100lvh - 100svh); pointer-events: none; background: linear-gradient(transparent, color-mix(in srgb, var(--bg) 55%, transparent) 45%, var(--bg) 82%); opacity: 0; }
-.film-caps { position: absolute; inset: auto 0 0; height: 0; pointer-events: none; }
+.film-caps { position: absolute; inset: auto 0 0; height: 0; margin: 0; padding: 0; list-style: none; pointer-events: none; }
 /* The line: quiet, but for what it turns on; it comes into focus a character at a time. */
-.film-caps p { position: absolute; left: 24px; right: 24px; bottom: 22px; margin: 0; text-align: center; font-size: clamp(28px, 2.35vw, 40px); line-height: 1.3; letter-spacing: .03em; word-break: keep-all; color: color-mix(in srgb, var(--text) 46%, transparent); opacity: 0; transition: opacity .16s ease-in; }
-.film-caps :is(b, i) { font: inherit; white-space: nowrap; }
-.film-caps b { color: var(--text); }
-.film-caps span { display: inline-block; opacity: 0; filter: blur(9px); transform: translateY(.34em) scale(1.06); transition: none .18s; }
+.film-caps p { position: absolute; left: 24px; right: 24px; bottom: 22px; margin: 0; text-align: center; font-size: clamp(28px, 2.35vw, 40px); line-height: 1.3; letter-spacing: -.012em; color: color-mix(in srgb, var(--text) 46%, transparent); opacity: 0; transition: opacity .16s ease-in; }
+html[lang="zh-CN"] .film-caps p { letter-spacing: .03em; word-break: keep-all; }
+.film-line :is(b, i) { font: inherit; white-space: nowrap; }
+.film-caps b { font-weight: inherit; color: var(--text); }
+.film-line span { display: inline-block; opacity: 0; filter: blur(9px); transform: translateY(.34em) scale(1.06); transition: none .18s; }
 .film-caps p.is-on { opacity: 1; transition: opacity .01s .12s; }
-.film-caps p.is-on span { opacity: 1; filter: none; transform: none; transition: opacity .34s ease-out, filter .42s ease-out, transform .46s cubic-bezier(.2, .8, .2, 1); transition-delay: calc(.12s + var(--i) * 18ms); }
+.film-caps p.is-on .film-line span { opacity: 1; filter: none; transform: none; transition: opacity .34s ease-out, filter .42s ease-out, transform .46s cubic-bezier(.2, .8, .2, 1); transition-delay: calc(.12s + var(--i) * 18ms); }
 .film-pin.is-jump, .film-pin.is-jump * { transition: none !important; }
 .film-pin.is-moving :is(.film-fr, .film-hero, .film-ph, .film-shot, .film-por, .film-face) { will-change: transform; }
 /* ── the second half's pieces ── */
@@ -161,8 +174,8 @@ header.film-bar { inset: auto 0 0; width: auto; max-width: none; min-height: 0; 
 .film-note { position: absolute; left: 0; right: 0; bottom: 5px; margin: 0; text-align: center; font-size: 11px; line-height: 14px; color: var(--muted); opacity: 0; }
 .film-end { position: absolute; left: 50%; top: 47.6%; width: min(620px, 100% - 48px); translate: -50% -50%; text-align: center; visibility: hidden; }
 .film-end__links { display: none; margin: 22px 0 0; gap: 18px; justify-content: center; font-size: 13px; color: var(--muted); }
-.film-end__links a { padding: 8px 0; }
-.film-end h2 { margin: 0 0 36px; padding-left: .5em; font-size: var(--t-display); word-break: keep-all; }
+.film-end__links a { padding: 8px 0; white-space: nowrap; }
+.film-end h2 { margin: 0 0 36px; font-size: var(--t-display); }
 .film .org-side--covers .org-row { transition: background .12s, box-shadow .12s; }
 @media (max-width: 1100px) and (min-width: 721px) { .film-head { width: min(440px, 100% - 48px); } }
 @media (max-width: 1240px), (max-aspect-ratio: 1) {
@@ -730,7 +743,7 @@ header.film-bar { inset: auto 0 0; width: auto; max-width: none; min-height: 0; 
 .org-sec.is-drop::after { content: ""; position: absolute; inset: -6px 0 0; z-index: 10; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--org-accent-45); pointer-events: none; }
 .org-list { display: flex; flex-direction: column; gap: 2px; padding-bottom: 8px; }
 .org-list--smart { gap: 0; padding-bottom: 0; }
-.org-row { position: relative; display: flex; align-items: center; gap: 10px; width: 168px; height: 31.5px; padding: 0 10px 0 calc(10px + var(--d, 0) * 14px); border-radius: 8px; color: var(--org-muted); }
+.org-row { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; height: 31.5px; padding: 0 10px 0 calc(10px + var(--d, 0) * 14px); border-radius: 8px; color: var(--org-muted); }
 .org-row[hidden], .org-sec[hidden] { display: none; }
 .org-row__cover, .org-row__meta, .org-new, .org .org-if-closed { display: none; }
 .org-row__end { display: flex; align-items: center; gap: 4px; margin-left: auto; }
@@ -875,4 +888,24 @@ header.film-bar { inset: auto 0 0; width: auto; max-width: none; min-height: 0; 
   .film .mk-hand.film-strip .mk-tile:not([data-style="brushScript"]) { display: none; }
   .film .mk-rep.film-strip { width: 300px; }
   .film .mk-rep.film-strip .mk-style:not([data-style="mine"]) { display: none; }
+}
+
+/* ── English ── */
+/* The app sets its section headings in capitals, and cuts one too long for its
+   sidebar; by itself the sidebar is drawn as wide as they need. */
+[lang="en"] :is(.lib-sec__title b, .org-sec__title b, .lib-isec__head b, .ed-sec-h, .lib-tags__group, .ed-tags small, .film-group > b) { text-transform: uppercase; }
+[lang="en"] .lib-sec__title b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[lang="en"] .lib-sec__acts { flex: none; margin-left: 4px; }
+[lang="en"] .film .org-side { width: 256px; }
+[lang="en"] .lib-ai__note { white-space: normal; }
+[lang="en"] .film-group > b { font-size: 12px; letter-spacing: 1.2px; }
+[lang="en"] .film-grow { white-space: nowrap; }
+[lang="en"] .film-chip { padding: 0 11px; font-size: 14.5px; }
+[lang="en"] .find-term { font-size: 11.6px; }
+[lang="en"] .mk-input__ph { overflow: hidden; text-overflow: ellipsis; }
+@media (min-width: 1401px) { [lang="en"] .film-caps p { font-size: clamp(28px, 2.1vw, 38px); } }
+@media (max-width: 1400px) and (min-height: 561px) {
+  [lang="en"] .film-scrim { height: calc(170px + 100lvh - 100svh); }
+  [lang="en"] .film-caps p { bottom: 58px; text-wrap: balance; }
+  [lang="en"] .film-note { bottom: 42px; }
 }

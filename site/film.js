@@ -5,6 +5,28 @@
 // themselves, with CSS transitions, when U crosses their moment.
 //
 // ?at=3.2 draws that one moment and stops.
+//
+// Both home pages run it: the words are the page's (<html lang>), and the few
+// the film writes itself are in TEXT, as the app says them in each language.
+
+const zh = typeof document === 'undefined' || document.documentElement.lang.startsWith('zh');
+const TEXT = zh ? {
+  items: (n) => `${n} 张`, photos: (n) => `${n} 张`, found: (n) => `找到 ${n} 张`, add: (n) => `加入 ${n} 张`, clear: (n) => `清除 ${n}`,
+  lens: '镜头', name: '林夏', untitled: '未命名', picks: '客户精选',
+  listHint: '粘贴一组编号或文件名\n1723、1746 1754', list: '要这几张：0695、2675，4039 还有 7305',
+  ask: '把起雾的照片挑出来，放进一个新合集，然后在 AfterFrame 里给我看',
+} : {
+  items: (n) => `${n} ${n === 1 ? 'item' : 'items'}`, photos: (n) => `${n} ${n === 1 ? 'photo' : 'photos'}`,
+  found: (n) => `${n} ${n === 1 ? 'photo' : 'photos'} found`, add: (n) => `Add ${n} ${n === 1 ? 'Photo' : 'Photos'}`, clear: (n) => `Clear ${n}`,
+  lens: 'Lens', name: 'Lin Xia', untitled: 'Untitled', picks: 'Client picks',
+  listHint: 'Paste a list of numbers or file names\n1723, 1746 1754', list: 'These please: 0695, 2675, 4039 and 7305',
+  ask: 'Pick out the foggy photos, put them in a new collection, and show me in AfterFrame',
+};
+const FIND_ASK = [...TEXT.ask], ASK = FIND_ASK.length;
+// LENS_X: the lens chip's left edge, in the window's pixels, once the filter
+// row has been scrolled. LOW: below this width the captions stand above the
+// site's links (film.css has the same numbers); English takes more room.
+const LENS_X = zh ? 468.5 : 416, LOW = zh ? 1240 : 1400;
 
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const seg = (v, a, b) => clamp((v - a) / (b - a));
@@ -169,8 +191,8 @@ function cast(L) {
     .map(([x, y, w, h]) => ({ x: c.x + x * c.w, y: c.y + y * c.h, w: w * c.w, h: h * c.h }));
 
   // collections: the six, held by the pointer, put down on a row
-  const sk = wide ? clamp(ah / 356 * .9, .7, 2) : Math.min(2, (ah - 28 - Math.min(W * .4, 240) / 1.5) / 356, (W - 60) / 192);
-  const side = wide ? { x: W / 2 - 96 * sk, y: cy - 178 * sk, k: sk } : { x: W / 2 - 96 * sk, y: top + Math.max(0, (ah - 356 * sk - 28 - Math.min(W * .4, 240) / 1.5) / 2), k: sk };
+  const sw = L.sideW, sk = wide ? clamp(ah / 356 * .9, .7, 2) : Math.min(2, (ah - 28 - Math.min(W * .4, 240) / 1.5) / 356, (W - 60) / sw);
+  const side = wide ? { x: W / 2 - sw / 2 * sk, y: cy - 178 * sk, k: sk } : { x: W / 2 - sw / 2 * sk, y: top + Math.max(0, (ah - 356 * sk - 28 - Math.min(W * .4, 240) / 1.5) / 2), k: sk };
   add('side', { ...side, x: side.x + (wide ? W * .17 : 24), o: 0 }, [[P.side, P.side + .2, { o: 1 }, smooth], [P.drag, P.drag + .4, { x: side.x }], [P.sideOut, P.sideOut + .16, { o: 0 }, smooth]]);
   const dw = wide ? Math.min(W * .27, 420) : Math.min(W * .4, 240), dh = dw / 1.5;
   const D0 = wide ? mid(W * .27, cy, dw, dh) : mid(W * .5, side.y + 356 * sk + 28 + dh / 2, dw, dh);
@@ -309,7 +331,7 @@ function cast(L) {
 export function layout(W, H, m = {}) {
   const headH = m.headH || 290;
   const wide = W / H > 1, phone = !wide && W <= 720, short = wide && H < 560;
-  const top = phone ? (H < 700 ? 16 : 26) : short ? 14 : 36, foot = !wide ? (H < 700 ? 126 : 148) : short ? 56 : W < 1240 ? 138 : 100, pad = phone ? 14 : 32;
+  const top = phone ? (H < 700 ? 16 : 26) : short ? 14 : 36, foot = !wide ? (H < 700 ? 126 : 148) : short ? 56 : W <= LOW ? 138 : 100, pad = phone ? 14 : 32;
   const cy = top + (H - top - foot) / 2, ah = H - top - foot, up = !wide;
   // Upright, the gallery by itself: three photos across on a phone, four on a tablet.
   const cols = phone ? 3 : 4;
@@ -358,7 +380,7 @@ export function layout(W, H, m = {}) {
     if (!near && !up) r.y = Math.min(r.y, H - 58 - r.h);
     pile[id] = r;
   }
-  const L = { ru: clamp(Math.min(W, H * 1.6) / 1300, .5, 1.5), W, H, wide, phone, short, cols, winH, endH: m.endH || 150, top, foot, pad, whole, push, rows, row, near, big: big_, solo, framed, fin, card, frameAt, infoAt, hero, pile, headY, place, chips: m.chips || [], tripRow: m.tripRow || { x: 12, y: 130, w: 168, h: 52 }, tripCover: m.tripCover || { x: 22, y: 136, w: 40, h: 40 }, coverN: COVER_N };
+  const L = { ru: clamp(Math.min(W, H * 1.6) / 1300, .5, 1.5), W, H, wide, phone, short, cols, winH, endH: m.endH || 150, top, foot, pad, whole, push, rows, row, near, big: big_, solo, framed, fin, card, frameAt, infoAt, hero, pile, headY, place, chips: m.chips || [], barScroll: m.barScroll ?? 243, sideW: m.sideW || 192, tripRow: m.tripRow || { x: 12, y: 130, w: 168, h: 52 }, tripCover: m.tripCover || { x: 22, y: 136, w: 40, h: 40 }, coverN: COVER_N };
   L.cast = cast(L);
   return L;
 }
@@ -424,7 +446,7 @@ export function state(U, L) {
   S.stars = U >= T.stars ? 4 : 0;
   S.pop = U >= T.popOpen && U < T.popShut;
   S.picked = U >= T.pick;
-  S.barScroll = 243 * p('barScroll', smoother);
+  S.barScroll = L.barScroll * p('barScroll', smoother);
   S.black = L.wide ? p('black') : 0; S.rail = L.wide ? p('rail', out3) : 0; S.win = 1 - p(L.wide ? 'winOut' : 'black');
   S.card = p('card', out3) * (1 - smooth(seg(U, 6.16, 6.26)));
   S.frameO = smooth(seg(U, 6.48, 6.58)) * (1 - p('cardOut'));
@@ -464,11 +486,11 @@ export function state(U, L) {
   S.dropped = U >= P.counted;
   S.badge = smooth(seg(U, P.stack + .36, P.stack + .46)) * (1 - smooth(seg(U, P.drop, P.drop + .06)));
   S.person = U >= P.named;
-  S.nameTyped = Math.round(2 * seg(U, ...P.typeName));
+  S.nameTyped = Math.round(TEXT.name.length * seg(U, ...P.typeName));
   S.named = [U >= P.named, U >= P.named + .08, U >= P.named + .14, U >= P.named + .2];
   S.note = smooth(seg(U, P.people + .1, P.people + .3)) * (1 - smooth(seg(U, P.peopleOut, P.peopleOut + .1)));
   S.paste = U >= P.paste; S.keys = Math.round(4 * seg(U, ...P.found1)); S.dlgName = U >= P.found + .2;
-  S.ask = Math.round(37 * seg(U, ...P.ask)); S.lines = Math.floor(7.001 * seg(U, ...P.lines)); S.caret = U >= P.term + .1 && U < P.lines[0];
+  S.ask = Math.round(ASK * seg(U, ...P.ask)); S.lines = Math.floor(7.001 * seg(U, ...P.lines)); S.caret = U >= P.term + .1 && U < P.lines[0];
   S.end = smooth(seg(U, ...P.words));
   // The lights float where they are, a little, as the film goes by.
   S.lights = [[.62, .9], [.5, 2.1], [.7, 3.6], [.56, 4.9], [.66, 6.1]].map(([f, a]) => ({
@@ -488,7 +510,7 @@ export function state(U, L) {
   S.scrim = Math.max(1 - smooth(seg(U, 4.06, 4.18)), smooth(seg(U, P.end, P.end + .3)));
   // The pointer, in the window's own pixels, then on the panel's slider.
   const C = (pts) => { for (let i = 1; i < pts.length; i++) if (U <= pts[i][0]) { const t = smooth(seg(U, pts[i - 1][0], pts[i][0])); return { x: lerp(pts[i - 1][1], pts[i][1], t), y: lerp(pts[i - 1][2], pts[i][2], t) }; } const l = pts.at(-1); return { x: l[1], y: l[2] }; };
-  const tip = toStage(cam, { ...C([[1.9, 430, 330], [2.2, 303, 83], [2.4, 303, 83], [2.76, 500, 83], [2.82, 500, 83], [2.92, 630, 172], [2.96, 630, 172], [3, 630, 202], [3.06, 630, 202], [3.3, 700, 260]]), w: 0, h: 0 });
+  const tip = toStage(cam, { ...C([[1.9, 430, 330], [2.2, 303, 83], [2.4, 303, 83], [2.76, LENS_X + 26, 83], [2.82, LENS_X + 26, 83], [2.92, LENS_X + 133.5, 172], [2.96, LENS_X + 133.5, 172], [3, LENS_X + 133.5, 202], [3.06, LENS_X + 133.5, 202], [3.3, 700, 260]]), w: 0, h: 0 });
   S.cursor = drag || { x: 0, y: 0, o: 0 };
   if (U <= 5) S.cursor = { x: tip.x, y: tip.y, o: smooth(seg(U, 1.92, 2)) * (1 - smooth(seg(U, 3.06, 3.16))), down: [T.stars, T.popOpen, T.pick].some((t) => U >= t - .02 && U < t + .03), slider: false };
   else if (U < 6.2) S.cursor = { slider: true, o: smooth(seg(U, 5.24, 5.34)) * (1 - smooth(seg(U, 5.94, 6.04))), down: U >= T.through[0] - .02 && U < T.through[1], pos: lerp(1, .01, go) };
@@ -518,7 +540,6 @@ function makeClock({ read, write, tau }) {
 }
 
 // ── pieces that set their own state ──
-const FIND_TEXT = '要这几张：0695、2675，4039 还有 7305';
 const FIND_HITS = { '0695': '13', 2675: '12', 4039: '07', 7305: '02' };
 function findDialog(el, { text = '', found = 0, name = '' }) {
   const $ = (q) => el.querySelector(q);
@@ -527,8 +548,8 @@ function findDialog(el, { text = '', found = 0, name = '' }) {
     box.classList.toggle('is-focus', on);
     box.querySelector('span').textContent = value || empty;
   };
-  field($('.find-dlg__text'), text, '粘贴一组编号或文件名\n1723、1746 1754', !name);
-  field($('.find-name'), name, '未命名', !!name);
+  field($('.find-dlg__text'), text, TEXT.listHint, !name);
+  field($('.find-name'), name, TEXT.untitled, !!name);
   const keys = text.match(/\d{4}/g) || [];
   for (const chip of el.querySelectorAll('.find-chip')) {
     const i = keys.indexOf(chip.dataset.key);
@@ -536,12 +557,11 @@ function findDialog(el, { text = '', found = 0, name = '' }) {
     chip.dataset.status = i >= 0 && i < found ? (FIND_HITS[chip.dataset.key] ? 'one' : 'none') : 'pending';
   }
   el.dataset.results = !keys.length ? 'none' : found < keys.length ? 'looking' : 'found';
-  $('.find-dlg__sum b').textContent = `找到 ${found} 张`;
-  $('.find-btn--add').textContent = `加入 ${found} 张`;
+  $('.find-dlg__sum b').textContent = TEXT.found(found);
+  $('.find-btn--add').textContent = TEXT.add(found);
   const ready = keys.length > 0 && found >= keys.length;
   for (const q of ['.find-btn--add', '.find-btn--main']) $(q).classList.toggle('is-off', !ready);
 }
-const FIND_ASK = [...'把起雾的照片挑出来，放进一个新合集，然后在 AfterFrame 里给我看'];
 function findTerm(el, typed, lines, caret) {
   const [you, ...rest] = el.querySelectorAll('.find-l');
   you.classList.toggle('is-on', typed > 0 || caret);
@@ -607,27 +627,35 @@ function start() {
 
   // The big pictures after the first screen's, in the film's order; until a
   // layer can be drawn the film does without it.
-  // The captions, a character at a time: what one turns on is bright, the rest quiet.
+  // The captions, a character at a time (a word, in English): what one turns
+  // on is bright, the rest quiet. Read aloud, each is its own plain line.
   for (const line of E.capsP) {
+    const said = document.createElement('span');
+    said.className = 'film-said';
+    said.textContent = line.textContent;
     let i = 0;
     const cut = (node) => {
       const out = [];
-      for (const part of node.textContent.match(/[A-Za-z]+|\s+|./gu) || []) {
-        if (!part.trim()) { out.push(document.createTextNode('\u00a0')); continue; }
+      for (const part of node.textContent.match(/[A-Za-z]+[,.?]?|\s+|./gu) || []) {
+        if (!part.trim()) { out.push(document.createTextNode(' ')); continue; }
         const el = document.createElement('span');
         el.textContent = part;
         el.style.setProperty('--i', i);
-        i += 1;
+        i += zh ? 1 : Math.ceil(part.length / 2);
         out.push(el);
       }
       return out;
     };
+    const shown = document.createElement('span');
+    shown.className = 'film-line';
+    shown.ariaHidden = 'true';
     const parts = [...line.childNodes].map((node) => {
       const box = document.createElement(node.nodeName === 'B' ? 'b' : 'i');
       box.append(...cut(node));
       return box;
     });
-    line.replaceChildren(...parts.flatMap((part, k) => (k ? [document.createElement('wbr'), part] : [part])));
+    shown.replaceChildren(...parts.flatMap((part, k) => (k ? [document.createElement('wbr'), part] : [part])));
+    line.replaceChildren(said, shown);
   }
   // The details, on the panel under the photo where there's no room beside it.
   for (const sec of [...$$('.film-rail .ed-sec')].slice(0, 3)) E.cardInfo.append(sec.cloneNode(true));
@@ -786,7 +814,7 @@ function start() {
     once('over', S.over, (v) => E.trip.classList.toggle('is-drop', v));
     once('dropped', S.dropped, (v) => {
       E.trip.classList.toggle('is-empty', !v);
-      E.trip.querySelector('.org-row__meta').textContent = v ? '6 张' : '0 张';
+      E.trip.querySelector('.org-row__meta').textContent = TEXT.items(v ? 6 : 0);
     });
     if (see(E.drag, S.badge) && S.badgeAt) css(E.drag, 'transform', `translate(${n(S.badgeAt.x)}px, ${n(S.badgeAt.y)}px)`);
     E.groups.forEach((el, i) => { const q = C[`g${i}`]; if (see(el, q ? q.o : 0)) css(el, 'transform', `translate(${n(q.x)}px, ${n(q.y)}px) scale(${n5(q.k)})`); });
@@ -795,7 +823,7 @@ function start() {
     if (tagged) {
       const count = {};
       L.chips.forEach((ch) => { const t = smooth(seg(U, ch.lands - .02, ch.lands + .05)), e = count[ch.to] || (count[ch.to] = { o: 0, a: 0, n: 0 }); e.o = Math.max(e.o, t); if (ch.alias) e.a = t; if (t > .5) e.n += 1; });
-      for (const tag in count) { const el = E.grow[tag]; css(el, '--o', n(count[tag].o)); css(el, '--a', n(count[tag].a)); once(`n${tag}`, count[tag].n, (v) => { el.lastElementChild.textContent = `${v} 张`; }); }
+      for (const tag in count) { const el = E.grow[tag]; css(el, '--o', n(count[tag].o)); css(el, '--a', n(count[tag].a)); once(`n${tag}`, count[tag].n, (v) => { el.lastElementChild.textContent = TEXT.photos(v); }); }
     }
     const peopled = U > P.people - .05 && U < P.peopleOut + .4;
     for (const id in E.por) {
@@ -805,9 +833,9 @@ function start() {
     }
     for (const s of PEOPLE) { const q = C[`person-${s}`]; if (see(E.person[s], peopled ? q.o : 0)) css(E.person[s], 'transform', `translate(${n(q.x)}px, ${n(q.y)}px) scale(${n5(q.k)})`); }
     S.named.forEach((v, i) => once(`named${i}`, v, () => { E.person[PEOPLE[i]].firstElementChild.dataset.state = v ? 'named' : 'unnamed'; }));
-    once('nameTyped', S.nameTyped, (v) => { E.nameText.textContent = '林夏'.slice(0, v); E.nameField.dataset.state = v ? 'typed' : 'empty'; });
+    once('nameTyped', S.nameTyped, (v) => { E.nameText.textContent = TEXT.name.slice(0, v); E.nameField.dataset.state = v ? 'typed' : 'empty'; });
     see(E.note, S.note);
-    once('dlg', `${S.paste}${S.keys}${S.dlgName}`, () => findDialog(E.dlg, { text: S.paste ? FIND_TEXT : '', found: S.keys, name: S.dlgName ? '客户精选' : '' }));
+    once('dlg', `${S.paste}${S.keys}${S.dlgName}`, () => findDialog(E.dlg, { text: S.paste ? TEXT.list : '', found: S.keys, name: S.dlgName ? TEXT.picks : '' }));
     once('term', `${S.ask},${S.lines},${S.caret}`, () => findTerm(E.term, S.ask, S.lines, S.caret));
     see(E.end, S.end);
     // ── the words, the pointer ──
@@ -821,12 +849,12 @@ function start() {
     // ── what switches ──
     once('stars', S.stars, (v) => E.stars.forEach((el, i) => el.classList.toggle('is-on', i < v)));
     const filters = (S.stars > 0 ? 1 : 0) + (S.picked ? 1 : 0);
-    once('filters', filters, (v) => { E.lib.dataset.filters = v; E.badge.textContent = v; E.clear.textContent = `清除 ${v}`; });
+    once('filters', filters, (v) => { E.lib.dataset.filters = v; E.badge.textContent = v; E.clear.textContent = TEXT.clear(v); });
     once('barOn', U >= T.bar[0], (v) => { E.lib.dataset.bar = v ? 'on' : ''; });
     once('pop', S.pop, (v) => { E.overLib.dataset.pop = v ? 'lens' : ''; });
     once('picked', S.picked, (v) => {
       E.lens.classList.toggle('is-active', v);
-      E.lens.firstElementChild.textContent = v ? 'RF24-70mm F2.8 L IS USM' : '镜头';
+      E.lens.firstElementChild.textContent = v ? 'RF24-70mm F2.8 L IS USM' : TEXT.lens;
       E.pop.classList.toggle('has-pick', v);
       E.popRow.classList.toggle('is-on', v);
     });
@@ -836,7 +864,7 @@ function start() {
 
   // What the layout has to know of the pieces: measured in their own pixels.
   const inside = (el, box, base) => { const r = el.getBoundingClientRect(), b = box.getBoundingClientRect(), k = b.width / base; return { x: (r.left - b.left) / k, y: (r.top - b.top) / k, w: r.width / k, h: r.height / k }; };
-  const coverWas = () => { const was = E.trip.classList.contains('is-empty'); E.trip.classList.remove('is-empty'); const r = inside(E.trip.querySelector('.org-row__cover'), E.orgSide, 192); E.trip.classList.toggle('is-empty', was); return r; };
+  const coverWas = () => { const was = E.trip.classList.contains('is-empty'); E.trip.classList.remove('is-empty'); const r = inside(E.trip.querySelector('.org-row__cover'), E.orgSide, E.orgSide.offsetWidth); E.trip.classList.toggle('is-empty', was); return r; };
   const fit = () => {
     const k = inside(E.knob, E.card, 380);
     slider = { x: k.x + 9, y: k.y + k.h / 2, w: k.w - 18 };
@@ -844,7 +872,7 @@ function start() {
       const to = E.grow[el.dataset.to], box = to.closest('.film-group'), r = inside(to, box, box.offsetWidth);
       return { from: el.dataset.from, to: el.dataset.to, w: el.offsetWidth, group: E.groups.indexOf(box), rowX: 0, rowY: r.y + 2, alias: el.textContent !== el.dataset.to };
     });
-    L = layout(pin.clientWidth, E.svh.offsetHeight, { endH: E.end.offsetHeight, headH: E.head.offsetHeight, headW: E.head.offsetWidth > 560 ? 560 : E.head.offsetWidth, chips, tripRow: inside(E.trip, E.orgSide, 192), tripCover: coverWas() });
+    L = layout(pin.clientWidth, E.svh.offsetHeight, { endH: E.end.offsetHeight, sideW: E.orgSide.offsetWidth, barScroll: inside(E.lens, E.row, E.row.offsetWidth).x + 220 - LENS_X, headH: E.head.offsetHeight, headW: E.head.offsetWidth > 560 ? 560 : E.head.offsetWidth, chips, tripRow: inside(E.trip, E.orgSide, E.orgSide.offsetWidth), tripCover: coverWas() });
     top = film.getBoundingClientRect().top + scrollY;
     css(E.head, 'top', `${n(L.headY)}px`);
     // Upright, the window is as tall as the stage has room for.
@@ -855,6 +883,7 @@ function start() {
   E.tplB = Math.max(0, E.tpl.findIndex((el) => el.dataset.id === '6-big-5' || el.dataset.tpl === '6-big-5'));
   E.tplA = Math.max(0, E.tpl.findIndex((el) => el.dataset.id === '6-2x3' || el.dataset.tpl === '6-2x3'));
 
+  film.style.setProperty('--lens-x', `${LENS_X}px`);
   film.style.setProperty('--film-screens', END * PACE + 1);
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   const frozen = new URLSearchParams(location.search).get('at');
