@@ -20,7 +20,7 @@ const TEXT = zh ? {
   found: (n) => `${n} ${n === 1 ? 'photo' : 'photos'} found`, add: (n) => `Add ${n} ${n === 1 ? 'Photo' : 'Photos'}`, clear: (n) => `Clear ${n}`,
   lens: 'Lens', name: 'Lin Xia', untitled: 'Untitled', picks: 'Client picks',
   listHint: 'Paste a list of numbers or file names\n1723, 1746 1754', list: 'These please: 0695, 2675, 4039 and 7305',
-  ask: 'Pick out the foggy photos, put them in a new collection, and show me in AfterFrame',
+  ask: 'Pick out the foggy photos, put them in a new collection, and show them in AfterFrame',
 };
 const FIND_ASK = [...TEXT.ask], ASK = FIND_ASK.length;
 // LENS_X: the lens chip's left edge, in the window's pixels, once the filter
@@ -224,8 +224,8 @@ function cast(L) {
   });
   // The next thing on it is the photo that gets written on.
   const next = stripX[5] + frs[4].w / 2 + gap + S2.photo.w / 2;
-  add('hand', { ...off(S2.photo, next), rad: 13 * ru, o: 1 }, [...pass(S2.photo.x + next), [P.pan1, P.pan1 + .42, { ...S2.photo }], [P.rep[0] - .3, P.rep[0] + .12, { ...off(S2.photo, -W * 1.02) }], [P.gather - .03, P.gather - .01, { ...far[1], rad: rr }], gather(1), ...rest(1)]);
-  add('hero', { ...fin, rad: 0, o: 1 }, [...pass(fin.x), [P.pan1, P.pan1 + .42, { x: fin.x - stripX[5] - W }], [P.gather - .03, P.gather - .01, { ...far[0] }], gather(0), ...rest(0), [pastDrop - .1, pastDrop, { o: 0 }, smooth]]);
+  add('hand', { ...off(S2.photo, next), rad: 13 * ru, o: 1 }, [...pass(S2.photo.x + next), [P.pan1, P.pan1 + .42, { ...S2.photo }], [P.rep[0] - .3, P.rep[0] + .12, { ...off(S2.photo, -W * 1.02) }], [P.gather - .0101, P.gather - .01, { ...far[1], rad: rr }], gather(1), ...rest(1)]);
+  add('hero', { ...fin, rad: 0, o: 1 }, [...pass(fin.x), [P.pan1, P.pan1 + .42, { x: fin.x - stripX[5] - W }], [P.gather - .0101, P.gather - .01, { ...far[0] }], gather(0), ...rest(0), [pastDrop - .1, pastDrop, { o: 0 }, smooth]]);
 
   // tags: six photos with theirs, three groups
   const tagIds = ['07', '04', '03', '12', '06', '10'], T6 = {}, tg = wide ? 16 : 10;
@@ -823,7 +823,7 @@ function start() {
     if (tagged) {
       const count = {};
       L.chips.forEach((ch) => { const t = smooth(seg(U, ch.lands - .02, ch.lands + .05)), e = count[ch.to] || (count[ch.to] = { o: 0, a: 0, n: 0 }); e.o = Math.max(e.o, t); if (ch.alias) e.a = t; if (t > .5) e.n += 1; });
-      for (const tag in count) { const el = E.grow[tag]; css(el, '--o', n(count[tag].o)); css(el, '--a', n(count[tag].a)); once(`n${tag}`, count[tag].n, (v) => { el.lastElementChild.textContent = TEXT.photos(v); }); }
+      for (const tag in count) { const el = E.grow[tag]; css(el, '--o', n(count[tag].o)); css(el, '--a', n(count[tag].a)); once(`n${tag}`, count[tag].n, (v) => { el.lastElementChild.textContent = TEXT.photos(Math.max(1, v)); }); }
     }
     const peopled = U > P.people - .05 && U < P.peopleOut + .4;
     for (const id in E.por) {
@@ -837,7 +837,9 @@ function start() {
     see(E.note, S.note);
     once('dlg', `${S.paste}${S.keys}${S.dlgName}`, () => findDialog(E.dlg, { text: S.paste ? TEXT.list : '', found: S.keys, name: S.dlgName ? TEXT.picks : '' }));
     once('term', `${S.ask},${S.lines},${S.caret}`, () => findTerm(E.term, S.ask, S.lines, S.caret));
-    see(E.end, S.end);
+    // Always there for a keyboard or a screen reader; focus brings it on.
+    css(E.end, 'opacity', n(S.end));
+    css(E.end, 'pointer-events', S.end < .5 ? 'none' : 'auto');
     // ── the words, the pointer ──
     see(E.head, S.head.o); css(E.head, 'transform', `translateY(${n(S.head.y)}px)`);
     css(E.scrim, 'opacity', n(S.scrim));
@@ -887,7 +889,7 @@ function start() {
   film.style.setProperty('--film-screens', END * PACE + 1);
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   const frozen = new URLSearchParams(location.search).get('at');
-  const RESTS = [0, 1.6, 2.92, 3.55, 4.5, 6.3, 6.95, 7.48, 7.94, 8.4, 8.86, 9.32, 10.75, 11.94, 13.15, 14.29, 15.72, 17.86, 19.12, 20.08, END];
+  const RESTS = [0, 1.6, 2.92, 3.55, 4.5, 5.3, 6.95, 7.48, 7.94, 8.4, 8.86, 9.32, 10.75, 11.94, 13.15, 14.29, 15.72, 17.86, 19.12, 20.08, END];
   const read = () => {
     if (frozen !== null) return clamp(+frozen, 0, END);
     const U = clamp((scrollY - top) / (L.H * PACE), 0, END);
@@ -895,6 +897,7 @@ function start() {
     return still.matches ? RESTS.filter((r, i) => U >= (i ? (RESTS[i - 1] + r) / 2 : 0)).at(-1) : U;
   };
   let touch = false, idle = 0;
+  E.end.addEventListener('focusin', () => { if (frozen === null) scrollTo({ top: top + END * PACE * L.H, behavior: 'instant' }); });
   addEventListener('touchstart', () => { touch = true; }, { passive: true, once: true });
   fit();
   const clock = makeClock({ read, write, tau: () => (still.matches ? 1 : touch ? 45 : 85) });

@@ -31,13 +31,13 @@
     <meta name="twitter:title" content="AfterFrame — Local-first photo management" />
     <meta name="twitter:description" content="AfterFrame is a local-first photo manager for macOS and Windows. Browse, filter, rate, tag, edit, and collect every photo from every drive in one place. The originals stay where they are." />
     <meta name="twitter:image" content="https://yiwang3.github.io/AfterFrame/assets/film/og-en.jpg" />
-    <link rel="icon" href="assets/logo.png" />
+    <link rel="icon" href="assets/brand/favicon.png" sizes="64x64" />
     <script src="theme.js?v=20261204-icons"></script>
     <link rel="stylesheet" href="workspace.css?v=20261204-faint2" />
-    <link rel="stylesheet" href="film.css?v=1" />
+    <link rel="stylesheet" href="film.css?v=20261203-film" />
     <link rel="preload" as="image" href="assets/film/05.webp" fetchpriority="high" />
-    <link rel="modulepreload" href="film.js?v=1" />
-    <script>if ("noModule" in HTMLScriptElement.prototype && CSS.supports("overflow", "clip")) document.documentElement.classList.add("film-on");</script>
+    <link rel="modulepreload" href="film.js?v=20261203-film" />
+    <script>if ("noModule" in HTMLScriptElement.prototype && CSS.supports("overflow", "clip") && CSS.supports("height", "100svh") && CSS.supports("translate", "1px")) document.documentElement.classList.add("film-on");</script>
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
@@ -233,7 +233,7 @@
     </div></div>
           <div class="film-piece film-p-term" data-w="500" aria-hidden="true" inert><div class="find-ui find-term">
       <div class="find-term__bar"><i></i><i></i><i></i><span>claude — ~/Pictures</span></div>
-      <div class="find-term__body"><div class="find-l find-l--you"><span>Pick out the foggy photos, put them in a new collection, and show me in AfterFrame</span><i></i></div><div class="find-l find-l--tool"><b>afterframe · search_assets</b>(query: "fog")</div><div class="find-l find-l--out">4 photos</div><div class="find-l find-l--tool"><b>afterframe · manage_collections</b>(create: "Foggy photos", add: 4)</div><div class="find-l find-l--out">Created, 4 added</div><div class="find-l find-l--tool"><b>afterframe · show_in_app</b>(4 assets)</div><div class="find-l find-l--out">4 selected in AfterFrame</div><div class="find-l find-l--say">Done: 4 foggy photos are in "Foggy photos" and selected in AfterFrame.</div></div>
+      <div class="find-term__body"><div class="find-l find-l--you"><span>Pick out the foggy photos, put them in a new collection, and show them in AfterFrame</span><i></i></div><div class="find-l find-l--tool"><b>afterframe · search_assets</b>(query: "fog")</div><div class="find-l find-l--out">4 photos</div><div class="find-l find-l--tool"><b>afterframe · manage_collections</b>(create: "Foggy photos", add: 4)</div><div class="find-l find-l--out">Created, 4 added</div><div class="find-l find-l--tool"><b>afterframe · show_in_app</b>(4 assets)</div><div class="find-l find-l--out">4 selected in AfterFrame</div><div class="find-l find-l--say">Done: 4 foggy photos are in "Foggy photos" and selected in AfterFrame.</div></div>
     </div></div>
           <div class="film-badge" aria-hidden="true">6</div>
           <svg class="film-cursor" aria-hidden="true" viewBox="0 0 24 24" width="22" height="22"><path d="M4 2.5v17.2l4.6-4.4 3 6.8 3-1.3-3-6.7h6.3z" fill="#111" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>
@@ -247,22 +247,22 @@
           <ul class="film-caps" role="list">
             <li><p>Every drive, <b>one library</b></p></li>
             <li><p>By rating and lens, <b>find the keepers</b></p></li>
-            <li><p>The details, <b>right beside the photo</b></p></li>
+            <li><p>The details, <b>right with the photo</b></p></li>
             <li><p>Put type <b>behind the subject</b></p></li>
             <li><p>Then add <b>a frame</b></p></li>
             <li><p>Camera and colors, <b>from the photo</b></p></li>
-            <li><p>Titles no font has, <b>written by AI</b></p></li>
+            <li><p>Lettering no font has, <b>written by AI</b></p></li>
             <li><p>Keep the original, <b>try another version</b></p></li>
-            <li><p>A whole shoot, <b>in one image</b></p></li>
+            <li><p>A set of photos, <b>in one image</b></p></li>
             <li><p>Your picks, <b>in one collection</b></p></li>
-            <li><p>Same meaning, <b>same tag</b></p></li>
-            <li><p>Every photo <b>of the same person</b></p></li>
+            <li><p>Two languages, <b>one tag</b></p></li>
+            <li><p>Find every photo <b>of the same person</b></p></li>
             <li><p>Paste the numbers, <b>get the photos</b></p></li>
             <li><p>Need a photo? <b>Just ask your library</b></p></li>
           </ul>
           <p class="film-note">Demo portraits are AI-generated and do not depict real people.</p>
           <div class="film-end">
-            <h2>Start organizing <wbr>your albums.</h2>
+            <h2><span>Start organizing</span> <span>your photos.</span></h2>
             <a class="primary" href="download.html">Download AfterFrame <span>↓</span></a>
             <p class="film-end__links"><a href="try/web.html">Try in browser</a><a href="guide.html">Guide</a><a href="privacy.html">Privacy</a><a href="https://github.com/YIWANG3/AfterFrame">GitHub</a></p>
           </div>
@@ -270,6 +270,6 @@
         </div>
       </section>
     </main>
-    <script type="module" src="film.js?v=1" onerror="document.documentElement.classList.remove('film-on')"></script>
+    <script type="module" src="film.js?v=20261203-film" onerror="document.documentElement.classList.remove('film-on')"></script>
   </body>
 </html>

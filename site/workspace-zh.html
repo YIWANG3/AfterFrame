@@ -31,13 +31,13 @@
     <meta name="twitter:title" content="AfterFrame — 本地优先的照片工作台" />
     <meta name="twitter:description" content="AfterFrame 是本地优先的照片管理工具，支持 macOS 和 Windows。把不同文件夹和硬盘里的照片放进同一个目录，浏览、筛选、评分、打标签、编辑和建立合集。原片仍留在原来的位置。" />
     <meta name="twitter:image" content="https://yiwang3.github.io/AfterFrame/assets/film/og-zh.jpg" />
-    <link rel="icon" href="assets/logo.png" />
+    <link rel="icon" href="assets/brand/favicon.png" sizes="64x64" />
     <script src="theme.js?v=20261204-icons"></script>
     <link rel="stylesheet" href="workspace.css?v=20261204-faint2" />
-    <link rel="stylesheet" href="film.css?v=1" />
+    <link rel="stylesheet" href="film.css?v=20261203-film" />
     <link rel="preload" as="image" href="assets/film/05.webp" fetchpriority="high" />
-    <link rel="modulepreload" href="film.js?v=1" />
-    <script>if ("noModule" in HTMLScriptElement.prototype && CSS.supports("overflow", "clip")) document.documentElement.classList.add("film-on");</script>
+    <link rel="modulepreload" href="film.js?v=20261203-film" />
+    <script>if ("noModule" in HTMLScriptElement.prototype && CSS.supports("overflow", "clip") && CSS.supports("height", "100svh") && CSS.supports("translate", "1px")) document.documentElement.classList.add("film-on");</script>
   </head>
   <body>
     <a class="skip" href="#main">跳至正文</a>
@@ -262,7 +262,7 @@
           </ul>
           <p class="film-note">演示人物图像由 AI 生成，不对应真实人物。</p>
           <div class="film-end">
-            <h2>开始整理<wbr>你的相册。</h2>
+            <h2><span>开始整理</span><span>你的相册。</span></h2>
             <a class="primary" href="download-zh.html">下载 AfterFrame <span>↓</span></a>
             <p class="film-end__links"><a href="try/web.html">在线体验</a><a href="guide-zh.html">使用指南</a><a href="privacy-zh.html">隐私政策</a><a href="https://github.com/YIWANG3/AfterFrame">GitHub</a></p>
           </div>
@@ -270,6 +270,6 @@
         </div>
       </section>
     </main>
-    <script type="module" src="film.js?v=1" onerror="document.documentElement.classList.remove('film-on')"></script>
+    <script type="module" src="film.js?v=20261203-film" onerror="document.documentElement.classList.remove('film-on')"></script>
   </body>
 </html>

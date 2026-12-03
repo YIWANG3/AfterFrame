@@ -60,6 +60,19 @@ test('both pages are the same film', async () => {
   for (const line of captions(en)) assert.match(line, /^[A-Z][^.]*<b>[^.]+<\/b>$/, line);
 });
 
+test('both pages ask for the same film.js and film.css', async () => {
+  const tags = (await Promise.all(PAGES.map(([file]) => read(file)))).map((html) => [...html.matchAll(/film\.(?:css|js)\?v=([^"]+)/g)].map(([, v]) => v));
+  assert.equal(tags[0].length, 3);
+  assert.equal(new Set(tags.flat()).size, 1);
+});
+
+test('with less motion, every caption has a still of its own', async () => {
+  const js = await read('film.js');
+  const caps = JSON.parse(js.match(/const CAPS = (.*);/)[1].replace(/(?<!\d)\./g, '0.'));
+  const rests = JSON.parse(js.match(/const RESTS = (.*);/)[1].replace('END', END));
+  for (const [a, b] of caps) assert.ok(rests.some((r) => r > a && r < b), `${a} to ${b}`);
+});
+
 test('the English page is in English', async () => {
   const html = (await read('index.html')).replace(/<(em|span)[^>]*lang="zh-CN"[^>]*>.*?<\/\1>/g, '').replaceAll('"中文"', '');
   assert.doesNotMatch(html, /[　-〿㐀-鿿＀-￯]/);
@@ -120,7 +133,7 @@ for (const [file] of PAGES) {
       };
       for (const [U, n] of [[1.6, 0], [2.92, 1], [5.6, 3], [10.8, 6], [13.1, 8], [15.7, 10], [19, 12], [20, 13], [13.1, 8], [1.6, 0]]) await shown(U, lines[n]);
       await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
-      await page.waitForFunction(() => getComputedStyle(document.querySelector('.film-end')).visibility === 'visible');
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('.film-end')).opacity === '1');
       assert.deepEqual(problems, []);
     });
   });
@@ -129,7 +142,7 @@ for (const [file] of PAGES) {
     await inBrowser({}, async (page, base) => {
       for (const [width, height] of [[1920, 1080], [1440, 900], [1300, 800], [1024, 700], [844, 390], [768, 1024], [390, 844], [360, 640]]) {
         await page.setViewportSize({ width, height });
-        await page.goto(`${base}/${file}?at=0`);
+        await page.goto(`${base}/${file}?at=1.5`);
         await page.waitForSelector('.film-pin.is-set');
         await page.evaluate(() => document.fonts.ready);
         const found = await page.evaluate(() => {
@@ -143,6 +156,32 @@ for (const [file] of PAGES) {
         });
         assert.deepEqual(found, [], `${width} × ${height}`);
       }
+    });
+  });
+
+  test(`${file}: every size has a way to the privacy page at the end`, { skip: !chromium }, async () => {
+    await inBrowser({}, async (page, base) => {
+      for (const [width, height] of [[1440, 900], [768, 1024], [744, 1133], [844, 390], [667, 375], [720, 450], [390, 844]]) {
+        await page.setViewportSize({ width, height });
+        await page.goto(`${base}/${file}?at=${END}`);
+        await page.waitForSelector('.film-pin.is-set');
+        const links = page.locator('a[href^="privacy"]');
+        const seen = await Promise.all((await links.all()).map((link) => link.isVisible()));
+        assert.ok(seen.some(Boolean), `${width} × ${height}`);
+      }
+    });
+  });
+
+  test(`${file}: Tab goes on from the top to the end of the film`, { skip: !chromium }, async () => {
+    await inBrowser({ viewport: { width: 390, height: 844 } }, async (page, base) => {
+      await page.goto(`${base}/${file}`);
+      await page.waitForSelector('.film-pin.is-set');
+      await page.locator('.film-head .actions a').last().focus();
+      await page.keyboard.press('Tab');
+      assert.ok(await page.evaluate(() => document.activeElement.closest('.film-end') !== null));
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('.film-end')).opacity === '1');
+      const box = await page.evaluate(() => { const r = document.activeElement.getBoundingClientRect(); return [r.top, r.bottom, innerHeight]; });
+      assert.ok(box[0] > 0 && box[1] < box[2], box.join());
     });
   });
 

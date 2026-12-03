@@ -27,12 +27,14 @@ html:not(.film-on) .film-bar nav { margin-left: auto; }
 /* The site's bar, quiet and out of the picture: at the bottom, beside the line. */
 header.film-bar { inset: auto 0 0; width: auto; max-width: none; min-height: 0; margin: 0; padding: 0 28px 20px; gap: 4px; background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; border-radius: 0; pointer-events: none; }
 .film-bar > *, .film-bar nav a { pointer-events: auto; }
-.film-bar .brand { font-size: 17px; color: var(--muted); opacity: .75; }
+.film-bar .brand { font-size: 17px; color: var(--muted); opacity: .9; }
 .film-bar nav { gap: 0; }
-.film-bar :is(nav a, .language, .theme-toggle, .download) { min-height: 32px; height: 32px; padding: 0 9px; font-size: var(--t-small); color: var(--muted); opacity: .7; background: none; border-radius: 8px; }
+.film-bar :is(nav a, .language, .theme-toggle, .download) { min-height: 32px; height: 32px; padding: 0 9px; font-size: var(--t-small); color: var(--muted); opacity: .9; background: none; border-radius: 8px; }
 .film-bar :is(.icon-link, .language.icon-link, .theme-toggle) { width: 32px; padding: 0; }
 .film-bar :is(.icon-link, .theme-toggle) svg { width: 15px; height: 15px; }
-.film-bar .download { color: var(--text); opacity: .9; }
+.film-bar .download { color: var(--text); }
+[data-theme="light"] .film-bar { --muted: #55555c; }
+[data-theme="light"] .film-bar :is(.brand, nav a, .language, .theme-toggle) { opacity: 1; }
 .film-bar :is(a, button):hover { opacity: 1; color: var(--text); background: none; transform: none; }
 .film-world, .film-hero, .film-ph, .film-shot, .film-piece, .film-por, .film-face, .film-person, .film-pop, .film-group, .film-chip { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .film-world { width: 1120px; height: 700px; }
@@ -52,7 +54,8 @@ header.film-bar { inset: auto 0 0; width: auto; max-width: none; min-height: 0; 
 .film-coll { margin-left: 0; }
 .film-over { visibility: hidden; pointer-events: none; }
 .film .film-over .lib { overflow: visible; clip-path: none; }
-.film .lib-pop--lens { display: block; left: var(--lens-x, 468.5px); opacity: 0; transform: translateY(-4px) scale(.98); transform-origin: 20px 0; transition: opacity .14s ease-in, transform .14s ease-in; }
+.film .lib-pop--lens .lib-pop__row { width: 198px; }
+.film .lib-pop--lens { width: 214px; display: block; left: var(--lens-x, 468.5px); opacity: 0; transform: translateY(-4px) scale(.98); transform-origin: 20px 0; transition: opacity .14s ease-in, transform .14s ease-in; }
 .film .lib[data-pop="lens"] .lib-pop--lens { opacity: 1; transform: none; transition: opacity .18s cubic-bezier(.2,.8,.2,1), transform .18s cubic-bezier(.2,.8,.2,1); }
 .film .lib-star { transition: fill .12s, color .12s; }
 .film-ring { position: absolute; left: 0; top: 0; width: 151.25px; height: 113.44px; border-radius: 10px; box-shadow: 0 0 0 1.5px rgb(6 6 7), 0 0 0 3.5px rgb(245 245 245); opacity: 0; }
@@ -117,7 +120,8 @@ header.film-bar { inset: auto 0 0; width: auto; max-width: none; min-height: 0; 
    only makes them float a little (film.js). Moved and faded, never repainted. */
 .film-glow { position: absolute; inset: 0 0 auto; height: 100lvh; overflow: hidden; pointer-events: none; }
 .film-glow b, .film-glow i { position: absolute; width: 0; height: 0; }
-.film-glow b { will-change: transform, opacity; }
+/* Only while it moves: Safari would draw everything over it at half sharpness. */
+.film-pin.is-moving .film-glow b { will-change: transform, opacity; }
 .film-glow i { width: var(--w); height: var(--h); left: calc(var(--w) / -2); top: calc(var(--h) / -2); background: radial-gradient(closest-side, rgb(var(--c) / var(--a)), rgb(var(--c) / calc(var(--a) * .52)) 36%, rgb(var(--c) / calc(var(--a) * .14)) 70%, transparent); }
 .film-glow b:nth-child(1) { left: 94%; top: 3%; --w: 88vw; --h: 100lvh; --c: 255 58 30; --a: .42; }
 .film-glow b:nth-child(2) { left: 104%; top: 48%; --w: 78vw; --h: 90lvh; --c: 255 150 44; --a: .36; }
@@ -137,15 +141,18 @@ html[lang="zh-CN"] :is(.film-head h1, .film-end h2) { padding-left: .5em; }
 .film-scrim { position: absolute; inset: auto 0 calc(100svh - 100lvh); height: calc(120px + 100lvh - 100svh); pointer-events: none; background: linear-gradient(transparent, color-mix(in srgb, var(--bg) 55%, transparent) 45%, var(--bg) 82%); opacity: 0; }
 .film-caps { position: absolute; inset: auto 0 0; height: 0; margin: 0; padding: 0; list-style: none; pointer-events: none; }
 /* The line: quiet, but for what it turns on; it comes into focus a character at a time. */
-.film-caps p { position: absolute; left: 24px; right: 24px; bottom: 22px; margin: 0; text-align: center; font-size: clamp(28px, 2.35vw, 40px); line-height: 1.3; letter-spacing: -.012em; color: color-mix(in srgb, var(--text) 46%, transparent); opacity: 0; transition: opacity .16s ease-in; }
+.film-caps p { position: absolute; left: 24px; right: 24px; bottom: 22px; margin: 0; text-align: center; font-size: clamp(28px, 2.35vw, 40px); line-height: 1.3; letter-spacing: -.012em; color: color-mix(in srgb, var(--text) var(--quiet, 54%), transparent); opacity: 0; transition: opacity .16s ease-in; }
 html[lang="zh-CN"] .film-caps p { letter-spacing: .03em; word-break: keep-all; }
 .film-line :is(b, i) { font: inherit; white-space: nowrap; }
+[data-theme="light"] .film-caps { --quiet: 64%; }
 .film-caps b { font-weight: inherit; color: var(--text); }
 .film-line span { display: inline-block; opacity: 0; filter: blur(9px); transform: translateY(.34em) scale(1.06); transition: none .18s; }
 .film-caps p.is-on { opacity: 1; transition: opacity .01s .12s; }
 .film-caps p.is-on .film-line span { opacity: 1; filter: none; transform: none; transition: opacity .34s ease-out, filter .42s ease-out, transform .46s cubic-bezier(.2, .8, .2, 1); transition-delay: calc(.12s + var(--i) * 18ms); }
 .film-pin.is-jump, .film-pin.is-jump * { transition: none !important; }
 .film-pin.is-moving :is(.film-fr, .film-hero, .film-ph, .film-shot, .film-por, .film-face) { will-change: transform; }
+/* Not on phones: at 3x these are far larger than they are shown, over 1 GB of them. */
+@media (max-width: 720px) { .film-pin.is-moving :is(.film-fr, .film-hero, .film-ph, .film-shot, .film-por, .film-face) { will-change: auto; } }
 /* ── the second half's pieces ── */
 .film-fr { position: absolute; left: 0; top: 0; width: 1200px; height: auto; transform-origin: 0 0; visibility: hidden; }
 [data-theme="light"] .film-fr { box-shadow: 0 26px 70px rgb(0 0 0 / 14%), 0 0 0 2px rgb(0 0 0 / 5%); }
@@ -172,7 +179,9 @@ html[lang="zh-CN"] .film-caps p { letter-spacing: .03em; word-break: keep-all; }
 .film-person, .film-pop { visibility: hidden; transition: none; }
 .film-badge { position: absolute; left: 0; top: 0; min-width: 30px; height: 30px; padding: 0 9px; border-radius: 15px; font: 500 15px/30px var(--sans); text-align: center; color: #fff; background: #ff3b30; visibility: hidden; }
 .film-note { position: absolute; left: 0; right: 0; bottom: 5px; margin: 0; text-align: center; font-size: 11px; line-height: 14px; color: var(--muted); opacity: 0; }
-.film-end { position: absolute; left: 50%; top: 47.6%; width: min(620px, 100% - 48px); translate: -50% -50%; text-align: center; visibility: hidden; }
+.film-end { position: absolute; left: 50%; top: 47.6%; width: min(620px, 100% - 48px); translate: -50% -50%; text-align: center; opacity: 0; }
+html:not(.film-on) .film-end { opacity: 1; }
+.film-end h2 span { display: inline-block; }
 .film-end__links { display: none; margin: 22px 0 0; gap: 18px; justify-content: center; font-size: 13px; color: var(--muted); }
 .film-end__links a { padding: 8px 0; white-space: nowrap; }
 .film-end h2 { margin: 0 0 36px; font-size: var(--t-display); }
@@ -894,14 +903,14 @@ html[lang="zh-CN"] .film-caps p { letter-spacing: .03em; word-break: keep-all; }
 /* The app sets its section headings in capitals, and cuts one too long for its
    sidebar; by itself the sidebar is drawn as wide as they need. */
 [lang="en"] :is(.lib-sec__title b, .org-sec__title b, .lib-isec__head b, .ed-sec-h, .lib-tags__group, .ed-tags small, .film-group > b) { text-transform: uppercase; }
-[lang="en"] .lib-sec__title b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-[lang="en"] .lib-sec__acts { flex: none; margin-left: 4px; }
+[lang="en"] .lib-sec__title b { white-space: nowrap; letter-spacing: .8px; }
+[lang="en"] .film .lib-sec__acts { display: none; }
 [lang="en"] .film .org-side { width: 256px; }
 [lang="en"] .lib-ai__note { white-space: normal; }
 [lang="en"] .film-group > b { font-size: 12px; letter-spacing: 1.2px; }
 [lang="en"] .film-grow { white-space: nowrap; }
 [lang="en"] .film-chip { padding: 0 11px; font-size: 14.5px; }
-[lang="en"] .find-term { font-size: 11.6px; }
+[lang="en"] .find-term { font-size: 11.2px; }
 [lang="en"] .mk-input__ph { overflow: hidden; text-overflow: ellipsis; }
 @media (min-width: 1401px) { [lang="en"] .film-caps p { font-size: clamp(28px, 2.1vw, 38px); } }
 @media (max-width: 1400px) and (min-height: 561px) {
@@ -909,3 +918,9 @@ html[lang="zh-CN"] .film-caps p { letter-spacing: .03em; word-break: keep-all; }
   [lang="en"] .film-caps p { bottom: 58px; text-wrap: balance; }
   [lang="en"] .film-note { bottom: 42px; }
 }
+
+/* ── the site's links, wherever the bar has room; on a phone, at the end ── */
+@media (min-width: 721px) and (min-height: 561px) { .film-bar nav { display: flex; } }
+@media (max-height: 560px) and (min-aspect-ratio: 1) { .film-on body:not(:has(.film-caps p.is-on)) .film-bar nav { display: flex; } }
+@media (max-width: 720px) and (min-height: 561px) { .film-end__links { display: flex; } }
+@media (min-width: 1401px) and (min-height: 561px) { [data-theme="light"] .film-scrim { height: calc(170px + 100lvh - 100svh); } }
