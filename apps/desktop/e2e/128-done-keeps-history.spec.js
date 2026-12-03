@@ -766,6 +766,39 @@ test("a tight crop shows the photo's own detail, not the preview's", async () =>
   await expect(ctx.window.locator("[data-roi]")).toHaveCount(0);
 });
 
+// With the view held by the pointer, which moved it a little.
+async function holdingTheView(gesture) {
+  const { x, y } = await middle();
+  const { viewTransform } = await rendered();
+  await ctx.window.mouse.move(x, y);
+  await ctx.window.mouse.down();
+  try {
+    await ctx.window.mouse.move(x + 3, y, { steps: 3 });
+    await expect.poll(async () => (await state()).viewTransform.x - viewTransform.x).toBeGreaterThan(1);
+    await gesture();
+  } finally {
+    await ctx.window.mouse.up();
+  }
+}
+
+test("no sharp picture is made while the pointer holds the view", async () => {
+  await open(photos.detail);
+  await cropTo(0.5);
+  await wheelIn();
+  await pickTool("text");
+  await expectFitted();
+  const tight = await expectRoi();
+  await holdingTheView(async () => {
+    // Back to a crop past it, never shown sharp so far.
+    await ctx.window.evaluate(() => window.__afterframeTest.undo());
+    await expect.poll(async () => cropWidth(await state())).toBeCloseTo(0.5, 1);
+    await ctx.window.waitForTimeout(800); // made by now, were it not held
+    expect(await roi()).toMatchObject({ shown: false, key: null });
+  });
+  const { box } = await expectRoi();
+  expect(box.w).toBeGreaterThan(tight.box.w);
+});
+
 // What the crop keeps of the photo, on screen and in the file.
 async function expectShownAsSaved(name) {
   await expectFitted();
@@ -787,6 +820,13 @@ async function expectShownAsSaved(name) {
   }
 }
 
+// Back, or on again, to a step of the history.
+async function stepTo(index) {
+  for (let s = await rendered(); s.historyIndex !== index; s = await rendered()) {
+    await ctx.window.evaluate((step) => window.__afterframeTest[step](), s.historyIndex > index ? "undo" : "redo");
+  }
+}
+
 for (const [name, steps] of [
   ["upright", []],
   ["turned", ["90° R"]],
@@ -802,6 +842,7 @@ for (const [name, steps] of [
     const cropped = await rendered();
     expect(cropped.cropRectRendered.x - cropped.imageRect.x).toBeGreaterThan(20);
     expect(cropped.cropRectRendered.y - cropped.imageRect.y).toBeGreaterThan(12);
+    let turned = null; // the step that is the last turn or mirror
     for (const step of steps) {
       if (step === "straighten") {
         await straighten();
@@ -809,7 +850,8 @@ for (const [name, steps] of [
       }
       const { historyIndex } = await state();
       await ctx.window.getByRole("button", { name: step, exact: true }).click();
-      await expect.poll(async () => (await state()).historyIndex).toBe(historyIndex + 1);
+      turned = historyIndex + 1;
+      await expect.poll(async () => (await state()).historyIndex).toBe(turned);
     }
     await pickTool("text");
     await expectShownAsSaved(name);
@@ -818,6 +860,17 @@ for (const [name, steps] of [
     await ctx.window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
     await expect.poll(async () => (await state()).canvasPad?.bottom).toBeGreaterThan(0.05);
     await expectShownAsSaved(`${name}, framed`);
+
+    // Turned back, and on again, while it is on screen: the same pixels, put another
+    // way round.
+    if (turned === null) return;
+    await stepTo(turned);
+    const { key } = await expectRoi();
+    await stepTo(turned - 1);
+    await expectShownAsSaved(`${name}, undone`);
+    await stepTo(turned);
+    await expectShownAsSaved(`${name}, redone`);
+    expect((await roi()).key).toBe(key);
   });
 }
 
@@ -1553,6 +1606,25 @@ test.describe("the LUT tool", () => {
     await rendered();
     expect(await seenWhile(() => pickTool("lut"))).toEqual(["no crop", "Half"]);
     expect((await roi()).key).not.toBe(before.key);
+  });
+
+  test("no sharp picture is graded while the pointer holds the view", async () => {
+    await open(photos.detail);
+    await cropTight();
+    await pickLutTool();
+    await expectFitted();
+    await cell("Half").click();
+    await expect.poll(async () => (await lutState()).lut?.name).toBe("Half");
+    const half = (await lutState()).lut.id;
+    const { key } = await expectRoi(half);
+    await holdingTheView(async () => {
+      await ctx.window.keyboard.press("ArrowRight");
+      await expect.poll(async () => (await lutState()).lut.name).toBe("Quarter");
+      await expect.poll(async () => (await lutState()).gradedReady, { timeout: 15_000 }).toBe(true);
+      await ctx.window.waitForTimeout(800); // graded by now, were it not held
+      expect(await roi()).toMatchObject({ shown: false, key });
+    });
+    await expectRoi((await lutState()).lut.id);
   });
 
   test("with a frame it shows the artboard: the margins, the graded photo, no layers", async () => {

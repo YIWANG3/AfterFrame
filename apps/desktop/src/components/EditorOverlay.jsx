@@ -158,7 +158,7 @@ export default function EditorOverlay({
   } = useEditorHistory();
   const [spacePressed, setSpacePressed] = useState(false);
   const [viewTransform, setViewTransform] = useState(IDENTITY_VIEW_TRANSFORM);
-  const [viewPanning, setViewPanning] = useState(false); // for the cursor
+  const [viewPanning, setViewPanning] = useState(false); // for the cursor, and what waits for its end
   const [tool, setTool] = useState("crop");
   // The two tools that edit layers on the composed canvas: Text (what is
   // written on the photo) and Frame (the frame around it).
@@ -610,8 +610,9 @@ export default function EditorOverlay({
 
   // The part of the photo the crop keeps, sharp, over the preview: that is all of
   // the photo at 2200 px, so a tight crop of it is soft.
+  const roiBusy = viewPanning || !!activeInteraction;
   const { roi, frames } = useRoiRaster({
-    open, active: open && isWindowView(view) && !mockupHasPhoto, busy: viewPanning || !!activeInteraction,
+    open, active: open && isWindowView(view) && !mockupHasPhoto, busy: roiBusy,
     source: sourceImage, previewSource, viewTransform, quarterTurns, flipX, flipY, freeAngle, normalizedCrop,
   });
 
@@ -621,7 +622,7 @@ export default function EditorOverlay({
     open, active: tool === "lut", previewSource, editorStateRef, lut: editorState.lut,
     // No thumbnails of the camera's JPEG only to throw them away.
     base: lutSource.base, baseReady: !lutSource.rendering,
-    discreteRotationDeg, flipX, flipY, freeAngle, normalizedCrop, roi, sourcePath,
+    discreteRotationDeg, flipX, flipY, freeAngle, normalizedCrop, roi, roiBusy, viewTransform, sourcePath,
     apply: applyState, record: recordState, pushToast,
   });
 
@@ -671,9 +672,6 @@ export default function EditorOverlay({
     // the turns and mirrors.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roi, roiReady, roiGraded, lutTool.strength, quarterTurns, flipX, flipY, windowActive, hasImageRect]);
-  useLayoutEffect(() => {
-    roi?.store.pin(roi.key, lutTool.gradedRoi?.key, lutTool.roiGrading?.from);
-  }, [roi, lutTool.gradedRoi, lutTool.roiGrading]);
   const roiRect = roi && frames && windowView ? roiRectInS2n(frames, roi.box) : null;
 
   // Paint the depth field into a display canvas with the SAME intrinsic dimensions

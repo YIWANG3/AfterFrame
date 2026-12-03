@@ -24,7 +24,8 @@ import { lutThumbFrame, lutThumbGeometryKey } from "./lut/lutThumb";
 // thumbnails made again once it has been still this long.
 const THUMB_SETTLE_MS = 200;
 // A LUT the arrow keys only pass has its preview made, but not its copy of the
-// sharp raster: that one is made once the preview has been there this long.
+// sharp raster: that one is made once the preview has been there this long, and
+// the view, the crop and the strength have been still for as long.
 const ROI_SETTLE_MS = 150;
 const ROI_ONE_WORKER_PX = 4e6; // a larger one is graded by as many as a save
 
@@ -59,12 +60,13 @@ function errorCode(error) {
 // whether that picture is on screen yet); `discreteRotationDeg`, `flipX`
 // and `flipY` turn the graded preview like the photo, and with `freeAngle` and
 // `normalizedCrop` the thumbnails too; `roi` is the sharp raster laid over the
-// preview, if there is one (useRoiRaster); `sourcePath` is only reported by the
-// test api.
+// preview, if there is one (useRoiRaster), and is not graded while the pointer
+// holds the view or the crop (`roiBusy`) nor while the view moves (`viewTransform`);
+// `sourcePath` is only reported by the test api.
 export function useLutTool({
   open, active, previewSource, editorStateRef, lut,
   base = null, baseReady = true, discreteRotationDeg = 0, flipX = false, flipY = false,
-  freeAngle = 0, normalizedCrop = null, roi = null, sourcePath = null,
+  freeAngle = 0, normalizedCrop = null, roi = null, roiBusy = false, viewTransform = null, sourcePath = null,
   apply, record, pushToast,
 }) {
   const { t } = useTranslation("lut");
@@ -244,13 +246,18 @@ export function useLutTool({
   // The raster over the preview, graded by the LUT the preview shows, from the
   // same file: `gradedRoi` is null until there is one, and the editor then leaves
   // the raster out. It is made after the preview's own grade, so a LUT is seen as
-  // soon as before, and one at a time; kept with the raster (its store), so coming
+  // soon as before, one at a time, and not while anything moves, as the raster is
+  // read back on the main thread. It is kept with the raster (its store), so coming
   // back to a LUT costs the preview's grade only.
   const [roiGrade, setRoiGrade] = useState(null); // { key, id, canvas }
-  const [roiGrading, setRoiGrading] = useState(null); // { key, from: the raster's key }
+  const [roiGrading, setRoiGrading] = useState(null); // the key of the raster one is being made from
   const roiFailedRef = useRef(null); // a key not to try again
   const roiWanted = roi && current ? roiGradeKey(roi.key, { id: current.key, bytes: current.bytes }) : null;
   const gradedRoi = roiWanted && roiGrade?.key === roiWanted ? roiGrade : null;
+  const movedAtRef = useRef(0);
+  useLayoutEffect(() => {
+    movedAtRef.current = performance.now();
+  }, [viewTransform, normalizedCrop, strength]);
   useLayoutEffect(() => {
     if (!roiWanted) return undefined;
     const { key: id, bytes, at } = current;
@@ -262,9 +269,10 @@ export function useLutTool({
     }
     // Not for a LUT on its way out, nor by a file put in the old one's place since.
     if (id !== gradeKey || bytes !== lutBytes(id) || roiGrading || roiFailedRef.current === roiWanted) return undefined;
+    if (roiBusy) return undefined;
     const grade = async () => {
       const since = store.generation;
-      setRoiGrading({ key: roiWanted, from: roi.key });
+      setRoiGrading(roi.key);
       try {
         const parallel = roi.size.w * roi.size.h > ROI_ONE_WORKER_PX ? fullSizeParallelism() : 1;
         const canvas = drawnCopy(await gradeCanvas(roi.canvas, id, 1, { parallel }), roi.size);
@@ -276,10 +284,15 @@ export function useLutTool({
         setRoiGrading(null); // and this effect finds it in the store
       }
     };
-    const timer = setTimeout(grade, Math.max(0, at + ROI_SETTLE_MS - performance.now()));
+    const stillSince = Math.max(at, movedAtRef.current);
+    const timer = setTimeout(grade, Math.max(0, stillSince + ROI_SETTLE_MS - performance.now()));
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roiWanted, gradeKey, roiGrading, library]);
+  }, [roiWanted, gradeKey, roiGrading, library, roiBusy, viewTransform, normalizedCrop, strength]);
+  // What is seen, or is about to be, and what is being graded stay in the store.
+  useLayoutEffect(() => {
+    roi?.store.pin(roi.key, roiWanted, roiGrading);
+  }, [roi, roiWanted, roiGrading]);
 
   // ── save ────────────────────────────────────────────────────────────────
   // The chosen LUT as a full-resolution step for the save and split paths:
@@ -585,7 +598,7 @@ export function useLutTool({
     setLogMark, toggleFavorite, trash, view, setView,
     gradedPreview, gradedId, grading, comparing, setComparing,
     gradedTransformed, shown, strength, base, grader, testApi,
-    gradedRoi, roiGrading,
+    gradedRoi,
     requestThumb, cancelThumb, thumbFor, thumbVersion, thumbAspect: thumbBase ? thumbBase.width / thumbBase.height : 1,
   };
 }

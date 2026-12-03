@@ -471,6 +471,14 @@ describe("roiCovers and roiServes", () => {
     expect(roiCovers(roi, framesOf({ crop: { ...CROPS.corner, cx: CROPS.corner.cx + 1e-9, w: CROPS.corner.w + 0.02 } }))).toBe(true);
   });
 
+  it("at the left and the top edge as well, which a straightened crop reaches past", () => {
+    const { roi, frames } = at({ angle: 12.5, crop: { cx: 0.1, cy: 0.1, w: 0.3, h: 0.3 } });
+    const { x, y } = affine.bbox(affine.quad(frames.M("S3n", "S1"), { x: 0, y: 0, w: 1, h: 1 }));
+    expect(Math.max(x, y)).toBeLessThan(-100);
+    expect([roi.box.x, roi.box.y]).toEqual([0, 0]);
+    expect(roiCovers(roi, frames)).toBe(true);
+  });
+
   it("serves until another would be a tenth sharper, as the preview does", () => {
     const { roi } = at({ crop: CROPS.wide });
     const narrower = (w) => at({ crop: { ...CROPS.wide, w, h: 0.3 } }).roi;
@@ -496,12 +504,12 @@ describe("paintRoi", () => {
   // Where each draw puts the raster's corners, and how strongly.
   function paintedCanvas() {
     const draws = [];
-    let transform = null;
-    let cleared = 0;
+    const clears = [];
+    let transform = [1, 0, 0, 1, 0, 0];
     const context = {
       globalAlpha: 1,
       setTransform(...t) { transform = t; },
-      clearRect() { cleared += 1; },
+      clearRect(...rect) { clears.push({ rect, transform }); },
       drawImage(image, x, y) {
         const [a, b, c, d, e, f] = transform;
         const corner = (px, py) => [a * px + c * py + e, b * px + d * py + f];
@@ -509,7 +517,7 @@ describe("paintRoi", () => {
       },
     };
     const canvas = { width: 0, height: 0, getContext: () => context };
-    return { canvas, draws, context, cleared: () => cleared };
+    return { canvas, draws, clears, context };
   }
   const roiAt = (patch) => {
     const roi = plan(patch);
@@ -537,7 +545,7 @@ describe("paintRoi", () => {
     const roi = roiAt({ crop: CROPS.wide });
     const graded = { ...roi.canvas };
     const frames = framesOf({ crop: CROPS.wide });
-    const { canvas, draws, context, cleared } = paintedCanvas();
+    const { canvas, draws, clears, context } = paintedCanvas();
     expect(paintRoi(canvas, frames, roi, graded, 0.6)).toBe(true);
     expect(draws.map((draw) => [draw.image, draw.alpha])).toEqual([[roi.canvas, 1], [graded, 0.6]]);
     expect(draws[1].to).toEqual(draws[0].to);
@@ -545,7 +553,26 @@ describe("paintRoi", () => {
     paintRoi(canvas, frames, roi);
     expect(draws).toHaveLength(3);
     expect(draws[2]).toMatchObject({ image: roi.canvas, alpha: 1 });
-    expect(cleared()).toBe(2); // what is part transparent is not drawn over the one before
+    expect(clears).toHaveLength(2); // what is part transparent is not drawn over the one before
+  });
+
+  it("clears all of the canvas, however the one before was turned", () => {
+    const patch = { orient: { q: 1, flop: false }, crop: CROPS.wide };
+    const roi = roiAt(patch);
+    const { canvas, clears } = paintedCanvas();
+    paintRoi(canvas, framesOf(patch), roi);
+    paintRoi(canvas, framesOf(patch), roi);
+    expect(canvas.width).not.toBe(canvas.height);
+    expect(clears[1]).toEqual({ rect: [0, 0, canvas.width, canvas.height], transform: [1, 0, 0, 1, 0, 0] });
+  });
+
+  it("gives the canvas the raster's size, also where only one side is another", () => {
+    const frames = framesOf({ crop: CROPS.wide });
+    const { canvas } = paintedCanvas();
+    for (const [w, h] of [[400, 300], [400, 200], [500, 200]]) {
+      expect(paintRoi(canvas, frames, { size: { w, h }, canvas: { width: w, height: h } })).toBe(true);
+      expect([canvas.width, canvas.height]).toEqual([w, h]);
+    }
   });
 
   it("draws nothing of a raster, or a copy, that has been released", () => {

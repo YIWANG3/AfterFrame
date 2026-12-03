@@ -149,13 +149,32 @@ describe("making it", () => {
     expect(result.roi).not.toBe(null);
   });
 
-  it("a rounding error in the crop while it decodes is the same raster: one decode, one draw", async () => {
+  it("a rounding error in the crop while it decodes is a change too: what both ask for is drawn once", async () => {
     await show();
     await wait(150);
     await show({ normalizedCrop: crop(LEFT.x + 1e-12, LEFT.y, LEFT.width, LEFT.height) });
     await wait(150);
-    expect(props.source.decodes).toHaveLength(1);
     await decode();
+    expect(drawn).toHaveLength(1);
+    expect(result.roi.canvas).toBe(drawn[0].canvas);
+  });
+
+  // By the wheel, with no pointer held: the view panned, and an upright crop zoomed,
+  // whose box is the same but for a rounding error.
+  it.each([
+    ["the view", (k) => ({ viewTransform: { scale: 1, x: k, y: 0 } })],
+    ["the crop", (k) => ({ normalizedCrop: crop(LEFT.x + k * 1e-12, LEFT.y, LEFT.width, LEFT.height) })],
+  ])("%s moving while the photo decodes puts it off until it rests", async (_, moved) => {
+    await show();
+    await wait(150);
+    expect(props.source.decodes).toHaveLength(1);
+    for (let k = 1; k <= 10; k += 1) {
+      await show(moved(k));
+      if (k === 5) await decode();
+      await wait(16);
+      expect(drawn).toHaveLength(0);
+    }
+    await settle();
     expect(drawn).toHaveLength(1);
     expect(result.roi.canvas).toBe(drawn[0].canvas);
   });
@@ -180,6 +199,33 @@ describe("making it", () => {
     await show({ active: true });
     await settle();
     expect(drawn).toHaveLength(1);
+  });
+
+  it("nor when the editor was closed by then, and nothing is left behind", async () => {
+    await show();
+    await wait(150);
+    await show({ open: false });
+    await decode();
+    expect(drawn).toHaveLength(0);
+    expect(result.roi).toBe(null);
+  });
+
+  it("is of the photo straightened: all that is in the crop then", async () => {
+    const inMiddle = crop(0.3, 0.3, 0.4, 0.4); // 2400 × 1600 of it
+    await show({ normalizedCrop: inMiddle });
+    await settle();
+    const upright = result.roi;
+    expect(upright.box.w).toBeLessThan(2400 * 1.1 + 128);
+    await show({ freeAngle: 30 });
+    expect(result.roi).toBe(null);
+    await settle();
+    const { box } = result.roi;
+    const [cos, sin] = [Math.cos(Math.PI / 6), Math.sin(Math.PI / 6)];
+    const [halfW, halfH] = [(2400 * cos + 1600 * sin) / 2, (2400 * sin + 1600 * cos) / 2];
+    expect(box.x).toBeLessThan(S1.w / 2 - halfW);
+    expect(box.x + box.w).toBeGreaterThan(S1.w / 2 + halfW);
+    expect(box.y).toBeLessThan(S1.h / 2 - halfH);
+    expect(box.y + box.h).toBeGreaterThan(S1.h / 2 + halfH);
   });
 
   it("goes on without one where the draw fails, and tries again with the next change", async () => {

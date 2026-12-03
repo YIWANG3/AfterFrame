@@ -240,14 +240,14 @@ describe("LUT thumbnails and the crop", () => {
 // shows: `tool.gradedRoi`. Grading is done when the test says so.
 describe("the sharp raster's grade", () => {
   const previewSource = { mark: 1, width: 600, height: 400 };
-  const gradings = []; // { of: "preview" | "roi", id, options, done(), fail(error) }, under way
+  const gradings = []; // { of: "preview" | "roi", id, strength, options, done(), fail(error) }, under way
   let roi;
   // A raster of this many megapixels.
   const raster = (key, mp = 2) => {
     const size = { w: 2000, h: mp * 500 };
     return { key, size, canvas: { width: size.w, height: size.h }, store: roi?.store ?? createRoiStore() };
   };
-  const use = (id, patch = {}) => show({ previewSource, roi, lut: id && { id, name: id, strength: 1, ...patch } });
+  const use = (id, patch = {}, props = {}) => show({ previewSource, roi, lut: id && { id, name: id, strength: 1, ...patch }, ...props });
   const underWay = () => gradings.map(({ of, id }) => `${of} by ${id}`);
   const finish = (of) => act(async () => {
     const [job] = gradings.splice(gradings.findIndex((g) => g.of === of), 1);
@@ -271,7 +271,9 @@ describe("the sharp raster's grade", () => {
     roi = raster("crop 1");
     pool.gradeCanvas = vi.fn((source, id, strength, options) => new Promise((resolve, reject) => {
       const canvas = { width: source.width, height: source.height, mark: source.mark };
-      gradings.push({ of: source === previewSource ? "preview" : "roi", source, id, options, canvas, done: () => resolve(canvas), fail: reject });
+      gradings.push({
+        of: source === previewSource ? "preview" : "roi", source, id, strength, options, canvas, done: () => resolve(canvas), fail: reject,
+      });
     }));
   });
   afterEach(() => vi.useRealTimers());
@@ -289,16 +291,93 @@ describe("the sharp raster's grade", () => {
     expect(underWay()).toEqual(["roi by a"]);
     const { source, canvas } = gradings[0];
     expect(source).toBe(roi.canvas);
-    expect(tool.roiGrading).toEqual({ key: "crop 1|a:undefined", from: "crop 1" });
     await finish("roi");
     expect(tool.gradedRoi).toMatchObject({ id: "a", key: "crop 1|a:undefined" });
     expect([tool.gradedRoi.canvas.width, tool.gradedRoi.canvas.height]).toEqual([2000, 1000]);
     expect(tool.gradedRoi.canvas).not.toBe(canvas); // a copy of it: the other is released
     expect(canvas.width).toBe(0);
     expect(roi.store.get("crop 1|a:undefined")).toBe(tool.gradedRoi.canvas);
-    expect(tool.roiGrading).toBe(null);
     await wait(1000);
     expect(underWay()).toEqual([]);
+  });
+
+  it("is at full strength, whatever the strength is: the editor mixes it in at that", async () => {
+    await use("a", { strength: 0.5 });
+    expect(gradings[0]).toMatchObject({ of: "preview", strength: 1 });
+    await landed();
+    expect(gradings[0]).toMatchObject({ of: "roi", strength: 1 });
+  });
+
+  it("waits for the pointer to let go of the view or the crop; one there already is shown all the same", async () => {
+    const held = { roiBusy: true };
+    await use("a");
+    await finish("preview");
+    await use("a", {}, held);
+    await wait(1000);
+    expect(underWay()).toEqual([]);
+    await use("a");
+    await wait(0);
+    expect(underWay()).toEqual(["roi by a"]);
+    await finish("roi");
+    const { canvas } = tool.gradedRoi;
+    await use("b");
+    await landed();
+    await finish("roi");
+    await use("a", {}, held);
+    await finish("preview");
+    expect(tool.gradedRoi.canvas).toBe(canvas);
+  });
+
+  it.each([
+    ["the view", (k) => [{}, { viewTransform: { scale: 1, x: k, y: 0 } }]],
+    ["the crop", (k) => [{}, { normalizedCrop: { x: 0.1 + k / 1000, y: 0.1, width: 0.4, height: 0.4 } }]],
+    ["the strength", (k) => [{ strength: 1 - k / 100 }]],
+  ])("waits until %s has been still for 150 ms", async (_, moved) => {
+    await use("a");
+    await finish("preview");
+    for (let k = 1; k <= 5; k += 1) {
+      await wait(100);
+      await use("a", ...moved(k));
+      expect(underWay()).toEqual([]);
+    }
+    await wait(149);
+    expect(underWay()).toEqual([]);
+    await wait(1);
+    expect(underWay()).toEqual(["roi by a"]);
+  });
+
+  it("what is seen and what is being graded are kept, however full the store is, and let go of after", async () => {
+    const store = createRoiStore({ maxBytes: 20e6 }); // a raster is 8 MB, and so is its copy
+    const put = (key) => store.put(key, { width: 2000, height: 1000 });
+    const isKept = (canvas) => canvas.width > 0;
+    const at = (key) => { roi = { ...raster(key), store, canvas: put(key) }; };
+    at("crop 1");
+    const first = roi.canvas;
+    await use("a");
+    await landed();
+    expect(gradings[0].source).toBe(first);
+    at("crop 2"); // before the first's grade is done
+    await use("a");
+    put("more 1");
+    expect([first, roi.canvas].map(isKept)).toEqual([true, true]);
+    await finish("roi");
+    const firstGraded = store.get("crop 1|a:undefined");
+    await wait(0);
+    expect(gradings[0].source).toBe(roi.canvas);
+    await finish("roi");
+    expect(isKept(first)).toBe(false);
+    for (const key of ["more 2", "more 3"]) put(key);
+    expect([roi.canvas, tool.gradedRoi.canvas].map(isKept)).toEqual([true, true]);
+    expect(isKept(firstGraded)).toBe(false);
+    const { canvas: graded } = tool.gradedRoi;
+    await use(null);
+    for (const key of ["more 4", "more 5"]) put(key);
+    expect([roi.canvas, graded].map(isKept)).toEqual([true, false]);
+    const second = roi.canvas;
+    at("crop 3");
+    await use(null);
+    for (const key of ["more 6", "more 7"]) put(key);
+    expect([roi.canvas, second].map(isKept)).toEqual([true, false]);
   });
 
   it("a raster that comes later is graded at once", async () => {

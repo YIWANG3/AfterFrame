@@ -3,10 +3,10 @@
 // picture's. EditorOverlay lays it over the preview, useLutTool grades it.
 //
 // Nothing is made while the crop or the view is moving, nor while the pointer holds
-// either (`busy`): one is made once they have been still for a moment, and until
-// then the preview is what is seen, or the raster there was, if the crop is still
-// inside it. Panning the view or turning the photo makes nothing: the raster only
-// goes somewhere else on screen.
+// either (`busy`): one is made once they have been still for a moment, and is not
+// drawn if they move again while the photo decodes. Until then the preview is what
+// is seen, or the raster there was, if the crop is still inside it. Panning the view
+// or turning the photo makes nothing: the raster only goes somewhere else on screen.
 
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
@@ -22,8 +22,9 @@ const SETTLE_MS = 150;
 // → { roi, frames }
 //   roi     what to lay over the preview, the same object for as long as it is the
 //           same pixels: { source, store, key, box, scale, size, canvas }, or null.
-//           The store is for the copies made of it (graded by a LUT); it ends with
-//           the photo, and releases all of them.
+//           The store is for the copies made of it (graded by a LUT: useLutTool,
+//           which also pins what is in use); it ends with the photo, and releases
+//           all of them.
 //   frames  the photo's geometry (shared/editGeometry.mjs), null unless active
 export function useRoiRaster({
   open, active, busy, source, previewSource, viewTransform,
@@ -45,7 +46,6 @@ export function useRoiRaster({
 
   // One store per photo opened: made and cleared by the same effect.
   const storeRef = useRef(null);
-  const makingRef = useRef(null); // the key of the one being made
   const [made, setMade] = useState(null);
   useLayoutEffect(() => {
     if (!open || !source) return undefined;
@@ -53,7 +53,6 @@ export function useRoiRaster({
     storeRef.current = store;
     return () => {
       storeRef.current = null;
-      makingRef.current = null;
       store.clear();
       setMade(null);
     };
@@ -61,9 +60,6 @@ export function useRoiRaster({
 
   const roi = plan && made?.source === source && roiCovers(made, frames) ? made : null;
   const missing = plan && !(roi && roiServes(roi, plan)) ? plan : null;
-  // What a raster being made may still be wanted as, once its photo has decoded.
-  const wantedRef = useRef(null);
-  wantedRef.current = missing && !busy ? missing.key : null;
 
   useLayoutEffect(() => {
     const store = storeRef.current;
@@ -75,24 +71,22 @@ export function useRoiRaster({
       return undefined;
     }
     if (busy) return undefined;
+    let still = true; // until any of what this effect goes by changes
     const make = async () => {
-      const { key } = missing;
-      if (makingRef.current === key) return;
-      makingRef.current = key;
       try {
         // The draw would decode it on the main thread.
         await decodeWithin(source, "roi");
-        if (wantedRef.current !== key || storeRef.current !== store) return;
-        show(store.put(key, renderRoi(source, missing)));
+        if (still) show(store.put(missing.key, renderRoi(source, missing)));
       } catch (error) {
         console.warn("[roi] not drawn:", error?.message || error); // the preview stays
-      } finally {
-        if (makingRef.current === key) makingRef.current = null;
       }
     };
     const timer = setTimeout(make, SETTLE_MS);
-    return () => clearTimeout(timer);
-  }, [missing, busy, viewTransform, source]);
+    return () => {
+      still = false;
+      clearTimeout(timer);
+    };
+  }, [open, missing, busy, viewTransform, source]);
 
   return { roi, frames };
 }
