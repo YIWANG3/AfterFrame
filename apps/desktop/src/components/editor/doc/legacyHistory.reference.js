@@ -5,9 +5,8 @@
 
 import { d4FromLegacy } from "../../../../shared/editGeometry.mjs";
 import { dropEditedSources } from "../frameUserTemplates";
-import { cloneLayers } from "../layerStack";
+import { cloneLayers, layersEqual } from "../layerStack";
 import { cloneState, cropEquals, stateEquals } from "../state/editorStateModel";
-import { layersEqual } from "../state/useEditorHistory";
 
 const MAX = 80;
 

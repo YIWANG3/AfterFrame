@@ -40,7 +40,7 @@ export const BASE_STATE = {
   lut: null,
 };
 
-function lutEquals(a, b) {
+export function lutEquals(a, b) {
   if (!a || !b) return (a ?? null) === (b ?? null);
   return a.id === b.id && a.strength === b.strength;
 }
@@ -56,7 +56,7 @@ export function cropEquals(a, b) {
   return a.cx === b.cx && a.cy === b.cy && a.w === b.w && a.h === b.h;
 }
 
-function padEquals(a, b) {
+export function padEquals(a, b) {
   if (!a || !b) return a === b;
   return a.top === b.top && a.right === b.right && a.bottom === b.bottom && a.left === b.left;
 }
@@ -77,13 +77,13 @@ function gradientEquals(a, b) {
     a.toOpacity === b.toOpacity && a.angle === b.angle && stopsEqual(a.stops ?? null, b.stops ?? null);
 }
 
-function bgEquals(a, b) {
+export function bgEquals(a, b) {
   if (!a || !b) return (a ?? null) === (b ?? null);
   return a.mode === b.mode && a.color === b.color && a.blur === b.blur && a.angle === b.angle &&
     gradientEquals(a.gradient ?? null, b.gradient ?? null);
 }
 
-function photoStyleEquals(a, b) {
+export function photoStyleEquals(a, b) {
   if (!a || !b) return (a ?? null) === (b ?? null);
   return a.radius === b.radius && a.shadow === b.shadow;
 }
@@ -92,7 +92,7 @@ function photoStyleEquals(a, b) {
 // emit their wash as an overlay layer and set scrim to null, so nothing in the
 // current app produces a non-null scrim. The plumbing (equals/clone/save) is
 // kept deliberately so any state that still carries one keeps rendering.
-function scrimEquals(a, b) {
+export function scrimEquals(a, b) {
   if (!a || !b) return (a ?? null) === (b ?? null);
   return a.mode === b.mode && a.color === b.color && a.opacity === b.opacity &&
     a.edge === b.edge && a.coverage === b.coverage &&
@@ -100,7 +100,7 @@ function scrimEquals(a, b) {
     gradientEquals(a.gradient ?? null, b.gradient ?? null);
 }
 
-function mockupEquals(a, b) {
+export function mockupEquals(a, b) {
   if (!a || !b) return (a ?? null) === (b ?? null);
   return a.id === b.id && a.fit === b.fit && a.rotation === b.rotation &&
     (a.layout || "screen") === (b.layout || "screen") && !!a.reflection === !!b.reflection &&

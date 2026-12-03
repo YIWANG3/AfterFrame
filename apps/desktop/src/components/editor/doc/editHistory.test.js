@@ -1,0 +1,497 @@
+// What of the history the comparison with today's (historyEquivalence.test.js) does not
+// see: the photo it is of, its beginning and its end, what it shares and what it keeps.
+// And some of today's rules by themselves: where a run of layer edits ends, and whose
+// the crop tool's zoom is.
+
+import { beforeEach, describe, expect, it } from "vitest";
+import { deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
+import { BASE_STATE } from "../state/editorStateModel";
+import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
+import { boardOf, patchPhoto, photoOf } from "./commands";
+import { createEditHistory, sameView } from "./editHistory";
+import { docFromLegacy, legacyFromDoc } from "./legacy";
+
+const S1 = { w: 6048, h: 4024 };
+const OTHER_SHAPE = { w: 1620, h: 1080 };
+const ANGLED = { ...BASE_STATE, freeAngle: 7, crop: { cx: 0.5, cy: 0.5, w: 0.5, h: 0.5 } };
+const LUT = { id: "l", name: "L", strength: 0.4 };
+const pixels = (what) => `data:image/png;base64,${what}`;
+
+const text = (id, patch) => createDefaultLayer({ id, text: id, x: 0.3, y: 0.4, glow: true, ...patch });
+const sticker = (id, stickerPath) => createStickerLayer({ stickerPath, naturalWidth: 9, naturalHeight: 6, sourceLabel: "c" }, { id, x: 0.3, y: 0.4, scale: 0.2 });
+const wash = (id) => createOverlayLayer({ id, sourceLabel: "w", edge: "left", coverage: 0.4 });
+const framed = (layer) => ({ ...layer, fromPreset: true, presetId: "p", presetKey: "k" });
+const withLayer = (layers, id, patch) => layers.map((layer) => (layer.id === id ? { ...layer, ...patch } : layer));
+
+let view;
+let sets; // what the crop tool's zoom was set to
+let h;
+function create() {
+  view = { zoom: 1 };
+  sets = [];
+  h = createEditHistory({
+    get: () => view,
+    set(next) {
+      view = next;
+      sets.push(next.zoom);
+    },
+  });
+}
+function open(s1 = S1, path = "/a.jpg") {
+  h.setPhoto({ s1, source: { assetId: 1, path } });
+  h.setBaseline(BASE_STATE);
+  h.record(BASE_STATE);
+}
+beforeEach(() => {
+  create();
+  open();
+});
+
+const everyDoc = () => [h.live, ...h.steps, h.baseline].map(({ doc }) => doc);
+const nodeOf = (doc, id) => photoOf(doc).children.find((node) => node.id === id);
+// All today's tools read of it.
+const read = () => [
+  h.layers, h.state, h.index, h.stateOf(h.baseline), h.steps.map((step) => [h.layersOf(step), h.stateOf(step), step.cropView]),
+];
+
+describe("the beginning", () => {
+  it("is a photo nothing was done to", () => {
+    expect(h.state).toEqual(BASE_STATE);
+    expect(h.layers).toEqual([]);
+    for (const doc of everyDoc()) {
+      expect(doc).toEqual(docFromLegacy({ editorState: BASE_STATE, layers: [] }, { s1: S1, source: { assetId: 1, path: "/a.jpg" }, blobs: h.blobs, frame: "legacy" }));
+    }
+    expect(h.steps).toHaveLength(1);
+    expect(h.index).toBe(0);
+  });
+
+  it("without a photo has no step and no baseline, and leaves the zoom alone", () => {
+    create();
+    expect([h.state, h.layers, h.steps, h.index, h.baseline, h.problems, sets]).toEqual([BASE_STATE, [], [], -1, null, [], []]);
+    h.undo();
+    h.redo();
+    expect(h.index).toBe(-1);
+  });
+
+  it("can be of another rendition by the time there is something it was opened with", () => {
+    create();
+    const sourceOf = (doc) => Object.values(doc.sources).map(({ path }) => path);
+    for (const [s1, path] of [[S1, "/a.jpg"], [{ w: 3024, h: 2012 }, "/b.jpg"], [OTHER_SHAPE, "/c.jpg"]]) {
+      h.setPhoto({ s1, source: { assetId: 1, path } });
+      h.mapHistory((state) => ({ ...state, aspectKey: "1:1" }));
+      expect(sourceOf(h.live.doc)).toEqual([path]);
+      expect([h.steps, h.baseline, h.state]).toEqual([[], null, BASE_STATE]);
+    }
+    open(S1, "/d.jpg");
+    for (const doc of everyDoc()) expect(sourceOf(doc)).toEqual(["/d.jpg"]);
+  });
+
+  it("is after what was added while there was no photo yet", () => {
+    create();
+    const early = [text("early"), sticker("cat", pixels("cat")), wash("w")];
+    h.applyLayers(early);
+    open();
+    expect(h.layers).toEqual(early);
+    expect(h.steps).toHaveLength(1);
+    expect(h.layersOf(h.steps[0])).toEqual(early);
+    expect(validateDoc(h.live.doc, { transition: true })).toEqual([]);
+    expect(boardOf(h.live.doc).name).toBe("a.jpg");
+  });
+});
+
+describe("another rendition of the photo", () => {
+  it("of the same shape is only another source", () => {
+    h.commitLayers([text("a")]);
+    h.undo();
+    const before = [h.layers, h.state, h.steps.map(({ doc }) => boardOf(doc)), boardOf(h.live.doc), boardOf(h.baseline.doc)];
+    h.setPhoto({ s1: { w: 3024, h: 2012 }, source: { assetId: 1, path: "/b.jpg" } });
+    const after = [h.layers, h.state, h.steps.map(({ doc }) => boardOf(doc)), boardOf(h.live.doc), boardOf(h.baseline.doc)];
+    expect(after.flat().every((part, i) => part === before.flat()[i])).toBe(true);
+    for (const doc of everyDoc()) expect(Object.values(doc.sources).map(({ path }) => path)).toEqual(["/b.jpg"]);
+    // What is made later, too.
+    h.redo();
+    h.setBaseline(ANGLED);
+    for (const doc of everyDoc()) expect(Object.values(doc.sources).map(({ path }) => path)).toEqual(["/b.jpg"]);
+    expect(h.steps).toHaveLength(2);
+  });
+
+  describe("of another shape", () => {
+    beforeEach(() => {
+      h.setBaseline({ ...ANGLED, aspectKey: "1:1" });
+      h.record({ ...ANGLED, lut: LUT }, { zoom: 3 });
+      h.commitLayers([text("a"), wash("w"), sticker("s", "/s.png"), sticker("ink", pixels("ink")), framed(text("f"))]);
+      h.commitLayers(withLayer(h.layers, "a", { x: 0.6 }));
+      h.record({ ...h.state, lut: { ...LUT, strength: 0.8 } });
+      h.undo();
+    });
+
+    it("leaves what the tools read what it was, in documents of that shape", () => {
+      const before = structuredClone(read());
+      h.setPhoto({ s1: OTHER_SHAPE, source: { assetId: 1, path: "/b.jpg" } });
+      expect(read()).toEqual(before);
+      for (const doc of everyDoc()) {
+        expect(validateDoc(doc, { transition: true })).toEqual([]);
+        expect(Object.values(doc.sources).map(({ path, s1Aspect }) => [path, s1Aspect])).toEqual([["/b.jpg", 1.5]]);
+      }
+      // As the documents have it themselves.
+      const { layers, state } = legacyFromDoc(h.live.doc, { s1: OTHER_SHAPE, blobs: h.blobs });
+      expect(state).toEqual(h.state);
+      layers.forEach((layer, i) => {
+        if (layer.type === "overlay") return; // it has no place of its own
+        expect(layer.x).toBeCloseTo(h.layers[i].x, 9);
+        expect(layer.y).toBeCloseTo(h.layers[i].y, 9);
+      });
+    });
+
+    it("is no step, and the way back and on is there", () => {
+      h.setPhoto({ s1: OTHER_SHAPE });
+      expect(h.live.doc).toBe(h.steps[3].doc);
+      h.commitCurrent();
+      expect([h.index, h.steps.length]).toEqual([3, 5]);
+      h.redo();
+      expect(h.state.lut.strength).toBe(0.8);
+      h.undo();
+      h.undo();
+      expect(h.layers[0].x).toBe(0.3);
+    });
+
+    it("leaves the steps sharing what they share", () => {
+      h.setPhoto({ s1: OTHER_SHAPE });
+      const docs = h.steps.map(({ doc }) => doc);
+      for (const id of ["w", "s", "ink"]) expect(nodeOf(docs[2], id)).toBe(nodeOf(docs[3], id));
+      expect(nodeOf(docs[2], "a")).not.toBe(nodeOf(docs[3], "a"));
+      expect(photoOf(docs[3]).children).toBe(photoOf(docs[4]).children);
+      expect(photoOf(docs[1]).geometry).toBe(photoOf(docs[4]).geometry);
+      expect(h.layersOf(h.steps[3])).toBe(h.layersOf(h.steps[4]));
+      expect(h.blobs.size()).toBe(1);
+    });
+
+    it("is another edit to who goes by the object, which reads its own", () => {
+      const was = h.live;
+      const [layers, state] = [h.layers, h.state];
+      h.setPhoto({ s1: OTHER_SHAPE });
+      expect(h.live).not.toBe(was);
+      expect(was.transition.layers(was.doc)).toBe(layers);
+      expect(was.transition.state(was.doc, was.turns)).toBe(state);
+      expect(h.live.transition.layers(h.live.doc)).toBe(h.layers);
+    });
+
+    it("there and back moves no number", () => {
+      const before = structuredClone(read());
+      for (let i = 1; i <= 20; i += 1) h.setPhoto({ s1: i % 2 ? OTHER_SHAPE : S1 });
+      expect(read()).toEqual(before);
+    });
+
+    it("keeps an edit that is no step yet", () => {
+      h.applyLayers(withLayer(h.layers, "a", { x: 0.7 }));
+      h.setPhoto({ s1: OTHER_SHAPE });
+      expect(h.layers[0].x).toBe(0.7);
+      expect([h.index, h.steps.length]).toEqual([3, 5]);
+      h.commitCurrent();
+      expect([h.index, h.steps.length]).toEqual([4, 5]);
+      h.undo();
+      expect(h.layers[0].x).toBe(0.6);
+    });
+
+    it("goes on with a run of layer edits that is going on", () => {
+      for (const x of [0.71, 0.72]) h.commitLayersCoalesced(withLayer(h.layers, "a", { x }), "a:x");
+      h.setPhoto({ s1: OTHER_SHAPE });
+      expect(h.index).toBe(3);
+      h.flushLayerCommit();
+      expect(h.index).toBe(4);
+      h.undo();
+      expect(h.layers[0].x).toBe(0.6);
+    });
+
+    it("comes to the same before and after its crop is carried over", () => {
+      const carry = (state) => ({ ...state, crop: { ...state.crop, h: state.crop.h * 0.98 } });
+      const carryAll = () => {
+        const live = carry(h.state);
+        h.mapHistory(carry);
+        h.apply(live, { stash: false });
+      };
+      const result = (...writes) => {
+        create();
+        open();
+        h.record(ANGLED);
+        h.commitLayers([text("a"), wash("w")]);
+        for (const write of writes) write();
+        return [read(), everyDoc().map((doc) => photoOf(doc).geometry)];
+      };
+      const toOther = () => h.setPhoto({ s1: OTHER_SHAPE });
+      expect(result(carryAll, toOther)).toEqual(result(toOther, carryAll));
+    });
+  });
+});
+
+describe("what the photo was opened with", () => {
+  it("is the state alone, whatever there is", () => {
+    h.record({ ...ANGLED, lut: LUT, quarterTurns: 1 });
+    h.commitLayers([text("a"), sticker("ink", pixels("ink"))]);
+    const base = { ...BASE_STATE, quarterTurns: 2, flipX: true, flipY: true, aspectKey: "1:1" };
+    h.setBaseline(base);
+    expect(h.stateOf(h.baseline)).toEqual(base);
+    expect(h.layersOf(h.baseline)).toEqual([]);
+    expect([h.index, h.steps.length]).toEqual([2, 3]);
+  });
+});
+
+describe("a run of layer edits", () => {
+  beforeEach(() => {
+    h.commitLayers([text("a")]);
+    for (const x of [0.5, 0.6]) h.commitLayersCoalesced(withLayer(h.layers, "a", { x }), "a:x");
+  });
+
+  it("is a step of its own once another one begins", () => {
+    h.commitLayersCoalesced(withLayer(h.layers, "a", { y: 0.9 }), "a:y");
+    expect(h.index).toBe(2);
+    h.flushLayerCommit();
+    expect(h.index).toBe(3);
+    h.undo();
+    expect([h.layers[0].x, h.layers[0].y]).toEqual([0.6, 0.4]);
+    h.undo();
+    expect(h.layers[0].x).toBe(0.3);
+  });
+
+  it("goes on waiting when something is made to every step", () => {
+    h.mapHistory((state) => ({ ...state, aspectKey: "1:1" }));
+    expect(h.index).toBe(1);
+    h.flushLayerCommit();
+    expect(h.index).toBe(2);
+    expect(h.layersOf(h.steps[2])[0].x).toBe(0.6);
+  });
+});
+
+describe("the crop tool's zoom", () => {
+  it("is not a step's while the crop is another one", () => {
+    h.record(ANGLED, { zoom: 2 });
+    h.apply({ ...ANGLED, freeAngle: 8 }, { zoom: 5 });
+    h.apply({ ...ANGLED, freeAngle: 9 }, { zoom: 6 });
+    expect(h.steps[1].cropView).toEqual({ zoom: 2 });
+    h.commitCurrent();
+    h.undo();
+    expect([h.state, view]).toEqual([ANGLED, { zoom: 2 }]);
+  });
+});
+
+describe("what is made to every step", () => {
+  it("is made to the baseline too, and to the buttons the crop panel shows", () => {
+    h.record(ANGLED, { zoom: 2 });
+    h.commitLayers([text("a")]);
+    h.undo();
+    const { live } = h;
+    const layers = structuredClone(h.steps.map(h.layersOf));
+    h.mapHistory((state) => ({ ...state, quarterTurns: 2, flipX: true, flipY: true, aspectKey: "1:1" }));
+    const now = { quarterTurns: 2, flipX: true, flipY: true, aspectKey: "1:1" };
+    expect(h.steps.map(h.stateOf)).toEqual([BASE_STATE, ANGLED, ANGLED].map((state) => ({ ...state, ...now })));
+    expect(h.stateOf(h.baseline)).toEqual({ ...BASE_STATE, ...now });
+    expect(h.steps.map(h.layersOf)).toEqual(layers);
+    expect(h.steps.map(({ cropView }) => cropView.zoom)).toEqual([1, 2, 2]);
+    expect(h.index).toBe(1);
+    expect(h.live).toBe(live);
+  });
+});
+
+describe("the end", () => {
+  it("leaves nothing", () => {
+    h.record(ANGLED, { zoom: 3 });
+    h.commitLayers([sticker("ink", pixels("ink"))]);
+    h.commitLayersCoalesced([text("a")], "a:text");
+    h.end();
+    expect([h.layers, h.state, h.steps, h.index, h.baseline, view, h.blobs.size()]).toEqual([[], BASE_STATE, [], -1, null, { zoom: 1 }, 0]);
+    h.flushLayerCommit();
+    h.undo();
+    expect(h.steps).toEqual([]);
+  });
+
+  it("is where the next photo begins, of its own shape or the same", () => {
+    for (const s1 of [S1, OTHER_SHAPE, { w: 1000, h: 1000 }]) {
+      h.record({ ...ANGLED, lut: LUT });
+      h.commitLayers([text("a")]);
+      h.end();
+      open(s1, `/${s1.w}.jpg`);
+      expect([h.layers, h.state, h.index]).toEqual([[], BASE_STATE, 0]);
+      for (const doc of everyDoc()) {
+        expect(boardOf(doc).name).toBe(`${s1.w}.jpg`);
+        expect(Object.values(doc.sources).map(({ path, s1Aspect }) => [path, s1Aspect])).toEqual([[`/${s1.w}.jpg`, s1.w / s1.h]]);
+      }
+    }
+  });
+});
+
+describe("what is wrong with a document", () => {
+  // A box that reaches past a photo at an angle.
+  const past = (patch) => ({ ...BASE_STATE, freeAngle: 7, ...patch });
+
+  it("is written down when it becomes a step, once, and the step is there", () => {
+    expect(h.problems).toEqual([]);
+    h.apply(past());
+    expect(h.problems).toEqual([]);
+    h.commitCurrent();
+    expect(h.problems).toEqual([{ code: "crop-fits", path: expect.stringContaining("geometry.crop") }]);
+    expect(h.index).toBe(1);
+    h.record(past({ freeAngle: 8 }));
+    h.undo();
+    h.redo();
+    h.setPhoto({ s1: OTHER_SHAPE });
+    expect(h.problems).toHaveLength(1);
+    h.undo();
+    h.undo();
+    expect(h.state).toEqual(BASE_STATE);
+  });
+
+  it("is not of the next photo", () => {
+    h.record(past());
+    const seen = h.problems;
+    h.end();
+    open();
+    expect(h.problems).toEqual([]);
+    expect(seen).toHaveLength(1);
+  });
+
+  it("is at most twenty things", () => {
+    const layers = Array.from({ length: 30 }, (_, i) => text(`t${i}`, { x: NaN }));
+    h.commitLayers(layers);
+    expect(h.problems).toHaveLength(20);
+    h.record(past());
+    expect(h.problems).toHaveLength(20);
+  });
+});
+
+describe("pixels", () => {
+  it("of two hundred colours of a handwriting are those of the steps there are", () => {
+    h.commitLayers([sticker("ink", pixels("0"))]);
+    let most = 0;
+    for (let i = 1; i <= 200; i += 1) {
+      h.commitLayersCoalesced([{ ...h.layers[0], stickerPath: pixels(i) }], "ink:fill");
+      most = Math.max(most, h.blobs.size());
+    }
+    h.flushLayerCommit();
+    expect([most, h.blobs.size()]).toEqual([2, 2]);
+    h.undo();
+    expect(h.layers[0].stickerPath).toBe(pixels("0"));
+    h.redo();
+    expect(h.layers[0].stickerPath).toBe(pixels("200"));
+  });
+
+  it("go with the step that falls off, and with those that cannot be done again", () => {
+    h.commitLayers([sticker("ink", pixels("0"))]);
+    for (let i = 1; i <= 100; i += 1) h.commitLayers([{ ...h.layers[0], stickerPath: pixels(i) }]);
+    expect([h.steps.length, h.blobs.size()]).toEqual([80, 80]);
+    for (let i = 0; i < 79; i += 1) h.undo();
+    expect(h.blobs.size()).toBe(80);
+    h.commitLayers([{ ...h.layers[0], x: 0.6 }]);
+    expect([h.steps.length, h.blobs.size()]).toEqual([2, 1]);
+  });
+});
+
+describe("what is the same is the same object", () => {
+  it("to who goes by the edit: read again, or a write of nothing", () => {
+    h.record(ANGLED);
+    h.commitLayers([text("a")]);
+    const { live } = h;
+    h.apply(structuredClone(h.state));
+    h.applyLayers(structuredClone(h.layers));
+    h.commitCurrent();
+    expect(h.live).toBe(live);
+    expect(sets).toEqual([]);
+    h.apply({ ...h.state, flipX: true }, { zoom: 2 });
+    expect(h.live).not.toBe(live);
+    expect(sets).toEqual([2]);
+  });
+
+  // Turned over both ways and round: the same picture, by other buttons.
+  it("but of other turns it is another edit, and a step", () => {
+    const { live } = h;
+    h.record({ ...BASE_STATE, quarterTurns: 2, flipX: true, flipY: true });
+    expect(h.live).not.toBe(live);
+    expect(docEquals(h.live.doc, live.doc)).toBe(true);
+    expect(h.index).toBe(1);
+    expect(h.state).toEqual({ ...BASE_STATE, quarterTurns: 2, flipX: true, flipY: true });
+    h.undo();
+    expect(h.state).toEqual(BASE_STATE);
+    h.redo();
+    expect(h.state.quarterTurns).toBe(2);
+  });
+
+  it("and each of them is read as it was given, whatever there was before", () => {
+    const all = [0, 1, 2, 3].flatMap((quarterTurns) => [false, true].flatMap((flipX) => [false, true].map((flipY) => ({ ...BASE_STATE, quarterTurns, flipX, flipY }))));
+    for (const from of all) {
+      for (const to of all) {
+        h.apply(from);
+        h.record(to);
+        expect(h.state).toEqual(to);
+      }
+    }
+  });
+
+  it("a layer put back is the step's own node, also at an angle in between", () => {
+    h.commitLayers([text("a"), text("b")]);
+    const { doc } = h.live;
+    h.applyLayers(withLayer(h.layers, "a", { x: 0.9 }));
+    h.apply({ ...h.state, freeAngle: 3 });
+    h.applyLayers(withLayer(h.layers, "a", { x: 0.3 }));
+    h.apply({ ...h.state, freeAngle: 0 });
+    expect(nodeOf(h.live.doc, "a")).toBe(nodeOf(doc, "a"));
+    h.commitCurrent();
+    expect(h.index).toBe(1);
+  });
+
+  it("a geometry put back is the step's own, with its nodes", () => {
+    h.record(ANGLED);
+    h.commitLayers([text("a")]);
+    const { doc } = h.live;
+    h.apply({ ...h.state, freeAngle: 9 });
+    h.apply({ ...h.state, freeAngle: 7 });
+    expect(photoOf(h.live.doc).geometry).toBe(photoOf(doc).geometry);
+    expect(nodeOf(h.live.doc, "a")).toBe(nodeOf(doc, "a"));
+  });
+
+  it("a LUT put back under another name is the step's own", () => {
+    h.record({ ...BASE_STATE, lut: LUT });
+    const { doc } = h.live;
+    h.apply({ ...h.state, lut: { ...LUT, name: "M", strength: 0.5 } });
+    h.apply({ ...h.state, lut: { ...LUT, name: "M" } });
+    expect(photoOf(h.live.doc).adjustments).toBe(photoOf(doc).adjustments);
+    expect(h.state.lut.name).toBe("L");
+  });
+
+  it("the steps share their nodes after what was made to all of them", () => {
+    h.record(ANGLED);
+    h.commitLayers([text("a"), text("b")]);
+    h.commitLayers(withLayer(h.layers, "a", { x: 0.6 }));
+    const before = structuredClone(h.layers);
+    h.mapHistory((state) => ({ ...state, crop: { ...state.crop, cx: 0.45 } }));
+    const docs = h.steps.map(({ doc }) => doc);
+    expect(nodeOf(docs[3], "b")).toBe(nodeOf(docs[2], "b"));
+    expect(nodeOf(docs[3], "a")).not.toBe(nodeOf(docs[2], "a"));
+    expect(h.layersOf(h.steps[3])).toEqual(before);
+    expect(h.stateOf(h.baseline).crop.cx).toBe(0.45);
+  });
+
+  it("nothing is written into", () => {
+    for (const doc of everyDoc()) deepFreeze(doc);
+    h.record({ ...ANGLED, lut: LUT });
+    h.commitLayers([text("a"), sticker("ink", pixels("ink"))]);
+    for (const doc of everyDoc()) deepFreeze(doc);
+    h.mapHistory((state) => ({ ...state, crop: { ...state.crop, cx: 0.45 } }));
+    h.setPhoto({ s1: OTHER_SHAPE });
+    for (const doc of everyDoc()) deepFreeze(doc);
+    h.setPhoto({ s1: { w: 3240, h: 2160 } });
+    h.undo();
+    h.commitLayers([]);
+    expect(h.layers).toEqual([]);
+  });
+});
+
+describe("the orientation, the angle and the box", () => {
+  const docOf = (patch) => docFromLegacy({ editorState: { ...ANGLED, ...patch }, layers: [] }, { s1: S1, blobs: h.blobs, frame: "legacy" });
+
+  it("are what one zoom is of", () => {
+    const doc = docOf();
+    for (const same of [doc, docOf(), docOf({ aspectKey: "1:1", lut: LUT }), docOf({ quarterTurns: 2, flipX: true, flipY: true })]) expect(sameView(doc, same)).toBe(true);
+    for (const patch of [{ flipX: true }, { quarterTurns: 1 }, { quarterTurns: 2 }, { freeAngle: 7.1 }]) expect(sameView(doc, docOf(patch))).toBe(false);
+    for (const key of ["cx", "cy", "w", "h"]) expect(sameView(doc, docOf({ crop: { ...ANGLED.crop, [key]: 0.4 } }))).toBe(false);
+    expect(sameView(doc, patchPhoto(doc, { style: { radius: 1, shadow: 0 } }))).toBe(true);
+  });
+});

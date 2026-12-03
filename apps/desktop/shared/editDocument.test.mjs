@@ -6,7 +6,7 @@ import {
   ADJUSTMENT_KINDS, BIND_EXIF_FIELDS, BIND_TOKENS, COMPONENT_FORMATS, DEFAULT_FEATHER, DEFAULT_GEOMETRY, DOC_SCHEMA, DOC_VERSION,
   LAYER_SIZE_FIELDS, MASK_KINDS, SOURCE_KINDS,
   createArtboard, createDoc, createGroup, createImageLayer, createInstance, createShapeLayer, createTextLayer,
-  docEquals, findNode, migrateDoc, normalizeDoc, stableHash, validateDoc, walkNodes, withoutIds,
+  docEquals, findNode, migrateDoc, normalizeDoc, stableHash, validateDoc, valueEquals, walkNodes, withoutIds,
 } from "./editDocument.mjs";
 
 // The two documents of section 3.12: a framed photo with text behind its
@@ -354,6 +354,39 @@ test("the transition allows its three exceptions and nothing else", () => {
   for (const [what, change, , code] of [...BROKEN, ...MISTYPED].filter(([, , , c]) => !["anchor-range", "legacy-frame", "slices-legacy"].includes(c))) {
     assert.ok(validateDoc(changed(change), { transition: true }).some((p) => p.code === code), what);
   }
+});
+
+test("today's split may reach past the photo, in the transition only", () => {
+  const problems = (region, options, patch = { legacy: true }) => {
+    const doc = changed((d) => { board(d).slices = slicesOver(region, patch); });
+    return validateDoc(doc, options).map(({ path, code }) => `${path} ${code}`);
+  };
+  const off = "artboards[0].slices.region slices-region";
+  const inTransition = { transition: true };
+  // Past both sides, and past each of the four.
+  const PAST = [{ x: -0.07, y: 0, w: 1.14, h: 1 }, { x: -0.07, y: 0.2, w: 0.5, h: 0.3 }, { x: 0.6, y: 0, w: 0.5, h: 1 }, { x: 0, y: -0.07, w: 1, h: 0.5 }, { x: 0, y: 0.6, w: 1, h: 0.5 }];
+  for (const region of PAST) {
+    assert.deepEqual(problems(region, inTransition), [], JSON.stringify(region));
+    assert.deepEqual(problems(region, {}), ["artboards[0].slices slices-legacy", off], JSON.stringify(region));
+    // One of the artboard's may not, in the transition either.
+    for (const patch of [{}, { legacy: false }, { auto: true }]) assert.deepEqual(problems(region, inTransition, patch), [off], JSON.stringify([region, patch]));
+  }
+  // As far as a photo straightened by 45 degrees has it, and a margin more.
+  for (const [x, w] of [[-0.2071, 1.4142], [-0.5, 0.2], [1.3, 0.2], [-0.5, 2]]) {
+    for (const region of [{ x, w, y: 0, h: 1 }, { x: 0, w: 1, y: x, h: w }]) assert.deepEqual(problems(region, inTransition), [], JSON.stringify(region));
+  }
+  // Not as far as one in pixels.
+  const FAR = [{ x: 310, y: 205, w: 1600, h: 900 }, { x: 0, y: 0, w: 40, h: 1 }, { x: 0, y: 0, w: 1, h: 40 }, { x: 5, y: 0, w: 0.5, h: 1 }, { x: 0, y: 5, w: 1, h: 0.5 },
+    { x: -2, y: 0, w: 2, h: 1 }, { x: 0, y: -2, w: 1, h: 2 }, { x: -1e9, y: 0, w: 1e9, h: 1 }, { x: -0.51, y: 0, w: 1, h: 1 }, { x: 0, y: -0.51, w: 1, h: 1 }, { x: 0.6, y: 0, w: 0.91, h: 1 }, { x: 0, y: 0.6, w: 1, h: 0.91 }];
+  for (const region of FAR) assert.deepEqual(problems(region, inTransition), [off], JSON.stringify(region));
+  // It still is four numbers, and has something in it.
+  for (const bad of [0, -1, NaN, Infinity, "1", null, undefined]) {
+    for (const side of ["w", "h"]) assert.deepEqual(problems({ ...PAST[0], [side]: bad }, inTransition), [off], `${side} ${bad}`);
+  }
+  for (const bad of [NaN, -Infinity, 2e9, "0", null, undefined]) {
+    for (const at of ["x", "y"]) assert.deepEqual(problems({ ...PAST[0], [at]: bad }, inTransition), [off], `${at} ${bad}`);
+  }
+  for (const region of [{}, [], "all", 1]) assert.deepEqual(problems(region, inTransition), [off], JSON.stringify(region));
 });
 
 // ── Kinds ────────────────────────────────────────────────────────────────────
@@ -737,6 +770,18 @@ test("not equal: anything else, to the last bit", () => {
   assert.equal(docEquals(doc, null), false);
   assert.equal(docEquals(doc, { ...doc, artboards: null }), false);
   assert.ok(docEquals(null, null));
+});
+
+test("a part of a document is compared whole", () => {
+  assert.ok(valueEquals({ a: [1, { b: 2, c: undefined }], n: NaN }, { n: NaN, a: [1, { b: 2 }] }));
+  for (const [a, b] of [[1, 1.0000000000000002], [null, undefined], [null, {}], [{}, []], [[1], [1, 2]], [{ a: 1 }, { a: 1, b: null }], [{}, { constructor: 1 }], ["1", 1], [[0, 1], { 0: 0, 1: 1, length: 2 }]]) {
+    assert.equal(valueEquals(a, b), false, JSON.stringify([a, b]));
+    assert.equal(valueEquals(b, a), false, JSON.stringify([b, a]));
+  }
+  // What docEquals leaves out of a document is not left out of a part of one.
+  assert.equal(valueEquals({ sources: 1 }, { sources: 2 }), false);
+  const slices = slicesOver(null, { auto: true });
+  assert.equal(valueEquals({ artboards: [{ slices }] }, { artboards: [{ slices: { ...slices, auto: false } }] }), false);
 });
 
 test("the default split region is not an edit", () => {
