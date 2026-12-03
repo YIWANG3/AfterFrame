@@ -54,7 +54,7 @@ describe("the crop in the editor state", () => {
 
   it("starts as all of the photo", () => {
     expect(BASE_STATE.crop).toEqual({ cx: 0.5, cy: 0.5, w: 1, h: 1 });
-    expect(cloneState({ ...BASE_STATE, crop: undefined }).crop).toEqual(BASE_STATE.crop);
+    expect(cloneState(BASE_STATE).crop).not.toBe(BASE_STATE.crop);
   });
 
   it("is an edit by any of its four numbers, to the last digit", () => {

@@ -595,8 +595,8 @@ export default function EditorOverlay({
   const windowView = isWindowView(view) ? screenOutputView : null;
   // In a frame the photo is drawn with it, by the artboard.
   const framed = showsFrame(view, editorState.canvas);
-  // The draw effects below key on presence, not identity: imageRect is a
-  // fresh object every render and windowView flips with the tool, which mounts
+  // The draw effects below key on presence, not identity: imageRect is another
+  // object with every zoom and pan, and windowView flips with the tool, which mounts
   // another canvas, as the frame does, coming or going. They draw before the
   // paint: that one is never seen empty.
   const windowActive = !!windowView;

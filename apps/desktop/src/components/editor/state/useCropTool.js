@@ -144,6 +144,6 @@ export function useCropTool({
     handlePointerMove, handlePointerEnd,
     beginAngleDrag, updateAngle, endAngleDrag,
     updateZoom,
-    flushWheelCommit, cancelWheelCommit,
+    flushWheelCommit,
   };
 }

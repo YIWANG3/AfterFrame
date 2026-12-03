@@ -45,7 +45,7 @@ function lutEquals(a, b) {
   return a.id === b.id && a.strength === b.strength;
 }
 
-export function rectEquals(a, b) {
+function rectEquals(a, b) {
   if (!a || !b) return a === b;
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 }
@@ -53,7 +53,6 @@ export function rectEquals(a, b) {
 // To the bit: a gesture that changes nothing gives back the crop it had
 // (cropGestures.js).
 export function cropEquals(a, b) {
-  if (!a || !b) return a === b;
   return a.cx === b.cx && a.cy === b.cy && a.w === b.w && a.h === b.h;
 }
 
@@ -163,7 +162,7 @@ function splitEquals(a, b) {
 export function cloneState(state) {
   return {
     ...state,
-    crop: { ...(state.crop || BASE_STATE.crop) },
+    crop: { ...state.crop },
     canvas: cloneCanvas(state.canvas),
     split: cloneSplit(state.split),
     lut: state.lut ? { ...state.lut } : null,
