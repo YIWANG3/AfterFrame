@@ -21,6 +21,10 @@ const UNNAMED_MODEL = "unnamed";
 // How many times a photo was opened, see `visit`.
 let visits = 0;
 
+// The question whether a picture's depth is there already: one of each for every
+// stay, so the store's entry also says that it was on screen in it.
+const lookupKey = (visit, renditionKey) => `depth-lookup|${visit}|${renditionKey}`;
+
 /** Is there a depth engine here (not on the web, nor on Windows for now)? */
 export function depthAvailable() {
   return api.has("computeDepth") && api.can("depth");
@@ -109,7 +113,7 @@ export function useSceneDepth({ open, itemKey, sourcePath, rendition, photoChang
   useEffect(() => {
     if (!open || !renditionKey || !depthAvailable()) return;
     const since = store.generation;
-    store.ensure(`depth-lookup|${visit}|${renditionKey}`, async () => {
+    store.ensure(lookupKey(visit, renditionKey), async () => {
       const answer = await askMain({ sourcePath, checkOnly: true });
       if (!isAnswerFor(answer, renditionKey)) return answer;
       const key = depthStoreKey({ renditionKey, modelKey: answer?.modelKey ?? UNNAMED_MODEL });
@@ -157,7 +161,12 @@ export function useSceneDepth({ open, itemKey, sourcePath, rendition, photoChang
         store.evict((stored) => stored === key);
         store.put(depthStoreKey({ renditionKey: picture, modelKey: made.modelKey }), made);
       }
-      store.put(depthLastKey(about.visit), made);
+      // It is what the stay it was asked for in shows from here on. Or the next one,
+      // whose lookup came too soon: of a picture that was on screen in that one too,
+      // by the model in use. Another can be of a file that was replaced since.
+      const { visit: here, modelKey: inUse } = latest.current;
+      const hadIt = store.get(lookupKey(here, picture)).status !== "missing";
+      if (here === about.visit || (hadIt && made.modelKey === inUse)) store.put(depthLastKey(here), made);
       // Unless it was cleared while it was worked out.
       setDismissed((now) => (now === about.dismissed ? null : now));
     } catch {

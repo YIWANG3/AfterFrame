@@ -714,6 +714,118 @@ describe.each([["", false], [" in StrictMode", true]])("useSceneDepth%s", (_, st
     await answer("lookup");
     expect(shown(quick)).toBe(url("preview.png"));
   });
+
+  it("has as its own what the stay before began and ended in it, whichever picture is on screen then", async () => {
+    // Opened, asked for, left and back, and not there yet.
+    async function backBefore() {
+      const host = await opened(RAW);
+      void host.result.compute();
+      await answer("lookup");
+      const slow = nextAsk("inference");
+      host.render(B);
+      await answer("lookup");
+      host.render(RAW);
+      await answer("lookup");
+      expect(host.result).toMatchObject({ field: null, generating: true });
+      return { host, slow };
+    }
+    const ends = async (slow) => {
+      slow.resolve(answerTo(RAW.sourcePath, { outputPath: "/maps/preview.png" }));
+      await settled();
+      await decode();
+    };
+
+    const { host, slow } = await backBefore();
+    await ends(slow);
+    expect(shown(host)).toBe(url("preview.png"));
+    host.render(NEUTRAL);
+    await answer("lookup");
+    expect(shown(host)).toBe(url("preview.png"));
+
+    const other = await backBefore();
+    other.host.render(NEUTRAL);
+    await answer("lookup");
+    await ends(other.slow);
+    expect(shown(other.host)).toBe(url("preview.png"));
+  });
+
+  it("shows what comes of the model before while the one picked since is still working", async () => {
+    const host = await opened(A);
+    void host.result.compute();
+    await answer("lookup");
+    const slow = nextAsk("inference");
+    void host.result.compute({ force: true }); // another was picked
+    await answer("lookup", { modelKey: CUSTOM });
+    const slower = nextAsk("inference");
+    slow.resolve(answerTo(A.sourcePath, { outputPath: "/maps/bundled.png" }));
+    await settled();
+    await decode();
+    expect(shown(host)).toBe(url("bundled.png"));
+    expect(host.result).toMatchObject({ generating: true, modelKey: CUSTOM });
+    slower.resolve(answerTo(A.sourcePath, { modelKey: CUSTOM, outputPath: "/maps/custom.png" }));
+    await settled();
+    await decode();
+    expect(shown(host)).toBe(url("custom.png"));
+  });
+
+  it("has nothing of what the stay before began by a model that is another by then", async () => {
+    const host = await opened(RAW);
+    void host.result.compute();
+    await answer("lookup");
+    const slow = nextAsk("inference");
+    host.render(B);
+    await answer("lookup", { modelKey: CUSTOM }); // picked on B
+    host.render(RAW);
+    await answer("lookup", { modelKey: CUSTOM });
+    slow.resolve(answerTo(RAW.sourcePath, { outputPath: "/maps/preview.png" }));
+    await settled();
+    await decode();
+    expect(host.result).toMatchObject({ field: null, generating: false });
+    host.render(NEUTRAL);
+    await answer("lookup", { modelKey: CUSTOM });
+    expect(shown(host)).toBe(null);
+  });
+
+  it("has nothing of what the stay before began on a picture this one has not had", async () => {
+    const host = await opened(RAW);
+    host.render(NEUTRAL);
+    await answer("lookup");
+    void host.result.compute();
+    await answer("lookup");
+    const slow = nextAsk("inference");
+    host.render(B);
+    await answer("lookup");
+    host.render(RAW);
+    await answer("lookup");
+    slow.resolve(answerTo(NEUTRAL.sourcePath, { outputPath: "/maps/neutral.png" }));
+    await settled();
+    await decode();
+    expect(host.result).toMatchObject({ field: null, generating: false });
+    host.render(NEUTRAL);
+    expect(shown(host)).toBe(url("neutral.png"));
+  });
+
+  it("asks again about the picture that is back: another model may have a map of it", async () => {
+    const host = await withField(RAW, "preview.png");
+    host.render(NEUTRAL);
+    await answer("lookup");
+    void host.result.compute({ force: true });
+    await generated("neutral-custom.png", { modelKey: CUSTOM });
+    expect(shown(host)).toBe(url("neutral-custom.png"));
+    host.render(RAW);
+    await answer("lookup", { modelKey: CUSTOM, outputPath: "/maps/preview-custom.png" });
+    await decode();
+    expect(shown(host)).toBe(url("preview-custom.png"));
+  });
+
+  it("asks about the picture put in place of one it has no answer about yet", async () => {
+    const host = mount(RAW);
+    host.render(NEUTRAL);
+    await answer("lookup");
+    await answer("lookup", { outputPath: "/maps/neutral.png" });
+    await decode();
+    expect(shown(host)).toBe(url("neutral.png"));
+  });
 });
 
 // As the editor has the two, over a main process with a cache.
