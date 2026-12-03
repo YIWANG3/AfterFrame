@@ -184,6 +184,8 @@ export function createEditHistory(cropView) {
     get live() { return live; },
     get state() { return stateOf(live); },
     get layers() { return layersOf(live); },
+    /** Those of the current step; null without one. */
+    get headLayers() { return index < 0 ? null : layersOf(head()); },
     get feather() { return featherOf(live.doc); },
     get steps() { return steps; },
     get index() { return index; },
