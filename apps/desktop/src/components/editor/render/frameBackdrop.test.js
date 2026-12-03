@@ -202,6 +202,39 @@ describe("photo colours at any size of the photo", () => {
   });
 });
 
+describe("photoPalette", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // The photo's top: bluer than the whole of it.
+  const photo = () => noisyPhoto(840, 560);
+  const top = { x: 0, y: 0, width: 840, height: 200 };
+
+  it("judges the cut it is given, the whole photo by default, and reads each cut once", () => {
+    const reads = stubCanvas();
+    const source = photo();
+    const whole = photoPalette(source);
+    expect(photoPalette(source, top)).not.toEqual(whole);
+    expect(photoPalette(source, { x: 0, y: 0, width: 840, height: 560 })).toBe(whole);
+    expect(photoPalette(source, { ...top })).toBe(photoPalette(source, top));
+    expect(reads).toHaveLength(2);
+  });
+
+  it("is grey without a photo", () => {
+    expect(photoPalette(null)).toEqual({ top: "#888888", bottom: "#444444" });
+  });
+
+  it("is what the background takes, of the cut it is given", () => {
+    stubCanvas();
+    const source = photo();
+    const stops = [];
+    const ctx = { createLinearGradient: () => ({ addColorStop: (_, colour) => stops.push(colour) }), fillRect() {} };
+    drawCanvasBackground(ctx, { mode: "palette" }, { W: 10, H: 10, source, srcRect: top, short: 10 });
+    const css = (hex) => `rgba(${rgbOf(hex).join(",")},1)`;
+    const palette = photoPalette(source, top);
+    expect(stops).toEqual([css(palette.top), css(palette.bottom)]);
+  });
+});
+
 // Each pixel of a picture made anew.
 function remade(photo, pixel) {
   const data = new Uint8ClampedArray(photo.data.length);

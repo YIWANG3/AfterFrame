@@ -24,7 +24,7 @@ vi.mock("../../../api", () => ({ default: { has: () => false, saveImage: async (
 const saved = vi.hoisted(() => ({ encode: null }));
 vi.mock("./encodeCanvas", () => ({ encodeCanvas: async (canvas) => saved.encode(canvas) }));
 
-const { saveEditedImage } = await import("./saveImage");
+const { saveEditedImage, traceNextSave } = await import("./saveImage");
 const { mockupById } = await import("../mockups");
 
 afterEach(() => vi.unstubAllGlobals());
@@ -179,16 +179,18 @@ const BACKGROUNDS = {
 const screen = { id: "hasselblad-x2d-ii", fit: "fill", rotation: "auto", layout: "screen", reflection: true, exposure: 20, radius: 0 };
 const stack = { id: "leica-m11-p", fit: "contain", rotation: "auto", layout: "stack", reflection: false, exposure: 0, radius: 30 };
 const CAMERAS = { "no camera": null, "on its screen": screen, "stacked": stack };
+const ON_A_CAMERA = Object.entries(CAMERAS).filter(([, mockup]) => mockup);
 const STYLES = { "plain": null, "rounded, with a shadow": { radius: 35, shadow: 60 } };
 
 const EVERY = Object.entries(BACKGROUNDS).flatMap(([b, bg]) => Object.entries(CAMERAS).flatMap(([c, mockup]) => (
   Object.entries(STYLES).map(([s, photoStyle]) => ({ name: `${b}, ${c}, ${s}`, bg, mockup, photoStyle })))));
 
-// One run on fresh recording canvases.
-function record(size = [601, 399]) {
+// One run on fresh recording canvases. A camera's picture is null while it
+// loads, and when it can't be.
+function record(size = [601, 399], { cameraLoaded = true } = {}) {
   const r = recorder();
   vi.stubGlobal("document", r.document);
-  camera.image = r.picture("camera", 1143, 849);
+  camera.image = cameraLoaded ? r.picture("camera", 1143, 849) : null;
   return { ...r, photo: r.picture("photo", ...size) };
 }
 function artboard(r) {
@@ -237,16 +239,32 @@ describe("composeArtboard", () => {
       .toEqual(["rgba(17,34,51,1)", "rgba(221,170,68,1)"]);
   });
 
-  it("draws a camera without its picture while that loads", () => {
-    const r = record();
-    const { ctx } = artboard(r);
-    composeArtboard(ctx, {
-      W: 900, H: 700, contentRect: { x: 0, y: 0, width: 601, height: 399 }, short: 399, photo: r.photo,
-      bg: BACKGROUNDS["a colour"], mockup: { asset: mockupById(screen.id), spec: screen, image: null },
+  for (const [name, mockup] of ON_A_CAMERA) {
+    it(`draws the display and the photo without the camera's picture, as the save did: ${name}`, () => {
+      const contentRect = { x: 61.7, y: 80.25, width: 601, height: 399 };
+      const asset = mockupById(mockup.id);
+      const logs = [true, false].map((now) => {
+        const r = record(undefined, { cameraLoaded: false });
+        const { ctx } = artboard(r);
+        if (now) {
+          composeArtboard(ctx, {
+            W: 900, H: 700, contentRect, short: 399, photo: r.photo, bg: BACKGROUNDS["a colour"], photoStyle: null,
+            mockup: { asset, spec: mockup, image: null },
+          });
+        } else {
+          savedArtboard(ctx, {
+            compW: 900, compH: 700, contentRect, outShort: 399, content: r.photo, canvasBg: BACKGROUNDS["a colour"], canvasPhoto: null,
+            canvasMockup: mockup, mockupAsset: asset, image: null,
+          });
+        }
+        return r.log;
+      });
+      expect(logs[0]).toEqual(logs[1]);
+      // On the display, and in a stack in its own place as well.
+      expect(logs[0].filter(([, method]) => method === "drawImage").map(([, , source]) => source))
+        .toEqual(mockup === stack ? ["photo", "photo"] : ["photo"]);
     });
-    const drawn = r.log.filter(([, method]) => method === "drawImage").map(([, , source]) => source);
-    expect(drawn).toEqual(["photo"]);
-  });
+  }
 });
 
 describe("a save with margins", () => {
@@ -272,14 +290,15 @@ describe("a save with margins", () => {
       quarterTurns: 1, flipY: true, freeAngle: 7.3, normalizedCrop: { x: 0.2, y: 0.2, width: 0.6, height: 0.5 },
       canvasAspect: "9:16", canvasBg: BACKGROUNDS["the photo blurred"], canvasPhoto: STYLES["rounded, with a shadow"],
     },
+    ...Object.fromEntries(ON_A_CAMERA.map(([name, mockup]) => [`${name}, its picture not loaded`, { canvasMockup: mockup, cameraLoaded: false }])),
   };
-  for (const [name, edit] of Object.entries(edits)) {
+  for (const [name, { cameraLoaded, ...edit }] of Object.entries(edits)) {
     it(`makes the calls it made, and lets go of its canvases in the same order: ${name}`, async () => {
       // A photo big enough to be brought down to the camera's resolution too.
       for (const size of [[601, 399], [6000, 4000]]) {
         const logs = [];
         for (const now of [true, false]) {
-          const r = record(size);
+          const r = record(size, { cameraLoaded });
           saved.encode = (canvas) => { r.log.push(["encoded", r.nameOf(canvas)]); };
           const state = { sourceImage: r.photo, ...still, ...none, canvasPad: pad, canvasBg: BACKGROUNDS["a colour"], ...edit };
           if (now) {
@@ -297,6 +316,19 @@ describe("a save with margins", () => {
       }
     });
   }
+
+  it("says each of its steps, the cut among them", async () => {
+    const r = record();
+    saved.encode = () => {};
+    const steps = [];
+    traceNextSave((step) => steps.push(step.replace(/ \+\d+ms$/, "")));
+    await saveEditedImage({
+      sourceImage: r.photo, ...still, ...none, canvasPad: pad, canvasBg: BACKGROUNDS["a colour"],
+      savePath: "/out/photo.png", sourcePath: "/in/photo.jpg", transformedPreview: r.photo,
+      layers: [], depthFieldCanvas: null, isLayerRenderable: () => true,
+    });
+    expect(steps).toEqual(["start", "fonts loaded", "decoded", "cut", "composed", "encoded", "written"]);
+  });
 });
 
 // Both drew the photo with drawImage(photo, x, y, w, h): the whole of it, as
@@ -316,6 +348,18 @@ describe("a built-in template", () => {
       expect(logs[0]).toEqual(logs[1]);
       // No scrim on a camera's screen: the display is all there is of the photo.
       expect(logs[0].filter(([, key]) => key === "globalAlpha")).toHaveLength(mockup === screen ? 0 : 1);
+    });
+  }
+
+  for (const [name, mockup] of ON_A_CAMERA) {
+    it(`makes the calls it made without the camera's picture: ${name}`, () => {
+      const template = { family: "bar", canvas: { pad: PAD, bg: BACKGROUNDS["a colour"], mockup, photo: null, scrim: SCRIM }, elements: [] };
+      const logs = [drawFrameBase, frameBaseAsDrawn].map((draw) => {
+        const r = record(undefined, { cameraLoaded: false });
+        draw(artboard(r).ctx, template, r.photo, geometry(r.photo, template, { text: 1, margin: 1 }));
+        return r.inFull();
+      });
+      expect(logs[0]).toEqual(logs[1]);
     });
   }
 
@@ -360,6 +404,18 @@ describe("a user template", () => {
           }
         }
       }
+    });
+  }
+
+  for (const [name, mockup] of ON_A_CAMERA) {
+    it(`makes the calls it made without the camera's picture: ${name}`, () => {
+      const template = { kind: "layers", canvas: { pad: PAD, bg: BACKGROUNDS["a colour"], mockup, photo: null }, layers: [] };
+      const logs = [renderUserTemplate, userTemplateAsDrawn].map((draw) => {
+        const r = record(undefined, { cameraLoaded: false });
+        draw({ photo: r.photo, template, exif: {}, profile: {}, measure: () => 100 });
+        return r.inFull();
+      });
+      expect(logs[0]).toEqual(logs[1]);
     });
   }
 });
