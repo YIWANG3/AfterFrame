@@ -204,7 +204,7 @@ export default function ContextMenu({ x, y, item, assetIds, collections, activeC
       <MenuItem icon={Link2} label={t("gallery.menu.copyPath")} locked={!api.can("fileSystem")} onClick={() => { onCopyPath?.(); onClose(); }} />
       <MenuItem icon={Type} label={t("gallery.menu.copyName")} onClick={() => { onCopyName?.(); onClose(); }} />
       <MenuItem icon={Trash2} label={t("gallery.menu.delete")} shortcut={shortcutLabel("photo.delete")} onClick={() => { onDeleteFromCatalog?.(); onClose(); }} />
-      <MenuItem icon={Trash} label={t("gallery.menu.deleteFromDisk")} locked={!api.can("fileSystem")} onClick={() => { onDeleteFromDisk?.(); onClose(); }} />
+      <MenuItem icon={Trash} label={t("gallery.menu.deleteFromDisk")} shortcut={shortcutLabel("photo.trash")} locked={!api.can("fileSystem")} onClick={() => { onDeleteFromDisk?.(); onClose(); }} />
 
       {(manualFolders.length > 0 || inActiveFolder) && (
         <div className="my-1 border-t border-border/40" />
