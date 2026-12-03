@@ -16,6 +16,7 @@ import { BASE_STATE } from "./editorStateModel";
 import { centreCrop, transformCrop } from "./transformCrop";
 import { useCropTool } from "./useCropTool";
 import { useEditorHistory } from "./useEditorHistory";
+import { useEditorView } from "./useEditorView";
 
 const viewportSize = { width: 1440, height: 860 };
 const previewSource = { width: 2200, height: 1467 };
@@ -90,13 +91,13 @@ describe("commitTransform", () => {
 // On the editor's own history, with the hooks as the editor calls them.
 const transformed = { ...previewSource };
 function Editor({ open }) {
-  const history = useEditorHistory();
-  const { editorState, editorStateRef, apply, record, rebaseHistory, layersRef } = history;
+  const history = useEditorHistory(useEditorView());
+  const { editorState, editorStateRef, apply, record, mapHistory, layersRef } = history;
   const placement = getBasePlacement(viewportSize, transformed);
   const crop = useCropTool({
     open, previewSource, transformedPreview: transformed, viewportSize, placement,
     imageRect: getImageRect(editorState, transformed, placement), viewportRef: { current: null },
-    editorState, editorStateRef, pointFromClient: (x, y) => ({ x, y }), apply, record, rebaseHistory, layersRef,
+    editorState, editorStateRef, pointFromClient: (x, y) => ({ x, y }), apply, record, mapHistory, layersRef,
     commitCurrent: () => {
       calls.push("commit");
       history.commitCurrent();
@@ -203,14 +204,14 @@ for (const mode of ["plain", "StrictMode"]) {
 let seen; // the part of the photo the crop keeps on each stage
 let renders; // and in each render, with whether the crop is said to be in its place
 function Stage({ size }) {
-  const { editorState, editorStateRef, apply, record, rebaseHistory, layersRef, commitCurrent } = useEditorHistory();
+  const { editorState, editorStateRef, apply, record, mapHistory, layersRef, commitCurrent } = useEditorHistory(useEditorView());
   const placement = useMemo(() => getBasePlacement(size, transformed), [size]);
   const keeps = (edit) => edit.cropRect && getNormalizedCrop(edit, getImageRect(edit, transformed, placement));
   useEffect(() => { seen.push(keeps(editorStateRef.current)); }, [size]); // eslint-disable-line react-hooks/exhaustive-deps
   const { cropPlaced } = useCropTool({
     open: true, previewSource, transformedPreview: transformed, viewportSize: size, placement,
     imageRect: getImageRect(editorState, transformed, placement), viewportRef: { current: null },
-    editorState, editorStateRef, pointFromClient: (x, y) => ({ x, y }), apply, record, rebaseHistory, layersRef, commitCurrent,
+    editorState, editorStateRef, pointFromClient: (x, y) => ({ x, y }), apply, record, mapHistory, layersRef, commitCurrent,
   });
   result = { record, editorState, editorStateRef, keeps };
   renders.push({ cropPlaced, kept: keeps(editorState) });

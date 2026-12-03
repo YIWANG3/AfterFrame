@@ -22,7 +22,7 @@ import { clamp } from "../../../utils/math";
 export function useCropTool({
   open, previewSource, transformedPreview, viewportSize, placement, imageRect,
   viewportRef, editorState, editorStateRef, pointFromClient,
-  apply, record, commitCurrent, rebaseHistory, layersRef, view,
+  apply, record, commitCurrent, mapHistory, layersRef, view,
 }) {
   const pointerStateRef = useRef(null);
   const angleDragStartRef = useRef(null);
@@ -232,7 +232,7 @@ export function useCropTool({
     if (!transformedPreview || !placement || !editorStateRef.current.cropRect) return;
     if (prevViewport.width > 0 && prevViewport.height > 0
       && (prevViewport.width !== viewportSize.width || prevViewport.height !== viewportSize.height)) {
-      rebaseHistory((snapshot) => rebaseViewport(snapshot, previewSource, prevViewport, viewportSize));
+      mapHistory((snapshot) => rebaseViewport(snapshot, previewSource, prevViewport, viewportSize));
     }
     let state = editorStateRef.current;
     if (

@@ -15,6 +15,7 @@ import { BASE_STATE } from "../state/editorStateModel";
 import { fitTransformFor } from "../state/editorView";
 import { useCropTool } from "../state/useCropTool";
 import { useEditorHistory } from "../state/useEditorHistory";
+import { useEditorView } from "../state/useEditorView";
 import { usePlainPreview } from "../state/usePlainPreview";
 import ArtboardCanvas from "./ArtboardCanvas";
 
@@ -45,14 +46,14 @@ function stubDocument() {
 const PAD = { top: 0.055, right: 0.055, bottom: 0.15, left: 0.055 };
 let editor;
 function Editor({ size, base }) {
-  const history = useEditorHistory();
-  const { editorState, editorStateRef, apply, record, rebaseHistory, layersRef, commitCurrent } = history;
+  const history = useEditorHistory(useEditorView());
+  const { editorState, editorStateRef, apply, record, mapHistory, layersRef, commitCurrent } = history;
   const placement = useMemo(() => getBasePlacement(size, base), [size, base]);
   const imageRect = getImageRect(editorState, base, placement);
   const crop = getNormalizedCrop(editorState, imageRect);
   const { cropPlaced } = useCropTool({
     open: true, previewSource: base, transformedPreview: base, viewportSize: size, placement, imageRect, viewportRef: { current: null },
-    editorState, editorStateRef, pointFromClient: (x, y) => ({ x, y }), apply, record, commitCurrent, rebaseHistory, layersRef,
+    editorState, editorStateRef, pointFromClient: (x, y) => ({ x, y }), apply, record, commitCurrent, mapHistory, layersRef,
   });
   const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
   const fit = () => setView(fitTransformFor("artboard", editorStateRef.current, { transformedPreview: base, viewportSize: size, placement }));

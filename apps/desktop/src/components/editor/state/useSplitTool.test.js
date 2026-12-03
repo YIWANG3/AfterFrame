@@ -54,6 +54,7 @@ import { clampImagePlacement, getBasePlacement, getImageRect, getNormalizedCrop 
 import { BASE_STATE, cloneState, stateEquals } from "./editorStateModel";
 import { centreCrop } from "./transformCrop";
 import { useEditorHistory } from "./useEditorHistory";
+import { useEditorView } from "./useEditorView";
 import { useSplitTool } from "./useSplitTool";
 
 const VIEWPORT = { width: 1000, height: 700 };
@@ -85,7 +86,7 @@ function openEditor(photo = PHOTO, viewport = VIEWPORT) {
   let tool = "crop";
   let now;
   const Editor = () => {
-    const history = useEditorHistory();
+    const history = useEditorHistory(useEditorView());
     const { editorState, editorStateRef, apply, record, commitCurrent } = history;
     const { preview, placement } = views[editorState.quarterTurns % 2];
     const split = useSplitTool({

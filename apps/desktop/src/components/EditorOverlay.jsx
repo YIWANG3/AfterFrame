@@ -43,6 +43,7 @@ import { Panel as StickerPanel, useTool as useStickerTool } from "../../features
 import { editorToolFeatures } from "../../features/index.js";
 import { BASE_STATE, cloneState, stateEquals } from "./editor/state/editorStateModel";
 import { useEditorHistory } from "./editor/state/useEditorHistory";
+import { useEditorView } from "./editor/state/useEditorView";
 import { useEditorImage } from "./editor/state/useEditorImage";
 import { useRoiRaster } from "./editor/state/useRoiRaster";
 import { usePlainPreview } from "./editor/state/usePlainPreview";
@@ -154,18 +155,20 @@ export default function EditorOverlay({
   // there could cut off the redo steps.
   const zoomSliderMovedRef = useRef(false);
   const bgLiveRef = useRef(false); // a slider shows a background that is no step yet
+  // How the edit is looked at, which is no part of it.
+  const editorView = useEditorView();
+  const { artboardView, setArtboardView } = editorView;
   // Unified undo/redo: ONE timeline over both the transform state AND the layer
   // stack, so Cmd+Z and every panel Undo button reverse the same last action.
   const {
     editorState, editorStateRef,
     layers, layersRef,
     history, historyIndex, historyRef, historyIndexRef, baseSnapshotRef,
-    syncHistory, rebaseHistory, apply: applyState, applyLayers, record: recordState, commitCurrent,
+    syncHistory, mapHistory, apply: applyState, applyLayers, record: recordState, commitCurrent,
     commitLayers, commitLayersCoalesced, flushLayerCommit,
     undo: rawHandleUndo, redo: rawHandleRedo,
-  } = useEditorHistory();
+  } = useEditorHistory(editorView);
   const [spacePressed, setSpacePressed] = useState(false);
-  const [viewTransform, setViewTransform] = useState(IDENTITY_VIEW_TRANSFORM);
   const [viewPanning, setViewPanning] = useState(false); // for the cursor, and what waits for its end
   const [tool, setTool] = useState("crop");
   // The two tools that edit layers on the composed canvas: Text (what is
@@ -331,7 +334,7 @@ export default function EditorOverlay({
   }
 
   function resetViewToFit(state = editorStateRef.current) {
-    setViewTransform(getFitTransformForState(state));
+    setArtboardView(getFitTransformForState(state));
   }
 
   function applyCanvasPad(nextPad, { record = false } = {}) {
@@ -405,7 +408,7 @@ export default function EditorOverlay({
     commitCurrent();
   }
 
-  // viewTransform isn't in the transform history: an undo or redo that crossed a
+  // The artboard view isn't in the history: an undo or redo that crossed a
   // border or crop change fits it again so the output stays centered (review F5).
   function stepHistory(step) {
     dropFrameChanges();
@@ -414,7 +417,7 @@ export default function EditorOverlay({
     const before = editorStateRef.current;
     step();
     const after = editorStateRef.current;
-    setViewTransform((current) => viewAfterStep(current, before, after, getFitTransformForState));
+    setArtboardView((current) => viewAfterStep(current, before, after, getFitTransformForState));
   }
   const handleUndo = () => stepHistory(rawHandleUndo);
   const handleRedo = () => stepHistory(rawHandleRedo);
@@ -434,7 +437,7 @@ export default function EditorOverlay({
     const onMove = (moveEvent) => {
       if (moveEvent.pointerId !== event.pointerId) return;
       const point = pointFromClient(moveEvent.clientX, moveEvent.clientY);
-      setViewTransform(panViewBy(startTransform, point.x - startPoint.x, point.y - startPoint.y, picture));
+      setArtboardView(panViewBy(startTransform, point.x - startPoint.x, point.y - startPoint.y, picture));
     };
 
     const onUp = (upEvent) => {
@@ -453,11 +456,11 @@ export default function EditorOverlay({
 
   // The same by the wheel (useViewportWheel).
   function panView(dx, dy) {
-    setViewTransform((current) => panViewBy(current, dx, dy, { rect: baseView?.rect, viewport: viewportSize }));
+    setArtboardView((current) => panViewBy(current, dx, dy, { rect: baseView?.rect, viewport: viewportSize }));
   }
   function zoomView(factor) {
     const fitScale = getFitTransformForState(editorStateRef.current).scale;
-    setViewTransform((current) => zoomViewBy(current, factor, { rect: baseView?.rect, viewport: viewportSize, placement, fitScale }));
+    setArtboardView((current) => zoomViewBy(current, factor, { rect: baseView?.rect, viewport: viewportSize, placement, fitScale }));
   }
 
   // Reset editor state for a new source image (the image load itself lives in
@@ -483,7 +486,7 @@ export default function EditorOverlay({
     bgLiveRef.current = false;
     syncHistory([], -1);
     applyState(BASE_STATE);
-    setViewTransform(IDENTITY_VIEW_TRANSFORM); // review F7: don't carry a stale fit across photos
+    setArtboardView(IDENTITY_VIEW_TRANSFORM); // review F7: don't carry a stale fit across photos
     layerResetHard();
 
     return () => {
@@ -556,7 +559,7 @@ export default function EditorOverlay({
   } = useCropTool({
     open: open && tool !== "split", previewSource, transformedPreview, viewportSize, placement, imageRect,
     viewportRef, editorState, editorStateRef, pointFromClient,
-    apply: applyState, record: recordState, commitCurrent, rebaseHistory, layersRef,
+    apply: applyState, record: recordState, commitCurrent, mapHistory, layersRef,
     view: { kind: view, pan: panView, zoom: zoomView },
   });
 
@@ -597,7 +600,7 @@ export default function EditorOverlay({
     setFittedFor(fitKey);
     resetViewToFit(editorState);
   }
-  const shownTransform = shownTransformFor(view, viewTransform, baseView, viewportSize);
+  const shownTransform = shownTransformFor(view, artboardView, baseView, viewportSize);
   const screenOutputView = screenViewFor(view, baseView, shownTransform);
   const screenOutputRect = screenOutputView?.rect ?? null;
   const screenImageRect = (tool === "split" ? splitTool.splitImageRect : screenOutputView?.photoRect) || imageRect;
@@ -621,7 +624,7 @@ export default function EditorOverlay({
   const roiBusy = viewPanning || !!activeInteraction;
   const { roi, frames } = useRoiRaster({
     open, active: open && isWindowView(view), busy: roiBusy,
-    source: sourceImage, previewSource, viewTransform, quarterTurns, flipX, flipY, freeAngle, normalizedCrop,
+    source: sourceImage, previewSource, viewTransform: artboardView, quarterTurns, flipX, flipY, freeAngle, normalizedCrop,
   });
 
   // LUT tool (docs/lut-plan.md): the graded preview is drawn over the photo
@@ -630,7 +633,7 @@ export default function EditorOverlay({
     open, active: tool === "lut", previewSource, editorStateRef, lut: editorState.lut,
     // No thumbnails of the camera's JPEG only to throw them away.
     base: lutSource.base, baseReady: !lutSource.rendering,
-    discreteRotationDeg, flipX, flipY, freeAngle, normalizedCrop, roi, roiBusy, viewTransform, sourcePath,
+    discreteRotationDeg, flipX, flipY, freeAngle, normalizedCrop, roi, roiBusy, viewTransform: artboardView, sourcePath,
     apply: applyState, record: recordState, pushToast,
   });
 
@@ -728,7 +731,7 @@ export default function EditorOverlay({
   // layer remap, and undo/redo can't drift them.
 
   // Refit when the stage or photo orientation changes under a fixed
-  // viewTransform (window resize, quarter-turn) — review F5. After
+  // artboard view (window resize, quarter-turn) — review F5. After
   // useCropTool's effects, which put the crop box into the new stage. Not on
   // every change of the crop: the wheel zooms the view by it.
   useEffect(() => {

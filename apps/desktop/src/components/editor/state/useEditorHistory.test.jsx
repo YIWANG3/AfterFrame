@@ -8,7 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { legacyHistory } from "../doc/legacyHistory.reference";
 import { createDefaultLayer, createStickerLayer } from "../textState";
 import { BASE_STATE, stateEquals } from "./editorStateModel";
-import { layersEqual, useEditorHistory } from "./useEditorHistory";
+import { layersEqual, sameView, useEditorHistory } from "./useEditorHistory";
+import { useEditorView } from "./useEditorView";
 
 // Just enough of a document for a component that draws nothing.
 function stubDocument() {
@@ -21,7 +22,7 @@ function stubDocument() {
 }
 
 let root;
-let editor; // what the hook returned last
+let editor; // what the hooks returned last
 beforeEach(() => {
   vi.useFakeTimers();
   root = createRoot(stubDocument());
@@ -33,7 +34,8 @@ afterEach(() => {
 });
 
 function Host() {
-  editor = useEditorHistory();
+  const view = useEditorView();
+  editor = { ...view, ...useEditorHistory(view) };
   return null;
 }
 function mount(strict = false) {
@@ -86,7 +88,10 @@ function editsFrom({ random, pick }) {
     () => ({ ...now, lut: pick([null, { id: "L", name: "L", strength: 0.5 }]) }),
     () => ({ ...now, split: { ...now.split, auto: pick([true, false]), rect: { x: pick([0, 0.2]), y: 0, width: 0.5, height: 1 } } }),
   ])();
-  return { layers, state };
+  // What some of them say the crop tool's zoom is from then on.
+  const zoom = () => pick([1, 1.5, 2.2, 8]);
+  const view = () => pick([undefined, undefined, { zoom: zoom() }]);
+  return { layers, state, view, zoom };
 }
 
 // Each of these does one thing to the hook and the same to the model.
@@ -101,11 +106,18 @@ function operations(chance, model) {
   const ops = {
     record() {
       const next = edits.state(model.state);
-      both((h) => h.record(next));
+      const view = edits.view();
+      both((h) => h.record(next, view));
     },
     live() {
       const next = edits.state(model.state);
-      both((h) => h.apply(next));
+      const view = edits.view();
+      both((h) => h.apply(next, view));
+    },
+    zoomed() {
+      const zoom = edits.zoom();
+      act(() => editor.setCropView({ zoom }));
+      model.setZoom(zoom);
     },
     recordStale() {
       const next = edits.state(stale);
@@ -136,11 +148,10 @@ function operations(chance, model) {
     burst() {
       for (let i = 0; i < 6; i += 1) ops.record();
     },
-    rebased() {
+    mapped() {
       const map = (state) => ({ ...state, crop: { ...state.crop, cy: 1 - state.crop.cy, h: state.crop.h / 2 } });
       const live = map(model.state);
-      act(() => editor.rebaseHistory(map));
-      model.mapHistory(map);
+      both((h) => h.mapHistory(map));
       both((h) => h.apply(live));
     },
     open() {
@@ -148,7 +159,7 @@ function operations(chance, model) {
       act(() => {
         editor.flushLayerCommit();
         editor.syncHistory([], -1);
-        editor.apply(base);
+        editor.apply(base, { zoom: 1 });
         editor.applyLayers([]);
         editor.baseSnapshotRef.current = base;
         editor.record(base);
@@ -162,24 +173,26 @@ function operations(chance, model) {
 
 const USUAL = [
   "record", "record", "commitLayers", "commitLayers", "coalesced", "coalesced", "live", "liveLayers", "recordStale",
-  "commitCurrent", "undo", "undo", "redo", "wait", "flush", "burst",
+  "zoomed", "commitCurrent", "undo", "undo", "redo", "wait", "flush", "burst",
 ];
 
 function expectSame(model, at) {
   const fail = (what, detail) => { throw new Error(`${at}: ${what} ${detail ?? ""}`); };
-  const { historyRef, historyIndexRef, history, historyIndex, layersRef, editorStateRef } = editor;
+  const { historyRef, historyIndexRef, history, historyIndex, layersRef, editorStateRef, cropViewRef, cropView } = editor;
   if (historyIndexRef.current !== model.index || historyRef.current.length !== model.entries.length) {
     fail("position", `${[historyIndexRef.current, historyRef.current.length]}, expected ${[model.index, model.entries.length]}`);
   }
   if (historyIndex !== model.index || history !== historyRef.current) fail("rendered position");
   for (const layers of [layersRef.current, editor.layers]) if (!layersEqual(layers, model.layers)) fail("layers");
   for (const state of [editorStateRef.current, editor.editorState]) if (!stateEquals(state, model.state)) fail("state");
+  for (const { zoom } of [cropViewRef.current, cropView]) if (zoom !== model.zoom) fail("zoom", `${zoom}, expected ${model.zoom}`);
 }
 
 function expectSameEntries(model, at) {
   editor.historyRef.current.forEach((entry, i) => {
     const expected = model.entries[i];
     if (!stateEquals(entry.state, expected.state) || !layersEqual(entry.layers, expected.layers)) throw new Error(`${at}: entry ${i}`);
+    if (entry.cropView.zoom !== expected.zoom) throw new Error(`${at}: the zoom of entry ${i}`);
   });
   if (!stateEquals(editor.baseSnapshotRef.current, model.base)) throw new Error(`${at}: baseline`);
 }
@@ -200,7 +213,7 @@ describe("the history, step by step as its model", () => {
         let atCap = 0;
         for (let i = 0; i < STEPS; i += 1) {
           // Now and then something an edit is not.
-          const name = chance.random() < 0.02 ? "rebased" : chance.random() < 0.002 ? "open" : chance.pick(USUAL);
+          const name = chance.random() < 0.02 ? "mapped" : chance.random() < 0.002 ? "open" : chance.pick(USUAL);
           run[name]();
           expectSame(model, `step ${i}, ${name}`);
           if (i % 25 === 0) expectSameEntries(model, `step ${i}, ${name}`);
@@ -211,4 +224,153 @@ describe("the history, step by step as its model", () => {
       });
     }
   }
+});
+
+// ── The zoom beside the crop, case by case ───────────────────────────────────
+
+const HALF = { ...BASE_STATE, crop: { cx: 0.5, cy: 0.5, w: 0.5, h: 0.5 } };
+const CORNER = { ...BASE_STATE, crop: { cx: 0.25, cy: 0.25, w: 0.5, h: 0.5 } };
+const TEXT = [createDefaultLayer({ text: "a", x: 0.5, y: 0.5, fontSize: 40 })];
+const at = () => [editor.historyIndexRef.current, editor.historyRef.current.length];
+const zoomNow = () => editor.cropViewRef.current.zoom;
+const run = (change) => act(() => change(editor));
+const zoomTo = (zoom) => run((h) => h.setCropView({ zoom }));
+
+describe("the crop tool's zoom beside the history", () => {
+  beforeEach(() => {
+    mount();
+    run((h) => h.record(BASE_STATE));
+  });
+
+  it("is there for a handler at once, and rendered", () => {
+    act(() => {
+      editor.setCropView({ zoom: 3 });
+      expect(zoomNow()).toBe(3);
+    });
+    expect(editor.cropView).toEqual({ zoom: 3 });
+  });
+
+  it("is no step by itself", () => {
+    run((h) => h.record(HALF));
+    zoomTo(3);
+    run((h) => h.commitCurrent());
+    run((h) => h.record(HALF, { zoom: 4 }));
+    expect(at()).toEqual([1, 2]);
+    expect(zoomNow()).toBe(4);
+  });
+
+  it("goes back with the crop it was changed with, and on with it", () => {
+    run((h) => h.apply(HALF, { zoom: 8 }));
+    run((h) => h.commitCurrent());
+    run((h) => h.undo());
+    expect(zoomNow()).toBe(1);
+    run((h) => h.redo());
+    expect(zoomNow()).toBe(8);
+  });
+
+  it("stays through the undo of what is not the crop", () => {
+    const { canvas } = BASE_STATE;
+    const others = [
+      (h) => h.commitLayers(TEXT),
+      (h) => h.record({ ...HALF, aspectKey: "1:1" }),
+      (h) => h.record({ ...HALF, canvas: { ...canvas, pad: { ...canvas.pad, top: 0.1 } } }),
+      (h) => h.record({ ...HALF, lut: { id: "L", name: "L", strength: 0.5 } }),
+    ];
+    for (const other of others) {
+      run((h) => h.record(HALF));
+      zoomTo(3);
+      run(other);
+      run((h) => h.undo());
+      expect(zoomNow()).toBe(3);
+      zoomTo(2);
+      run((h) => h.redo());
+      expect(zoomNow()).toBe(2);
+      run((h) => h.undo());
+    }
+  });
+
+  it("is, coming back to a crop, the last it was seen at", () => {
+    run((h) => h.record(HALF));
+    zoomTo(3);
+    run((h) => h.record(CORNER, { zoom: 1 }));
+    run((h) => h.undo());
+    expect(zoomNow()).toBe(3);
+    // Left by a step over it, not by an edit.
+    zoomTo(5);
+    run((h) => h.undo());
+    expect(zoomNow()).toBe(1);
+    run((h) => h.redo());
+    expect(zoomNow()).toBe(5);
+  });
+
+  it("is kept with its entry without a step, and without what can be done again", () => {
+    run((h) => h.record(HALF));
+    run((h) => h.record(CORNER, { zoom: 2 }));
+    run((h) => h.undo());
+    zoomTo(3);
+    run((h) => h.apply(editor.editorStateRef.current));
+    run((h) => h.applyLayers([]));
+    expect(at()).toEqual([1, 3]);
+    run((h) => h.redo());
+    expect(zoomNow()).toBe(2);
+    run((h) => h.undo());
+    expect(zoomNow()).toBe(3);
+  });
+
+  it("is not the entry's while the crop is another one", () => {
+    run((h) => h.record(HALF));
+    run((h) => h.apply(CORNER, { zoom: 7 })); // a drag, not let go of
+    run((h) => h.apply({ ...CORNER, freeAngle: 3 }, { zoom: 9 }));
+    expect(editor.historyRef.current[1].cropView).toEqual({ zoom: 1 });
+    run((h) => h.undo());
+    expect(zoomNow()).toBe(1);
+  });
+
+  it("costs a drag of a layer nothing as long as the layers", () => {
+    const sticker = createStickerLayer({ stickerPath: "data:x", naturalWidth: 9, naturalHeight: 6, sourceLabel: "c" }, { x: 0.5, y: 0.5, scale: 0.1 });
+    run((h) => h.commitLayers([sticker]));
+    const stringify = vi.spyOn(JSON, "stringify");
+    run((h) => {
+      for (let i = 0; i < 100; i += 1) h.applyLayers(h.layersRef.current.map((layer) => ({ ...layer, x: 0.5 + i / 1000 })));
+    });
+    expect(stringify).not.toHaveBeenCalled();
+    run((h) => h.commitCurrent());
+    expect(stringify).toHaveBeenCalled(); // which is what a commit does
+    stringify.mockRestore();
+  });
+});
+
+describe("the orientation, the angle and the box", () => {
+  it("are what one zoom is of", () => {
+    expect(sameView(HALF, { ...HALF, crop: { ...HALF.crop } })).toBe(true);
+    expect(sameView(HALF, { ...HALF, aspectKey: "1:1", lut: { id: "L", name: "L", strength: 1 } })).toBe(true);
+    // Turned over both ways and round: the same picture.
+    expect(sameView(HALF, { ...HALF, quarterTurns: 2, flipX: true, flipY: true })).toBe(true);
+    expect(sameView(HALF, { ...HALF, flipX: true })).toBe(false);
+    expect(sameView(HALF, { ...HALF, quarterTurns: 1 })).toBe(false);
+    expect(sameView(HALF, { ...HALF, freeAngle: 0.1 })).toBe(false);
+    for (const key of ["cx", "cy", "w", "h"]) expect(sameView(HALF, { ...HALF, crop: { ...HALF.crop, [key]: 0.4 } })).toBe(false);
+  });
+});
+
+describe("what is not an edit, made to the history", () => {
+  it("changes every entry and the baseline, and neither the position nor the zooms", () => {
+    mount();
+    run((h) => {
+      h.baseSnapshotRef.current = BASE_STATE;
+      h.record(BASE_STATE);
+    });
+    run((h) => h.record(HALF, { zoom: 2 }));
+    run((h) => h.record(CORNER, { zoom: 3 }));
+    run((h) => h.undo());
+    const narrower = (state) => ({ ...state, crop: { ...state.crop, w: state.crop.w / 2 } });
+    run((h) => h.mapHistory(narrower));
+    run((h) => h.apply(narrower(h.editorStateRef.current)));
+    expect(at()).toEqual([1, 3]);
+    expect(editor.historyRef.current.map((entry) => [entry.state.crop.w, entry.cropView.zoom])).toEqual([[0.5, 1], [0.25, 2], [0.25, 3]]);
+    expect(editor.baseSnapshotRef.current.crop.w).toBe(0.5);
+    run((h) => h.redo());
+    expect(editor.editorState.crop).toEqual({ ...CORNER.crop, w: 0.25 });
+    expect(zoomNow()).toBe(3);
+  });
 });
