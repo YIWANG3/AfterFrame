@@ -229,7 +229,7 @@ describe("keeping today's positions when the geometry changes", () => {
 
   it("nothing is touched by a change that does not move them", () => {
     const nodes = all.map((layer) => attachedFromLegacy(layer, UPRIGHT, { blobs: blobStore() }));
-    // Uncropped photos have no angle to turn about the box: its size and place say nothing.
+    // Without an angle the box's size and place say nothing.
     expect(rebaseAttached(nodes, UPRIGHT, framesFor({}, 0, CROPS[1]))).toBe(nodes);
     // Turned about the same centre, whatever the box's size.
     const wide = framesFor({}, 7, { x: 0.1, y: 0.1, width: 0.6, height: 0.6 });

@@ -7,23 +7,17 @@
 // itself (S1n) and sizes of 1/1920 of its width, and is where it was at the
 // moment it is converted.
 
-import {
-  DEFAULT_FEATHER, createArtboard, createDoc, createImageLayer, createShapeLayer, createTextLayer,
-} from "../../../../shared/editDocument.mjs";
+import { DEFAULT_FEATHER, createImageLayer, createShapeLayer, createTextLayer } from "../../../../shared/editDocument.mjs";
 import {
   d4Invert, d4MapNorm, geometryFromLegacy, legacyFromGeometry, makeFrames,
 } from "../../../../shared/editGeometry.mjs";
-import { fileName } from "../../../utils/format";
 import { scaledSizes } from "../layerSizeFields";
 import { isFrameLayer, isOverlayLayer, isStickerLayer } from "../layerStack";
 import { isPersonalLogoRef } from "../render/personalLogos";
 import { BASE_STATE, cloneState } from "../state/editorStateModel";
 import { scaledNodeSizes } from "./nodeSizes";
+import { PHOTO_ID, photoDoc } from "./photoDoc";
 
-// Fixed, so the same state always makes the same document.
-const ARTBOARD_ID = "artboard";
-const PHOTO_ID = "photo";
-const SOURCE_ID = "s1";
 const LUT_ID = "lut";
 const DEPTH_MASK_ID = "depth";
 
@@ -236,33 +230,27 @@ export function docFromLegacy({ editorState, layers, depth = null }, { normalize
   const { canvas } = state;
   const named = (layers || []).map((layer, i) => (layer.id == null ? { ...layer, id: `legacy-${i}` } : layer));
 
-  return createDoc({
-    sources: {
-      [SOURCE_ID]: { assetId: null, path: null, rendition: "original", fingerprint: null, orientation: 1, ...source, s1Aspect: s1.w / s1.h },
+  return photoDoc({
+    s1,
+    source,
+    photo: {
+      geometry,
+      adjustments: state.lut ? [lutFromLegacy(state.lut)] : [],
+      masks: depth || named.some(isBehindSubject) ? [depthMaskFromLegacy(depth)] : [],
+      style: canvas.photo,
+      children: named.filter((layer) => !isFrameLayer(layer)).map((layer) => attachedFromLegacy(layer, frames, { blobs })),
     },
-    artboards: [createArtboard({
-      id: ARTBOARD_ID,
-      name: fileName(source?.path) || null,
-      driver: PHOTO_ID,
-      size: { mode: "hug", target: PHOTO_ID, pad: canvas.pad, aspect: canvas.aspect },
+    size: { pad: canvas.pad, aspect: canvas.aspect },
+    artboard: {
       fill: fillFromLegacy(canvas.bg),
       slices: slicesFromLegacy(state.split),
-      children: [createImageLayer({
-        id: PHOTO_ID,
-        source: { kind: "source", sid: SOURCE_ID },
-        geometry,
-        adjustments: state.lut ? [lutFromLegacy(state.lut)] : [],
-        masks: depth || named.some(isBehindSubject) ? [depthMaskFromLegacy(depth)] : [],
-        style: canvas.photo,
-        children: named.filter((layer) => !isFrameLayer(layer)).map((layer) => attachedFromLegacy(layer, frames, { blobs })),
-      })],
       legacyFrame: {
         layers: named.filter(isFrameLayer),
         order: named.map((layer) => layer.id),
         mockup: canvas.mockup,
         scrim: canvas.scrim,
       },
-    })],
+    },
   });
 }
 
