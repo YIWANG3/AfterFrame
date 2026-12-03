@@ -1,0 +1,288 @@
+// The crop panel's Reset is of what the crop panel sets: the ratio, the angle, the turns
+// and mirrors, and the crop. The margins with their background, the split and the LUT stay
+// as they are: they used to go with it, the LUT apart. It is one step, and none where there
+// is nothing to reset.
+
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const sharp = require("sharp");
+const { test, expect } = require("@playwright/test");
+const { launchApp, closeApp, closeEditor, openEditorOn, lacks } = require("./helpers/app");
+
+const W = 1200;
+const H = 800;
+const WHOLE = { cx: 0.5, cy: 0.5, w: 1, h: 1 };
+const OPENED = { aspectKey: "free", freeAngle: 0, quarterTurns: 0, flipX: false, flipY: false, crop: WHOLE };
+
+let ctx;
+let tmp;
+let fixturePath;
+const state = () => ctx.window.evaluate(() => window.__afterframeTest.getState());
+const split = () => ctx.window.evaluate(() => window.__afterframeTest.getSplitState());
+const lutState = () => ctx.window.evaluate(() => window.__afterframeTest.getLutState());
+const viewport = () => ctx.window.locator("[data-editor-viewport='true']");
+const button = (name) => ctx.window.getByRole("button", { name, exact: true });
+const edited = () => ctx.window.getByText("Edited", { exact: true });
+
+async function rendered() {
+  await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
+  return state();
+}
+
+// The edit, in what Reset is of and what it is not, and where the history is.
+async function edit() {
+  const s = await rendered();
+  const { aspectKey, count, rect } = await split();
+  const { lut } = await lutState();
+  return {
+    geometry: {
+      aspectKey: s.aspectKey, freeAngle: s.freeAngle, quarterTurns: s.quarterTurns, flipX: s.flipX, flipY: s.flipY, crop: s.crop,
+    },
+    kept: {
+      pad: s.canvasPad, bg: s.canvasBg, aspect: s.canvasAspect, photo: s.canvasPhoto, mockup: s.canvasMockup,
+      split: { aspectKey, count, rect }, lut,
+    },
+    zoom: s.imageZoom,
+    at: [s.historyIndex, s.historyLength],
+  };
+}
+
+async function pickTool(tool) {
+  await ctx.window.getByTestId(`tool-${tool}`).click();
+  await expect.poll(async () => (await state()).tool).toBe(tool);
+  return rendered();
+}
+
+// What a gesture leaves, one step further than before.
+async function step(gesture) {
+  const before = await rendered();
+  await gesture();
+  await expect.poll(async () => (await state()).historyIndex).toBe(before.historyIndex + 1);
+  return rendered();
+}
+
+async function drag(from, to) {
+  await ctx.window.mouse.move(from.x, from.y);
+  await ctx.window.mouse.down();
+  await ctx.window.mouse.move(to.x, to.y, { steps: 12 });
+  await ctx.window.mouse.up();
+}
+
+async function dragHandle(selector, dx, dy) {
+  const { x, y, width, height } = await ctx.window.locator(selector).boundingBox();
+  const at = { x: x + width / 2, y: y + height / 2 };
+  await drag(at, { x: at.x + dx, y: at.y + dy });
+}
+
+// In the crop tool, with the wheel over the photo.
+async function zoomIn() {
+  const { imageZoom, placement } = await rendered();
+  const at = await viewport().boundingBox();
+  await ctx.window.mouse.move(at.x + placement.centerX, at.y + placement.centerY);
+  await ctx.window.mouse.wheel(0, -60);
+  await expect.poll(async () => (await state()).imageZoom).toBeGreaterThan(imageZoom * 1.1);
+}
+
+// In the split tool: the region's corner dragged in.
+async function dragRegion() {
+  await expect(ctx.window.getByTestId("split-region")).toBeVisible();
+  const { width } = (await split()).rect;
+  await step(() => dragHandle('[data-testid="split-handle-se"]', -90, -45));
+  expect((await split()).rect.width).toBeLessThan(width - 0.05);
+}
+
+// In the frame tool: margins of the photo's colours, with its corners rounded.
+async function addMargins() {
+  await step(() => ctx.window.locator('[data-bg-mode="palette"]').click());
+  const { canvasPad, canvasPhoto } = await state();
+  expect(canvasPad.top).toBeGreaterThan(0);
+  expect(canvasPhoto.radius).toBeGreaterThan(0);
+}
+
+async function save(name) {
+  const file = path.join(tmp, name);
+  await ctx.window.evaluate((p) => window.__afterframeTest.saveAs(p), file);
+  await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);
+  // It says so, over the panel in a small window.
+  const dismiss = ctx.window.getByTestId("toast-card").getByRole("button", { name: "Dismiss" });
+  await expect.poll(async () => {
+    await dismiss.first().click({ timeout: 500 }).catch(() => {});
+    return dismiss.count();
+  }).toBe(0);
+  const { data, info } = await sharp(file).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  return { pixels: data, size: [info.width, info.height] };
+}
+
+test.beforeAll(async () => {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-crop-reset-"));
+  fixturePath = path.join(tmp, "ramps.jpg");
+  // Red says how far across the photo a pixel is, green how far down.
+  const pixels = Buffer.alloc(W * H * 3);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) pixels.set([20 + (215 * x) / W, 20 + (215 * y) / H, 128], (y * W + x) * 3);
+  }
+  await sharp(pixels, { raw: { width: W, height: H, channels: 3 } }).jpeg({ quality: 95 }).toFile(fixturePath);
+  ctx = await launchApp({ testName: "crop-reset" });
+  // In the catalog, so the editor may read it (it opens by path).
+  await ctx.window.evaluate((p) => window.mediaWorkspace.quickRegister(p, null), fixturePath);
+  await expect.poll(
+    () => ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p).then((d) => d?.asset_id || null), fixturePath),
+    { timeout: 10_000 },
+  ).toBeTruthy();
+  if (lacks("lut")) return;
+  const pack = path.join(tmp, "Reset Pack");
+  fs.mkdirSync(pack);
+  const rows = [];
+  for (const b of [1, 0]) for (const g of [1, 0]) for (const r of [1, 0]) rows.push(`${r} ${g} ${b}`);
+  fs.writeFileSync(path.join(pack, "Invert.cube"), `LUT_3D_SIZE 2\n${rows.join("\n")}\n`);
+  const { imported } = await ctx.window.evaluate((p) => window.mediaWorkspace.importLuts([p]), pack);
+  expect(imported).toHaveLength(1);
+});
+
+test.afterAll(async () => {
+  if (ctx) await closeApp(ctx.app, ctx.userDataDir);
+  if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test.beforeEach(async () => {
+  // The panel ratio is remembered: without the one another test picked.
+  await ctx.window.evaluate(() => localStorage.removeItem("afterframe.pref.split.aspect"));
+  await openEditorOn(ctx.window, fixturePath, "crop");
+  await expect.poll(async () => (await state()).tool).toBe("crop");
+});
+test.afterEach(() => closeEditor(ctx.window));
+
+test("the crop, the angle, the turns and mirrors go back; the margins, the split and the LUT stay; one undo brings it all back", async () => {
+  const opened = await edit();
+  expect([opened.geometry, opened.zoom]).toEqual([OPENED, 1]);
+
+  await pickTool("split");
+  await expect(ctx.window.getByTestId("split-region")).toBeVisible();
+  await step(() => button("1:1").click());
+  await dragRegion();
+
+  await pickTool("frame");
+  await addMargins();
+  await step(() => ctx.window.locator("[data-frame-aspect]").getByRole("button", { name: "9:16" }).click());
+
+  if (!lacks("lut")) {
+    await pickTool("lut");
+    await ctx.window.evaluate(() => window.__afterframeTest.refreshLuts());
+    await step(() => ctx.window.locator("[data-lut-cell][data-lut-group-key*='|'][data-lut-name='Invert']").click());
+    await expect.poll(async () => (await lutState()).gradedReady, { timeout: 15_000 }).toBe(true);
+  }
+
+  const { kept } = await edit();
+  expect(kept.split.aspectKey).toBe("1:1");
+  expect([kept.bg.mode, kept.aspect, kept.lut?.name]).toEqual(["palette", "9:16", lacks("lut") ? undefined : "Invert"]);
+  const whole = await save("whole.png");
+  expect(whole.size[0] / whole.size[1]).toBeCloseTo(9 / 16, 2);
+
+  await pickTool("crop");
+  await step(() => button("90° R").click());
+  await step(() => button("Flip H").click());
+  await step(() => button("4:5").click());
+  await step(async () => {
+    const ruler = await ctx.window.getByTestId("angle-ruler").boundingBox();
+    const zero = { x: ruler.x + ruler.width / 2, y: ruler.y + ruler.height / 2 };
+    // 600 px track over ±45°: +80 px is 12°.
+    await drag(zero, { x: zero.x + 80, y: zero.y });
+  });
+  await step(() => dragHandle('[data-crop-handle="se"]', -40, -50));
+  await zoomIn();
+  const before = await edit();
+  expect(before.geometry).toMatchObject({ aspectKey: "4:5", freeAngle: expect.closeTo(12, 0), quarterTurns: 1, flipX: true, flipY: false });
+  expect(before.geometry.crop.w).toBeLessThan(0.95);
+  expect(before.zoom).toBeGreaterThan(1);
+
+  await step(() => button("Reset").click());
+  const after = await edit();
+  expect(after).toEqual({ geometry: OPENED, kept, zoom: 1, at: [before.at[0] + 1, before.at[1] + 1] });
+  // The margins, the split and the LUT are edits still.
+  await expect(edited()).toHaveCount(1);
+
+  // It is there in the panels it was set in, and in the file. Looking is no step.
+  await pickTool("split");
+  await expect(ctx.window.getByTestId("split-region")).toBeVisible();
+  await expect(button("1:1")).toHaveClass(/bg-selected/);
+  await expect(ctx.window.getByTestId("split-count")).toHaveText(String(kept.split.count));
+  await pickTool("frame");
+  await expect(ctx.window.locator('[data-bg-mode="palette"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(ctx.window.locator("[data-frame-aspect]").getByRole("button", { name: "9:16" })).toHaveAttribute("aria-pressed", "true");
+  await pickTool("crop");
+  expect(await edit()).toEqual(after);
+  const reset = await save("reset.png");
+  expect(reset.size).toEqual(whole.size);
+  let worst = 0;
+  for (let i = 0; i < whole.pixels.length; i++) worst = Math.max(worst, Math.abs(whole.pixels[i] - reset.pixels[i]));
+  expect(worst).toBeLessThan(4);
+
+  await ctx.window.keyboard.press("ControlOrMeta+z");
+  await expect.poll(async () => (await state()).historyIndex).toBe(before.at[0]);
+  expect(await edit()).toEqual({ ...before, at: [before.at[0], after.at[1]] });
+  await ctx.window.keyboard.press("ControlOrMeta+Shift+z");
+  await expect.poll(async () => (await state()).historyIndex).toBe(after.at[0]);
+  expect(await edit()).toEqual(after);
+});
+
+test("on the geometry the photo was opened with, only the zoom goes back, and what can be redone stays", async () => {
+  await pickTool("frame");
+  await addMargins();
+  await pickTool("crop");
+  await step(() => button("90° R").click());
+  await ctx.window.keyboard.press("ControlOrMeta+z");
+  await expect.poll(async () => (await state()).quarterTurns).toBe(0);
+  await zoomIn();
+  const before = await edit();
+  expect(before.at).toEqual([1, 3]);
+
+  await expect(button("Reset")).toBeEnabled();
+  await button("Reset").click();
+  await expect.poll(async () => (await state()).imageZoom).toBe(1);
+  expect(await edit()).toEqual({ ...before, zoom: 1 });
+  await expect(edited()).toHaveCount(1);
+
+  await ctx.window.keyboard.press("ControlOrMeta+Shift+z");
+  await expect.poll(async () => (await state()).quarterTurns).toBe(1);
+});
+
+// Split makes its region anew for a photo turned since it was dragged, and that is no edit:
+// the step the photo is on still has the dragged one.
+test("a region that Split made anew is no step of Reset's", async () => {
+  await step(() => button("90° R").click());
+  await pickTool("split");
+  await dragRegion();
+  await pickTool("crop");
+  await step(() => button("90° L").click());
+  await pickTool("split");
+  await expect.poll(async () => (await split()).rect.width).toBeCloseTo(1, 2);
+  await pickTool("crop");
+  await zoomIn();
+  const before = await edit();
+  expect(before.geometry).toEqual(OPENED);
+  await button("Reset").click();
+  await expect.poll(async () => (await state()).imageZoom).toBe(1);
+  expect(await edit()).toEqual({ ...before, zoom: 1 });
+});
+
+// In one go, as a scroll is recorded only a moment after it rests.
+test("a scroll that moved the photo just before is a step of its own, which the undo goes back to", async () => {
+  await step(() => dragHandle('[data-crop-handle="se"]', -80, -60));
+  const cropped = await rendered();
+  const { panned, reset } = await ctx.window.evaluate(() => {
+    const stage = document.querySelector("[data-editor-viewport='true']");
+    stage.dispatchEvent(new WheelEvent("wheel", { deltaX: 30, bubbles: true, cancelable: true }));
+    const seen = window.__afterframeTest.getState();
+    [...document.querySelectorAll("button")].find((el) => el.textContent.trim() === "Reset").click();
+    return { panned: seen, reset: window.__afterframeTest.getState() };
+  });
+  expect(panned.crop.cx).toBeGreaterThan(cropped.crop.cx);
+  expect(panned.historyIndex).toBe(cropped.historyIndex);
+  expect(reset.crop).toEqual(WHOLE);
+  expect(reset.historyIndex).toBe(cropped.historyIndex + 2);
+  await rendered();
+  await ctx.window.keyboard.press("ControlOrMeta+z");
+  await expect.poll(async () => (await state()).historyIndex).toBe(cropped.historyIndex + 1);
+  expect((await rendered()).crop).toEqual(panned.crop);
+});

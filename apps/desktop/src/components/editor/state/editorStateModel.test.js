@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BASE_STATE, cloneState, stateEquals } from "./editorStateModel";
+import { BASE_STATE, cloneState, stateEquals, withGeometryOf } from "./editorStateModel";
 
 const HALF = { x: 0.25, y: 0, width: 0.5, height: 1 };
 const LEFT = { x: 0, y: 0, width: 0.5, height: 1 };
@@ -66,5 +66,58 @@ describe("the crop in the editor state", () => {
       expect(stateEquals(state, other), key).toBe(false);
       expect(stateEquals(other, state), key).toBe(false);
     }
+  });
+});
+
+describe("the geometry of another state", () => {
+  const OPENED = cloneState({ ...BASE_STATE, split: { ...BASE_STATE.split, aspectKey: "4:5" } });
+  // What Reset is not of, all of it other than what the photo was opened with.
+  const KEPT = {
+    canvas: {
+      pad: { top: 0.1, right: 0.1, bottom: 0.3, left: 0.1 },
+      bg: { mode: "gradient", gradient: { from: "#000000", to: "#ffffff", fromOpacity: 1, toOpacity: 1, angle: 90 } },
+      scrim: { mode: "solid", color: "#000000", opacity: 0.5, edge: "bottom", coverage: 0.4 },
+      aspect: "9:16",
+      photo: { radius: 15, shadow: 45 },
+      mockup: { id: "camera", fit: "cover", rotation: 0 },
+    },
+    split: { aspectKey: "1:1", custom: { width: 2, height: 1 }, count: 3, rect: LEFT, basis: BASIS, auto: false },
+    lut: { id: "L", name: "Warm", strength: 0.5 },
+  };
+  const GEOMETRY = { aspectKey: "1:1", freeAngle: 12, quarterTurns: 1, flipX: true, flipY: true, crop: { cx: 0.4, cy: 0.5, w: 0.3, h: 0.6 } };
+
+  it("is every slot of the state with the rest of it", () => {
+    expect([...Object.keys(GEOMETRY), ...Object.keys(KEPT)].sort()).toEqual(Object.keys(BASE_STATE).sort());
+  });
+
+  it("replaces the geometry and leaves the rest the same objects", () => {
+    const edited = { ...OPENED, ...GEOMETRY, ...KEPT };
+    const reset = withGeometryOf(edited, OPENED);
+    expect(reset).toEqual({ ...OPENED, ...KEPT });
+    for (const slot of Object.keys(KEPT)) expect(reset[slot], slot).toBe(KEPT[slot]);
+    expect(edited).toEqual({ ...OPENED, ...GEOMETRY, ...KEPT });
+  });
+
+  it("is a change by any one of its slots", () => {
+    for (const [slot, value] of Object.entries(GEOMETRY)) {
+      const edited = { ...OPENED, ...KEPT, [slot]: value };
+      const reset = withGeometryOf(edited, OPENED);
+      expect(reset, slot).not.toBe(edited);
+      expect(reset, slot).toEqual({ ...OPENED, ...KEPT });
+    }
+  });
+
+  it("gives back the state where it is that geometry already, whatever the rest", () => {
+    const edited = { ...OPENED, ...KEPT, crop: { ...OPENED.crop } };
+    expect(withGeometryOf(edited, OPENED)).toBe(edited);
+    expect(withGeometryOf(OPENED, OPENED)).toBe(OPENED);
+  });
+
+  // A RAW's other rendition can be of another shape: what the photo was opened with is
+  // its crop carried over then (useCarriedCrop), and no longer all of the picture.
+  it("is of the crop it was opened with, not of a whole one", () => {
+    const carried = { ...OPENED, crop: { cx: 0.5, cy: 0.5, w: 1, h: 0.96 } };
+    expect(withGeometryOf({ ...OPENED, ...GEOMETRY }, carried).crop).toEqual(carried.crop);
+    expect(withGeometryOf(OPENED, carried)).not.toBe(OPENED);
   });
 });
