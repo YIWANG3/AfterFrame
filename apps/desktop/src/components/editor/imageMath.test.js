@@ -2,11 +2,12 @@ import { describe, expect, it } from "vitest";
 import { createCenteredCrop } from "./cropMath";
 import {
   aspectRatioOf, CANVAS_ASPECTS, canvasShapeEquals, clampImagePlacement, displayScale, fitViewTransformToStage,
-  foldDisplayEdits, getBasePlacement, getImageRect, getNormalizedCrop, getOutputDimensions, getOutputView,
+  foldDisplayEdits, getBasePlacement, getContentDims, getImageRect, getNormalizedCrop, getOutputDimensions, getOutputView,
   getStageBounds, IDENTITY_VIEW_TRANSFORM, layersFromDisplay, layersToDisplay, outputShapeEquals, padEquals,
   resolveCanvasPad, transformOutputView,
 } from "./imageMath";
 import { LAYER_SIZE_FIELDS } from "./layerSizeFields";
+import { contentRect } from "./render/renderContent";
 
 // 2000×1000, cropped to 1200×600: the composed output with these margins is
 // 1200 + 0.4 × 600 = 1440 px wide, so a stored size is 2000 / 1440 as big there.
@@ -344,6 +345,17 @@ describe("the output", () => {
     expect(resolveCanvasPad({ ...NO_CANVAS, aspect: "1:1" }, 1000, 1000)).toEqual(NO_CANVAS.pad);
     expect(getOutputDimensions(photo, null, null)).toEqual(photo);
     expect(getOutputDimensions(photo, { bottom: 0.1 }, { x: 0, y: 0, width: 0.5, height: 1 })).toEqual({ width: 800, height: 1080 });
+  });
+
+  it("goes by the whole pixels of the crop that is cut out of the photo", () => {
+    expect(getContentDims(photo, null)).toEqual(photo);
+    for (const crop of [
+      { x: 0.1, y: 0, width: 0.625, height: 1 }, { x: 0.1313, y: 0.0777, width: 0.613, height: 0.557 }, { x: 0.5, y: 0.5, width: 1e-6, height: 1e-6 },
+    ]) {
+      const { width, height } = contentRect(crop, photo.width, photo.height);
+      expect(getContentDims(photo, crop)).toEqual({ width, height });
+      expect(getOutputDimensions(photo, null, crop)).toEqual({ width, height });
+    }
   });
 
   it("a crop of a canvas's ratio has no margins, though it is a pixel off it", () => {

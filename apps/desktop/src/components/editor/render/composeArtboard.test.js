@@ -52,7 +52,7 @@ function backgroundAsDrawn(ctx, bg, { W, H, source, short }) {
   if (mode === "blur" && source) {
     ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, W, H);
-    drawBlurredCover(ctx, source, undefined, W, H, bgBlurPx(bg, short), { brightness: 0.94 });
+    drawBlurredCover(ctx, source, W, H, bgBlurPx(bg, short), { brightness: 0.94 });
     return;
   }
   ctx.fillStyle = bg?.mode === "gradient" && bg.gradient

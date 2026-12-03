@@ -75,7 +75,7 @@ const view = (scale = 1, x = 0, y = 0) => ({
 const PALETTE = { top: "#112233", bottom: "#445566" };
 let paletteAsked;
 const plainOf = (key, photo = { width: 1000, height: 600, of: key }) => ({
-  key, tier: "preview", get: () => photo, palette: () => { paletteAsked += 1; return PALETTE; },
+  key, tier: "preview", lutId: null, get: () => photo, palette: () => { paletteAsked += 1; return PALETTE; },
 });
 
 let root;
@@ -300,10 +300,10 @@ it("tells the tests what is on it", async () => {
   await show();
   expect(handle.current.canvas).toBe(canvas);
   expect(handle.current.drawn()).toEqual({
-    key: "photo", tier: "preview", width: 1200, height: 1000, content: { x: 100, y: 100, width: 1000, height: 600 }, settled: true,
+    key: "photo", tier: "preview", lutId: null, width: 1200, height: 1000, content: { x: 100, y: 100, width: 1000, height: 600 }, settled: true,
   });
-  await show({ plain: { ...plainOf("sharp"), tier: "roi" } });
-  expect(handle.current.drawn()).toMatchObject({ key: "sharp", tier: "roi", settled: true });
+  await show({ plain: { ...plainOf("sharp"), tier: "roi", lutId: "lut" } });
+  expect(handle.current.drawn()).toMatchObject({ key: "sharp", tier: "roi", lutId: "lut", settled: true });
   await show({ plain: plainOf("next", null) }); // with none to draw it has the last
-  expect(handle.current.drawn()).toMatchObject({ key: "sharp", settled: false });
+  expect(handle.current.drawn()).toMatchObject({ key: "sharp", lutId: "lut", settled: false });
 });

@@ -64,7 +64,7 @@ afterEach(async () => {
 describe("what there is", () => {
   it("is nothing without a picture, nor closed", async () => {
     await show({ base: null });
-    expect(plain).toMatchObject({ key: null, layoutKey: null, tier: null, ready: false });
+    expect(plain).toMatchObject({ key: null, layoutKey: null, tier: null, lutId: null, ready: false });
     expect([plain.get(), plain.palette(), plain.layoutPlain(null, CROP, 0)]).toEqual([null, null, null]);
     await show({ base: picture("base"), open: false });
     expect(plain).toMatchObject({ key: null, ready: false });
@@ -113,6 +113,7 @@ describe("its functions", () => {
     await show();
     const { get, palette, layoutPlain } = plain;
     await show({ graded: picture("graded"), ...GRADED });
+    expect(plain.lutId).toBe("lut");
     expect([plain.get, plain.palette, plain.layoutPlain]).toEqual([get, palette, layoutPlain]);
     get();
     expect(drawn().slice(0, 2)).toEqual(["base", "graded"]);

@@ -22,7 +22,7 @@ import { useViewportWheel, wheelAction } from "./useViewportWheel";
 
 const transformedPreview = { width: 1600, height: 1000 };
 const placement = getBasePlacement({ width: 1440, height: 860 }, transformedPreview);
-const VIEWS = ["artboard", "content", "browse"];
+const VIEWS = ["artboard", "browse"];
 const HEIGHT = 860;
 const NOTCH = 1000; // more than one event's step
 

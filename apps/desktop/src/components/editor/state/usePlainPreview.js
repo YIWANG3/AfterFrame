@@ -13,6 +13,7 @@ import { previewContent, previewContentRect } from "../render/renderContent";
 // → key         what get() is of; null without a picture
 //   layoutKey   the same for layoutPlain: it stays while the sharp raster comes and goes
 //   tier        "roi" | "preview" | null
+//   lutId       the LUT it is under, null for none
 //   ready       there is a picture, and it is under the LUT that is chosen
 //   get()       the plain preview, for drawing at once: not to be kept nor drawn on.
 //               Null without a picture
@@ -64,6 +65,7 @@ export function usePlainPreview({
     key: plan?.key ?? null,
     layoutKey: plan?.layoutKey ?? null,
     tier: plan?.tier ?? null,
+    lutId: plan?.lutId ?? null,
     ready: !!plan && gradeCurrent,
     get, palette, layoutPlain,
   };

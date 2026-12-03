@@ -2,10 +2,9 @@
 // stage. The view is never part of the edit: nothing here is saved or undone.
 
 import {
-  canvasActive, canvasMockupAsset, CANVAS_SIDE_PADDING, fitViewTransformToStage, getImageRect, getNormalizedCrop,
+  canvasActive, CANVAS_SIDE_PADDING, fitViewTransformToStage, getImageRect, getNormalizedCrop,
   getOutputView, getStageBounds, IDENTITY_VIEW_TRANSFORM, MAX_IMAGE_ZOOM, outputShapeEquals, transformOutputView,
 } from "../imageMath";
-import { mockupHidesPhoto } from "../render/mockupLayout";
 import { clamp } from "../../../utils/math";
 
 //   workspace  the whole photo under the crop box (Crop)
@@ -13,21 +12,17 @@ import { clamp } from "../../../utils/math";
 //   browse     the whole photo, to pick from (Sticker, AI)
 //   artboard   the output: the cropped photo in its margins, if it has any
 //              (Text, Frame, LUT)
-//   content    the cropped photo alone: LUT, when the frame has a camera whose
-//              display stands in for the photo, as what is played back on it is
-//              not graded in the preview
-export function viewKind(tool, canvas) {
+export function viewKind(tool) {
   if (tool === "crop") return "workspace";
   if (tool === "split") return "split";
-  if (tool === "text" || tool === "frame") return "artboard";
-  if (tool === "lut") return canvasMockupAsset(canvas) && mockupHidesPhoto(canvas.mockup) ? "content" : "artboard";
+  if (tool === "text" || tool === "frame" || tool === "lut") return "artboard";
   return "browse";
 }
 
-// The kinds that show what is saved through a window as large as the crop; the
-// view transform moves and scales them on the stage.
+// The kind that shows what is saved, the photo through a window as large as the
+// crop; the view transform moves and scales it on the stage.
 export function isWindowView(kind) {
-  return kind === "artboard" || kind === "content";
+  return kind === "artboard";
 }
 
 // The kinds the view transform moves: there a drag on the picture, one with Space
@@ -37,7 +32,7 @@ export function movesView(kind) {
   return isWindowView(kind) || kind === "browse";
 }
 
-// Whether the window has the frame around it: its background, the photo's
+// Whether the frame is drawn, and the photo in it: its background, the photo's
 // corners and shadow, the camera. A photo style kept from when there were margins
 // is not drawn without them, as it is not saved.
 export function showsFrame(kind, canvas) {
@@ -45,11 +40,9 @@ export function showsFrame(kind, canvas) {
 }
 
 // The output view as the kind shows it, before the view transform; `rect` is what
-// is shown: the output, the photo alone, the whole photo.
+// is shown: the output, the whole photo.
 export function baseViewFor(kind, outputView) {
-  if (!outputView) return outputView;
-  if (kind === "content") return { ...outputView, rect: outputView.contentRect };
-  if (kind === "browse") return { ...outputView, rect: outputView.photoRect };
+  if (outputView && kind === "browse") return { ...outputView, rect: outputView.photoRect };
   return outputView;
 }
 

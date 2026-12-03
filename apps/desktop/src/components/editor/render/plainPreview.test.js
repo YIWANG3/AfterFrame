@@ -72,13 +72,13 @@ describe("planPlain", () => {
 
   it("shows no LUT that is not shown, at no strength, or graded of another picture", () => {
     const picked = { base: base(), graded: picture("graded"), strength: 0.5, ...GRADED };
-    const plain = planPlain({ base: picked.base }).key;
+    const { key: plain, lutId } = planPlain({ base: picked.base });
+    expect(lutId).toBe(null);
     expect(planPlain(picked).key).not.toBe(plain);
-    expect(planPlain({ ...picked, lutShown: false }).key).toBe(plain);
-    expect(planPlain({ ...picked, strength: 0 }).key).toBe(plain);
-    expect(planPlain({ ...picked, graded: null }).key).toBe(plain);
-    for (const [width, height] of [[1467, 2200], [2200, 1466], [2199, 1467]]) {
-      expect(planPlain({ ...picked, graded: picture("graded", width, height) }).key).toBe(plain);
+    expect(planPlain(picked).lutId).toBe("lut");
+    const otherSizes = [[1467, 2200], [2200, 1466], [2199, 1467]].map((size) => ({ graded: picture("graded", ...size) }));
+    for (const patch of [{ lutShown: false }, { strength: 0 }, { graded: null }, ...otherSizes]) {
+      expect(planPlain({ ...picked, ...patch })).toMatchObject({ key: plain, lutId: null });
     }
   });
 

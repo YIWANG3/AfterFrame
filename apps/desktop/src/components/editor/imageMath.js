@@ -135,9 +135,9 @@ export function outputShapeEquals(a, b) {
 }
 
 // The CONTENT the border wraps: the crop sub-rect when a crop is active, else
-// the full photo. Rounded the same way the save path rounds its export rect so
-// preview fractions and saved pixels share one basis.
-function getContentDims(transformedPreview, crop) {
+// the full photo. Rounded the same way the save path rounds its export rect
+// (renderContent.contentRect) so preview fractions and saved pixels share one basis.
+export function getContentDims(transformedPreview, crop) {
   const w = transformedPreview.width;
   const h = transformedPreview.height;
   if (!crop) return { width: w, height: h };

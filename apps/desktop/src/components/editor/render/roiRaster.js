@@ -1,6 +1,7 @@
 // The ROI raster: the part of the photo the crop keeps, drawn from the decoded
 // original. The editor's preview is the whole photo at 2200 px, so a tight crop
-// is left with few of its pixels; this is laid over it, sharp.
+// is left with few of its pixels; this is laid over it, sharp, and in a frame the
+// photo is cut out of it (plainPreview.js).
 //
 // It is cut out of the photo as decoded (S1 in shared/editGeometry.mjs): an
 // upright rectangle of its pixels, not turned, mirrored, straightened or graded.

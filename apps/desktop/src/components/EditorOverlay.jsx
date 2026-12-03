@@ -13,12 +13,11 @@ import TextCanvas from "./editor/TextCanvas";
 import { useFrameTool } from "./editor/state/useFrameTool";
 import { useFramePlacement } from "./editor/state/useFramePlacement";
 import { useEditorTestApi } from "./editor/editorTestApi";
-import { getSourceDimensions, buildTransformedCanvas, bgToCss } from "./editor/render/canvasHelpers";
+import { getSourceDimensions, buildTransformedCanvas } from "./editor/render/canvasHelpers";
 import { drawLayersOnCanvas } from "./editor/render/drawLayers";
-import { bgUsesPhoto, photoPalette, photoStyleCss } from "./editor/render/frameBackdrop";
+import { bgUsesPhoto, photoRadiusPx } from "./editor/render/frameBackdrop";
 import { paintRoi, roiRectInS2n } from "./editor/render/roiRaster";
-import FrameBackgroundCanvas from "./editor/components/FrameBackgroundCanvas";
-import MockupCanvas from "./editor/components/MockupCanvas";
+import ArtboardCanvas from "./editor/components/ArtboardCanvas";
 import { mockupHidesPhoto, mockupRotation } from "./editor/render/mockupLayout";
 import { templateLayoutUnit } from "./editor/render/frameRender";
 import { isUserTemplate } from "./editor/frameUserTemplates";
@@ -45,6 +44,7 @@ import { BASE_STATE, cloneState, stateEquals } from "./editor/state/editorStateM
 import { useEditorHistory } from "./editor/state/useEditorHistory";
 import { useEditorImage } from "./editor/state/useEditorImage";
 import { useRoiRaster } from "./editor/state/useRoiRaster";
+import { usePlainPreview } from "./editor/state/usePlainPreview";
 import { useEditorViewport } from "./editor/state/useEditorViewport";
 import { useEditorSave } from "./editor/state/useEditorSave";
 import { useCropTool } from "./editor/state/useCropTool";
@@ -80,6 +80,7 @@ import {
   canvasShapeEquals,
   displayScale,
   effectiveCanvasPad,
+  getContentDims,
   hasPad,
   layersToDisplay,
   layersFromDisplay,
@@ -137,6 +138,7 @@ export default function EditorOverlay({
   const imageCanvasRef = useRef(null);
   const roiCanvasRef = useRef(null);
   const roiPaintedRef = useRef(null); // what it shows, for the test api: { gradedId }
+  const artboardRef = useRef(null);
   const editorRootRef = useRef(null);
   const panelRef = useRef(null);
   const depthOverlayCanvasRef = useRef(null);
@@ -322,7 +324,7 @@ export default function EditorOverlay({
   }
 
   function getFitTransformForState(state) {
-    return fitTransformFor(viewKind(tool, state.canvas), state, { transformedPreview, viewportSize, placement });
+    return fitTransformFor(viewKind(tool), state, { transformedPreview, viewportSize, placement });
   }
 
   function resetViewToFit(state = editorStateRef.current) {
@@ -528,9 +530,9 @@ export default function EditorOverlay({
   const commitLayersCoalescedDisplay = (dl, sig) => commitLayersCoalesced(toStorage(dl), sig);
 
   // What the tool shows of the edit (editorView.js). Text, Frame and LUT show what
-  // is saved, the cropped content in its margins (LUT without the layers), through a
-  // clipping window; every other view is the plain crop-space photo.
-  const view = viewKind(tool, editorState.canvas);
+  // is saved, the cropped content in its margins (LUT without the layers); every
+  // other view is the plain crop-space photo.
+  const view = viewKind(tool);
   const baseView = baseViewFor(view, outputView);
 
   // Crop / transform tool — pointer interactions + commit ops. Owns
@@ -577,11 +579,10 @@ export default function EditorOverlay({
 
   // The camera the photo plays back on, when the frame has one.
   const mockupAsset = canvasMockupAsset(editorState.canvas);
-  // Fit the view where the kind of view changes (another tool, undo past a
-  // camera) and where the picture comes back (a RAW's other rendering). While
-  // rendering: the frame's background and camera draw in effects that run before
-  // this component's, and the size the view left behind gives them can be many
-  // times the stage's.
+  // Fit the view where the kind of view changes (another tool) and where the
+  // picture comes back (a RAW's other rendering). While rendering: the artboard is
+  // drawn in effects that run before this component's, and the size the view left
+  // behind gives it can be many times the stage's.
   const hasPicture = !!transformedPreview;
   const fitKey = `${view}|${hasPicture}`;
   const [fittedFor, setFittedFor] = useState(fitKey);
@@ -599,20 +600,20 @@ export default function EditorOverlay({
     ? { x: screenCropRect.x + screenCropRect.width / 2, y: screenCropRect.y + screenCropRect.height / 2 }
     : null;
   const windowView = isWindowView(view) ? screenOutputView : null;
+  // In a frame the photo is drawn with it, by the artboard.
   const framed = showsFrame(view, editorState.canvas);
-  // On a camera's "screen" the mockup draws the photo, on its display.
-  const mockupHasPhoto = !!(framed && mockupAsset && mockupHidesPhoto(editorState.canvas.mockup));
   // The draw effects below key on presence, not identity: imageRect is a
   // fresh object every render and windowView flips with the tool, which mounts
-  // another canvas. They draw before the paint: that one is never seen empty.
+  // another canvas, as the frame does, coming or going. They draw before the
+  // paint: that one is never seen empty.
   const windowActive = !!windowView;
   const hasImageRect = !!imageRect;
 
-  // The part of the photo the crop keeps, sharp, over the preview: that is all of
-  // the photo at 2200 px, so a tight crop of it is soft.
+  // The part of the photo the crop keeps, sharp, in place of the preview's: the
+  // preview is all of the photo at 2200 px, so a tight crop of it is soft.
   const roiBusy = viewPanning || !!activeInteraction;
   const { roi, frames } = useRoiRaster({
-    open, active: open && isWindowView(view) && !mockupHasPhoto, busy: roiBusy,
+    open, active: open && isWindowView(view), busy: roiBusy,
     source: sourceImage, previewSource, viewTransform, quarterTurns, flipX, flipY, freeAngle, normalizedCrop,
   });
 
@@ -626,13 +627,24 @@ export default function EditorOverlay({
     apply: applyState, record: recordState, pushToast,
   });
 
-  // The crop in the preview's pixels: what photo-made backgrounds sample.
-  const previewContentRect = useMemo(() => {
-    if (!transformedPreview) return null;
-    const W = transformedPreview.width, H = transformedPreview.height;
-    const c = normalizedCrop || { x: 0, y: 0, width: 1, height: 1 };
-    return { x: c.x * W, y: c.y * H, width: Math.max(1, c.width * W), height: Math.max(1, c.height * H) };
-  }, [transformedPreview, normalizedCrop]);
+  // The photo as it is seen, cropped, straightened and graded: what the artboard is
+  // drawn from.
+  const plain = usePlainPreview({
+    open, base: transformedPreview, graded: lutTool.gradedTransformed, gradedId: lutTool.gradedId,
+    gradedBytes: lutTool.gradedBytes, strength: lutTool.strength, lutShown: lutTool.shown, gradeCurrent: lutTool.gradeCurrent,
+    crop: normalizedCrop, freeAngle, roi, gradedRoi: lutTool.gradedRoi, frames,
+  });
+  // Its colours, for the Frame panel's swatch of them.
+  const { key: plainKey, palette: plainPalette } = plain;
+  const bgPalette = useMemo(
+    () => (tool === "frame" && plainKey ? plainPalette() : null),
+    [tool, plainKey, plainPalette],
+  );
+  // The size a template is laid out on.
+  const contentDims = useMemo(
+    () => (transformedPreview ? getContentDims(transformedPreview, normalizedCrop) : null),
+    [transformedPreview, normalizedCrop],
+  );
 
   // The feature modules' tool hooks by rail key, for the table-driven overlay
   // (each hook is called above by name — rules of hooks).
@@ -652,7 +664,7 @@ export default function EditorOverlay({
       context.drawImage(lutTool.gradedTransformed, 0, 0);
       context.globalAlpha = 1;
     }
-  }, [transformedPreview, hasImageRect, windowActive, lutTool.shown, lutTool.gradedTransformed, lutTool.strength]);
+  }, [transformedPreview, hasImageRect, windowActive, framed, lutTool.shown, lutTool.gradedTransformed, lutTool.strength]);
 
   // The raster over it, and which of the two is seen, in one go: the raster as long
   // as it is graded as the preview is, the preview wherever there is none. Under the
@@ -665,14 +677,13 @@ export default function EditorOverlay({
     const canvas = roiCanvasRef.current;
     const painted = !!canvas && roiReady && paintRoi(canvas, frames, roi, roiGraded?.canvas, lutTool.strength);
     roiPaintedRef.current = painted ? { gradedId: roiGraded?.id ?? null } : null;
-    // Inherited rather than "visible": the photo's window may be hidden.
     if (canvas) canvas.style.visibility = painted ? "" : "hidden";
     if (imageCanvasRef.current) imageCanvasRef.current.style.visibility = painted ? "hidden" : "";
     // Of the crop, `frames` only moves the raster (the JSX): what is drawn goes by
     // the turns and mirrors.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roi, roiReady, roiGraded, lutTool.strength, quarterTurns, flipX, flipY, windowActive, hasImageRect]);
-  const roiRect = roi && frames && windowView ? roiRectInS2n(frames, roi.box) : null;
+  }, [roi, roiReady, roiGraded, lutTool.strength, quarterTurns, flipX, flipY, windowActive, framed, hasImageRect]);
+  const roiRect = roi && frames && windowView && !framed ? roiRectInS2n(frames, roi.box) : null;
 
   // Paint the depth field into a display canvas with the SAME intrinsic dimensions
   // as the source canvas. This way the two canvases share identical
@@ -888,7 +899,7 @@ export default function EditorOverlay({
   async function relayoutCanvas(patch) {
     const s = editorStateRef.current;
     const tpl = currentPreset();
-    if (!tpl || !previewContentRect) {
+    if (!tpl || !contentDims) {
       recordCanvas(patch);
       return;
     }
@@ -898,7 +909,7 @@ export default function EditorOverlay({
     // photo's short edge.
     const unit = isUserTemplate(tpl) ? 1 : templateLayoutUnit(
       { ...tpl, canvas: { ...tpl.canvas, mockup: s.canvas?.mockup ?? undefined } },
-      previewContentRect.width, previewContentRect.height,
+      contentDims.width, contentDims.height,
     );
     const pad = Object.fromEntries(Object.entries(s.canvas?.pad || {}).map(([edge, v]) => [edge, (v || 0) / unit]));
     const res = await frameToolRef.current?.generatePresetLayers?.({
@@ -946,7 +957,7 @@ export default function EditorOverlay({
     imageRect, screenOutputRect, screenOutputView, viewTransform: shownTransform, placement, viewportSize,
     commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef,
     deleteLayer: handleDeleteLayer, moveLayer: handleMoveLayer, selectLayers, undo: handleUndo, redo: handleRedo,
-    lutTool, sourcePath, imageCanvasRef, roi, roiCanvasRef, roiPaintedRef, frames,
+    lutTool, sourcePath, imageCanvasRef, roi, roiCanvasRef, roiPaintedRef, frames, artboardRef,
     splitToolRef, splitDestRef, splitExportingRef, splitExportRef, saveBasePath,
   });
 
@@ -1150,28 +1161,19 @@ export default function EditorOverlay({
           <>
             {windowView ? (
               <>
-                {/* The output (Text, Frame, LUT): a clipping window showing the
-                    CROPPED photo, with a frame inset by the margins in a
-                    bg-filled output canvas — mirrors exactly what saveImage
-                    renders. */}
-                {!framed ? null : bgUsesPhoto(editorState.canvas?.bg) ? (
-                  <FrameBackgroundCanvas
+                {/* The output (Text, Frame, LUT). In a frame the artboard, drawn as
+                    saveImage renders it, and over it a window as large as the
+                    photo, to take hold of it by; without one, the CROPPED photo
+                    in that window, which clips it. */}
+                {framed && (
+                  <ArtboardCanvas
+                    ref={artboardRef}
                     rect={windowView.rect}
                     contentRect={windowView.contentRect}
                     bg={editorState.canvas?.bg}
                     photoStyle={editorState.canvas?.photo}
-                    userPad={editorState.canvas?.pad}
-                    source={transformedPreview}
-                    srcRect={previewContentRect}
-                  />
-                ) : (
-                  <div
-                    className="absolute"
-                    style={{
-                      left: `${windowView.rect.x}px`, top: `${windowView.rect.y}px`,
-                      width: `${windowView.rect.width}px`, height: `${windowView.rect.height}px`,
-                      background: bgToCss(editorState.canvas?.bg),
-                    }}
+                    mockup={mockupAsset ? editorState.canvas.mockup : null}
+                    plain={plain}
                   />
                 )}
                 <div
@@ -1180,8 +1182,10 @@ export default function EditorOverlay({
                   style={{
                     left: `${windowView.contentRect.x}px`, top: `${windowView.contentRect.y}px`,
                     width: `${windowView.contentRect.width}px`, height: `${windowView.contentRect.height}px`,
-                    ...(framed ? photoStyleCss(editorState.canvas?.photo, Math.min(windowView.contentRect.width, windowView.contentRect.height)) : {}),
-                    ...(mockupHasPhoto ? { visibility: "hidden" } : {}),
+                    // What the depth map is clipped to.
+                    borderRadius: framed
+                      ? `${photoRadiusPx(editorState.canvas?.photo, Math.min(windowView.contentRect.width, windowView.contentRect.height))}px`
+                      : undefined,
                     cursor: photoCursor,
                   }}
                   // In Text and Frame the layers' canvas is over it, with its own.
@@ -1192,16 +1196,18 @@ export default function EditorOverlay({
                     className="absolute inset-0"
                     style={freeAngle ? { transform: `rotate(${freeAngle}deg)` } : undefined}
                   >
-                    <canvas
-                      ref={imageCanvasRef}
-                      className="absolute block select-none"
-                      style={{
-                        left: `${windowView.photoRect.x - windowView.contentRect.x}px`,
-                        top: `${windowView.photoRect.y - windowView.contentRect.y}px`,
-                        width: `${windowView.photoRect.width}px`,
-                        height: `${windowView.photoRect.height}px`,
-                      }}
-                    />
+                    {!framed && (
+                      <canvas
+                        ref={imageCanvasRef}
+                        className="absolute block select-none"
+                        style={{
+                          left: `${windowView.photoRect.x - windowView.contentRect.x}px`,
+                          top: `${windowView.photoRect.y - windowView.contentRect.y}px`,
+                          width: `${windowView.photoRect.width}px`,
+                          height: `${windowView.photoRect.height}px`,
+                        }}
+                      />
+                    )}
                     {/* Its pixels, and whether it or the preview is seen, are the
                         layout effect's. */}
                     {roiRect && (
@@ -1227,21 +1233,13 @@ export default function EditorOverlay({
                           width: `${windowView.photoRect.width}px`,
                           height: `${windowView.photoRect.height}px`,
                           opacity: 0.7,
+                          // On a camera's "screen" the photo is not there to lie over.
+                          visibility: mockupAsset && mockupHidesPhoto(editorState.canvas.mockup) ? "hidden" : undefined,
                         }}
                       />
                     )}
                   </div>
                 </div>
-                {framed && mockupAsset && (
-                  <MockupCanvas
-                    rect={windowView.rect}
-                    contentRect={windowView.contentRect}
-                    spec={editorState.canvas.mockup}
-                    source={transformedPreview}
-                    srcRect={previewContentRect}
-                    freeAngle={freeAngle}
-                  />
-                )}
               </>
             ) : (
               /* Rotating image layer — only the image rotates */
@@ -1435,7 +1433,7 @@ export default function EditorOverlay({
                 canvasBg={editorState.canvas?.bg}
                 canvasAspect={editorState.canvas?.aspect ?? null}
                 canvasPhoto={editorState.canvas?.photo ?? null}
-                bgPalette={transformedPreview ? photoPalette(transformedPreview, previewContentRect) : null}
+                bgPalette={bgPalette}
                 onCanvasPad={(patch) => {
                   // Live (no history) while dragging the slider — keeps it smooth.
                   const s = editorStateRef.current;
@@ -1465,8 +1463,8 @@ export default function EditorOverlay({
                 onCanvasPhoto={applyCanvasPhoto}
                 onCanvasPhotoCommit={() => recordState(editorStateRef.current)}
                 canvasMockup={mockupAsset ? editorState.canvas.mockup : null}
-                mockupRotation={mockupAsset && previewContentRect
-                  ? mockupRotation(mockupAsset, editorState.canvas.mockup, previewContentRect.width, previewContentRect.height)
+                mockupRotation={mockupAsset && contentDims
+                  ? mockupRotation(mockupAsset, editorState.canvas.mockup, contentDims.width, contentDims.height)
                   : 0}
                 onCanvasMockup={changeMockup}
                 mockupMissing={frameTool.mockupMissing}

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   averageBlocks, bgBlurPx, bgUsesPhoto, colorDelta, dominantColor, drawCanvasBackground, mixedPalette, paletteFromPixels,
-  photoPalette, photoRadiusPx, photoShadow, photoStyleCss, textBgRadius, vividHex,
+  photoPalette, photoRadiusPx, photoShadow, textBgRadius, vividHex,
 } from "./frameBackdrop";
 import { aspectRatioOf, canvasActive, resolveCanvasPad } from "../imageMath";
 import { recorder } from "./testing/recordingContext";
@@ -223,14 +223,14 @@ describe("photoPalette", () => {
     expect(photoPalette(null)).toEqual({ top: "#888888", bottom: "#444444" });
   });
 
-  it("is what the background takes, of the cut it is given", () => {
+  it("is what the background takes, of the photo it is given", () => {
     stubCanvas();
     const source = photo();
     const stops = [];
     const ctx = { createLinearGradient: () => ({ addColorStop: (_, colour) => stops.push(colour) }), fillRect() {} };
-    drawCanvasBackground(ctx, { mode: "palette" }, { W: 10, H: 10, source, srcRect: top, short: 10 });
+    drawCanvasBackground(ctx, { mode: "palette" }, { W: 10, H: 10, source, short: 10 });
     const css = (hex) => `rgba(${rgbOf(hex).join(",")},1)`;
-    const palette = photoPalette(source, top);
+    const palette = photoPalette(source);
     expect(stops).toEqual([css(palette.top), css(palette.bottom)]);
   });
 });
@@ -364,13 +364,14 @@ describe("the photo's corners and shadow", () => {
     expect(photoRadiusPx(null, 1000)).toBe(0);
   });
 
-  it("has no shadow at zero and the same numbers for canvas and CSS", () => {
+  it("has no shadow at zero, and one that scales with the short edge", () => {
     expect(photoShadow({ shadow: 0 }, 1000)).toBeNull();
+    expect(photoShadow(null, 1000)).toBeNull();
     const sh = photoShadow({ shadow: 100 }, 1000);
+    expect(sh.color).toBe("rgba(0,0,0,0.650)");
     expect(sh.blur).toBeCloseTo(90);
-    const css = photoStyleCss({ radius: 10, shadow: 100 }, 1000);
-    expect(parseFloat(css.borderRadius)).toBeCloseTo(10);
-    expect(css.boxShadow).toBe(`0 ${sh.offsetY}px ${sh.blur}px ${sh.color}`);
+    expect(sh.offsetY).toBeCloseTo(25);
+    expect(photoShadow({ shadow: 100 }, 500)).toEqual({ color: sh.color, blur: sh.blur / 2, offsetY: sh.offsetY / 2 });
   });
 });
 

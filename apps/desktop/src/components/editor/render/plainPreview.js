@@ -72,18 +72,20 @@ function roiParts({ roi, gradedRoi, grade, frames, crop, freeAngle }) {
 //                     or zooming the view leaves it alone
 //   layoutKey         the same of the preview's own, whatever the raster does
 //   tier              "roi" or "preview"
+//   lutId             the LUT it is under, null for none
 export function planPlain({
   base, graded = null, gradedId = null, gradedBytes = null, strength = 1, lutShown = false,
   crop = null, freeAngle = 0, roi = null, gradedRoi = null, frames = null,
 }) {
   if (!base) return null;
   const lut = lutShown && strength > 0 && graded && graded.width === base.width && graded.height === base.height;
+  const lutId = lut ? gradedId : null;
   const grade = lut ? `${gradedId}:${gradedBytes}` : null;
-  const tier = pickTier({ roi: frames && roi, lutId: lut ? gradedId : null, gradedRoi });
+  const tier = pickTier({ roi: frames && roi, lutId, gradedRoi });
   const preview = previewParts({ base, graded, grade, crop, freeAngle });
   const shown = tier === "roi" ? roiParts({ roi, gradedRoi, grade, frames, crop, freeAngle }) : preview;
   const keyOf = (parts) => (grade ? `${parts.graded.key}|${strength}` : `${parts.base.key}|none`);
-  return { tier, key: keyOf(shown), layoutKey: keyOf(preview), strength, shown, preview };
+  return { tier, lutId, key: keyOf(shown), layoutKey: keyOf(preview), strength, shown, preview };
 }
 
 // Cuts made so far, and one mix of two: what makes a step of the strength slider one
