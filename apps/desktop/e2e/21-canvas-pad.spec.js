@@ -209,7 +209,7 @@ test.describe("Canvas margin (pad) save", () => {
   });
 
   // Recording the same state twice must not burn an undo step (idle blur /
-  // repeated commit dedup in useEditorHistory.record).
+  // repeated commit dedup in useEditDocument.record).
   test("recording an identical state does not append a duplicate history entry", async () => {
     await window.evaluate(() => window.__afterframeTest.setPad({}));
     const len0 = await window.evaluate(() => window.__afterframeTest.getState().historyLength);

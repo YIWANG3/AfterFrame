@@ -1,6 +1,6 @@
 // How the editor looks at the edit: none of it is saved, or makes the photo edited.
 //   cropView      { zoom } of the crop tool. The history keeps the zoom a crop was
-//                 made at beside it (useEditorHistory); a zoom alone is no step.
+//                 made at beside it (doc/editHistory.js); a zoom alone is no step.
 //   artboardView  the zoom and the pan of the composed output, as a transform of it
 //                 fitted to the window
 //

@@ -1,6 +1,7 @@
 // The split tool on the editor's own history: what an undo leaves of the
 // region, and what counts as an edit.
 
+import { useLayoutEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // There is no DOM here, so no React to render with. These are the hooks the
@@ -52,9 +53,9 @@ vi.mock("react", async (original) => ({ ...(await original()), ...react.hooks })
 
 import { getBasePlacement, getNormalizedCrop } from "../imageMath";
 import { carryCrop, centreTurn, cropFromScreen, panCrop, screenCrop } from "./cropGestures";
-import { BASE_STATE, cloneState, stateEquals } from "./editorStateModel";
+import { BASE_STATE, stateEquals } from "./editorStateModel";
 import { useCarriedCrop } from "./useCarriedCrop";
-import { useEditorHistory } from "./useEditorHistory";
+import { useEditDocument } from "./useEditDocument";
 import { useEditorView } from "./useEditorView";
 import { useSplitTool } from "./useSplitTool";
 
@@ -81,28 +82,31 @@ function openEditor(photo = PHOTO, viewport = VIEWPORT) {
     .map((preview) => ({ preview, placement: getBasePlacement(viewport, preview) }));
   let source = photo;
   let views = viewsOf(photo);
+  const photoNow = () => ({ s1: { w: source.width, h: source.height }, source: null });
   let tool = "crop";
   let now;
   const Editor = () => {
-    const history = useEditorHistory(useEditorView());
-    const { editorState, editorStateRef, apply, record, commitCurrent, mapHistory } = history;
+    const edits = useEditDocument(useEditorView());
+    const { editorState, editorStateRef, apply, record, commitCurrent, mapHistory, baseSnapshotRef, setPhoto } = edits;
     const { preview, placement } = views[editorState.quarterTurns % 2];
     const carried = useCarriedCrop({ previewSource: source, editorStateRef, apply, mapHistory });
+    useLayoutEffect(() => {
+      if (baseSnapshotRef.current) setPhoto(photoNow());
+    }, [source]); // eslint-disable-line react-hooks/exhaustive-deps
     const split = useSplitTool({
       active: tool === "split", previewSource: source, transformedPreview: preview, placement, sourceDims: preview,
       normalizedCrop: getNormalizedCrop(editorState),
       editorState, editorStateRef, pointFromClient: (x, y) => ({ x, y }),
       apply, record, commitCurrent,
     });
-    return { ...history, split, carried };
+    return { ...edits, split, carried };
   };
   const render = () => { now = react.render(Editor); };
   const run = (act) => { act(now); render(); };
-  const seed = () => run(({ baseSnapshotRef, syncHistory, record, carried }) => {
-    baseSnapshotRef.current = cloneState(BASE_STATE);
-    syncHistory([], -1);
-    record(baseSnapshotRef.current);
-    carried.begin(source);
+  const seed = () => run((e) => {
+    e.end();
+    e.seed(BASE_STATE, photoNow());
+    e.carried.begin(source);
   });
   render();
   seed();

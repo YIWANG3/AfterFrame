@@ -41,8 +41,8 @@ import { Panel as LutPanel, useTool as useLutTool, useLutSource } from "../../fe
 // through the tool table (manifest `editorTool.overlay`).
 import { Panel as StickerPanel, useTool as useStickerTool } from "../../features/sticker/renderer/index.js";
 import { editorToolFeatures } from "../../features/index.js";
-import { BASE_STATE, cloneState, stateEquals, withGeometryOf } from "./editor/state/editorStateModel";
-import { useEditorHistory } from "./editor/state/useEditorHistory";
+import { BASE_STATE, stateEquals, withGeometryOf } from "./editor/state/editorStateModel";
+import { useEditDocument } from "./editor/state/useEditDocument";
 import { useEditorView } from "./editor/state/useEditorView";
 import { useEditorImage } from "./editor/state/useEditorImage";
 import { useRoiRaster } from "./editor/state/useRoiRaster";
@@ -145,13 +145,15 @@ export default function EditorOverlay({
   // Unified undo/redo: ONE timeline over both the transform state AND the layer
   // stack, so Cmd+Z and every panel Undo button reverse the same last action.
   const {
+    edit, editRef,
     editorState, editorStateRef,
     layers, layersRef,
     history, historyIndex, historyRef, historyIndexRef, baseSnapshotRef,
-    syncHistory, mapHistory, apply: applyState, applyLayers, record: recordState, commitCurrent,
+    end: endEdit, seed: seedEdit, setPhoto: setEditedPhoto, getProblems: getDocumentProblems,
+    mapHistory, apply: applyState, applyLayers, record: recordState, commitCurrent,
     commitLayers, commitLayersCoalesced, flushLayerCommit,
     undo: rawHandleUndo, redo: rawHandleRedo,
-  } = useEditorHistory(editorView);
+  } = useEditDocument(editorView);
   const [spacePressed, setSpacePressed] = useState(false);
   const [viewPanning, setViewPanning] = useState(false); // for the cursor, and what waits for its end
   const [tool, setTool] = useState("crop");
@@ -301,13 +303,6 @@ export default function EditorOverlay({
     setSelectedIds(new Set());
     clearSceneDepth();
   }
-  // Hard reset (new image): clear layers live; the history itself is wiped by
-  // the surrounding syncHistory([], -1) + re-seeded by the initial snapshot
-  // effect. The depth is the photo's own: useSceneDepth has the new one's, or none.
-  function layerResetHard() {
-    applyLayers([]);
-    setSelectedIds(new Set());
-  }
 
   function currentLayerHead() {
     return layersRef.current || [];
@@ -448,7 +443,7 @@ export default function EditorOverlay({
   }
 
   // Reset editor state for a new source image (the image load itself lives in
-  // useEditorImage, its depth in useSceneDepth).
+  // useEditorImage; its depth, the new photo's own or none, in useSceneDepth).
   const resetItemRef = useRef(null);
   useEffect(() => {
     if (!open) resetItemRef.current = null; // a reopened editor starts fresh
@@ -463,15 +458,12 @@ export default function EditorOverlay({
     setSplitDirSeen(null);
     const splitDir = splitDirPref;
     if (splitDir) void dirExists(splitDir).then((found) => { if (active && found) setSplitDirSeen(splitDir); });
-    baseSnapshotRef.current = null;
-    flushLayerCommit(); // drop any pending layer scrub before wiping history
     zoomSliderFromRef.current = null; // a slider drag cut off by closing does not carry over
     bgLiveRef.current = false;
     carriedCrop.end();
-    syncHistory([], -1);
-    applyState(BASE_STATE, { zoom: 1 });
+    endEdit();
     setArtboardView(IDENTITY_VIEW_TRANSFORM); // review F7: don't carry a stale fit across photos
-    layerResetHard();
+    setSelectedIds(new Set());
 
     return () => {
       active = false;
@@ -492,15 +484,26 @@ export default function EditorOverlay({
 
   const carriedCrop = useCarriedCrop({ previewSource, editorStateRef, apply: applyState, mapHistory });
 
+  // What the document is of: the photo itself, whatever file its pixels are read from,
+  // and the full size of the rendition that is edited.
+  function editedPhoto() {
+    const { width, height } = getSourceDimensions(sourceImage);
+    return { s1: { w: width, h: height }, source: { assetId: item?.asset_id ?? null, path: saveBasePath } };
+  }
+
   // Once there is a photo and a stage to put it on, what it opens with is recorded,
   // the first step of the history and what Edited and Reset go by.
   useEffect(() => {
     if (!transformedPreview || !placement || baseSnapshotRef.current) return;
-    const initial = createInitialSnapshot();
-    baseSnapshotRef.current = cloneState(initial);
-    recordState(initial, { zoom: 1 });
+    seedEdit(createInitialSnapshot(), editedPhoto());
     carriedCrop.begin(previewSource);
   }, [placement, transformedPreview]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Another rendition of it (the LUT tool's own render of a RAW), in the commit that
+  // shows it, as useCarriedCrop does.
+  useLayoutEffect(() => {
+    if (baseSnapshotRef.current && sourceImage) setEditedPhoto(editedPhoto());
+  }, [sourceImage]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The margins as laid out: the user's, widened to the canvas ratio.
   const layoutPad = useMemo(
@@ -977,7 +980,8 @@ export default function EditorOverlay({
   useEditorTestApi(open, {
     executeSaveRef, previewSource, resetItemRef, itemKey, baseSnapshotRef, sourceImageRef,
     addTextLayer, commitLayers, adoptDepthField, layers, tool, setTool,
-    editorState, editorStateRef, layersRef, cropView, cropViewRef, setCropView,
+    edit, editRef, getDocumentProblems,
+    editorState, editorStateRef, layersRef, cropView, cropViewRef, setCropView, artboardView,
     cropRect, displayLayers, selectedIds, historyIndexRef, historyRef,
     imageRect, screenOutputRect, screenOutputView, viewTransform: shownTransform, placement, viewportSize,
     commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef,

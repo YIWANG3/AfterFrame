@@ -14,8 +14,7 @@ export function cloneLayers(layers) {
 
 // Value equality for a layer array. Reference-equal short-circuits (the common
 // case when only the transform changed); otherwise a per-layer compare. Runs
-// at commit time (not per drag frame) and in the e2e backdoor's wait before a
-// save (editorTestApi.js), so the stringify fallback is fine.
+// at commit time (not per drag frame), so the stringify fallback is fine.
 export function layersEqual(a, b) {
   if (a === b) return true;
   if (!a || !b || a.length !== b.length) return false;

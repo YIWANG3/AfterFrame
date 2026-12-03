@@ -1,6 +1,6 @@
 // Text tool — selection + clipboard + layer CRUD actions. Owns which layers are
 // selected and the copy/paste clipboard; the layer STACK + undo/redo live in
-// the unified useEditorHistory (commit is its commitLayers). Layer CRUD here
+// the unified history, useEditDocument (commit is its commitLayers). Layer CRUD here
 // commits a single history entry. Extracted from EditorOverlay (Phase 3b).
 
 import { useEffect, useRef, useState } from "react";

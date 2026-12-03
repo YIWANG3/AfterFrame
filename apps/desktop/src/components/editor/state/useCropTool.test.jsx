@@ -3,7 +3,7 @@
 // that did not get to its end, and a window made another size or another rendition of
 // the photo in the middle of one.
 
-import { act, StrictMode, useMemo } from "react";
+import { act, StrictMode, useLayoutEffect, useMemo } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -20,7 +20,7 @@ import {
 import { BASE_STATE, stateEquals } from "./editorStateModel";
 import { useCarriedCrop } from "./useCarriedCrop";
 import { useCropTool } from "./useCropTool";
-import { useEditorHistory } from "./useEditorHistory";
+import { useEditDocument } from "./useEditDocument";
 import { useEditorView } from "./useEditorView";
 
 const viewportSize = { width: 1440, height: 860 };
@@ -99,23 +99,33 @@ describe("commitTransform", () => {
 
 // On the editor's own history, with the hooks as the editor calls them.
 const transformed = { ...previewSource };
+const photoOf = ({ width, height }) => ({ s1: { w: width, h: height }, source: null });
 function Editor({ open, size = viewportSize, source = previewSource }) {
   const view = useEditorView();
-  const history = useEditorHistory(view);
-  const { editorState: { quarterTurns }, editorStateRef, apply, record, layersRef, mapHistory } = history;
+  const edits = useEditDocument(view);
+  const { editorState: { quarterTurns }, editorStateRef, apply, record, layersRef, mapHistory, baseSnapshotRef, setPhoto } = edits;
   const transformedPreview = useMemo(() => source && turnedSize({ quarterTurns }, source), [source, quarterTurns]);
   const carried = useCarriedCrop({ previewSource: source, editorStateRef, apply, mapHistory });
+  useLayoutEffect(() => {
+    if (baseSnapshotRef.current && source) setPhoto(photoOf(source));
+  }, [source]); // eslint-disable-line react-hooks/exhaustive-deps
   const crop = useCropTool({
     open, previewSource: source, transformedPreview, viewportSize: size, placement: getBasePlacement(size, transformedPreview),
     viewportRef: { current: null }, editorStateRef, cropViewRef: view.cropViewRef, setCropView: view.setCropView,
     pointFromClient: (x, y) => ({ x, y }), apply, record, layersRef,
     commitCurrent: () => {
       calls.push("commit");
-      history.commitCurrent();
+      edits.commitCurrent();
     },
   });
-  result = { ...crop, ...history, ...view, carried };
+  result = { ...crop, ...edits, ...view, carried };
   return null;
+}
+// A photo just opened, as the editor seeds it, and zoomed in on.
+function seedAt(zoom, first, source = previewSource) {
+  result.end();
+  result.seed(first, photoOf(source));
+  if (zoom !== 1) result.setCropView({ zoom });
 }
 const pointer = (x, y) => ({ pointerId: 1, clientX: x, clientY: y, currentTarget: {}, preventDefault() {}, stopPropagation() {} });
 
@@ -125,11 +135,7 @@ for (const mode of ["plain", "StrictMode"]) {
       const editor = <Editor open={open} />;
       root.render(mode === "StrictMode" ? <StrictMode>{editor}</StrictMode> : editor);
     });
-    // A photo just opened, as the editor seeds it.
-    const seed = (patch) => act(() => {
-      result.syncHistory([], -1);
-      result.record({ ...state, ...patch }, { zoom: ZOOM });
-    });
+    const seed = (patch) => act(() => seedAt(ZOOM, { ...state, ...patch }));
     const now = () => ({
       edit: result.editorStateRef.current, shown: result.editorState, length: result.history.length, index: result.historyIndex,
     });
@@ -220,10 +226,7 @@ for (const mode of ["plain", "StrictMode"]) {
   // A photo opened and cropped, two steps.
   function open(patch = {}) {
     show(viewportSize);
-    act(() => {
-      result.syncHistory([], -1);
-      result.record(BASE_STATE, { zoom: 1 });
-    });
+    act(() => seedAt(1, BASE_STATE));
     act(() => result.record({ ...state, ...patch }, { zoom: ZOOM }));
     calls.length = 0;
   }
@@ -374,8 +377,7 @@ for (const mode of ["plain", "StrictMode"]) {
       show(viewportSize, EMBEDDED);
       act(() => {
         result.carried.end();
-        result.syncHistory([], -1);
-        result.record(BASE_STATE, { zoom: 1 });
+        seedAt(1, BASE_STATE, EMBEDDED);
         result.carried.begin(EMBEDDED);
       });
       act(() => result.record(SMALL_SQUARE, { zoom: ZOOM }));

@@ -11,7 +11,7 @@ import { BASE_STATE } from "./editorStateModel";
 import { fitTransformFor, placeEdit } from "./editorView";
 import { useArtboardFit } from "./useArtboardFit";
 import { useCarriedCrop } from "./useCarriedCrop";
-import { useEditorHistory } from "./useEditorHistory";
+import { useEditDocument } from "./useEditDocument";
 import { useEditorView } from "./useEditorView";
 import { useEditorViewport } from "./useEditorViewport";
 
@@ -56,8 +56,8 @@ async function rest() {
 
 function Editor({ source, kind }) {
   const view = useEditorView();
-  const history = useEditorHistory(view);
-  const { editorState, editorStateRef, apply, mapHistory } = history;
+  const edits = useEditDocument(view);
+  const { editorState, editorStateRef, apply, mapHistory } = edits;
   const { quarterTurns } = editorState;
   const transformedPreview = useMemo(() => source && turnedSize({ quarterTurns }, source), [source, quarterTurns]);
   const viewport = useEditorViewport({ open: true, transformedPreview, editorState, kind, cropZoom: view.cropView.zoom });
@@ -70,7 +70,7 @@ function Editor({ source, kind }) {
   useLayoutEffect(() => {
     commits.push({ turn, rect: outputView && transformOutputView(outputView, view.artboardView).rect });
   });
-  editor = { ...view, ...history, ...viewport, carried };
+  editor = { ...view, ...edits, ...viewport, carried };
   return <div ref={viewport.viewportRef} />;
 }
 const show = (source = EMBEDDED, kind = "artboard") => root.render(<Editor source={source} kind={kind} />);

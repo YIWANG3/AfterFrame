@@ -1,13 +1,17 @@
 // What the test backdoor says is on screen: the photo through its window, with the
-// sharp raster over it or without, or the artboard, in a frame; and where the crop is.
+// sharp raster over it or without, or the artboard, in a frame; where the crop is; and
+// the edit there is.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { validateDoc } from "../../../shared/editDocument.mjs";
 import { geometryFromLegacy, makeFrames } from "../../../shared/editGeometry.mjs";
+import { createEditHistory } from "./doc/editHistory";
 import { buildEditorTestApi } from "./editorTestApi";
 import { getBasePlacement } from "./imageMath";
 import { roiRectInS2n } from "./render/roiRaster";
 import { editOf, screenCrop } from "./state/cropGestures";
 import { BASE_STATE } from "./state/editorStateModel";
+import { createDefaultLayer } from "./textState";
 
 // A canvas on the page that says which of its pixels is read: [its name, x, y].
 let reads;
@@ -173,18 +177,88 @@ describe("the crop", () => {
     expect(opened({ resetItemRef: ref(6) }).getEditReady()).toBe(false);
   });
 
-  it("waitForRender waits for a zoom, as for an edit", async () => {
-    const view = { zoom: 2 };
-    const bag = { cropView: { zoom: 1 }, cropViewRef: ref(view) };
+  it.each(["cropView", "edit"])("waitForRender waits for it to be rendered: %s", async (what) => {
+    const [view, edit] = [{ zoom: 2 }, { doc: {} }];
+    const bag = { edit, editRef: ref(edit), cropView: view, cropViewRef: ref(view) };
+    const now = bag[what];
+    bag[what] = { ...now }; // the one before, of the same value
     let done = false;
-    const api = buildEditorTestApi({ lutTool: { testApi: {} }, stickerTool: { testApi: {} } }, () => ({
-      editorState: STATE, editorStateRef: ref(STATE), layers: [], layersRef: ref([]), ...bag,
-    }));
+    const api = buildEditorTestApi({ lutTool: { testApi: {} }, stickerTool: { testApi: {} } }, () => bag);
     const waited = api.waitForRender().then(() => { done = true; });
     await new Promise((resolve) => { setTimeout(resolve, 30); });
     expect(done).toBe(false);
-    bag.cropView = view;
+    bag[what] = now;
     await waited;
     expect(done).toBe(true);
+  });
+});
+
+describe("the edit", () => {
+  const FULL = { width: 6048, height: 4024 };
+  const PREVIEW = { width: 2200, height: 1464 };
+  const STATE = { ...BASE_STATE, quarterTurns: 1, freeAngle: 3, crop: { cx: 0.4, cy: 0.55, w: 0.3, h: 0.5 } };
+  // The editor on a photo, with its handles on the edit.
+  function opened(patch = {}) {
+    let view = { zoom: 1 };
+    const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } });
+    edits.setPhoto({ s1: { w: FULL.width, h: FULL.height }, source: { assetId: 7, path: "/a.jpg" } });
+    edits.setBaseline(BASE_STATE);
+    edits.record(BASE_STATE);
+    const api = buildEditorTestApi({
+      lutTool: { testApi: {} }, stickerTool: { testApi: {} },
+      editRef: { get current() { return edits.live; } }, editorStateRef: { get current() { return edits.state; } },
+      cropViewRef: { get current() { return view; } }, getDocumentProblems: () => edits.problems,
+      sourceImageRef: ref({ naturalWidth: FULL.width, naturalHeight: FULL.height, width: 9, height: 9 }), previewSource: PREVIEW,
+      tool: "text", selectedIds: new Set(["a"]), viewportSize: { width: 1440, height: 860 }, artboardView: { scale: 2, x: 3, y: 4 }, ...patch,
+    });
+    return { edits, api };
+  }
+
+  it("is the document as it is now, a copy of it", () => {
+    const { edits, api } = opened();
+    edits.record(STATE);
+    edits.commitLayers([createDefaultLayer({ id: "a", text: "a" })]);
+    const now = structuredClone(edits.live.doc);
+    const doc = api.getDocument();
+    expect(doc).toEqual(now);
+    expect(validateDoc(doc, { transition: true })).toEqual([]);
+    const [board] = doc.artboards;
+    expect(board.children[0].children.map(({ id }) => id)).toEqual(["a"]);
+    board.children.length = 0;
+    expect(api.getDocument()).toEqual(now);
+  });
+
+  it("has what is wrong with its steps, a copy of it", () => {
+    const { edits, api } = opened();
+    expect(api.getDocumentProblems()).toEqual([]);
+    edits.record({ ...BASE_STATE, freeAngle: 7 }); // the whole box, past the photo
+    const problems = api.getDocumentProblems();
+    expect(problems).toEqual([{ code: "crop-fits", path: expect.any(String) }]);
+    problems.length = 0;
+    expect(api.getDocumentProblems()).toHaveLength(1);
+  });
+
+  it("is looked at as the view says, which is of the moment", () => {
+    const { edits, api } = opened();
+    edits.apply(STATE, { zoom: 1.5 });
+    expect(api.getView()).toEqual({
+      tool: "text", selection: ["a"], viewport: { w: 1440, h: 860 },
+      cropView: { zoom: 1.5, center: { x: 0.4, y: 0.55 } }, artboardView: { scale: 2, x: 3, y: 4 },
+    });
+  });
+
+  it("has its spaces in the px of the preview and of the full picture", () => {
+    const { edits, api } = opened();
+    edits.apply(STATE);
+    const normalizedCrop = { x: 0.4 - 0.15, y: 0.55 - 0.25, width: 0.3, height: 0.5 };
+    const of = (s1) => makeFrames(geometryFromLegacy({ ...STATE, normalizedCrop }), { s1 });
+    for (const [rendition, { width, height }] of [["preview", PREVIEW], ["full", FULL]]) {
+      const there = api.getFrames(rendition);
+      expect(there.s1).toEqual({ w: width, h: height });
+      const [got, expected] = [there, of({ w: width, h: height })].map((one) => one.P("S3n", "S1")([0.2, 0.9]));
+      for (const i of [0, 1]) expect(got[i]).toBeCloseTo(expected[i], 6);
+    }
+    expect(opened({ previewSource: null }).api.getFrames("preview")).toBe(null);
+    expect(opened({ sourceImageRef: ref() }).api.getFrames("full")).toBe(null);
   });
 });
