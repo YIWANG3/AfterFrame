@@ -8,6 +8,7 @@ const crypto = require("crypto");
 const { spawn } = require("child_process");
 const { spawnSafely } = require("../spawnSafely");
 const { createCompiledModelCache } = require("./compiledModelCache");
+const { modelFiles } = require("./modelFiles");
 const { pruneToBudget, touch } = require("../media/cacheBudget");
 
 // Depth maps kept, the most recently used first (review 2026-11-27): one is a
@@ -35,6 +36,15 @@ function pngSize(file) {
   }
 }
 
+// The cache key of a custom model: where it really is and what its files are
+// (review 2026-12-01 F29). "custom:" keeps it apart from the bundled model's
+// key, which is a file name. Worked out for every photo opened.
+function customModelKey(modelPath) {
+  const real = fs.realpathSync(modelPath);
+  const digest = crypto.createHash("sha1").update(JSON.stringify([real, modelFiles(real)])).digest("hex");
+  return `custom:${digest}`;
+}
+
 function register({
   app, ipcMain, dialog, isPackaged, readAppSettings, updateAppSettings,
   cacheBudgetBytes = DEPTH_CACHE_BUDGET_BYTES,
@@ -58,7 +68,8 @@ function register({
 
   // Per-image cache so the same source isn't re-inferred. Key includes size +
   // mtime + active model so editing the file or swapping models invalidates
-  // automatically.
+  // automatically. The bundled model is its file name alone: its path and
+  // mtime change with every app update, which must not drop the cache.
   const depthCacheDir = path.join(app.getPath("userData"), "depth-cache");
   try { fs.mkdirSync(depthCacheDir, { recursive: true }); } catch (_) {}
 
@@ -71,7 +82,7 @@ function register({
     try {
       const real = fs.realpathSync(sourcePath);
       const stat = fs.statSync(real);
-      const modelKey = modelPath ? path.basename(modelPath) : "default";
+      const modelKey = modelPath === bundledDepthModelPath ? path.basename(modelPath) : customModelKey(modelPath);
       const key = crypto
         .createHash("sha1")
         .update(`${real}|${stat.size}|${Math.floor(stat.mtimeMs)}|${modelKey}`)

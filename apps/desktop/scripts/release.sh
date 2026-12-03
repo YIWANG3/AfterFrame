@@ -16,6 +16,8 @@
 #                            `scripts/dist-mac-build.sh <name> --release` for
 #                            the other two                  ← this script runs them
 #   ③ publish + upload     — `gh release create … *.dmg *.zip *.yml`  ← this script runs it
+#   ④ China mirror         — `node scripts/mirror-release-cn.mjs v<version>`, once
+#                            the Windows installer is on the release too
 #
 # Prerequisites
 #   - Developer ID Application cert + key in the login keychain
@@ -178,3 +180,4 @@ gh release create "$TAG" --draft --title "AfterFrame ${VERSION}" "${NOTES_ARGS[@
 gh release edit "$TAG" --draft=false --latest
 
 echo "✅ Released: $(gh release view "$TAG" --json url -q .url)"
+echo "ℹ Once the Windows installer is on the release too: node scripts/mirror-release-cn.mjs ${TAG}"

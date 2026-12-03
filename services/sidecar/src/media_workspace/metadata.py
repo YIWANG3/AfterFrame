@@ -169,9 +169,10 @@ FIELDS = (
     "width",
     "height",
     "sidecar_modified_time",
+    "capture_ids",
 )
 # What the RAW matcher needs; the rest waits for enrichment.
-MATCHER_FIELDS = ("capture_time", "camera_make", "camera_model")
+MATCHER_FIELDS = ("capture_time", "camera_make", "camera_model", "capture_ids")
 _MAKER_NOTES = ("Canon", "Nikon", "Sony", "FujiFilm", "Olympus", "Panasonic", "Pentax", "PhaseOne")
 # What stands for no lens name: "----" (Sony), a bare lens ID, and what
 # Composite:LensID's lookup says when it has none.
@@ -294,6 +295,83 @@ def _image_size(tags: dict[str, Any]) -> tuple[int | None, int | None]:
     return _size(tags.get("Composite:ImageSize"))
 
 
+def _serial(value: object) -> str | None:
+    """A serial number as both files of one camera write it: letters and
+    digits only, without leading zeros (a JSON number loses them, a string
+    keeps them). Fewer than 4 left is a placeholder, not a serial."""
+    text = re.sub(r"[^0-9A-Za-z]", "", _text(value) or "").upper().lstrip("0")
+    return text if len(text) >= 4 else None
+
+
+def _unique_id(value: object) -> str | None:
+    text = re.sub(r"[^0-9a-z]", "", (_text(value) or "").lower())
+    return text if len(text) >= 8 and text.strip("0") else None
+
+
+def _count(value: object) -> int | None:
+    """A shot counter; 0 is an unset one, 4294965247 Nikon's "n/a"."""
+    number = _integer(value)
+    return number if number and 0 < number < 4294965247 else None
+
+
+def _subsec(value: object) -> str | None:
+    digits = re.sub(r"\D", "", _text(value) or "")
+    return digits or None
+
+
+def _maker_serial(tags: dict[str, Any]) -> str | None:
+    """A SerialNumber from the camera's own notes (Nikon, Canon, Olympus,
+    Pentax, Ricoh, Leica...): any group but XMP, which an editor writes."""
+    for key, value in tags.items():
+        group, _, name = key.partition(":")
+        if name == "SerialNumber" and not group.startswith("XMP"):
+            serial = _serial(value)
+            if serial:
+                return serial
+    return None
+
+
+def capture_ids(tags: dict[str, Any]) -> dict[str, Any]:
+    """Which body took the photo and which of its shots it was, as the RAW
+    and the JPG one shutter release wrote both record it: what Add RAW
+    Sources matches a RAW by when its name is no help
+    (docs/raw-source-metadata-matching.md). Keys are left out when the file
+    has nothing for them.
+
+    serial            "body:<serial>" from the public serial tags, else
+                      "internal:<serial>" (Sony writes only that). The two
+                      kinds are different numbers for one body.
+    unique_id         EXIF / Canon ImageUniqueID: one per shot.
+    shot_count        the body's shutter count (Nikon, Sony, Pentax, Canon),
+                      Fujifilm's ImageCount. Not Nikon's or Canon's
+                      ImageCount: a format or deleted photos reset or offset
+                      those, so one shot's could be its neighbour's count.
+    aux_image_number  XMP-aux:ImageNumber, what Lightroom writes into an
+                      export: Nikon's shutter count, 0 for Canon.
+    subsec            SubSecTimeOriginal's digits."""
+    found: dict[str, Any] = {}
+    body = (
+        _first(tags, ("ExifIFD:SerialNumber", "IFD0:CameraSerialNumber"), _serial)
+        or _maker_serial(tags)
+        or _first(tags, ("XMP-aux:SerialNumber", "XMP-exifEX:BodySerialNumber", "*:CameraSerialNumber"), _serial)
+    )
+    internal = None if body else _first(tags, ("*:InternalSerialNumber",), _serial)
+    if body or internal:
+        found["serial"] = f"body:{body}" if body else f"internal:{internal}"
+    values = {
+        "unique_id": _first(tags, ("ExifIFD:ImageUniqueID", "Canon:ImageUniqueID", "*:ImageUniqueID"), _unique_id),
+        "shot_count": _first(
+            tags,
+            ("Nikon:ShutterCount", "Sony:ShutterCount", "Pentax:ShutterCount", "Canon:ShutterCount", "FujiFilm:ImageCount"),
+            _count,
+        ),
+        "aux_image_number": _first(tags, ("XMP-aux:ImageNumber",), _count),
+        "subsec": _first(tags, ("ExifIFD:SubSecTimeOriginal",), _subsec),
+    }
+    found.update({key: value for key, value in values.items() if value is not None})
+    return found
+
+
 def _from_exiftool(tags: dict[str, Any]) -> dict[str, Any]:
     width, height = _image_size(tags)
     return {
@@ -337,6 +415,7 @@ def _from_exiftool(tags: dict[str, Any]) -> dict[str, Any]:
         "gps_longitude": _first(tags, ("Composite:GPSLongitude", "*:GPSLongitude"), _number),
         "width": width,
         "height": height,
+        "capture_ids": capture_ids(tags),
     }
 
 
@@ -361,6 +440,13 @@ def _from_pillow(path: Path) -> dict[str, Any]:
         return sign * (degrees + minutes / 60 + seconds / 3600)
 
     lens = details.get(0xA432)
+    # Only EXIF's own: Pillow reads no maker notes and no XMP.
+    serial = _serial(details.get(0xA431))
+    ids = {
+        "serial": f"body:{serial}" if serial else None,
+        "unique_id": _unique_id(details.get(0xA420)),
+        "subsec": _subsec(details.get(0x9291)),
+    }
     return {
         "capture_time": _normalize_capture_time(details.get(0x9003)) or _normalize_capture_time(exif.get(0x0132)),
         "camera_make": _text(exif.get(0x010F)),
@@ -380,6 +466,7 @@ def _from_pillow(path: Path) -> dict[str, Any]:
         "gps_longitude": coordinate(gps.get(4), gps.get(3)),
         "width": width,
         "height": height,
+        "capture_ids": {key: value for key, value in ids.items() if value is not None},
     }
 
 

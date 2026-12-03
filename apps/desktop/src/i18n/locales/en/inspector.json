@@ -4,6 +4,12 @@
   "unknown": "Unknown",
   "notLinked": "Not linked",
   "reveal": "Reveal in Finder",
+  "rawSource": {
+    "pending": "To confirm",
+    "confirm": "Confirm",
+    "reject": "Not this one",
+    "failed": "Couldn't change the RAW source"
+  },
   "colors": {
     "swatch": "{{hex}}, {{share}}% of the picture. Click to filter by this colour"
   },

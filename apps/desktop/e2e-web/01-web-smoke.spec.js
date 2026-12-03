@@ -66,6 +66,25 @@ test("imported photos stay session-only and reset on reload", async ({ page }) =
   await expect(card(page, "IMG_0695-Enhanced-NR-3")).toHaveCount(0);
 });
 
+// There is no Trash in a browser: the desktop's ⇧⌫ is not a key here.
+test("the Move to Trash shortcut does nothing and is not listed", async ({ page }) => {
+  await dropFiles(page, [FIXTURE]);
+  const c = card(page, "IMG_0695-Enhanced-NR-3");
+  await expect(c).toBeVisible({ timeout: 15_000 });
+  await c.click();
+  await page.keyboard.press("Shift+Backspace");
+  // Space would not open the lightbox under a question.
+  await page.keyboard.press("Space");
+  await expect(page.locator("[data-layer='lightbox']")).toBeVisible();
+  await page.keyboard.press("Shift+Delete");
+  await page.keyboard.press("Space");
+  await expect(page.locator("[data-layer='lightbox']")).toHaveCount(0);
+
+  await page.keyboard.press("ControlOrMeta+Slash");
+  await expect(page.locator("[data-shortcut-row='photo.delete']")).toBeVisible();
+  await expect(page.locator("[data-shortcut-row='photo.trash']")).toHaveCount(0);
+});
+
 test("editor opens, applies a text preset, saves as a browser download", async ({ page }) => {
   await dropFiles(page, [FIXTURE]);
   const c = card(page, "IMG_0695-Enhanced-NR-3");

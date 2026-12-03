@@ -1,7 +1,8 @@
 // User frame templates and the watermark profile (docs/next-features-plan.md
 // §E): a look made in the editor on one photo is saved as a template, survives
 // a restart, and lands on a photo of another camera and another shape with its
-// text resolved for THAT photo, through the editor and through apply_frame.
+// text resolved for THAT photo, through the editor and through apply_frame. A
+// glow and a sticker's shadow grow and shrink with the photo, like the text.
 
 const { test, expect } = require("@playwright/test");
 const path = require("node:path");
@@ -168,4 +169,86 @@ test("deleting it in Settings removes it everywhere", async () => {
   await window.getByRole("button", { name: "Delete", exact: true }).last().click();
   await expect.poll(async () => (await templates()).length).toBe(0);
   await expect(row).toHaveCount(0);
+});
+
+// A hard shadow, no blur, straight down from a square sticker in the margin:
+// how tall it is against the sticker is read off the saved file. It and the
+// text's glow are the sizes the layers have in the editor, on either photo.
+test("a glow and a sticker's shadow keep their proportions on a photo of another size", async () => {
+  const stickerPath = path.join(__dirname, "fixtures", "frame-template-sticker.png"); // where the app may read it from
+  await sharp({ create: { width: 64, height: 64, channels: 4, background: "#ff0000" } }).png().toFile(stickerPath);
+  try {
+    // Settings is still open.
+    await window.keyboard.press("Escape");
+    await expect(window.locator("[data-settings-overlay]")).toHaveCount(0);
+    // 2400 px wide: the sticker 240 px, its shadow 96/1920 of that, 120 px.
+    await openFrameToolOn(LANDSCAPE);
+    await window.evaluate(() => window.__afterframeTest.setPad({ top: 0.1, right: 0.1, bottom: 0.6, left: 0.1 }));
+    await window.evaluate((sticker) => {
+      const shared = { fromPreset: true, opacity: 100, rotation: 0, zPosition: 1 };
+      window.__afterframeTest.setTestLayers([
+        { ...shared, id: "glow-text", type: "text", text: "Glow", fontFamily: "Inter", fontSize: 100, fontWeight: 600, align: "center", fillMode: "solid", fillColor: "#202020", fillOpacity: 100, bgMode: "none", strokeEnabled: false, strokeWidth: 0, shadow: false, shadowX: 0, shadowY: 0, shadowBlur: 0, glow: true, glowColor: "#00a000", glowOpacity: 100, glowBlur: 48, glowIntensity: 1, x: 0.25, y: 1.3 },
+        { ...shared, id: "shadow-sticker", type: "sticker", stickerPath: sticker, naturalWidth: 64, naturalHeight: 64, scale: 0.1, shadow: true, shadowColor: "#0000ff", shadowOpacity: 100, shadowX: 0, shadowY: 96, shadowBlur: 0, glow: false, glowBlur: 24, outlineWidth: 0, x: 0.5, y: 1.3 },
+      ]);
+    }, stickerPath);
+    await expect(window.locator('[data-editor-layer-wrapper="shadow-sticker"] img')).toBeVisible();
+
+    // The red and the blue down the sticker's middle column, in px.
+    const column = async (file) => {
+      const { data, info } = await sharp(file).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+      let red = 0, blue = 0;
+      for (let y = 0; y < info.height; y++) {
+        const i = (y * info.width + Math.floor(info.width / 2)) * info.channels;
+        if (data[i] > 200 && data[i + 1] < 60 && data[i + 2] < 60) red++;
+        if (data[i] < 60 && data[i + 1] < 60 && data[i + 2] > 200) blue++;
+      }
+      return { red, blue };
+    };
+    const savedColumn = async (name) => {
+      const file = path.join(tmp, name);
+      await window.evaluate((p) => window.__afterframeTest.saveAs(p), file);
+      return column(file);
+    };
+    const here = await savedColumn("shadow-landscape.png");
+    expect(here.red).toBeGreaterThan(236);
+    expect(here.red).toBeLessThan(244);
+    expect(here.blue / here.red).toBeCloseTo(0.5, 1);
+
+    await window.locator("[data-save-frame-template]").click();
+    const name = window.locator("[data-frame-template-name] input");
+    await name.fill("Glowing");
+    await name.press("Enter");
+    await expect.poll(async () => (await templates()).map((t) => t.name)).toEqual(["Glowing"]);
+    const [tpl] = await templates();
+    await closeEditor(window);
+
+    // 2064×2400: the short side is 2064 px, not 1600.
+    await openFrameToolOn(PORTRAIT);
+    await window.evaluate((id) => window.__afterframeTest.applyFramePreset(id), tpl.id);
+    const layerOf = async (type) => (await editorState()).layers.find((l) => l.type === type);
+    await expect.poll(async () => (await layerOf("text"))?.text).toBe("Glow");
+    const text = await layerOf("text");
+    expect(text.glow).toBe(true);
+    // 100/1920 of 2400 px is 125 px, on a short side of 1600 px; here that is
+    // 161.25 px of 2064, 150/1920 of the photo's width.
+    expect(Math.abs(text.fontSize - 150)).toBeLessThan(0.5); // the preview is measured in whole px
+    expect(text.glowBlur / text.fontSize).toBeCloseTo(48 / 100, 6);
+    const sticker = await layerOf("sticker");
+    expect(sticker.shadowY / (sticker.scale * 1920)).toBeCloseTo(0.5, 6);
+    const there = await savedColumn("shadow-portrait.png");
+    expect(there.red).toBeGreaterThan(here.red * (2064 / 1600) - 4);
+    expect(there.red).toBeLessThan(here.red * (2064 / 1600) + 4);
+    expect(there.blue / there.red).toBeCloseTo(0.5, 1);
+
+    // The agent's apply_frame draws the template by itself.
+    const portrait = await rowFor(PORTRAIT);
+    const out = JSON.parse((await mcpCall(mcpPort, "tools/call", { name: "apply_frame", arguments: { asset_ids: [portrait.asset_id], template: tpl.id } })).content[0].text);
+    expect(out.results[0].error).toBeUndefined();
+    const drawn = await column(out.results[0].path);
+    expect(drawn.red).toBeGreaterThan(there.red - 4);
+    expect(drawn.red).toBeLessThan(there.red + 4);
+    expect(drawn.blue / drawn.red).toBeCloseTo(0.5, 1);
+  } finally {
+    fs.rmSync(stickerPath, { force: true });
+  }
 });

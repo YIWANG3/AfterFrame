@@ -16,7 +16,7 @@ for (const stream of [process.stdout, process.stderr]) {
 }
 
 const os = require("node:os");
-const sharp = require("sharp");
+const sharp = require("./sharp");
 
 const { makeT } = require("./i18n");
 const depthIpc = require("./ipc/depth");
@@ -25,12 +25,14 @@ const aiIpc = require("./ipc/ai");
 const jobsIpc = require("./ipc/jobs");
 const browseIpc = require("./ipc/browse");
 const assetsIpc = require("./ipc/assets");
+const renditionInfoIpc = require("./ipc/renditionInfo");
 const saveFileIpc = require("./ipc/saveFile");
 const annotationIpc = require("./ipc/annotation");
 const peopleIpc = require("./ipc/people");
 const frameLogosIpc = require("./ipc/frameLogos");
 const frameTemplatesIpc = require("./ipc/frameTemplates");
 const editorsIpc = require("./ipc/editors");
+const agentClientsIpc = require("./ipc/agentClients");
 const settingsTransferIpc = require("./ipc/settingsTransfer");
 const dialogsIpc = require("./ipc/dialogs");
 const appSettingsIpc = require("./ipc/appSettings");
@@ -363,6 +365,7 @@ services.set("pipeline", createImportPipeline({
 sidecarTransport.onJobExit(() => services.pipeline.jobExited());
 browseIpc.register(host);
 assetsIpc.register(host);
+renditionInfoIpc.register(host);
 
 ipcMain.on("app:get-media-port", (event) => {
   event.returnValue = mediaHttp.port();
@@ -396,6 +399,8 @@ updater.register();
 
 // Settings → Integrations: where agents connect, and whether the server came up.
 ipcMain.handle("app:mcp-status", () => services.mcp?.getStatus() ?? { status: "starting" });
+// ...and the one-click setup that writes that into Claude Code, Codex and Cursor.
+agentClientsIpc.register(host);
 
 services.set("saveFile", saveFileIpc.register(host));
 frameLogosIpc.register(host);
@@ -492,6 +497,9 @@ app.whenReady().then(async () => {
     // they were configured for (repo .mcp.json → dev :41707; user-scope
     // registration → release :41706). Env var still overrides both.
     port: Number(process.env.AFTERFRAME_MCP_PORT) || (isPackaged ? 41706 : 41707),
+    // ...and different names in the agents' config (Settings → Integrations
+    // writes it), so a dev build's one-click setup leaves the release's alone.
+    name: isPackaged ? "afterframe" : "afterframe-dev",
   }));
   services.mcp.start();
 

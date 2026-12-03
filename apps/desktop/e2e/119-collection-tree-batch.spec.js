@@ -84,12 +84,15 @@ test("a chosen row drags the whole choice into another", async () => {
   await w().getByRole("button", { name: /All Assets/i }).first().click();
   await row("Snow").click({ modifiers: [mod] });
   await row("Food").click({ modifiers: [mod] });
+  // Still: a drag near the list's edges scrolls it (see the last test).
+  await scroll().evaluate((el) => { el.scrollTop = 0; });
   const transfer = await w().evaluateHandle(() => new DataTransfer());
   await row("Snow").dispatchEvent("dragstart", { dataTransfer: transfer });
   const target = row("Beach");
   const box = await target.boundingBox();
   const point = { clientX: box.x + 24, clientY: box.y + box.height * 0.5 };
   await target.dispatchEvent("dragover", { dataTransfer: transfer, ...point });
+  await expect(target).toHaveAttribute("data-folder-insertion", "into");
   await target.dispatchEvent("drop", { dataTransfer: transfer, ...point });
   await row("Snow").dispatchEvent("dragend", { dataTransfer: transfer });
   await transfer.dispose();
@@ -170,6 +173,12 @@ test.describe("on the manager page", () => {
 
   test("a card dragged onto a collection in the sidebar goes inside it", async () => {
     await expect(location("Alps")).toHaveText("Beach");
+    // Trips is the list's first row, inside the band at its top edge where a
+    // drag scrolls the list up. Scrolled down at all (CI's smaller window
+    // leaves it so), the list would scroll under the drag and carry the row
+    // off the point measured here: the drop would land in its top quarter,
+    // "before Trips". At the top it has nowhere to go.
+    await scroll().evaluate((el) => { el.scrollTop = 0; });
     const transfer = await w().evaluateHandle(() => new DataTransfer());
     await card("Alps").dispatchEvent("dragstart", { dataTransfer: transfer });
     const target = row("Trips");
@@ -177,6 +186,8 @@ test.describe("on the manager page", () => {
     const point = { clientX: box.x + 24, clientY: box.y + box.height * 0.5 };
     await scroll().dispatchEvent("dragover", { dataTransfer: transfer, ...point });
     await target.dispatchEvent("dragover", { dataTransfer: transfer, ...point });
+    // The row says where the drop goes: inside it.
+    await expect(target).toHaveAttribute("data-folder-insertion", "into");
     await target.dispatchEvent("drop", { dataTransfer: transfer, ...point });
     await card("Alps").dispatchEvent("dragend", { dataTransfer: transfer });
     await transfer.dispose();

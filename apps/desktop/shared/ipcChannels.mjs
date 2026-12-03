@@ -52,6 +52,7 @@ export const CORE_IPC_METHODS = [
   ["ensureHdPreviews", "workspace:ensure-hd-previews", 1],
   ["ensurePreviews", "workspace:ensure-previews", 1],
   ["rawEditSource", "workspace:raw-edit-source", 1],
+  ["renditionInfo", "workspace:rendition-info", 1],
   ["refreshAssets", "workspace:refresh-assets", 1],
   ["detectEditors", "app:detect-editors", 0],
   ["openInEditor", "app:open-in-editor", 2],
@@ -66,6 +67,9 @@ export const CORE_IPC_METHODS = [
   ["rawPairsStatus", "workspace:raw-pairs-status", 0],
   ["setRawPairsMode", "workspace:set-raw-pairs-mode", 1],
   ["noticeRawPairs", "workspace:notice-raw-pairs", 0],
+  // A RAW source matching left to confirm: the Inspector's Confirm / Not this one.
+  ["confirmRawSource", "workspace:confirm-raw-source", 2],
+  ["rejectRawSource", "workspace:reject-raw-source", 2],
   ["relinkFromFolder", "workspace:relink-from-folder", 1],
   // Folders on disk, a read-only mirror (docs/collections-and-folders-design.md §5).
   ["listFolders", "workspace:list-folders", 0],
@@ -223,6 +227,9 @@ export const CORE_IPC_METHODS = [
   ["getDevStaleness", "app:dev-staleness", 0],
   ["relaunchApp", "app:relaunch", 0],
   ["getMcpStatus", "app:mcp-status", 0],
+  // Settings → Integrations one-click agent setup (electron/ipc/agentClients.js).
+  ["getAgentClients", "app:agent-clients", 0],
+  ["setAgentClient", "app:agent-client-set", 2],
   // In-app updates (electron/updater.js); changes arrive on onUpdateChanged.
   ["getUpdateState", "app:update-state", 0],
   ["checkForUpdates", "app:update-check", 0],

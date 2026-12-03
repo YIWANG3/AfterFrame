@@ -13,7 +13,7 @@
     <title>AfterFrame — 本地优先的照片工作台</title>
     <link rel="icon" href="assets/logo.png" />
     <script src="theme.js?v=20261001-window6"></script>
-    <link rel="stylesheet" href="workspace.css?v=20261113-type" />
+    <link rel="stylesheet" href="workspace.css?v=20261202-download" />
   </head>
   <body>
     <a class="skip" href="#main">跳至正文</a>
@@ -34,6 +34,7 @@
       <a class="language" href="./">English</a>
       <a
         class="download"
+        data-download
         href="https://github.com/YIWANG3/AfterFrame/releases/latest"
         >下载 <span>↓</span></a
       >
@@ -50,12 +51,14 @@
           <div class="actions">
             <a
               class="primary"
+              data-download
               href="https://github.com/YIWANG3/AfterFrame/releases/latest"
-              >下载 macOS 版 <span>↓</span></a
+              ><span data-download-label>下载 macOS 版</span> <span>↓</span></a
             ><a class="secondary" href="try/web.html"
               >在线体验 <span>→</span></a
             >
           </div>
+          <div class="download-hint"><span data-download-build hidden></span><a href="https://github.com/YIWANG3/AfterFrame/releases/latest">其他版本</a> · 中国大陆用户：<a data-download-mirror href="download-zh.html">国内下载</a></div>
           <p class="hero-availability">macOS 12+ · Windows 10+ · 本地优先</p>
         </div>
         <figure class="brand-stage" aria-hidden="true">
@@ -314,9 +317,11 @@
         <h2>开始整理<br />你的相册。</h2>
         <a
           class="primary"
+          data-download
           href="https://github.com/YIWANG3/AfterFrame/releases/latest"
           >下载 AfterFrame <span>↓</span></a
         >
+        <div class="download-hint"><span data-download-build hidden></span><a href="https://github.com/YIWANG3/AfterFrame/releases/latest">其他版本</a> · 中国大陆用户：<a data-download-mirror href="download-zh.html">国内下载</a></div>
       </section>
     </main>
     <footer class="site-footer">
@@ -328,5 +333,6 @@
       </div>
     </footer>
     <script src="site.js" defer></script>
+    <script type="module" src="download.js"></script>
   </body>
 </html>

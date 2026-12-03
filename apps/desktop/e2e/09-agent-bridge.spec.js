@@ -61,6 +61,30 @@ test("MCP show_in_app reports ids that don't exist", async () => {
   expect(result.missing).toEqual(["image_does_not_exist"]);
 });
 
+test("a library refresh landing while show_in_app reveals doesn't undo what it selected", async () => {
+  // An import's finish refresh (useJobs → refreshAll) landed during the
+  // reveal an agent asked for right after the import: the refresh
+  // superseded the reveal's browse, show_in_app answered "found", and the
+  // previous photo stayed selected (CI, 35-raw-import, run 46821563958).
+  // Here the refresh is fired at staggered moments of each reveal; before
+  // the fix about a quarter of them lost the selection.
+  test.setTimeout(90_000);
+  const { assets } = await callTool("search_assets", { limit: 10, sort: "name-asc" });
+  const selected = ctx.window.locator("[data-gallery-item='true'][data-selected='true']");
+  for (let round = 0; round < 18; round += 1) {
+    const before = assets[round % assets.length].asset_id;
+    const wanted = assets[(round + 3) % assets.length].asset_id;
+    await callTool("show_in_app", { asset_ids: [before] });
+    await expect(selected).toHaveAttribute("data-asset-id", before, { timeout: 5_000 });
+    const reveal = callTool("show_in_app", { asset_ids: [wanted] });
+    await ctx.window.evaluate((ms) => new Promise((resolve) => setTimeout(resolve, ms))
+      .then(() => window.__afterframeTest.refresh()), (round % 6) * 4);
+    expect((await reveal).found, `round ${round}`).toEqual([wanted]);
+    await expect(selected, `round ${round}`).toHaveCount(1, { timeout: 5_000 });
+    await expect(selected, `round ${round}`).toHaveAttribute("data-asset-id", wanted, { timeout: 5_000 });
+  }
+});
+
 test("MCP update_assets refreshes the UI and raises the agent toast", async () => {
   const { assets } = await callTool("search_assets", { limit: 1, sort: "name-asc" });
   const target = assets[0].asset_id;

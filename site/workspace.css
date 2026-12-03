@@ -75,6 +75,8 @@
   letter-spacing: .025em;
   color: #84848d;
 }
+.download-hint { margin-top: 14px; font-size: 12px; line-height: 1.6; color: var(--muted); }
+.download-hint a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .brand-stage {
   position: absolute;
   top: -210px;

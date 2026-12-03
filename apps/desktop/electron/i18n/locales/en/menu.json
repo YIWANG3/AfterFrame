@@ -19,6 +19,7 @@
   "copyPath": "Copy File Path",
   "copyName": "Copy Name",
   "delete": "Delete",
+  "trash": "Move to Trash…",
   "deleteRejected": "Delete Rejected Photos…",
   "selectAll": "Select All",
   "minimize": "Minimize",
