@@ -2,7 +2,7 @@
 // tests that hold a document against it. Only tests import this.
 
 import logos from "../../../../../frame-logos/logos.json";
-import { layersFromTemplate, outputGeometry, templateFromLayers } from "../../frameUserTemplates";
+import { layersFromTemplate, logoElementOf, outputGeometry, templateFromLayers } from "../../frameUserTemplates";
 import { resolveCanvasPad } from "../../imageMath";
 import { layerSize, sizeFieldsOf } from "../../layerSizeFields";
 import { buildLogoRegistry } from "../../render/frameLogos";
@@ -105,6 +105,7 @@ export const savedTemplate = (canvas = {}) => templateFromLayers({
     createStickerLayer({ stickerPath: "data:image/png;base64,AA", naturalWidth: 900, naturalHeight: 300, sourceLabel: "Canon" }, { x: 0.9, y: 1.12, scale: 0.1, rotation: 90, logoRef: { variant: "wordmark", kind: null, strict: false, color: "#141414" } }),
     createStickerLayer({ stickerPath: "data:image/png;base64,AA", naturalWidth: 300, naturalHeight: 100, sourceLabel: "Me" }, { x: 0.7, y: 1.12, scale: 0.05, logoRef: { source: "personal", id: "me", color: "#ffffff" } }),
     createStickerLayer({ stickerPath: "/s/0123456789012345678901234567890123456789.png", naturalWidth: 200, naturalHeight: 400, sourceLabel: "Cat" }, { x: 0.3, y: 0.2, scale: 0.15, rotation: -8, shadow: true }),
+    createStickerLayer({ stickerPath: "data:image/png;base64,AA", naturalWidth: 900, naturalHeight: 300, sourceLabel: "Canon" }, { x: 0.5, y: -0.02, scale: 0.08, logoRef: { variant: "wordmark", kind: null, strict: false, color: null, scope: "brand" } }),
   ],
   geom: outputGeometry({ fullW: 6000, fullH: 4000, pad: PAD_OF }), pad: PAD_OF, bg: { color: "#ffffff" }, measure, ...canvas,
 }).template;
@@ -118,7 +119,7 @@ export function todaysUser(asGiven, { view, exif }) {
     geom, exif, profile: PROFILE, measure,
     logoFor(ref) {
       if (ref.source === "personal") return logoOfNeed(ref);
-      const [need] = collectLogoNeeds({ elements: [{ type: "logo", ...ref, color: ref.color ?? undefined }] }, exif, registry, { outH: 1600 });
+      const [need] = collectLogoNeeds({ elements: [logoElementOf(ref)] }, exif, registry, { outH: 1600 });
       return need ? logoOfNeed(need) : null;
     },
   }), { label: LABEL });

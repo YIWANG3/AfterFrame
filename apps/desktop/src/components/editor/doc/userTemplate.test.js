@@ -112,16 +112,33 @@ describe("a template saved of a document", () => {
     ]);
   });
 
+  it("a text goes by its width at the size the layout measures it at, whatever the photo's shape", () => {
+    const widthOf = (_text, { fontPx }) => fontPx * 3 + (fontPx > 30 ? 50 : 0); // not in step with the size
+    for (const s1 of [{ w: 3, h: 2 }, { w: 2, h: 3 }]) {
+      const doc = photoDoc({
+        s1,
+        artboard: { children: [createTextLayer({ id: "below", text: "Tokyo", fontFamily: "Inter", fontSize: 48, place: { h: { edge: "left", d: 0.1 }, v: { edge: "bottom", d: 0.05 }, of: "parent" } })] },
+        size: { pad: { bottom: 0.3 } },
+      });
+      const sizes = [];
+      const measuring = (text, font) => { sizes.push(font.fontPx); return widthOf(text, font); };
+      const { template } = userTemplateFromArtboard(doc, resolveArtboard(doc, envOf(CANON, { measure: widthOf })), { ...given, measure: measuring });
+      expect(sizes).toEqual([expect.closeTo(48, 9)]);
+      expect(template.layers[0].pin.h).toEqual({ edge: "left", d: expect.closeTo(0.1, 9) });
+    }
+  });
+
   it("a camera chosen by hand stays that camera", () => {
     const tpl = FRAME_TEMPLATES.find((item) => item.id === "camera-screen");
     // The photo's own, and the general ones for a photo whose camera has none.
-    const chosen = [CANON, EXIF.iPhone].flatMap((exif) => [[3, 2], [2, 3]].map((ratio) => {
+    const chosen = [CANON, EXIF.iPhone].flatMap((exif) => [[3, 2], [2, 3], [5, 6]].map((ratio) => {
       const s1 = s1Of(ratio);
       const { canvas, layers } = todaysBuiltin(tpl, { view: { width: s1.w, height: s1.h, crop: null }, base: { width: s1.w, height: s1.h }, exif });
       expect(saveOf({ canvas, layers }, s1, { exif }).template.canvas.mockup).toMatchObject({ id: "auto", layout: canvas.mockup.layout });
       return canvas;
     }));
-    const [canon, , landscape, portrait] = chosen;
+    const [canon, , , landscape, portrait, almostSquare] = chosen;
+    expect(almostSquare.mockup.id).toBe(portrait.mockup.id);
     expect(new Set([canon, landscape, portrait].map(({ mockup }) => mockup.id)).size).toBe(3);
     expect(saveOf({ canvas: landscape, layers: [] }, s1Of([3, 2])).template.canvas.mockup.id).toBe(landscape.mockup.id);
   });

@@ -35,8 +35,8 @@ export function logoPicture({ color, ...ref }) {
 /** And back: the logoRef of an image that is one, else null. */
 export function logoRefOfPicture({ source, tint }) {
   const color = tint?.color ?? null;
-  if (source.kind === "personal-logo") return { source: "personal", id: source.key, color };
-  return source.kind === "brand-logo" ? { ...source.logoRef, color } : null;
+  if (source?.kind === "personal-logo") return { source: "personal", id: source.key, color };
+  return source?.kind === "brand-logo" ? { ...source.logoRef, color } : null;
 }
 
 /** And back: the fields of a v1 sticker an image stands for. */

@@ -1,6 +1,7 @@
 // What a node takes from a photo: the words its EXIF gives a text, and its
 // camera's logo. `env` is what the layout is given (layout.js).
 
+import { BIND_EXIF_FIELDS } from "../../../../shared/editDocument.mjs";
 import { collectLogoNeeds } from "../render/frameRender";
 import { textForFont } from "../render/frameGlyphs";
 import { isPersonalLogoRef } from "../render/personalLogos";
@@ -13,8 +14,15 @@ const LOGO_GEOMETRY = { outH: 2200 };
 export const exifOf = (env, sid) => env.exif?.[sid] ?? {};
 export const profileOf = (env) => env.profile ?? {};
 
+/** The EXIF fields of a binding or a template's row that there are. The rest is in
+ *  documents this app only shows (normalizeDoc's "unknown-token"). */
+export const exifFields = (fields) => (Array.isArray(fields) ? fields.filter((field) => BIND_EXIF_FIELDS.includes(field)) : []);
+
 /** What a binding says on a photo; nothing it has a value for is "". */
-export const boundWords = (bind, env, sid) => resolveSource(bind, exifOf(env, sid), profileOf(env));
+export function boundWords(bind, env, sid) {
+  const source = bind?.exif ? { ...bind, exif: { ...bind.exif, fields: exifFields(bind.exif.fields) } } : bind;
+  return resolveSource(source, exifOf(env, sid), profileOf(env));
+}
 
 /** A photo's words in a font: a camera name's α where it has one (frameGlyphs). */
 export const inFont = (text, family, env) => textForFont(text, family, env.hasGlyph);

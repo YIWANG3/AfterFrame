@@ -20,13 +20,21 @@ import { logoHeightFor } from "../render/frameLogos";
 import { coveredFieldsFromLogoVariants, fitLogoBounds, formatExif, layoutRef, resolveTokens } from "../render/frameRender";
 import { withMockupFor } from "../render/mockupRender";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
-import { boundWords, exifOf, inFont, logoImage, logoNeed, naturalSize, profileOf } from "./bindings";
+import { boundWords, exifFields, exifOf, inFont, logoImage, logoNeed, naturalSize, profileOf } from "./bindings";
 import { PX_PER_R, nodeSize, placedCentre } from "./boxes";
 import { scaledNodeSizes } from "./nodeSizes";
 import { logoPicture, logoRefOfPicture, pictureFromLegacy } from "./pictures";
 
-const RESOLVERS = { [BUILTIN_FRAME_FORMAT]: resolveBuiltin, [USER_FRAME_FORMAT]: resolveUser };
+const RESOLVERS = new Map([[BUILTIN_FRAME_FORMAT, resolveBuiltin], [USER_FRAME_FORMAT, resolveUser]]);
 const BANDS = ["top", "right", "bottom", "left"];
+
+// A document's template is its own copy: nothing fills in what it leaves out.
+const elementsOf = ({ elements }) => (elements ?? []).map((el) => ({
+  ...el, anchor: el.anchor ?? {}, ...(el.type === "exif" ? { fields: exifFields(el.fields) } : null),
+}));
+const layersOf = ({ layers }) => layers ?? [];
+
+const overrideOf = ({ overrides }, key) => (Object.hasOwn(overrides, key) ? overrides[key] : undefined);
 
 /**
  * An instance's nodes on the artboard it is laid out on.
@@ -39,7 +47,7 @@ const BANDS = ["top", "right", "bottom", "left"];
  */
 export function resolveInstance(node, component, layout, env) {
   const { photo } = layout;
-  const resolve = RESOLVERS[component?.format];
+  const resolve = RESOLVERS.get(component?.format);
   // A frame is the driver's. A collage's cells are not laid out yet (U5).
   if (!photo || !resolve || (node.slots.photo ?? layout.driver) !== layout.driver) return [];
   const { w, h } = photo.box;
@@ -48,13 +56,13 @@ export function resolveInstance(node, component, layout, env) {
   );
   const ctx = {
     env, layout, photo, template,
-    overrides: node.overrides,
+    overrideOf: (key) => overrideOf(node, key),
     camera: layout.mockups[node.id]?.camera ?? null,
   };
   return resolve(ctx)
     .filter(({ element }) => !node.hidden.includes(element))
     .map(({ element, onPhoto, ...resolved }) => {
-      const changed = withOverride(resolved.node, node.overrides[element]);
+      const changed = withOverride(resolved.node, ctx.overrideOf(element));
       return { ...(onPhoto ? onThePhoto(changed, ctx) : changed), id: `${node.id}/${element}`, element };
     });
 }
@@ -62,28 +70,29 @@ export function resolveInstance(node, component, layout, env) {
 /**
  * What an instance's template may need on its photo, whether it comes to it or
  * not: { logos, texts, stickers } (layout.needsResources). A line may be left out
- * for a lockup that has not loaded, and take the look of the line above it.
+ * for a lockup that has not loaded, or a camera of another maker; the one that is
+ * then left takes the look of its group's first.
  */
 export function instanceNeeds(node, component, { driver, sids }, env) {
   const needs = { logos: [], texts: [], stickers: [] };
   const ctx = { env, photo: { sid: sids[driver] ?? null }, layout: { sids } };
-  const logo = (picture, override, style) => needs.logos.push(logoNeed(logoRefOfPicture(chosenPicture(picture, override)), env, ctx.photo.sid, style));
+  const logo = (picture, override, style) => needs.logos.push(needOf(chosenPicture(picture, override), ctx, style));
   const text = (look, words, override) => { if (words.text) needs.texts.push({ ...look, ...stripped(override), text: words.text }); };
   if (component?.format === BUILTIN_FRAME_FORMAT) {
-    const { elements } = component.def;
-    for (const el of elements) {
-      const override = node.overrides[el.key];
+    const elements = elementsOf(component.def);
+    for (const [i, el] of elements.entries()) {
+      const override = overrideOf(node, el.key);
       if (el.type === "logo") {
         logo(logoPicture(logoRefOf(el)), override, el.style);
         continue;
       }
       const words = wordsOf(override, tokenSourceOf(el), elementWords(el, ctx), ctx);
-      const first = (el.group && elements.find((other) => other.type !== "logo" && other.group === el.group)) || el;
-      for (const style of [el.style, { ...el.style, ...first.style }]) text(fontLook(style ?? {}), words, override);
+      const above = el.group ? elements.slice(0, i).filter((other) => other.type !== "logo" && other.group === el.group) : [];
+      for (const style of [el.style, ...above.map((other) => ({ ...el.style, ...other.style }))]) text(fontLook(style ?? {}), words, override);
     }
   } else if (component?.format === USER_FRAME_FORMAT) {
-    component.def.layers.forEach((saved, i) => {
-      const override = node.overrides[`l${i}`];
+    layersOf(component.def).forEach((saved, i) => {
+      const override = overrideOf(node, `l${i}`);
       if (saved.type === "overlay") return;
       if (saved.type !== "sticker") text(saved, userWords(saved, override, ctx), override);
       else if (saved.logoRef) logo(logoPicture(saved.logoRef), override);
@@ -96,8 +105,9 @@ export function instanceNeeds(node, component, { driver, sids }, env) {
 // ── Built-in templates ───────────────────────────────────────────────────────
 
 function resolveBuiltin(ctx) {
-  const { template, layout, photo, camera, overrides } = ctx;
+  const { template, layout, photo, camera } = ctx;
   const { size } = layout;
+  const elements = elementsOf(template);
   const overPhoto = template.family === "overlay" || layout.derivedFill;
   // Every fraction in a template is of this.
   const unit = Math.max(layoutRef(photo.box.w, photo.box.h), camera ? layoutRef(camera.width, camera.height) : 0);
@@ -105,24 +115,24 @@ function resolveBuiltin(ctx) {
   // The logo slots first: a lockup may hold a field of the EXIF already (Luna
   // Ultra's has the model), and a slot with nothing in it lets the other stand
   // alone (soloAnchor).
-  const logos = template.elements.map((el) => (el.type === "logo" ? logoOf(logoPicture(logoRefOf(el)), overrides[el.key], ctx, el.style) : null));
+  const logos = elements.map((el) => (el.type === "logo" ? logoOf(logoPicture(logoRefOf(el)), ctx.overrideOf(el.key), ctx, el.style) : null));
   const filled = logos.filter((logo) => logo?.image);
   const covered = coveredFieldsFromLogoVariants(filled.map((logo) => logo.variant));
   const solo = template.family === "dual" && filled.length === 1;
 
-  const words = template.elements.map((el) => {
+  const words = elements.map((el) => {
     if (el.type === "logo") return null;
-    return wordsOf(overrides[el.key], tokenSourceOf(el), elementWords(el, ctx, covered), ctx);
+    return wordsOf(ctx.overrideOf(el.key), tokenSourceOf(el), elementWords(el, ctx, covered), ctx);
   });
-  const stacks = stackGroups(template.elements, (i) => !!words[i]?.text);
+  const stacks = stackGroups(elements, (i) => !!words[i]?.text);
 
-  const nodes = template.elements.flatMap((el, i) => {
+  const nodes = elements.flatMap((el, i) => {
     const own = solo && el.soloAnchor ? { ...el.anchor, ...el.soloAnchor } : el.anchor;
     const anchor = { ...own, dy: (own.dy ?? 0) + (stacks.get(i)?.dy ?? 0) };
     const at = anchorPoint(anchor, layout, unit);
     let node = null;
     if (logos[i]?.image?.src) node = builtinLogo(el, logos[i], { at, anchor, unit, ctx });
-    else if (words[i]?.text) node = builtinText(stacks.get(i)?.style ?? el.style ?? {}, words[i], { at, unit, ctx, family: overrides[el.key]?.fontFamily, overPhoto });
+    else if (words[i]?.text) node = builtinText(stacks.get(i)?.style ?? el.style ?? {}, words[i], { at, unit, ctx, family: ctx.overrideOf(el.key)?.fontFamily, overPhoto });
     return node ? [{ element: el.key, onPhoto: !BANDS.includes(anchor.region), node: pinned(node, at.align, size) }] : [];
   });
   const scrim = template.canvas.scrim ? [{ element: "scrim", node: washFrom(createOverlayLayer(template.canvas.scrim), null) }] : [];
@@ -262,14 +272,15 @@ function pinned({ node, centre, size: { w, h } }, align, size) {
 // called by its place in the template.
 
 function resolveUser(ctx) {
-  return (ctx.template.layers ?? []).flatMap((saved, i) => {
+  return layersOf(ctx.template).flatMap((saved, i) => {
     const element = `l${i}`;
+    const override = ctx.overrideOf(element);
     if (saved.type === "overlay") return [{ element, node: washFrom(createOverlayLayer(saved), saved.sourceLabel ?? null) }];
     const { pin, heightS, sizeS, sourceLabel = null, ...style } = saved;
     const look = { ...style, ...outputSizes(saved, ctx.layout.size) };
     const node = saved.type === "sticker"
-      ? userSticker(look, { name: sourceLabel, height: heightS || 0 }, ctx, ctx.overrides[element])
-      : userText(look, sourceLabel, ctx, ctx.overrides[element]);
+      ? userSticker(look, { name: sourceLabel, height: heightS || 0 }, ctx, override)
+      : userText(look, sourceLabel, ctx, override);
     return node ? [{ element, node: { ...node, place: { h: pin?.h ?? CENTRED, v: pin?.v ?? CENTRED, of: "parent" } } }] : [];
   });
 }
@@ -334,7 +345,7 @@ function logoNode(layer, { image, natural, source, tint, name = null }, ctx) {
   return {
     ...pictureNode(layer, ctx),
     // A camera's is called by its camera, whichever that is.
-    name: source.kind === "brand-logo" ? ctx.env.label?.[ctx.photo.sid] ?? null : name,
+    name: source.kind === "brand-logo" ? ctx.env.label?.[sidOf(source.bind, ctx)] ?? null : name,
     source,
     ...(tint ? { tint } : null),
     natural,
@@ -346,13 +357,16 @@ function washFrom({ id: _id, type: _type, sourceLabel: _label, ...wash }, name) 
   return createShapeLayer({ ...wash, name });
 }
 
+// The photo a binding names, the instance's if none.
+const sidOf = (from, { photo, layout }) => ((from ?? "driver") === "driver" ? photo.sid : layout.sids[from]);
+
 // A template text's words: the user's, as they typed them; else of what they
 // bound it to; else the template's.
-function wordsOf(override, tokenSource, given, { env, photo, layout }) {
+function wordsOf(override, tokenSource, given, ctx) {
   if (override?.text != null) return { text: override.text, bind: null, typed: true };
   if (override?.bind) {
     const bind = { from: "driver", ...override.bind };
-    return { text: boundWords(bind, env, bind.from === "driver" ? photo.sid : layout.sids[bind.from]), bind };
+    return { text: boundWords(bind, ctx.env, sidOf(bind.from, ctx)), bind };
   }
   return { text: given, bind: tokenSource ? { ...tokenSource, from: "driver" } : null };
 }
@@ -367,12 +381,14 @@ function chosenPicture(picture, override) {
   return source ? { source, tint } : { ...picture, ...(tint ? { tint } : null) };
 }
 
+const needOf = (picture, ctx, style) => logoNeed(logoRefOfPicture(picture), ctx.env, sidOf(picture.source.bind, ctx), style);
+
 // The logo a template has in a place on this photo, or the one the user chose for
 // it: { source, tint, variant, image }, the image null when there is none.
-function logoOf(picture, override, { env, photo }, style) {
+function logoOf(picture, override, ctx, style) {
   const chosen = chosenPicture(picture, override);
-  const need = logoNeed(logoRefOfPicture(chosen), env, photo.sid, style);
-  return { ...chosen, variant: need?.variant ?? null, image: logoImage(need, env) };
+  const need = needOf(chosen, ctx, style);
+  return { ...chosen, variant: need?.variant ?? null, image: logoImage(need, ctx.env) };
 }
 
 // ── What the user changed ────────────────────────────────────────────────────
@@ -381,10 +397,16 @@ function logoOf(picture, override, { env, photo }, style) {
 // the user's already.
 const NOT_OVER = new Set(["id", "type", "element", "text", "bind", "source", "tint"]);
 
-// Like the node, a change is in the artboard's lengths, wherever the node goes.
+// Like the node, a change is in the artboard's lengths, wherever the node goes. A
+// wash covers the photo and goes nowhere.
 function withOverride(node, override) {
-  const patch = stripped(override);
-  return { ...node, ...patch, ...(node.type === "text" && patch.fillColor !== undefined ? { autoColor: false } : null) };
+  const { place, ...patch } = stripped(override);
+  return {
+    ...node,
+    ...patch,
+    ...(place && node.type !== "shape" ? { place } : null),
+    ...(node.type === "text" && patch.fillColor !== undefined ? { autoColor: false } : null),
+  };
 }
 
 function stripped(override) {

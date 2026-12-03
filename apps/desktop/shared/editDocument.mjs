@@ -10,7 +10,8 @@
 // document depends on the rendition's pixels or on the window.
 //
 // Plain ESM with no DOM, like editGeometry.mjs, its only import: Vite bundles it
-// into the renderer and the main process can require() it. Laying a document out
+// into the renderer (its tables are marked pure, so only those that are used) and
+// the main process can require() it. Laying a document out
 // needs text measured and images loaded, so it is not here.
 
 import { cropFits, d4Dims, stableHash } from "./editGeometry.mjs";
@@ -22,7 +23,7 @@ export const DOC_VERSION = 2; // 1 is editorState and its layers, which were nev
 export const PROCESS_VERSION = 1; // what a layer's adjustments look like, section 3.6
 export const DEFAULT_FEATHER = 0.08; // a depth mask's softness until the user changes it
 
-export const DEFAULT_GEOMETRY = deepFreeze({
+export const DEFAULT_GEOMETRY = /* @__PURE__ */ deepFreeze({
   orient: { q: 0, flop: false },
   angle: 0,
   crop: { cx: 0.5, cy: 0.5, w: 1, h: 1 },
@@ -37,7 +38,7 @@ export const DEFAULT_GEOMETRY = deepFreeze({
 // registered so that adding one later changes nothing about the format; until
 // then a document with one is read-only and none is ever written.
 // `capability`: the flag (capabilities.mjs) a platform without it declares false.
-export const ADJUSTMENT_KINDS = deepFreeze({
+export const ADJUSTMENT_KINDS = /* @__PURE__ */ deepFreeze({
   "white-balance": { slot: 2, v: 1, implemented: false },
   exposure: { slot: 2, v: 1, implemented: false },
   tone: { slot: 3, v: 1, implemented: false },
@@ -49,7 +50,7 @@ export const ADJUSTMENT_KINDS = deepFreeze({
   sharpen: { slot: 6, v: 1, implemented: false },
 });
 
-export const MASK_KINDS = deepFreeze({
+export const MASK_KINDS = /* @__PURE__ */ deepFreeze({
   depth: { v: 1, implemented: true, capability: "depth" },
   subject: { v: 1, implemented: false },
   linear: { v: 1, implemented: false },
@@ -57,7 +58,7 @@ export const MASK_KINDS = deepFreeze({
   brush: { v: 1, implemented: false },
 });
 
-export const SOURCE_KINDS = Object.freeze([
+export const SOURCE_KINDS = /* @__PURE__ */ Object.freeze([
   "source", // one of the document's `sources`: a photo of the library
   "asset", // a file in <catalog>/edit-assets
   "brand-logo", "mockup", // shipped with the app
@@ -69,15 +70,15 @@ export const BUILTIN_FRAME_FORMAT = "frame-builtin@1";
 export const USER_FRAME_FORMAT = "frame-user@1";
 const COLLAGE_FORMAT = "collage@1";
 // The list a template's `def` is made of, by its format.
-const TEMPLATE_PARTS = Object.freeze({ [BUILTIN_FRAME_FORMAT]: "elements", [USER_FRAME_FORMAT]: "layers", [COLLAGE_FORMAT]: "cells" });
-export const COMPONENT_FORMATS = Object.freeze(Object.keys(TEMPLATE_PARTS));
-export const GROUP_KINDS = Object.freeze(["group", "clip"]);
-export const SHAPE_KINDS = Object.freeze(["wash"]);
-export const SLICE_KINDS = Object.freeze(["row"]);
+const TEMPLATE_PARTS = /* @__PURE__ */ Object.freeze({ [BUILTIN_FRAME_FORMAT]: "elements", [USER_FRAME_FORMAT]: "layers", [COLLAGE_FORMAT]: "cells" });
+export const COMPONENT_FORMATS = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.keys(TEMPLATE_PARTS));
+export const GROUP_KINDS = /* @__PURE__ */ Object.freeze(["group", "clip"]);
+export const SHAPE_KINDS = /* @__PURE__ */ Object.freeze(["wash"]);
+export const SLICE_KINDS = /* @__PURE__ */ Object.freeze(["row"]);
 
 // What a text layer's binding can name (frameRender.resolveTokens, formatExif).
-export const BIND_TOKENS = Object.freeze(["camera_model", "lens_model", "date", "author"]);
-export const BIND_EXIF_FIELDS = Object.freeze(["focal", "aperture", "shutter", "iso"]);
+export const BIND_TOKENS = /* @__PURE__ */ Object.freeze(["camera_model", "lens_model", "date", "author"]);
+export const BIND_EXIF_FIELDS = /* @__PURE__ */ Object.freeze(["focal", "aperture", "shutter", "iso"]);
 
 const NODE_TYPES = ["image", "text", "shape", "group", "instance"];
 const ADJUSTMENT_LAYER = "adjustment"; // registered: a layer adjusting what is under it, not made yet
@@ -100,7 +101,7 @@ const MAX_DEPTH = 100;
 // of its picture, so neither is here. Whatever moves a layer from one basis to
 // another reads this one table, today's layers too
 // (src/components/editor/layerSizeFields.js).
-export const LAYER_SIZE_FIELDS = deepFreeze({
+export const LAYER_SIZE_FIELDS = /* @__PURE__ */ deepFreeze({
   text: ["fontSize", "strokeWidth", "shadowX", "shadowY", "shadowBlur", "glowBlur"],
   image: ["shadowX", "shadowY", "shadowBlur", "glowBlur"],
 });
@@ -115,6 +116,9 @@ function isObject(value) {
 }
 
 const isPlain = (value) => isObject(value) && !Array.isArray(value);
+// An id is looked up in tables that are plain objects, which have members of
+// their own ("constructor").
+export const isSoundId = (id) => typeof id === "string" && id !== "" && !(id in Object.prototype);
 const list = (value) => (Array.isArray(value) ? value : []);
 const own = (object, key) => (isPlain(object) && typeof key === "string" && Object.hasOwn(object, key) ? object[key] : undefined);
 // Newer than what this app knows. A version that is no number could be anything.
@@ -444,19 +448,14 @@ export function validateDoc(doc, { transition = false, forWrite = false } = {}) 
   if (doc.version !== DOC_VERSION) add("version", "version");
   checkObjects(doc, ["sources", "components", "encode"], "", add);
   for (const [sid, source] of Object.entries(isPlain(doc.sources) ? doc.sources : {})) {
+    if (!isSoundId(sid)) add(`sources["${sid}"]`, "source-id");
     if (!isPositive(source?.s1Aspect)) add(`sources["${sid}"].s1Aspect`, "s1-aspect");
   }
   checkMembers(doc.components, "components", add);
   for (const [cid, component] of Object.entries(isPlain(doc.components) ? doc.components : {})) checkTemplate(component, `components["${cid}"].def`, add);
   if (list(doc.artboards).length !== 1) add("artboards", "artboard-count");
 
-  const ids = new Set();
-  walkNodes(doc, (node, { path, depth }) => {
-    if (isTooDeep(node, depth)) add(path, "too-deep");
-    if (typeof node.id !== "string" || !node.id) add(path, "node-id");
-    else if (ids.has(node.id)) add(path, "duplicate-id");
-    else ids.add(node.id);
-  });
+  checkIds(doc, add);
   list(doc.artboards).forEach((board, i) => {
     if (isPlain(board)) checkArtboard(board, `artboards[${i}]`, { doc, transition, add });
     else add(`artboards[${i}]`, "bad-node");
@@ -466,6 +465,20 @@ export function validateDoc(doc, { transition = false, forWrite = false } = {}) 
     checkFinite(doc, add);
   }
   return problems;
+}
+
+// Of their own, and of none of the nodes a template instance resolves to, which
+// are called by the instance and their element ("frame/model").
+function checkIds(doc, add) {
+  const instances = [];
+  walkNodes(doc, (node) => { if (node.type === "instance" && isSoundId(node.id)) instances.push(`${node.id}/`); });
+  const ids = new Set();
+  walkNodes(doc, (node, { path, depth }) => {
+    if (isTooDeep(node, depth)) add(path, "too-deep");
+    if (!isSoundId(node.id)) add(path, "node-id");
+    else if (ids.has(node.id) || instances.some((prefix) => node.id.startsWith(prefix))) add(path, "duplicate-id");
+    else ids.add(node.id);
+  });
 }
 
 // What is left out is for normalizeDoc to fill in; what is there and is of
@@ -488,13 +501,54 @@ function checkMembers(table, path, add) {
 // Nothing fills a template in, so it has to be there. What one of a format this
 // app does not know is made of is not its to judge.
 function checkTemplate(component, path, add) {
-  const parts = own(TEMPLATE_PARTS, component?.format);
+  const { format, def } = component ?? {};
+  const parts = own(TEMPLATE_PARTS, format);
   if (!parts) return;
-  if (!isPlain(component.def)) add(path, "not-an-object");
-  else if (component.def[parts] != null) {
-    checkLists(component.def, [parts], `${path}.`, add);
-    list(component.def[parts]).forEach((part, i) => { if (!isPlain(part)) add(`${path}.${parts}[${i}]`, "not-an-object"); });
+  if (!isPlain(def)) {
+    add(path, "not-an-object");
+    return;
   }
+  if (def[parts] != null) checkLists(def, [parts], `${path}.`, add);
+  list(def[parts]).forEach((part, i) => {
+    const at = `${path}.${parts}[${i}]`;
+    if (!isPlain(part)) add(at, "not-an-object");
+    else if (format === BUILTIN_FRAME_FORMAT) checkElement(part, at, add);
+    else if (format === USER_FRAME_FORMAT) checkSavedLayer(part, at, add);
+  });
+  if (format === BUILTIN_FRAME_FORMAT) checkStops(def.canvas?.scrim, `${path}.canvas.scrim`, add);
+}
+
+function checkElement({ anchor, soloAnchor, style }, path, add) {
+  checkNumbers(anchor, ["inset", "dx", "dy"], `${path}.anchor`, add);
+  checkNumbers(soloAnchor, ["inset", "dx", "dy"], `${path}.soloAnchor`, add);
+  checkNumbers(style, ["size", "rotation", "tracking"], `${path}.style`, add);
+}
+
+function checkSavedLayer(layer, path, add) {
+  checkMeasures(layer, path, add);
+  checkNumbers(layer, ["heightS"], path, add);
+  checkNumbers(layer.sizeS, LAYER_SIZE_FIELDS.text, `${path}.sizeS`, add);
+  if (layer.pin != null) for (const axis of AXES) if (layer.pin[axis] != null && !isSoundPin(layer.pin[axis], axis)) add(`${path}.pin.${axis}`, "place");
+  if (layer.type === "overlay") checkStops(layer, path, add);
+}
+
+// The colours of a template's wash, which are looked into to make its layer.
+function checkStops(wash, path, add) {
+  list(wash?.gradient?.stops).forEach((stop, i) => { if (!isPlain(stop)) add(`${path}.gradient.stops[${i}]`, "not-an-object"); });
+}
+
+// A number, where there is one. What is not finite is for checkFinite to refuse.
+function checkNumbers(holder, fields, path, add, { least = -Infinity } = {}) {
+  for (const field of fields) {
+    const value = own(holder, field);
+    if (value != null && (typeof value !== "number" || value < least)) add(`${path}.${field}`, "bad-number");
+  }
+}
+
+// What a layer's box is worked out from, and its sizes. A picture may be of no size.
+function checkMeasures(layer, path, add, { turned = true } = {}) {
+  checkNumbers(layer, [...(turned ? ["rotation"] : []), "tracking", "lineHeight", ...LAYER_SIZE_FIELDS.text], path, add);
+  checkNumbers(layer, ["width", "height", "scale"], path, add, { least: 0 });
 }
 
 // NaN and the infinities are written as null, so what is read again would be
@@ -526,7 +580,7 @@ function checkArtboard(board, path, { doc, transition, add }) {
     if (driver && (driver.rotation ?? 0) !== 0) add(`${path}.driver`, "driver-rotation");
     const target = instances.find((node) => node.id === size.target);
     if (driver && size.target !== board.driver && !(target && slotTargets([target]).has(board.driver))) add(`${path}.size.target`, "hug-target");
-    if (!["top", "right", "bottom", "left"].every((edge) => isNumber(size.pad?.[edge]))) add(`${path}.size.pad`, "pad");
+    if (!isSoundPad(size.pad)) add(`${path}.size.pad`, "pad");
     if (size.aspect != null && !isRatio(size.aspect)) add(`${path}.size.aspect`, "size-aspect");
   } else if (size.mode === "fixed") {
     if (!isPair(size.aspect)) add(`${path}.size.aspect`, "size-aspect");
@@ -535,6 +589,7 @@ function checkArtboard(board, path, { doc, transition, add }) {
     add(`${path}.size`, "size");
   }
   checkObjects(board, ["export"], `${path}.`, add);
+  checkScale(board.export?.scale, `${path}.export.scale`, add);
   if (board.legacyFrame !== undefined && !(transition && isLegacyFrame(board.legacyFrame))) add(`${path}.legacyFrame`, "legacy-frame");
   checkSlices(board.slices, `${path}.slices`, { transition, add });
 
@@ -543,6 +598,20 @@ function checkArtboard(board, path, { doc, transition, add }) {
   walkNodes({ artboards: [board] }, (node, { parent, path: at }) => {
     checkNode(node, parent, at.replace("artboards[0]", path), context);
   });
+}
+
+// Margins may be negative, but leave something of the photo's short edge (1 R).
+function isSoundPad(pad) {
+  const { top, right, bottom, left } = isPlain(pad) ? pad : {};
+  return [top, right, bottom, left].every(isNumber) && top + bottom > -1 && left + right > -1;
+}
+
+// What each mode is in.
+const SCALE_FIELDS = { width: "px", "long-edge": "px", factor: "k" };
+
+function checkScale(scale, path, add) {
+  const field = own(SCALE_FIELDS, own(scale, "mode"));
+  if (field && (typeof scale[field] !== "number" || scale[field] <= 0)) add(`${path}.${field}`, "export-scale");
 }
 
 // Today's frame layers, as legacyFromDoc reads them.
@@ -605,6 +674,8 @@ function checkNode(node, parent, path, context) {
   const { add } = context;
   checkChildren(node, path, context);
   if (node.blend !== "normal") add(`${path}.blend`, "blend");
+  // The photo to hug has a rule of its own for how it is turned.
+  if (["image", "text", "shape"].includes(node.type)) checkMeasures(node, path, add, { turned: node !== context.driver });
   if (node.type === "image") checkImage(node, path, context);
   if (node.type === "instance") checkInstance(node, path, context);
   if (parent.type === "image") checkAttached(node, parent, path, context);
@@ -668,6 +739,11 @@ function checkInstance(node, path, { doc, images, taken, add }) {
   checkObjects(node, ["slots", "params", "overrides"], `${path}.`, add);
   checkLists(node, ["hidden"], `${path}.`, add);
   checkMembers(node.overrides, `${path}.overrides`, add);
+  for (const [key, override] of Object.entries(isPlain(node.overrides) ? node.overrides : {})) {
+    const at = `${path}.overrides["${key}"]`;
+    checkMeasures(override, at, add);
+    if (override?.place != null && !isSoundPlace(override.place)) add(`${at}.place`, "place");
+  }
   const { cells } = isPlain(node.slots) ? node.slots : {};
   if (cells != null && !isPlain(cells)) add(`${path}.slots.cells`, "not-an-object");
   for (const [slot, id] of slotsOf(node)) {
@@ -698,6 +774,9 @@ function checkAttached(node, parent, path, { transition, add }) {
 }
 
 const EDGES = { h: ["left", "center", "right"], v: ["top", "center", "bottom"] };
+const AXES = ["h", "v"];
+const isSoundPin = (pin, axis) => isPlain(pin) && EDGES[axis].includes(pin.edge) && isNumber(pin.d);
+const isSoundPlace = (place) => isPlain(place) && place.of === "parent" && AXES.every((axis) => isSoundPin(place[axis], axis));
 
 function checkPlaced(node, parent, path, { images, slotted, driver, add }) {
   if (node.occlusion != null) add(`${path}.occlusion`, "occlusion");
@@ -709,9 +788,7 @@ function checkPlaced(node, parent, path, { images, slotted, driver, add }) {
   // shows, a wash (it covers its parent), a group and an instance.
   const positioned = node.type === "text" || clip
     || (node.type === "image" && node !== driver && !(images.get(node.id) === node && slotted.has(node.id)));
-  if (!positioned) return;
-  const sound = ["h", "v"].every((axis) => EDGES[axis].includes(node.place?.[axis]?.edge) && isNumber(node.place[axis].d));
-  if (!sound || node.place.of !== "parent") add(`${path}.place`, "place");
+  if (positioned && !isSoundPlace(node.place)) add(`${path}.place`, "place");
 }
 
 // ── Comparing ────────────────────────────────────────────────────────────────
