@@ -1,0 +1,156 @@
+// The home pages (the scroll film): what the two pages hold, the film's own
+// arithmetic, and the film in a browser. Run from the repository root, with
+// apps/desktop's dependencies installed:
+//   node --test site/scripts/film.test.mjs
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { access, readFile, stat } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { extname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import { END, layout, state } from '../film.js';
+
+const site = new URL('../', import.meta.url);
+const require = createRequire(new URL('../../apps/desktop/package.json', import.meta.url));
+const sharp = require('sharp');
+const read = (name) => readFile(new URL(name, site), 'utf8');
+const PAGES = [['index.html', 'en', 'og-en.jpg'], ['workspace-zh.html', 'zh-CN', 'og-zh.jpg']];
+const captions = (html) => [...html.matchAll(/<li><p>(.*?)<\/p><\/li>/g)].map(([, line]) => line);
+
+for (const [file, lang, share] of PAGES) {
+  test(`${file}: every picture and font it uses is there`, async () => {
+    const html = await read(file);
+    const used = [...html.matchAll(/(?:src|href|srcset)="(assets\/[^"?]+)/g), ...(await read('film.css')).matchAll(/url\("(assets\/[^"?]+)/g)].map(([, path]) => path);
+    assert.ok(used.length > 100);
+    for (const path of new Set(used)) await access(new URL(`../../docs/${path}`, import.meta.url));
+  });
+
+  test(`${file}: the plain page's picture says what it is, the stage is decoration`, async () => {
+    const html = await read(file);
+    const [still] = html.match(/<img class="film-still"[^>]*>/);
+    const size = await sharp(fileURLToPath(new URL('../../docs/assets/film/05.webp', import.meta.url))).metadata();
+    assert.match(still, /alt="[^"]+"/);
+    assert.equal(Number(still.match(/width="(\d+)"/)[1]), size.width);
+    assert.equal(Number(still.match(/height="(\d+)"/)[1]), size.height);
+    for (const [img] of html.matchAll(/<img\b[^>]*>/g)) if (img !== still) assert.match(img, /alt=""/, img);
+  });
+
+  test(`${file}: found, shared and translated`, async () => {
+    const html = await read(file);
+    assert.match(html, new RegExp(`<html lang="${lang}">`));
+    assert.doesNotMatch(html, /noindex/);
+    for (const part of ['<title>', 'name="description"', 'rel="canonical"', 'hreflang="en"', 'hreflang="zh-CN"', 'property="og:title"', 'name="twitter:card"']) assert.ok(html.includes(part), part);
+    assert.ok(html.includes(`https://yiwang3.github.io/AfterFrame/assets/film/${share}`));
+    const path = fileURLToPath(new URL(`../../docs/assets/film/${share}`, import.meta.url));
+    const { width, height } = await sharp(path).metadata();
+    assert.deepEqual([width, height], [1200, 630]);
+    assert.ok((await stat(path)).size < 200 * 1024);
+  });
+}
+
+test('both pages are the same film', async () => {
+  const [en, zh] = await Promise.all(PAGES.map(([file]) => read(file)));
+  // The stage without its words; a tag's other spelling says its language.
+  const bones = (html) => [...html.slice(html.indexOf('<main')).matchAll(/<(\/?[a-z0-9]+)([^>]*)>/g)]
+    .map(([, name, rest]) => `${name} ${rest.match(/class="([^"]*)"/)?.[1] ?? ''} ${rest.match(/(?:data-)?src="([^"]*)"/)?.[1] ?? ''}`);
+  assert.deepEqual(bones(en), bones(zh));
+  assert.equal(captions(en).length, 14);
+  assert.equal(captions(zh).length, 14);
+  for (const line of captions(en)) assert.match(line, /^[A-Z][^.]*<b>[^.]+<\/b>$/, line);
+});
+
+test('the English page is in English', async () => {
+  const html = (await read('index.html')).replace(/<(em|span)[^>]*lang="zh-CN"[^>]*>.*?<\/\1>/g, '').replaceAll('"中文"', '');
+  assert.doesNotMatch(html, /[　-〿㐀-鿿＀-￯]/);
+});
+
+test('every moment can be drawn, at every size', () => {
+  for (const [W, H] of [[1440, 900], [1920, 1080], [768, 1024], [390, 844], [844, 390]]) {
+    const L = layout(W, H);
+    for (let U = 0; U <= END; U += .05) {
+      const S = state(U, L);
+      const check = (value, path) => {
+        if (typeof value === 'number') assert.ok(Number.isFinite(value), `${path} at ${U.toFixed(2)}, ${W} × ${H}`);
+        else if (value && typeof value === 'object') for (const key in value) check(value[key], `${path}.${key}`);
+      };
+      check(S, 'state');
+    }
+    assert.deepEqual(state(7.3, L), state(7.3, L));
+  }
+});
+
+// ── in a browser ──
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff': 'font/woff', '.woff2': 'font/woff2' };
+let chromium;
+try { ({ chromium } = require('@playwright/test')); } catch { /* not installed: the tests below are skipped */ }
+
+async function inBrowser(options, run) {
+  const server = createServer(async (request, response) => {
+    const path = decodeURIComponent(request.url.split('?')[0]).slice(1);
+    try {
+      const body = await readFile(new URL(path, site));
+      response.writeHead(200, { 'content-type': TYPES[extname(path)] || 'application/octet-stream' });
+      response.end(body);
+    } catch { response.writeHead(404); response.end(); }
+  });
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  const browser = await chromium.launch({ channel: process.env.FILM_BROWSER });
+  try {
+    await run(await browser.newPage(options), `http://127.0.0.1:${server.address().port}`);
+  } finally {
+    await browser.close();
+    server.closeAllConnections();
+    server.close();
+  }
+}
+
+for (const [file] of PAGES) {
+  test(`${file}: the captions follow the scroll, forwards and back`, { skip: !chromium }, async () => {
+    const lines = captions(await read(file)).map((line) => line.replace(/<\/?b>/g, ''));
+    await inBrowser({ viewport: { width: 1440, height: 900 } }, async (page, base) => {
+      const problems = [];
+      page.on('pageerror', (error) => problems.push(String(error)));
+      page.on('console', (message) => { if (message.type() === 'error') problems.push(message.text()); });
+      await page.goto(`${base}/${file}`);
+      await page.waitForSelector('.film-pin.is-set');
+      const shown = async (U, line) => {
+        await page.evaluate((u) => scrollTo(0, u * .9 * document.querySelector('.film-pin').offsetHeight), U);
+        await page.waitForFunction((text) => document.querySelector('.film-caps p.is-on .film-said')?.textContent === text, line);
+      };
+      for (const [U, n] of [[1.6, 0], [2.92, 1], [5.6, 3], [10.8, 6], [13.1, 8], [15.7, 10], [19, 12], [20, 13], [13.1, 8], [1.6, 0]]) await shown(U, lines[n]);
+      await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('.film-end')).visibility === 'visible');
+      assert.deepEqual(problems, []);
+    });
+  });
+
+  test(`${file}: a caption never runs into the links beside it, or past two lines`, { skip: !chromium }, async () => {
+    await inBrowser({}, async (page, base) => {
+      for (const [width, height] of [[1920, 1080], [1440, 900], [1300, 800], [1024, 700], [844, 390], [768, 1024], [390, 844], [360, 640]]) {
+        await page.setViewportSize({ width, height });
+        await page.goto(`${base}/${file}?at=0`);
+        await page.waitForSelector('.film-pin.is-set');
+        await page.evaluate(() => document.fonts.ready);
+        const found = await page.evaluate(() => {
+          const bar = [...document.querySelectorAll('.film-bar .brand, .film-bar nav a, .film-bar .language, .film-bar button, .film-bar .download')].map((el) => el.getBoundingClientRect()).filter((r) => r.width);
+          return [...document.querySelectorAll('.film-line')].map((line) => {
+            for (const el of line.querySelectorAll('span')) el.style.transform = 'none';
+            const boxes = [...line.querySelectorAll('span')].map((el) => el.getBoundingClientRect());
+            const r = { l: Math.min(...boxes.map((b) => b.left)), r: Math.max(...boxes.map((b) => b.right)), t: Math.min(...boxes.map((b) => b.top)), b: Math.max(...boxes.map((b) => b.bottom)) };
+            return { text: line.textContent, lines: new Set(boxes.map((b) => Math.round(b.top))).size, out: r.l < 8 || r.r > innerWidth - 8, hit: bar.some((b) => b.left < r.r && b.right > r.l && b.top < r.b && b.bottom > r.t) };
+          }).filter((line) => line.lines > 2 || line.out || line.hit);
+        });
+        assert.deepEqual(found, [], `${width} × ${height}`);
+      }
+    });
+  });
+
+  test(`${file}: without JavaScript it is a page to read`, { skip: !chromium }, async () => {
+    await inBrowser({ javaScriptEnabled: false, viewport: { width: 390, height: 844 } }, async (page, base) => {
+      await page.goto(`${base}/${file}`);
+      for (const part of ['.film-head h1', '.film-head .primary', '.film-still', '.film-caps p >> nth=0', '.film-caps p >> nth=13', '.film-end h2', '.film-end .primary']) assert.ok(await page.locator(part).isVisible(), part);
+      assert.equal(await page.locator('.film-world').first().isVisible(), false);
+    });
+  });
+}
