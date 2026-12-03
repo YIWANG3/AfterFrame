@@ -87,11 +87,13 @@ function writeXmpOrientation(file, orientation) {
 // RAW), at a size a test can afford. Uncompressed 16-bit RGGB data, a JPEG
 // preview in IFD0, the raw image in a SubIFD; LibRaw, Image I/O and ExifTool
 // all read it. The pixels are a smooth colour field, so no renderer turns it
-// black and every size difference shows.
-async function writeSyntheticDng(file, { width = 2048, height = 1152, previewWidth = 2000, previewHeight = 1125 } = {}) {
-  const preview = await sharp({
-    create: { width: previewWidth, height: previewHeight, channels: 3, background: { r: 200, g: 120, b: 60 } },
-  }).jpeg({ quality: 90 }).toBuffer();
+// black and every size difference shows. The preview is one colour, or the photo
+// in `previewOf` (a file's path).
+async function writeSyntheticDng(file, { width = 2048, height = 1152, previewWidth = 2000, previewHeight = 1125, previewOf = null } = {}) {
+  const picture = previewOf
+    ? sharp(previewOf).resize(previewWidth, previewHeight, { fit: "fill" })
+    : sharp({ create: { width: previewWidth, height: previewHeight, channels: 3, background: { r: 200, g: 120, b: 60 } } });
+  const preview = await picture.jpeg({ quality: 90 }).toBuffer();
   const raw = Buffer.alloc(width * height * 2);
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {

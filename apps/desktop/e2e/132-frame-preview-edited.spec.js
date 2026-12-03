@@ -890,6 +890,7 @@ test("the depth map lies over the photo in a frame too, straightened with it", a
   await frameWith("camera-screen");
   await pickTool("text");
   await ctx.window.getByLabel(/Show depth map/i).check();
+  await expect(ctx.window.locator("[data-depth-map]")).toBeAttached();
   await settled();
   const display = inContent(await state());
   const played = await captureComposed(ctx.app, ctx.window);
