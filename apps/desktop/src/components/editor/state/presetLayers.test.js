@@ -60,6 +60,23 @@ describe("a built-in template's canvas and layers", () => {
     expect(layersOf(centred).layers.map((l) => l.x)).toEqual([0.5, 0.5]);
   });
 
+  it("an edge's text is measured in its own font, and a turned logo stays turned", () => {
+    // The recorded edge lines are all in the same plain Outfit and their logos
+    // upright; mag-cover's lines are lighter and spaced, a side strip's
+    // wordmark is turned.
+    const c = caseOf("bar-full, landscape");
+    const own = { fontFamily: "Playfair Display", fontWeight: 700, italic: true, tracking: 0.05 };
+    const built = c.built.map((l) => (l.type === "text" ? { ...l, ...own } : { ...l, rotation: 90 }));
+    const fonts = [];
+    const { layers } = builtinPresetLayers({
+      built, tpl: c.template, g: c.g, images: c.images, label: c.label,
+      measure: (text, font) => { fonts.push(font); return measure(text, font); },
+    });
+    expect(fonts).toHaveLength(3);
+    for (const font of fonts) expect(font).toMatchObject({ family: "Playfair Display", weight: 700, italic: true, tracking: 0.05 });
+    expect(layers.filter((l) => l.type === "sticker").map((l) => l.rotation)).toEqual([90]);
+  });
+
   it("a logo with no picture is left out, the rest keep their elements", () => {
     const c = caseOf("bar-full, a logo with no pixels");
     for (const images of [c.images, new Map()]) {
@@ -85,6 +102,22 @@ describe("a built-in template's canvas and layers", () => {
     expect(keysOf("camera-screen, landscape")).toEqual([["model", "text"], ["exif", "text"]]);
   });
 
+  it("an element that gave no layer takes no other's key with it", () => {
+    // A camera with a fixed lens: buildFrameLayers leaves the lens line out, so
+    // a layer's place among what it built is no longer its element's.
+    const c = caseOf("bar-full, landscape");
+    const { elements } = FRAME_TEMPLATES.find((t) => t.id === c.template.id);
+    const lens = elements.findIndex((el) => el.key === "lens");
+    const built = c.built.filter((l) => l.ei !== lens);
+    expect(built.some((l, at) => l.ei !== at)).toBe(true);
+    const { layers } = builtinPresetLayers({ built, tpl: { ...c.template, elements }, g: c.g, measure, images: c.images, label: c.label });
+    expect(layers).toMatchObject([
+      { type: "text", presetKey: "model", tokenSource: { content: "{camera_model}" } },
+      { type: "sticker", presetKey: "logo", logoRef: { variant: "symbol" } },
+      { type: "text", presetKey: "exif", tokenSource: { exif: { fields: ["focal", "aperture", "shutter", "iso"] } } },
+    ]);
+  });
+
   it("and is the same one when a camera that isn't the photo's leaves the model out", () => {
     const tpl = FRAME_TEMPLATES.find((t) => t.id === "camera-screen");
     const ready = withMockupFor(tpl, { make: "Apple", camera_model: "iPhone 16 Pro" }, 2200, 1467);
@@ -106,6 +139,14 @@ describe("a built-in template's canvas and layers", () => {
     expect(layoutPad.top).toBe(layoutPad.bottom);
     expect(aspect).toBe("9:16");
     expect(photo).toEqual({ radius: 12, shadow: 50 });
+  });
+
+  it("a background made of the photo is the template's own, not read as a flat colour", () => {
+    const g = { wref: 3000, padPx: { top: 0, right: 0, bottom: 0, left: 0 } };
+    const bgOf = (id) => builtinCanvas(FRAME_TEMPLATES.find((t) => t.id === id), g, 2000).bg;
+    expect(bgOf("palette-card")).toEqual({ mode: "palette" });
+    expect(bgOf("palette-45")).toEqual({ mode: "palette" });
+    expect(bgOf("blur-story")).toEqual({ mode: "blur", blur: 70 });
   });
 
   it("no ratio and no photo style in the template is undefined: the editor keeps its own", () => {
