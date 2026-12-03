@@ -179,7 +179,7 @@ export function createEditHistory(cropView) {
     get layers() { return layersOf(live); },
     get steps() { return steps; },
     get index() { return index; },
-    /** What Reset goes back to. */
+    /** What the photo was opened with, for Edited and the crop panel's Reset. */
     get baseline() { return baseline; },
     /** What validateDoc had to say of the steps that were made. */
     get problems() { return problems; },

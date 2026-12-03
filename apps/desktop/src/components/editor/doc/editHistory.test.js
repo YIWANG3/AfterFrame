@@ -1,5 +1,6 @@
 // What of the history the comparison with today's (historyEquivalence.test.js) does not
 // see: the photo it is of, its beginning and its end, what it shares and what it keeps.
+// And what of today's rules a long run of edits only comes to by chance.
 
 import { beforeEach, describe, expect, it } from "vitest";
 import { deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
@@ -35,8 +36,8 @@ function create() {
     },
   });
 }
-function open(s1 = S1) {
-  h.setPhoto({ s1, source: { assetId: 1, path: "/a.jpg" } });
+function open(s1 = S1, path = "/a.jpg") {
+  h.setPhoto({ s1, source: { assetId: 1, path } });
   h.setBaseline(BASE_STATE);
   h.record(BASE_STATE);
 }
@@ -69,6 +70,19 @@ describe("the beginning", () => {
     h.undo();
     h.redo();
     expect(h.index).toBe(-1);
+  });
+
+  it("can be of another rendition by the time there is something it was opened with", () => {
+    create();
+    const sourceOf = (doc) => Object.values(doc.sources).map(({ path }) => path);
+    for (const [s1, path] of [[S1, "/a.jpg"], [{ w: 3024, h: 2012 }, "/b.jpg"], [OTHER_SHAPE, "/c.jpg"]]) {
+      h.setPhoto({ s1, source: { assetId: 1, path } });
+      h.mapHistory((state) => ({ ...state, aspectKey: "1:1" }));
+      expect(sourceOf(h.live.doc)).toEqual([path]);
+      expect([h.steps, h.baseline, h.state]).toEqual([[], null, BASE_STATE]);
+    }
+    open(S1, "/d.jpg");
+    for (const doc of everyDoc()) expect(sourceOf(doc)).toEqual(["/d.jpg"]);
   });
 
   it("is after what was added while there was no photo yet", () => {
@@ -209,7 +223,7 @@ describe("another rendition of the photo", () => {
   });
 });
 
-describe("what Reset goes back to", () => {
+describe("what the photo was opened with", () => {
   it("is the state alone, whatever there is", () => {
     h.record({ ...ANGLED, lut: LUT, quarterTurns: 1 });
     h.commitLayers([text("a"), sticker("ink", pixels("ink"))]);
@@ -218,6 +232,44 @@ describe("what Reset goes back to", () => {
     expect(h.stateOf(h.baseline)).toEqual(base);
     expect(h.layersOf(h.baseline)).toEqual([]);
     expect([h.index, h.steps.length]).toEqual([2, 3]);
+  });
+});
+
+describe("a run of layer edits", () => {
+  beforeEach(() => {
+    h.commitLayers([text("a")]);
+    for (const x of [0.5, 0.6]) h.commitLayersCoalesced(withLayer(h.layers, "a", { x }), "a:x");
+  });
+
+  it("is a step of its own once another one begins", () => {
+    h.commitLayersCoalesced(withLayer(h.layers, "a", { y: 0.9 }), "a:y");
+    expect(h.index).toBe(2);
+    h.flushLayerCommit();
+    expect(h.index).toBe(3);
+    h.undo();
+    expect([h.layers[0].x, h.layers[0].y]).toEqual([0.6, 0.4]);
+    h.undo();
+    expect(h.layers[0].x).toBe(0.3);
+  });
+
+  it("goes on waiting when something is made to every step", () => {
+    h.mapHistory((state) => ({ ...state, aspectKey: "1:1" }));
+    expect(h.index).toBe(1);
+    h.flushLayerCommit();
+    expect(h.index).toBe(2);
+    expect(h.layersOf(h.steps[2])[0].x).toBe(0.6);
+  });
+});
+
+describe("the crop tool's zoom", () => {
+  it("is not a step's while the crop is another one", () => {
+    h.record(ANGLED, { zoom: 2 });
+    h.apply({ ...ANGLED, freeAngle: 8 }, { zoom: 5 });
+    h.apply({ ...ANGLED, freeAngle: 9 }, { zoom: 6 });
+    expect(h.steps[1].cropView).toEqual({ zoom: 2 });
+    h.commitCurrent();
+    h.undo();
+    expect([h.state, view]).toEqual([ANGLED, { zoom: 2 }]);
   });
 });
 
@@ -256,11 +308,11 @@ describe("the end", () => {
       h.record({ ...ANGLED, lut: LUT });
       h.commitLayers([text("a")]);
       h.end();
-      open(s1);
+      open(s1, `/${s1.w}.jpg`);
       expect([h.layers, h.state, h.index]).toEqual([[], BASE_STATE, 0]);
       for (const doc of everyDoc()) {
-        expect(boardOf(doc).name).toBe("a.jpg");
-        expect(Object.values(doc.sources).map(({ s1Aspect }) => s1Aspect)).toEqual([s1.w / s1.h]);
+        expect(boardOf(doc).name).toBe(`${s1.w}.jpg`);
+        expect(Object.values(doc.sources).map(({ path, s1Aspect }) => [path, s1Aspect])).toEqual([[`/${s1.w}.jpg`, s1.w / s1.h]]);
       }
     }
   });
@@ -359,6 +411,17 @@ describe("what is the same is the same object", () => {
     expect(h.state).toEqual(BASE_STATE);
     h.redo();
     expect(h.state.quarterTurns).toBe(2);
+  });
+
+  it("and each of them is read as it was given, whatever there was before", () => {
+    const all = [0, 1, 2, 3].flatMap((quarterTurns) => [false, true].flatMap((flipX) => [false, true].map((flipY) => ({ ...BASE_STATE, quarterTurns, flipX, flipY }))));
+    for (const from of all) {
+      for (const to of all) {
+        h.apply(from);
+        h.record(to);
+        expect(h.state).toEqual(to);
+      }
+    }
   });
 
   it("a layer put back is the step's own node, also at an angle in between", () => {

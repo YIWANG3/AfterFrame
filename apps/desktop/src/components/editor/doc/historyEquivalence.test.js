@@ -5,7 +5,7 @@
 import { env } from "node:process";
 import { describe, expect, it } from "vitest";
 import { deepFreeze, validateDoc, valueEquals } from "../../../../shared/editDocument.mjs";
-import { BASE_STATE } from "../state/editorStateModel";
+import { BASE_STATE, withGeometryOf } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { blobKeysOf } from "./blobStore";
 import { photoOf } from "./commands";
@@ -110,6 +110,7 @@ function statesFrom({ random, pick }) {
     splitDragged: (state) => splitWith(state, { ...region(), auto: false }),
     slots: [
       (state) => canvasWith(state, { bg: pick(FILLS) }),
+      (state) => canvasWith(state, { scrim: pick([null, { mode: "solid", color: "#000", opacity: 50, edge: "top", coverage: 0.2 }]) }),
       (state) => canvasWith(state, { mockup: pick([null, { id: "m", fit: "cover", rotation: 0 }, { id: "m", fit: "cover", rotation: 90, reflection: true }]) }),
       (state) => ({ ...state, lut: pick([null, { id: "a", name: "A", strength: 0.5 }, { id: "a", name: "A", strength: 1 }, { id: "b", name: "B", strength: 0 }]) }),
       (state) => splitWith(state, { count: pick([null, 2, 3]), aspectKey: pick(["3:4", "1:1"]) }),
@@ -124,11 +125,17 @@ function statesFrom({ random, pick }) {
       sameOnScreen: (state) => ({ ...state, flipY: !state.flipY, flipX: !state.flipX, quarterTurns: (state.quarterTurns + 2) % 4 }),
       cropped: (state) => ({ ...state, aspectKey: pick(["free", "1:1", "4:5"]), crop: { cx: 0.5, cy: 0.5, w: 0.2 + random() * 0.3, h: 0.2 + random() * 0.3 } }),
     },
-    // Of the same LUT and camera, what today's comparison leaves out.
+    // What today's comparison leaves out.
     unsaid: ({ lut, canvas, ...state }) => ({
       ...state,
       lut: lut && { ...lut, name: `${lut.name}2` },
-      canvas: { ...canvas, mockup: canvas.mockup && { layout: "screen", exposure: 0, ...canvas.mockup } },
+      canvas: {
+        ...canvas,
+        bg: canvas.bg && { ...canvas.bg, gradient: canvas.bg.gradient ?? null },
+        photo: canvas.photo && { ...canvas.photo, name: "soft" },
+        mockup: canvas.mockup && { layout: "screen", exposure: 0, ...canvas.mockup },
+        scrim: canvas.scrim && { ...canvas.scrim, gradient: canvas.scrim.gradient ?? null },
+      },
     }),
   };
 }
@@ -307,7 +314,38 @@ function operations(chance, { model, history, view, photo }) {
       commit();
       both((h) => h.undo());
     },
-    reset: () => record({ ...model.base, lut: model.state.lut }, { zoom: 1 }),
+    // Another layer, or another field of it: the run before it is a step of its own.
+    // How far is at random. Two ways to one place are a last bit apart, and on a photo at
+    // an angle that can be the same node: no change, where today it is one.
+    twoRuns() {
+      for (const signature of ["a", "b"]) {
+        const given = firstMoved(model.layers, 1 + random());
+        both((h) => h.commitLayersCoalesced(given, signature));
+      }
+      commit();
+    },
+    // Another rendition's crop, while a run is waiting.
+    carriedInARun() {
+      const given = firstMoved(model.layers, 1 + random());
+      both((h) => h.commitLayersCoalesced(given, "a"));
+      carryAll();
+      if (random() < 0.5) both((h) => h.flushLayerCommit());
+    },
+    // Zoomed while a crop is on its way: that zoom is not the step's it began on.
+    zoomedOnTheWay() {
+      const { crop, ...state } = model.state;
+      apply({ ...state, crop: { ...crop, cx: crop.cx + 0.01 } });
+      zoomTo(1 + random() * 3);
+      apply({ ...state, crop: { ...crop, cx: crop.cx + 0.02 } });
+      commit();
+      both((h) => h.undo());
+    },
+    // EditorOverlay's: with nothing to reset only the zoom goes back.
+    reset() {
+      const next = withGeometryOf(model.state, model.base);
+      if (next === model.state) zoomTo(1);
+      else record(next, { zoom: 1 });
+    },
     // Said to the documents only: to them it is no change either.
     unsaid() {
       const state = model.state;
@@ -348,7 +386,7 @@ const SAME_LAYERS = new Set([
   "geometry", "ruler", "rulerBack", "pan", "zoomingDrag", "state", "liveState", "wheel", "commit", "reset", "unsaid", "splitMade", "splitDragged", "staleState",
   "carried", "burst",
 ]);
-const SAME_STATE = new Set(["drag", "dragBack", "waited", "layers", "coalesced", "staleLayers", "staleLive", "clearedAndBack", "behindAndBack"]);
+const SAME_STATE = new Set(["drag", "dragBack", "waited", "layers", "coalesced", "twoRuns", "staleLayers", "staleLive", "clearedAndBack", "behindAndBack"]);
 
 // ── The two beside each other ────────────────────────────────────────────────
 
@@ -422,7 +460,7 @@ function runEdit(seed, report) {
   const { history } = sides;
   const { usual, unusual, rare } = operations(chance, sides);
   const ops = { ...usual, ...unusual, ...rare };
-  const often = [...Object.keys(usual), "layers", "layers", "layers", "undo", ...Object.keys(unusual)];
+  const often = [...Object.keys(usual), ...Array(3).fill("layers"), ...Array(3).fill("coalesced"), "undo", ...Object.keys(unusual)];
   const trail = [];
   const fail = (what) => { throw new Error(`seed ${seed}, step ${trail.length}, ${trail.slice(-6).join(" > ")}: ${what}`); };
 
@@ -445,21 +483,21 @@ function runEdit(seed, report) {
 }
 
 // 4,000 steps; EDIT_FUZZ_RUNS=40 makes it 160,000, EDIT_FUZZ_SEED others.
-const TESTS = 10 * (Number(env.EDIT_FUZZ_RUNS) || 1);
-const EDITS = 2;
+const EDITS = 20 * (Number(env.EDIT_FUZZ_RUNS) || 1);
 const SEED = Number(env.EDIT_FUZZ_SEED) || 1;
 
 describe("the history over documents, step by step as today's", () => {
   const report = { steps: 0, atCap: 0, furthest: 0, blobs: 0, done: new Set() };
-  let ops;
+  let ops = [];
 
-  it.each(Array.from({ length: TESTS }, (_, i) => [i + 1]))("edits of two photos, %i", (n) => {
+  it.each(Array.from({ length: EDITS }, (_, i) => [i + 1]))("edit %i", (n) => {
     const before = report.steps;
-    for (let i = 0; i < EDITS; i += 1) ops = runEdit(((SEED - 1) * TESTS * EDITS + (n - 1) * EDITS + i + 1) * 7919, report);
-    expect(report.steps - before).toBe(EDITS * STEPS);
+    ops = runEdit(((SEED - 1) * EDITS + n) * 7919, report);
+    expect(report.steps - before).toBe(STEPS);
   });
 
-  it("did everything there is, and came to the most steps that are kept", () => {
+  it("did everything there is, and came to the most steps that are kept", ({ skip }) => {
+    skip(report.steps < EDITS * STEPS, "not all the edits ran");
     expect([...report.done].sort()).toEqual(ops.sort());
     expect(report.atCap).toBeGreaterThan(0);
     expect(report.blobs).toBeGreaterThan(1);

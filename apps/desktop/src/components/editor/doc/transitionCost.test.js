@@ -112,6 +112,9 @@ describe("a pointer move", () => {
     for (let i = 0; i < 100; i += 1) {
       h.applyLayers(moved(cloneLayers(h.layers), "t3"));
       h.apply(cropWith({ w: 0.5 + i / 1000 }));
+      h.apply(canvasWith({ pad: { top: i / 1000, right: 0, bottom: 0, left: 0 } }));
+      h.apply({ ...h.state, lut: { id: "a", name: "A", strength: i / 100 } });
+      h.apply(splitWith({ rect: { x: i / 1000, y: 0, width: 0.4, height: 1 }, auto: false }));
       read();
     }
     expect(stringify).not.toHaveBeenCalled();
