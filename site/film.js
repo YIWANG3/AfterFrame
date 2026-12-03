@@ -82,23 +82,23 @@ const CAPS = [[.96, 1.74], [1.74, 3.74], [3.74, 4.6], [4.6, 6.26], [6.26, 7.04],
 // ── the library window, 1120 × 700 ──
 const GAL = { x: 208, y: 8 }, COL = 163.25, ROW = 167.44, TW = 151.25, TH = 113.44;
 const HERO_AR = 2000 / 1313;
-const ORDER = ['15', '14', '13', '12', '11', '10', '09', '08', '07', '06', '05', '04', '03', '02', '01'];
+const ORDER = ['14', '13', '12', '11', '10', '09', '08', '07', '06', '05', '04', '03', '02', '01'];
 const KEEP1 = ['11', '10', '09', '08', '07', '06', '05', '02']; // four stars and up
 const KEEP2 = ['11', '10', '05']; // … shot with the RF24-70mm
-const RATE = [['15', '14', '13', '12', '04', '03', '01'], ['09', '08', '07', '06', '02']];
+const RATE = [['14', '13', '12', '04', '03', '01'], ['09', '08', '07', '06', '02']];
 const slot = (i, top, cols = 4) => ({ x: GAL.x + 8 + (i % cols) * COL, y: GAL.y + top + Math.floor(i / cols) * ROW, w: TW, h: TH });
 const LIGHTBOX = { x: 0, y: 61.25, w: 880, h: 577.5 };
 
 // Where the photos are to start with: round the words, the hero under them.
 // [x, y] of the middle in fractions of the stage, width as one of its width.
 const PILE = {
-  '15': [.225, .37, .115, 0], '14': [.0, .16, .29, 1], '13': [.015, .9, .31, 1], '12': [.8, .36, .105, .5],
+  '14': [.0, .16, .29, 1], '13': [.015, .9, .31, 1], '12': [.8, .36, .105, .5],
   '11': [.115, .53, .17, 0], '10': [.9, .165, .19, 0], '09': [.215, .68, .07, 1], '08': [.995, .89, .31, 1],
   '07': [.8, .625, .155, 0], '06': [.3, .085, .065, 1], '04': [.965, .5, .165, .5], '03': [.7, .075, .06, 1],
   '02': [.25, .84, .13, .5], '01': [.765, .86, .09, 1],
 };
 const PILE_PHONE = {
-  '15': [.15, .565, .2, 0], '14': [-.02, .5, .36, 1], '13': [.03, .94, .48, 1], '12': [.83, .56, .22, .5],
+  '14': [-.02, .5, .36, 1], '13': [.03, .94, .48, 1], '12': [.83, .56, .22, .5],
   '11': [.08, .7, .25, 0], '10': [.93, .79, .25, 0], '09': [.5, .9, .15, 1], '08': [1.02, .945, .46, 1],
   '07': [.74, .87, .25, 0], '06': [.36, .535, .14, 1], '04': [.95, .67, .26, .5], '03': [.56, .515, .14, 1],
   '02': [.28, .86, .24, .5], '01': [.1, .805, .16, 1],
@@ -138,13 +138,13 @@ const PPL_SCATTER_PHONE = {
 };
 const END_PILE = {
   '05': [.5, .79, .2, 0], '10': [.205, .27, .155, 0], '07': [.775, .7, .145, 0], '11': [.8, .29, .14, 0], '09': [.235, .68, .13, 0],
-  '13': [.0, .87, .31, 1], '12': [.625, .14, .1, .5], '02': [.905, .5, .105, .5], '15': [.1, .5, .1, .5],
+  '13': [.0, .87, .31, 1], '12': [.625, .14, .1, .5], '02': [.905, .5, .105, .5],
   '08': [.985, .9, .27, 1], '06': [.345, .83, .07, 1], '01': [.66, .86, .07, 1],
   '14': [1.0, .13, .28, 1], '04': [.375, .155, .1, .5], '03': [.5, .09, .055, 1],
 };
 const END_PILE_PHONE = {
   '05': [.5, .745, .42, 0], '10': [.2, .2, .28, 0], '07': [.8, .86, .26, 0], '11': [.76, .215, .25, 0], '09': [.2, .86, .24, 0],
-  '13': [.0, .985, .5, 1], '12': [.49, .3, .18, .5], '02': [.87, .345, .2, .5], '15': [.13, .345, .2, .5],
+  '13': [.0, .985, .5, 1], '12': [.49, .3, .18, .5], '02': [.87, .345, .2, .5],
   '08': [1.02, .985, .46, 1], '06': [.12, .69, .13, 1], '01': [.9, .68, .13, 1],
   '14': [1.0, .04, .5, 1], '04': [.46, .115, .2, .5], '03': [.74, .1, .11, 1],
 };
@@ -320,7 +320,7 @@ function cast(L) {
     if (hi >= 0 && fi < 0) M.push([P.asked, P.asked + .2, { o: 0 }, smooth]);
     if (hi >= 0 && fi >= 0) M.push([P.asked, P.asked + .3, { ...big(fi) }]);
     if (hi < 0 && fi >= 0) M.push([P.asked - .02, P.asked - .01, { ...off(big(fi), W * .12, 0), rad: 14 * ru }], [P.asked + .18, P.asked + .42, { ...big(fi), o: 1 }, out3]);
-    const e0 = P.end + (fi >= 0 ? fi * .01 : ((i * 7) % 15) * .012);
+    const e0 = P.end + (fi >= 0 ? fi * .01 : ((i * 5) % 14) * .012);
     if (fi < 0) { const ex = end[id], dx = ex.x + ex.w / 2 - W / 2, dy = ex.y + ex.h / 2 - H / 2; M.push([P.end - .02, P.end - .01, { ...off(ex, dx * .8, dy * .8), rad: ex.w * .058, o: 0, b: 1 }]); }
     M.push([e0, e0 + .46, { ...end[id], rad: end[id].w * .058, o: 1 }, fi < 0 ? out3 : smoother]);
   });
@@ -359,7 +359,7 @@ export function layout(W, H, m = {}) {
   const framed = { x: (W - fw) / 2, y: fy, w: fw, h: fh }, frameAt = { x: W / 2 - 218 * tk, y: fy + fh + bandOf(fw) + tgap, k: tk };
   const ik = Math.min(aw / 320, 1.3, (H - foot - solo.y - solo.h - 14) / 186), infoAt = { x: W / 2 - 160 * ik, y: solo.y + solo.h + 14, k: ik };
   const finW = Math.min(W - 2 * pad, ah * .84 * HERO_AR), fin = { x: (W - finW) / 2, y: cy - (finW / HERO_AR + bandOf(finW)) / 2, w: finW, h: finW / HERO_AR };
-  const headY = phone ? H * .085 : short ? 18 : Math.max(48, H * .13);
+  const headY = m.headY ?? (phone ? H * .05 : short ? 18 : Math.max(36, H * .065));
   const room = H - (headY + headH + 36) - 24;
   const hw = up ? Math.min(W * .62, H * .42 * HERO_AR) : Math.min(W * .37, H * .46 * HERO_AR, Math.max(220, room * HERO_AR));
   const hero = { x: W / 2 - hw / 2, y: Math.max(H * (up ? .7 : .72) - hw / HERO_AR / 2, headY + headH + (up ? H * .13 : 36)), w: hw, h: hw / HERO_AR };
@@ -421,7 +421,7 @@ export function state(U, L) {
     S.slots[id] = { x: w.x, y: w.y, o: o * (1 - p('black')) };
     const inWin = toStage(cam, w);
     if (id !== '05') {
-      const order = (i * 4 + 3) % 15, e = stag(order, 15, T.land, T.flight), a = L.pile[id];
+      const order = (i * 5 + 10) % 14, e = stag(order, 14, T.land, T.flight), a = L.pile[id];
       const q = rectMix(a, inWin, e), lift = Math.sin(Math.PI * e) * L.H * .03;
       const b = a.b * (1 - smooth(clamp(e * 1.6))), drift = (a.w / L.W - .12) * Math.min(U, .6) * L.H * .5 * (1 - e);
       S.tiles[id] = { ...q, y: q.y - lift - drift, b, r: lerp(28, 25.4, e), o: o * (1 - grow) * (1 - p('black')), sc: sc * (1 - .04 * grow) };
@@ -429,7 +429,7 @@ export function state(U, L) {
     }
     // The hero: the pile, its tile, the lightbox, by itself, framed. One
     // element all the way. `crop` is what the tile cuts off each side.
-    const e = stag(14, 15, T.land, T.flight);
+    const e = stag(13, 14, T.land, T.flight);
     const CROP = (1 - 4 / 3 / HERO_AR) / 2, box = L.wide ? toStage(cam, LIGHTBOX) : L.solo;
     let crop = CROP * e, rad = lerp(17 * L.ru, 8 * cam.s, e);
     const full = (r, c) => { const d = r.w / (1 - 2 * c); return { x: r.x - d * c, y: r.y, w: d, h: r.h }; };
@@ -874,7 +874,7 @@ function start() {
       const to = E.grow[el.dataset.to], box = to.closest('.film-group'), r = inside(to, box, box.offsetWidth);
       return { from: el.dataset.from, to: el.dataset.to, w: el.offsetWidth, group: E.groups.indexOf(box), rowX: 0, rowY: r.y + 2, alias: el.textContent !== el.dataset.to };
     });
-    L = layout(pin.clientWidth, E.svh.offsetHeight, { endH: E.end.offsetHeight, sideW: E.orgSide.offsetWidth, barScroll: inside(E.lens, E.row, E.row.offsetWidth).x + 220 - LENS_X, headH: E.head.offsetHeight, headW: E.head.offsetWidth > 560 ? 560 : E.head.offsetWidth, chips, tripRow: inside(E.trip, E.orgSide, E.orgSide.offsetWidth), tripCover: coverWas() });
+    L = layout(pin.clientWidth, E.svh.offsetHeight, { endH: E.end.offsetHeight, sideW: E.orgSide.offsetWidth, barScroll: inside(E.lens, E.row, E.row.offsetWidth).x + 220 - LENS_X, headY: E.head.offsetTop, headH: E.head.offsetHeight, headW: E.head.offsetWidth > 560 ? 560 : E.head.offsetWidth, chips, tripRow: inside(E.trip, E.orgSide, E.orgSide.offsetWidth), tripCover: coverWas() });
     top = film.getBoundingClientRect().top + scrollY;
     css(E.head, 'top', `${n(L.headY)}px`);
     // Upright, the window is as tall as the stage has room for.

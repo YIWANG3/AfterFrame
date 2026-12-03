@@ -12,7 +12,7 @@ const srv = http.createServer((q, r) => { const f = path.join(root, decodeURICom
     const p = await b.newPage({ viewport: { width: 1360, height: 714 }, deviceScaleFactor: 1200 / 1360, colorScheme: 'dark' });
     await p.goto(`http://127.0.0.1:${srv.address().port}/${page}?at=0`);
     await p.waitForTimeout(2500);
-    await p.addStyleTag({ content: 'header.film-bar, .film-head .actions, .film-scrim { display: none !important }' });
+    await p.addStyleTag({ content: '.site-bar, .film-head .actions, .film-scrim { display: none !important }' });
     await p.waitForTimeout(300);
     await p.screenshot({ path: path.join(out, `og-${name}.png`) });
   }

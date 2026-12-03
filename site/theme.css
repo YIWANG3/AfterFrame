@@ -32,7 +32,7 @@
   --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
 }
 * { box-sizing: border-box; }
-html { background: var(--bg); scroll-behavior: smooth; scroll-padding-top: 110px; }
+html { background: var(--bg); scroll-behavior: smooth; scroll-padding: 32px 0 76px; }
 body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 1rem; line-height: 1.5; -webkit-font-smoothing: antialiased; }
 a { color: inherit; text-decoration: none; }
 button { font: inherit; }
@@ -41,16 +41,23 @@ a, button { -webkit-tap-highlight-color: transparent; }
 ::selection { background: #686873; color: white; }
 .skip { position: fixed; top: 20px; left: 24px; z-index: 100; padding: 12px 18px; border-radius: 12px; background: var(--text); color: var(--bg); transform: translateY(-180%); }
 .skip:focus { transform: none; }
-/* Same column as the page: .layout / .feature are min(1440px, 100%) with 24px side padding, so the bar is 1440 − 48 wide with 24px insets — edges line up at every width. */
-header { position: fixed; inset: 16px 24px auto; z-index: 20; max-width: 1392px; margin: auto; min-height: 64px; padding: 10px 14px 10px 20px; display: flex; align-items: center; gap: 12px; border-radius: 22px; background: var(--glass); backdrop-filter: blur(24px) saturate(1.4); -webkit-backdrop-filter: blur(24px) saturate(1.4); box-shadow: 0 8px 32px rgb(0 0 0 / 16%); }
-.brand { display: inline-flex; align-items: center; gap: 10px; font-size: 19px; font-weight: 650; letter-spacing: -.045em; white-space: nowrap; }
-nav { display: flex; align-items: center; gap: 4px; margin-left: auto; }
-nav a, .language { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 12px; border-radius: 12px; font-size: var(--t-ui); color: var(--muted); transition: background .18s, color .18s; }
-nav a:hover, .language:hover { color: var(--text); background: var(--nav-hover); }
-.download, .primary, .secondary, .button, .arrow { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 44px; padding: 0 20px; border: 0; border-radius: 12px; font-size: .9375rem; line-height: 1.4; font-weight: 400; transition: background .18s, transform .18s; }
-.download, .primary, .button { background: var(--text); color: var(--primary-ink); }
-.download { min-height: 40px; padding: 0 16px; font-size: var(--t-ui); }
-.primary:hover, .download:hover, .button:hover { background: var(--primary-hover); transform: translateY(-1px); }
+/* The site's bar, the same on every page: quiet, at the bottom, the page fading under it. */
+.site-bar { position: fixed; inset: auto 0 0; z-index: 20; display: flex; align-items: center; gap: 4px; padding: 0 28px 20px; pointer-events: none; }
+.site-bar::before { content: ""; position: absolute; inset: -44px 0 0; z-index: -1; background: linear-gradient(transparent, color-mix(in srgb, var(--bg) 78%, transparent) 40%, var(--bg) 70%); }
+.site-bar > *, .site-bar nav a { pointer-events: auto; }
+.site-bar .brand { gap: 8px; font-size: 17px; color: var(--muted); opacity: .9; }
+.site-bar .brand img { width: 22px; height: 22px; }
+.site-bar nav { display: flex; align-items: center; gap: 0; margin-left: auto; }
+.site-bar :is(nav a, .language, .theme-toggle, .download) { display: inline-flex; align-items: center; justify-content: center; min-height: 32px; height: 32px; padding: 0 9px; font-size: var(--t-small); color: var(--muted); opacity: .9; background: none; border-radius: 8px; white-space: nowrap; transition: color .18s; }
+.site-bar :is(.icon-link, .language.icon-link, .theme-toggle) { width: 32px; padding: 0; flex-shrink: 0; }
+.site-bar :is(.icon-link, .theme-toggle) svg { width: 15px; height: 15px; }
+.site-bar :is(.download, [aria-current="page"]) { color: var(--text); }
+[data-theme="light"] .site-bar { --muted: #55555c; }
+[data-theme="light"] .site-bar :is(.brand, nav a, .language, .theme-toggle) { opacity: 1; }
+.site-bar :is(a, button):hover { opacity: 1; color: var(--text); background: none; transform: none; }
+.primary, .secondary, .button, .arrow { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 44px; padding: 0 20px; border: 0; border-radius: 12px; font-size: .9375rem; line-height: 1.4; font-weight: 400; transition: background .18s, transform .18s; }
+.primary, .button { background: var(--text); color: var(--primary-ink); }
+.primary:hover, .button:hover { background: var(--primary-hover); transform: translateY(-1px); }
 .secondary, .arrow { background: var(--fill); color: var(--text); }
 .secondary:hover, .arrow:hover { background: var(--fill-hover); transform: translateY(-1px); }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 28px; }
@@ -83,16 +90,22 @@ html[lang="zh-CN"] :is(h1, h2) { word-break: keep-all; overflow-wrap: anywhere; 
   .reveal-pending { opacity: 0; transform: translateY(24px); transition: opacity .6s ease, transform .6s ease; }
   .reveal-pending.is-visible { opacity: 1; transform: none; }
 }
-@media (max-width: 800px) {
-  header { inset: 10px 12px auto; gap: 4px; padding: 8px 10px 8px 14px; min-height: 60px; border-radius: 18px; }
-  header nav { display: none; }
-  .brand { font-size: 17px; gap: 8px; }
-  .brand img { width: 26px; height: 26px; }
-  .language { margin-left: auto; padding: 0 10px; }
-  .download { padding: 0 12px; }
-  .site-footer__inner { justify-content: flex-start; gap: 8px 22px; }
+@media (max-width: 1240px), (max-aspect-ratio: 1) {
+  .site-bar { padding: 0 14px 10px 18px; }
 }
-@media (max-width: 360px) { header { inset-inline: 8px; } .brand { font-size: 15px; } .download { font-size: 12px; padding: 0 10px; } }
+@media (max-width: 720px) {
+  .site-bar nav { display: none; }
+  .site-bar .brand { margin-right: auto; }
+}
+@media (max-height: 560px) and (min-aspect-ratio: 1) { .site-bar { padding-bottom: 6px; } }
+@media (pointer: coarse) {
+  .site-bar :is(.language, .theme-toggle, .download) { min-width: 44px; height: 44px; min-height: 44px; }
+  .site-bar { padding-bottom: 6px; }
+}
+/* On a phone the bar has no room for the links: they are at the end of the page. */
+@media (max-width: 720px) { .site-footer { padding-bottom: 88px; } }
+@media (min-width: 721px) { .site-footer { display: none; } }
+@media (max-width: 800px) { .site-footer__inner { justify-content: flex-start; gap: 8px 22px; } }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, *::before, *::after { animation: none !important; transition: none !important; } }
 
 :root[data-theme="light"] {
@@ -110,13 +123,10 @@ html[lang="zh-CN"] :is(h1, h2) { word-break: keep-all; overflow-wrap: anywhere; 
   --primary-hover: #39393e;
   --nav-hover: rgb(0 0 0 / 6%);
 }
-.theme-toggle { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex-shrink: 0; padding: 0; border: 0; border-radius: 12px; color: var(--muted); background: none; cursor: pointer; transition: background .18s, color .18s; }
-.theme-toggle:hover { color: var(--text); background: var(--nav-hover); }
-.theme-toggle svg, .icon-link svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-nav .icon-link, .language.icon-link { width: 40px; padding: 0; flex-shrink: 0; }
+.theme-toggle { border: 0; cursor: pointer; }
+.theme-toggle svg, .icon-link svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .theme-toggle .moon, [data-theme="light"] .theme-toggle .sun { display: none; }
 [data-theme="light"] .theme-toggle .moon { display: block; }
-@media (max-width: 400px) { header { gap: 2px; padding-inline: 10px; } .brand { font-size: 15px; gap: 5px; } .brand img { width: 22px; height: 22px; } .download { padding-inline: 10px; } .theme-toggle, .language.icon-link { width: 34px; } }
 
 /* The brand font uses the same Nanum Myeongjo glyphs as the rendered logo.
    This local, renamed OFL subset contains only the AfterFrame wordmark. */
@@ -127,13 +137,14 @@ nav .icon-link, .language.icon-link { width: 40px; padding: 0; flex-shrink: 0; }
   font-weight: 400;
   font-display: swap;
 }
-.brand { font-family: "AfterFrame Brand", Georgia, serif; font-size: 23px; font-weight: 400; letter-spacing: 0; }
+/* The letters sit high in their line: the icon goes up to the middle of the
+   capitals. In the bar the two then come down to the links beside them. */
+.brand img, .film-logo img { position: relative; top: -.09em; }
+.site-bar .brand { position: relative; top: .045em; }
+.brand, .film-logo { display: inline-flex; align-items: center; font-family: "AfterFrame Brand", Georgia, serif; font-weight: 400; white-space: nowrap; }
 /* A continuous corner (a superellipse, |x|⁵ + |y|⁵ = 1), within the picture's
    own circular one. */
-.brand img, .main-download img { --squircle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M100.00 50.00L99.97 65.36L99.89 70.26L99.75 73.81L99.56 76.68L99.31 79.12L99.01 81.26L98.64 83.17L98.22 84.89L97.74 86.46L97.20 87.89L96.60 89.21L95.94 90.43L95.20 91.54L94.40 92.58L93.53 93.53L92.58 94.40L91.54 95.20L90.43 95.94L89.21 96.60L87.89 97.20L86.46 97.74L84.89 98.22L83.17 98.64L81.26 99.01L79.12 99.31L76.68 99.56L73.81 99.75L70.26 99.89L65.36 99.97L50.00 100.00L34.64 99.97L29.74 99.89L26.19 99.75L23.32 99.56L20.88 99.31L18.74 99.01L16.83 98.64L15.11 98.22L13.54 97.74L12.11 97.20L10.79 96.60L9.57 95.94L8.46 95.20L7.42 94.40L6.47 93.53L5.60 92.58L4.80 91.54L4.06 90.43L3.40 89.21L2.80 87.89L2.26 86.46L1.78 84.89L1.36 83.17L0.99 81.26L0.69 79.12L0.44 76.68L0.25 73.81L0.11 70.26L0.03 65.36L0.00 50.00L0.03 34.64L0.11 29.74L0.25 26.19L0.44 23.32L0.69 20.88L0.99 18.74L1.36 16.83L1.78 15.11L2.26 13.54L2.80 12.11L3.40 10.79L4.06 9.57L4.80 8.46L5.60 7.42L6.47 6.47L7.42 5.60L8.46 4.80L9.57 4.06L10.79 3.40L12.11 2.80L13.54 2.26L15.11 1.78L16.83 1.36L18.74 0.99L20.88 0.69L23.32 0.44L26.19 0.25L29.74 0.11L34.64 0.03L50.00 0.00L65.36 0.03L70.26 0.11L73.81 0.25L76.68 0.44L79.12 0.69L81.26 0.99L83.17 1.36L84.89 1.78L86.46 2.26L87.89 2.80L89.21 3.40L90.43 4.06L91.54 4.80L92.58 5.60L93.53 6.47L94.40 7.42L95.20 8.46L95.94 9.57L96.60 10.79L97.20 12.11L97.74 13.54L98.22 15.11L98.64 16.83L99.01 18.74L99.31 20.88L99.56 23.32L99.75 26.19L99.89 29.74L99.97 34.64Z'/%3E%3C/svg%3E"); -webkit-mask: var(--squircle) center / 100% 100% no-repeat; mask: var(--squircle) center / 100% 100% no-repeat; }
-.brand img { width: 34px; height: 34px; }
-@media (max-width: 800px) { .brand { font-size: 21px; } .brand img { width: 28px; height: 28px; } }
-@media (max-width: 400px) { .brand { font-size: 19px; } .brand img { width: 25px; height: 25px; } }
+.main-download img, .film-logo img, .brand img { --squircle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M100.00 50.00L99.97 65.36L99.89 70.26L99.75 73.81L99.56 76.68L99.31 79.12L99.01 81.26L98.64 83.17L98.22 84.89L97.74 86.46L97.20 87.89L96.60 89.21L95.94 90.43L95.20 91.54L94.40 92.58L93.53 93.53L92.58 94.40L91.54 95.20L90.43 95.94L89.21 96.60L87.89 97.20L86.46 97.74L84.89 98.22L83.17 98.64L81.26 99.01L79.12 99.31L76.68 99.56L73.81 99.75L70.26 99.89L65.36 99.97L50.00 100.00L34.64 99.97L29.74 99.89L26.19 99.75L23.32 99.56L20.88 99.31L18.74 99.01L16.83 98.64L15.11 98.22L13.54 97.74L12.11 97.20L10.79 96.60L9.57 95.94L8.46 95.20L7.42 94.40L6.47 93.53L5.60 92.58L4.80 91.54L4.06 90.43L3.40 89.21L2.80 87.89L2.26 86.46L1.78 84.89L1.36 83.17L0.99 81.26L0.69 79.12L0.44 76.68L0.25 73.81L0.11 70.26L0.03 65.36L0.00 50.00L0.03 34.64L0.11 29.74L0.25 26.19L0.44 23.32L0.69 20.88L0.99 18.74L1.36 16.83L1.78 15.11L2.26 13.54L2.80 12.11L3.40 10.79L4.06 9.57L4.80 8.46L5.60 7.42L6.47 6.47L7.42 5.60L8.46 4.80L9.57 4.06L10.79 3.40L12.11 2.80L13.54 2.26L15.11 1.78L16.83 1.36L18.74 0.99L20.88 0.69L23.32 0.44L26.19 0.25L29.74 0.11L34.64 0.03L50.00 0.00L65.36 0.03L70.26 0.11L73.81 0.25L76.68 0.44L79.12 0.69L81.26 0.99L83.17 1.36L84.89 1.78L86.46 2.26L87.89 2.80L89.21 3.40L90.43 4.06L91.54 4.80L92.58 5.60L93.53 6.47L94.40 7.42L95.20 8.46L95.94 9.57L96.60 10.79L97.20 12.11L97.74 13.54L98.22 15.11L98.64 16.83L99.01 18.74L99.31 20.88L99.56 23.32L99.75 26.19L99.89 29.74L99.97 34.64Z'/%3E%3C/svg%3E"); -webkit-mask: var(--squircle) center / 100% 100% no-repeat; mask: var(--squircle) center / 100% 100% no-repeat; }
 
 /* Shared neon palette for the landing page and usage guide. */
 :root {

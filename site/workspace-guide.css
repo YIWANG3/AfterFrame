@@ -1,6 +1,6 @@
-@import url("theme.css?v=20261204-icons");
-.layout { width: min(1440px, 100%); margin: auto; display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 24px; padding: 108px 24px 0; }
-aside { position: sticky; top: 108px; align-self: start; max-height: calc(100svh - 132px); overflow-y: auto; padding: 24px 12px; border-radius: 20px; background: var(--surface); }
+@import url("theme.css?v=20261204-lockup");
+.layout { width: min(1440px, 100%); margin: auto; display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 24px; padding: 32px 24px 64px; }
+aside { position: sticky; top: 32px; align-self: start; max-height: calc(100svh - 108px); overflow-y: auto; padding: 24px 12px; border-radius: 20px; background: var(--surface); }
 aside p { margin: 0 12px 18px; font-size: var(--t-small); font-weight: 400; color: var(--muted); }
 aside a { display: block; padding: 12px; border-radius: 10px; color: var(--muted); font-size: var(--t-ui); line-height: 1.5; transition: background .18s, color .18s; }
 aside a:hover, aside a[aria-current="location"] { background: var(--fill); color: var(--text); }
@@ -28,7 +28,7 @@ pre { margin-top: 28px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .end h2 { margin: 24px 0 32px; }
 .layout .button { margin-top: 24px; }
 @media (max-width: 800px) {
-  .layout { display: block; padding: 88px 12px 0; }
+  .layout { display: block; padding: 12px 12px 0; }
   aside { position: static; max-height: none; margin-bottom: 16px; padding: 12px; display: flex; gap: 4px; overflow-x: auto; }
   aside p { display: none; }
   aside a { white-space: nowrap; flex-shrink: 0; }
@@ -61,10 +61,10 @@ pre { margin-top: 28px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .layout #mcp figure { max-width: 880px; margin-inline: auto; }
 
 /* The download pages: one button for this computer, then the other builds. */
-.downloads { width: min(720px, 100% - 64px); margin: 0 auto; padding: 168px 0 120px; }
+.downloads { width: min(720px, 100% - 64px); margin: 0 auto; padding: 104px 0 120px; }
 .downloads section { position: relative; isolation: isolate; }
 .main-download { text-align: center; }
-.main-download::before { content: ""; position: absolute; inset: -180px calc(50% - 50vw) -80px; z-index: -1; pointer-events: none; background: var(--glow-warm); mask-image: linear-gradient(to bottom, transparent, #000 24%, #000 60%, transparent); }
+.main-download::before { content: ""; position: absolute; inset: -104px calc(50% - 50vw) -80px; z-index: -1; pointer-events: none; background: var(--glow-warm); mask-image: linear-gradient(to bottom, transparent, #000 24%, #000 60%, transparent); }
 .main-download img { width: 112px; height: 112px; }
 .main-download h1 { margin-top: 28px; }
 .main-download .button { margin-top: 32px; min-height: 52px; padding: 0 28px; border-radius: 14px; font-size: var(--t-body); }
@@ -81,8 +81,15 @@ pre { margin-top: 28px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .downloads .notes { margin-top: 72px; display: grid; gap: 32px; }
 .notes p { margin: 8px 0 0; color: var(--muted); font-size: 1rem; line-height: var(--lh-text); }
 @media (max-width: 800px) {
-  .downloads { width: calc(100% - 32px); padding: 128px 0 72px; }
+  .downloads { width: calc(100% - 32px); padding: 72px 0; }
   .other-builds { margin-top: 80px; }
   .other-builds li { grid-template-columns: auto auto 1fr; gap: 4px 20px; }
   .other-builds li > span { grid-column: 1 / -1; }
 }
+@media (max-height: 560px) {
+  .downloads { padding-top: 32px; }
+  .main-download img { width: 72px; height: 72px; }
+  .main-download h1 { margin-top: 16px; }
+  .main-download .button { margin-top: 18px; }
+}
+@media (min-width: 721px) and (max-width: 800px) { .layout { padding-bottom: 64px; } }

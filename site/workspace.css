@@ -1,9 +1,8 @@
-@import url("theme.css?v=20261204-icons");
+@import url("theme.css?v=20261204-lockup");
 /* One column for the whole page, and in it the words on the left (5) and the
    demo beside them (7): the header's content, every headline and every window
    start and end on the same lines. */
 :root { --column: min(1408px, 100% - 64px); --split: minmax(0, 4.6fr) minmax(0, 7.4fr); --split-gap: clamp(40px, 4vw, 64px); }
-header { inset-inline: 0; width: calc(var(--column) + 28px); max-width: none; padding-inline: 14px; }
 
 /* The hero and the closing keep their own ground under the gradients. */
 .hero, .closing {
@@ -100,7 +99,6 @@ html[lang="zh-CN"] .closing h2 { padding-left: .5em; }
 }
 @media (max-width: 800px) {
   :root { --column: calc(100% - 32px); }
-  header { inset-inline: 12px; width: auto; padding-inline: 14px 10px; }
   .hero { padding-block: 120px 40px; }
   .hero, .feature { gap: 32px; }
   .feature { padding-top: 88px; }
