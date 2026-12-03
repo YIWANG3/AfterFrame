@@ -1,6 +1,7 @@
 import api from "../api";
 import { Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { geometryFromLegacy } from "../../shared/editGeometry.mjs";
 import { fileName } from "../utils/format";
 import { needsOnDemandHd, useOnDemandHdPreview } from "../hooks/useOnDemandHdPreviews";
 import useRawEditSource from "../hooks/useRawEditSource";
@@ -264,7 +265,6 @@ export default function EditorOverlay({
   // Decoded sticker images for the layer renderer — the editor core's: layers
   // carry stickers whether or not the sticker feature is present.
   const stickerImageCache = useStickerImageCache(layers);
-  const stickerTool = useStickerTool({ assetId: item?.asset_id });
 
   const { depthModel, pickDepthModel: handlePickDepthModel, resetDepthModel: handleResetDepthModel } =
     useDepthModel({
@@ -626,6 +626,15 @@ export default function EditorOverlay({
     apply: applyState, record: recordState, pushToast,
   });
 
+  // Sticker tool: the part of the photo that is selected, and the picture of it
+  // that detection looks at, held as on screen. No geometry until the edit has its
+  // crop box.
+  const geometry = useMemo(
+    () => (normalizedCrop ? geometryFromLegacy({ quarterTurns, flipX, flipY, freeAngle, normalizedCrop }) : null),
+    [quarterTurns, flipX, flipY, freeAngle, normalizedCrop],
+  );
+  const stickerTool = useStickerTool({ itemKey, source: sourceImage, previewSource, geometry });
+
   // The crop in the preview's pixels: what photo-made backgrounds sample.
   const previewContentRect = useMemo(() => {
     if (!transformedPreview) return null;
@@ -946,7 +955,7 @@ export default function EditorOverlay({
     imageRect, screenOutputRect, screenOutputView, viewTransform: shownTransform, placement, viewportSize,
     commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef,
     deleteLayer: handleDeleteLayer, moveLayer: handleMoveLayer, selectLayers, undo: handleUndo, redo: handleRedo,
-    lutTool, sourcePath, imageCanvasRef, roi, roiCanvasRef, roiPaintedRef, frames,
+    lutTool, stickerTool, sourcePath, imageCanvasRef, roi, roiCanvasRef, roiPaintedRef, frames,
     splitToolRef, splitDestRef, splitExportingRef, splitExportRef, saveBasePath,
   });
 
@@ -1316,9 +1325,9 @@ export default function EditorOverlay({
 
             {/* The active feature tool's canvas overlay (manifest
                 `editorTool.overlay`): today the Sticker tool's drag-to-draw
-                marquee that limits subject detection to a sub-rect when
-                VisionKit can't find the subject in the full frame. With Space
-                held it lets the pointer through to the photo (pointer-events is
+                marquee that limits subject detection to a part of the photo when
+                VisionKit can't find the subject in all of it. With Space held it
+                lets the pointer through to the photo (pointer-events is
                 inherited), which moves the view. */}
             {ActiveOverlay && imageRect && (
               <div className={spacePressed ? "pointer-events-none" : undefined} onDoubleClick={onPhotoDoubleClick}>
@@ -1524,6 +1533,9 @@ export default function EditorOverlay({
                     pushToast={pushToast}
                     region={stickerTool.region}
                     onClearRegion={stickerTool.clear}
+                    renderInput={stickerTool.renderInput}
+                    cropped={stickerTool.cropped}
+                    ready={stickerTool.ready}
                   />
                 </Suspense>
               </div>

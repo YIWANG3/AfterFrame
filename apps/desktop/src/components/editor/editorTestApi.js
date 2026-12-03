@@ -202,6 +202,9 @@ function buildEditorTestApi(h, latest) {
     getLastEncode: () => lastEncode(),
     // LUT tool (docs/lut-plan.md): getLutState, refreshLuts — the hook's own.
     ...h.lutTool.testApi,
+    // Sticker tool: getStickerSelection, the part of the photo selected for
+    // detection ({ cx, cy, w, h } of the photo as it is turned), or null.
+    ...h.stickerTool.testApi,
     // The preview as drawn (graded at the current strength), 0..1 coords.
     sampleDisplayPixel: (fx = 0.5, fy = 0.5) => {
       const canvas = h.imageCanvasRef.current;
