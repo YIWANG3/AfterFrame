@@ -33,7 +33,11 @@ export default function StickerRegionOverlay({ imageRect, tool: { frames, region
     setDrag(dragTo(event));
   }
   function handlePointerMove(event) {
-    if (drag) setDrag(dragTo(event, drag.start));
+    if (!drag) return;
+    // With no button down its end went elsewhere (the tool was left during it):
+    // it ended where it was.
+    if (event.buttons) setDrag(dragTo(event, drag.start));
+    else commit(selectionFromDrag(frames, drag));
   }
   function handlePointerUp(event) {
     if (!drag) return;

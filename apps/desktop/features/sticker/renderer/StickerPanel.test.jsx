@@ -1,7 +1,7 @@
 // Detection as the panel runs it: the real panel on react-dom, the picture and
 // the main process played by the test.
 
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import StickerPanel from "./StickerPanel";
@@ -60,7 +60,7 @@ let container;
 let root;
 let toasts;
 const renderInput = vi.fn();
-const show = (props) => act(async () => root.render(
+const panel = (props) => (
   <StickerPanel
     sourcePath="/photos/cat.heic"
     sourceLabel="cat.heic"
@@ -71,8 +71,9 @@ const show = (props) => act(async () => root.render(
     cropped={false}
     ready
     {...props}
-  />,
-));
+  />
+);
+const show = (props) => act(async () => root.render(panel(props)));
 const hide = () => act(async () => root.render(null));
 const detectButton = () => all(container).find((node) => node.nodeName === "BUTTON" && textOf(node).includes("detectSubjects"));
 // Not waited for: a detection may take until the test says so.
@@ -110,6 +111,15 @@ describe("detecting subjects", () => {
     expect(api.stickerDetect.mock.calls).toEqual([[{ pngBytes: PNG }]]);
     expect(shown()).toContain("detected");
     expect(shown()).toContain("saveSticker");
+  });
+
+  // In dev each effect is run, undone and run again.
+  it("goes through in StrictMode", async () => {
+    await act(async () => root.render(<StrictMode>{panel()}</StrictMode>));
+    await detect();
+    expect(api.stickerDetect).toHaveBeenCalledTimes(1);
+    expect(shown()).toContain("saveSticker");
+    expect(api.stickerCleanupScratch).not.toHaveBeenCalled();
   });
 
   it("draws it when the button is clicked, with the tool as it is then", async () => {

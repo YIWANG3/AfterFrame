@@ -82,7 +82,7 @@ export async function photoRegionPng(source, { geometry, region = null }) {
   const plan = planRegion({ geometry, region, s1: { w: width, h: height } });
   if (plan.tooSmall) return { tooSmall: true };
   // Off the main thread, as a save does it (saveImage).
-  if (typeof source.decode === "function") await decodeWithin(source);
+  if (typeof source.decode === "function") await decodeWithin(source, "sticker");
   const canvas = renderPhotoRegion(source, plan);
   try {
     const pngBytes = await encodeCanvas(canvas, "image/png");

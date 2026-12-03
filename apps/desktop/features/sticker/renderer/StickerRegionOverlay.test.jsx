@@ -29,6 +29,7 @@ function at(photo, [x, y], zoom = 1) {
   const [left, top, width, height] = ["left", "top", "width", "height"].map((side) => parseFloat(photo.props.style[side]));
   return {
     pointerId: 1,
+    buttons: 1,
     clientX: x * zoom,
     clientY: y * zoom,
     preventDefault: vi.fn(),
@@ -136,6 +137,8 @@ describe("what is over the photo", () => {
     ]) {
       const { marks, dims } = overlay(marksOf);
       expect(rectOf(marks)).toEqual({ x: 40, y: 30, w: 880, h: 600 });
+      // No clip on it: at the photo's edge half of a handle is beyond it.
+      expect(Object.keys(marks.props.style).sort()).toEqual(["height", "left", "top", "width", "zIndex"]);
       const [outline, handles] = marks.props.children;
       const shown = rectOf(outline);
       for (const side of ["x", "y", "w", "h"]) expect(shown[side]).toBeCloseTo(lit[side], 6);
@@ -221,5 +224,15 @@ describe("a drag", () => {
     for (const handler of ["onPointerMove", "onPointerUp", "onPointerCancel"]) photo.props[handler](at(photo, [300, 200]));
     expect(state.setDrag).not.toHaveBeenCalled();
     expect(state.commit).not.toHaveBeenCalled();
+  });
+
+  // The tool left during it, say, and come back to with the button up.
+  it("whose end it was not told of ends where it was, when the pointer comes with no button down", () => {
+    const frames = framesOf();
+    const drag = { start: [400, 300], current: [1100, 900] };
+    const { photo, state } = overlay({ frames, drag });
+    photo.props.onPointerMove({ ...at(photo, [600, 500]), buttons: 0 });
+    expect(state.setDrag).not.toHaveBeenCalled();
+    expect(state.commit.mock.calls).toEqual([[selectionFromDrag(frames, drag)]]);
   });
 });

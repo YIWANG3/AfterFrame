@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   affine, d4FromLegacy, geometryFromLegacy, makeFrames, rasterize,
 } from "../../../../shared/editGeometry.mjs";
+import { DECODE_DEADLINE_MS } from "./canvasHelpers";
 import {
   MIN_REGION_EDGE, REGION_MAX_EDGE, photoRegionPng, planRegion, renderPhotoRegion,
 } from "./renderPhotoRegion";
@@ -253,6 +254,22 @@ describe("drawing the region", () => {
     expect(input).toEqual({ pngBytes: expect.any(ArrayBuffer), width: size.w, height: size.h });
     expect(canvases).toHaveLength(1);
     expect(canvases[0]).toMatchObject({ width: 0, height: 0 });
+  });
+
+  it("does not wait for ever for the decode: it says whose draw was late, and draws", async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const late = { ...photo, decode: () => new Promise(() => {}) };
+      const input = photoRegionPng(late, { geometry: rotated });
+      await vi.advanceTimersByTimeAsync(DECODE_DEADLINE_MS);
+      expect(await input).toMatchObject({ pngBytes: expect.any(ArrayBuffer) });
+      expect(warn.mock.calls).toEqual([[expect.stringMatching(/^\[sticker\] /)]]);
+      expect(canvases[0].calls.at(-1)).toEqual(["drawImage", late, 0, 0]);
+    } finally {
+      warn.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it("lets the canvas go when it cannot be encoded", async () => {
