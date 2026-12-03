@@ -1,5 +1,7 @@
 // The home page's demos (demo.html?tour=): each tour plays to its end on the
 // app's own code, and a click hands the app to the visitor.
+const fs = require("node:fs");
+const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 
 // The size the home page gives the app at 1440 × 900.
@@ -37,6 +39,9 @@ async function playTour(page, tour, lang = "en") {
     throw new Error(`${problems.join("\n")}\n${error.message}`);
   });
   expect(problems).toEqual([]);
+  // What the page's progress goes by (LENGTHS in the director).
+  const [played, length] = (await page.locator("html").getAttribute("data-demo-played")).split("/").map(Number);
+  expect(played / length, `the ${tour || "overview"} tour now takes ${played} (${lang})`).toBeCloseTo(1, 1);
 }
 
 test.describe.configure({ timeout: 100_000 });
@@ -111,4 +116,68 @@ test("a demo in a page waits to be played, never scrolls the page, and leaves th
   await expect.poll(() => page.evaluate(() => window.heard.includes("afterframe-demo:stopped"))).toBe(true);
   await expect(demo.locator(".af-demo-replay")).toHaveCount(0);
   expect(await page.evaluate(() => window.scrollY)).toBe(1900);
+});
+
+// The home page's own script (site/demo.js) round one demo.
+async function openSitePage(page, tour) {
+  const site = path.resolve(__dirname, "../../../site");
+  await page.route("**/site/demo.js", (route) => route.fulfill({ contentType: "text/javascript", body: fs.readFileSync(path.join(site, "demo.js"), "utf8") }));
+  await page.route("**/site/page.html", (route) => route.fulfill({
+    contentType: "text/html",
+    body: `<!doctype html><html lang="en" data-theme="dark"><body style="margin:0">
+      <figure data-demo="/demo.html?lang=en&tour=${tour}" style="position:relative;margin:0;width:1100px;height:680px"></figure>
+      <style>.demo-frame{position:absolute;inset:0;overflow:hidden}.demo-frame iframe{position:absolute;left:0;top:0;border:0;transform-origin:0 0}
+      .demo-cover{position:absolute;inset:0}.demo-controls{position:absolute;bottom:0}[hidden]{display:none}</style>
+      <script type="module" src="/site/demo.js"></script></body></html>`,
+  }));
+  await page.goto("/site/page.html");
+  const progress = () => page.locator(".demo-ring").evaluate((el) => Number(el.style.getPropertyValue("--progress")));
+  await expect.poll(progress, { timeout: 40_000 }).toBeGreaterThan(0.05);
+  return progress;
+}
+
+test("the round button shows the progress, pauses and goes on", async ({ page }) => {
+  const progress = await openSitePage(page, "tags");
+  const demo = page.frameLocator("iframe.is-shown");
+  await page.getByRole("button", { name: "Pause" }).click();
+  await page.waitForTimeout(300);
+  const held = await progress();
+  expect(held).toBeLessThan(0.9);
+  await page.waitForTimeout(2500);
+  expect(await progress()).toBeCloseTo(held, 2);
+  // Held, not handed over.
+  await expect(page.locator(".demo-cover")).toBeVisible();
+  await page.getByRole("button", { name: "Resume" }).click();
+  await expect.poll(progress, { timeout: 40_000 }).toBe(1);
+  await expect(demo.locator(".af-demo-caption")).toHaveText("Your turn");
+  // Played to its end, the same button plays it again.
+  await page.getByRole("button", { name: "Replay" }).click();
+  await expect(page.getByRole("button", { name: "Pause" })).toBeVisible({ timeout: 40_000 });
+  await expect.poll(progress).toBeGreaterThan(0);
+  expect(await progress()).toBeLessThan(0.9);
+});
+
+test("clicking into a paused demo hands it to the visitor", async ({ page }) => {
+  await openSitePage(page, "tags");
+  const demo = page.frameLocator("iframe.is-shown");
+  await page.getByRole("button", { name: "Pause" }).click();
+  await page.locator(".demo-cover").click({ position: { x: 500, y: 300 } });
+  await expect(page.locator(".demo-cover")).toBeHidden();
+  await expect(page.getByRole("button", { name: "Try it yourself" })).toBeHidden();
+  await expect(demo.locator(".af-demo-cursor")).toHaveCSS("opacity", "0");
+  // The app is theirs.
+  await demo.getByRole("button", { name: "All Assets" }).first().click();
+  await expect(demo.locator('img[alt="sample-03"]').first()).toBeVisible();
+  await page.getByRole("button", { name: "Replay" }).click();
+  await expect(page.getByRole("button", { name: "Pause" })).toBeVisible({ timeout: 40_000 });
+});
+
+test("taking over from the tour playing keeps it from going on", async ({ page }) => {
+  await openSitePage(page, "library");
+  const demo = page.frameLocator("iframe.is-shown");
+  await page.getByRole("button", { name: "Try it yourself" }).click();
+  const caption = await demo.locator(".af-demo-caption").textContent();
+  await page.waitForTimeout(3000);
+  expect(await demo.locator(".af-demo-caption").textContent()).toBe(caption);
+  await expect(page.getByRole("button", { name: "Replay" })).toBeVisible();
 });

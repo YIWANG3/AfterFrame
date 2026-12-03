@@ -110,12 +110,13 @@ html[lang="zh-CN"] :is(h1, h2) { word-break: keep-all; overflow-wrap: anywhere; 
   --primary-hover: #39393e;
   --nav-hover: rgb(0 0 0 / 6%);
 }
-.theme-toggle { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex-shrink: 0; padding: 0; border: 0; border-radius: 12px; color: var(--text); background: none; cursor: pointer; }
-.theme-toggle:hover { background: var(--fill); }
-.theme-toggle svg { width: 18px; height: 18px; }
+.theme-toggle { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex-shrink: 0; padding: 0; border: 0; border-radius: 12px; color: var(--muted); background: none; cursor: pointer; transition: background .18s, color .18s; }
+.theme-toggle:hover { color: var(--text); background: var(--nav-hover); }
+.theme-toggle svg, .icon-link svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+nav .icon-link, .language.icon-link { width: 40px; padding: 0; flex-shrink: 0; }
 .theme-toggle .moon, [data-theme="light"] .theme-toggle .sun { display: none; }
 [data-theme="light"] .theme-toggle .moon { display: block; }
-@media (max-width: 400px) { header { gap: 2px; padding-inline: 10px; } .brand { font-size: 15px; gap: 5px; } .brand img { width: 22px; height: 22px; } .language { padding-inline: 6px; } .download { padding-inline: 10px; } .theme-toggle { width: 34px; } }
+@media (max-width: 400px) { header { gap: 2px; padding-inline: 10px; } .brand { font-size: 15px; gap: 5px; } .brand img { width: 22px; height: 22px; } .download { padding-inline: 10px; } .theme-toggle, .language.icon-link { width: 34px; } }
 
 /* The brand font uses the same Nanum Myeongjo glyphs as the rendered logo.
    This local, renamed OFL subset contains only the AfterFrame wordmark. */

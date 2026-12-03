@@ -4,7 +4,8 @@
 // names the chapter. The visitor takes over by clicking, pressing a key or
 // scrolling inside the demo, or when the page around it says so
 // (postMessage "afterframe-demo:takeover"); the tour stops where it is and
-// the app is theirs.
+// the app is theirs. The page can also hold it ("afterframe-demo:pause") and
+// let it go on ("afterframe-demo:resume"), and hears how far along it is.
 
 import i18n from "../i18n";
 import { stayPut } from "./stayPut";
@@ -30,18 +31,62 @@ let curtain;
 // Getting a tour to its starting point happens out of sight, so it doesn't
 // wait for anyone to follow it.
 let unseen = false;
-const sleep = (ms) => new Promise((resolve, reject) => {
-  if (stopped) { reject(STOP); return; }
-  setTimeout(() => (stopped ? reject(STOP) : resolve()), unseen ? Math.min(ms, 16) : ms);
-});
+
+// Every wait of the tour, so that a pause holds it wherever it is, and taking
+// over ends it there.
+const waits = new Set();
+let paused = false;
+let pausedAt = 0;
+let pausedFor = 0;
+
+// How much of the tour has been played, in the time its own waits take
+// (LENGTHS): the same on a slow machine, which only waits for the app longer.
+let played = 0;
+
+function sleep(ms, { counts = true } = {}) {
+  return new Promise((resolve, reject) => {
+    if (stopped) { reject(STOP); return; }
+    const total = unseen ? Math.min(ms, 16) : ms;
+    const wait = { reject, left: total, counts: counts && !unseen };
+    wait.run = () => {
+      wait.since = performance.now();
+      wait.timer = setTimeout(() => {
+        waits.delete(wait);
+        if (wait.counts) played += total;
+        resolve();
+      }, wait.left);
+    };
+    wait.hold = () => {
+      clearTimeout(wait.timer);
+      wait.left = Math.max(0, wait.left - (performance.now() - wait.since));
+    };
+    wait.done = () => Math.min(total, total - wait.left + (paused ? 0 : performance.now() - wait.since));
+    waits.add(wait);
+    if (!paused) wait.run();
+  });
+}
+
+function pause() {
+  if (paused || stopped) return;
+  for (const wait of waits) wait.hold();
+  paused = true;
+  pausedAt = Date.now();
+}
+
+function resume() {
+  if (!paused || stopped) return;
+  paused = false;
+  pausedFor += Date.now() - pausedAt;
+  for (const wait of waits) wait.run();
+}
 
 async function waitFor(find, timeout = 10000) {
-  const until = Date.now() + timeout;
+  const from = Date.now() - pausedFor;
   for (;;) {
     const found = find();
     if (found) return found;
-    if (Date.now() > until) throw new Error("demo: a step's target never appeared");
-    await sleep(100);
+    if (Date.now() - pausedFor - from > timeout) throw new Error("demo: a step's target never appeared");
+    await sleep(100, { counts: false });
   }
 }
 
@@ -180,17 +225,21 @@ async function drag(find, dx, dy) {
   fire(target, MouseEvent, "mousedown", held);
   const steps = 30;
   cursor.style.transition = "none";
-  for (let i = 1; i <= steps; i += 1) {
-    at.x = from.x + (dx * i) / steps;
-    at.y = from.y + (dy * i) / steps;
-    cursor.style.transform = `translate(${at.x}px, ${at.y}px)`;
-    fire(target, PointerEvent, "pointermove", held);
-    fire(target, MouseEvent, "mousemove", held);
-    await sleep(22);
+  try {
+    for (let i = 1; i <= steps; i += 1) {
+      at.x = from.x + (dx * i) / steps;
+      at.y = from.y + (dy * i) / steps;
+      cursor.style.transform = `translate(${at.x}px, ${at.y}px)`;
+      fire(target, PointerEvent, "pointermove", held);
+      fire(target, MouseEvent, "mousemove", held);
+      await sleep(22);
+    }
+  } finally {
+    // Let go also when the visitor takes over halfway.
+    cursor.style.transition = "";
+    fire(target, PointerEvent, "pointerup", { button: 0, buttons: 0 });
+    fire(target, MouseEvent, "mouseup", { button: 0, buttons: 0 });
   }
-  cursor.style.transition = "";
-  fire(target, PointerEvent, "pointerup", { button: 0, buttons: 0 });
-  fire(target, MouseEvent, "mouseup", { button: 0, buttons: 0 });
   await sleep(300);
 }
 
@@ -732,8 +781,43 @@ const TOURS = {
   agent: [inTerminal, [agentAsk, agentWork]],
 };
 
+// How long each tour's own waits take (Chinese, English), for the progress the
+// page shows: they differ in what is typed. e2e-web/04-site-demos.spec.js says
+// when one no longer fits.
+const LENGTHS = {
+  overview: [34010, 35990],
+  library: [18780, 18780],
+  collections: [15250, 16870],
+  tags: [10900, 11260],
+  "find-by-list": [12360, 14280],
+  collage: [19080, 19080],
+  tools: [23162, 23162],
+  ai: [11320, 11320],
+  people: [19740, 21540],
+  handwriting: [13990, 15250],
+  agent: [13290, 16440],
+};
+
+const tourName = () => {
+  const name = new URLSearchParams(location.search).get("tour");
+  return TOURS[name] ? name : "overview";
+};
+const tourLength = () => LENGTHS[tourName()][zh() ? 0 : 1];
+
+// Tells the page around how far the tour is, until it ends or is taken over.
+function reportProgress() {
+  const report = () => {
+    if (stopped) { clearInterval(timer); return; }
+    let now = played;
+    for (const wait of waits) if (wait.counts) now += wait.done();
+    parent?.postMessage(`afterframe-demo:progress:${Math.min(1, now / tourLength()).toFixed(4)}`, "*");
+  };
+  const timer = setInterval(report, 100);
+  return () => clearInterval(timer);
+}
+
 async function play() {
-  const [start, steps] = TOURS[new URLSearchParams(location.search).get("tour")] || TOURS.overview;
+  const [start, steps] = TOURS[tourName()];
   unseen = true;
   cursor.style.opacity = "0";
   await start();
@@ -747,13 +831,21 @@ async function play() {
   reveal();
   if (new URLSearchParams(location.search).has("poster")) { cursor.style.opacity = "0"; return; }
   // Ready before it's on screen: the page around says when.
-  while (embedded && !allowed) await sleep(50);
-  await sleep(300);
-  for (const [i, step] of steps.entries()) {
-    say(`${i + 1}/${steps.length} · ${step.title}`);
-    await step.run();
+  while (embedded && !allowed) await sleep(50, { counts: false });
+  played = 0;
+  const stopReporting = embedded ? reportProgress() : () => {};
+  try {
+    await sleep(300);
+    for (const [i, step] of steps.entries()) {
+      say(`${i + 1}/${steps.length} · ${step.title}`);
+      await step.run();
+    }
+  } finally {
+    stopReporting();
   }
+  document.documentElement.dataset.demoPlayed = `${played}/${tourLength()}`;
   say(t("轮到你了", "Your turn"));
+  parent?.postMessage("afterframe-demo:done", "*");
 }
 
 // In the site's page the button is the page's own (demo.js there: the app is
@@ -772,6 +864,8 @@ function reveal() {
 function takeOver() {
   if (stopped) return;
   stopped = true;
+  for (const wait of waits) { clearTimeout(wait.timer); wait.reject(STOP); }
+  waits.clear();
   cursor.style.opacity = "0";
   caption.style.opacity = "0";
   curtain.style.opacity = "0";
@@ -815,6 +909,8 @@ export function startDirector() {
   window.addEventListener("message", (event) => {
     if (event.data === "afterframe-demo:takeover") takeOver();
     if (event.data === "afterframe-demo:play") allowed = true;
+    if (event.data === "afterframe-demo:pause") pause();
+    if (event.data === "afterframe-demo:resume") resume();
   });
   // Shown, not run: the visitor's own clicks get the made-earlier result too.
   const name = new URLSearchParams(location.search).get("tour");
@@ -827,5 +923,6 @@ export function startDirector() {
     console.warn(error);
     // Whatever the tour got to, the app is there to try.
     reveal();
+    parent?.postMessage("afterframe-demo:done", "*");
   });
 }

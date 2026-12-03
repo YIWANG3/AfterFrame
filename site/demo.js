@@ -5,14 +5,15 @@
 // Each one is a whole app, so only the figure in view and a few around it are
 // loaded, one after another, the others out of sight: scrolled to, a demo is
 // already there, and starts. Scrolled away, it goes back to its
-// beginning; one the visitor took over stays as they left it.
+// beginning; one the visitor took over or paused stays as they left it.
 //
 // Wide screens only, and not with "reduce motion": elsewhere the figures are
 // the pictures under the demos, which are the demos' own first frames.
 //
 // A transparent cover keeps the page's scrolling and clicks out of a demo
-// while it plays. Clicking it, or the button, stops the tour and hands the app
-// to the visitor; the button then replays it.
+// while it plays. The round button shows how far the tour is, and holds it or
+// lets it go on. Clicking the cover, or "try it yourself", stops the tour and
+// hands the app to the visitor; the round button then replays it.
 
 // The app is laid out no narrower than this, in CSS pixels (its layout needs
 // it), and shown at no more than four fifths of its size.
@@ -26,10 +27,15 @@ const live = new Map(); // figure → entry
 const shown = new Map(); // figure → how much of it is on screen, 0 to 1
 const failed = new Set();
 
+// From Lucide, the app's own icon set.
 const ICONS = {
-  try: '<path d="M5 3.5v15.2l4-3.7 2.6 5.7 2.6-1.2-2.6-5.6h5.4z"/>',
-  replay: '<path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5"/><path d="M4.5 4v4h4"/>',
+  try: '<path d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"/>',
+  replay: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
+  pause: '<rect x="14" y="3" width="5" height="18" rx="1"/><rect x="5" y="3" width="5" height="18" rx="1"/>',
+  resume: '<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/>',
 };
+const icon = (name) => `<svg class="icon ${name}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+const RING = '<svg class="ring" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="16"/><circle class="done" cx="18" cy="18" r="16" pathLength="1"/></svg>';
 
 function newApp(figure) {
   const iframe = document.createElement('iframe');
@@ -49,25 +55,42 @@ function load(figure) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'demo-button';
-  // `next`: the same demo again, kept at its beginning behind the one the
-  // visitor is using, so that a replay is there at once.
-  const entry = { frame, iframe: newApp(figure), next: null, nextReady: false, ready: false, played: false, mine: false };
-  frame.append(entry.iframe, cover, button);
+  const ring = document.createElement('button');
+  ring.type = 'button';
+  ring.className = 'demo-ring';
+  ring.innerHTML = `${RING}<span></span>`;
+  const controls = document.createElement('div');
+  controls.className = 'demo-controls';
+  controls.append(ring, button);
+  // `next`: the same demo again, kept at its beginning behind the one played
+  // or in use, so that a replay is there at once.
+  const entry = { frame, iframe: newApp(figure), next: null, nextReady: false, ready: false, played: false, paused: false, done: false, mine: false };
+  frame.append(entry.iframe, cover, controls);
   figure.append(frame);
   live.set(figure, entry);
 
-  // Playing, or the visitor's.
-  entry.setMine = (mine) => {
-    entry.mine = mine;
+  button.innerHTML = `${icon('try')}${zh ? '自己试试' : 'Try it yourself'}`;
+  entry.setProgress = (value) => ring.style.setProperty('--progress', value);
+  // Playing, held, played to its end, or the visitor's.
+  entry.setState = ({ paused = false, done = false, mine = false } = {}) => {
+    Object.assign(entry, { paused, done, mine });
+    const does = mine || done ? 'replay' : paused ? 'resume' : 'pause';
+    const label = {
+      replay: zh ? '重新播放' : 'Replay', resume: zh ? '继续播放' : 'Resume', pause: zh ? '暂停' : 'Pause',
+    }[does];
+    ring.lastChild.innerHTML = icon(does);
+    ring.setAttribute('aria-label', label);
+    ring.title = label;
     cover.hidden = mine;
+    button.hidden = mine;
+    controls.classList.toggle('is-mine', mine);
     entry.iframe.tabIndex = mine ? 0 : -1;
-    const icon = mine ? 'replay' : 'try';
-    const label = mine ? (zh ? '重新播放' : 'Replay') : (zh ? '自己试试' : 'Try it yourself');
-    button.innerHTML = `<svg class="${icon}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[icon]}</svg>${label}`;
-    if (mine) setTimeout(entry.prepare, 1000);
+    if (done) entry.setProgress(1);
+    if (mine || done) setTimeout(entry.prepare, 1000);
   };
+  entry.begin = () => { entry.setProgress(0); entry.setState(); };
   entry.prepare = () => {
-    if (entry.next || !(entry.mine || entry.rewinding)) return;
+    if (entry.next || !(entry.mine || entry.rewinding || entry.done)) return;
     entry.next = newApp(figure);
     entry.nextReady = false;
     frame.prepend(entry.next);
@@ -79,7 +102,7 @@ function load(figure) {
     entry.prepare();
     if (!entry.nextReady) {
       entry.replaying = true;
-      button.classList.add('is-waiting');
+      controls.classList.add('is-waiting');
       return;
     }
     entry.swap();
@@ -88,27 +111,35 @@ function load(figure) {
   };
   entry.swap = () => {
     entry.replaying = entry.rewinding = false;
-    button.classList.remove('is-waiting');
+    controls.classList.remove('is-waiting');
     entry.iframe.remove();
     entry.iframe = entry.next;
     entry.next = null;
+    entry.nextReady = false;
     entry.iframe.classList.add('is-shown');
-    entry.setMine(false);
+    entry.begin();
   };
   // Out of sight: back to where its tour starts. Over the old one until it's
   // there, in case it's scrolled back to at once.
   entry.restart = () => {
-    entry.played = false;
+    entry.played = entry.replaying = false;
+    controls.classList.remove('is-waiting');
+    if (entry.nextReady) { entry.swap(); return; }
     entry.rewinding = true;
     entry.prepare();
   };
   const takeOver = () => {
-    entry.setMine(true);
+    entry.setState({ mine: true });
     tell(entry.iframe, 'takeover');
     entry.iframe.focus({ preventScroll: true });
   };
   cover.addEventListener('click', takeOver);
-  button.addEventListener('click', () => (entry.mine ? entry.replay() : takeOver()));
+  button.addEventListener('click', takeOver);
+  ring.addEventListener('click', () => {
+    if (entry.mine || entry.done) { entry.replay(); return; }
+    entry.setState({ paused: !entry.paused });
+    tell(entry.iframe, entry.paused ? 'pause' : 'resume');
+  });
 
   const fit = () => {
     const width = Math.max(MIN_APP_WIDTH, Math.round(figure.clientWidth / SCALE));
@@ -122,7 +153,7 @@ function load(figure) {
       iframe.style.transform = `scale(${scale})`;
     }
   };
-  entry.setMine(false);
+  entry.begin();
   fit();
   entry.resize = new ResizeObserver(fit);
   entry.resize.observe(figure);
@@ -137,7 +168,7 @@ function load(figure) {
 
 function unload(figure) {
   const entry = live.get(figure);
-  if (!entry || entry.mine) return;
+  if (!entry || entry.mine || entry.paused) return;
   clearTimeout(entry.giveUp);
   entry.resize.disconnect();
   entry.frame.remove();
@@ -173,7 +204,7 @@ function update() {
       entry.played = true;
       tell(entry.iframe, 'play');
     }
-    if (ratio === 0 && entry.played && !entry.mine) entry.restart();
+    if (ratio === 0 && entry.played && !entry.mine && !entry.paused) entry.restart();
   }
 }
 
@@ -191,8 +222,10 @@ if (
           entry.iframe.classList.add('is-shown');
           update();
         }
+        if (event.data === 'afterframe-demo:done' && !entry.mine) entry.setState({ done: true });
+        if (String(event.data).startsWith('afterframe-demo:progress:') && !entry.done) entry.setProgress(event.data.split(':')[2]);
         // The visitor clicked inside on their own (the cover was already gone).
-        if (event.data === 'afterframe-demo:stopped' && !entry.mine) entry.setMine(true);
+        if (event.data === 'afterframe-demo:stopped' && !entry.mine) entry.setState({ mine: true });
       } else if (event.source === entry.next?.contentWindow && event.data === 'afterframe-demo:ready') {
         entry.nextReady = true;
         if (entry.replaying) entry.replay();
