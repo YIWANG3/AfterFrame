@@ -58,8 +58,8 @@ function partsOf(doc) {
   return { size, fill, style, mockup: legacyFrame.mockup, scrim: legacyFrame.scrim, slices, adjustments };
 }
 
-// Whether a part says the same of two states, as today's history has it (stateEquals):
-// a LUT's name, a camera's layout that is left out, make no difference.
+// Whether a part says the same of two states, as stateEquals has it: a LUT's
+// name, a camera's layout that is left out, make no difference.
 const SAME = {
   size: (a, b) => padEquals(a.canvas.pad, b.canvas.pad) && a.canvas.aspect === b.canvas.aspect,
   fill: (a, b) => bgEquals(a.canvas.bg, b.canvas.bg),

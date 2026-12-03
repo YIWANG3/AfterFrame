@@ -722,7 +722,7 @@ describe("writing the state", () => {
     ["an old scrim without a gradient, written out", (s) => ({ ...s, canvas: { ...s.canvas, scrim: { ...scrim, gradient: null } } }), { scrim }],
     ["a camera's layout, written out", (s) => ({ ...s, canvas: { ...s.canvas, mockup: { ...s.canvas.mockup, layout: "screen", exposure: 0, radius: 0 } } })],
     ["a canvas without what it does not have", (s) => ({ ...s, canvas: { pad: s.canvas.pad, bg: s.canvas.bg, aspect: s.canvas.aspect, photo: s.canvas.photo, mockup: s.canvas.mockup } })],
-  ])("is as today's history has it: %s is no change", (_what, change, canvas = null) => {
+  ])("is as stateEquals has it: %s is no change", (_what, change, canvas = null) => {
     const { T, doc } = open({ state: { ...everything, canvas: { ...everything.canvas, ...canvas } } });
     expect(T.writeState(doc, change(T.state(doc)))).toBe(doc);
   });

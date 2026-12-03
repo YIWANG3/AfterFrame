@@ -12,9 +12,9 @@ export function cloneLayers(layers) {
   return (layers || []).map((l) => ({ ...l }));
 }
 
-// Value equality for a layer array. Reference-equal short-circuits (the common
-// case when only the transform changed); otherwise a per-layer compare. Runs
-// at commit time (not per drag frame), so the stringify fallback is fine.
+// Value equality for a layer array, the order of a layer's keys included. What the
+// document's history is held to (doc/legacyHistory.reference.js) compares by it; the
+// history itself goes by valueEquals (shared/editDocument.mjs).
 export function layersEqual(a, b) {
   if (a === b) return true;
   if (!a || !b || a.length !== b.length) return false;
