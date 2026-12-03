@@ -10,7 +10,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const fdDir = process.platform === "darwin" ? "/dev/fd" : process.platform === "linux" ? "/proc/self/fd" : null;
 const openFds = () => fs.readdirSync(fdDir).length;
 
-function setup(t, { changedMedia, verifyMedia } = {}) {
+function setup(t, { changedMedia, verifyMedia, heldOriginals } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-watch-"));
   const watched = path.join(root, "Trips");
   const catalogPath = path.join(watched, "My.afcatalog");
@@ -29,6 +29,7 @@ function setup(t, { changedMedia, verifyMedia } = {}) {
     updateCatalogSettings: async () => {},
     changedMedia,
     verifyMedia,
+    heldOriginals,
     quietPeriodMs: 200,
   });
   t.after(() => {
@@ -127,6 +128,20 @@ test("a photo moved out and put back isn't imported; the renderer hears it's the
   await sleep(400);
   assert.deepEqual(sent, []);
   assert.deepEqual(present.flat(), ["image_back"]);
+});
+
+test("a photo the editor is overwriting is left to that overwrite, others aren't", async (t) => {
+  const taken = [];
+  const { api, watched, sent } = setup(t, {
+    heldOriginals: { isTakingIn: (file) => { taken.push(file); return path.basename(file) === "edited.jpg"; } },
+  });
+  api.start();
+  await sleep(300);
+  for (const name of ["edited.jpg", "new.jpg"]) fs.writeFileSync(path.join(watched, "day 1", name), "jpeg");
+  await waitFor(() => sent.length);
+  await sleep(400);
+  assert.deepEqual(sent.flat(), [path.join(watched, "day 1", "new.jpg")]);
+  assert.ok(taken.some((file) => path.basename(file) === "edited.jpg"));
 });
 
 test("an XMP sidecar written beside a photo is that photo's change", async (t) => {

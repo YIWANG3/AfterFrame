@@ -14,7 +14,7 @@ import { useFrameTool } from "./editor/state/useFrameTool";
 import { useFramePlacement } from "./editor/state/useFramePlacement";
 import { useEditorTestApi } from "./editor/editorTestApi";
 import { getSourceDimensions, buildTransformedCanvas } from "./editor/render/canvasHelpers";
-import { drawLayersOnCanvas } from "./editor/render/drawLayers";
+import { layerDrawer } from "./editor/render/drawLayers";
 import { bgUsesPhoto, photoRadiusPx } from "./editor/render/frameBackdrop";
 import { depthMaskForView, depthPlacement, drawDepthField } from "./editor/render/depthProjection";
 import { paintRoi, roiRectInS2n } from "./editor/render/roiRaster";
@@ -251,7 +251,7 @@ export default function EditorOverlay({
   const original = useHeldOriginal(toolOwner);
   const pixelPath = original.copyPath || sourcePath;
   // Image load lives in its own hook.
-  const { sourceImage, previewSource, loadState, loadError, sourceImageRef } = useEditorImage({
+  const { sourceImage, previewSource, loadState, loadError, sourceImageRef, sourceVersion } = useEditorImage({
     open,
     sourcePath,
     waiting: awaitingSource,
@@ -318,13 +318,6 @@ export default function EditorOverlay({
   function layerResetHard() {
     applyLayers([]);
     setSelectedIds(new Set());
-  }
-
-
-  // Thin wrapper around the pure layer renderer that supplies the sticker
-  // image cache from our closure.
-  function drawTextLayersOnCanvas(ctx, canvasWidth, canvasHeight, layersToRender) {
-    drawLayersOnCanvas(ctx, canvasWidth, canvasHeight, layersToRender, stickerImageCache);
   }
 
   function currentLayerHead() {
@@ -772,7 +765,7 @@ export default function EditorOverlay({
     layers,
     depthField,
     depthFeather,
-    drawLayersToCtx: drawTextLayersOnCanvas,
+    drawLayersToCtx: layerDrawer(stickerImageCache),
     isLayerRenderable: (layer) => isTextLayer(layer) || isStickerLayer(layer) || isOverlayLayer(layer),
     lut: editorState.lut,
     gradeContent: lutTool.grader(),
@@ -782,6 +775,7 @@ export default function EditorOverlay({
   } = useEditorSave({
     item,
     saveBasePath,
+    sourceVersion,
     original,
     buildSaveArgs,
     canSave: () => !!(loadState === "ready" && cropRect && imageRect),
@@ -812,7 +806,7 @@ export default function EditorOverlay({
     blockedReason: splitBlockedReason, region: splitTool.rect, count: splitTool.count, exporting: splitExport.exporting,
   });
   const splitExportRef = useRef(null);
-  splitExportRef.current = (outputDir = splitOutputDir, subfolder = splitSubfolder) => splitExport.exportSplit({ outputDir, subfolder });
+  splitExportRef.current = (outputDir = splitOutputDir, subfolder = splitSubfolder) => original.using(splitExport.exportSplit({ outputDir, subfolder }));
   const splitExportingRef = useRef(false);
   splitExportingRef.current = splitExport.exporting;
   // Destination as of the latest render, for the e2e backdoor (its effect

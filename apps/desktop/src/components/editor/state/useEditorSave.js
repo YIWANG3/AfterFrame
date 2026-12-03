@@ -6,7 +6,8 @@
 // read through a ref so `executeSave`/`executeSaveRef` always run against the
 // latest state (the E2E backdoor calls executeSaveRef after transforms).
 // `joinFolder` puts a saved copy in the folder the editor was opened from,
-// when that box is ticked. `original` is useHeldOriginal's.
+// when that box is ticked. `original` is useHeldOriginal's, `sourceVersion`
+// useEditorImage's.
 
 import api from "../../../api";
 import { useRef, useState } from "react";
@@ -14,6 +15,7 @@ import { confirm } from "../../confirm";
 import { saveEditedImage } from "../render/saveImage";
 import { deriveEditedFileName, replaceFileName } from "../render/canvasHelpers";
 import { overwriteTarget } from "./useHeldOriginal";
+import { OverwriteRefused } from "../overwriteRefused";
 import { UNEDITED, outputOf, sameOutput } from "./savedOutput";
 import { fileName } from "../../../utils/format";
 import { filesReplaced } from "../../../utils/replacedFiles";
@@ -32,7 +34,7 @@ const previewsOf = (record) => [
 const sameFile = (a, b) => a === b || (api.platform === "darwin" && a.normalize("NFC") === b.normalize("NFC"));
 
 export function useEditorSave({
-  item, saveBasePath, original, buildSaveArgs, canSave,
+  item, saveBasePath, sourceVersion, original, buildSaveArgs, canSave,
   onSaveComplete, pushToast, t, joinFolder,
 }) {
   const [saving, setSaving] = useState(null); // "saveAs" | "overwrite"
@@ -50,16 +52,17 @@ export function useEditorSave({
   const { stay } = original;
   const hasChanges = !sameOutput(outputOf(buildSaveArgs(null)), stay.written ?? UNEDITED);
 
+  function say(title, message) {
+    pushToast?.({ title, message, ttl: 20_000 });
+  }
+
   async function save(kind, write) {
     setSaving(kind);
     try {
       await write();
     } catch (error) {
-      pushToast?.({
-        title: t("overlay.saveFailed"),
-        message: error instanceof Error ? error.message : t("overlay.saveFailedMsg"),
-        ttl: 20_000,
-      });
+      const refused = error instanceof OverwriteRefused && t(`overlay.overwriteRefused.${error.reason}`);
+      say(t("overlay.saveFailed"), refused || (error instanceof Error ? error.message : t("overlay.saveFailedMsg")));
     } finally {
       setSaving(null);
     }
@@ -76,7 +79,7 @@ export function useEditorSave({
   }
 
   const executeSave = (savePath) => save("saveAs", async () => {
-    const saved = await saveEditedImage(buildArgsRef.current(savePath));
+    const saved = await original.using(saveEditedImage(buildArgsRef.current(savePath)));
     await joinFolderRef.current?.([saved?.assetId]);
     onSaveComplete?.(savePath);
   });
@@ -98,15 +101,28 @@ export function useEditorSave({
     const args = buildArgsRef.current(saveBasePath);
     const output = outputOf(args);
     await save("overwrite", async () => {
-      const saved = await original.overwrite(stay, saveBasePath, (held) => saveEditedImage({
+      const saved = await original.overwrite(stay, saveBasePath, sourceVersion, (held) => saveEditedImage({
         ...args, sourcePath: held.path, overwriteId: held.id, downsampledLabel: t("overlay.overwriteTooLarge"),
+        // Every edit undone: the file as it was, not another encoding of it.
+        restoreOriginal: sameOutput(output, UNEDITED),
       }));
       stay.written = output;
       // Before anything loads the photo again.
       const detail = saved.assetId ? await api.getAssetDetailById(saved.assetId).catch(() => null) : null;
       filesReplaced([saveBasePath, ...previewsOf(item), ...previewsOf(detail)]);
-      onSaveComplete?.(saveBasePath);
+      if (saved.catalog === null) {
+        say(t("overlay.overwriteNotInLibrary"), t("overlay.overwriteNotInLibraryMsg"));
+        onSaveComplete?.(); // no path: no word of it being saved, that is said
+      } else {
+        onSaveComplete?.(saveBasePath);
+      }
     });
+  }
+
+  // Also by another name: a link, or another case where the disk doesn't tell.
+  async function isThePhoto(savePath) {
+    if (!offersOverwrite || !saveBasePath) return false;
+    return sameFile(savePath, saveBasePath) || await api.isSameFile(savePath, saveBasePath);
   }
 
   const handleSaveAs = () => oneAtATime(async () => {
@@ -114,12 +130,11 @@ export function useEditorSave({
     const savePath = await api.pickSavePath({ defaultPath, filters: SAVE_FILTERS });
     if (!savePath) return;
     // The photo itself was picked: an overwrite, and the system's question
-    // about replacing a file does not say that the photo goes.
-    if (canOverwrite && sameFile(savePath, saveBasePath)) {
-      if (hasChanges) await overwrite();
-    } else {
-      await executeSave(savePath);
-    }
+    // about replacing a file does not say that the photo goes. One that can't
+    // be overwritten would come out as a JPEG under a TIFF's name.
+    if (!(await isThePhoto(savePath))) await executeSave(savePath);
+    else if (!canOverwrite) say(t("overlay.saveFailed"), t("overlay.overwriteUnsupported"));
+    else if (hasChanges) await overwrite();
   });
 
   const handleOverwrite = () => oneAtATime(async () => {

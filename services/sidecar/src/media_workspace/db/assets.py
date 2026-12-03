@@ -593,8 +593,10 @@ def list_assets_for_preview(
                 params.append(str(resolved))
                 params.append(f"{resolved}{os.sep}%")
             else:
-                path_clauses.append("assets.canonical_path = ?")
-                params.append(str(resolved))
+                # As the catalog has it: a folder on the way can be a link by now.
+                names = list(dict.fromkeys((str(target_path), str(resolved))))
+                path_clauses.append(f"assets.canonical_path IN ({', '.join('?' * len(names))})")
+                params.extend(names)
         if path_clauses:
             query.append(f"AND ({' OR '.join(path_clauses)})")
     query.append(

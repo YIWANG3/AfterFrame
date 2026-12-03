@@ -16,3 +16,16 @@ export function filesReplaced(paths) {
 export function timesReplaced(path) {
   return counts.get(path) ?? 0;
 }
+
+const overwrites = new Map(); // path → the overwrite of it that is going on
+
+/** `done` settles when this file is no longer being overwritten. */
+export function overwriting(path, done) {
+  const over = done.then(() => {}, () => {}).then(() => { if (overwrites.get(path) === over) overwrites.delete(path); });
+  overwrites.set(path, over);
+}
+
+/** When this file is not being overwritten any more: now for most. */
+export function whenOverwritten(path) {
+  return overwrites.get(path) ?? Promise.resolve();
+}

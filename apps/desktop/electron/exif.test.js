@@ -35,6 +35,18 @@ test("a capture time is written back as the camera's clock showed it, wherever t
   }
 });
 
+test("an hour the viewer's clocks skip in spring is still the camera's", () => {
+  const zone = process.env.TZ;
+  try {
+    process.env.TZ = "America/Los_Angeles";
+    assert.equal(formatExifDateTime("2026-03-08T02:30:00"), "2026:03:08 02:30:00");
+    assert.equal(formatExifDateTime("2026-03-08T02:30:00.250"), "2026:03:08 02:30:00");
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
+});
+
 test("formatExifDateTime uses the EXIF colon-date form and rejects junk", () => {
   assert.match(formatExifDateTime("2026-09-16T10:20:30"), /^2026:09:16 \d\d:20:30$/);
   assert.equal(formatExifDateTime("yesterday"), null);

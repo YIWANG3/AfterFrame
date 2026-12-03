@@ -14,6 +14,7 @@ import {
   refinementCount,
   rejectedFilters,
   scopeSelectsByFlag,
+  stillInCatalog,
   scopeSelectsByTag,
   isNarrowedScope,
   rulesDirty,
@@ -102,8 +103,26 @@ describe("chooseSelectionAfterReload", () => {
     expect(chooseSelectionAfterReload({ payload, activeSelectedId: "gone", relatedPinned: false, preserveView: true })).toBe(null);
   });
 
+  it("keeps a photo that is being edited through a refresh, and nothing through a move elsewhere", () => {
+    const edited = { payload, activeSelectedId: "turned", relatedPinned: false, inEditor: true };
+    expect(chooseSelectionAfterReload({ ...edited, preserveView: true })).toBe("turned");
+    expect(chooseSelectionAfterReload({ ...edited, payload: [], preserveView: true })).toBe("turned");
+    expect(chooseSelectionAfterReload({ ...edited, preserveView: false })).toBe("p1");
+    expect(chooseSelectionAfterReload({ ...edited, activeSelectedId: null, preserveView: true })).toBe(null);
+  });
+
   it("yields null for an empty page and ignores a stale pin with no selection", () => {
     expect(chooseSelectionAfterReload({ payload: [], activeSelectedId: null, relatedPinned: true, preserveView: false })).toBe(null);
+  });
+});
+
+describe("stillInCatalog", () => {
+  it("is not so only when the catalog says it has no such photo", async () => {
+    expect(await stillInCatalog("p1", async (assetId) => ({ asset_id: assetId }))).toBe(true);
+    expect(await stillInCatalog("p1", async () => null)).toBe(false); // the web's answer
+    const failing = (message) => async () => { throw new Error(message); };
+    expect(await stillInCatalog("p1", failing("Error invoking remote method: unknown export asset: p1"))).toBe(false);
+    expect(await stillInCatalog("p1", failing("sidecar timed out"))).toBe(true);
   });
 });
 

@@ -334,13 +334,27 @@ export function appendPage(items, page) {
 //   preserveView   — a background refresh never steals the selection by
 //                    jumping to the first tile; it only clears when the asset
 //                    truly disappeared.
+//   inEditor       — nor then, for a photo still in the catalog that is being
+//                    edited: an overwrite can take it out of the view (its
+//                    shape, in a filter by shape), and the editor closes with
+//                    the selection.
 //   otherwise      — the page's first asset (or null for an empty page).
-export function chooseSelectionAfterReload({ payload, activeSelectedId, relatedPinned, preserveView }) {
+export function chooseSelectionAfterReload({ payload, activeSelectedId, relatedPinned, preserveView, inEditor = false }) {
   if (relatedPinned && activeSelectedId) return activeSelectedId;
   const stillValid = !!activeSelectedId && payload.some((item) => item.asset_id === activeSelectedId);
   if (stillValid) return activeSelectedId;
-  if (preserveView) return null;
+  if (preserveView) return inEditor && activeSelectedId ? activeSelectedId : null;
   return payload[0]?.asset_id || null;
+}
+
+// Whether the catalog still has a photo. Only its own word for one it doesn't
+// have counts: a sidecar that is busy says nothing about the photo.
+export async function stillInCatalog(assetId, getAssetDetailById) {
+  try {
+    return Boolean(await getAssetDetailById(assetId));
+  } catch (err) {
+    return !/unknown export asset/i.test(String(err?.message));
+  }
 }
 
 // After a reload that kept the selection: is the Inspector's copy of the

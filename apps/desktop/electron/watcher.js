@@ -70,6 +70,7 @@ const pendingDirs = new Set();
 let flushTimer = null;
 let generation = 0;
 let quietMs = QUIET_MS;
+let isTakingIn = () => false;
 
 function sameCatalog(left, right) {
   if (!left || !right) return left === right;
@@ -164,7 +165,9 @@ async function flush(eventGeneration, catalogPath) {
   const reportedDirs = [...pendingDirs];
   pending.clear();
   pendingDirs.clear();
-  const files = reported.filter(isFile);
+  // A photo the editor has just overwritten is taken in by that overwrite
+  // (ipc/overwrite.js); an import would read it as a new file, and match it anew.
+  const files = reported.filter((file) => isFile(file) && !isTakingIn(file));
   const gone = reported.filter((file) => !fs.existsSync(file));
   // A folder reported along with a file inside it was only written to (its
   // own change follows the file's); one that arrived is reported alone.
@@ -262,11 +265,13 @@ function register({
   commands = null, changedMedia = commands ? (paths) => commands.changedMedia(paths) : keepAll,
   // Marks what left a synced folder missing (verify-assets for those paths).
   verifyMedia = commands ? (options) => commands.verifyAssets(options) : checkNone,
+  heldOriginals = null,
   quietPeriodMs = QUIET_MS,
 }) {
   getWindow = getMainWindow;
   catalog = { path: getCatalogPath, read: readCatalogSettings, update: updateCatalogSettings, changed: changedMedia, verify: verifyMedia };
   quietMs = quietPeriodMs;
+  isTakingIn = heldOriginals ? heldOriginals.isTakingIn : () => false;
 
   // Named (not inline in the handlers) so the MCP maintain_library tool can
   // manage watched dirs through the same code path as the settings UI.

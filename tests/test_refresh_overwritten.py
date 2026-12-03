@@ -12,6 +12,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
@@ -40,6 +41,14 @@ FIXTURES = Path(__file__).resolve().parents[1] / "apps" / "desktop" / "e2e" / "f
 RED, BLUE = (200, 20, 20), (20, 20, 200)
 # The tables that are read off the file: these are meant to change.
 READ_OFF_THE_FILE = {"assets", "asset_colors", "asset_visual", "preview_entries"}
+
+
+def xmp_rating(stars: int) -> str:
+    return (
+        '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+        f'<rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="{stars}"/>'
+        "</rdf:RDF></x:xmpmeta>"
+    )
 
 
 class RefreshOverwrittenTest(unittest.TestCase):
@@ -179,6 +188,38 @@ class RefreshOverwrittenTest(unittest.TestCase):
             {"changed": [], "unchanged": 1, "present_asset_ids": [self.asset(path)["asset_id"]]},
         )
 
+    def test_a_folder_that_is_a_link_by_now_is_the_same_photo(self) -> None:
+        path = self.photo()
+        self.imported(path)
+        before = self.asset(path)
+        moved = self.root / "Elsewhere"
+        self.shoot.rename(moved)
+        try:
+            self.shoot.symlink_to(moved, target_is_directory=True)
+        except OSError:
+            self.skipTest("this account may not create links")
+
+        self.assertEqual(self.overwrite(path)["status"], "refreshed")
+
+        self.assertEqual(self.connection.execute("SELECT COUNT(*) FROM assets").fetchone()[0], 1)
+        after = self.asset(path)
+        self.assertEqual(after["asset_id"], before["asset_id"])
+        self.assertEqual((self.metadata(path)["width"], self.metadata(path)["height"]), (30, 50))
+        self.assertGreater(self.preview_color(path)[2], 150)
+
+    def test_a_photo_under_its_real_path_is_found_by_a_link_to_it(self) -> None:
+        path = self.photo()
+        self.imported(path)
+        link = self.root / "Link"
+        try:
+            link.symlink_to(self.shoot, target_is_directory=True)
+        except OSError:
+            self.skipTest("this account may not create links")
+        Image.new("RGB", (30, 50), BLUE).save(path)
+        result = refresh_overwritten(self.connection, self.catalog, link / path.name)
+        self.assertEqual((result["status"], result["asset_id"]), ("refreshed", self.asset(path)["asset_id"]))
+        self.assertGreater(self.preview_color(path)[2], 150)
+
     # ── the rest stays ──
     def test_a_version_keeps_its_place_tags_and_collections(self) -> None:
         original, version = self.photo("a.jpg"), self.photo("a_edited.jpg", size=(50, 40))
@@ -215,17 +256,65 @@ class RefreshOverwrittenTest(unittest.TestCase):
 
     def test_a_rating_cleared_in_the_app_stays_cleared(self) -> None:
         path = self.photo()
-        path.with_suffix(".xmp").write_text(
-            '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
-            '<rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="4"/>'
-            "</rdf:RDF></x:xmpmeta>",
-            encoding="utf-8",
-        )
+        path.with_suffix(".xmp").write_text(xmp_rating(4), encoding="utf-8")
         self.imported(path)
         self.assertEqual(self.asset(path)["app_rating"], 4)
         set_asset_rating(self.connection, [self.asset(path)["asset_id"]], None)
         self.overwrite(path)
         self.assertIsNone(self.asset(path)["app_rating"])
+
+    def test_a_rating_another_program_gave_meanwhile_is_taken(self) -> None:
+        path = self.photo()
+        sidecar = path.with_suffix(".xmp")
+        sidecar.write_text(xmp_rating(4), encoding="utf-8")
+        self.imported(path)
+        sidecar.write_text(xmp_rating(2), encoding="utf-8")
+        self.overwrite(path)
+        self.assertEqual((self.asset(path)["app_rating"], self.metadata(path)["rating"]), (2, 2))
+
+    def copy_before(self, path: Path) -> Path:
+        """The editor's own copy of a file it is about to overwrite: its time too."""
+        copy = self.root / "held" / path.name
+        copy.parent.mkdir(exist_ok=True)
+        shutil.copy2(path, copy)
+        return copy
+
+    def exif_photo(self, path: Path, make: str) -> None:
+        exif = Image.Exif()
+        exif[0x010F] = make
+        Image.new("RGB", (60, 40), RED).save(path, exif=exif)
+
+    def test_what_another_program_wrote_before_the_overwrite_is_kept(self) -> None:
+        path = self.photo()
+        self.exif_photo(path, "Canon")
+        os.utime(path, (1_700_000_000, 1_700_000_000))
+        self.imported(path)
+        # Corrected outside, opened in the editor before anything read it again.
+        self.exif_photo(path, "Leica Camera AG")
+        copy = self.copy_before(path)
+        Image.new("RGB", (30, 50), BLUE).save(path)
+        refresh_overwritten(self.connection, self.catalog, path, as_was=copy)
+        self.assertEqual(self.metadata(path)["camera_make"], "Leica Camera AG")
+
+    def test_the_record_says_what_the_shot_was_when_it_had_read_that_file(self) -> None:
+        # More than the copy says: kept through an earlier overwrite.
+        path = self.photo()
+        self.imported(path)
+        shot = {"capture_time": "2026-05-01T10:20:30.12", "capture_ids": {"serial": "0123"}, "camera_make": "Canon"}
+        self.set_metadata(path, **shot)
+        copy = self.copy_before(path)
+        Image.new("RGB", (30, 50), BLUE).save(path)
+        refresh_overwritten(self.connection, self.catalog, path, as_was=copy)
+        stored = self.metadata(path)
+        self.assertEqual({field: stored[field] for field in shot}, shot)
+
+    def test_a_copy_that_is_gone_is_done_without(self) -> None:
+        path = self.photo()
+        self.imported(path)
+        self.set_metadata(path, camera_make="Canon")
+        Image.new("RGB", (30, 50), BLUE).save(path)
+        refresh_overwritten(self.connection, self.catalog, path, as_was=self.root / "gone.jpg")
+        self.assertEqual(self.metadata(path)["camera_make"], "Canon")
 
     def test_what_the_shot_was_stays_where_the_new_file_lost_it(self) -> None:
         path = self.photo()
@@ -298,6 +387,27 @@ class RefreshOverwrittenTest(unittest.TestCase):
             code = cli.main(["--catalog", str(self.catalog.root), "refresh-overwritten", "--path", str(path)])
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out.getvalue())["asset_id"], self.asset(path)["asset_id"])
+
+    def test_the_command_takes_the_file_as_it_was_and_waits_when_told_to(self) -> None:
+        path = self.photo()
+        self.imported(path)
+        self.exif_photo(path, "Leica Camera AG")
+        copy = self.copy_before(path)
+        Image.new("RGB", (30, 50), BLUE).save(path)
+        waits: list[int] = []
+
+        def refresh(connection, *args, **kwargs):
+            waits.append(connection.execute("PRAGMA busy_timeout").fetchone()[0])
+            return refresh_overwritten(connection, *args, **kwargs)
+
+        command = ["--catalog", str(self.catalog.root), "refresh-overwritten", "--path", str(path)]
+        with mock.patch.object(cli, "refresh_overwritten", refresh), contextlib.redirect_stdout(io.StringIO()):
+            cli.main([*command, "--as-was", str(copy)])
+            cli.main([*command, "--as-was", str(copy), "--patient"])
+        self.assertEqual(self.metadata(path)["camera_make"], "Leica Camera AG")
+        # The resident sidecar answers everyone else after this: it doesn't wait.
+        self.assertLess(waits[0], 10_000)
+        self.assertEqual(waits[1], cli.JOB_BUSY_TIMEOUT_MS)
 
 
 if __name__ == "__main__":

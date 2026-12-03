@@ -12,6 +12,10 @@ const {
   d4Compose, d4FromExif, d4FromLegacy, d4SwapsAxes, d4ToSharp, rotatedBounds,
 } = require("../../shared/editGeometry.mjs");
 const { exportFormatForTarget } = require("../../shared/formats.mjs");
+const { writeWhole } = require("../atomicReplace");
+
+// An ICC profile's own word for the colours it describes: "RGB ", "GRAY", "CMYK".
+const iccColorSpace = (icc) => icc.toString("latin1", 16, 20);
 
 // dialogs: ipc/dialogs.js createDialogs() — the open / save helpers that
 // make a dialog modal to the asking window where the platform wants that.
@@ -75,6 +79,7 @@ function register({
       flipX = false,
       flipY = false,
       crop,
+      keepSource = false, // see encodeRegion
     } = options || {};
 
     // Read metadata (fast — no pixel decode)
@@ -84,14 +89,17 @@ function register({
     // (canvasHelpers.buildTransformedCanvas): the browser applies the flips
     // FIRST and the quarter turns last, on top of an <img> it already
     // EXIF-oriented.
-    const turn = d4Compose(d4FromLegacy({ quarterTurns, flipX, flipY }), d4FromExif(meta.orientation));
-    const orient = d4ToSharp(turn);
+    const byHand = d4FromLegacy({ quarterTurns, flipX, flipY });
+    const turn = d4Compose(byHand, d4FromExif(meta.orientation));
+    const orient = d4ToSharp(keepSource ? byHand : turn);
 
     // Stage 1 — orientation + user quarter turns + flips, merged into ONE
     // rotate + at most one flop. This is the basis the editor's crop rect and
     // free angle are expressed in (transformedPreview).
     // 0° still needs an explicit rotate(0) to suppress sharp's EXIF auto-orient.
-    let pipeline = sharp(sourcePath, { limitInputPixels: false, sequentialRead: true });
+    // keepSource lets it have the EXIF's part: only then does sharp take the tag
+    // off, short of the colour conversion that comes with setting one.
+    let pipeline = sharp(sourcePath, { limitInputPixels: false, sequentialRead: true, autoOrient: keepSource });
     pipeline = pipeline.rotate(orient.angle);
     if (orient.flop) pipeline = pipeline.flop();
 
@@ -106,14 +114,18 @@ function register({
       // axis-aligned crop box about the box's centre; rotating about the
       // photo centre instead only shifts the box, so: rotate about the centre
       // into the bounding box, then extract the box at its rotated centre.
-      // sharp allows one rotate per pipeline, hence the raw round-trip.
-      const { data, info } = await pipeline.raw().toBuffer({ resolveWithObject: true });
+      // sharp allows one rotate per pipeline, hence the raw round-trip. Raw
+      // pixels have no metadata; an uncompressed PNG has all of it.
+      const { data, info } = await (keepSource
+        ? withMetadataOf(pipeline, meta).png({ compressionLevel: 0 })
+        : pipeline.raw()).toBuffer({ resolveWithObject: true });
       const w0 = info.width;
       const h0 = info.height;
       const rad = (freeAngle * Math.PI) / 180;
       const cos = Math.cos(rad);
       const sin = Math.sin(rad);
-      pipeline = sharp(data, { raw: { width: w0, height: h0, channels: info.channels }, limitInputPixels: false })
+      const stage1 = keepSource ? {} : { raw: { width: w0, height: h0, channels: info.channels } };
+      pipeline = sharp(data, { ...stage1, limitInputPixels: false })
         .rotate(freeAngle, { background: { r: 0, g: 0, b: 0, alpha: 0 } });
       const { width: bw, height: bh } = rotatedBounds(w0, h0, freeAngle);
       // Crop box in the stage-1 basis (default: the whole photo, corners cut).
@@ -131,7 +143,7 @@ function register({
       const width = Math.min(cw, bw - left);
       const height = Math.min(ch, bh - top);
       pipeline = pipeline.extract({ left, top, width, height });
-      return { pipeline, width, height };
+      return { pipeline, meta, width, height };
     }
     if (crop) {
       // Normalized crop → pixel rect
@@ -144,20 +156,34 @@ function register({
       // the un-mirrored picture it is cut from.
       const extractLeft = orient.angle === 0 && orient.flop ? w - left - cw : left;
       pipeline = pipeline.extract({ left: extractLeft, top, width: cw, height: ch });
-      return { pipeline, width: cw, height: ch };
+      return { pipeline, meta, width: cw, height: ch };
     }
-    return { pipeline, width: Math.round(w), height: Math.round(h) };
+    return { pipeline, meta, width: Math.round(w), height: Math.round(h) };
+  }
+
+  // Everything the source's file says, but for the turn its pixels have by now.
+  // The colours stay in the source's own profile: withMetadata would convert
+  // them to sRGB, and what of a Display P3 photo sRGB can't hold is lost. Not a
+  // grey photo's profile, which the RGB that sharp writes can't have.
+  function withMetadataOf(pipeline, meta) {
+    if (meta.icc && iccColorSpace(meta.icc) !== "RGB ") return pipeline.keepMetadata().withMetadata({ orientation: 1 });
+    return pipeline.keepMetadata().withExifMerge({ IFD0: { Orientation: "1" } });
   }
 
   // The oriented, cropped photo as an encode for `format`, with the source's
   // metadata. Shared by the fast path below and Overwrite (./overwrite.js).
+  // `keepSource` (Overwrite): the source is about to go, so what a saved copy
+  // does without is kept too: its own colour profile, and the EXIF and XMP of a
+  // photo that is straightened.
   async function encodeRegion(options, format) {
-    const { quality = 92, exif } = options || {};
-    let { pipeline } = await buildRegionPipeline(options);
-    // Keep EXIF/XMP/ICC, but the pixels are upright now: a surviving
+    const { quality = 92, exif, keepSource = false } = options || {};
+    const region = await buildRegionPipeline(options);
+    // Keep EXIF and XMP, but the pixels are upright now: a surviving
     // orientation tag (6 on every portrait phone shot) makes each viewer turn
     // the saved file a second time.
-    pipeline = pipeline.keepMetadata().withMetadata({ orientation: 1 });
+    let pipeline = keepSource
+      ? withMetadataOf(region.pipeline, region.meta)
+      : region.pipeline.keepMetadata().withMetadata({ orientation: 1 });
     if (exif) pipeline = pipeline.withExifMerge({ ...exif, IFD0: { ...exif.IFD0, Orientation: "1" } });
 
     if (format === "png") return pipeline.png();
@@ -181,7 +207,9 @@ function register({
 
     const pipeline = await encodeRegion(options, exportFormatForTarget(savePath));
     await fs.promises.mkdir(path.dirname(savePath), { recursive: true });
-    const result = await pipeline.toFile(savePath);
+    // Beside the target first: it may be the very file the pixels are read
+    // from, under a name that doesn't show it (another case, a link).
+    const result = await writeWhole(savePath, (temp) => pipeline.toFile(temp));
 
     console.log(`[process-and-save] ${result.width}×${result.height} in ${Date.now() - t0}ms → ${savePath}`);
     return { path: savePath, width: result.width, height: result.height };

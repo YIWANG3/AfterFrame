@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 
-const { renameWithRetry, replaceFile, removeUnfinished } = require("./atomicReplace");
+const { renameWithRetry, replaceFile, writeWhole, removeUnfinished } = require("./atomicReplace");
 
 const OLD = Buffer.from("the old photo");
 const NEW = Buffer.from("the new photo, a little longer");
@@ -133,6 +133,50 @@ test("a link stays a link, and the file it points to is the one replaced", async
   assert.ok(fs.lstatSync(link).isSymbolicLink());
   assert.deepEqual(fs.readFileSync(photo), NEW);
   assert.deepEqual(fs.readdirSync(elsewhere), ["link.jpg"]);
+});
+
+test("a last look at the old file, with the new one written, can keep it", async (t) => {
+  const { dir, photo } = folder(t);
+  const beforeRename = async () => {
+    assert.deepEqual(fs.readFileSync(photo), OLD);
+    assert.equal(fs.readdirSync(dir).length, 2);
+    throw new Error("another program wrote it");
+  };
+  await assert.rejects(replaceFile(photo, NEW, { beforeRename }), /another program/);
+  assert.deepEqual(fs.readFileSync(photo), OLD);
+  assert.deepEqual(fs.readdirSync(dir), ["photo.jpg"]);
+});
+
+test("writeWhole makes a new file, or replaces one it is written from, and answers what the writer does", async (t) => {
+  const { dir, photo } = folder(t);
+  const upper = (from) => async (temp) => {
+    const text = fs.readFileSync(from, "utf8"); // whole: nothing has touched the target yet
+    fs.writeFileSync(temp, text.toUpperCase());
+    return text.length;
+  };
+  const made = path.join(dir, "made.jpg");
+  assert.equal(await writeWhole(made, upper(photo)), OLD.length);
+  assert.equal(fs.readFileSync(made, "utf8"), "THE OLD PHOTO");
+  assert.equal(await writeWhole(photo, upper(photo)), OLD.length);
+  assert.equal(fs.readFileSync(photo, "utf8"), "THE OLD PHOTO");
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["made.jpg", "photo.jpg"]);
+});
+
+test("writeWhole: a writer that fails leaves the old file, or none, and no temporary one", async (t) => {
+  const { dir, photo } = folder(t);
+  const half = async (temp) => { fs.writeFileSync(temp, "half"); throw new Error("disk full"); };
+  await assert.rejects(writeWhole(photo, half), /disk full/);
+  await assert.rejects(writeWhole(path.join(dir, "new.jpg"), half), /disk full/);
+  assert.deepEqual(fs.readFileSync(photo), OLD);
+  assert.deepEqual(fs.readdirSync(dir), ["photo.jpg"]);
+});
+
+test("a new file of writeWhole has the permissions any new file has", { skip: onWindows }, async (t) => {
+  const { dir } = folder(t);
+  const made = path.join(dir, "made.jpg");
+  await writeWhole(made, async (temp) => fs.writeFileSync(temp, NEW));
+  fs.writeFileSync(path.join(dir, "plain"), NEW);
+  assert.equal(fs.statSync(made).mode, fs.statSync(path.join(dir, "plain")).mode);
 });
 
 test("the modification time is the write's", async (t) => {

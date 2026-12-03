@@ -31,6 +31,21 @@ export function staleSourceRepairs(items) {
   };
 }
 
+// The repairs that wait for the next batch (`pending`: asset_id -> why). A
+// picture that failed to load is repaired whatever else is said of its photo.
+export function addRepair(pending, assetId, reason) {
+  if (pending.get(assetId) !== "preview-error") pending.set(assetId, reason);
+}
+
+// One whose source only looked changed is not, once the catalog has caught up:
+// a photo the editor overwrote is stale until that overwrite has taken it in,
+// and reading it once more would match it anew, as another file.
+export function dropHealthyRepairs(pending, healthyIds) {
+  for (const id of healthyIds) {
+    if (pending.get(id) === "stale-source") pending.delete(id);
+  }
+}
+
 // A card with nothing to show until its thumbnail is made: none yet, and an
 // original Chromium doesn't decode itself (a RAW, a video, or a TIFF / HEIC
 // that media:// would first have to render at full size, one card at a time).

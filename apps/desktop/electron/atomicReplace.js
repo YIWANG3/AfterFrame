@@ -47,28 +47,49 @@ async function writeThrough(file, bytes) {
 
 const unfinished = new Set(); // the temporary files being written
 
-// A link stays a link: the file it points to is the one replaced. The
-// temporary name starts with a dot and has no image extension, so neither the
-// folder watcher nor an import takes it for a photo.
-// write, rename: for the tests.
-async function replaceFile(file, bytes, { write = writeThrough, rename, pauseMs } = {}) {
-  const target = await fs.promises.realpath(file);
-  await assertReplaceable(target);
-  const { mode } = await fs.promises.stat(target);
+// `write` makes the content, at the path it is given. The temporary name starts
+// with a dot and has no image extension, so neither the folder watcher nor an
+// import takes it for a photo. `mode`: the old file's, null when there is none.
+async function throughTemp(target, write, { mode = null, beforeRename = null, rename, pauseMs } = {}) {
   const temp = path.join(path.dirname(target), `.afterframe-${crypto.randomUUID()}.tmp`);
   unfinished.add(temp);
   try {
-    await cloneOnMac(target, temp);
-    await write(temp, bytes);
-    if ((await fs.promises.stat(temp)).mode !== mode) await fs.promises.chmod(temp, mode & 0o7777);
+    if (mode !== null) await cloneOnMac(target, temp);
+    const answer = await write(temp);
+    if (mode !== null && (await fs.promises.stat(temp)).mode !== mode) await fs.promises.chmod(temp, mode & 0o7777);
+    await beforeRename?.();
     await renameWithRetry(temp, target, { rename, pauseMs });
+    return answer;
   } catch (err) {
     await fs.promises.rm(temp, { force: true, maxRetries: 3 }).catch(() => {});
     throw err;
   } finally {
     unfinished.delete(temp);
   }
+}
+
+// A link stays a link: the file it points to is the one replaced.
+// beforeRename: a last look at the old file; what it throws keeps it.
+// write, rename: for the tests.
+async function replaceFile(file, bytes, { write = writeThrough, ...options } = {}) {
+  const target = await fs.promises.realpath(file);
+  await assertReplaceable(target);
+  const { mode } = await fs.promises.stat(target);
+  await throughTemp(target, (temp) => write(temp, bytes), { mode, ...options });
   return target;
+}
+
+// A file written by `write(path)`, over the one of that name if there is one:
+// also where that one is what it is written from.
+async function writeWhole(file, write, options) {
+  const target = await fs.promises.realpath(file).catch((err) => {
+    if (err.code === "ENOENT") return null;
+    throw err;
+  });
+  if (target === null) return throughTemp(file, write, options);
+  await assertReplaceable(target);
+  const { mode } = await fs.promises.stat(target);
+  return throughTemp(target, write, { mode, ...options });
 }
 
 // Quitting in the middle of a write: the old file is there, what was written
@@ -79,4 +100,4 @@ function removeUnfinished() {
   }
 }
 
-module.exports = { renameWithRetry, assertReplaceable, replaceFile, removeUnfinished };
+module.exports = { renameWithRetry, assertReplaceable, replaceFile, writeWhole, removeUnfinished };

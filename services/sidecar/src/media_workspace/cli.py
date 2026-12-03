@@ -239,6 +239,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     refresh_overwritten_parser = subparsers.add_parser("refresh-overwritten", parents=[common])
     refresh_overwritten_parser.add_argument("--path", type=Path, required=True)
+    refresh_overwritten_parser.add_argument("--as-was", type=Path)
+    refresh_overwritten_parser.add_argument("--patient", action="store_true")
 
     browse = subparsers.add_parser("browse-images", parents=[common])
     browse.add_argument("--status", choices=["all", "matched", "unmatched", "rated", "recent", "lookalikes", "missing"], required=True)
@@ -1017,7 +1019,7 @@ def main(argv: list[str] | None = None) -> int:
     catalog = ensure_catalog(args.catalog)
     fresh_db = not catalog.db_path.exists()
     connection = connect(catalog.db_path)
-    if JOB_RUNNER_COMMAND.match(args.command or ""):
+    if JOB_RUNNER_COMMAND.match(args.command or "") or getattr(args, "patient", False):
         # A background job waits its turn for the catalog instead of failing
         # the whole import after 5 s, as the app's own quick commands do so
         # the UI never hangs on one. "Locked" comes before anything is
@@ -1698,7 +1700,7 @@ def _cmd_refresh_assets(args, connection, catalog, parser):
 
 
 def _cmd_refresh_overwritten(args, connection, catalog, parser):
-    print(json.dumps(refresh_overwritten(connection, catalog, args.path), indent=2))
+    print(json.dumps(refresh_overwritten(connection, catalog, args.path, as_was=args.as_was), indent=2))
     return 0
 
 

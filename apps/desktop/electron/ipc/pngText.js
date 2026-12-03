@@ -1,8 +1,10 @@
 // A note inside a PNG: its tEXt chunks, read and written without touching the
 // pixels. A cache that keeps PNGs can say in the file itself what it is of, so
 // the two are never apart (a file beside it is one more thing to trim, and to
-// lose). Pure functions on Buffers; anything that is not a whole PNG is null.
+// lose). Pure functions on Buffers (but isAnimatedPng); anything that is not a
+// whole PNG is null.
 
+const fs = require("node:fs");
 const zlib = require("node:zlib");
 
 const SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -65,4 +67,22 @@ function withPngText(buffer, key, value) {
   return Buffer.concat([SIGNATURE, header, note, ...rest]);
 }
 
-module.exports = { isCompletePng, pngSize, readPngText, withPngText };
+// Whether the file is an animated PNG, which says so (acTL) before its first
+// picture; libvips reads that picture and knows of no other. The chunks' heads
+// alone are read.
+async function isAnimatedPng(file) {
+  const handle = await fs.promises.open(file, "r");
+  try {
+    const head = Buffer.alloc(8);
+    for (let at = SIGNATURE.length; (await handle.read(head, 0, 8, at)).bytesRead === 8; at += 12 + head.readUInt32BE(0)) {
+      const type = head.toString("latin1", 4, 8);
+      if (type === "acTL") return true;
+      if (type === "IDAT" || type === "IEND") return false;
+    }
+    return false;
+  } finally {
+    await handle.close();
+  }
+}
+
+module.exports = { isAnimatedPng, isCompletePng, pngSize, readPngText, withPngText };

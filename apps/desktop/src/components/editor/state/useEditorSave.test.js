@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
   platform: "darwin", has: vi.fn(), pickSavePath: vi.fn(), getAssetDetailById: vi.fn(),
-  holdOriginal: vi.fn(), releaseOriginal: vi.fn(),
+  holdOriginal: vi.fn(), releaseOriginal: vi.fn(), isSameFile: vi.fn(),
 }));
 const { saveEditedImage } = vi.hoisted(() => ({ saveEditedImage: vi.fn() }));
 const { confirm } = vi.hoisted(() => ({ confirm: vi.fn() }));
@@ -13,6 +13,7 @@ vi.mock("../../confirm", () => ({ confirm }));
 
 import { effectHost } from "../../../testing/effectHost";
 import { timesReplaced } from "../../../utils/replacedFiles";
+import { OverwriteRefused } from "../overwriteRefused";
 import { useEditorSave } from "./useEditorSave";
 import { useHeldOriginal } from "./useHeldOriginal";
 
@@ -32,6 +33,7 @@ beforeEach(() => {
   api.getAssetDetailById.mockReset().mockImplementation(async (id) => ({ asset_id: id, image_preview_hd_path: `/previews/hd${files}.webp` }));
   api.holdOriginal.mockReset().mockResolvedValue({ id: "1", path: "/held/1/a.jpg" });
   api.releaseOriginal.mockReset().mockResolvedValue(undefined);
+  api.isSameFile.mockReset().mockResolvedValue(false);
   saveEditedImage.mockReset().mockResolvedValue({ assetId: "a" });
   confirm.mockReset().mockResolvedValue(true);
 });
@@ -44,7 +46,7 @@ function mount(patch = {}, strict = false) {
     return {
       original,
       ...useEditorSave({
-        item, saveBasePath, original, onSaveComplete, pushToast, joinFolder,
+        item, saveBasePath, sourceVersion: "as loaded", original, onSaveComplete, pushToast, joinFolder,
         buildSaveArgs: (savePath) => ({ savePath, sourcePath: original.copyPath || saveBasePath, layers }),
         canSave: () => ready,
         t: (key, values) => (values?.name ? `${key} ${values.name}` : key),
@@ -84,10 +86,11 @@ describe.each([["", false], [" in StrictMode", true]])("Overwrite%s", (_, strict
       title: `overlay.overwriteConfirmTitle a${files}.jpg`, message: "overlay.overwriteConfirmMessage", danger: true,
       confirmLabel: "overlay.overwrite", cancelLabel: "actions.cancel",
     });
-    expect(api.holdOriginal).toHaveBeenCalledWith(photo.image_path);
+    expect(api.holdOriginal).toHaveBeenCalledWith(photo.image_path, "as loaded");
     expect(saveEditedImage).toHaveBeenCalledTimes(1);
     expect(saveEditedImage.mock.calls[0][0]).toMatchObject({
       savePath: photo.image_path, sourcePath: "/held/1/a.jpg", overwriteId: "1", layers: [layer("one")],
+      restoreOriginal: false,
     });
     expect(onSaveComplete).toHaveBeenCalledWith(photo.image_path);
     expect(joinFolder).not.toHaveBeenCalled(); // the photo is in its folders already
@@ -109,6 +112,9 @@ describe.each([["", false], [" in StrictMode", true]])("Overwrite%s", (_, strict
     expect(api.holdOriginal).toHaveBeenCalledTimes(1);
     // Taken back to the photo as it was: the file does not hold that.
     expect(host.render({ layers: [] }).hasChanges).toBe(true);
+    await host.result.handleOverwrite();
+    expect(saveEditedImage.mock.calls[2][0]).toMatchObject({ overwriteId: "1", restoreOriginal: true });
+    expect(host.result.hasChanges).toBe(false);
   });
 
   it("asks again the next time the photo is opened", async () => {
@@ -162,6 +168,50 @@ describe("Overwrite", () => {
     await pressed;
     expect(saveEditedImage.mock.calls[0][0].layers).toEqual([layer("one")]);
     expect(host.result.hasChanges).toBe(true);
+  });
+
+  it("writes the edit as it is when it is agreed to, not as it was when it was asked about", async () => {
+    let answer;
+    confirm.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    const host = mount({ layers: [layer("one")] });
+    const pressed = host.result.handleOverwrite();
+    host.render({ layers: [layer("two")] });
+    answer(true);
+    await pressed;
+    expect(saveEditedImage.mock.calls[0][0].layers).toEqual([layer("two")]);
+    expect(host.result.hasChanges).toBe(false);
+  });
+
+  it("that is refused says why in words, and leaves the edit to be saved", async () => {
+    for (const reason of ["changed", "format", "animated", "depth", "cmyk"]) {
+      pushToast.mockClear();
+      saveEditedImage.mockRejectedValueOnce(new OverwriteRefused(reason));
+      const host = mount({ layers: [layer("one")] });
+      await host.result.handleOverwrite();
+      expect(pushToast).toHaveBeenCalledWith(expect.objectContaining({
+        title: "overlay.saveFailed", message: `overlay.overwriteRefused.${reason}`,
+      }));
+      expect(host.result.hasChanges).toBe(true);
+    }
+    expect(onSaveComplete).not.toHaveBeenCalled();
+  });
+
+  it("the library could not take in is saved, and said not to show yet", async () => {
+    saveEditedImage.mockResolvedValueOnce({ assetId: null, catalog: null });
+    const host = mount({ layers: [layer("one")] });
+    await host.result.handleOverwrite();
+    expect(pushToast).toHaveBeenCalledWith(expect.objectContaining({
+      title: "overlay.overwriteNotInLibrary", message: "overlay.overwriteNotInLibraryMsg",
+    }));
+    expect(onSaveComplete.mock.calls).toEqual([[]]); // the library is refreshed, and not told of a save
+    expect(timesReplaced(photo.image_path)).toBe(1);
+    expect(host.result.hasChanges).toBe(false);
+    // A photo the library doesn't have has nothing to show: just saved.
+    saveEditedImage.mockResolvedValueOnce({ assetId: null, catalog: { status: "not_in_catalog", asset_id: null } });
+    host.render({ layers: [layer("two")] });
+    await host.result.handleOverwrite();
+    expect(pushToast).toHaveBeenCalledTimes(1);
+    expect(onSaveComplete).toHaveBeenLastCalledWith(photo.image_path);
   });
 
   it("is one at a time, the question included", async () => {
@@ -276,6 +326,59 @@ describe("Save As", () => {
     expect(saveEditedImage.mock.calls[0][0]).toMatchObject({ savePath: name.normalize("NFC"), overwriteId: "1" });
     await host.result.handleSaveAs(); // nothing new
     expect(saveEditedImage).toHaveBeenCalledTimes(1);
+  });
+
+  // A link to it, or another case of its name on a disk that doesn't tell.
+  it("over the photo under another name of it is an overwrite too", async () => {
+    const host = mount({ layers: [layer("one")] });
+    api.pickSavePath.mockResolvedValue("/PHOTOS/A.JPG");
+    api.isSameFile.mockResolvedValue(true);
+    await host.result.handleSaveAs();
+    expect(api.isSameFile).toHaveBeenCalledWith("/PHOTOS/A.JPG", photo.image_path);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(saveEditedImage.mock.calls[0][0]).toMatchObject({ savePath: photo.image_path, overwriteId: "1" });
+  });
+
+  it("over a photo that can't be overwritten is refused, under any name of it", async () => {
+    const tiff = { ...photo, image_path: "/photos/a.tif" };
+    const host = mount({ item: tiff, layers: [layer("one")] });
+    api.pickSavePath.mockResolvedValueOnce("/photos/a.tif");
+    await host.result.handleSaveAs();
+    api.pickSavePath.mockResolvedValueOnce("/photos/A.TIF");
+    api.isSameFile.mockResolvedValueOnce(true);
+    await host.result.handleSaveAs();
+    expect(pushToast.mock.calls.map(([toast]) => [toast.title, toast.message])).toEqual([
+      ["overlay.saveFailed", "overlay.overwriteUnsupported"], ["overlay.saveFailed", "overlay.overwriteUnsupported"],
+    ]);
+    expect(saveEditedImage).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+    await host.result.handleSaveAs(); // a copy
+    expect(saveEditedImage).toHaveBeenCalledTimes(1);
+  });
+
+  it("on the web, where a name is no file, is a save", async () => {
+    api.has.mockReturnValue(false);
+    const host = mount({ layers: [layer("one")] });
+    api.pickSavePath.mockResolvedValueOnce(photo.image_path);
+    await host.result.handleSaveAs();
+    expect(api.isSameFile).not.toHaveBeenCalled();
+    expect(saveEditedImage).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the copy it reads while the editor closes", async () => {
+    const host = mount({ layers: [layer("one")] });
+    await host.result.handleOverwrite();
+    let finish;
+    saveEditedImage.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const pressed = host.result.handleSaveAs();
+    await settled();
+    host.render({ item: null });
+    await settled();
+    expect(api.releaseOriginal).not.toHaveBeenCalled();
+    finish({ assetId: "a" });
+    await pressed;
+    await settled();
+    expect(api.releaseOriginal.mock.calls).toEqual([["1"]]);
   });
 
   it("over the photo itself is nothing once another photo is open", async () => {

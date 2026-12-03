@@ -16,6 +16,7 @@ const encodeCanvas = vi.hoisted(() => vi.fn());
 vi.mock("./encodeCanvas", () => ({ encodeCanvas }));
 
 const { saveEditedImage } = await import("./saveImage");
+const { OverwriteRefused } = await import("../overwriteRefused");
 
 // A cropped photo, nothing on it. No picture to draw: a save that is not the
 // native one says so.
@@ -74,7 +75,7 @@ describe("an overwrite", () => {
   afterEach(() => vi.restoreAllMocks());
 
   it("of only geometry is cut by the main process, which knows the copy", async () => {
-    expect(await saveEditedImage(over())).toEqual({ assetId: "photo" });
+    expect(await saveEditedImage(over())).toEqual({ assetId: "photo", catalog: { asset_id: "photo" } });
     expect(api.overwriteOriginal.mock.calls).toEqual([
       ["1", { transform: { quarterTurns: 1, freeAngle: 0, flipX: true, flipY: false, crop: CROP } }],
     ]);
@@ -86,13 +87,30 @@ describe("an overwrite", () => {
 
   it("of a photo the catalog doesn't have, or couldn't take in, is saved all the same", async () => {
     api.overwriteOriginal.mockResolvedValueOnce({ path: "/photos/photo.jpg", catalog: null });
-    expect(await saveEditedImage(over())).toEqual({ assetId: null });
+    expect(await saveEditedImage(over())).toEqual({ assetId: null, catalog: null });
+    api.overwriteOriginal.mockResolvedValueOnce({ path: "/photos/photo.jpg", catalog: { status: "not_in_catalog", asset_id: null } });
+    expect((await saveEditedImage(over())).assetId).toBe(null);
   });
 
-  it("falls back to the canvas, like a save", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
+  // A canvas has less of the photo than the file does, and after this the file
+  // has no more than that.
+  it("that fails in the main process is not drawn on a canvas instead", async () => {
     api.overwriteOriginal.mockRejectedValueOnce(new Error("sharp"));
-    await expect(saveEditedImage(over())).rejects.toThrow("Image not loaded");
+    await expect(saveEditedImage(over())).rejects.toThrow("sharp");
+    expect(api.overwriteOriginal).toHaveBeenCalledTimes(1);
+  });
+
+  it("with nothing left of the edit is the copy itself, not another encoding of it", async () => {
+    const saved = await saveEditedImage(over({ quarterTurns: 0, flipX: false, normalizedCrop: null, restoreOriginal: true }));
+    expect(saved).toEqual({ assetId: "photo", catalog: { asset_id: "photo" } });
+    expect(api.overwriteOriginal.mock.calls).toEqual([["1", { original: true }]]);
+  });
+
+  it("the main process refuses says why", async () => {
+    api.overwriteOriginal.mockResolvedValueOnce({ refused: "changed" });
+    const error = await saveEditedImage(over()).catch((err) => err);
+    expect(error).toBeInstanceOf(OverwriteRefused);
+    expect(error.reason).toBe("changed");
   });
 
   it("does not make the photo smaller: a picture shown at less than its size is not written over it", async () => {
@@ -231,7 +249,7 @@ describe("a layer behind part of the photo", () => {
   });
 
   it("is drawn the same over the photo itself, and no other file is written", async () => {
-    expect(await save({ quarterTurns: 1, overwriteId: "1" })).toEqual({ assetId: "photo" });
+    expect(await save({ quarterTurns: 1, overwriteId: "1" })).toMatchObject({ assetId: "photo" });
     const { seen } = check({ quarterTurns: 1, s1: { w: 90, h: 60 }, normalizedCrop: WHOLE }, { x: 0, y: 0, width: 60, height: 90 }, "overwrite");
     expect(Math.min(...seen)).toBeGreaterThan(100);
     expect(api.overwriteOriginal.mock.calls).toEqual([["1", { bytes: new Uint8Array() }]]);

@@ -81,7 +81,10 @@ test("a repaint keeps the copy it reads, and its result goes beside the original
   });
   const copy = path.resolve("userData", "edit-originals", "1", "1", "photo.jpg");
   const original = path.resolve("photos", "photo.jpg");
-  await tasks.startAiRepaintTask({ sourcePath: copy, outputBasePath: original, prompt: "brighter" });
+  const started = tasks.startAiRepaintTask({ sourcePath: copy, outputBasePath: original, prompt: "brighter" });
+  // Already: the editor may close while the job is being set up.
+  assert.deepEqual(pinned, [copy]);
+  await started;
   assert.deepEqual(pinned, [copy]);
   assert.equal(path.dirname(created[0].output_path), path.dirname(original));
 });

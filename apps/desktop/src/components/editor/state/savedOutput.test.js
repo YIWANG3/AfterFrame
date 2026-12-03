@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { UNEDITED, outputOf, sameOutput } from "./savedOutput";
 
+const CAMERA = { id: "sony-a7-iv", fit: "fill", rotation: "auto", layout: "screen" };
 const PAD = { top: 0, right: 0, bottom: 0.1, left: 0 };
 const NO_PAD = { top: 0, right: 0, bottom: 0, left: 0 };
 const text = (patch) => ({ id: "t1", type: "text", text: "hi", x: 0.5, y: 0.5, style: { size: 40 }, ...patch });
@@ -26,11 +27,14 @@ describe("what a save puts in the file", () => {
     ["a mirror", { flipX: true }],
     ["an angle", { freeAngle: 0.1 }],
     ["a crop", { normalizedCrop: { x: 0, y: 0, width: 0.99, height: 1 } }],
+    ["a crop of a thousandth", { normalizedCrop: { x: 0, y: 0, width: 0.999, height: 1 } }],
     ["a margin", { canvasPad: PAD }],
+    ["a camera, its margins its own", { canvasMockup: CAMERA }],
     ["a canvas ratio", { canvasAspect: "1:1" }],
     ["a scrim", { canvasScrim: { strength: 0.4 } }],
     ["a layer", { layers: [text()] }],
     ["a LUT", { lut: { id: "warm", strength: 1 } }],
+    ["a faint LUT", { lut: { id: "warm", strength: 0.01 } }],
   ]) {
     it(`is another with ${name}`, () => expect(isUnedited(patch)).toBe(false));
   }
@@ -56,8 +60,16 @@ describe("what a save puts in the file", () => {
     expect(same({ layers: [text({ id: "a" }), text({ id: "b" })] }, { layers: [text({ id: "b" }), text({ id: "a" })] })).toBe(false);
   });
 
-  it("counts the background once there is a margin", () => {
+  it("counts the background and the photo's corners once there is a margin", () => {
     expect(same({ canvasPad: PAD }, { canvasPad: PAD, canvasBg: { mode: "solid", color: "#000000" } })).toBe(false);
+    expect(same({ canvasPad: PAD, canvasPhoto: { radius: 0.02 } }, { canvasPad: PAD, canvasPhoto: { radius: 0.04 } })).toBe(false);
+    expect(same({ canvasPhoto: { radius: 0.02 } }, { canvasPhoto: { radius: 0.04 } })).toBe(true);
+  });
+
+  it("counts the LUT's strength, and how the camera shows it", () => {
+    expect(same({ lut: { id: "warm", strength: 1 } }, { lut: { id: "warm", strength: 0.5 } })).toBe(false);
+    expect(same({ lut: { id: "warm", strength: 1 } }, { lut: { id: "warm", strength: 1 } })).toBe(true);
+    expect(same({ canvasMockup: CAMERA }, { canvasMockup: { ...CAMERA, layout: "stack" } })).toBe(false);
   });
 
   it("counts the depth map and its softness for a layer behind something", () => {

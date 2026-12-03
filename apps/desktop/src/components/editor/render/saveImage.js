@@ -19,6 +19,7 @@ import { loadMockupImage } from "../mockups";
 import { mockupOutputScale } from "./mockupLayout";
 import { loadLayerFonts } from "./drawLayers";
 import { scaledSizes } from "../layerSizeFields";
+import { OverwriteRefused } from "../overwriteRefused";
 import { geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 
 // Catalog registration is a nice-to-have — if it fails (no catalog loaded,
@@ -41,10 +42,12 @@ async function registerSaved(savePath, originPath) {
  * With `overwriteId` (useHeldOriginal's copy, which `sourcePath` is the path of)
  * the photo at `savePath` is overwritten instead: the same rendering, written in
  * its place by the main process, which brings its catalog record up to date too.
+ * With `restoreOriginal` as well, what is written is the copy itself.
  *
  * @param {object} ctx - all the editor state needed to render
- * @returns {Promise<{assetId: string|null}>} the catalog asset the file is
- *   (null when registration was skipped); throws on failure
+ * @returns {Promise<{assetId: string|null, catalog?: object|null}>} the catalog
+ *   asset the file is (null when registration was skipped), and for an overwrite
+ *   what came of its record (null: not up to date yet); throws on failure
  */
 // The e2e backdoor's saveAs (editorTestApi) asks for the steps of its next
 // save to be logged. Twice on CI a save hung with not one of its own timers
@@ -81,6 +84,7 @@ export async function saveEditedImage(ctx) {
     // The LUT step (docs/lut-plan.md): async (canvas) => graded canvas, or null.
     gradeContent = null,
     overwriteId = null,
+    restoreOriginal = false,
     // Why a picture smaller than the photo is not written over it.
     downsampledLabel = "The photo is too large to be drawn at its full size",
   } = ctx;
@@ -94,15 +98,22 @@ export async function saveEditedImage(ctx) {
   const padActive = canvasActive({ pad: canvasPad, aspect: canvasAspect, mockup: canvasMockup });
   const mockupAsset = canvasMockupAsset({ mockup: canvasMockup });
 
-  const overwrite = async (edit) => ({ assetId: (await api.overwriteOriginal(overwriteId, edit))?.catalog?.asset_id ?? null });
+  const overwrite = async (edit) => {
+    const { refused, catalog } = await api.overwriteOriginal(overwriteId, edit);
+    if (refused) throw new OverwriteRefused(refused);
+    return { assetId: catalog?.asset_id ?? null, catalog };
+  };
+  if (overwriteId && restoreOriginal) return await overwrite({ original: true });
 
   // Native sharp fast-path: full source resolution, no canvas overhead. Only
   // valid when there are zero overlay layers AND no canvas margin/scrim (sharp
   // can't do the padded-canvas composite) AND no LUT (sharp has no 3D LUT).
   if (api.has("processAndSave") && sourcePath && layers.length === 0 && !padActive && !canvasScrim && !gradeContent) {
     const transform = { quarterTurns, freeAngle, flipX, flipY, crop: normalizedCrop };
+    // No canvas where that fails: the canvas has less of the photo (its colours
+    // in sRGB, the metadata the catalog knows), and it has no other copy.
+    if (overwriteId) return await overwrite({ transform });
     try {
-      if (overwriteId) return await overwrite({ transform });
       await api.processAndSave({ sourcePath, savePath, ...transform, quality: 92 });
       return { assetId: await registerSaved(savePath, originPath) };
     } catch (nativeError) {

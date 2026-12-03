@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { awaitingThumbnail, staleSourceRepairs, thumbnailNeeds } from "./galleryRepair";
+import { addRepair, awaitingThumbnail, dropHealthyRepairs, staleSourceRepairs, thumbnailNeeds } from "./galleryRepair";
 
 const raw = (assetId, path, sourceChanged) => ({
   asset_id: assetId,
@@ -37,6 +37,21 @@ describe("stale-source repairs", () => {
   it("repairs an image that never got its dimensions", () => {
     const image = { asset_id: "image_a", asset_type: "image", image_metadata: { width: 0, height: 0 } };
     expect(staleSourceRepairs([image]).stale).toEqual([image]);
+  });
+});
+
+describe("repairs waiting for their batch", () => {
+  it("are dropped for a photo the catalog has caught up with, but not for a picture that failed", () => {
+    const pending = new Map();
+    addRepair(pending, "overwritten", "stale-source");
+    addRepair(pending, "still stale", "stale-source");
+    addRepair(pending, "broken", "preview-error");
+    addRepair(pending, "both", "stale-source");
+    addRepair(pending, "both", "preview-error");
+    addRepair(pending, "both, the other way round", "preview-error");
+    addRepair(pending, "both, the other way round", "stale-source");
+    dropHealthyRepairs(pending, ["overwritten", "broken", "both", "both, the other way round", "never queued"]);
+    expect([...pending.keys()]).toEqual(["still stale", "broken", "both", "both, the other way round"]);
   });
 });
 

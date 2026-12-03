@@ -24,7 +24,7 @@ const { register, rotatedBounds } = require("./saveFile");
 // handler. A panel reaches the writer as a lossless PNG: kept by path.
 const handlers = new Map();
 const writtenPanels = new Map();
-const { processAndSave } = register({
+const { processAndSave, encodeRegion } = register({
   ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
   dialogs: {},
   rootDir: os.tmpdir(),
@@ -171,6 +171,29 @@ test("a crop cuts the region the preview shows, for every orientation × turn ×
 });
 
 // A split cuts its region the same way, then slices it into panels.
+// Overwrite's way of cutting the same picture: the orientation tag is sharp's
+// to apply and take off, and not a part of the turn.
+for (const orientation of [1, 2, 3, 4, 5, 6, 7, 8]) {
+  test(`keepSource cuts what a save cuts, for every turn and flip of orientation ${orientation}`, async (t) => {
+    const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-keep-source-"));
+    t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+    const sourcePath = await writeOriented(dir, orientation, CROP_PIXELS);
+    const regions = [];
+    for (const quarterTurns of [0, 1, 2, 3]) {
+      for (const [flipX, flipY] of [[false, false], [true, false], [false, true]]) {
+        for (const crop of [undefined, OFF_CENTRE_CROPS[1]]) regions.push({ quarterTurns, flipX, flipY, crop });
+      }
+    }
+    regions.push({ freeAngle: 5, quarterTurns: 1, flipX: true, crop: OFF_CENTRE_CROPS[1] });
+    for (const region of regions) {
+      const [saved, kept] = await Promise.all([false, true].map(async (keepSource) => (
+        (await encodeRegion({ sourcePath, ...region, keepSource }, "png")).toBuffer())));
+      assert.deepEqual(await grayGrid(kept), await grayGrid(saved), JSON.stringify(region));
+      assert.equal((await sharp(kept).metadata()).orientation, 1, JSON.stringify(region));
+    }
+  });
+}
+
 test("the panels of a mirrored, cropped split are the preview's, left to right", async (t) => {
   const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-savefile-panels-"));
   t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
@@ -457,3 +480,50 @@ for (const how of ["rewrite", "rename"]) {
     }
   });
 }
+
+// Noise: a PNG of many reads and writes.
+function noisePng() {
+  const pixels = Buffer.alloc(600 * 400 * 3);
+  for (let i = 0, x = 1; i < pixels.length; i += 1) {
+    x = (Math.imul(x, 1103515245) + 12345) >>> 0;
+    pixels[i] = x >>> 16;
+  }
+  return sharp(pixels, { raw: { width: 600, height: 400, channels: 3 } }).png({ compressionLevel: 1 });
+}
+
+// Save As onto the file the pixels come from, under a name that doesn't show it:
+// encoding straight into it would cut the photo off while it is being read.
+// Mirrored, which is read and written row by row.
+for (const how of ["symlink", "hard link"]) {
+  test(`a save onto its own source by a ${how} reads the whole photo first`, async (t) => {
+    const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-onto-itself-"));
+    t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+    const sourcePath = path.join(dir, "photo.png");
+    await noisePng().toFile(sourcePath);
+    const savePath = path.join(dir, "other.png");
+    try {
+      if (how === "symlink") fs.symlinkSync(sourcePath, savePath);
+      else fs.linkSync(sourcePath, savePath);
+    } catch (err) {
+      if (err.code === "EPERM") return t.skip("this account may not create links");
+      throw err;
+    }
+    const expected = await sharp(sourcePath).flop().raw().toBuffer();
+    await processAndSave({ sourcePath, savePath, flipX: true });
+    assert.ok((await sharp(fs.readFileSync(savePath)).raw().toBuffer()).equals(expected), "not the photo mirrored");
+    assert.deepEqual(fs.readdirSync(dir).sort(), ["other.png", "photo.png"]);
+  });
+}
+
+test("a save that can't be encoded leaves the file it would replace", async (t) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-not-encoded-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+  const sourcePath = path.join(dir, "photo.png");
+  const whole = await noisePng().toBuffer();
+  fs.writeFileSync(sourcePath, whole.subarray(0, whole.length / 2)); // half its rows
+  const savePath = path.join(dir, "kept.png");
+  fs.writeFileSync(savePath, "an earlier save");
+  await assert.rejects(processAndSave({ sourcePath, savePath, flipX: true }));
+  assert.equal(fs.readFileSync(savePath, "utf8"), "an earlier save");
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["kept.png", "photo.png"]);
+});

@@ -314,6 +314,10 @@ function createTaskStarters({
     if (!sourcePath) {
       throw new Error("Missing source image");
     }
+    // The job may outlive the editor, whose copy of a photo it is overwriting
+    // would go with it (./heldOriginals.js). Before anything is awaited: the
+    // editor can close meanwhile.
+    pinRepaintInput(sourcePath);
     const model = String(options?.model || "");
     const isUpscale = model === "jimeng_i2i_seed3_tilesr_cvtob";
     if (!prompt.trim() && !isUpscale) {
@@ -354,9 +358,6 @@ function createTaskStarters({
       collection_id: options?.collectionId ? String(options.collectionId) : null,
       reference_paths: referencePaths,
     };
-    // The job may outlive the editor, whose copy of a photo it is overwriting
-    // would go with it (./heldOriginals.js).
-    pinRepaintInput(sourcePath);
     const job = await createJob("ai_repaint", payload);
     launchSidecarJob(jobArgv.aiRepaintJob({
       jobId: job.job_id,
