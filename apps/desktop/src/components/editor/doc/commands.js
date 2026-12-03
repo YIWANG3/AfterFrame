@@ -24,8 +24,8 @@ export function photoOf(doc) {
 
 // ── Sharing what stays ───────────────────────────────────────────────────────
 
-// `before`, where `after` has the same items.
-function sameItems(before, after) {
+/** `before`, where `after` has the same items. */
+export function sameItems(before, after) {
   return before.length === after.length && after.every((item, i) => item === before[i]) ? before : after;
 }
 
@@ -105,10 +105,10 @@ export function setGeometry(doc, geometry, rebase = (node) => node) {
 
 const hasOrder = (doc, id) => id === boardOf(doc).driver && !!boardOf(doc).legacyFrame;
 
-// The ids of today's layers as legacyFromDoc reads them: what there is of what
-// `order` names, then the rest. The two differ between the writing of the frame's
-// layers, which are written as a whole, and the command that puts them in order.
-function orderOf(doc) {
+/** The ids of today's layers as legacyFromDoc reads them: what there is of what
+ *  `order` names, then the rest. The two differ between the writing of the frame's
+ *  layers, which are written as a whole, and the command that puts them in order. */
+export function orderOf(doc) {
   const { legacyFrame } = boardOf(doc);
   const ids = new Set([...photoOf(doc).children, ...legacyFrame.layers].map(({ id }) => id));
   return [...new Set([...legacyFrame.order.filter((id) => ids.has(id)), ...ids])];
