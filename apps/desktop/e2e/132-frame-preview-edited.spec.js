@@ -628,9 +628,10 @@ test.describe("under a LUT", () => {
   });
 
   // In the Frame tool, with the LUT of a step to be redone: its grade is still to be
-  // made then.
-  async function beforeTheGrade() {
+  // made then. `prepare`: what comes before the LUT.
+  async function beforeTheGrade(prepare) {
     await open(dark);
+    await prepare?.();
     await gradeBy("Invert");
     await pickTool("frame");
     await expect.poll(async () => !!(await thumbnail("blur-card")).width, { timeout: 30_000 }).toBe(true); // its logos are there
@@ -673,6 +674,40 @@ test.describe("under a LUT", () => {
       }, what);
       const { tool, layers, canvasPad, canvasBg } = await rendered();
       expect([tool, layers, canvasPad?.bottom || 0, canvasBg]).toEqual([what === "another tool" ? "text" : "frame", [], 0, null]);
+    });
+  }
+
+  // A slider shows each value at once, and its release records it, in turn.
+  for (const what of ["an undo", "another tool"]) {
+    test(`a blur set while a LUT is graded is a step of its own, though ${what} comes before its turn`, async () => {
+      const { historyIndex, canvasBg } = await beforeTheGrade(async () => {
+        await pickTool("frame");
+        await ctx.window.locator('[data-bg-mode="blur"]').click();
+        await expect.poll(async () => (await state()).canvasBg?.mode).toBe("blur");
+      });
+      expect(canvasBg.blur).not.toBe(80);
+      await ctx.window.evaluate(async (then) => {
+        window.__afterframeTest.redo();
+        await window.__afterframeTest.waitForRender();
+        const slider = document.querySelector('[data-testid="frame-bg-blur"]');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(slider, "80");
+        slider.dispatchEvent(new Event("input", { bubbles: true }));
+        slider.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+        await new Promise((done) => { setTimeout(done); }); // it waits by now
+        if (then === "another tool") document.querySelector('[data-testid="tool-text"]').click();
+        else window.__afterframeTest.undo();
+      }, what);
+      if (what === "another tool") {
+        const left = await rendered();
+        expect([left.tool, left.canvasBg.blur, left.historyIndex]).toEqual(["text", 80, historyIndex + 2]);
+        await ctx.window.evaluate(() => window.__afterframeTest.undo());
+      }
+      const undone = await rendered();
+      expect([undone.canvasBg, undone.historyIndex]).toEqual([canvasBg, historyIndex + 1]);
+      expect((await lutState()).lut?.name).toBe("Invert");
+      await ctx.window.evaluate(() => window.__afterframeTest.redo());
+      const redone = await rendered();
+      expect([redone.canvasBg, redone.historyIndex]).toEqual([{ ...canvasBg, blur: 80 }, historyIndex + 2]);
     });
   }
 

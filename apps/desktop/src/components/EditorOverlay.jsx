@@ -153,6 +153,7 @@ export default function EditorOverlay({
   // key up and click, Cmd and Shift included, and recording the live state
   // there could cut off the redo steps.
   const zoomSliderMovedRef = useRef(false);
+  const bgLiveRef = useRef(false); // a slider shows a background that is no step yet
   // Unified undo/redo: ONE timeline over both the transform state AND the layer
   // stack, so Cmd+Z and every panel Undo button reverse the same last action.
   const {
@@ -301,7 +302,7 @@ export default function EditorOverlay({
 
   // Soft reset (panel "Reset"): clear layers as an undoable step.
   function layerReset() {
-    frameTurns.drop();
+    dropFrameChanges();
     commitLayers([]);
     setSelectedIds(new Set());
     clearSceneDepth();
@@ -362,6 +363,7 @@ export default function EditorOverlay({
       const { canvas } = editorStateRef.current;
       const adapted = await adaptFrameColors(currentLayerHead, { ...canvas, ...patchOf(canvas) });
       if (dropped()) return;
+      bgLiveRef.current = false;
       const now = editorStateRef.current;
       const patch = patchOf(now.canvas);
       if (!adapted) {
@@ -394,10 +396,19 @@ export default function EditorOverlay({
     commitCurrent();
   }
 
+  // The changes of the frame still waiting are not made any more. A background a slider
+  // has put on screen stays there, so it becomes a step of its own.
+  function dropFrameChanges() {
+    frameTurns.drop();
+    if (!bgLiveRef.current) return;
+    bgLiveRef.current = false;
+    commitCurrent();
+  }
+
   // viewTransform isn't in the transform history: an undo or redo that crossed a
   // border or crop change fits it again so the output stays centered (review F5).
   function stepHistory(step) {
-    frameTurns.drop();
+    dropFrameChanges();
     flushWheelCommit?.(); // land a pending wheel edit as its own step first (F8)
     flushZoomSlider();
     const before = editorStateRef.current;
@@ -469,6 +480,7 @@ export default function EditorOverlay({
     quickSavePathRef.current = null;
     flushLayerCommit(); // drop any pending layer scrub before wiping history
     zoomSliderMovedRef.current = false; // a slider drag cut off by closing does not carry over
+    bgLiveRef.current = false;
     syncHistory([], -1);
     applyState(BASE_STATE);
     setViewTransform(IDENTITY_VIEW_TRANSFORM); // review F7: don't carry a stale fit across photos
@@ -896,7 +908,7 @@ export default function EditorOverlay({
   }
 
   function clearFramePreset() {
-    frameTurns.drop();
+    dropFrameChanges();
     setCanvasPreset(null);
   }
 
@@ -992,7 +1004,7 @@ export default function EditorOverlay({
   // Switching tools resets the depth-map debug overlay for every tool except
   // text (which owns the depth toggle).
   const selectTool = (next) => {
-    if (next !== tool) frameTurns.drop();
+    if (next !== tool) dropFrameChanges();
     setTool(next);
     if (next !== "text") setDepthMapVisible(false);
     // Text and Frame each edit their own layers: a selection that belongs to
@@ -1477,6 +1489,7 @@ export default function EditorOverlay({
                   // A slider mid-drag: show it, record on release.
                   if (live) {
                     const s = editorStateRef.current;
+                    bgLiveRef.current = true;
                     applyState({ ...s, canvas: { ...s.canvas, bg: nextBg } });
                     return;
                   }
