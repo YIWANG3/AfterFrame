@@ -10,7 +10,8 @@
 //    there is a LUT) and save each panel blob.
 // Text/sticker/border layers are not supported (P1): the caller says why in
 // getBlockedReason, and canExportSplit keeps every way in (the button, Enter,
-// the e2e backdoor) to the same conditions.
+// the e2e backdoor) to the same conditions. `original` is useHeldOriginal's:
+// after an overwrite `sourcePath` is the copy, which has to outlive the export.
 
 import { useRef, useState } from "react";
 import api from "../../../api";
@@ -69,7 +70,7 @@ export function splitPanelPaths(saveBasePath, outputDir, subfolder, count) {
 }
 
 export function useSplitExport({
-  saveBasePath, sourcePath, sourceImageRef, editorStateRef,
+  saveBasePath, sourcePath, original, sourceImageRef, editorStateRef,
   getGrader, getCount, getBlockedReason, pushToast, t, onSaveComplete, joinFolder,
 }) {
   const [exporting, setExporting] = useState(false);
@@ -115,7 +116,7 @@ export function useSplitExport({
   }
 
   // Resolves to the saved panel descriptors, or null when nothing was exported.
-  async function exportSplit({ outputDir, subfolder = true } = {}) {
+  async function runExport({ outputDir, subfolder = true } = {}) {
     const s = editorStateRef.current;
     const region = s.split?.rect;
     const count = getCount();
@@ -186,5 +187,5 @@ export function useSplitExport({
     }
   }
 
-  return { exporting, progress, exportSplit };
+  return { exporting, progress, exportSplit: (options) => original.using(runExport(options)) };
 }

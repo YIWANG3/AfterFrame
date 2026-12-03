@@ -40,14 +40,14 @@ beforeEach(() => {
 
 // The editor around the hook: what is edited are its layers.
 function mount(patch = {}, strict = false) {
-  return effectHost(({ item, layers, ready }) => {
+  return effectHost(({ item, layers, ready, sourcePath }) => {
     const original = useHeldOriginal(item?.asset_id ?? null);
     const saveBasePath = item?.image_path ?? null;
     return {
       original,
       ...useEditorSave({
         item, saveBasePath, sourceVersion: "as loaded", original, onSaveComplete, pushToast, joinFolder,
-        buildSaveArgs: (savePath) => ({ savePath, sourcePath: original.copyPath || saveBasePath, layers }),
+        buildSaveArgs: (savePath) => ({ savePath, sourcePath: original.copyPath || sourcePath || saveBasePath, layers }),
         canSave: () => ready,
         t: (key, values) => (values?.name ? `${key} ${values.name}` : key),
       }),
@@ -287,6 +287,20 @@ describe("Save As", () => {
     expect(saveEditedImage.mock.calls[1][0].overwriteId).toBeUndefined();
     expect(joinFolder).toHaveBeenCalledWith(["a"]);
     expect(onSaveComplete).toHaveBeenLastCalledWith("/out/copy.jpg");
+  });
+
+  // So that a file another program wrote meanwhile isn't taken for it.
+  it("says which version of the photo is on screen, while it reads the photo's own file", async () => {
+    const host = mount({ layers: [layer("one")] });
+    await host.result.handleSaveAs();
+    expect(saveEditedImage.mock.calls[0][0]).toMatchObject({ sourcePath: photo.image_path, sourceVersion: "as loaded" });
+    await host.result.handleOverwrite();
+    await host.result.handleSaveAs();
+    expect(saveEditedImage.mock.calls[2][0]).toMatchObject({ sourcePath: "/held/1/a.jpg", sourceVersion: null });
+    // A RAW, edited as a render of it.
+    const raw = mount({ item: { ...photo, asset_type: "raw", image_path: "/photos/a.cr3" }, sourcePath: "/renders/a.jpg" });
+    await raw.result.handleSaveAs();
+    expect(saveEditedImage.mock.calls[3][0]).toMatchObject({ sourcePath: "/renders/a.jpg", sourceVersion: null });
   });
 
   it("does not need an edit, and is not one to Overwrite", async () => {

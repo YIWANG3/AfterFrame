@@ -1280,6 +1280,15 @@ export default function App() {
     }
   }, [workspace.selectedAssetId]);
 
+  // An overwrite can take the photo being edited out of the view. The editor
+  // keeps it; a lightbox behind the editor would show another photo than the
+  // one its keys act on.
+  useEffect(() => {
+    if (!editorItem || featureView || !workspace.selectedAssetId || selectedIndex >= 0) return;
+    setLightboxOpen(false);
+    setProofMode(false);
+  }, [editorItem, featureView, workspace.selectedAssetId, selectedIndex]);
+
   // A library shortcut's action (src/shortcuts has the keys, which the user
   // can rebind). Returns false when it had nothing to act on, so the key is
   // left to whatever else wants it.

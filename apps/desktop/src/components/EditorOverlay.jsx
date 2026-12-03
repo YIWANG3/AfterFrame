@@ -792,7 +792,7 @@ export default function EditorOverlay({
   );
   const splitBlockedReason = splitBlockedBy(layers, editorState.canvas);
   const splitExport = useSplitExport({
-    saveBasePath, sourcePath: pixelPath, sourceImageRef, editorStateRef,
+    saveBasePath, sourcePath: pixelPath, original, sourceImageRef, editorStateRef,
     getGrader: lutTool.grader,
     getCount: () => splitToolRef.current.count,
     getBlockedReason: () => splitBlockedBy(currentLayerHead(), editorStateRef.current.canvas),
@@ -806,7 +806,7 @@ export default function EditorOverlay({
     blockedReason: splitBlockedReason, region: splitTool.rect, count: splitTool.count, exporting: splitExport.exporting,
   });
   const splitExportRef = useRef(null);
-  splitExportRef.current = (outputDir = splitOutputDir, subfolder = splitSubfolder) => original.using(splitExport.exportSplit({ outputDir, subfolder }));
+  splitExportRef.current = (outputDir = splitOutputDir, subfolder = splitSubfolder) => splitExport.exportSplit({ outputDir, subfolder });
   const splitExportingRef = useRef(false);
   splitExportingRef.current = splitExport.exporting;
   // Destination as of the latest render, for the e2e backdoor (its effect

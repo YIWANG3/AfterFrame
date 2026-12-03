@@ -79,7 +79,13 @@ export function useEditorSave({
   }
 
   const executeSave = (savePath) => save("saveAs", async () => {
-    const saved = await original.using(saveEditedImage(buildArgsRef.current(savePath)));
+    const args = buildArgsRef.current(savePath);
+    const saved = await original.using(saveEditedImage({
+      ...args,
+      // Not the copy, nor the picture a RAW is edited as: those are the app's
+      // own, and a render of a RAW gets a new time whenever it is used.
+      sourceVersion: args.sourcePath === saveBasePath ? sourceVersion : null,
+    }));
     await joinFolderRef.current?.([saved?.assetId]);
     onSaveComplete?.(savePath);
   });

@@ -4,6 +4,7 @@ import { SoftCanvas } from "../../../testing/softCanvas";
 
 const api = vi.hoisted(() => ({
   has: vi.fn(() => true),
+  fileVersion: vi.fn(),
   processAndSave: vi.fn(async () => {}),
   quickRegister: vi.fn(async () => ({ asset_id: "saved" })),
   saveImage: vi.fn(async () => {}),
@@ -57,6 +58,24 @@ describe("an edit that is only geometry", () => {
       expect(api.processAndSave).not.toHaveBeenCalled();
     });
   }
+
+  // Cut out of it, the edit would be of another picture than the one on screen.
+  it("nor out of a file that another program wrote after the editor loaded it", async () => {
+    const loaded = edit({ sourceVersion: "as loaded" });
+    api.fileVersion.mockResolvedValueOnce("as loaded");
+    await saveEditedImage(loaded);
+    expect(api.fileVersion.mock.calls).toEqual([["/photos/photo.jpg"]]);
+    expect(api.processAndSave).toHaveBeenCalledTimes(1);
+    api.fileVersion.mockResolvedValueOnce("another");
+    await expect(saveEditedImage(loaded)).rejects.toThrow("Image not loaded");
+    api.fileVersion.mockRejectedValueOnce(new Error("gone"));
+    await expect(saveEditedImage(loaded)).rejects.toThrow("Image not loaded");
+    expect(api.processAndSave).toHaveBeenCalledTimes(1);
+    // An edit that doesn't say which version it is of (an agent's) isn't asked about.
+    await saveEditedImage(edit());
+    expect(api.fileVersion).toHaveBeenCalledTimes(3);
+    expect(api.processAndSave).toHaveBeenCalledTimes(2);
+  });
 
   it("nor where there is no main process to do it (the web)", async () => {
     api.has.mockReturnValue(false);

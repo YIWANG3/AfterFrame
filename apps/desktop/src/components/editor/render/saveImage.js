@@ -34,6 +34,13 @@ async function registerSaved(savePath, originPath) {
   }
 }
 
+// Is the file still the one the editor loaded? `version` is of that one
+// (useEditorImage), null where it isn't known.
+async function isAsLoaded(path, version) {
+  if (!version || !api.has("fileVersion")) return true;
+  return (await api.fileVersion(path).catch(() => null)) === version;
+}
+
 /**
  * Save the current editor composition to `savePath`. Tries native sharp first
  * (no overlay layers), falls back to canvas-based composition when text/sticker
@@ -61,6 +68,8 @@ export async function saveEditedImage(ctx) {
   const {
     savePath,
     sourcePath,
+    // Of the file at `sourcePath`, when that is what the editor loaded.
+    sourceVersion = null,
     originPath = sourcePath,
     sourceImage,
     transformedPreview,
@@ -108,7 +117,12 @@ export async function saveEditedImage(ctx) {
   // Native sharp fast-path: full source resolution, no canvas overhead. Only
   // valid when there are zero overlay layers AND no canvas margin/scrim (sharp
   // can't do the padded-canvas composite) AND no LUT (sharp has no 3D LUT).
-  if (api.has("processAndSave") && sourcePath && layers.length === 0 && !padActive && !canvasScrim && !gradeContent) {
+  // Nor when another program wrote the file meanwhile: the edit is of the
+  // picture on screen.
+  if (
+    api.has("processAndSave") && sourcePath && layers.length === 0 && !padActive && !canvasScrim && !gradeContent
+    && await isAsLoaded(sourcePath, sourceVersion)
+  ) {
     const transform = { quarterTurns, freeAngle, flipX, flipY, crop: normalizedCrop };
     // No canvas where that fails: the canvas has less of the photo (its colours
     // in sRGB, the metadata the catalog knows), and it has no other copy.
