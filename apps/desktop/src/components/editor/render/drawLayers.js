@@ -1,7 +1,7 @@
 // Layer renderer — turns layer state (text + sticker) into pixels on a canvas
 // context. Pure: takes everything it needs as args, no React, no globals
 // (loadLayerFonts, which a caller awaits before drawing, reads document.fonts).
-// Used by both the inline-apply path and the export-to-disk path.
+// Used by the saves and the frame renders.
 
 import { drawScrim, hexToRgba, scratchCanvas } from "./canvasHelpers";
 import { textBgRadius } from "./frameBackdrop";

@@ -11,19 +11,18 @@ import {
   getAspectRatio, createCenteredCrop, symmetricResize, MIN_FREE_ANGLE, MAX_FREE_ANGLE,
 } from "../cropMath";
 import {
-  clampImagePlacement, getBasePlacement, getImageRect, getMinZoomForCrop,
-  MIN_IMAGE_ZOOM, MAX_IMAGE_ZOOM,
+  clampImagePlacement, getMinZoomForCrop, MIN_IMAGE_ZOOM, MAX_IMAGE_ZOOM,
 } from "../imageMath";
-import { buildTransformedCanvas } from "../render/canvasHelpers";
 import { cloneState, stateEquals } from "./editorStateModel";
 import { useViewportWheel } from "./useViewportWheel";
 import { rebaseViewport } from "./rebaseViewport";
+import { centreCrop, transformCrop } from "./transformCrop";
 import { clamp } from "../../../utils/math";
 
 export function useCropTool({
   open, previewSource, transformedPreview, viewportSize, placement, imageRect,
   viewportRef, editorState, editorStateRef, pointFromClient,
-  apply, record, commitCurrent, rebaseHistory,
+  apply, record, commitCurrent, rebaseHistory, layersRef, view,
 }) {
   const pointerStateRef = useRef(null);
   const angleDragStartRef = useRef(null);
@@ -46,26 +45,11 @@ export function useCropTool({
 
   function commitTransform(patch) {
     if (!previewSource) return;
-    const candidate = {
-      ...editorStateRef.current,
-      ...patch,
-      imageZoom: 1,
-      imageOffsetX: 0,
-      imageOffsetY: 0,
-    };
-    const nextPreview = buildTransformedCanvas(
-      previewSource,
-      previewSource.width,
-      previewSource.height,
-      candidate.quarterTurns * 90, // free angle is a CSS rotation about the crop centre, not part of the basis
-      candidate.flipX,
-      candidate.flipY,
-    );
-    const nextPlacement = getBasePlacement(viewportSize, nextPreview);
-    const nextImageRect = getImageRect(candidate, nextPreview, nextPlacement);
-    const aspect = getAspectRatio(candidate.aspectKey, nextImageRect.width / nextImageRect.height);
-    const nextCrop = createCenteredCrop(nextImageRect.width, nextImageRect.height, aspect, nextPlacement.centerX, nextPlacement.centerY);
-    record({ ...candidate, cropRect: nextCrop });
+    flushWheelCommit(); // a pending wheel zoom, which the turn keeps, is its own step (F8)
+    // Layers do not follow a turn yet, so with any on the photo the crop is put
+    // back to a centred one (centreCrop says why); without, it is kept.
+    const turned = layersRef.current.length ? centreCrop : transformCrop;
+    record(turned(editorStateRef.current, patch, previewSource, viewportSize));
   }
 
   function beginCropResize(handle, event) {
@@ -204,6 +188,17 @@ export function useCropTool({
     }
   }
 
+  // The end of a drag does not get here once the editor is closed, or in Split,
+  // whose own handlers have the pointer then. What was held is let go of: the
+  // editor stays mounted, so it would be the next photo's, moved by the mouse with
+  // no button down, in the way of Done or recorded by it.
+  useEffect(() => {
+    if (open) return;
+    pointerStateRef.current = null;
+    angleDragStartRef.current = null;
+    setActiveInteraction(null);
+  }, [open]);
+
   const { flushCommit: flushWheelCommit, cancelCommit: cancelWheelCommit } = useViewportWheel({
     viewportRef,
     open,
@@ -212,6 +207,7 @@ export function useCropTool({
     editorStateRef,
     applyState: apply,
     commitState: commitCurrent,
+    view,
   });
 
   // Crop geometry lives in stage pixels, so a placement change (window resize,

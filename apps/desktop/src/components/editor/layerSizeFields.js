@@ -2,7 +2,7 @@
 // width of what the layer is laid out on (the photo as stored, the composed
 // output as shown or saved). Whatever changes that width rescales every one of
 // them, or a glow drifts away from the text it is around. Everything that
-// moves a layer between bases (imageMath, saveImage, useFrameTool) or keeps it
+// moves a layer between bases (imageMath, saveImage, placeOnPhoto) or keeps it
 // in a template (frameUserTemplates) reads this one table, which is the
 // document's: a sticker is an image layer there.
 

@@ -7,9 +7,9 @@
 // full saveEditedImage argument object from the editor's current state. It's
 // read through a ref so `executeSave`/`executeSaveRef` always run against the
 // latest state (the E2E backdoor calls executeSaveRef after transforms). The
-// path refs are owned by EditorOverlay (reset + Apply also touch them) and
-// passed in. `joinFolder` puts the saved asset in the folder the editor was
-// opened from, when that box is ticked.
+// path ref is owned by EditorOverlay (its reset touches it too) and passed in.
+// `joinFolder` puts the saved asset in the folder the editor was opened from,
+// when that box is ticked.
 
 import api from "../../../api";
 import { useRef, useState } from "react";
@@ -22,7 +22,7 @@ const SAVE_FILTERS = saveFilters();
 
 export function useEditorSave({
   saveBasePath, buildSaveArgs, canSave, quickSavePathRef,
-  onSaveComplete, pushToast, t, onSaveStart, joinFolder,
+  onSaveComplete, pushToast, t, joinFolder,
 }) {
   const [saving, setSaving] = useState(false);
   // Latest-value refs so the async callbacks don't capture stale closures.
@@ -34,7 +34,6 @@ export function useEditorSave({
 
   async function executeSave(savePath) {
     setSaving(true);
-    onSaveStart?.();
     try {
       const saved = await saveEditedImage(buildArgsRef.current(savePath));
       await joinFolderRef.current?.([saved?.assetId]);

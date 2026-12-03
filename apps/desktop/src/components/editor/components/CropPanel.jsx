@@ -1,5 +1,5 @@
 // Crop / transform tool panel: aspect-ratio presets, quarter-turn + flip
-// buttons, the image-scale slider, and the reset/undo/redo/apply footer.
+// buttons, the image-scale slider, and the reset/undo/redo/done footer.
 // Presentational — the parent (EditorOverlay) owns all state and passes the
 // commit handlers + current values. Extracted from EditorOverlay (Phase 4) so
 // the crop tool matches the <TextPanel>/... shape.
@@ -64,7 +64,7 @@ export default function CropPanel({
   onReset, canReset,
   onUndo, canUndo,
   onRedo, canRedo,
-  onApply, canApply,
+  onDone, canDone,
 }) {
   return (
     <>
@@ -149,7 +149,7 @@ export default function CropPanel({
         <FooterButton icon={Undo2} label="" onClick={onUndo} disabled={!canUndo} />
         <FooterButton icon={Redo2} label="" onClick={onRedo} disabled={!canRedo} />
         <div className="flex-1" />
-        <FooterButton label={t("overlay.apply")} onClick={onApply} disabled={!canApply} primary />
+        <FooterButton label={t("overlay.done")} onClick={onDone} disabled={!canDone} primary testId="crop-done" />
       </div>
     </>
   );

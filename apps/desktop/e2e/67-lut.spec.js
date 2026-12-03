@@ -324,6 +324,22 @@ test.describe("LUT tool (macOS)", () => {
     await expect.poll(() => fs.existsSync(out), { timeout: 30_000 }).toBe(true);
     // The 1:1 crop of the RAW's full 2048×1152.
     expect(await sharp(out).metadata()).toMatchObject({ width: 1152, height: 1152 });
+
+    // Out to the crop and back by Done: still the same render of the RAW, graded.
+    const { base, sourcePath } = await lutState();
+    const history = () => ctx.window.evaluate(() => {
+      const { historyIndex, historyLength } = window.__afterframeTest.getState();
+      return [historyIndex, historyLength];
+    });
+    const before = await history();
+    await ctx.window.getByTestId("tool-crop").click();
+    await ctx.window.getByTestId("crop-done").click();
+    await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getTool())).toBe("lut");
+    await expect(ctx.window.getByTestId("lut-base")).toBeVisible();
+    expect(await lutState()).toMatchObject({ base, sourcePath, gradedReady: true });
+    expect(["apple", "libraw"]).toContain(base);
+    expect(await history()).toEqual(before);
+
     await ctx.window.keyboard.press("Escape");
     await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(false);
   });

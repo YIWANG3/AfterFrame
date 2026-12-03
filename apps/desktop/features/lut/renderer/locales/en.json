@@ -13,8 +13,7 @@
     "apple": "Graded on: Apple's RAW rendering (without the camera's look)",
     "libraw": "Graded on: a LibRaw rendering (Apple's failed for this file)",
     "rendering": "Rendering the RAW with Apple's engine…",
-    "embedded": "Graded on: the camera's embedded JPEG (with the camera's look)",
-    "baked": "Graded on: the applied edit"
+    "embedded": "Graded on: the camera's embedded JPEG (with the camera's look)"
   },
   "remove": "Remove the LUT",
   "logHint": "Made for Log video footage: on a photo it usually comes out dark and oversaturated.",

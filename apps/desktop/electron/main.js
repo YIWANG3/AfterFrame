@@ -366,7 +366,7 @@ services.set("pipeline", createImportPipeline({
 sidecarTransport.onJobExit(() => services.pipeline.jobExited());
 browseIpc.register(host);
 assetsIpc.register(host);
-renditionInfoIpc.register(host);
+services.set("renditionInfo", renditionInfoIpc.register(host));
 
 ipcMain.on("app:get-media-port", (event) => {
   event.returnValue = mediaHttp.port();
