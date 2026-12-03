@@ -1145,7 +1145,7 @@ test.describe("the Sticker tool", () => {
 
   // The box drawn for the detection, on screen, and what the panel says of it.
   const marquee = () => viewport().locator('div[style*="dashed"]');
-  const unlimited = () => ctx.window.getByText("Detects the whole image. Drag a box on the canvas to limit it.");
+  const unlimited = () => ctx.window.getByText("Detects the cropped photo. Drag a box on the canvas to limit it.");
   async function expectMarquee(from, dx, dy) {
     await expect(ctx.window.getByText("Only inside the selection")).toBeVisible();
     const box = await marquee().boundingBox();
