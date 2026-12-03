@@ -1,7 +1,8 @@
 // What a frame makes of the photo (its blur, its colours, a camera's display) it
 // makes of the edited photo: cropped, straightened and under its LUT, on screen as
-// in the file. The preview used to make it of the photo as it was before all that,
-// and only the photo itself was shown edited.
+// in the file. So are the templates' thumbnails, and the colours text and logos are
+// given. They used to be made of the photo as it was before all that, and only the
+// photo itself was shown edited.
 //
 // The artboard is read off its own canvas where colours are compared (a screenshot
 // has them in the display's colour space), and off the screen where it is greys.
@@ -34,6 +35,13 @@ const DETAIL_SIZE = [6000, 4000];
 const STRIPES = [60, 200];
 // The photo the depth map lies over: darker on the left half, as the map is.
 const STEP = [100, 156];
+// The dark photo, light once it is inverted, and the camera it is from.
+const DARK = 40;
+const INVERTED = 255 - DARK;
+const CAMERA = {
+  IFD0: { Make: "Canon", Model: "Canon EOS R6m2" },
+  IFD2: { FNumber: "28/10", ExposureTime: "1/250", ISOSpeedRatings: "400" },
+};
 
 let ctx;
 let tmp;
@@ -48,7 +56,7 @@ async function rendered() {
   return state();
 }
 
-async function writePhoto(name, width, height, channels, at) {
+async function writePhoto(name, width, height, channels, at, exif = null) {
   const pixels = Buffer.alloc(width * height * channels);
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
@@ -58,8 +66,9 @@ async function writePhoto(name, width, height, channels, at) {
     }
   }
   photos[name] = path.join(tmp, `${name}.jpg`);
-  await sharp(pixels, { raw: { width, height, channels } }).toColourspace("srgb")
-    .jpeg({ quality: 95, chromaSubsampling: "4:4:4" }).toFile(photos[name]);
+  let image = sharp(pixels, { raw: { width, height, channels } }).toColourspace("srgb");
+  if (exif) image = image.withExif(exif);
+  await image.jpeg({ quality: 95, chromaSubsampling: "4:4:4" }).toFile(photos[name]);
   // In the catalog, so the editor may read it (it opens by path).
   await ctx.window.evaluate((p) => window.mediaWorkspace.quickRegister(p, null), photos[name]);
   await expect.poll(
@@ -138,7 +147,7 @@ async function picture(input) {
     const i = (Math.floor(fy * info.height) * info.width + Math.floor(fx * info.width)) * info.channels;
     return [data[i], data[i + 1], data[i + 2]];
   };
-  return { width: info.width, height: info.height, at };
+  return { width: info.width, height: info.height, channels: info.channels, data, at };
 }
 
 // As it is drawn on screen.
@@ -161,6 +170,12 @@ async function saved(name) {
   await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);
   await clearToasts(); // they lie over the panel's lower controls
   return picture(file);
+}
+
+// A template's thumbnail in the Frame tool, as it is now.
+async function thumbnail(template) {
+  const src = await ctx.window.locator(`[data-frame-template="${template}"] img`).getAttribute("src", { timeout: 30_000 });
+  return picture(Buffer.from(src.split(",")[1], "base64"));
 }
 
 const distance = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
@@ -290,38 +305,133 @@ for (const [name, steps] of [
   });
 }
 
+test("the templates' thumbnails are of the straightened photo", async () => {
+  test.setTimeout(120_000);
+  // On the photo itself, and in the margins of it blurred.
+  const rows = { "bar-id": [0.1, 0.75], "blur-card": [MARGINS.top[1], MARGINS.bottom[1]] };
+  // As close as a picture 260 px wide can be.
+  const expectSeam = (template, row, at) => expect.poll(
+    async () => Math.abs(seam(await thumbnail(template), row) - at),
+    { timeout: 30_000, message: `${template}'s seam at ${row}, for ${at}` },
+  ).toBeLessThan(0.02);
+  await open(photos.seam);
+  await pickTool("frame");
+  for (const [template, at] of Object.entries(rows)) for (const row of at) await expectSeam(template, row, 0.5);
+
+  await pickTool("crop");
+  await straighten();
+  for (const [template, at] of Object.entries(rows)) {
+    await frameWith(template);
+    const artboard = await shown();
+    for (const row of at) {
+      const there = seam(artboard, row);
+      expect(Math.abs(there - 0.5), `${template}, on the artboard at ${row}: ${there}`).toBeGreaterThan(0.03);
+      await expectSeam(template, row, there);
+    }
+  }
+});
+
+// ── The frame's text is no part of the photo ─────────────────────────────────
+
+test("the blurred margins are of the photo alone, whatever is written on it", async () => {
+  await open(photos.shapes);
+  await frameWith("blur-card");
+  await pickTool("text");
+  const before = await settled();
+  const drawnBefore = await shown();
+  const without = await saved("edge-without-text");
+
+  // White, at the photo's bottom edge: what the margin under it is blurred from.
+  await ctx.window.evaluate(() => document.fonts.load('400 200px "Plus Jakarta Sans"', "MMMM"));
+  await ctx.window.evaluate(() => {
+    window.__afterframeTest.setTestLayers([{
+      id: "at-the-edge", type: "text", text: "MMMM", x: 0.5, y: 0.9, zPosition: 1, rotation: 0, opacity: 100, align: "center",
+      fontFamily: "Plus Jakarta Sans", fontSize: 200, fontWeight: 400, fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100,
+      bgMode: "none", strokeEnabled: false, strokeWidth: 0, shadow: false, glow: false,
+    }]);
+    window.__afterframeTest.selectLayers([]);
+  });
+  await expect.poll(async () => (await state()).layers.length).toBe(1);
+  const after = await settled();
+  expect(after.key).toBe(before.key);
+  expect(Buffer.compare((await shown()).data, drawnBefore.data), "the artboard on screen").toBe(0);
+  const onIt = await saved("edge-with-text");
+
+  expect([onIt.width, onIt.height, onIt.channels]).toEqual([without.width, without.height, without.channels]);
+  const point = inContent(await state());
+  const [[x0, y0], [x1, y1]] = [point(0, 0), point(1, 1)];
+  const { width, height, channels } = onIt;
+  const changed = { photo: 0, margins: 0 };
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * channels;
+      if (onIt.data[i] === without.data[i] && onIt.data[i + 1] === without.data[i + 1] && onIt.data[i + 2] === without.data[i + 2]) continue;
+      const inside = x + 1 >= x0 * width && x <= x1 * width && y + 1 >= y0 * height && y <= y1 * height;
+      changed[inside ? "photo" : "margins"] += 1;
+    }
+  }
+  expect(changed.photo, "the text is in the file").toBeGreaterThan(5000);
+  expect(changed.margins).toBe(0);
+});
+
 // ── A LUT ────────────────────────────────────────────────────────────────────
 
 test.describe("under a LUT", () => {
   test.skip(lacks("lut"), "the LUT tool is macOS-only for now (features/lut/manifest.mjs)");
 
   // In a pack of its own: a LUT used before is under Recently used as well.
-  const cell = () => ctx.window.locator("[data-lut-cell][data-lut-group-key*='|'][data-lut-name='Swap RB']");
+  const cellOf = (name) => `[data-lut-cell][data-lut-group-key*='|'][data-lut-name='${name}']`;
   const lutState = () => ctx.window.evaluate(() => window.__afterframeTest.getLutState());
   const strength = (value) => ctx.window.getByTestId("lut-strength").fill(String(value));
+
+  // My logo, of one colour, and the dark photo with what its camera says of itself.
+  let logo;
+  let dark;
 
   test.beforeAll(async () => {
     const pack = path.join(tmp, "Frame Preview Pack");
     fs.mkdirSync(pack);
-    // Affine, so the interpolation reproduces it exactly.
-    const rows = [];
-    for (const b of [0, 0.5, 1]) for (const g of [0, 0.5, 1]) for (const r of [0, 0.5, 1]) rows.push([b, g, r].map((v) => v.toFixed(6)).join(" "));
-    fs.writeFileSync(path.join(pack, "Swap RB.cube"), `LUT_3D_SIZE 3\n${rows.join("\n")}\n`);
+    // Affine, so the interpolation reproduces them exactly.
+    const write = (name, of) => {
+      const rows = [];
+      for (const b of [0, 0.5, 1]) for (const g of [0, 0.5, 1]) for (const r of [0, 0.5, 1]) rows.push(of([r, g, b]).map((v) => v.toFixed(6)).join(" "));
+      fs.writeFileSync(path.join(pack, `${name}.cube`), `LUT_3D_SIZE 3\n${rows.join("\n")}\n`);
+    };
+    write("Swap RB", swapped);
+    write("Invert", (c) => c.map((v) => 1 - v));
     const { imported } = await ctx.window.evaluate((p) => window.mediaWorkspace.importLuts([p]), pack);
-    expect(imported).toHaveLength(1);
+    expect(imported).toHaveLength(2);
+
+    const svg = path.join(tmp, "Studio Mark.svg");
+    fs.writeFileSync(svg, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 80"><rect x="10" y="10" width="220" height="60" fill="#1d4ed8"/></svg>');
+    ({ logo } = await ctx.window.evaluate((p) => window.mediaWorkspace.importPersonalLogo(p), svg));
+    expect(logo.tintable).toBe(true);
+
+    await writePhoto("dark", W, H, 1, () => DARK, CAMERA);
+    const detail = () => ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photos.dark);
+    await expect.poll(async () => {
+      const { camera_model: model, aperture } = (await detail())?.image_metadata ?? {};
+      return !!model && Number(aperture) === 2.8;
+    }, { timeout: 20_000 }).toBe(true);
+    dark = await detail();
   });
 
-  // In the LUT tool, the whole of it on.
-  async function swapRedAndBlue() {
+  // In the LUT tool, the whole of the LUT on.
+  async function gradeBy(name) {
     await pickTool("lut");
     await ctx.window.evaluate(() => window.__afterframeTest.refreshLuts());
-    await expect(cell()).toHaveCount(1, { timeout: 10_000 });
-    await cell().click();
+    const cell = ctx.window.locator(cellOf(name));
+    await expect(cell).toHaveCount(1, { timeout: 10_000 });
+    await cell.click();
+    await expect.poll(async () => (await lutState()).lut?.name).toBe(name);
     await expect.poll(async () => (await lutState()).gradedReady, { timeout: 15_000 }).toBe(true);
     await strength(100); // it starts at the strength last set
     const { id } = (await lutState()).lut;
-    await expect.poll(async () => (await artboardState())?.lutId, { timeout: 10_000 }).toBe(id);
+    if (await artboardState()) await expect.poll(async () => (await artboardState())?.lutId, { timeout: 10_000 }).toBe(id);
   }
+  const swapRedAndBlue = () => gradeBy("Swap RB");
+  const frameTexts = async () => (await state()).layers.filter((l) => l.type === "text" && l.fromPreset);
+  const modelText = async () => (await frameTexts()).find((l) => /R6 Mark II/.test(l.text));
   const photoAt = async (fx, fy) => (await ctx.window.evaluate(([x, y]) => window.__afterframeTest.sampleVisiblePixel(x, y), [fx, fy])).slice(0, 3);
 
   test("the blurred margins are of the graded photo", async () => {
@@ -381,6 +491,9 @@ test.describe("under a LUT", () => {
     await settled();
     expect(isColor(await photoAt(0.5, 0.3), TOP), `on the display: ${await photoAt(0.5, 0.3)}`).toBe(true);
     await swapRedAndBlue();
+    // Here, in the LUT tool: the camera is what is looked at while the LUT is chosen.
+    expect((await state()).tool).toBe("lut");
+    await expect(camera()).toBeVisible();
     await settled();
     for (const [fy, color] of [[0.3, TOP], [0.7, BOTTOM]]) {
       const pixel = await photoAt(0.5, fy);
@@ -422,6 +535,110 @@ test.describe("under a LUT", () => {
       }
     }
     expectAlike(graded.at, (await saved("lut-stack")).at, "the stack");
+  });
+
+  test("the templates' thumbnails are of the graded photo, until the LUT is undone", async () => {
+    test.setTimeout(120_000);
+    // The photo on a bar's thumbnail is as wide as it is, at its top.
+    const expectThumbnail = (colors, label) => expect.poll(async () => {
+      const { width, height, at } = await thumbnail("bar-id");
+      const photo = (width * H) / W / height;
+      return colors.map((color, i) => distance(at(0.5, photo * [0.25, 0.75][i]), color)).every((d) => d <= 14) || `${at(0.5, photo * 0.25)}, ${at(0.5, photo * 0.75)}`;
+    }, { timeout: 30_000, message: label }).toBe(true);
+    await open(photos.blocks);
+    await pickTool("frame");
+    await expectThumbnail([TOP, BOTTOM], "without a LUT");
+    await swapRedAndBlue();
+    await pickTool("frame");
+    await expectThumbnail([swapped(TOP), swapped(BOTTOM)], "graded");
+
+    while ((await lutState()).lut) {
+      const { historyIndex } = await state();
+      expect(historyIndex).toBeGreaterThan(0);
+      await ctx.window.evaluate(() => window.__afterframeTest.undo());
+      await rendered();
+    }
+    await expectThumbnail([TOP, BOTTOM], "undone");
+  });
+
+  test("text and logos are black or white by the graded photo behind them", async () => {
+    test.setTimeout(120_000);
+    // A bar's text when the bar becomes the blurred photo, my logo put on it, and
+    // what a template made for the blurred photo has.
+    const onBlur = async () => {
+      await pickTool("frame");
+      await ctx.window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-full"));
+      await expect.poll(async () => (await modelText())?.fillColor).toBe("#1a1a1a"); // on white
+      await ctx.window.locator('[data-bg-mode="blur"]').click();
+      await expect.poll(async () => (await state()).canvasBg?.mode, { timeout: 10_000 }).toBe("blur");
+      const bar = (await modelText()).fillColor;
+      await ctx.window.locator(`[data-my-logo="${logo.id}"] > button`).first().click();
+      const mine = async () => (await state()).layers.filter((l) => l.logoRef?.source === "personal").map((l) => l.logoRef.color);
+      await expect.poll(async () => (await mine()).length, { timeout: 10_000 }).toBe(1);
+      const [logoColor] = await mine();
+      await ctx.window.evaluate(() => window.__afterframeTest.applyFramePreset("blur-card"));
+      await expect.poll(async () => (await state()).canvasPad?.top).toBeGreaterThan(0.01);
+      const texts = [...new Set((await frameTexts()).map((l) => l.fillColor))];
+      const marks = (await state()).layers.filter((l) => l.fromPreset && l.logoRef).map((l) => l.logoRef.color);
+      return { bar, logo: logoColor, texts, marks };
+    };
+    await open(dark);
+    expect(await onBlur()).toEqual({ bar: "#f4f4f4", logo: "#ffffff", texts: ["#ffffff"], marks: ["#f4f4f4"] });
+
+    await open(dark);
+    await gradeBy("Invert");
+    expect(await onBlur()).toEqual({ bar: "#1a1a1a", logo: "#141414", texts: ["#141414"], marks: ["#141414"] });
+  });
+
+  test("a template applied as a LUT is chosen is coloured for the photo under that LUT", async () => {
+    await open(dark);
+    await pickTool("frame");
+    await expect.poll(async () => !!(await thumbnail("blur-card")).width, { timeout: 30_000 }).toBe(true); // its logos are there
+    await gradeBy("Swap RB"); // changes no grey, and leaves the strength at 100
+    await ctx.window.evaluate(async (cell) => {
+      document.querySelector(cell).click();
+      await window.__afterframeTest.waitForRender();
+      await window.__afterframeTest.applyFramePreset("blur-card");
+    }, cellOf("Invert"));
+    await expect.poll(async () => (await state()).canvasBg?.mode).toBe("blur");
+    expect((await lutState()).lut.name).toBe("Invert");
+    expect([...new Set((await frameTexts()).map((l) => l.fillColor))]).toEqual(["#141414"]);
+  });
+
+  test("a bar and the text on it are not graded", async () => {
+    await open(dark);
+    await pickTool("frame");
+    await ctx.window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
+    await expect.poll(async () => (await modelText())?.fillColor).toBe("#1a1a1a");
+    await gradeBy("Invert");
+    await pickTool("text");
+    await ctx.window.evaluate(() => window.__afterframeTest.selectLayers([]));
+    const drawn = await shown();
+    const file = await saved("lut-bar");
+    const point = inContent(await state());
+    for (const [label, { at }] of [["on screen", drawn], ["in the file", file]]) {
+      expect(isColor(at(...point(0.5, 0.5)), Array(3).fill(INVERTED), 4), `the photo ${label}`).toBe(true);
+      // The bar between the text, on its left, and the camera's logo.
+      const [, top] = point(0.5, 1);
+      for (let n = 0; n < 400; n++) {
+        const pixel = at(0.5 + 0.1 * ((n % 20) / 20), top + (1 - top) * (0.15 + 0.7 * (Math.floor(n / 20) / 20)));
+        expect(Math.min(...pixel), `the bar ${label}: ${pixel}`).toBe(255);
+      }
+    }
+
+    // The text's own pixels: those of the model's name, the darkest there are.
+    const { id } = await modelText();
+    const { x, y } = (await state()).displayLayers.find((l) => l.id === id);
+    const darkest = (at) => {
+      let found = 255;
+      for (let j = 0; j < 60; j++) for (let i = 0; i < 400; i++) {
+        found = Math.min(found, Math.max(...at(x + 0.1 * (i / 200 - 1), y + 0.012 * (j / 30 - 1))));
+      }
+      return found;
+    };
+    expect(Math.abs(darkest(file.at) - 26), `the darkest in the file: ${darkest(file.at)}`).toBeLessThanOrEqual(3);
+    // Thin strokes, in fewer pixels than the file has. Graded, they would be 229.
+    expect(darkest(await captureComposed(ctx.app, ctx.window))).toBeLessThan(160);
   });
 
   test("Compare shows the artboard without the LUT, all of it in the same frame", async () => {
