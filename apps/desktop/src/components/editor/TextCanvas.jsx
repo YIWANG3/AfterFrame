@@ -4,8 +4,13 @@ import { stickerSrc } from "../../utils/format";
 import { clamp } from "../../utils/math";
 import SelectionHandles from "./components/SelectionHandles";
 import { snapAngle, resizeRatio, snapAxis } from "./selectionMath";
-import { buildDepthAlphaMask, hexToRgba, scrimCoverageRect, scrimToCss } from "./render/canvasHelpers";
+import { hexToRgba, releaseCanvasImage, scrimCoverageRect, scrimToCss } from "./render/canvasHelpers";
+import { buildDepthOcclusion, projectDepthMask } from "./render/depthProjection";
 import { textBgRadius } from "./render/frameBackdrop";
+
+// How many depth masks are kept, each about 130 KB of data URL: those shown, and
+// what there was before them (see maskUrls). More where more layers are shown.
+const KEPT_MASKS = 16;
 
 // A text layer's background box (solid or gradient), sized by the inset
 // around the text. It measures itself for the corner radius (a share of its
@@ -133,17 +138,14 @@ export default function TextCanvas({
   onLayersChange,
   onLayersCommit = null,
   tool,
-  depthFieldCanvas,
-  depthFieldVersion,
+  // The photo's depth ({ canvas, fw, fh }) or null, how softly a layer goes behind
+  // something, and where the depth goes on `imageRect` (depthMaskForView).
+  depthField = null,
   depthFeather = 0.08,
+  depthMask = null,
   backgroundPanRect = null,
   onBackgroundPointerDown = null,
   onBackgroundDoubleClick = null,
-  // Maps the photo's depth field onto the content sub-rect of the output
-  // ({sx,sy,sw,sh} = crop region of the field, {dx,dy,dw,dh} = content rect as
-  // output fractions, editorView.depthMaskGeometry). Null = output IS the whole
-  // photo, mask stretches edge-to-edge.
-  depthMaskGeom = null,
   // Overlays cover the photo content, not any surrounding canvas margins.
   // When omitted, the output and the content rect are identical.
   overlayRect = null,
@@ -307,56 +309,32 @@ export default function TextCanvas({
     }
   }, [layers, onLayersChange, onLayersCommit]);
 
-  // Depth mask caching is two-level so the margin slider (geometry changes) stays
-  // cheap and memory stays bounded (review F10):
-  //  • alphaCache — the expensive full-field pixel loop, keyed by zPosition only
-  //    (geometry-independent). Reused across geometry ticks. Uses the shared
-  //    buildDepthAlphaMask so the preview mask matches the save path exactly.
-  //  • urlCache   — the composed data URL, keyed by zPosition + geometry. geomKey
-  //    is in its deps, so a geometry change starts a fresh map and old full-size
-  //    base64 URLs are dropped instead of accumulating forever.
-  const geomKey = depthMaskGeom
-    ? [depthMaskGeom.sx, depthMaskGeom.sy, depthMaskGeom.sw, depthMaskGeom.sh, depthMaskGeom.dx, depthMaskGeom.dy, depthMaskGeom.dw, depthMaskGeom.dh].map((v) => v.toFixed(4)).join(",")
-    : "id";
-  // The dep lists ARE the invalidation keys: a fresh Map whenever any of them
-  // changes, nothing read inside — hence the "unnecessary dependency" opt-outs.
+  // The masks of the layers behind something, as data URLs, by position and by
+  // where the depth goes: not the view's pan and zoom, which move and stretch a
+  // mask with its wrapper. Least recently used first, and the last few are kept:
+  // while the window is resized every other render has the crop box of the size
+  // before, and an undo goes back to the mask there was. The dep list IS what they
+  // are of: a fresh Map whenever any of it changes, nothing read inside, hence the
+  // "unnecessary dependency" opt-out.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const alphaCache = useMemo(() => new Map(), [depthFieldCanvas, depthFieldVersion, depthFeather]);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const urlCache = useMemo(() => new Map(), [depthFieldCanvas, depthFieldVersion, depthFeather, geomKey]);
-  const getMaskUrl = useCallback((zPosition) => {
-    if (!depthFieldCanvas || zPosition == null || zPosition >= 1) return null;
-    const uKey = `${zPosition.toFixed(3)}|${geomKey}`;
-    if (urlCache.has(uKey)) return urlCache.get(uKey);
-
-    const aKey = zPosition.toFixed(3);
-    let alpha = alphaCache.get(aKey);
-    if (!alpha) {
-      alpha = buildDepthAlphaMask(depthFieldCanvas, zPosition, depthFeather);
-      alphaCache.set(aKey, alpha);
+  const maskUrls = useMemo(() => new Map(), [depthField, depthFeather]);
+  const getMaskUrl = (zPosition) => {
+    if (!depthField || !depthMask || zPosition == null || zPosition >= 1) return null;
+    const key = `${zPosition.toFixed(3)}|${depthMask.key}`;
+    let url = maskUrls.get(key);
+    if (url) {
+      maskUrls.delete(key);
+    } else {
+      const { placement, matrix, clip } = depthMask;
+      const mask = projectDepthMask(buildDepthOcclusion(depthField, zPosition, depthFeather), placement, matrix, depthMask, clip);
+      url = mask.toDataURL();
+      releaseCanvasImage(mask);
     }
-
-    let out = alpha;
-    if (depthMaskGeom) {
-      // Composed output: the field's crop region lands on the content rect;
-      // the margins around it stay fully visible (white). Cheap compose only.
-      const dW = depthFieldCanvas.width;
-      const dH = depthFieldCanvas.height;
-      const { sx, sy, sw, sh, dx, dy, dw, dh } = depthMaskGeom;
-      const OW = Math.max(1, Math.round((sw * dW) / Math.max(dw, 1e-6)));
-      const OH = Math.max(1, Math.round((sh * dH) / Math.max(dh, 1e-6)));
-      out = document.createElement("canvas");
-      out.width = OW; out.height = OH;
-      const oCtx = out.getContext("2d");
-      oCtx.fillStyle = "#ffffff";
-      oCtx.fillRect(0, 0, OW, OH);
-      oCtx.clearRect(dx * OW, dy * OH, dw * OW, dh * OH);
-      oCtx.drawImage(alpha, sx * dW, sy * dH, sw * dW, sh * dH, dx * OW, dy * OH, dw * OW, dh * OH);
-    }
-    const url = out.toDataURL();
-    urlCache.set(uKey, url);
+    maskUrls.set(key, url);
+    const kept = Math.max(KEPT_MASKS, 2 * layers.length);
+    while (maskUrls.size > kept) maskUrls.delete(maskUrls.keys().next().value);
     return url;
-  }, [depthFieldCanvas, depthFieldVersion, depthFeather, alphaCache, urlCache, geomKey, depthMaskGeom]); // eslint-disable-line react-hooks/exhaustive-deps
+  };
 
   if ((tool !== "text" && tool !== "frame") || !imageRect) return null;
 

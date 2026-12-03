@@ -17,6 +17,7 @@ import { useEditorTestApi } from "./editor/editorTestApi";
 import { getSourceDimensions, buildTransformedCanvas, bgToCss } from "./editor/render/canvasHelpers";
 import { drawLayersOnCanvas } from "./editor/render/drawLayers";
 import { bgUsesPhoto, photoPalette, photoStyleCss } from "./editor/render/frameBackdrop";
+import { depthMaskForView, depthPlacement, drawDepthField } from "./editor/render/depthProjection";
 import { paintRoi, roiRectInS2n } from "./editor/render/roiRaster";
 import FrameBackgroundCanvas from "./editor/components/FrameBackgroundCanvas";
 import MockupCanvas from "./editor/components/MockupCanvas";
@@ -54,12 +55,13 @@ import { canExportSplit, useSplitExport, resolveSplitOutputDir } from "./editor/
 import { useTextTool } from "./editor/state/useTextTool";
 import { useLastTool } from "./editor/state/useLastTool";
 import {
-  baseViewFor, depthMaskGeometry, fitTransformFor, isWindowView, movesView, panViewBy, screenViewFor, shownTransformFor,
+  baseViewFor, fitTransformFor, isWindowView, movesView, panViewBy, screenViewFor, shownTransformFor,
   showsFrame, viewAfterStep, viewKind, zoomViewBy,
 } from "./editor/state/editorView";
 import { useStickerImageCache } from "./editor/state/useStickerImageCache";
 import { useDepthModel } from "./editor/state/useDepthModel";
-import { useSceneDepth } from "./editor/state/useSceneDepth";
+import { useRendition } from "./editor/state/useRendition";
+import { depthAvailable, useSceneDepth } from "./editor/state/useSceneDepth";
 import { useAddToFolder } from "../hooks/useAddToFolder";
 import { usePref } from "../hooks/usePref";
 import { Z } from "../ui";
@@ -67,6 +69,7 @@ import { POINTER_FOCUS_ATTR } from "../ui/buttonLike";
 import { LayerScope, keyPressesControl, ownsKeys, useLayer } from "../ui/layers";
 import { bool, text } from "../utils/prefs";
 import { matchShortcut } from "../shortcuts/store";
+import { geometryFromLegacy, makeFrames } from "../../shared/editGeometry.mjs";
 import { enterAction, shouldIgnoreKey } from "./editor/keys";
 import {
   PANEL_WIDTH,
@@ -184,8 +187,6 @@ export default function EditorOverlay({
     moveLayer: handleMoveLayer, deleteLayer: handleDeleteLayer,
     addTextLayer, selectLayers, copySelection, pasteClipboard, deleteSelection,
   } = useTextTool({ layers, layersRef, commit: commitLayers, displayBasisRef });
-  // Scene-level depth: one Depth Anything V2 inference per source image,
-  // cached as both an Image (for visualization) and a Canvas (for pixel reads).
   // RAW originals (.cr3/.3fr/…) can't be decoded by the renderer or sharp, so
   // edit from the HD preview: the camera's embedded JPEG, made when first
   // needed (one the lightbox already made is reused). Where that JPEG is
@@ -243,35 +244,30 @@ export default function EditorOverlay({
     decodeErrorLabel: t("overlay.decodeError"),
     missingSourceLabel: t("overlay.noSource"),
   });
-  const depth = useSceneDepth({ sourcePath });
+  // Scene depth: how near each part of the photo is, for layers that go behind
+  // something. One field per picture, worked out by a model (Depth Anything V2).
+  const rendition = useRendition({ open: open && depthAvailable(), sourcePath });
   const {
+    field: depthField,
     generating: depthGenerating,
     error: depthError,
     setError: setDepthError,
-    sourcePathOnDisk: depthSourcePath,
-    fieldImageRef: depthFieldImageRef,
-    fieldCanvasRef: depthFieldCanvasRef,
-    version: depthFieldVersion,
     feather: depthFeather,
     setFeather: setDepthFeather,
     mapVisible: depthMapVisible,
     setMapVisible: setDepthMapVisible,
-  } = depth;
-  const clearSceneDepth = depth.clear;
-  const loadDepthFromPath = depth.loadFromPath;
-  const handleComputeDepth = depth.compute;
-  const handleClearDepth = depth.clearAll;
+    compute: handleComputeDepth,
+    clear: clearSceneDepth,
+    clearAll: handleClearDepth,
+    adoptField: adoptDepthField,
+  } = useSceneDepth({ open, itemKey, sourcePath, rendition, photoChangedLabel: t("text.depth.photoChanged") });
 
   // Decoded sticker images for the layer renderer — the editor core's: layers
   // carry stickers whether or not the sticker feature is present.
   const stickerImageCache = useStickerImageCache(layers);
 
   const { depthModel, pickDepthModel: handlePickDepthModel, resetDepthModel: handleResetDepthModel } =
-    useDepthModel({
-      sourcePath,
-      onComputeDepth: (opts) => handleComputeDepth(opts),
-      onError: setDepthError,
-    });
+    useDepthModel({ onComputeDepth: handleComputeDepth, onError: setDepthError });
 
   // A RAW is edited from a picture made of it (its HD preview, a render in a
   // cache); the title names the RAW, not that file.
@@ -303,11 +299,10 @@ export default function EditorOverlay({
   }
   // Hard reset (new image): clear layers live; the history itself is wiped by
   // the surrounding syncHistory([], -1) + re-seeded by the initial snapshot
-  // effect.
+  // effect. The depth is the photo's own: useSceneDepth has the new one's, or none.
   function layerResetHard() {
     applyLayers([]);
     setSelectedIds(new Set());
-    clearSceneDepth();
   }
 
 
@@ -440,7 +435,7 @@ export default function EditorOverlay({
   }
 
   // Reset editor state for a new source image (the image load itself lives in
-  // useEditorImage). Also kicks off a cached-depth lookup for this source.
+  // useEditorImage, its depth in useSceneDepth).
   const resetItemRef = useRef(null);
   useEffect(() => {
     if (!open) resetItemRef.current = null; // a reopened editor starts fresh
@@ -455,7 +450,6 @@ export default function EditorOverlay({
     setSplitDirSeen(null);
     const splitDir = splitDirPref;
     if (splitDir) void dirExists(splitDir).then((found) => { if (active && found) setSplitDirSeen(splitDir); });
-    setDepthError(null);
     baseSnapshotRef.current = null;
     quickSavePathRef.current = null;
     flushLayerCommit(); // drop any pending layer scrub before wiping history
@@ -464,18 +458,6 @@ export default function EditorOverlay({
     applyState(BASE_STATE);
     setViewTransform(IDENTITY_VIEW_TRANSFORM); // review F7: don't carry a stale fit across photos
     layerResetHard();
-
-    // Auto-load cached depth if it exists for this source image. Same image
-    // (path + size + mtime) hits the cache; no ML inference.
-    if (api.has("computeDepth") && api.can("depth")) {
-      api.computeDepth({ sourcePath, checkOnly: true })
-        .then((cached) => {
-          if (active && cached?.outputPath) {
-            loadDepthFromPath(cached.outputPath).catch(() => {});
-          }
-        })
-        .catch(() => {});
-    }
 
     return () => {
       active = false;
@@ -683,21 +665,31 @@ export default function EditorOverlay({
   }, [roi, roiReady, roiGraded, lutTool.strength, quarterTurns, flipX, flipY, windowActive, hasImageRect]);
   const roiRect = roi && frames && windowView ? roiRectInS2n(frames, roi.box) : null;
 
-  // Paint the depth field into a display canvas with the SAME intrinsic dimensions
-  // as the source canvas. This way the two canvases share identical
-  // intrinsic-to-CSS scaling and stay pixel-aligned at any zoom.
+  // Where the photo's depth goes on the output, for the masks of the layers behind
+  // something. By the output view, not by where that is on screen: panning and
+  // zooming the view move and stretch a mask with its layer.
+  const depthMask = useMemo(() => {
+    if (!depthField || !layerTool || !outputView || !sourceImage) return null;
+    const { width, height } = getSourceDimensions(sourceImage);
+    if (!width || !height) return null;
+    const frames = makeFrames(
+      geometryFromLegacy({ quarterTurns, flipX, flipY, freeAngle, normalizedCrop }),
+      { s1: { w: width, h: height } },
+    );
+    return depthMaskForView({ frames, view: outputView, field: depthField });
+  }, [depthField, layerTool, outputView, sourceImage, quarterTurns, flipX, flipY, freeAngle, normalizedCrop]);
+
+  // The depth map over the photo: where the masks have it, turned and mirrored as
+  // the photo is. A canvas of the photo's own px, in the same box (the JSX).
   useLayoutEffect(() => {
-    if (!depthMapVisible) return;
     const canvas = depthOverlayCanvasRef.current;
-    const depthCanvas = depthFieldCanvasRef.current;
-    if (!canvas || !depthCanvas || !transformedPreview) return;
+    if (!canvas || !depthMapVisible || !depthField || !transformedPreview) return;
     canvas.width = transformedPreview.width;
     canvas.height = transformedPreview.height;
-    const ctx = canvas.getContext("2d");
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(depthCanvas, 0, 0, canvas.width, canvas.height);
-  }, [depthMapVisible, depthFieldVersion, depthFieldCanvasRef, transformedPreview, windowActive]);
-
+    const s1 = { w: previewSource.width, h: previewSource.height };
+    const frames = makeFrames(geometryFromLegacy({ quarterTurns, flipX, flipY }), { s1 });
+    drawDepthField(canvas.getContext("2d"), depthField, depthPlacement(depthField, s1), frames.M("S1", "S2"));
+  }, [depthMapVisible, depthField, previewSource, transformedPreview, quarterTurns, flipX, flipY, windowActive, hasImageRect]);
 
   // Layers are stored in full-photo coords and converted to the current display
   // basis at render (displayLayers, below) — pad/crop changes need no imperative
@@ -742,7 +734,7 @@ export default function EditorOverlay({
     canvasPhoto: editorState.canvas?.photo ?? null,
     canvasMockup: editorState.canvas?.mockup ?? null,
     layers,
-    depthFieldCanvas: depthFieldCanvasRef.current,
+    depthField,
     depthFeather,
     drawLayersToCtx: drawTextLayersOnCanvas,
     isLayerRenderable: (layer) => isTextLayer(layer) || isStickerLayer(layer) || isOverlayLayer(layer),
@@ -953,7 +945,7 @@ export default function EditorOverlay({
   // e2e backdoor (editorTestApi.js): the handles are passed fresh each render.
   useEditorTestApi(open, {
     executeSaveRef, previewReady: !!previewSource, resetItemRef, itemKey, baseSnapshotRef, sourceImageRef,
-    addTextLayer, commitLayers, loadDepthFromPath, layers, tool, setTool,
+    addTextLayer, commitLayers, adoptDepthField, layers, tool, setTool,
     editorState, editorStateRef, layersRef, cropRect, displayLayers, selectedIds, historyIndexRef, historyRef,
     imageRect, screenOutputRect, screenOutputView, viewTransform: shownTransform, placement, viewportSize,
     commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef,
@@ -1229,9 +1221,10 @@ export default function EditorOverlay({
                         }}
                       />
                     )}
-                    {depthMapVisible && depthFieldImageRef.current && (
+                    {depthMapVisible && depthField && (
                       <canvas
                         ref={depthOverlayCanvasRef}
+                        data-depth-map="true"
                         className="pointer-events-none absolute block select-none"
                         style={{
                           left: `${windowView.photoRect.x - windowView.contentRect.x}px`,
@@ -1283,9 +1276,10 @@ export default function EditorOverlay({
                 {/* Show depth map (debug overlay) — a canvas mirror of the source canvas.
                     Same intrinsic dimensions, same CSS rect, same parent transform → the two
                     share an identical compositor box and stay pixel-aligned at any zoom. */}
-                {depthMapVisible && depthFieldImageRef.current && (
+                {depthMapVisible && depthField && (
                   <canvas
                     ref={depthOverlayCanvasRef}
+                    data-depth-map="true"
                     className="pointer-events-none absolute block select-none"
                     style={{
                       left: `${screenImageRect.x}px`,
@@ -1310,15 +1304,14 @@ export default function EditorOverlay({
                   selectedIds={selectedIds}
                   imageRect={screenOutputRect || screenImageRect}
                   overlayRect={screenOutputView?.contentRect || screenImageRect}
-                  depthMaskGeom={depthMaskGeometry(windowView, normalizedCrop)}
                   onSelectionChange={setSelectedIds}
                   onLayersChange={applyLayersDisplay}
                   onLayersCommit={commitCurrent}
                   isLocked={(layer) => isFrameLayer(layer) !== (tool === "frame")}
                   tool={tool}
-                  depthFieldCanvas={depthFieldCanvasRef.current}
-                  depthFieldVersion={depthFieldVersion}
+                  depthField={depthField}
                   depthFeather={depthFeather}
+                  depthMask={depthMask}
                   backgroundPanRect={screenOutputView?.contentRect || screenImageRect}
                   onBackgroundPointerDown={beginOutputViewPan}
                   onBackgroundDoubleClick={onPhotoDoubleClick}
@@ -1413,10 +1406,10 @@ export default function EditorOverlay({
                 canUndo={historyIndex > 0}
                 canRedo={historyIndex >= 0 && historyIndex < history.length - 1}
                 onDeleteLayer={handleDeleteLayer}
-                hasSceneDepth={!!depthSourcePath}
+                hasSceneDepth={!!depthField}
                 depthGenerating={depthGenerating}
                 depthError={depthError}
-                onComputeDepth={handleComputeDepth}
+                onComputeDepth={rendition ? handleComputeDepth : null}
                 onClearDepth={handleClearDepth}
                 depthFeather={depthFeather}
                 onDepthFeatherChange={setDepthFeather}

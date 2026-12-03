@@ -6,7 +6,8 @@
 // A depth map is of the photo as it is shown, whatever way up its file stores
 // the pixels: the same scene stored turned or mirrored gives the same map. It
 // is kept, so a photo opened again has its depth at once, and one that was cut
-// short (the app quit while writing it) is made again.
+// short (the app quit while writing it) is made again. So has a RAW the LUT tool
+// shows another rendering of.
 
 const { test, expect } = require("@playwright/test");
 const fs = require("node:fs");
@@ -14,8 +15,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const sharp = require("sharp");
-const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor, lacks } = require("./helpers/app");
-const { turnHeifClockwise, writeXmpOrientation } = require("./helpers/images");
+const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor, lacks, callToolOk, importAndWait, waitForMcp } = require("./helpers/app");
+const { turnHeifClockwise, writeSyntheticDng, writeXmpOrientation } = require("./helpers/images");
 const { REAL_IMAGE_PATHS } = require("./fixtures/make-real-images");
 const { isCompletePng, readPngText } = require("../electron/ipc/pngText");
 
@@ -83,10 +84,10 @@ function correlation(a, b) {
 }
 
 test.describe("Scene depth", () => {
-  let app, window, userDataDir, photoDir;
+  let app, window, userDataDir, mcpPort, photoDir, rawDir;
 
   test.beforeAll(async () => {
-    ({ app, window, userDataDir } = await launchApp({ testName: "depth" }));
+    ({ app, window, userDataDir, mcpPort } = await launchApp({ testName: "depth" }));
     // Open a real photograph via the backdoor so depth inference runs on an
     // image with actual scene structure rather than a flat gradient.
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), DEPTH_FIXTURE);
@@ -99,7 +100,7 @@ test.describe("Scene depth", () => {
   });
   test.afterAll(async () => {
     await closeApp(app, userDataDir);
-    if (photoDir) fs.rmSync(photoDir, { recursive: true, force: true });
+    for (const dir of [photoDir, rawDir]) if (dir) fs.rmSync(dir, { recursive: true, force: true });
   });
 
   const generateButton = () => window.getByRole("button", { name: /Generate scene depth/i });
@@ -211,5 +212,85 @@ test.describe("Scene depth", () => {
     await closeEditor(window);
     expect(isCompletePng(fs.readFileSync(map))).toBe(true);
     expect(cachedMaps()).toEqual(maps);
+  });
+
+  // The editor opens a RAW on its preview, and the LUT tool puts Apple's render
+  // in its place for as long as it is open: two pictures, each with a map of its
+  // own. This one's are of nothing alike, so their masks tell which is shown.
+  test("a RAW's depth stays when the LUT tool shows another rendering of it, and that one's is back when it is opened again", async () => {
+    test.skip(!onMacOS() || lacks("depth"), "Depth inference needs macOS (Core ML) and a build with compute-depth");
+    test.setTimeout(300_000);
+    await closeEditor(window);
+    rawDir = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-depth-raw-"));
+    // The embedded preview is the RAW's full size, so the editor opens on it.
+    await writeSyntheticDng(path.join(rawDir, "depth.dng"), { previewWidth: 2048, previewHeight: 1152, previewOf: DEPTH_FIXTURE });
+    await waitForMcp(mcpPort);
+    expect(await importAndWait(mcpPort, { image_dirs: [rawDir] })).toMatchObject({ status: "succeeded" });
+    const rows = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 200 }));
+    const raw = (rows.items || rows).find((row) => (row.image_path || "").endsWith("depth.dng"));
+    expect(raw).toBeTruthy();
+
+    const lutState = () => window.evaluate(() => window.__afterframeTest.getLutState());
+    const mask = () => window.evaluate(() => window.__afterframeTest.getLayerMask("behind"));
+    const red = `data:image/png;base64,${(await sharp({ create: { width: 64, height: 64, channels: 4, background: "#ff0000" } }).png().toBuffer()).toString("base64")}`;
+
+    // Text, with a layer half way in.
+    async function openRaw() {
+      await callToolOk(mcpPort, "show_in_app", { asset_ids: [raw.asset_id] });
+      await window.locator(`[data-gallery-item='true'][data-asset-id="${raw.asset_id}"]`).click();
+      await window.keyboard.press("e");
+      await expect(window.getByRole("button", { name: /^Save$/ })).toBeVisible({ timeout: 30_000 });
+      await waitForEditor(window, { preview: true, previewTimeout: 90_000 });
+      expect((await lutState()).sourcePath).not.toMatch(/raw-edit-cache/);
+      await window.evaluate((stickerPath) => {
+        window.__afterframeTest.setTool("text");
+        window.__afterframeTest.setTestLayers([{
+          id: "behind", type: "sticker", stickerPath, naturalWidth: 64, naturalHeight: 64,
+          scale: 1, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 0.5,
+        }]);
+        window.__afterframeTest.selectLayers([]);
+      }, red);
+    }
+    // To the LUT tool until its render is on screen, and back.
+    async function throughLut() {
+      await window.getByTestId("tool-lut").click();
+      await expect.poll(async () => (await lutState()).sourcePath, { timeout: 60_000 }).toMatch(/raw-edit-cache/);
+      await waitForEditor(window, { preview: true, previewTimeout: 60_000 });
+      await window.evaluate(() => window.__afterframeTest.setTool("text"));
+      await window.evaluate(() => window.__afterframeTest.waitForRender());
+    }
+
+    const maps = cachedMaps().length;
+    await openRaw();
+    await generateButton().click();
+    await expect(readyButton()).toBeVisible({ timeout: 90_000 });
+    await expect.poll(mask).not.toBe(null);
+    const ofPreview = await mask();
+
+    // No map of the render: the preview's goes on, the same way round.
+    await throughLut();
+    await expect(readyButton()).toBeVisible();
+    await expect.poll(mask).toEqual(ofPreview);
+    expect(cachedMaps()).toHaveLength(maps + 1);
+
+    // Its own, once it is made.
+    await readyButton().click();
+    await expect.poll(() => cachedMaps().length, { timeout: 90_000 }).toBe(maps + 2);
+    await expect(readyButton()).toBeVisible({ timeout: 30_000 });
+    let ofRender = null;
+    await expect.poll(async () => {
+      ofRender = await mask();
+      return !!ofRender && ofRender.url !== ofPreview.url;
+    }).toBe(true);
+
+    await closeEditor(window);
+    await openRaw();
+    await expect(readyButton()).toBeVisible();
+    await expect.poll(mask).toEqual(ofPreview);
+    await throughLut();
+    await expect(readyButton()).toBeVisible();
+    await expect.poll(mask).toEqual(ofRender);
+    await closeEditor(window);
+    expect(cachedMaps()).toHaveLength(maps + 2);
   });
 });

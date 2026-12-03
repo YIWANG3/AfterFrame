@@ -4,7 +4,7 @@ import {
   getStageBounds, IDENTITY_VIEW_TRANSFORM, transformOutputView,
 } from "../imageMath";
 import {
-  baseViewFor, clampViewPan, depthMaskGeometry, fitTransformFor, isWindowView, movesView, panViewBy, screenViewFor,
+  baseViewFor, clampViewPan, fitTransformFor, isWindowView, movesView, panViewBy, screenViewFor,
   shownTransformFor, showsFrame, viewAfterStep, viewKind, zoomViewBy,
 } from "./editorView";
 
@@ -406,38 +406,5 @@ describe("zooming the view", () => {
     const t = { scale: 2, x: 1, y: 1 };
     expect(zoomed(t, 1.35, { rect: null })).toBe(t);
     expect(zoomed(t, 1.35, { placement: null })).toBe(t);
-  });
-});
-
-describe("the depth field on the output", () => {
-  const fieldOf = (state, transform = IDENTITY_VIEW_TRANSFORM) => {
-    const { crop, view } = outputOf(state);
-    return depthMaskGeometry(transformOutputView(view, transform), crop);
-  };
-  const close = (got, expected) => {
-    for (const [key, value] of Object.entries(expected)) expect(got[key], key).toBeCloseTo(value, 9);
-  };
-
-  it("covers a whole photo edge to edge: no geometry", () => {
-    expect(fieldOf(cropped(WHOLE))).toBe(null);
-    expect(depthMaskGeometry(null, null)).toBe(null);
-  });
-
-  it("is cut to the crop", () => {
-    close(fieldOf(cropped(LEFT_HALF)), { sx: 0, sy: 0, sw: 0.5, sh: 1, dx: 0, dy: 0, dw: 1, dh: 1 });
-    close(fieldOf(cropped({ x: 0.2, y: 0.1, width: 0.4, height: 0.5 })), { sx: 0.2, sy: 0.1, sw: 0.4, sh: 0.5, dx: 0, dy: 0, dw: 1, dh: 1 });
-  });
-
-  it("stays on the photo inside margins, crop or not", () => {
-    const canvas = { pad: { top: 0.1, right: 0.2, bottom: 0.3, left: 0.2 } };
-    // 1600×1000 in margins of 200, 100, 300 and 200 px.
-    close(fieldOf(cropped(WHOLE, canvas)), { sx: 0, sy: 0, sw: 1, sh: 1, dx: 0.1, dy: 100 / 1400, dw: 0.8, dh: 1000 / 1400 });
-    // 800×1000: the short edge is 800.
-    close(fieldOf(cropped(LEFT_HALF, canvas)), { sx: 0, sy: 0, sw: 0.5, sh: 1, dx: 160 / 1120, dy: 80 / 1320, dw: 800 / 1120, dh: 1000 / 1320 });
-  });
-
-  it("is the same however the view is panned and scaled", () => {
-    const state = cropped(LEFT_HALF, FRAMED);
-    close(fieldOf(state, { scale: 1.7, x: 33, y: -12 }), fieldOf(state));
   });
 });

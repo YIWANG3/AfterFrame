@@ -304,7 +304,7 @@ describe("a save with margins", () => {
           if (now) {
             await saveEditedImage({
               ...state, savePath: "/out/photo.png", sourcePath: "/in/photo.jpg", transformedPreview: r.photo,
-              layers: [], depthFieldCanvas: null, isLayerRenderable: () => true,
+              layers: [], depthField: null, isLayerRenderable: () => true,
             });
           } else {
             await savedWithMargins(state);
@@ -325,7 +325,7 @@ describe("a save with margins", () => {
     await saveEditedImage({
       sourceImage: r.photo, ...still, ...none, canvasPad: pad, canvasBg: BACKGROUNDS["a colour"],
       savePath: "/out/photo.png", sourcePath: "/in/photo.jpg", transformedPreview: r.photo,
-      layers: [], depthFieldCanvas: null, isLayerRenderable: () => true,
+      layers: [], depthField: null, isLayerRenderable: () => true,
     });
     expect(steps).toEqual(["start", "fonts loaded", "decoded", "cut", "composed", "encoded", "written"]);
   });

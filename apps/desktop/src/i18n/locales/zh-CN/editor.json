@@ -129,6 +129,7 @@
       "generate": "生成场景深度",
       "inferring": "正在推断深度…",
       "ready": "深度就绪，重新生成",
+      "photoChanged": "照片文件在磁盘上变了，请关闭编辑器重新打开再生成深度。",
       "showMap": "显示深度图",
       "model": "模型",
       "useBundled": "使用内置模型",
