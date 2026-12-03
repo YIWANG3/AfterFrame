@@ -396,11 +396,11 @@ export default function Lightbox({
     };
   }
 
-  function resetToFit(width = naturalSize?.width, height = naturalSize?.height) {
-    if (!width || !height) return;
-    const fit = computeFit(width, height);
+  function resetToFit(options) {
+    if (!naturalSize) return;
+    const fit = computeFit(naturalSize.width, naturalSize.height);
     fitScaleRef.current = fit.scale;
-    applyView(fit);
+    applyView(fit, options);
   }
 
   const updateFitForLayout = useEffectEvent(() => {
@@ -421,7 +421,10 @@ export default function Lightbox({
     updateFitForLayout();
   }, [showInfo]);
 
-  function zoomFromCenter(nextScale, previewDuringMotion = false) {
+  // Zooming moves the preview layer first: the original's has to be rastered
+  // again at the new scale before it can show, which holds the picture still
+  // for half a second on a large photo.
+  function zoomFromCenter(nextScale) {
     const viewport = viewportRef.current;
     if (!viewport) return;
     const current = viewRef.current;
@@ -435,7 +438,7 @@ export default function Lightbox({
       scale: clampedScale,
       tx: cx - ratio * (cx - current.tx),
       ty: cy - ratio * (cy - current.ty),
-    }, { previewDuringMotion });
+    }, { previewDuringMotion: true });
   }
 
   // Synchronously reset image display state — must be called in the same
@@ -651,7 +654,7 @@ export default function Lightbox({
     const current = viewRef.current;
     if (!current) return;
     if (current.scale > fitScaleRef.current + 0.001) {
-      resetToFit();
+      resetToFit({ previewDuringMotion: true });
       return;
     }
     const viewport = viewportRef.current;
@@ -665,11 +668,11 @@ export default function Lightbox({
       scale: nextScale,
       tx: mx - ratio * (mx - current.tx),
       ty: my - ratio * (my - current.ty),
-    });
+    }, { previewDuringMotion: true });
   }
 
   function handleSliderChange(event) {
-    zoomFromCenter(Math.exp(Number(event.target.value)), true);
+    zoomFromCenter(Math.exp(Number(event.target.value)));
   }
 
   async function handleDetailLoad(event) {
