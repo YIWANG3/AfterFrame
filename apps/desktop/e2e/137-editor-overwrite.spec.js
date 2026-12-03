@@ -37,6 +37,7 @@ const card = () => window().locator(`[data-gallery-item='true'][data-asset-id='$
 const overwriteButton = () => window().locator("[data-layer='editor']").getByRole("button", { name: "Overwrite", exact: true });
 const saveAsButton = () => window().getByRole("button", { name: /^Save As…$/ });
 const question = () => window().locator("[data-layer='confirm']");
+const lightbox = () => window().locator("[data-layer='lightbox']");
 
 // The greys of a picture, a tenth of the way down (clear of a text layer in
 // the middle) at these fractions of its width.
@@ -66,14 +67,29 @@ function copies(folder = path.join(ctx.userDataDir, "edit-originals")) {
 // Saved, and nothing new to save.
 const expectSaved = () => expect(overwriteButton()).toBeDisabled({ timeout: 30_000 });
 
-async function editInGrid(id) {
+async function pressEdit(id) {
   await callToolOk(ctx.mcpPort, "show_in_app", { asset_ids: [id] });
   const shown = window().locator(`[data-gallery-item='true'][data-asset-id='${id}']`);
   await expect(shown).toBeVisible({ timeout: 10_000 });
   await shown.click();
   await window().keyboard.press("e");
   await expect(saveAsButton()).toBeVisible({ timeout: 15_000 });
+}
+
+async function editInGrid(id) {
+  await pressEdit(id);
   await waitForEditor(window(), { preview: true });
+}
+
+async function splitTool() {
+  await window().evaluate(() => window.__afterframeTest.setTool("split"));
+  await expect.poll(() => window().evaluate(() => !!window.__afterframeTest.getSplitState().rect), { timeout: 10_000 }).toBe(true);
+}
+
+// Do the panels, put side by side, get brighter to the right, as the photo does?
+async function expectAsItWas(panels) {
+  const [[left], [right]] = await Promise.all([panels[0], panels.at(-1)].map((panel, i) => greys(panel.path, [i ? 0.9 : 0.1])));
+  expect(left + 60).toBeLessThan(right);
 }
 
 async function dismissToasts() {
@@ -288,11 +304,9 @@ test("what is saved next to an overwrite is of the photo as it was, too", async 
     const copy = path.join(out, "copy.jpg");
     await window().evaluate((file) => window.__afterframeTest.saveAs(file), copy);
     expect(await look(copy)).toBe("square, as it was");
-    await window().evaluate(() => window.__afterframeTest.setTool("split"));
-    await expect.poll(() => window().evaluate(() => !!window.__afterframeTest.getSplitState().rect), { timeout: 10_000 }).toBe(true);
+    await splitTool();
     const panels = await window().evaluate((folder) => window.__afterframeTest.exportSplit(folder, false), out);
-    const [[left], [right]] = await Promise.all([panels[0], panels.at(-1)].map((panel, i) => greys(panel.path, [i ? 0.9 : 0.1])));
-    expect(left + 60).toBeLessThan(right);
+    await expectAsItWas(panels);
     await dismissToasts();
 
     // Mirrored back: a frame alone is an edit, and without it there is none.
@@ -304,7 +318,20 @@ test("what is saved next to an overwrite is of the photo as it was, too", async 
     }).toPass({ timeout: 20_000 });
     await window().evaluate(() => window.__afterframeTest.clearFramePreset());
     await expect(overwriteButton()).toBeDisabled();
-    await closeEditor(window());
+
+    // An export begun is done, the editor closed or not, and then the copy goes.
+    await splitTool();
+    const late = path.join(out, "late");
+    fs.mkdirSync(late);
+    const lastPanels = await window().evaluate((folder) => {
+      const exporting = window.__afterframeTest.exportSplit(folder, false);
+      window.__afterframeTest.closeEditor();
+      return exporting;
+    }, late);
+    expect(lastPanels.map((panel) => path.basename(panel.path))).toEqual(panels.map((panel) => path.basename(panel.path)));
+    await expectAsItWas(lastPanels);
+    await expect(saveAsButton()).toHaveCount(0);
+    await dismissToasts();
     await expect.poll(() => copies(), { timeout: 10_000 }).toEqual([]);
   } finally {
     fs.rmSync(out, { recursive: true, force: true });
@@ -352,7 +379,8 @@ test("a photo that an overwrite takes out of the filter is edited on", async () 
   await expect(card()).toHaveCount(0); // square by now
   await dismissToasts();
   await expect(shown).toBeVisible();
-  await shown.click();
+  await shown.dblclick();
+  await expect(lightbox()).toHaveCount(1);
   await window().keyboard.press("e");
   await expect(saveAsButton()).toBeVisible({ timeout: 15_000 });
   await waitForEditor(window(), { preview: true });
@@ -364,10 +392,15 @@ test("a photo that an overwrite takes out of the filter is edited on", async () 
   const turned = await sharp(fs.readFileSync(file)).metadata();
   expect([turned.width, turned.height]).toEqual([H, W]);
 
-  // The library has refreshed, without the photo; the editor has it still.
+  // The library has refreshed, without the photo; the editor has it still. The
+  // lightbox would have another one, and the details are the new file's.
   await expect(shown).toHaveCount(0, { timeout: 15_000 });
   await expect(saveAsButton()).toBeVisible();
   expect((await state()).quarterTurns).toBe(1);
+  await expect(lightbox()).toHaveCount(0);
+  const details = window().locator("[data-inspector-variant='panel']");
+  await expect(details.getByTestId("inspector-asset-title")).toHaveText(LONG_NAME);
+  await expect(details).toContainText(`${H} × ${W}`);
   await step("undo");
   await overwriteButton().click();
   await expectSaved();
@@ -391,6 +424,10 @@ test("a photo another program wrote meanwhile is not overwritten, and the editor
   expect(fs.readFileSync(photo).equals(theirs)).toBe(true);
   expect(copies()).toEqual([]);
   await expect(overwriteButton()).toBeEnabled();
+  // Saved as a copy, it is what is on screen, not cut out of their picture.
+  const kept = path.join(ctx.userDataDir, "kept.jpg");
+  await window().evaluate((file) => window.__afterframeTest.saveAs(file), kept);
+  expect(await look(kept)).toBe("square, mirrored");
   await dismissToasts();
   await closeEditor(window());
 
@@ -409,9 +446,28 @@ test("a photo another program wrote meanwhile is not overwritten, and the editor
 
 test("Save As… and its key open the save panel", async () => {
   await cancelSavePanel();
-  await editInGrid(assetId);
   const before = fs.readFileSync(photo);
   const proposed = path.join(dir, "columns_edited.jpg");
+  // Not before there is a picture to save: the editor decodes it first.
+  await window().evaluate(() => {
+    const { decode } = HTMLImageElement.prototype;
+    const held = new Promise((resolve) => { window.__showPictures = resolve; });
+    HTMLImageElement.prototype.decode = async function late() {
+      await held;
+      return decode.call(this);
+    };
+    void held.then(() => { HTMLImageElement.prototype.decode = decode; });
+  });
+  try {
+    await pressEdit(assetId);
+    await expect(saveAsButton()).toBeDisabled();
+    await window().keyboard.press("ControlOrMeta+Shift+s");
+  } finally {
+    await window().evaluate(() => window.__showPictures());
+  }
+  await waitForEditor(window(), { preview: true });
+  expect(await panelAsked()).toEqual([]);
+
   await window().keyboard.press("ControlOrMeta+Shift+s");
   await expect.poll(panelAsked).toEqual([proposed]);
   // A press that comes before the first panel's answer is in does nothing.
