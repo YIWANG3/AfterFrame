@@ -356,7 +356,7 @@ export default function EditorOverlay({
   // background): what would not read is recoloured in the same history step.
   async function recordCanvasReadable(patch) {
     const s = editorStateRef.current;
-    const adapted = await adaptFrameColors(currentLayerHead(), { ...s.canvas, ...patch });
+    const adapted = await adaptFrameColors(currentLayerHead, { ...s.canvas, ...patch });
     if (!adapted) {
       recordCanvas(patch);
       return;
@@ -804,6 +804,9 @@ export default function EditorOverlay({
     item,
     transformedPreview,
     normalizedCrop,
+    freeAngle,
+    plain,
+    whenGraded: lutTool.whenGraded,
   });
   // Fresh handle to the frame tool for the e2e backdoor (frameTool is a new
   // object each render; the backdoor effect's deps don't track it).
@@ -867,7 +870,7 @@ export default function EditorOverlay({
   // blurred photo, a built-in's dark ink on the black the user picked), so
   // they land in the same step as the template.
   async function withReadableColors(res) {
-    const adapted = await adaptFrameColors(res.layers, {
+    const adapted = await adaptFrameColors(() => res.layers, {
       pad: res.pad, bg: res.bg, aspect: keptCanvas(res, "aspect"), photo: keptCanvas(res, "photo"), mockup: res.mockup ?? null,
     });
     return adapted ? { ...res, layers: adapted } : res;
@@ -945,7 +948,8 @@ export default function EditorOverlay({
     placePersonalLogo, placeCameraLogo, chooseCameraLogo, addFrameText, saveFrameTemplate, adaptFrameColors,
     logoDropActive, handleLogoDrop, handleLogoDragOver, handleLogoDragLeave,
   } = useFramePlacement({
-    transformedPreview, normalizedCrop, editorStateRef, layersRef, stickerImageCache, frameToolRef,
+    transformedPreview, normalizedCrop, freeAngle, plain, whenGraded: lutTool.whenGraded,
+    editorStateRef, layersRef, stickerImageCache, frameToolRef,
     commitLayers, setSelectedIds, setTool, pushToast, t,
   });
 

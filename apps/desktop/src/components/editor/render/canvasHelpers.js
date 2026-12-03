@@ -122,9 +122,9 @@ export function angledLinearGradient(ctx, g, W, H, opts) {
   return grad;
 }
 
-// Canvas background (the border area) → a CSS value. Solid color or a linear
-// gradient (same angle convention as text gradients: 0deg = up). Shared by
-// the live preview and the border-controls swatch so they can't diverge.
+// Canvas background (the border area) → a CSS value, for the border controls'
+// swatch. Solid color or a linear gradient (same angle convention as text
+// gradients: 0deg = up).
 export function bgToCss(bg) {
   if (bg?.mode === "gradient" && bg.gradient) {
     return gradientToCss(bg.gradient, { fromDefault: "#ffffff", toDefault: "#000000" });

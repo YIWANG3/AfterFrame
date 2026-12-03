@@ -177,6 +177,17 @@ function smaller(photo, k) {
   return { width, height, data };
 }
 
+// A part of a picture, as fractions of it.
+function cropped(photo, crop) {
+  const [x0, y0, width, height] = [crop.x * photo.width, crop.y * photo.height, crop.width * photo.width, crop.height * photo.height];
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    const from = ((y0 + y) * photo.width + x0) * 4;
+    data.set(photo.data.subarray(from, from + width * 4), y * width * 4);
+  }
+  return { width, height, data };
+}
+
 describe("photo colours at any size of the photo", () => {
   afterEach(() => vi.unstubAllGlobals());
 
@@ -192,10 +203,7 @@ describe("photo colours at any size of the photo", () => {
     const photo = noisyPhoto(2400, 1600);
     const preview = smaller(photo, 4);
     for (const crop of [{ x: 0, y: 0, width: 1, height: 1 }, { x: 0.25, y: 0.125, width: 0.5, height: 0.75 }]) {
-      const palette = (raster) => photoPalette(raster, {
-        x: crop.x * raster.width, y: crop.y * raster.height, width: crop.width * raster.width, height: crop.height * raster.height,
-      });
-      const exported = palette(photo), shown = palette(preview);
+      const exported = photoPalette(cropped(photo, crop)), shown = photoPalette(cropped(preview, crop));
       expect(colorDelta(rgbOf(exported.top), rgbOf(shown.top))).toBeLessThan(1);
       expect(colorDelta(rgbOf(exported.bottom), rgbOf(shown.bottom))).toBeLessThan(1);
     }
@@ -205,17 +213,16 @@ describe("photo colours at any size of the photo", () => {
 describe("photoPalette", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  // The photo's top: bluer than the whole of it.
   const photo = () => noisyPhoto(840, 560);
-  const top = { x: 0, y: 0, width: 840, height: 200 };
 
-  it("judges the cut it is given, the whole photo by default, and reads each cut once", () => {
+  it("judges the picture it is given, and reads each once", () => {
     const reads = stubCanvas();
     const source = photo();
-    const whole = photoPalette(source);
-    expect(photoPalette(source, top)).not.toEqual(whole);
-    expect(photoPalette(source, { x: 0, y: 0, width: 840, height: 560 })).toBe(whole);
-    expect(photoPalette(source, { ...top })).toBe(photoPalette(source, top));
+    // Its top: bluer than the whole of it.
+    const top = cropped(source, { x: 0, y: 0, width: 1, height: 200 / 560 });
+    expect(photoPalette(top)).not.toEqual(photoPalette(source));
+    expect(photoPalette(source)).toBe(photoPalette(source));
+    expect(photoPalette(top)).toBe(photoPalette(top));
     expect(reads).toHaveLength(2);
   });
 

@@ -1,6 +1,7 @@
 // Export pipeline — turns the editor's current state into a saved file on disk.
 // Pure function: every dependency is passed in. Used by both `handleQuickSave`
-// and `handleExport` in EditorOverlay.
+// and `handleExport` in EditorOverlay. The photo is renderContent's and what is
+// around it composeArtboard's, which draws the editor's preview of it too.
 
 import api from "../../../api";
 import {

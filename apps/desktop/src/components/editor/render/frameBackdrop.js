@@ -204,9 +204,10 @@ const wholeOf = (source) => ({
   x: 0, y: 0, width: source.naturalWidth || source.width, height: source.naturalHeight || source.height,
 });
 
-/** The pixels `source`, cut to `r`, is judged by: PALETTE_SAMPLE square of RGBA
- *  averages; null when they can't be read. */
-function paletteSample(source, r) {
+/** The pixels `source` is judged by: PALETTE_SAMPLE square of RGBA averages; null
+ *  when they can't be read. */
+function paletteSample(source) {
+  const r = wholeOf(source);
   const c = document.createElement("canvas");
   const edge = PALETTE_SAMPLE * PALETTE_BLOCK;
   c.width = edge;
@@ -223,22 +224,17 @@ function paletteSample(source, r) {
 
 const paletteFromSample = (sample) => (sample ? paletteFromPixels(sample, PALETTE_SAMPLE) : NO_PALETTE);
 
-/** The two colours the photo-colour gradient runs between, for `source`
- *  (an image or canvas) cut to `srcRect` (source pixels; whole source when
- *  omitted). Cached per source + rect. */
-export function photoPalette(source, srcRect) {
+/** The two colours the photo-colour gradient runs between, for `source` (an image
+ *  or canvas, cut to the content). Cached per source. */
+export function photoPalette(source) {
   if (!source) return NO_PALETTE;
-  const r = srcRect || wholeOf(source);
-  const key = `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)},${Math.round(r.height)}`;
-  let byRect = paletteCache.get(source);
-  if (!byRect) { byRect = new Map(); paletteCache.set(source, byRect); }
-  if (!byRect.has(key)) byRect.set(key, paletteFromSample(paletteSample(source, r)));
-  return byRect.get(key);
+  if (!paletteCache.has(source)) paletteCache.set(source, paletteFromSample(paletteSample(source)));
+  return paletteCache.get(source);
 }
 
 const cutSamples = new WeakMap();
 function sampleOfCut(cut) {
-  if (!cutSamples.has(cut)) cutSamples.set(cut, paletteSample(cut, wholeOf(cut)));
+  if (!cutSamples.has(cut)) cutSamples.set(cut, paletteSample(cut));
   return cutSamples.get(cut);
 }
 

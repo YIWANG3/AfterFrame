@@ -2,7 +2,8 @@
 // logo, photo info / free text, a logo dropped in from Finder, and saving the
 // look as a template. Where each lands and what colour it takes come from
 // logoPlacement; this hook reads the editor's current geometry (the turned
-// preview, the crop, the canvas margins) through refs and commits the new
+// preview, the crop, the canvas margins) through refs, and how light the photo
+// is from the content as it is seen (usePlainPreview), and commits the new
 // layer into the shared history.
 
 import { useState } from "react";
@@ -13,24 +14,23 @@ import { textForFont } from "../render/frameGlyphs";
 import { isFrameLayer } from "../layerStack";
 import { outputGeometry } from "../frameUserTemplates";
 import {
-  backgroundLightness, layerBoxes, placeLogo, placeText, readableLogoColor, readableTextColor, swapLogo,
+  backgroundLightness, layerBoxes, placeLogo, placeText, plainSampleRect, readableLogoColor, readableTextColor, swapLogo,
 } from "../logoPlacement";
 import { invalidatePersonalLogos, isPersonalLogoRef, preparePersonalLogo } from "../render/personalLogos";
-import { photoPalette } from "../render/frameBackdrop";
+import { releaseCanvasImage } from "../render/canvasHelpers";
+import { bgUsesPhoto } from "../render/frameBackdrop";
 import { effectiveCanvasPad } from "../imageMath";
 
 // How light the photo is under a spot (output px): the corner a logo is put in
-// when there is no bar. 0 is black, 1 white.
-function photoLightness(source, geom, spot) {
+// when there is no bar. 0 is black, 1 white. `plain` is the content as it is
+// seen.
+function photoLightness(plain, geom, spot) {
   const sample = document.createElement("canvas");
   sample.width = 8;
   sample.height = 8;
   const ctx = sample.getContext("2d", { willReadFrequently: true });
-  ctx.drawImage(
-    source,
-    spot.cx - spot.width / 2 - geom.left + geom.cropX, spot.cy - spot.height / 2 - geom.top + geom.cropY, spot.width, spot.height,
-    0, 0, 8, 8,
-  );
+  const r = plainSampleRect(plain, geom, spot);
+  ctx.drawImage(plain, r.x, r.y, r.width, r.height, 0, 0, 8, 8);
   const { data } = ctx.getImageData(0, 0, 8, 8);
   let sum = 0;
   for (let i = 0; i < data.length; i += 4) sum += (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
@@ -39,13 +39,14 @@ function photoLightness(source, geom, spot) {
 
 // How light the margin is under a spot (output px of `geom`, the user's
 // margins). A flat or gradient background says so itself; one made from the
-// photo is read from the photo: its colours by height, or the photo scaled to
-// cover the canvas as laid out (`layout`, the margins a ratio widened).
-function marginLightness(source, geom, layout, spot, bg) {
+// photo is read from the photo: its colours (`palette`) by height, or the photo
+// (`photoLight`) scaled to cover the canvas as laid out (`layout`, the margins a
+// ratio widened).
+function marginLightness({ geom, layout, bg, palette, photoLight }, spot) {
   if (bg?.mode === "palette") {
-    const p = photoPalette(source, { x: geom.cropX, y: geom.cropY, width: geom.contentW, height: geom.contentH });
+    const p = palette(); // none once the editor is closed
     const t = Math.min(1, Math.max(0, (spot.cy - geom.top + layout.top) / layout.outH));
-    return (1 - t) * backgroundLightness({ color: p.top }) + t * backgroundLightness({ color: p.bottom });
+    return (1 - t) * backgroundLightness({ color: p?.top }) + t * backgroundLightness({ color: p?.bottom });
   }
   if (bg?.mode === "blur") {
     const k = Math.max(layout.outW / geom.contentW, layout.outH / geom.contentH);
@@ -56,7 +57,7 @@ function marginLightness(source, geom, layout, spot, bg) {
       // Blurred: what's around the spot counts too.
       width: Math.max(8, (spot.width / k) * 3), height: Math.max(8, (spot.height / k) * 3),
     };
-    return photoLightness(source, geom, at) * 0.94;
+    return photoLight(at) * 0.94;
   }
   return backgroundLightness(bg);
 }
@@ -64,24 +65,37 @@ function marginLightness(source, geom, layout, spot, bg) {
 const isLogoFileDrag = (event) => [...(event.dataTransfer?.items || [])]
   .some((entry) => entry.kind === "file" && (entry.type === "image/svg+xml" || entry.type === "image/png"));
 
+// `plain` and `whenGraded` as in useFrameTool. What waits for the LUT does so
+// before it reads the state or the layers, which may change meanwhile.
 export function useFramePlacement({
-  transformedPreview, normalizedCrop, editorStateRef, layersRef, stickerImageCache, frameToolRef,
+  transformedPreview, normalizedCrop, freeAngle = 0, plain, whenGraded, editorStateRef, layersRef, stickerImageCache, frameToolRef,
   commitLayers, setSelectedIds, setTool, pushToast, t,
 }) {
+  const { layoutPlain, palette } = plain;
   // The turned preview's full size and the output geometry (crop + margins)
   // of `canvas` (the editor's as of now by default), or null without a picture.
   function geometryFor(canvas) {
     const source = transformedPreview;
     if (!source) return null;
-    const s = editorStateRef.current;
     const pad = canvas?.pad || {};
     const fullW = source.width || source.naturalWidth;
     const fullH = source.height || source.naturalHeight;
     const geom = outputGeometry({ fullW, fullH, crop: normalizedCrop, pad });
     const layout = outputGeometry({ fullW, fullH, crop: normalizedCrop, pad: effectiveCanvasPad(canvas, source, normalizedCrop) });
+    // How light the photo is at a spot, as it is seen: cut when it is first
+    // asked, and kept for the other spots until release().
+    let content = null;
+    const photoLight = (spot) => {
+      content ??= layoutPlain(source, normalizedCrop, freeAngle);
+      return photoLightness(content, geom, spot);
+    };
+    const release = () => {
+      releaseCanvasImage(content);
+      content = null;
+    };
     // How light the margin is at a spot (see marginLightness).
-    const marginLight = (spot) => marginLightness(source, geom, layout, spot, canvas?.bg);
-    return { source, s, pad, fullW, fullH, geom, marginLight };
+    const marginLight = (spot) => marginLightness({ geom, layout, bg: canvas?.bg, palette, photoLight }, spot);
+    return { pad, fullW, fullH, geom, photoLight, marginLight, release };
   }
   const currentGeometry = () => geometryFor(editorStateRef.current.canvas);
 
@@ -90,7 +104,9 @@ export function useFramePlacement({
   // on a dark blurred photo, white on a light one. A change of canvas (the
   // background, a template) passes the canvas it is about to have. Colours
   // that already read are kept. Returns the layers, or null when none changed.
-  async function adaptFrameColors(layers, canvas) {
+  // `layersNow()` gives the layers, once there is no more to wait for.
+  async function adaptFrameColors(layersNow, canvas) {
+    if (bgUsesPhoto(canvas?.bg)) await whenGraded();
     const g = geometryFor(canvas);
     if (!g) return null;
     const { geom } = g;
@@ -106,7 +122,7 @@ export function useFramePlacement({
     };
     let changed = false;
     const next = [];
-    for (const layer of layers) {
+    for (const layer of layersNow()) {
       if (!isFrameLayer(layer)) { next.push(layer); continue; }
       if (layer.type === "text") {
         const light = lightBehind(layer);
@@ -133,6 +149,7 @@ export function useFramePlacement({
       }
       next.push(layer);
     }
+    g.release();
     return changed ? next : null;
   }
 
@@ -152,17 +169,19 @@ export function useFramePlacement({
   // with no bar); a recolourable logo goes black on a light background and
   // white on a dark one; the others keep their colours.
   async function placePersonalLogo(logo) {
+    if (logo?.tintable) await whenGraded();
     const g = currentGeometry();
     if (!g || !logo) return;
-    const { source, pad, fullW, geom } = g;
+    const { pad, fullW, geom } = g;
     const spot = placeLogo({
       geom, pad, aspect: logo.width / Math.max(1, logo.height),
       occupied: layerBoxes(layersRef.current, geom, measureTextWidthDOM),
     });
     let color = null;
     if (logo.tintable) {
-      const light = spot.region === "photo" ? photoLightness(source, geom, spot) : g.marginLight(spot);
+      const light = spot.region === "photo" ? g.photoLight(spot) : g.marginLight(spot);
       color = light < 0.55 ? "#ffffff" : "#141414";
+      g.release();
     }
     const img = await preparePersonalLogo(logo, color);
     stickerImageCache.set(img.src, img);
@@ -182,10 +201,11 @@ export function useFramePlacement({
   // or the model row (its own logo), placed like my logos and coloured for
   // what is behind it. A template finds it again for the next photo's camera.
   async function placeCameraLogo({ level = "brand", variant } = {}) {
+    await whenGraded();
     const g = currentGeometry();
     const tool = frameToolRef.current;
     if (!g || !tool?.cameraLogo) return;
-    const { source, pad, fullW, geom } = g;
+    const { pad, fullW, geom } = g;
     const ref = { variant: variant || "wordmark", kind: null, strict: false, color: "#141414", ...(level === "brand" ? { scope: "brand" } : {}) };
     const probe = await tool.brandLogoFor(ref);
     if (!probe) return;
@@ -193,7 +213,8 @@ export function useFramePlacement({
       geom, pad, aspect: probe.naturalWidth / Math.max(1, probe.naturalHeight),
       occupied: layerBoxes(layersRef.current, geom, measureTextWidthDOM),
     });
-    const light = spot.region === "photo" ? photoLightness(source, geom, spot) : g.marginLight(spot);
+    const light = spot.region === "photo" ? g.photoLight(spot) : g.marginLight(spot);
+    g.release();
     if (light < 0.55) ref.color = "#ffffff";
     const img = (await tool.brandLogoFor(ref)) || probe;
     stickerImageCache.set(img.src, img);
@@ -251,7 +272,7 @@ export function useFramePlacement({
   function addFrameText({ text: asGiven, tokenSource = null, secondary = false }) {
     const g = currentGeometry();
     if (!g || !asGiven) return false;
-    const { source, pad, fullW, geom } = g;
+    const { pad, fullW, geom } = g;
     const family = FRAME_FONTS.grotesk;
     // A camera name's α in a font without one: its own a (frameGlyphs).
     const text = textForFont(asGiven, family);
@@ -261,9 +282,9 @@ export function useFramePlacement({
       occupied: layerBoxes(layersRef.current, geom, measureTextWidthDOM),
     });
     const onPhoto = spot.region === "photo";
-    const light = onPhoto
-      ? photoLightness(source, geom, { cx: spot.cx, cy: spot.cy, width: widthAt(spot.fontPx), height: spot.fontPx * 1.2 })
-      : g.marginLight({ cx: spot.cx, cy: spot.cy, width: widthAt(spot.fontPx), height: spot.fontPx * 1.2 });
+    const under = { cx: spot.cx, cy: spot.cy, width: widthAt(spot.fontPx), height: spot.fontPx * 1.2 };
+    const light = onPhoto ? g.photoLight(under) : g.marginLight(under);
+    g.release();
     addLayer(createDefaultLayer({
       text, ...(tokenSource ? { tokenSource } : {}),
       fontFamily: family, fontWeight: 400, fontSize: (spot.fontPx * 1920) / fullW,
