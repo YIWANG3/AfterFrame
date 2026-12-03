@@ -3,12 +3,11 @@
 // description, delete).
 
 import { familyOf, formatLabel } from "../../../shared/formats.mjs";
-import sampleManifest from "../../../sample-photos/manifest.json";
+import { loadSampleLibrary } from "./samples";
 import { assets, collections, folderAssetIds, newAssetId, showDescription } from "./state";
 import { aggregateTags, facetUniverse, groupedTagOptions, matchesFacetFilters, matchesRules, matchesSearch, sortAssets } from "./query";
+import { ensureTagRows } from "./tags";
 
-const samplePhotos = import.meta.glob("../../../sample-photos/*.jpg", { query: "?url", import: "default", eager: true });
-const sampleThumbs = import.meta.glob("../../../sample-photos/previews/*.jpg", { query: "?url", import: "default", eager: true });
 let sampleLoad = null;
 
 async function browseImages({ status = "all", limit = 180, offset = 0, search, sort, filters, base } = {}) {
@@ -53,20 +52,20 @@ export const catalogMethods = {
   openSampleCatalog: () => {
     if (sampleLoad) return sampleLoad;
     sampleLoad = (async () => {
-      for (const [path, url] of Object.entries(samplePhotos).sort()) {
-        const name = path.split("/").pop();
+      for (const { name, url, thumb: thumbUrl, metadata, rating = 0, tags = [] } of await loadSampleLibrary()) {
         if (assets.some(asset => asset.source === "sample" && asset.file_name === name)) continue;
         const original = new URL(url, document.baseURI).href + `#/${name}`;
-        const thumb = new URL(sampleThumbs[path.replace("/sample-photos/", "/sample-photos/previews/")], document.baseURI).href + `#/${name}`;
+        const thumb = new URL(thumbUrl, document.baseURI).href + `#/${name}`;
         assets.push({
           asset_id: newAssetId(), source: "sample", asset_type: "image",
           file_name: name, stem: name.replace(/\.[^.]+$/, ""),
-          exists_on_disk: true, app_rating: 0, annotation: null, tags: [], aiTags: [], description: null, description_source: null, userDescription: null, has_face: false,
-          imported_at: new Date().toISOString(), image_metadata: sampleManifest[name],
+          exists_on_disk: true, app_rating: rating, annotation: null, tags: [...tags], aiTags: [], description: null, description_source: null, userDescription: null, has_face: false,
+          imported_at: new Date().toISOString(), image_metadata: metadata,
           image_path: original, preview_path: thumb, image_preview_path: thumb,
           image_preview_hd_path: original, preview_hd_path: original, _objectUrls: [],
         });
       }
+      ensureTagRows();
       return { path: "/web.afcatalog" };
     })().finally(() => { sampleLoad = null; });
     return sampleLoad;
