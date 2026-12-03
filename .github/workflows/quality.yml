@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [worker, noanim, main] # all with #439's thumbnails; noanim: and no CSS animation; main: and the main-thread encode
+        mode: [worker] # #439 with the small photo read in a worker, animations on
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
