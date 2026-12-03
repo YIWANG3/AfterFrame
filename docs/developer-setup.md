@@ -269,7 +269,7 @@ is also copied to a Tencent Cloud COS bucket in Hong Kong (`scripts/lib/cos.mjs`
 
 - `v<version>/<file>`: each release's installers, kept. Release notes link here.
 - `latest/AfterFrame-<build>.dmg` and `latest/AfterFrame-x64-setup.exe`: the current release under
-  names without the version. `site/download-zh.html` links here, so the site never changes; the
+  names without the version. The download pages (`site/download.html`, `download-zh.html`) link here, so they never change; the
   browser still saves the file under its versioned name.
 
 Only the four installers go up. Installed apps still update from GitHub.

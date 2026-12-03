@@ -113,7 +113,7 @@ jobs:
           retention-days: 14
 
   web-e2e:
-    # The browser build's three specs (e2e-web/, playwright.web.config.js):
+    # The browser build's specs (e2e-web/, playwright.web.config.js):
     # web.html in a real Chromium against the vite dev server, so a Linux
     # runner is enough and the Electron binary is never needed. Its result is
     # independent of the Electron job's above.
