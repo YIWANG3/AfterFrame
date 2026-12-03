@@ -5,8 +5,7 @@
 // behavior is unchanged.
 //
 // `sourceImageRef` mirrors `sourceImage` synchronously — pointer/save code reads
-// the latest source without waiting for a React re-render. The Apply/Text flows
-// promote a freshly-baked canvas by calling the exposed setters + ref directly.
+// the latest source without waiting for a React re-render. Only a load sets it.
 
 import { useEffect, useRef, useState } from "react";
 import { localFileUrl } from "../../../utils/format";
@@ -145,9 +144,5 @@ export function useEditorImage({
     sourceImageRef.current = null;
   }, []);
 
-  return {
-    sourceImage, previewSource, loadState, loadError, sourceImageRef,
-    // Exposed so the Apply / Text-apply flows can promote a freshly baked canvas.
-    setSourceImage, setPreviewSource,
-  };
+  return { sourceImage, previewSource, loadState, loadError, sourceImageRef };
 }

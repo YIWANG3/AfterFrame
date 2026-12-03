@@ -312,22 +312,6 @@ export function buildDepthAlphaMask(depthCanvas, zPosition, feather) {
   return small;
 }
 
-// Full-output depth mask: the photo's depth field is stretched over the given
-// canvas size. Valid when the output IS the photo (pad=0, no crop) — padded /
-// cropped outputs must map the field onto the photo sub-rect instead (see
-// saveImage's composed mask).
-export function buildDepthMaskCanvas(depthCanvas, outW, outH, zPosition, feather) {
-  const small = buildDepthAlphaMask(depthCanvas, zPosition, feather);
-  const big = document.createElement("canvas");
-  big.width = outW;
-  big.height = outH;
-  const bCtx = big.getContext("2d");
-  bCtx.imageSmoothingEnabled = true;
-  bCtx.imageSmoothingQuality = "high";
-  bCtx.drawImage(small, 0, 0, outW, outH);
-  return big;
-}
-
 // The photo with the user's flips and quarter turns: S1 → S2 in
 // shared/editGeometry.mjs. The matrix is whole numbers, so every pixel is
 // copied, none resampled.
@@ -415,12 +399,13 @@ export function encodeQuality(mimeType) {
 // only moves work off the main thread, and the draw decodes the photo itself
 // if it has to. Resolves true once decoded, false when the decode failed or
 // is still going. On CI a save twice waited until the test gave up, stuck
-// before it wrote anything (2026-11-30, 12-01): a save must end.
+// before it wrote anything (2026-11-30, 12-01): a save must end. `label` says
+// in the log whose draw it is ahead of.
 export const DECODE_DEADLINE_MS = 3000;
-export function decodeWithin(image, ms = DECODE_DEADLINE_MS) {
+export function decodeWithin(image, label, ms = DECODE_DEADLINE_MS) {
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
-      console.warn(`[saveImage] the photo had not decoded after ${ms} ms; drawing it anyway`);
+      console.warn(`[${label}] the photo had not decoded after ${ms} ms; drawing it anyway`);
       resolve(false);
     }, ms);
     image.decode().then(() => true, () => false).then((decoded) => {

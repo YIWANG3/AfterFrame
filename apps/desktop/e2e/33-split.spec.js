@@ -299,7 +299,9 @@ test.describe("Seamless split", () => {
     expect(panels()).toEqual([]);
 
     await window.evaluate(() => window.__afterframeTest.addTextLayer("Not in the panels"));
-    await expect(window.getByTestId("split-blocked")).toHaveText("Apply or remove text, sticker and border layers before splitting.");
+    await expect(window.getByTestId("split-blocked")).toHaveText(
+      "Splitting cuts the photo only: remove text, sticker and border layers first, or save and split the saved file.",
+    );
     await expect(window.getByTestId("split-export")).toBeDisabled();
     // Off the checkbox, which keeps Enter to itself as any field does.
     await window.getByTestId("tool-split").click();

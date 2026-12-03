@@ -1,7 +1,7 @@
 import api from "../api";
-import { Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { clamp, fileName } from "../utils/format";
+import { fileName } from "../utils/format";
 import { needsOnDemandHd, useOnDemandHdPreview } from "../hooks/useOnDemandHdPreviews";
 import useRawEditSource from "../hooks/useRawEditSource";
 // AI Repaint is a feature module (features/repaint); its panel stays mounted
@@ -13,16 +13,10 @@ import TextCanvas from "./editor/TextCanvas";
 import { useFrameTool } from "./editor/state/useFrameTool";
 import { useFramePlacement } from "./editor/state/useFramePlacement";
 import { useEditorTestApi } from "./editor/editorTestApi";
-import {
-  getSourceDimensions,
-  releaseCanvasImage,
-  buildPreviewSource,
-  buildDepthMaskCanvas,
-  buildTransformedCanvas,
-  bgToCss,
-} from "./editor/render/canvasHelpers";
-import { drawLayersOnCanvas, loadLayerFonts } from "./editor/render/drawLayers";
+import { getSourceDimensions, buildTransformedCanvas, bgToCss } from "./editor/render/canvasHelpers";
+import { drawLayersOnCanvas } from "./editor/render/drawLayers";
 import { bgUsesPhoto, photoPalette, photoStyleCss } from "./editor/render/frameBackdrop";
+import { paintRoi, roiRectInS2n } from "./editor/render/roiRaster";
 import FrameBackgroundCanvas from "./editor/components/FrameBackgroundCanvas";
 import MockupCanvas from "./editor/components/MockupCanvas";
 import { mockupHidesPhoto, mockupRotation } from "./editor/render/mockupLayout";
@@ -30,7 +24,6 @@ import { templateLayoutUnit } from "./editor/render/frameRender";
 import { isUserTemplate } from "./editor/frameUserTemplates";
 import { createOverlayLayer } from "./editor/textState";
 import { isFrameLayer } from "./editor/layerStack";
-import { bakeCrop } from "./editor/render/bakeCrop";
 import EditorHeader from "./editor/components/EditorHeader";
 import EditorLoading from "./editor/components/EditorLoading";
 import ToolRail from "./editor/components/ToolRail";
@@ -51,22 +44,29 @@ import { editorToolFeatures } from "../../features/index.js";
 import { BASE_STATE, cloneState, stateEquals } from "./editor/state/editorStateModel";
 import { useEditorHistory } from "./editor/state/useEditorHistory";
 import { useEditorImage } from "./editor/state/useEditorImage";
+import { useRoiRaster } from "./editor/state/useRoiRaster";
 import { useEditorViewport } from "./editor/state/useEditorViewport";
 import { useEditorSave } from "./editor/state/useEditorSave";
 import { useCropTool } from "./editor/state/useCropTool";
 import { initialSplitState, useSplitTool } from "./editor/state/useSplitTool";
 import { canExportSplit, useSplitExport, resolveSplitOutputDir } from "./editor/state/useSplitExport";
 import { useTextTool } from "./editor/state/useTextTool";
+import { useLastTool } from "./editor/state/useLastTool";
+import {
+  baseViewFor, depthMaskGeometry, fitTransformFor, isWindowView, movesView, panViewBy, screenViewFor, shownTransformFor,
+  showsFrame, viewAfterStep, viewKind, zoomViewBy,
+} from "./editor/state/editorView";
 import { useStickerImageCache } from "./editor/state/useStickerImageCache";
 import { useDepthModel } from "./editor/state/useDepthModel";
 import { useSceneDepth } from "./editor/state/useSceneDepth";
 import { useAddToFolder } from "../hooks/useAddToFolder";
 import { usePref } from "../hooks/usePref";
 import { Z } from "../ui";
+import { POINTER_FOCUS_ATTR } from "../ui/buttonLike";
 import { LayerScope, keyPressesControl, ownsKeys, useLayer } from "../ui/layers";
 import { bool, text } from "../utils/prefs";
 import { matchShortcut } from "../shortcuts/store";
-import { shouldIgnoreKey } from "./editor/keys";
+import { enterAction, shouldIgnoreKey } from "./editor/keys";
 import {
   PANEL_WIDTH,
   PANEL_GAP,
@@ -74,38 +74,24 @@ import {
   getBasePlacement,
   getMinZoomForCrop,
   getImageRect,
-  getNormalizedCrop,
-  getOutputView,
   clampImagePlacement,
   canvasActive,
   canvasMockupAsset,
+  canvasShapeEquals,
+  displayScale,
   effectiveCanvasPad,
   hasPad,
   layersToDisplay,
   layersFromDisplay,
   foldDisplayEdits,
-  bakeLayersIntoCrop,
   IDENTITY_VIEW_TRANSFORM,
-  fitViewTransformToStage,
-  transformOutputView,
+  padEquals,
 } from "./editor/imageMath";
 import {
   isTextLayer,
   isStickerLayer,
   isOverlayLayer,
 } from "./editor/layerStack";
-
-function padEquals(a, b) {
-  const pa = { top: 0, right: 0, bottom: 0, left: 0, ...(a || {}) };
-  const pb = { top: 0, right: 0, bottom: 0, left: 0, ...(b || {}) };
-  return pa.top === pb.top && pa.right === pb.right && pa.bottom === pb.bottom && pa.left === pb.left;
-}
-
-// Margins and ratio: what changes the framed canvas's shape (and so the fit).
-function canvasShapeEquals(a, b) {
-  const m = (c) => (c?.mockup ? `${c.mockup.id}|${c.mockup.fit}|${c.mockup.rotation}|${c.mockup.layout}` : null);
-  return padEquals(a?.pad, b?.pad) && (a?.aspect ?? null) === (b?.aspect ?? null) && m(a) === m(b);
-}
 
 const SPLIT_DIR_PREF = "split.outputDir";
 const SPLIT_SUBFOLDER_PREF = "split.subfolder";
@@ -149,15 +135,12 @@ export default function EditorOverlay({
   const folderJoin = useAddToFolder({ open, collections, sourceCollectionId, onAddToCollection });
   const fileSaveFolder = api.can("fileSystem") ? folderJoin.folder : null;
   const imageCanvasRef = useRef(null);
+  const roiCanvasRef = useRef(null);
+  const roiPaintedRef = useRef(null); // what it shows, for the test api: { gradedId }
   const editorRootRef = useRef(null);
+  const panelRef = useRef(null);
   const depthOverlayCanvasRef = useRef(null);
-  const nativeSaveSourcePathRef = useRef(null);
   const quickSavePathRef = useRef(null);
-  const carryLutRef = useRef(null);
-  // Still open, for work that goes on after an await (the Text Apply waits
-  // for fonts).
-  const openRef = useRef(open);
-  openRef.current = open;
   // Set once the image scale slider has moved the photo in this gesture: its
   // release records a step only then. The slider reports a release on every
   // key up and click, Cmd and Shift included, and recording the live state
@@ -175,13 +158,11 @@ export default function EditorOverlay({
   } = useEditorHistory();
   const [spacePressed, setSpacePressed] = useState(false);
   const [viewTransform, setViewTransform] = useState(IDENTITY_VIEW_TRANSFORM);
-  const viewTransformRef = useRef(IDENTITY_VIEW_TRANSFORM);
-  viewTransformRef.current = viewTransform;
+  const [viewPanning, setViewPanning] = useState(false); // for the cursor, and what waits for its end
   const [tool, setTool] = useState("crop");
   // The two tools that edit layers on the composed canvas: Text (what is
   // written on the photo) and Frame (the frame around it).
   const layerTool = tool === "text" || tool === "frame";
-  const [message, setMessage] = useState("");
   // Split export destination: target folder (null = the original's folder)
   // and whether to create a <stem>_split subfolder inside it. Not part of the
   // undo history — a destination, not an edit. Both are remembered for the
@@ -192,13 +173,16 @@ export default function EditorOverlay({
   const [splitDirSeen, setSplitDirSeen] = useState(null);
   const splitOutputDir = splitDirPref && splitDirSeen === splitDirPref ? splitDirPref : null;
   const [compareState, setCompareState] = useState(null); // { afterPath, layout: "side"|"stack" }
+  // Stored layers ⇄ the output on screen, for the Text tool's hook: set below,
+  // once this render has derived the output.
+  const displayBasisRef = useRef(null);
   // Text tool — selection + clipboard + layer CRUD (commits into the shared
   // history via commitLayers).
   const {
     selectedIds, setSelectedIds,
     moveLayer: handleMoveLayer, deleteLayer: handleDeleteLayer,
     addTextLayer, selectLayers, copySelection, pasteClipboard, deleteSelection,
-  } = useTextTool({ layers, layersRef, commit: commitLayers });
+  } = useTextTool({ layers, layersRef, commit: commitLayers, displayBasisRef });
   // Scene-level depth: one Depth Anything V2 inference per source image,
   // cached as both an Image (for visualization) and a Canvas (for pixel reads).
   // RAW originals (.cr3/.3fr/…) can't be decoded by the renderer or sharp, so
@@ -240,34 +224,18 @@ export default function EditorOverlay({
     setToolFor(toolOwner);
     setTool("crop");
   }
-  // Per photo (keyed, so the first render of the next photo is already clean).
-  const [bakedItem, setBakedItem] = useState(null);
-  const sourceBaked = open && bakedItem === itemKey;
+  const lastToolRef = useLastTool(tool, toolOwner);
   // The LUT tool grades a RAW on its own render of it (useLutSource): once
   // the tool is opened on a RAW, that render stands in for the picture.
-  const lutSource = useLutSource({ open, active: tool === "lut", item, isRaw, available: lutAvailable, sourceBaked });
+  const lutSource = useLutSource({ open, active: tool === "lut", item, isRaw, available: lutAvailable });
   const sourceOverrideRef = useRef(null);
   sourceOverrideRef.current = lutSource.sourceOverride;
-  const resolvedSourcePath = awaitingSource ? null : (isRaw
+  const sourcePath = awaitingSource ? null : (isRaw
     ? (lutSource.sourceOverride || rawEditSource || rawHdPath || item?.image_preview_path || item?.preview_path)
     : item?.image_path) || item?.image_preview_path || item?.raw_preview_path || null;
-  // After an Apply the working picture is the baked canvas: the path it came
-  // from must not change under it (a render landing late would reload it).
-  const frozenSourceRef = useRef({ key: null, path: null });
-  const sourcePath = sourceBaked && frozenSourceRef.current.key === itemKey
-    ? frozenSourceRef.current.path
-    : resolvedSourcePath;
-  frozenSourceRef.current = { key: itemKey, path: sourcePath };
-  useEffect(() => {
-    if (!open) setBakedItem(null);
-  }, [open]);
   const saveBasePath = item?.image_path || sourcePath;
-  // Image load lives in its own hook. `setSourceImage`/`setPreviewSource` + the
-  // ref are exposed so Apply/Text-apply can promote a freshly baked canvas.
-  const {
-    sourceImage, previewSource, loadState, loadError, sourceImageRef,
-    setSourceImage, setPreviewSource,
-  } = useEditorImage({
+  // Image load lives in its own hook.
+  const { sourceImage, previewSource, loadState, loadError, sourceImageRef } = useEditorImage({
     open,
     sourcePath,
     waiting: awaitingSource,
@@ -333,9 +301,9 @@ export default function EditorOverlay({
     setSelectedIds(new Set());
     clearSceneDepth();
   }
-  // Hard reset (new image / after Apply): clear layers live; the history itself
-  // is wiped by the surrounding syncHistory([], -1) + re-seeded by the initial
-  // snapshot effect.
+  // Hard reset (new image): clear layers live; the history itself is wiped by
+  // the surrounding syncHistory([], -1) + re-seeded by the initial snapshot
+  // effect.
   function layerResetHard() {
     applyLayers([]);
     setSelectedIds(new Set());
@@ -354,15 +322,7 @@ export default function EditorOverlay({
   }
 
   function getFitTransformForState(state) {
-    if (!transformedPreview || !viewportSize || !placement) return IDENTITY_VIEW_TRANSFORM;
-    // pad=0: the output IS the photo and the crop-space placement already centers
-    // it, so the screen view transform is neutral. (Anchoring to imageRect here
-    // would fold imageZoom into the fit and shrink the photo — see review F6.)
-    if (!canvasActive(state.canvas)) return IDENTITY_VIEW_TRANSFORM;
-    const nextImageRect = getImageRect(state, transformedPreview, placement);
-    const nextCrop = getNormalizedCrop(state, nextImageRect);
-    const nextOutputView = getOutputView(state, transformedPreview, nextCrop, nextImageRect);
-    return fitViewTransformToStage(nextOutputView?.rect, viewportSize, placement);
+    return fitTransformFor(viewKind(tool, state.canvas), state, { transformedPreview, viewportSize, placement });
   }
 
   function resetViewToFit(state = editorStateRef.current) {
@@ -417,155 +377,66 @@ export default function EditorOverlay({
   // The zoom slider's gesture so far, as a step of its own: at its release,
   // and before an undo or redo that comes while it is still going (Cmd+Z
   // with an arrow key held, or the mouse still down), which would otherwise
-  // drop it and undo the step before it as well.
+  // drop it and undo the step before it as well. Before a turn or mirror too,
+  // which would be one step with it.
   function flushZoomSlider() {
     if (!zoomSliderMovedRef.current) return;
     zoomSliderMovedRef.current = false;
     commitCurrent();
   }
 
-  function handleUndo() {
+  // viewTransform isn't in the transform history: an undo or redo that crossed a
+  // border or crop change fits it again so the output stays centered (review F5).
+  function stepHistory(step) {
     flushWheelCommit?.(); // land a pending wheel edit as its own step first (F8)
     flushZoomSlider();
-    const oldCanvas = editorStateRef.current.canvas || BASE_STATE.canvas;
-    rawHandleUndo();
-    // viewTransform isn't in the transform history; refit when the undo crossed a
-    // border change so the framed view stays centered (review F5).
-    if (!canvasShapeEquals(oldCanvas, editorStateRef.current.canvas || BASE_STATE.canvas)) resetViewToFit();
+    const before = editorStateRef.current;
+    step();
+    const after = editorStateRef.current;
+    setViewTransform((current) => viewAfterStep(current, before, after, getFitTransformForState));
   }
+  const handleUndo = () => stepHistory(rawHandleUndo);
+  const handleRedo = () => stepHistory(rawHandleRedo);
 
-  function handleRedo() {
-    flushWheelCommit?.(); // F8
-    flushZoomSlider();
-    const oldCanvas = editorStateRef.current.canvas || BASE_STATE.canvas;
-    rawHandleRedo();
-    if (!canvasShapeEquals(oldCanvas, editorStateRef.current.canvas || BASE_STATE.canvas)) resetViewToFit();
-  }
-
-  // How much of the framed output must remain inside the stage when panning the
-  // view — keeps a border drag from flinging the canvas off-screen (review F5).
-  const PAN_MIN_VISIBLE = 80;
+  // A drag on the picture out of the crop tool: the view goes with it, the edit
+  // stays as it is.
   function beginOutputViewPan(event) {
     event.preventDefault();
     event.stopPropagation();
     const target = event.currentTarget;
     const startPoint = pointFromClient(event.clientX, event.clientY);
-    const startTransform = viewTransformRef.current || IDENTITY_VIEW_TRANSFORM;
-    const rect = outputRect; // untransformed output rect (viewTransform applied on top)
+    const startTransform = shownTransform;
+    const picture = { rect: baseView?.rect, viewport: viewportSize };
     target?.setPointerCapture?.(event.pointerId);
-
-    const clampPan = (x, y) => {
-      if (!rect || !viewportSize?.width) return { x, y };
-      const w = rect.width * startTransform.scale;
-      const h = rect.height * startTransform.scale;
-      const left = rect.x * startTransform.scale;
-      const top = rect.y * startTransform.scale;
-      return {
-        x: clamp(x, PAN_MIN_VISIBLE - left - w, viewportSize.width - PAN_MIN_VISIBLE - left),
-        y: clamp(y, PAN_MIN_VISIBLE - top - h, viewportSize.height - PAN_MIN_VISIBLE - top),
-      };
-    };
+    setViewPanning(true);
 
     const onMove = (moveEvent) => {
+      if (moveEvent.pointerId !== event.pointerId) return;
       const point = pointFromClient(moveEvent.clientX, moveEvent.clientY);
-      const dx = point.x - startPoint.x;
-      const dy = point.y - startPoint.y;
-      const next = clampPan(startTransform.x + dx, startTransform.y + dy);
-      setViewTransform({ ...startTransform, x: next.x, y: next.y });
+      setViewTransform(panViewBy(startTransform, point.x - startPoint.x, point.y - startPoint.y, picture));
     };
 
     const onUp = (upEvent) => {
+      if (upEvent.pointerId !== event.pointerId) return;
       if (target?.hasPointerCapture?.(upEvent.pointerId)) target.releasePointerCapture(upEvent.pointerId);
+      setViewPanning(false);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
     };
 
     window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp, { once: true });
-    window.addEventListener("pointercancel", onUp, { once: true });
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
   }
 
-
-  async function handleTextApply() {
-    flushLayerCommit();
-    const head = layersRef.current;
-    const source = sourceImageRef.current;
-    const state = editorStateRef.current;
-    const renderable = head.filter((l) => isTextLayer(l) || isStickerLayer(l) || isOverlayLayer(l));
-    if (!source || renderable.length === 0) return;
-    // Text in its own fonts, not the fallback a canvas draws while a font
-    // loads (loadLayerFonts).
-    await loadLayerFonts(renderable);
-    // While they loaded the editor may have moved on: an edit, an undo, a
-    // second Apply, another photo, closed. Bake what this Apply was for or
-    // nothing (every change of layers or state is a new snapshot).
-    if (!openRef.current || layersRef.current !== head || sourceImageRef.current !== source
-      || editorStateRef.current !== state) return;
-    const { width: sw, height: sh } = getSourceDimensions(source);
-    const composite = document.createElement("canvas");
-    composite.width = sw;
-    composite.height = sh;
-    const ctx = composite.getContext("2d");
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(source, 0, 0, sw, sh);
-
-    // Composite layers with depth-mask awareness — must match the export path
-    // in saveImage.js, otherwise Apply bakes text in front of foreground objects
-    // even when zPosition < 1 places it behind them.
-    const depthCanvas = depthFieldCanvasRef.current;
-    // Overlays resolve against the visible content rect (the crop), not the
-    // full photo — same mapping as the export path in saveImage.js, otherwise
-    // Apply-then-export and direct export bake different gradient slices.
-    const forBake = (layer) =>
-      layer.type === "overlay" && normalizedCrop ? { ...layer, overlayRect: normalizedCrop } : layer;
-    for (const layer of renderable) {
-      const useDepth = depthCanvas && layer.zPosition != null && layer.zPosition < 1;
-      if (!useDepth) {
-        drawTextLayersOnCanvas(ctx, sw, sh, [forBake(layer)]);
-        continue;
-      }
-      const tmp = document.createElement("canvas");
-      tmp.width = sw;
-      tmp.height = sh;
-      drawTextLayersOnCanvas(tmp.getContext("2d"), sw, sh, [forBake(layer)]);
-      const mask = buildDepthMaskCanvas(depthCanvas, sw, sh, layer.zPosition, depthFeather);
-      const tctx = tmp.getContext("2d");
-      tctx.globalCompositeOperation = "destination-in";
-      tctx.drawImage(mask, 0, 0);
-      ctx.drawImage(tmp, 0, 0);
-      releaseCanvasImage(mask);
-      releaseCanvasImage(tmp);
-    }
-
-    composite.naturalWidth = sw;
-    composite.naturalHeight = sh;
-    promoteBakedSource(composite, t("overlay.textApplied"));
-    layerResetHard();
+  // The same by the wheel (useViewportWheel).
+  function panView(dx, dy) {
+    setViewTransform((current) => panViewBy(current, dx, dy, { rect: baseView?.rect, viewport: viewportSize }));
   }
-
-  // A baked canvas (the crop applied, the layers burnt in) becomes the working
-  // picture: later saves start from it (the native fast path is off — the file
-  // on disk no longer matches), the history is wiped and re-seeded by the
-  // initial-snapshot effect, and the LUT, which is not baked, carries over as
-  // the first step after the base.
-  function promoteBakedSource(canvas, message) {
-    const nextPreview = buildPreviewSource(canvas);
-    const previousSource = sourceImageRef.current;
-    sourceImageRef.current = canvas;
-    setSourceImage(canvas);
-    setPreviewSource(nextPreview);
-    nativeSaveSourcePathRef.current = null;
-    carryLutRef.current = editorStateRef.current.lut;
-    setBakedItem(itemKey);
-    releaseCanvasImage(previousSource);
-    baseSnapshotRef.current = null;
-    quickSavePathRef.current = null;
-    syncHistory([], -1);
-    applyState(BASE_STATE);
-    setViewTransform(IDENTITY_VIEW_TRANSFORM); // review F4: drop the old fit
-    setMessage(message);
+  function zoomView(factor) {
+    const fitScale = getFitTransformForState(editorStateRef.current).scale;
+    setViewTransform((current) => zoomViewBy(current, factor, { rect: baseView?.rect, viewport: viewportSize, placement, fitScale }));
   }
 
   // Reset editor state for a new source image (the image load itself lives in
@@ -576,14 +447,10 @@ export default function EditorOverlay({
     if (!open || !sourcePath) return undefined;
     // A tool swapping the picture for another rendering of the same photo
     // (the LUT tool on a RAW): keep the tool, the edits and the history.
-    if (resetItemRef.current === itemKey && sourceOverrideRef.current === sourcePath) {
-      nativeSaveSourcePathRef.current = sourcePath;
-      return undefined;
-    }
+    if (resetItemRef.current === itemKey && sourceOverrideRef.current === sourcePath) return undefined;
     resetItemRef.current = itemKey;
     let active = true;
     setTool("crop");
-    setMessage("");
     setCompareState(null);
     setSplitDirSeen(null);
     const splitDir = splitDirPref;
@@ -591,7 +458,6 @@ export default function EditorOverlay({
     setDepthError(null);
     baseSnapshotRef.current = null;
     quickSavePathRef.current = null;
-    nativeSaveSourcePathRef.current = sourcePath;
     flushLayerCommit(); // drop any pending layer scrub before wiping history
     zoomSliderMovedRef.current = false; // a slider drag cut off by closing does not carry over
     syncHistory([], -1);
@@ -625,7 +491,7 @@ export default function EditorOverlay({
 
   // Viewport geometry (ref, measured size, placement, image rect, normalized
   // crop, composed output view, coord mapping).
-  const { viewportRef, viewportSize, placement, imageRect, normalizedCrop, outputView, outputRect, pointFromClient } =
+  const { viewportRef, viewportSize, placement, imageRect, normalizedCrop, outputView, pointFromClient } =
     useEditorViewport({ open, transformedPreview, editorState });
 
   // Once the preview + viewport are ready, seed the initial centered-crop
@@ -637,12 +503,6 @@ export default function EditorOverlay({
     const initial = createInitialSnapshot(viewportSize, transformedPreview);
     baseSnapshotRef.current = cloneState(initial);
     recordState(initial);
-    // An Apply re-seeds the history; the LUT chosen before it comes back as
-    // the first step after the base, so it can still be undone.
-    if (carryLutRef.current) {
-      recordState({ ...cloneState(initial), lut: carryLutRef.current });
-      carryLutRef.current = null;
-    }
   }, [placement, transformedPreview, viewportSize]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The margins as laid out: the user's, widened to the canvas ratio.
@@ -659,23 +519,24 @@ export default function EditorOverlay({
     () => layersToDisplay(layers, transformedPreview, normalizedCrop, layoutPad),
     [layers, transformedPreview, normalizedCrop, layoutPad],
   );
-  const toStorage = (dl) => foldDisplayEdits(dl, displayLayers, layers,
-    (edited) => layersFromDisplay(edited, transformedPreview, normalizedCrop, layoutPad));
+  const toDisplay = (stored) => layersToDisplay(stored, transformedPreview, normalizedCrop, layoutPad);
+  const fromDisplay = (shown) => layersFromDisplay(shown, transformedPreview, normalizedCrop, layoutPad);
+  displayBasisRef.current = { toDisplay, fromDisplay };
+  const toStorage = (dl) => foldDisplayEdits(dl, displayLayers, layers, fromDisplay);
   const applyLayersDisplay = (dl) => applyLayers(toStorage(dl));
   const commitLayersDisplay = (dl) => commitLayers(toStorage(dl));
   const commitLayersCoalescedDisplay = (dl, sig) => commitLayersCoalesced(toStorage(dl), sig);
 
-  const cropCenter = cropRect
-    ? {
-        x: cropRect.x + cropRect.width / 2,
-        y: cropRect.y + cropRect.height / 2,
-      }
-    : null;
+  // What the tool shows of the edit (editorView.js). Text, Frame and LUT show what
+  // is saved, the cropped content in its margins (LUT without the layers), through a
+  // clipping window; every other view is the plain crop-space photo.
+  const view = viewKind(tool, editorState.canvas);
+  const baseView = baseViewFor(view, outputView);
 
   // Crop / transform tool — pointer interactions + commit ops. Owns
   // activeInteraction (cursor) and the in-flight pointer/angle drag state.
-  // Text mode keeps the normal wheel zoom/pan active even with a border, so the
-  // composed view can still be inspected comfortably.
+  // The wheel works in every tool but Split: in the others it zooms the crop box
+  // and the photo too, and pans the view.
   const {
     activeInteraction,
     commitAspect, commitTransform,
@@ -686,13 +547,14 @@ export default function EditorOverlay({
   } = useCropTool({
     open: open && tool !== "split", previewSource, transformedPreview, viewportSize, placement, imageRect,
     viewportRef, editorState, editorStateRef, pointFromClient,
-    apply: applyState, record: recordState, commitCurrent, rebaseHistory,
+    apply: applyState, record: recordState, commitCurrent, rebaseHistory, layersRef,
+    view: { kind: view, pan: panView, zoom: zoomView },
   });
 
   // Seamless split tool — region interactions + aspect/count commits, recorded
   // into the same history via editorState.split (docs/split-carousel-plan.md).
   const splitTool = useSplitTool({
-    active: tool === "split", transformedPreview, placement, sourceDims: splitSourceDims,
+    active: tool === "split", transformedPreview, placement, sourceDims: splitSourceDims, normalizedCrop,
     editorState, editorStateRef, pointFromClient,
     apply: applyState, record: recordState, commitCurrent,
   });
@@ -705,31 +567,62 @@ export default function EditorOverlay({
   const viewportPointerMove = tool === "split" ? splitTool.handlePointerMove : handlePointerMove;
   const viewportPointerEnd = tool === "split" ? splitTool.handlePointerEnd : handlePointerEnd;
 
-  // The text tool with an active border renders the COMPOSED view (cropped
-  // content + margins) via a clipping window; every other view is the plain
-  // crop-space photo. The canvas element remounts when the mode flips, so the
-  // draw effect keys on it too.
-  const padActive = canvasActive(editorState.canvas);
+  // A drag on the picture, or anywhere with Space held: in the crop tool the photo
+  // moves under the box, elsewhere the view, and nothing of what is saved (Split
+  // has neither). A double click fits that view again.
+  const beginPan = view === "workspace" ? beginImagePan : movesView(view) ? beginOutputViewPan : undefined;
+  const panning = viewPanning || activeInteraction === "image-pan";
+  const photoCursor = !beginPan ? "default" : panning && !spacePressed ? "grabbing" : "grab";
+  const onPhotoDoubleClick = movesView(view) ? () => resetViewToFit() : undefined;
+
   // The camera the photo plays back on, when the frame has one.
   const mockupAsset = canvasMockupAsset(editorState.canvas);
-  const screenOutputView = layerTool ? transformOutputView(outputView, viewTransform) : outputView;
+  // Fit the view where the kind of view changes (another tool, undo past a
+  // camera) and where the picture comes back (a RAW's other rendering). While
+  // rendering: the frame's background and camera draw in effects that run before
+  // this component's, and the size the view left behind gives them can be many
+  // times the stage's.
+  const hasPicture = !!transformedPreview;
+  const fitKey = `${view}|${hasPicture}`;
+  const [fittedFor, setFittedFor] = useState(fitKey);
+  if (fittedFor !== fitKey) {
+    setFittedFor(fitKey);
+    resetViewToFit(editorState);
+  }
+  const shownTransform = shownTransformFor(view, viewTransform, baseView, viewportSize);
+  const screenOutputView = screenViewFor(view, baseView, shownTransform);
   const screenOutputRect = screenOutputView?.rect ?? null;
-  const screenImageRect = tool === "split"
-    ? (splitTool.splitImageRect || imageRect)
-    : layerTool ? (screenOutputView?.photoRect || imageRect) : imageRect;
-  const composedView = layerTool && padActive && screenOutputView ? screenOutputView : null;
-  // The two draw effects below key on presence, not identity: imageRect is a
-  // fresh object every render and composedView flips with the tool.
-  const composedActive = !!composedView;
+  const screenImageRect = (tool === "split" ? splitTool.splitImageRect : screenOutputView?.photoRect) || imageRect;
+  // What the photo turns about, the middle of the crop, where that is on screen.
+  const screenCropRect = cropRect ? screenOutputView?.contentRect : null;
+  const cropCenter = screenCropRect
+    ? { x: screenCropRect.x + screenCropRect.width / 2, y: screenCropRect.y + screenCropRect.height / 2 }
+    : null;
+  const windowView = isWindowView(view) ? screenOutputView : null;
+  const framed = showsFrame(view, editorState.canvas);
+  // On a camera's "screen" the mockup draws the photo, on its display.
+  const mockupHasPhoto = !!(framed && mockupAsset && mockupHidesPhoto(editorState.canvas.mockup));
+  // The draw effects below key on presence, not identity: imageRect is a
+  // fresh object every render and windowView flips with the tool, which mounts
+  // another canvas. They draw before the paint: that one is never seen empty.
+  const windowActive = !!windowView;
   const hasImageRect = !!imageRect;
+
+  // The part of the photo the crop keeps, sharp, over the preview: that is all of
+  // the photo at 2200 px, so a tight crop of it is soft.
+  const roiBusy = viewPanning || !!activeInteraction;
+  const { roi, frames } = useRoiRaster({
+    open, active: open && isWindowView(view) && !mockupHasPhoto, busy: roiBusy,
+    source: sourceImage, previewSource, viewTransform, quarterTurns, flipX, flipY, freeAngle, normalizedCrop,
+  });
 
   // LUT tool (docs/lut-plan.md): the graded preview is drawn over the photo
   // at the chosen strength, and the save gets the LUT as a full-size step.
   const lutTool = useLutTool({
-    open, active: tool === "lut", previewSource, transformedPreview, editorStateRef, lut: editorState.lut,
+    open, active: tool === "lut", previewSource, editorStateRef, lut: editorState.lut,
     // No thumbnails of the camera's JPEG only to throw them away.
     base: lutSource.base, baseReady: !lutSource.rendering,
-    discreteRotationDeg, flipX, flipY, sourcePath,
+    discreteRotationDeg, flipX, flipY, freeAngle, normalizedCrop, roi, roiBusy, viewTransform, sourcePath,
     apply: applyState, record: recordState, pushToast,
   });
 
@@ -746,7 +639,7 @@ export default function EditorOverlay({
   const featureTools = { lut: lutTool, sticker: stickerTool };
   const ActiveOverlay = editorToolFeatures.find((row) => row.key === tool)?.Overlay || null;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const canvas = imageCanvasRef.current;
     if (!canvas || !transformedPreview || !hasImageRect) return;
     canvas.width = transformedPreview.width;
@@ -759,12 +652,32 @@ export default function EditorOverlay({
       context.drawImage(lutTool.gradedTransformed, 0, 0);
       context.globalAlpha = 1;
     }
-  }, [transformedPreview, hasImageRect, composedActive, lutTool.shown, lutTool.gradedTransformed, lutTool.strength]);
+  }, [transformedPreview, hasImageRect, windowActive, lutTool.shown, lutTool.gradedTransformed, lutTool.strength]);
+
+  // The raster over it, and which of the two is seen, in one go: the raster as long
+  // as it is graded as the preview is, the preview wherever there is none. Under the
+  // raster the preview is hidden, or a photo that is part transparent would be there
+  // twice. Set here and not in the JSX, so that no frame shows the one of now with
+  // the pixels of before.
+  const roiGraded = lutTool.shown ? lutTool.gradedRoi : null;
+  const roiReady = !!roi && (!lutTool.shown || !!roiGraded);
+  useLayoutEffect(() => {
+    const canvas = roiCanvasRef.current;
+    const painted = !!canvas && roiReady && paintRoi(canvas, frames, roi, roiGraded?.canvas, lutTool.strength);
+    roiPaintedRef.current = painted ? { gradedId: roiGraded?.id ?? null } : null;
+    // Inherited rather than "visible": the photo's window may be hidden.
+    if (canvas) canvas.style.visibility = painted ? "" : "hidden";
+    if (imageCanvasRef.current) imageCanvasRef.current.style.visibility = painted ? "hidden" : "";
+    // Of the crop, `frames` only moves the raster (the JSX): what is drawn goes by
+    // the turns and mirrors.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roi, roiReady, roiGraded, lutTool.strength, quarterTurns, flipX, flipY, windowActive, hasImageRect]);
+  const roiRect = roi && frames && windowView ? roiRectInS2n(frames, roi.box) : null;
 
   // Paint the depth field into a display canvas with the SAME intrinsic dimensions
   // as the source canvas. This way the two canvases share identical
   // intrinsic-to-CSS scaling and stay pixel-aligned at any zoom.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!depthMapVisible) return;
     const canvas = depthOverlayCanvasRef.current;
     const depthCanvas = depthFieldCanvasRef.current;
@@ -774,26 +687,26 @@ export default function EditorOverlay({
     const ctx = canvas.getContext("2d");
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(depthCanvas, 0, 0, canvas.width, canvas.height);
-  }, [depthMapVisible, depthFieldVersion, depthFieldCanvasRef, transformedPreview, composedActive]);
+  }, [depthMapVisible, depthFieldVersion, depthFieldCanvasRef, transformedPreview, windowActive]);
 
 
   // Layers are stored in full-photo coords and converted to the current display
   // basis at render (displayLayers, below) — pad/crop changes need no imperative
   // layer remap, and undo/redo can't drift them.
 
-  // Refit the framed view when the stage or photo orientation changes under a
-  // fixed viewTransform (window resize, quarter-turn) — review F5. At pad=0
-  // getFitTransformForState is identity, so this is a no-op there.
+  // Refit when the stage or photo orientation changes under a fixed
+  // viewTransform (window resize, quarter-turn) — review F5. After
+  // useCropTool's effects, which put the crop box into the new stage. Not on
+  // every change of the crop: the wheel zooms the view by it.
   useEffect(() => {
     resetViewToFit(editorStateRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewportSize.width, viewportSize.height, discreteRotationDeg]);
+  }, [viewportSize.width, viewportSize.height, discreteRotationDeg, hasPicture]);
 
   function handleReset() {
     if (!baseSnapshotRef.current) return;
     // The crop panel's Reset is about the geometry; a chosen LUT stays.
     recordState({ ...cloneState(baseSnapshotRef.current), lut: editorStateRef.current.lut });
-    setMessage("");
   }
 
   // Save / export pipeline. buildSaveArgs assembles the full saveEditedImage
@@ -823,7 +736,6 @@ export default function EditorOverlay({
     depthFieldCanvas: depthFieldCanvasRef.current,
     depthFeather,
     drawLayersToCtx: drawTextLayersOnCanvas,
-    nativeSaveSourcePath: nativeSaveSourcePathRef.current,
     isLayerRenderable: (layer) => isTextLayer(layer) || isStickerLayer(layer) || isOverlayLayer(layer),
     gradeContent: lutTool.grader(),
   });
@@ -835,7 +747,6 @@ export default function EditorOverlay({
     onSaveComplete,
     pushToast,
     t,
-    onSaveStart: () => setMessage(""),
     joinFolder: folderJoin.joinFolder,
   });
 
@@ -846,7 +757,7 @@ export default function EditorOverlay({
   );
   const splitBlockedReason = splitBlockedBy(layers, editorState.canvas);
   const splitExport = useSplitExport({
-    saveBasePath, sourcePath, sourceImageRef, nativeSaveSourcePathRef, editorStateRef,
+    saveBasePath, sourcePath, sourceImageRef, editorStateRef,
     getGrader: lutTool.grader,
     getCount: () => splitToolRef.current.count,
     getBlockedReason: () => splitBlockedBy(currentLayerHead(), editorStateRef.current.canvas),
@@ -1033,31 +944,52 @@ export default function EditorOverlay({
   // e2e backdoor (editorTestApi.js): the handles are passed fresh each render.
   useEditorTestApi(open, {
     executeSaveRef, previewReady: !!previewSource, resetItemRef, itemKey, baseSnapshotRef, sourceImageRef,
-    addTextLayer, applyText: handleTextApply, commitLayers, loadDepthFromPath, layers, tool, setTool,
+    addTextLayer, commitLayers, loadDepthFromPath, layers, tool, setTool,
     editorState, editorStateRef, layersRef, cropRect, displayLayers, selectedIds, historyIndexRef, historyRef,
-    imageRect, screenOutputRect, screenOutputView, viewTransform, placement, viewportSize,
+    imageRect, screenOutputRect, screenOutputView, viewTransform: shownTransform, placement, viewportSize,
     commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef,
     deleteLayer: handleDeleteLayer, moveLayer: handleMoveLayer, selectLayers, undo: handleUndo, redo: handleRedo,
-    lutTool, sourcePath, imageCanvasRef,
+    lutTool, sourcePath, imageCanvasRef, roi, roiCanvasRef, roiPaintedRef, frames,
     splitToolRef, splitDestRef, splitExportingRef, splitExportRef, saveBasePath,
   });
 
-  function handleApply() {
+  // Switching tools resets the depth-map debug overlay for every tool except
+  // text (which owns the depth toggle).
+  const selectTool = (next) => {
+    setTool(next);
+    if (next !== "text") setDepthMapVisible(false);
+    // Text and Frame each edit their own layers: a selection that belongs to
+    // the other tool is dropped on the way in.
+    if (next === "text" || next === "frame") {
+      const frame = next === "frame";
+      setSelectedIds((ids) => new Set([...ids].filter((id) => isFrameLayer(layersRef.current.find((l) => l.id === id)) === frame)));
+    }
+  };
+
+  // The crop tool's Done: back to the tool from before it, Text on a photo none
+  // was used on yet. The crop stays the edit it is, to be undone from there. What
+  // is still going on becomes a step of its own first, and a drag on the crop has
+  // to end before there is a Done.
+  const focusToolRef = useRef(null);
+  function finishCrop() {
+    if (loadState !== "ready" || activeInteraction) return;
     flushLayerCommit();
-    if (!sourceImage || !cropRect || !imageRect) return;
-    const normalized = normalizedCrop;
-    if (!normalized) return;
-
-    // Re-base layers to the baked photo BEFORE the source swaps: the cropped
-    // content becomes the new full photo, so full-photo coords are re-expressed
-    // relative to the crop sub-rect (review F4). Storage has no pad → pad {}.
-    const bakedLayers = bakeLayersIntoCrop(currentLayerHead(), transformedPreview, normalized, {});
-
-    // The crop cut out of the full-resolution source becomes the working picture.
-    const cropped = bakeCrop(sourceImage, { cropRect, imageRect, discreteRotationDeg, flipX, flipY, freeAngle });
-    promoteBakedSource(cropped, t("overlay.applied"));
-    applyLayers(bakedLayers); // history was just wiped; initial-snapshot effect will record it
+    flushWheelCommit?.();
+    flushZoomSlider();
+    endAngleDrag();
+    const next = lastToolRef.current ?? "text";
+    const focused = document.activeElement;
+    if (panelRef.current?.contains(focused) && !focused.hasAttribute(POINTER_FOCUS_ATTR)) focusToolRef.current = next;
+    selectTool(next);
   }
+  // The focus the keyboard had in the crop's panel goes with it: on to the button
+  // of the tool that is next, not to the page. One the pointer left there is not
+  // where the user is (docs/focus-design.md).
+  useLayoutEffect(() => {
+    const key = focusToolRef.current;
+    focusToolRef.current = null;
+    if (key && key === tool) editorRootRef.current?.querySelector(`[data-tool="${key}"]`)?.focus();
+  }, [tool]);
 
   // A surface layer (ui/layers.js): Escape closes the editor unless a field
   // has the focus or something is open over the editor (a dialog, a picker,
@@ -1071,7 +1003,7 @@ export default function EditorOverlay({
     if (!ownsKeys(editorLayer)) return;
     if (shouldIgnoreKey(event)) return;
     // Space or Return on a button the keyboard focused presses that button:
-    // not Apply, and no hand tool. Only a button in the editor: focus left
+    // not Done, and no hand tool. Only a button in the editor: focus left
     // behind it on the page is not where the user is.
     if (keyPressesControl(event, editorRootRef.current)) return;
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
@@ -1101,9 +1033,11 @@ export default function EditorOverlay({
       return;
     }
     if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+      // Whatever the tool: a control the pointer left focused is not pressed.
       event.preventDefault();
-      if (tool !== "split") handleApply();
-      else if (splitCanExport) void splitExportRef.current?.();
+      const action = enterAction(tool, event);
+      if (action === "done") finishCrop();
+      else if (action === "export" && splitCanExport) void splitExportRef.current?.();
     }
     if (event.key === " ") {
       setSpacePressed(true);
@@ -1119,11 +1053,17 @@ export default function EditorOverlay({
     if (!open) return undefined;
     const handleKeyDown = (event) => onEditorKeyDown(event);
     const handleKeyUp = (event) => onEditorKeyUp(event);
+    // Let go of in another window, or after the editor closed, Space says nothing:
+    // it would go on moving the view, and keep the pointer from the sticker's box.
+    const releaseSpace = () => setSpacePressed(false);
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("keyup", handleKeyUp);
+    window.addEventListener("blur", releaseSpace);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
+      window.removeEventListener("blur", releaseSpace);
+      releaseSpace();
     };
   }, [open]);
 
@@ -1149,20 +1089,8 @@ export default function EditorOverlay({
     if (!showCropUi || !cropRect) return `· ${dims}`;
     const cropW = Math.round(cropRect.width * scale);
     const cropH = Math.round(cropRect.height * scale);
-    return `· ${dims} · Crop ${cropW} × ${cropH}`;
+    return `· ${dims} · ${t("overlay.tools.crop")} ${cropW} × ${cropH}`;
   })();
-  // Switching tools resets the depth-map debug overlay for every tool except
-  // text (which owns the depth toggle).
-  const selectTool = (next) => {
-    setTool(next);
-    if (next !== "text") setDepthMapVisible(false);
-    // Text and Frame each edit their own layers: a selection that belongs to
-    // the other tool is dropped on the way in.
-    if (next === "text" || next === "frame") {
-      const frame = next === "frame";
-      setSelectedIds((ids) => new Set([...ids].filter((id) => isFrameLayer(layersRef.current.find((l) => l.id === id)) === frame)));
-    }
-  };
 
   return (
     <LayerScope layer={editorLayer}>
@@ -1201,8 +1129,8 @@ export default function EditorOverlay({
         ref={viewportRef}
         data-editor-viewport="true"
         className="relative min-h-0 flex-1 overflow-hidden bg-app"
-        style={{ cursor: spacePressed && tool !== "split" ? "grab" : activeInteraction === "rotate" ? "crosshair" : activeInteraction === "image-pan" ? "grabbing" : "default" }}
-        onPointerDown={spacePressed && tool !== "split" ? beginImagePan : undefined}
+        style={{ cursor: spacePressed && beginPan ? "grab" : activeInteraction === "rotate" ? "crosshair" : panning ? "grabbing" : "default" }}
+        onPointerDown={spacePressed ? beginPan : undefined}
         onPointerMove={viewportPointerMove}
         onPointerUp={viewportPointerEnd}
         onPointerCancel={viewportPointerEnd}
@@ -1212,26 +1140,27 @@ export default function EditorOverlay({
           <EditorLoading
             previewPath={imageRect ? null : item?.preview_hd_path || item?.image_preview_hd_path || item?.image_preview_path || item?.preview_path || null}
             viewportSize={viewportSize}
-            over={imageRect}
+            over={windowView?.contentRect || screenImageRect}
             label={isRaw && awaitingSource ? t("overlay.renderingRaw")
-              : lutSource.rendering || (lutSource.sourceOverride && !sourceBaked) ? t("lut:base.rendering")
+              : lutSource.rendering || lutSource.sourceOverride ? t("lut:base.rendering")
               : t("overlay.loading")}
             hint={isRaw && awaitingSource ? t("overlay.renderingRawHint") : null}
           />
         ) : null}
-        {loadState === "error" ? <div className="absolute inset-0 grid place-items-center text-[13px] text-muted">{loadError || message || "Failed to load image"}</div> : null}
+        {loadState === "error" ? <div className="absolute inset-0 grid place-items-center text-[13px] text-muted">{loadError || t("overlay.decodeError")}</div> : null}
 
         {imageRect ? (
           <>
-            {composedView ? (
+            {windowView ? (
               <>
-                {/* Composed border view (text tool): bg-filled output canvas +
-                    a clipping window showing the CROPPED photo inset by the
-                    margins — mirrors exactly what saveImage renders. */}
-                {bgUsesPhoto(editorState.canvas?.bg) ? (
+                {/* The output (Text, Frame, LUT): a clipping window showing the
+                    CROPPED photo, with a frame inset by the margins in a
+                    bg-filled output canvas — mirrors exactly what saveImage
+                    renders. */}
+                {!framed ? null : bgUsesPhoto(editorState.canvas?.bg) ? (
                   <FrameBackgroundCanvas
-                    rect={composedView.rect}
-                    contentRect={composedView.contentRect}
+                    rect={windowView.rect}
+                    contentRect={windowView.contentRect}
                     bg={editorState.canvas?.bg}
                     photoStyle={editorState.canvas?.photo}
                     userPad={editorState.canvas?.pad}
@@ -1242,22 +1171,25 @@ export default function EditorOverlay({
                   <div
                     className="absolute"
                     style={{
-                      left: `${composedView.rect.x}px`, top: `${composedView.rect.y}px`,
-                      width: `${composedView.rect.width}px`, height: `${composedView.rect.height}px`,
+                      left: `${windowView.rect.x}px`, top: `${windowView.rect.y}px`,
+                      width: `${windowView.rect.width}px`, height: `${windowView.rect.height}px`,
                       background: bgToCss(editorState.canvas?.bg),
                     }}
                   />
                 )}
                 <div
                   className="absolute overflow-hidden"
-                  data-frame-photo="true"
+                  data-frame-photo={framed ? "true" : undefined}
                   style={{
-                    left: `${composedView.contentRect.x}px`, top: `${composedView.contentRect.y}px`,
-                    width: `${composedView.contentRect.width}px`, height: `${composedView.contentRect.height}px`,
-                    ...photoStyleCss(editorState.canvas?.photo, Math.min(composedView.contentRect.width, composedView.contentRect.height)),
-                    // On a camera's "screen" the mockup draws the photo, on its display.
-                    ...(mockupAsset && mockupHidesPhoto(editorState.canvas.mockup) ? { visibility: "hidden" } : {}),
+                    left: `${windowView.contentRect.x}px`, top: `${windowView.contentRect.y}px`,
+                    width: `${windowView.contentRect.width}px`, height: `${windowView.contentRect.height}px`,
+                    ...(framed ? photoStyleCss(editorState.canvas?.photo, Math.min(windowView.contentRect.width, windowView.contentRect.height)) : {}),
+                    ...(mockupHasPhoto ? { visibility: "hidden" } : {}),
+                    cursor: photoCursor,
                   }}
+                  // In Text and Frame the layers' canvas is over it, with its own.
+                  onPointerDown={beginPan}
+                  onDoubleClick={onPhotoDoubleClick}
                 >
                   <div
                     className="absolute inset-0"
@@ -1267,31 +1199,46 @@ export default function EditorOverlay({
                       ref={imageCanvasRef}
                       className="absolute block select-none"
                       style={{
-                        left: `${composedView.photoRect.x - composedView.contentRect.x}px`,
-                        top: `${composedView.photoRect.y - composedView.contentRect.y}px`,
-                        width: `${composedView.photoRect.width}px`,
-                        height: `${composedView.photoRect.height}px`,
+                        left: `${windowView.photoRect.x - windowView.contentRect.x}px`,
+                        top: `${windowView.photoRect.y - windowView.contentRect.y}px`,
+                        width: `${windowView.photoRect.width}px`,
+                        height: `${windowView.photoRect.height}px`,
                       }}
                     />
+                    {/* Its pixels, and whether it or the preview is seen, are the
+                        layout effect's. */}
+                    {roiRect && (
+                      <canvas
+                        ref={roiCanvasRef}
+                        data-roi="true"
+                        className="pointer-events-none absolute block select-none"
+                        style={{
+                          left: `${windowView.photoRect.x - windowView.contentRect.x + roiRect.x * windowView.photoRect.width}px`,
+                          top: `${windowView.photoRect.y - windowView.contentRect.y + roiRect.y * windowView.photoRect.height}px`,
+                          width: `${roiRect.w * windowView.photoRect.width}px`,
+                          height: `${roiRect.h * windowView.photoRect.height}px`,
+                        }}
+                      />
+                    )}
                     {depthMapVisible && depthFieldImageRef.current && (
                       <canvas
                         ref={depthOverlayCanvasRef}
                         className="pointer-events-none absolute block select-none"
                         style={{
-                          left: `${composedView.photoRect.x - composedView.contentRect.x}px`,
-                          top: `${composedView.photoRect.y - composedView.contentRect.y}px`,
-                          width: `${composedView.photoRect.width}px`,
-                          height: `${composedView.photoRect.height}px`,
+                          left: `${windowView.photoRect.x - windowView.contentRect.x}px`,
+                          top: `${windowView.photoRect.y - windowView.contentRect.y}px`,
+                          width: `${windowView.photoRect.width}px`,
+                          height: `${windowView.photoRect.height}px`,
                           opacity: 0.7,
                         }}
                       />
                     )}
                   </div>
                 </div>
-                {mockupAsset && (
+                {framed && mockupAsset && (
                   <MockupCanvas
-                    rect={composedView.rect}
-                    contentRect={composedView.contentRect}
+                    rect={windowView.rect}
+                    contentRect={windowView.contentRect}
                     spec={editorState.canvas.mockup}
                     source={transformedPreview}
                     srcRect={previewContentRect}
@@ -1318,9 +1265,10 @@ export default function EditorOverlay({
                     top: `${screenImageRect.y}px`,
                     width: `${screenImageRect.width}px`,
                     height: `${screenImageRect.height}px`,
-                    cursor: tool === "split" ? "default" : spacePressed ? "grab" : activeInteraction === "image-pan" ? "grabbing" : "grab",
+                    cursor: photoCursor,
                   }}
-                  onPointerDown={tool === "split" ? undefined : beginImagePan}
+                  onPointerDown={beginPan}
+                  onDoubleClick={onPhotoDoubleClick}
                 />
 
                 {/* Show depth map (debug overlay) — a canvas mirror of the source canvas.
@@ -1353,14 +1301,7 @@ export default function EditorOverlay({
                   selectedIds={selectedIds}
                   imageRect={screenOutputRect || screenImageRect}
                   overlayRect={screenOutputView?.contentRect || screenImageRect}
-                  depthMaskGeom={composedView ? {
-                    sx: normalizedCrop?.x ?? 0, sy: normalizedCrop?.y ?? 0,
-                    sw: normalizedCrop?.width ?? 1, sh: normalizedCrop?.height ?? 1,
-                    dx: (composedView.contentRect.x - composedView.rect.x) / composedView.rect.width,
-                    dy: (composedView.contentRect.y - composedView.rect.y) / composedView.rect.height,
-                    dw: composedView.contentRect.width / composedView.rect.width,
-                    dh: composedView.contentRect.height / composedView.rect.height,
-                  } : null}
+                  depthMaskGeom={depthMaskGeometry(windowView, normalizedCrop)}
                   onSelectionChange={setSelectedIds}
                   onLayersChange={applyLayersDisplay}
                   onLayersCommit={commitCurrent}
@@ -1371,7 +1312,7 @@ export default function EditorOverlay({
                   depthFeather={depthFeather}
                   backgroundPanRect={screenOutputView?.contentRect || screenImageRect}
                   onBackgroundPointerDown={beginOutputViewPan}
-                  onBackgroundDoubleClick={() => resetViewToFit()}
+                  onBackgroundDoubleClick={onPhotoDoubleClick}
                 />
               </div>
             )}
@@ -1379,9 +1320,13 @@ export default function EditorOverlay({
             {/* The active feature tool's canvas overlay (manifest
                 `editorTool.overlay`): today the Sticker tool's drag-to-draw
                 marquee that limits subject detection to a sub-rect when
-                VisionKit can't find the subject in the full frame. */}
+                VisionKit can't find the subject in the full frame. With Space
+                held it lets the pointer through to the photo (pointer-events is
+                inherited), which moves the view. */}
             {ActiveOverlay && imageRect && (
-              <ActiveOverlay imageRect={imageRect} tool={featureTools[tool]} />
+              <div className={spacePressed ? "pointer-events-none" : undefined} onDoubleClick={onPhotoDoubleClick}>
+                <ActiveOverlay imageRect={screenImageRect} tool={featureTools[tool]} />
+              </div>
             )}
 
             {showCropUi && (
@@ -1406,7 +1351,7 @@ export default function EditorOverlay({
 
 
         <div className="pointer-events-none absolute right-3 top-1/2 z-20 flex -translate-y-1/2 items-center gap-3">
-          <PanelChrome width={PANEL_WIDTH}>
+          <PanelChrome ref={panelRef} width={PANEL_WIDTH}>
             {tool === "crop" ? (
               <CropPanel
                 t={t}
@@ -1415,7 +1360,10 @@ export default function EditorOverlay({
                 quarterTurns={quarterTurns}
                 flipX={flipX}
                 flipY={flipY}
-                onCommitTransform={commitTransform}
+                onCommitTransform={(patch) => {
+                  flushZoomSlider(); // the turn keeps the zoom: an arrow key still held on the slider is its own step
+                  commitTransform(patch);
+                }}
                 imageZoom={imageZoom}
                 minZoom={getMinZoomForCrop(cropRect, transformedPreview, placement, freeAngle)}
                 // Live while the slider drags, one undo step when it is let
@@ -1440,8 +1388,8 @@ export default function EditorOverlay({
                 canUndo={historyIndex > 0}
                 onRedo={handleRedo}
                 canRedo={historyIndex >= 0 && historyIndex < history.length - 1}
-                onApply={handleApply}
-                canApply={loadState === "ready"}
+                onDone={finishCrop}
+                canDone={loadState === "ready"}
               />
             ) : layerTool ? (
               <TextPanel
@@ -1450,7 +1398,6 @@ export default function EditorOverlay({
                 onLayersChange={commitLayersDisplay}
                 onLayersCoalesced={commitLayersCoalescedDisplay}
                 onSelectionChange={setSelectedIds}
-                onApply={handleTextApply}
                 onReset={layerReset}
                 onUndo={handleUndo}
                 onRedo={handleRedo}
@@ -1526,6 +1473,7 @@ export default function EditorOverlay({
                   : 0}
                 onCanvasMockup={changeMockup}
                 mockupMissing={frameTool.mockupMissing}
+                styleBasis={displayScale(transformedPreview, normalizedCrop, layoutPad)}
               />
             ) : tool === "split" ? (
               <SplitPanel

@@ -16,6 +16,7 @@ import { resolveSplitOutputDir } from "./state/useSplitExport";
 import { stateEquals } from "./state/editorStateModel";
 import { layersEqual } from "./state/useEditorHistory";
 import { lastEncode } from "./render/encodeCanvas";
+import { roiRectInS2n } from "./render/roiRaster";
 import { traceNextSave } from "./render/saveImage";
 
 // An edit lands in editorStateRef / layersRef at once and in the rendered
@@ -41,6 +42,26 @@ async function renderCaughtUp(latest, caller, timeoutMs = 5000) {
     if (performance.now() > deadline) throw new Error(`${caller}: the editor had not rendered its latest state after ${timeoutMs} ms`);
     await nextTask();
   }
+}
+
+// A canvas on the page that is seen: shown, not hidden, with a size.
+function isSeen(canvas) {
+  if (!canvas?.isConnected || !canvas.width) return false;
+  const { display, visibility } = getComputedStyle(canvas);
+  const { width, height } = canvas.getBoundingClientRect();
+  return display !== "none" && visibility === "visible" && width > 0 && height > 0;
+}
+
+// The pixel at fractions of a canvas, [r, g, b, a]. Copied to a canvas of its own
+// to be read: reading one over and over would have it moved off the GPU.
+function pixelAt(canvas, fx, fy) {
+  const at = (f, size) => Math.min(size - 1, Math.max(0, Math.floor(f * size)));
+  const sample = document.createElement("canvas");
+  sample.width = 1;
+  sample.height = 1;
+  const context = sample.getContext("2d");
+  context.drawImage(canvas, at(fx, canvas.width), at(fy, canvas.height), 1, 1, 0, 0, 1, 1);
+  return [...context.getImageData(0, 0, 1, 1).data];
 }
 
 // `latest()` is the handles bag of the latest render, for a method that
@@ -87,9 +108,6 @@ function buildEditorTestApi(h, latest) {
       return [...sample.getContext("2d").getImageData(0, 0, 1, 1).data];
     },
     addTextLayer: (text) => h.addTextLayer(text),
-    // The Text panel's Apply (layers baked into the picture), on any tool:
-    // on Crop no layer is shown, so nothing has loaded their fonts.
-    applyText: () => h.applyText(),
     setTestLayers: (next) => h.commitLayers(next),
     loadTestDepth: (path) => h.loadDepthFromPath(path),
     getLayerCount: () => h.layers.length,
@@ -152,9 +170,11 @@ function buildEditorTestApi(h, latest) {
         canvasPhoto: s.canvas?.photo ?? null,
         canvasMockup: s.canvas?.mockup ?? null,
         imageRect: h.imageRect,
+        // On screen, unlike imageRect and cropRect: what the tool shows (the whole
+        // photo in Sticker and AI, the output in the others).
         outputRect: h.screenOutputRect,
         outputContentRect: h.screenOutputView?.contentRect || null,
-        viewTransform: h.viewTransform,
+        viewTransform: h.viewTransform, // as it is shown
         placement: h.placement,
         stageBounds: getStageBounds(h.viewportSize),
       };
@@ -173,10 +193,10 @@ function buildEditorTestApi(h, latest) {
     selectLayers: (ids) => h.selectLayers(ids),
     undo: () => h.undo(),
     redo: () => h.redo(),
-    // For a spec that needs what a render does between two backdoor calls:
-    // after an undo, the crop tool re-fits a turned photo only once the undone
-    // flip is rendered, so an undo and a redo with no render between leave the
-    // live zoom where the redone step put it (40-crop-mouse, Windows CI).
+    // For a spec that needs what a render does between two backdoor calls: the
+    // crop tool clamps the live state in an effect after a new placement is
+    // rendered (40-crop-mouse's smaller window), and getState()'s
+    // cropRectRendered and imageRect are the last render's (130-turn-keeps-crop).
     waitForRender: () => renderCaughtUp(latest, "waitForRender"),
     // Canvas saves encoded so far, and how the last one was: { count, path:
     // "worker" | "main" } (encodeCanvas).
@@ -190,6 +210,30 @@ function buildEditorTestApi(h, latest) {
       const x = Math.min(canvas.width - 1, Math.max(0, Math.round(fx * (canvas.width - 1))));
       const y = Math.min(canvas.height - 1, Math.max(0, Math.round(fy * (canvas.height - 1))));
       return [...canvas.getContext("2d").getImageData(x, y, 1, 1).data];
+    },
+    // The sharp raster over the preview (useRoiRaster): whether it is what is seen,
+    // going by the page, and the LUT it is drawn graded by then.
+    getRoi: () => {
+      const shown = isSeen(h.roiCanvasRef.current);
+      return {
+        shown,
+        gradedId: shown ? h.roiPaintedRef.current?.gradedId ?? null : null,
+        key: h.roi?.key ?? null,
+        box: h.roi?.box ?? null,
+        scale: h.roi?.scale ?? null,
+      };
+    },
+    // The photo's pixel that is seen at a point of the content, 0..1 across what
+    // the crop keeps: the raster's if it is seen, else the preview's. Null when
+    // neither is, and in the tools that show the whole photo.
+    sampleVisiblePixel: (fx = 0.5, fy = 0.5) => {
+      if (!h.frames) return null;
+      const [u, v] = h.frames.P("S3n", "S2n")([fx, fy]);
+      if (h.roi && isSeen(h.roiCanvasRef.current)) {
+        const rect = roiRectInS2n(h.frames, h.roi.box);
+        return pixelAt(h.roiCanvasRef.current, (u - rect.x) / rect.w, (v - rect.y) / rect.h);
+      }
+      return isSeen(h.imageCanvasRef.current) ? pixelAt(h.imageCanvasRef.current, u, v) : null;
     },
     // Split tool (read through refs so the values are always current).
     getSplitState: () => {

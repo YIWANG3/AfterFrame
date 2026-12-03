@@ -342,6 +342,7 @@ test("Settings lists the shortcuts; a key is rebound, a conflict taken over, a s
   await expect(ctx.window.getByTestId("shortcuts-settings")).toBeVisible();
   // The locked keys are listed too.
   await expect(ctx.window.locator("[data-shortcut-fixed='fixed.undo']")).toBeVisible();
+  await expect(ctx.window.locator("[data-shortcut-fixed='fixed.done']")).toContainText("Finish Crop / Export Panels");
 
   // One cap per key: macOS's symbols are icons (the character is kept for
   // screen readers), other platforms spell the key out.
