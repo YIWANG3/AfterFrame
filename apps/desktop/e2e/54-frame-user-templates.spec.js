@@ -77,6 +77,8 @@ test("a preset plus your own text saves as a template that keeps where each part
   expect(texts.map((l) => l.tokenSource?.content)).toEqual(expect.arrayContaining(["{camera_model}", "{author}"]));
   expect(JSON.stringify(saved)).not.toContain("data:");
   expect(JSON.stringify(saved)).not.toContain("On the photo");
+  // Nor which template they came from: the layers are this one's now.
+  expect(JSON.stringify(saved)).not.toMatch(/presetKey|presetId/);
   // It is first in the panel, named.
   await expect(window.locator(`[data-frame-template="${saved.id}"]`).first()).toContainText("My bar");
   await closeEditor(window);
@@ -90,6 +92,9 @@ test("the Frame and Text tools each list their own layers; the frame changes, th
   const [tpl] = await templates();
   await window.evaluate((id) => window.__afterframeTest.applyFramePreset(id), tpl.id);
   await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toContain("Canon EOS R6 Mark II");
+  // Each of its layers knows its place in the template.
+  expect((await editorState()).layers.filter((l) => l.fromPreset).map((l) => [l.presetId, l.presetKey]))
+    .toEqual(tpl.layers.map((_, i) => [tpl.id, `l${i}`]));
   // The Text tool points at the frame's items instead of listing them, and
   // leaves them alone on the canvas (shown, not pickable); its own stay live.
   await window.evaluate(() => window.__afterframeTest.setTool("text"));

@@ -3,7 +3,7 @@
 // selection via getState(), so the text-tool extraction can't change it.
 
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, waitForEditor } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor } = require("./helpers/app");
 const { captureElement, captureComposed, sampleComposedPixel } = require("./helpers/screenshot");
 const { ensureFixture } = require("./fixtures/make-fixture");
 
@@ -424,6 +424,33 @@ test.describe("Overlay coverage + multi-stop gradient", () => {
     expect(stops[1].opacity).toBeGreaterThan(0);
     expect(stops[1].opacity).toBeLessThan(0.5);
     await window.keyboard.press("Escape");
+  });
+
+  // A ratio lays a template out again on the new canvas; with only its scrim
+  // left there is nothing to lay out. The photo has a camera, so the template
+  // has a logo and a line of text to bring back if it were.
+  test("a preset cut down to its scrim: a ratio leaves the scrim alone and brings nothing back", async () => {
+    await closeEditor(window);
+    const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 })
+      .then((rows) => rows.find((r) => r.stem === "0Y1A6707-9"))); // Canon EOS R6 Mark II
+    await openEditorOn(window, row, "frame");
+    const frame = async () => (await state(window)).layers.filter((l) => l.fromPreset);
+    await window.evaluate(() => window.__afterframeTest.applyFramePreset("overlay-exif"));
+    await expect.poll(async () => (await frame()).map((l) => l.type)).toEqual(["overlay", "sticker", "text"]);
+    const [scrim, ...rest] = await frame();
+    for (const { id } of rest) {
+      await window.evaluate((i) => window.__afterframeTest.deleteLayer(i), id);
+      await expect.poll(async () => (await frame()).some((l) => l.id === id)).toBe(false);
+    }
+    await window.evaluate((id) => window.__afterframeTest.selectLayers([id]), scrim.id);
+    await window.locator('input[type="range"][min="5"][max="100"]').first().fill("60");
+    await expect.poll(async () => (await frame())[0]?.coverage).toBeCloseTo(0.6, 5);
+    const [edited] = await frame();
+    expect(edited.id).toBe(scrim.id);
+
+    await window.locator("[data-frame-aspect]").getByRole("button", { name: "1:1" }).click();
+    await expect.poll(async () => (await state(window)).canvasAspect).toBe("1:1");
+    expect(await frame()).toEqual([edited]);
   });
 });
 

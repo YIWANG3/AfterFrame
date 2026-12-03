@@ -832,7 +832,7 @@ export default function EditorOverlay({
     }
     // Apply state + layers live, then commit a single combined (atomic) entry.
     const presetOverlay = res?.scrim
-      ? createOverlayLayer({ ...res.scrim, sourceLabel: t("text.overlayLayer"), fromPreset: true })
+      ? createOverlayLayer({ ...res.scrim, sourceLabel: t("text.overlayLayer"), fromPreset: true, presetId: res.presetId, presetKey: "scrim" })
       : null;
     applyState(nextState);
     // The preset scrim used to be canvas metadata beneath every layer. Keep
@@ -865,9 +865,12 @@ export default function EditorOverlay({
   }
 
   // The template whose layers the frame has now, by the id they carry (so
-  // after an undo it is the one on screen); null when it has none.
+  // after an undo it is the one on screen); null when it has none. A built-in's
+  // scrim on its own is none: with the rest deleted (or nothing to show on a
+  // photo without EXIF), another ratio leaves it as the user has it, rather
+  // than lay the whole template out again.
   function currentPreset() {
-    const id = currentLayerHead().find((l) => l.fromPreset && l.presetId)?.presetId;
+    const id = currentLayerHead().find((l) => l.fromPreset && l.presetId && l.presetKey !== "scrim")?.presetId;
     return id ? frameToolRef.current?.templates?.find((t) => t.id === id) || null : null;
   }
 
