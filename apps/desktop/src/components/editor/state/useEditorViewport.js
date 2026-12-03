@@ -47,13 +47,12 @@ export function useEditorViewport({ open, transformedPreview, editorState }) {
   );
 
   // Composed output view (cropped content + margins) — the basis for LAYER
-  // positioning and the text tool's border rendering. rect === imageRect while
-  // pad=0.
+  // positioning and what Text, Frame and LUT show. The crop itself without
+  // margins.
   const outputView = useMemo(
     () => getOutputView(editorState, transformedPreview, normalizedCrop, imageRect),
     [editorState, transformedPreview, normalizedCrop, imageRect],
   );
-  const outputRect = outputView?.rect ?? null;
 
   function pointFromClient(clientX, clientY) {
     const viewport = viewportRef.current;
@@ -65,5 +64,5 @@ export function useEditorViewport({ open, transformedPreview, editorState }) {
     };
   }
 
-  return { viewportRef, viewportSize, placement, imageRect, normalizedCrop, outputView, outputRect, pointFromClient };
+  return { viewportRef, viewportSize, placement, imageRect, normalizedCrop, outputView, pointFromClient };
 }

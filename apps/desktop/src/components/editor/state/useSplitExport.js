@@ -2,13 +2,12 @@
 // the original, each registered as a derived version of the source asset.
 //
 // Two paths, chosen like saveImage.js:
-//  • native — the untouched source file is still on disk (no Apply yet): the
-//    main process cuts the region once and slices it (processAndSavePanels),
-//    full source resolution, EXIF carried over.
-//  • canvas — the working source is a baked canvas (after Apply), a LUT is
-//    chosen, or sharp cannot read the original (a HEIC, a PSD): slice a transformed
-//    full-resolution canvas here (graded once when there is a LUT) and save
-//    each panel blob.
+//  • native — the main process cuts the region once out of the source file
+//    and slices it (processAndSavePanels), full source resolution, EXIF
+//    carried over.
+//  • canvas — a LUT is chosen, or sharp cannot read the original (a HEIC, a
+//    PSD): slice a transformed full-resolution canvas here (graded once when
+//    there is a LUT) and save each panel blob.
 // Text/sticker/border layers are not supported (P1): the caller says why in
 // getBlockedReason, and canExportSplit keeps every way in (the button, Enter,
 // the e2e backdoor) to the same conditions.
@@ -70,7 +69,7 @@ export function splitPanelPaths(saveBasePath, outputDir, subfolder, count) {
 }
 
 export function useSplitExport({
-  saveBasePath, sourcePath, sourceImageRef, nativeSaveSourcePathRef, editorStateRef,
+  saveBasePath, sourcePath, sourceImageRef, editorStateRef,
   getGrader, getCount, getBlockedReason, pushToast, t, onSaveComplete, joinFolder,
 }) {
   const [exporting, setExporting] = useState(false);
@@ -129,15 +128,14 @@ export function useSplitExport({
     setProgress({ done: 0, total: count });
     try {
       let results = null;
-      const nativeSource = nativeSaveSourcePathRef.current;
       const grade = getGrader?.() || null; // sharp has no 3D LUT: canvas path
-      if (nativeSource && !grade && api.has("processAndSavePanels")) {
+      if (sourcePath && !grade && api.has("processAndSavePanels")) {
         // sharp cannot read every original the editor opens (a HEIC: no
         // HEVC decoder). Then the canvas path cuts the panels from the
         // picture the editor shows, as the single-image save does.
         try {
           results = await api.processAndSavePanels({
-            sourcePath: nativeSource,
+            sourcePath,
             savePaths,
             region,
             quarterTurns: s.quarterTurns,
@@ -148,7 +146,7 @@ export function useSplitExport({
           });
           setProgress({ done: count, total: count });
         } catch (nativeError) {
-          if (!canvasFallbackAllowed(nativeSource, sourceImageRef.current)) throw nativeError;
+          if (!canvasFallbackAllowed(sourcePath, sourceImageRef.current)) throw nativeError;
           console.warn("[split] sharp cannot read the original, cutting the panels on the canvas:", nativeError?.message || nativeError);
         }
       }

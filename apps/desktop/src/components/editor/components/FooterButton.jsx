@@ -1,5 +1,5 @@
-// A tool panel's footer button (Reset / Undo / Redo / Apply): an icon, a
-// label or both; `primary` is the accent-filled Apply.
+// A tool panel's footer button (Reset / Undo / Redo / Done): an icon, a
+// label or both; `primary` is the accent-filled Done.
 
 export default function FooterButton({ icon: Icon, label, onClick, disabled = false, primary = false, testId }) {
   return (

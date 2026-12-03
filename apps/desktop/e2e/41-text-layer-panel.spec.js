@@ -2,9 +2,10 @@
 // handles, inline edit) and the TextPanel controls (layer list, font
 // dropdown, stroke/shadow switches, align bar). 19-editor-layers drives the
 // stack through the backdoor; TextCanvas's pointer handlers and most of
-// TextPanel had never run under e2e (coverage report B5). Layer x/y are
-// fractions of imageRect (viewport space); the viewport's bounding box maps
-// them to page coordinates for Playwright's mouse.
+// TextPanel had never run under e2e (coverage report B5). A shown layer's x/y
+// are fractions of outputRect (viewport space), the photo or what a crop leaves
+// of it; the viewport's bounding box maps them to page coordinates for
+// Playwright's mouse.
 
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, waitForEditor } = require("./helpers/app");
@@ -34,7 +35,7 @@ async function pageCentre(id) {
   const s = await state();
   const box = await ctx.window.locator("[data-editor-viewport='true']").boundingBox();
   const d = s.displayLayers.find((l) => l.id === id);
-  return { x: box.x + s.imageRect.x + d.x * s.imageRect.width, y: box.y + s.imageRect.y + d.y * s.imageRect.height, s, box };
+  return { x: box.x + s.outputRect.x + d.x * s.outputRect.width, y: box.y + s.outputRect.y + d.y * s.outputRect.height, s, box };
 }
 
 async function drag(from, to, steps = 12) {

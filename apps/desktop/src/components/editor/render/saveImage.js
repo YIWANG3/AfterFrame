@@ -71,7 +71,6 @@ export async function saveEditedImage(ctx) {
     depthFieldCanvas,
     depthFeather,
     drawLayersToCtx,
-    nativeSaveSourcePath,
     isLayerRenderable,
     // The LUT step (docs/lut-plan.md): async (canvas) => graded canvas, or null.
     gradeContent = null,
@@ -89,10 +88,10 @@ export async function saveEditedImage(ctx) {
   // Native sharp fast-path: full source resolution, no canvas overhead. Only
   // valid when there are zero overlay layers AND no canvas margin/scrim (sharp
   // can't do the padded-canvas composite) AND no LUT (sharp has no 3D LUT).
-  if (api.has("processAndSave") && nativeSaveSourcePath && layers.length === 0 && !padActive && !canvasScrim && !gradeContent) {
+  if (api.has("processAndSave") && sourcePath && layers.length === 0 && !padActive && !canvasScrim && !gradeContent) {
     try {
       await api.processAndSave({
-        sourcePath: nativeSaveSourcePath,
+        sourcePath,
         savePath,
         quarterTurns,
         freeAngle,
@@ -122,7 +121,7 @@ export async function saveEditedImage(ctx) {
   // below would decode them again on the main thread: 140 to 160 ms for 45 MP
   // on the first save after opening. decode() does it off the main thread.
   if (typeof HTMLImageElement !== "undefined" && sourceImage instanceof HTMLImageElement) {
-    await decodeWithin(sourceImage);
+    await decodeWithin(sourceImage, "saveImage");
   }
   trace("decoded");
   // The photo region the output shows (the crop when one is active, else the
