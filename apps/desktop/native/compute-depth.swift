@@ -4,12 +4,21 @@ import Vision
 import CoreML
 import CoreImage
 import AppKit
+import ImageIO
 
 // AfterFrame depth field generator.
 // Runs Apple's CoreML Depth Anything V2 Small (F16) on an input image
 // and writes the raw 518×392 single-channel depth as an 8-bit grayscale PNG.
 // The renderer applies cut/feather/zPosition itself — this CLI is purely the
 // scene-level depth inference step.
+//
+// The depth is that of the upright photo, as the editor shows it (S1,
+// shared/editGeometry.mjs), whatever way up the file stores its pixels.
+//
+// stdout: the output path, the depth's own size ("518x392"), and
+//   AFDEPTH {"space":"S1","width":518,"height":392,"srcW":6000,"srcH":4000}
+// srcW, srcH: the whole upright photo's size. The prefix is for finding that
+// line: frameworks print to stdout too (electron/ipc/depth.js parseToolLine).
 
 func usage() -> Never {
     FileHandle.standardError.write(Data(
@@ -68,7 +77,7 @@ guard FileManager.default.fileExists(atPath: modelURL.path) else {
     exit(67)
 }
 
-// MARK: - Load model + run inference
+// MARK: - Load model
 
 // The compiled model to load: the model itself when it already is one,
 // otherwise the copy kept at --compiled-model (compiled there on first use),
@@ -99,16 +108,78 @@ func compiledModelURL() throws -> URL {
 }
 
 let visionModel: VNCoreMLModel
+let modelSide: Int  // the longer side of the picture the model takes
 do {
     let compiledURL = try compiledModelURL()
     let cfg = MLModelConfiguration()
     cfg.computeUnits = .all
     let mlModel = try MLModel(contentsOf: compiledURL, configuration: cfg)
     visionModel = try VNCoreMLModel(for: mlModel)
+    modelSide = mlModel.modelDescription.inputDescriptionsByName.values
+        .compactMap { $0.imageConstraint }
+        .map { max($0.pixelsWide, $0.pixelsHigh) }
+        .max() ?? 0
 } catch {
     FileHandle.standardError.write(Data("Model load failed: \(error.localizedDescription)\n".utf8))
     exit(68)
 }
+
+// MARK: - The upright photo
+
+// The photo the way up the editor shows it, and its full upright size. Scaled
+// down while decoding: the model sees a few hundred pixels of it.
+//
+// Image I/O turns it by its EXIF tag, or a HEIC's or AVIF's own rotation box.
+// Not a WebP: Chromium shows one as it is stored, whatever its tag says
+// (electron/ipc/renditionInfo.js).
+func uprightPhoto() throws -> (image: CGImage, width: Int, height: Int) {
+    func failure(_ message: String) -> Error {
+        NSError(domain: "compute-depth", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+    }
+    guard let source = CGImageSourceCreateWithURL(inputURL as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+        throw failure("can't open the file")
+    }
+    let index = CGImageSourceGetPrimaryImageIndex(source)
+    let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] ?? [:]
+    guard let storedW = properties[kCGImagePropertyPixelWidth] as? Int, storedW > 0,
+          let storedH = properties[kCGImagePropertyPixelHeight] as? Int, storedH > 0 else {
+        throw failure("not a picture")
+    }
+    let isWebP = CGImageSourceGetType(source) as String? == "org.webmproject.webp"
+    let tag = isWebP ? 1 : (properties[kCGImagePropertyOrientation] as? Int ?? 1)
+    let (width, height) = (5...8).contains(tag) ? (storedH, storedW) : (storedW, storedH)
+
+    // The short edge keeps twice what the bundled model's own short edge (392)
+    // needs, and at least what a chosen model takes; so a 12:1 panorama is
+    // decoded larger than 1536 px long.
+    let longEdge = max(width, height)
+    let wanted = Double(longEdge) / Double(min(width, height)) * Double(max(784, modelSide))
+    let options: [CFString: Any] = [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,  // never the small embedded one
+        kCGImageSourceCreateThumbnailWithTransform: !isWebP,
+        kCGImageSourceThumbnailMaxPixelSize: min(longEdge, Int(min(8192, max(1536, wanted.rounded(.up))))),
+        kCGImageSourceShouldCacheImmediately: true,
+    ]
+    guard let image = CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary) else {
+        throw failure("can't decode the picture")
+    }
+    // Decoded the way up the size above says, give or take rounding.
+    let scale = Double(max(image.width, image.height)) / Double(longEdge)
+    guard abs(Double(image.width) - Double(width) * scale) <= 2, abs(Double(image.height) - Double(height) * scale) <= 2 else {
+        throw failure("decoded \(image.width)x\(image.height) of a \(width)x\(height) photo")
+    }
+    return (image, width, height)
+}
+
+let photo: (image: CGImage, width: Int, height: Int)
+do {
+    photo = try uprightPhoto()
+} catch {
+    FileHandle.standardError.write(Data("Could not read \(inputPath): \(error.localizedDescription)\n".utf8))
+    exit(65)
+}
+
+// MARK: - Inference
 
 var depthPB: CVPixelBuffer?
 let request = VNCoreMLRequest(model: visionModel) { req, _ in
@@ -118,7 +189,7 @@ let request = VNCoreMLRequest(model: visionModel) { req, _ in
 }
 request.imageCropAndScaleOption = .scaleFill
 
-let handler = VNImageRequestHandler(url: inputURL, options: [:])
+let handler = VNImageRequestHandler(cgImage: photo.image, orientation: .up, options: [:])
 do {
     try handler.perform([request])
 } catch {
@@ -209,3 +280,4 @@ do {
 
 print(outputURL.path)
 print("\(dW)x\(dH)")
+print("AFDEPTH {\"space\":\"S1\",\"width\":\(dW),\"height\":\(dH),\"srcW\":\(photo.width),\"srcH\":\(photo.height)}")
