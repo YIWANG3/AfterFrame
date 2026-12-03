@@ -1,7 +1,7 @@
 // The crop panel's Reset is of what the crop panel sets: the ratio, the angle, the turns
 // and mirrors, and the crop. The margins with their background, the split and the LUT stay
 // as they are: they used to go with it, the LUT apart. It is one step, and none where there
-// is nothing to reset.
+// is nothing to reset. A scroll or a zoom that is not recorded yet is a step before it.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -285,4 +285,27 @@ test("a scroll that moved the photo just before is a step of its own, which the 
   await ctx.window.keyboard.press("ControlOrMeta+z");
   await expect.poll(async () => (await state()).historyIndex).toBe(cropped.historyIndex + 1);
   expect((await rendered()).crop).toEqual(panned.crop);
+});
+
+// The scale slider records its step when the key is let go.
+test("a zoom by an arrow key still held down is a step of its own, which the undo goes back to", async () => {
+  const cropped = await step(() => dragHandle('[data-crop-handle="se"]', -80, -60));
+  await ctx.window.getByRole("slider", { name: /image scale/i }).focus();
+  await ctx.window.keyboard.down("ArrowRight");
+  await expect.poll(async () => (await state()).imageZoom).toBeGreaterThan(cropped.imageZoom + 0.004);
+  const held = await rendered();
+  expect(held.crop.w).toBeLessThan(cropped.crop.w); // the box stays, over less of the photo
+  expect(held.historyIndex).toBe(cropped.historyIndex);
+  await button("Reset").click();
+  await expect.poll(async () => (await state()).historyIndex).toBe(cropped.historyIndex + 2);
+  await ctx.window.keyboard.up("ArrowRight");
+  const reset = await rendered();
+  expect([reset.crop, reset.imageZoom, reset.historyIndex]).toEqual([WHOLE, 1, cropped.historyIndex + 2]);
+
+  await ctx.window.evaluate(() => window.__afterframeTest.undo());
+  const undone = await rendered();
+  expect([undone.crop, undone.imageZoom, undone.historyIndex]).toEqual([held.crop, held.imageZoom, cropped.historyIndex + 1]);
+  await ctx.window.evaluate(() => window.__afterframeTest.undo());
+  const before = await rendered();
+  expect([before.crop, before.imageZoom, before.historyIndex]).toEqual([cropped.crop, cropped.imageZoom, cropped.historyIndex]);
 });
