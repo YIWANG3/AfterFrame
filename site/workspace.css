@@ -111,8 +111,9 @@ html[lang="zh-CN"] .closing h2 { padding-left: .5em; }
 /* The live demos (demo.js). The picture under each is its own first frame, so
    the app coming up over it doesn't show. */
 [data-demo] { position: relative; }
-/* The window's own corner is 26px, at the scale it's shown at. */
-[data-demo] { --radius: 19px; }
+/* The window's own corner, 26px of 1120 by 700, at whatever scale it's shown:
+   anything else isn't parallel with the sidebar's corner inside it. */
+[data-demo] { --radius: 2.3214% / 3.7143%; }
 [data-demo] .themed-shot > img { display: block; border-radius: var(--radius); box-shadow: none; filter: none; }
 .demo-frame { position: absolute; inset: 0; overflow: hidden; border-radius: var(--radius); }
 .demo-frame iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; opacity: 0; transition: opacity .12s; }
