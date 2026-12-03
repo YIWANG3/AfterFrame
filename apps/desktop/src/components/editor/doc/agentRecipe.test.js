@@ -189,10 +189,69 @@ describe("the edit_asset shorthand as a document", () => {
   });
 
   it("the margins are white unless told otherwise", async () => {
-    expect(board(docOf({})).fill).toEqual({ kind: "solid", color: "#ffffff" });
-    expect(board(docOf({ canvas: { bg: "#112233" } })).fill).toEqual({ kind: "solid", color: "#112233" });
-    expect(board(docOf({ canvas: { pad: { bottom: 0.2 } } })).size).toEqual({ mode: "hug", target: "photo", pad: { top: 0, right: 0, bottom: 0.2, left: 0 }, aspect: null });
-    expect((await todays({ canvas: { pad: { bottom: 0.2 } } })).canvasBg).toEqual({ mode: "solid", color: "#ffffff" });
+    const pad = { bottom: 0.2 };
+    expect(board(docOf({ canvas: { pad } })).fill).toEqual({ kind: "solid", color: "#ffffff" });
+    expect(board(docOf({ canvas: { pad, bg: "#112233" } })).fill).toEqual({ kind: "solid", color: "#112233" });
+    expect(board(docOf({ canvas: { pad } })).size).toEqual({ mode: "hug", target: "photo", pad: { top: 0, right: 0, bottom: 0.2, left: 0 }, aspect: null });
+    expect((await todays({ canvas: { pad } })).canvasBg).toEqual({ mode: "solid", color: "#ffffff" });
+  });
+
+  it("without margins there is no background, whatever is asked for: a free angle's corners are empty", () => {
+    for (const canvas of [{}, { bg: "#112233" }, { pad: { top: 0 }, bg: "#112233" }]) {
+      expect(board(docOf({ canvas })).fill).toBe(null);
+      const turned = docOf({ canvas, geometry: { free_angle: 5 } });
+      expect(board(turned).fill).toBe(null);
+      expect(photo(turned).geometry.overflow).toBe(true);
+    }
+  });
+
+  it("what is on the artboard is over everything on the photo, though it came first", async () => {
+    const payload = { canvas: { pad: { bottom: 0.2 } }, layers: [
+      { type: "text", text: "CAPTION", y: 1.01, size: 0.1 },
+      { type: "sticker", path: "/stickers/cat.png", y: 0.95, scale: 0.3 },
+      { type: "text", text: "over the cat", y: 0.95 },
+    ] };
+    const doc = docOf(payload);
+    // Among themselves they keep the order they came in.
+    expect(photo(doc).children.map((node) => node.id)).toEqual(["layer-1", "layer-2"]);
+    expect(around(doc).map((node) => node.id)).toEqual(["layer-0"]);
+    expect((await todays(payload)).layers.map((layer) => layer.type)).toEqual(["text", "sticker", "text"]);
+  });
+
+  it("a caption under a turned photo: in short edges, which is then the width", () => {
+    const doc = docOf({ geometry: { quarter_turns: 1 }, canvas: { pad: { bottom: 0.2 } }, layers: [{ type: "text", text: "caption", x: 0.3, y: 1.1, size: 0.05 }] });
+    sound(doc);
+    const [caption] = around(doc);
+    // 4000 × 6000, the output 4000 × 6800.
+    expect(caption.fontSize).toBeCloseTo(0.05 * 1920, 9);
+    const box = { w: measure("caption", { fontPx: 200 }) / 4000, h: (200 * 1.2) / 4000 };
+    expect(caption.place).toMatchObject({ h: { edge: "left" }, v: { edge: "bottom" } });
+    expect(caption.place.h.d).toBeCloseTo(0.3 - box.w / 2, 9);
+    expect(caption.place.v.d).toBeCloseTo((6800 - 1.1 * 6000) / 4000 - box.h / 2, 9);
+  });
+
+  it("with margins, the content ends where the photo does, on every side", () => {
+    const where = (x, y, geometry = {}) => {
+      const doc = docOf({ geometry, canvas: { pad: MARGINS }, layers: [{ type: "text", text: "a", x, y }] });
+      sound(doc);
+      return photo(doc).children.length ? "on the photo" : "around it";
+    };
+    for (const [x, y] of [[0.9, 0.5], [0.99, 0.01], [0.01, 0.99], [0, 0.5], [1, 0.5], [0.5, 0], [0.5, 1]]) expect(where(x, y), `${x} ${y}`).toBe("on the photo");
+    for (const [x, y] of [[1.01, 0.5], [-0.01, 0.5], [0.5, 1.01], [0.5, -0.01]]) expect(where(x, y), `${x} ${y}`).toBe("around it");
+    // Cropped, where the crop does.
+    expect(where(0.85, 0.5, { crop: CROP })).toBe("on the photo");
+    expect(where(0.95, 0.5, { crop: CROP })).toBe("around it");
+  });
+
+  it("a crop without a corner starts at the photo's", () => {
+    expect(photo(docOf({ geometry: { crop: { w: 0.5, h: 0.6 } } })).geometry.crop).toEqual({ cx: 0.25, cy: 0.3, w: 0.5, h: 0.6 });
+  });
+
+  it("the source: what is known of it", () => {
+    const doc = docFromAgentRecipe({}, { s1: S1, source: { assetId: "a1", path: "/Photos/IMG_42.JPG", orientation: 6 } });
+    sound(doc);
+    expect(doc.sources).toEqual({ s1: { assetId: "a1", path: "/Photos/IMG_42.JPG", rendition: "original", fingerprint: null, orientation: 6, s1Aspect: 1.5 } });
+    expect(board(doc).name).toBe("IMG_42.JPG");
   });
 
   it("is the same each time, and takes numbers written as text", () => {
@@ -201,6 +260,17 @@ describe("the edit_asset shorthand as a document", () => {
     const doc = docOf({ geometry: { quarter_turns: "1", crop: { x: "0.1", y: "0.1", w: "0.8", h: "0.8" } }, layers: [{ type: "text", text: "a", x: "0.25", y: "0.5" }] });
     sound(doc);
     expect(photo(doc).children[0].anchor).toEqual({ u: 0.5, v: 0.75 });
+
+    // The sizes too, wherever the layer is.
+    const styled = (n) => docOf({ canvas: { pad: { bottom: n(0.2) } }, layers: [0.5, 1.1].map((y) => ({
+      type: "text", text: "a", x: n(0.25), y: n(y), size: n(0.05), rotation: n(10), opacity: n(0.5),
+      outline: { width: n(3) }, glow: { radius: n(40) }, shadow: { x: n(1), y: n(2), blur: n(5) },
+    })) });
+    const written = styled(String);
+    sound(written);
+    expect(board(written).size.pad).toEqual({ top: 0, right: 0, bottom: 0.2, left: 0 });
+    expect(photo(written).children[0]).toMatchObject({ strokeWidth: 3, glowBlur: 40, shadowX: 1, shadowY: 2, shadowBlur: 5 });
+    expect(written).toEqual(styled(Number));
   });
 
   it("refuses what today's does, in the same words", async () => {

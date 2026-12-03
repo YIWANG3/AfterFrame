@@ -1,6 +1,8 @@
 // The MCP edit_asset shorthand (electron/mcp/tools/render.js) as a document.
 // The output is the one src/agent/renderBridge.js handleEdit draws from it
 // today: positions are fractions of the turned photo, text sizes of its width.
+// But for the order: what is on the artboard is over everything on the photo,
+// whichever came first, where today all layers are drawn in the order they came.
 // The layers are built there and here alike, until handleEdit draws a document
 // (agentRecipe.test.js keeps the two the same).
 
@@ -38,7 +40,8 @@ export function docFromAgentRecipe({ geometry = {}, canvas = {}, layers = [] }, 
   });
   const frames = makeFrames(given, { s1 });
   const { s2, s3 } = frames;
-  const pad = { top: canvas.pad?.top || 0, right: canvas.pad?.right || 0, bottom: canvas.pad?.bottom || 0, left: canvas.pad?.left || 0 };
+  const margin = (edge) => Number(canvas.pad?.[edge]) || 0;
+  const pad = { top: margin("top"), right: margin("right"), bottom: margin("bottom"), left: margin("left") };
   const geom = outputGeometry({ fullW: s2.w, fullH: s2.h, crop: normalizedCrop, pad });
 
   // On the photo, or on the artboard around it: a layer belongs to what its
@@ -66,7 +69,12 @@ export function docFromAgentRecipe({ geometry = {}, canvas = {}, layers = [] }, 
       children: canvas.scrim ? [scrimFrom(canvas.scrim), ...attached] : attached,
     },
     size: { pad },
-    artboard: { fill: { kind: "solid", color: canvas.bg ? String(canvas.bg) : "#ffffff" }, children: placed },
+    artboard: {
+      // Only margins have a background: without them, what the photo does not
+      // cover (a free angle's corners, a transparent picture) is empty.
+      fill: hasPad(pad) ? { kind: "solid", color: canvas.bg ? String(canvas.bg) : "#ffffff" } : null,
+      children: placed,
+    },
   });
 }
 
@@ -105,15 +113,15 @@ function layerFromSpec(spec, id, stickerSize) {
     if (spec.color) layer.fillColor = String(spec.color);
     if (spec.bold != null) Object.assign(layer, { bold: !!spec.bold, fontWeight: spec.bold ? 700 : 400 });
     if (spec.italic != null) layer.italic = !!spec.italic;
-    if (spec.outline) Object.assign(layer, { strokeEnabled: true, strokeColor: spec.outline.color || "#000000", strokeWidth: spec.outline.width ?? 2 });
+    if (spec.outline) Object.assign(layer, { strokeEnabled: true, strokeColor: spec.outline.color || "#000000", strokeWidth: Number(spec.outline.width ?? 2) });
     if (spec.glow) {
       Object.assign(layer, {
-        glow: true, glowColor: spec.glow.color || "#ffd76a", glowBlur: spec.glow.radius ?? 24, glowOpacity: percent(spec.glow.opacity, 80),
+        glow: true, glowColor: spec.glow.color || "#ffd76a", glowBlur: Number(spec.glow.radius ?? 24), glowOpacity: percent(spec.glow.opacity, 80),
       });
     }
     if (spec.shadow) {
       Object.assign(layer, {
-        shadow: true, shadowX: spec.shadow.x ?? 0, shadowY: spec.shadow.y ?? 4, shadowBlur: spec.shadow.blur ?? 8,
+        shadow: true, shadowX: Number(spec.shadow.x ?? 0), shadowY: Number(spec.shadow.y ?? 4), shadowBlur: Number(spec.shadow.blur ?? 8),
         shadowColor: spec.shadow.color || "#000000", shadowOpacity: percent(spec.shadow.opacity, 60),
       });
     }
