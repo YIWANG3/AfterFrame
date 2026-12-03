@@ -42,10 +42,10 @@ async function captureElement(app, page, locator) {
 // What the editor shows of the picture a save writes: the composed output with
 // margins, a ratio or a camera, else the crop (the whole photo without one).
 // The layers, their masks and the straightened photo are in it, which
-// sampleDisplayPixel (the photo's own canvas) has none of. For the Text and
-// Frame tools, where the output is on screen whole; deselect first, or the
-// selection's handles are in the picture too. Returns (fx, fy) => [r, g, b],
-// 0..1 across that picture.
+// sampleDisplayPixel (the photo's own canvas) has none of. For the Text, Frame
+// and LUT tools, where the output is on screen whole (LUT: without its layers);
+// deselect first, or the selection's handles are in the picture too. Returns
+// (fx, fy) => [r, g, b], 0..1 across that picture.
 async function captureComposed(app, page) {
   const view = page.locator("[data-editor-viewport]");
   const rect = await page.evaluate(() => {

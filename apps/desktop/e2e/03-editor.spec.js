@@ -42,6 +42,23 @@ test.describe("Editor functional", () => {
     await expect(window.getByText(/LAYERS/i).first()).toBeVisible();
   });
 
+  test("no tool has an Apply: the crop tool has Done, which goes back to the tool from before", async () => {
+    const apply = window.getByRole("button", { name: /^Apply$/ });
+    // Every tool this build has, with Frame right before Crop: Done goes back to it.
+    const tools = [
+      "text", ...(lacks("lut") ? [] : ["lut"]), "split", ...(lacks("stickerExtract") ? [] : ["sticker"]), "ai", "frame", "crop",
+    ];
+    for (const tool of tools) {
+      await window.getByTestId(`tool-${tool === "ai" ? "ai-repaint" : tool}`).click();
+      await expect.poll(() => window.evaluate(() => window.__afterframeTest.getState().tool)).toBe(tool);
+      await expect(window.getByTestId("crop-done")).toHaveCount(tool === "crop" ? 1 : 0);
+      await expect(apply).toHaveCount(0);
+    }
+    await window.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(window.locator("[data-frame-templates]")).toBeVisible();
+    await expect(window.getByTestId("crop-done")).toHaveCount(0);
+  });
+
   test("can switch to Sticker tool — detection and library render together", async () => {
     test.skip(lacks("stickerExtract"), "the sticker browser and tool are macOS-only for now (electron/capabilities.js)");
     await window.getByRole("button", { name: /^Sticker$/i }).first().click();

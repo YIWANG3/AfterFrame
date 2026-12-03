@@ -87,14 +87,30 @@ test.describe("Golden: crop + transform", () => {
     expect(m.height).toBe(srcH);
   });
 
-  // Unified-canvas Phase 1 guard: the layer coordinate basis (outputRect) must
-  // be byte-identical to the photo rect (imageRect) while canvas.pad is zero —
-  // otherwise the imageRect→outputRect swap silently shifts every layer.
-  test("outputRect === imageRect at pad=0 (layer basis identity)", async () => {
-    const s = await state(window);
+  // The layer coordinate basis (outputRect) is the photo rect (imageRect) on an
+  // unedited photo, so layers are shown as they are stored; with a crop it is
+  // the crop, and without margins it is never more than that.
+  test("outputRect is the photo unedited, the crop cropped, at pad=0 (layer basis)", async () => {
+    const SIDES = ["x", "y", "width", "height"];
+    const rendered = async () => {
+      await window.evaluate(() => window.__afterframeTest.waitForRender());
+      return state(window);
+    };
+    const s = await rendered();
     expect(s.imageRect).toBeTruthy();
-    expect(s.outputRect).toEqual(s.imageRect);
+    for (const side of SIDES) expect(Math.abs(s.outputRect[side] - s.imageRect[side]), side).toBeLessThan(1e-6);
+    expect(s.outputRect).toEqual(s.outputContentRect);
     expect(s.canvasPad).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
+
+    await window.evaluate(() => window.__afterframeTest.setAspect("1:1"));
+    const cropped = await rendered();
+    expect(cropped.cropRectRendered.width).toBeLessThan(cropped.imageRect.width - 10);
+    expect(cropped.outputRect).toEqual(cropped.cropRectRendered);
+    expect(cropped.outputRect).toEqual(cropped.outputContentRect);
+    expect(cropped.canvasPad).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
+
+    await window.evaluate(() => window.__afterframeTest.undo());
+    expect((await rendered()).outputRect).toEqual(s.outputRect);
   });
 
   test("rotate 90° L → dims swap + quarterTurns state; undo/redo reverts", async () => {

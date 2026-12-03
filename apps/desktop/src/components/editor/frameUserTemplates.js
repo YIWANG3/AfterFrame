@@ -18,10 +18,10 @@
 import { formatExif, resolveTokens } from "./render/frameRender";
 import { IN_MEMORY } from "./render/canvasHelpers";
 import { drawLayersOnCanvas } from "./render/drawLayers";
-import { clipToPhoto, drawCanvasBackground, drawPhotoShadow } from "./render/frameBackdrop";
+import { composeArtboard } from "./render/composeArtboard";
 import { resolveCanvasPad } from "./imageMath";
 import { mockupById, mockupImageIfLoaded } from "./mockups";
-import { drawMockup, mockupHidesPhoto, photoForMockup, withMockupFor } from "./render/mockupRender";
+import { photoForMockup, withMockupFor } from "./render/mockupRender";
 import { textForFont } from "./render/frameGlyphs";
 import { layerSize, sizeFieldsOf } from "./layerSizeFields";
 
@@ -305,26 +305,14 @@ export function renderUserTemplate({ photo: given, template: asGiven, exif, prof
   const ctx = canvas.getContext("2d", inMemory ? IN_MEMORY : undefined);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
-  const userPad = { top: 0, right: 0, bottom: 0, left: 0, ...(template.canvas?.pad || {}) };
-  const photoStyle = template.canvas?.photo || null;
-  const contentRect = { x: g.left, y: g.top, width: g.contentW, height: g.contentH };
-  drawCanvasBackground(ctx, template.canvas?.bg, {
-    W: canvas.width, H: canvas.height, source: photo, contentRect, short: g.short, photoStyle,
-    userPadPx: {
-      top: userPad.top * g.short, right: userPad.right * g.short,
-      bottom: userPad.bottom * g.short, left: userPad.left * g.short,
-    },
-  });
   const mockup = template.canvas?.mockup;
   const asset = mockup ? mockupById(mockup.id) : null;
-  if (asset) drawMockup(ctx, { asset, spec: mockup, contentRect, photo, image: mockupImageIfLoaded(mockup.id) });
-  if (!asset || !mockupHidesPhoto(mockup)) {
-    drawPhotoShadow(ctx, contentRect, photoStyle, g.short);
-    ctx.save();
-    clipToPhoto(ctx, contentRect, photoStyle, g.short);
-    ctx.drawImage(photo, g.left, g.top, g.contentW, g.contentH);
-    ctx.restore();
-  }
+  composeArtboard(ctx, {
+    W: canvas.width, H: canvas.height,
+    contentRect: { x: g.left, y: g.top, width: g.contentW, height: g.contentH }, short: g.short, photo,
+    bg: template.canvas?.bg, photoStyle: template.canvas?.photo || null,
+    mockup: asset && { asset, spec: mockup, image: mockupImageIfLoaded(mockup.id) },
+  });
   const images = new Map(stickerImages);
   const layers = layersFromTemplate(template, {
     geom: g, exif, profile, measure,

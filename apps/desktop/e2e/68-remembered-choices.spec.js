@@ -103,6 +103,48 @@ test("the next text starts with the look of the last one styled", async () => {
   await closeEditor();
 });
 
+// The panel shows a text's sizes against what the crop leaves of the photo, so
+// an undo past a crop shows other numbers for the same look. That is not a look
+// to remember: 260 would be, after the redo, on the next whole photo.
+test("an undo and a redo past a crop leave the remembered look as it was", async () => {
+  await openToolOn("text");
+  const text = await addTextWithButton();
+  expect(text.fontSize).toBeCloseTo(130, 0);
+  const size = ctx.window.locator('[data-editor-section="Font"] input[type="number"]').first();
+  const shownSize = async () => Number(await size.inputValue());
+  await expect.poll(shownSize).toBeCloseTo(130, 0);
+
+  // The box stays centred, its right edge where the pointer is: the left half.
+  await ctx.window.getByTestId("tool-crop").click();
+  const box = await ctx.window.locator("[data-editor-viewport='true']").boundingBox();
+  const { cropRectRendered: full } = await editorState();
+  const y = box.y + full.y + full.height / 2;
+  await ctx.window.mouse.move(box.x + full.x + full.width - 12, y);
+  await ctx.window.mouse.down();
+  await ctx.window.mouse.move(box.x + full.x + full.width * 0.75, y, { steps: 12 });
+  await ctx.window.mouse.up();
+  await expect.poll(async () => Math.abs((await editorState()).cropRectRendered.width / full.width - 0.5)).toBeLessThan(0.02);
+
+  // Done: back in the Text tool, the text still selected.
+  await ctx.window.getByTestId("crop-done").click();
+  await expect.poll(async () => (await editorState()).tool).toBe("text");
+  expect((await editorState()).selectedIds).toEqual([text.id]);
+  await expect.poll(async () => Math.round((await shownSize()) / 10)).toBe(26);
+  await ctx.window.keyboard.press("ControlOrMeta+z");
+  await expect.poll(shownSize).toBeCloseTo(130, 0);
+  await ctx.window.keyboard.press("ControlOrMeta+Shift+z");
+  await expect.poll(async () => Math.round((await shownSize()) / 10)).toBe(26);
+  expect((await editorState()).layers).toHaveLength(1);
+  expect((await editorState()).layers[0].fontSize).toBe(text.fontSize);
+  await closeEditor();
+
+  await openToolOn("text");
+  const next = await addTextWithButton();
+  expect(next.fontSize).toBeCloseTo(130, 0);
+  expect(next.fontFamily).toBe("Space Mono");
+  await closeEditor();
+});
+
 test("the collage keeps its canvas and export width", async () => {
   await openCollage();
   await ctx.window.getByRole("button", { name: "3:4", exact: true }).click();

@@ -114,8 +114,8 @@ describe("overlay / scrim model", () => {
 // it up for good.
 describe("decodeWithin", () => {
   it("resolves true once the image has decoded, false when the decode fails", async () => {
-    await expect(decodeWithin({ decode: () => Promise.resolve() })).resolves.toBe(true);
-    await expect(decodeWithin({ decode: () => Promise.reject(new Error("broken")) })).resolves.toBe(false);
+    await expect(decodeWithin({ decode: () => Promise.resolve() }, "test")).resolves.toBe(true);
+    await expect(decodeWithin({ decode: () => Promise.reject(new Error("broken")) }, "test")).resolves.toBe(false);
   });
 
   it("stops waiting for a decode that does not end, and says so", async () => {
@@ -123,12 +123,12 @@ describe("decodeWithin", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       let settled = null;
-      decodeWithin({ decode: () => new Promise(() => {}) }).then((decoded) => { settled = decoded; });
+      decodeWithin({ decode: () => new Promise(() => {}) }, "test").then((decoded) => { settled = decoded; });
       await vi.advanceTimersByTimeAsync(DECODE_DEADLINE_MS - 1);
       expect(settled).toBe(null);
       await vi.advanceTimersByTimeAsync(1);
       expect(settled).toBe(false);
-      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/had not decoded/));
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^\[test\] the photo had not decoded/));
     } finally {
       warn.mockRestore();
       vi.useRealTimers();

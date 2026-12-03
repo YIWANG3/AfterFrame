@@ -4,15 +4,18 @@
 // editor history through the `split` slot of the transform state.
 //
 // The region is STORED normalized to the transformed photo and displayed on a
-// zoom-free photo rect (`splitImageRect`): the crop tool's zoom/pan never
-// affects where the split region lands, and a viewport resize needs no remap.
+// zoom-free photo rect (`splitImageRect`): the whole photo is shown, and a
+// viewport resize needs no remap. The default region is made in the crop, and
+// made again for another one; a region the user dragged stays where it is, in
+// the crop or out of it.
 
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getImageRect } from "../imageMath";
 import {
   createDefaultSplitRect, denormalizeSplitRect, fitSplitRect, getSplitPanelAspect,
   moveSplitRect, normalizeSplitRect, reshapeSplitRect, resizeSplitRect, resolveSplitCount,
-  CUSTOM_SPLIT_ASPECT_KEY, SPLIT_ASPECT_KEYS, isValidCustomAspect,
+  splitCountOfRegion, splitCropBox, splitRegionBox,
+  CROP_COUNT_SLACK, CUSTOM_SPLIT_ASPECT_KEY, SPLIT_ASPECT_KEYS, isValidCustomAspect,
 } from "../splitMath";
 import { BASE_STATE, cloneState } from "./editorStateModel";
 import { readPref, writePref } from "../../../utils/prefs";
@@ -54,7 +57,7 @@ function regionIsFor(split, preview) {
 }
 
 export function useSplitTool({
-  active, transformedPreview, placement, sourceDims,
+  active, transformedPreview, placement, sourceDims, normalizedCrop,
   editorState, editorStateRef, pointFromClient,
   apply, record, commitCurrent,
 }) {
@@ -79,50 +82,89 @@ export function useSplitTool({
     return { ...splitImageRect, y: splitImageRect.y + (splitImageRect.height - height) / 2, height };
   }, [splitImageRect, sourceDims?.width, sourceDims?.height]);
 
+  const cropBox = useMemo(() => splitCropBox(normalizedCrop, bounds), [normalizedCrop, bounds]);
+
   const split = editorState.split || BASE_STATE.split;
   const freeAngle = editorState.freeAngle || 0;
   const panelAspect = getSplitPanelAspect(split.aspectKey, split.custom);
-  const count = resolveSplitCount(sourceDims?.width || transformedPreview?.width, sourceDims?.height || transformedPreview?.height, panelAspect, split.count);
-  const regionAspect = panelAspect * count;
   const rectPx = useMemo(
     () => (split.rect && bounds ? denormalizeSplitRect(split.rect, bounds) : null),
     [split.rect, bounds],
   );
+  // Whether the region is the default one, or is about to be.
+  const isDefault = split.auto || !rectPx || !regionIsFor(split, transformedPreview);
+
+  // How many panels of `aspect` go into the box: `requested`, or as many as fit.
+  function countFor(box, aspect, requested) {
+    const width = sourceDims?.width || transformedPreview?.width;
+    const height = sourceDims?.height || transformedPreview?.height;
+    if (!bounds || box === bounds) return resolveSplitCount(width, height, aspect, requested);
+    return resolveSplitCount(
+      (width * box.width) / bounds.width, (height * box.height) / bounds.height, aspect, requested, CROP_COUNT_SLACK,
+    );
+  }
+
+  const count = isDefault || split.count != null
+    ? countFor(cropBox, panelAspect, split.count)
+    : splitCountOfRegion(rectPx, panelAspect);
+  const regionAspect = panelAspect * count;
 
   // Seed the default region the first time the tool is used on this photo
-  // basis, regenerate it after a quarter turn (basis changed), and re-fit it
-  // when a straighten angle set in the crop tool pushed its extent outside (a
-  // default one is made again for the angle).
+  // basis, regenerate it after a quarter turn (basis changed) and for another
+  // crop, and re-fit it when a straighten angle set in the crop tool pushed its
+  // extent outside (a default one is made again for the angle).
   // An undo or redo can land on a step from before the region was made, or
-  // from before the photo was turned or straightened, with nothing else here
-  // changed: split.rect.
+  // from before the photo was turned, cropped or straightened, with nothing
+  // else here changed: split.rect.
   // Before paint, so no frame is drawn without the region. Live `apply`: the
   // default region is not an undoable edit.
   useLayoutEffect(() => {
     if (!active || !bounds || !transformedPreview) return;
     const s = editorStateRef.current;
     const current = s.split || BASE_STATE.split;
-    const defaultPx = createDefaultSplitRect(bounds, regionAspect, s.freeAngle || 0);
-    if (!regionIsFor(current, transformedPreview)) {
+    const angle = s.freeAngle || 0;
+    if (current.auto || !regionIsFor(current, transformedPreview)) {
       const basis = { width: transformedPreview.width, height: transformedPreview.height };
-      apply({ ...s, split: { ...current, rect: normalizeSplitRect(defaultPx, bounds), basis, auto: true } });
+      const rect = normalizeSplitRect(createDefaultSplitRect(cropBox, regionAspect, angle, bounds), bounds, angle);
+      if (regionIsFor(current, transformedPreview) && sameRegion(current.rect, rect)) return;
+      apply({ ...s, split: { ...current, rect, basis, auto: true } });
       return;
     }
+    // Half a pixel is let be at an angle, where the fit keeps 2px clear of the
+    // edge. Without one it keeps none, and a panel would reach past the photo.
     const px = denormalizeSplitRect(current.rect, bounds);
-    const fitted = current.auto ? defaultPx : fitSplitRect(px, bounds, s.freeAngle || 0);
-    if (!nearlyEqualRect(px, fitted)) {
-      apply({ ...s, split: { ...current, rect: normalizeSplitRect(fitted, bounds) } });
+    const fitted = fitSplitRect(px, bounds, angle);
+    if (!nearlyEqualRect(px, fitted, angle ? 0.5 : 1e-6)) {
+      apply({ ...s, split: { ...current, rect: normalizeSplitRect(fitted, bounds, angle) } });
     }
-  }, [active, bounds, transformedPreview, regionAspect, freeAngle, split.rect]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [active, bounds, cropBox?.x, cropBox?.y, cropBox?.width, cropBox?.height, transformedPreview, regionAspect, freeAngle, split.rect]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const countFor = (aspect, requested) => resolveSplitCount(
-    sourceDims?.width || transformedPreview?.width, sourceDims?.height || transformedPreview?.height, aspect, requested,
-  );
+  // The end of a drag does not get here once the editor is closed or another tool
+  // is picked: the viewport's pointer is the crop tool's then. What was held is let
+  // go of, or the next photo's split would be moved by the mouse with no button
+  // down, to the state the last photo's drag began in.
+  useEffect(() => {
+    if (active) return;
+    pointerStateRef.current = null;
+    setActiveInteraction(null);
+  }, [active]);
 
   function withRegion(nextSplit, nextPx) {
     const s = editorStateRef.current;
     const basis = transformedPreview ? { width: transformedPreview.width, height: transformedPreview.height } : null;
-    return { ...s, split: { ...(s.split || BASE_STATE.split), ...nextSplit, rect: normalizeSplitRect(nextPx, bounds), basis } };
+    const rect = normalizeSplitRect(nextPx, bounds, s.freeAngle || 0);
+    return { ...s, split: { ...(s.split || BASE_STATE.split), ...nextSplit, rect, basis } };
+  }
+
+  // The state with panels of another ratio or count (null = automatic): the
+  // default region made again, a dragged one reshaped where it is.
+  function reshaped(nextSplit, aspect, requested) {
+    const angle = editorStateRef.current.freeAngle || 0;
+    const box = isDefault ? cropBox : splitRegionBox(rectPx, cropBox, bounds, angle);
+    const nextAspect = aspect * countFor(box, aspect, requested);
+    return withRegion(nextSplit, isDefault
+      ? createDefaultSplitRect(box, nextAspect, angle, bounds)
+      : reshapeSplitRect(rectPx, box, nextAspect, angle, bounds));
   }
 
   // `custom` (optional { width, height }) is stored alongside; passing it with
@@ -132,26 +174,22 @@ export function useSplitTool({
     const s = editorStateRef.current;
     const nextCustom = custom || s.split?.custom || BASE_STATE.split.custom;
     const nextAspect = getSplitPanelAspect(aspectKey, nextCustom);
-    const nextCount = countFor(nextAspect, s.split?.count);
-    const px = reshapeSplitRect(rectPx, bounds, nextAspect * nextCount, s.freeAngle || 0);
-    record(withRegion({ aspectKey, custom: nextCustom }, px));
+    record(reshaped({ aspectKey, custom: nextCustom }, nextAspect, s.split?.count));
     writePref(ASPECT_PREF, { aspectKey, custom: nextCustom });
   }
 
   // `nextCount` null = back to automatic.
   function commitCount(nextCount) {
     if (!bounds) return;
-    const s = editorStateRef.current;
-    const resolved = countFor(panelAspect, nextCount);
-    const px = reshapeSplitRect(rectPx, bounds, panelAspect * resolved, s.freeAngle || 0);
-    record(withRegion({ count: nextCount == null ? null : resolved }, px));
+    const resolved = nextCount == null ? null : countFor(cropBox, panelAspect, nextCount);
+    record(reshaped({ count: resolved }, panelAspect, resolved));
   }
 
   function resetRegion() {
     if (!bounds) return;
     const s = editorStateRef.current;
-    const px = createDefaultSplitRect(bounds, regionAspect, s.freeAngle || 0);
-    record(withRegion({ auto: true }, px));
+    const nextAspect = panelAspect * countFor(cropBox, panelAspect, s.split?.count);
+    record(withRegion({ auto: true }, createDefaultSplitRect(cropBox, nextAspect, s.freeAngle || 0, bounds)));
   }
 
   function beginResize(handle, event) {
@@ -162,6 +200,7 @@ export function useSplitTool({
       mode: "split-resize",
       handle,
       pointerId: event.pointerId,
+      startPoint: pointFromClient(event.clientX, event.clientY),
       startState: cloneState(editorStateRef.current),
       startRect: rectPx,
     };
@@ -189,13 +228,23 @@ export function useSplitTool({
     if (!drag || drag.pointerId !== event.pointerId || !bounds) return;
     const point = pointFromClient(event.clientX, event.clientY);
     const angle = drag.startState.freeAngle || 0;
+    // Where it was pressed, the region is as it was: not fitted, which moves the
+    // default one of a straightened crop, and no corner at the pointer. One that
+    // is there already stays with what it is in: an undo put it back, of an edit
+    // the state it was pressed in still has.
+    if (point.x === drag.startPoint.x && point.y === drag.startPoint.y) {
+      if (!drag.moved || sameRegion(drag.startState.split.rect, editorStateRef.current.split?.rect)) return;
+      apply(drag.startState);
+      drag.moved = false;
+      return;
+    }
     const nextPx = drag.mode === "split-move"
       ? moveSplitRect(drag.startRect, bounds, point.x - drag.startPoint.x, point.y - drag.startPoint.y, angle)
       : resizeSplitRect(drag.startRect, drag.handle, point, bounds, regionAspect, angle);
     // Fitted once more: the 2px a turned region keeps clear do not shrink with
     // it, so one that had to shrink still sticks out by up to that. The effect
     // above would see to it only after the drag was recorded.
-    const nextRect = normalizeSplitRect(fitSplitRect(nextPx, bounds, angle), bounds);
+    const nextRect = normalizeSplitRect(fitSplitRect(nextPx, bounds, angle), bounds, angle);
     if (sameRegion(nextRect, editorStateRef.current.split?.rect)) return;
     drag.moved = true;
     apply({ ...drag.startState, split: { ...drag.startState.split, rect: nextRect, auto: false } });
