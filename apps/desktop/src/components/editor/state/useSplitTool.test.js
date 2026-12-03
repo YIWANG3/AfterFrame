@@ -51,8 +51,9 @@ const react = vi.hoisted(() => {
 vi.mock("react", async (original) => ({ ...(await original()), ...react.hooks }));
 
 import { getBasePlacement, getNormalizedCrop } from "../imageMath";
-import { centreTurn, cropFromScreen, panCrop, screenCrop } from "./cropGestures";
+import { carryCrop, centreTurn, cropFromScreen, panCrop, screenCrop } from "./cropGestures";
 import { BASE_STATE, cloneState, stateEquals } from "./editorStateModel";
+import { useCarriedCrop } from "./useCarriedCrop";
 import { useEditorHistory } from "./useEditorHistory";
 import { useEditorView } from "./useEditorView";
 import { useSplitTool } from "./useSplitTool";
@@ -76,28 +77,32 @@ const pointer = (x, y) => ({
 function openEditor(photo = PHOTO, viewport = VIEWPORT) {
   react.reset();
   // One object per turn, as the editor's memoised preview and placement are.
-  const views = [photo, { width: photo.height, height: photo.width }]
+  const viewsOf = (source) => [source, { width: source.height, height: source.width }]
     .map((preview) => ({ preview, placement: getBasePlacement(viewport, preview) }));
+  let source = photo;
+  let views = viewsOf(photo);
   let tool = "crop";
   let now;
   const Editor = () => {
     const history = useEditorHistory(useEditorView());
-    const { editorState, editorStateRef, apply, record, commitCurrent } = history;
+    const { editorState, editorStateRef, apply, record, commitCurrent, mapHistory } = history;
     const { preview, placement } = views[editorState.quarterTurns % 2];
+    const carried = useCarriedCrop({ previewSource: source, editorStateRef, apply, mapHistory });
     const split = useSplitTool({
-      active: tool === "split", transformedPreview: preview, placement, sourceDims: preview,
+      active: tool === "split", previewSource: source, transformedPreview: preview, placement, sourceDims: preview,
       normalizedCrop: getNormalizedCrop(editorState),
       editorState, editorStateRef, pointFromClient: (x, y) => ({ x, y }),
       apply, record, commitCurrent,
     });
-    return { ...history, split };
+    return { ...history, split, carried };
   };
   const render = () => { now = react.render(Editor); };
   const run = (act) => { act(now); render(); };
-  const seed = () => run(({ baseSnapshotRef, syncHistory, record }) => {
+  const seed = () => run(({ baseSnapshotRef, syncHistory, record, carried }) => {
     baseSnapshotRef.current = cloneState(BASE_STATE);
     syncHistory([], -1);
     record(baseSnapshotRef.current);
+    carried.begin(source);
   });
   render();
   seed();
@@ -113,6 +118,12 @@ function openEditor(photo = PHOTO, viewport = VIEWPORT) {
     // The header's "Edited".
     get edited() { return !stateEquals(now.editorState, now.baseSnapshotRef.current); },
     selectTool: (next) => { tool = next; render(); },
+    // Another rendition of the photo.
+    show(next) {
+      source = next;
+      views = viewsOf(next);
+      render();
+    },
     // The editor closed and opened on another photo: in the crop tool, seeded anew.
     openNext() {
       this.selectTool("crop");
@@ -385,6 +396,59 @@ describe("a drag of the region cut off before its end", () => {
       editor.releaseRegion();
       expect(editor.region).toEqual(left);
       expect(editor.steps).toBe(1);
+    });
+  }
+});
+
+// A RAW's embedded JPEG, and its own render of another shape.
+describe("another rendition of the photo while the region is held", () => {
+  const EMBEDDED = { width: 2200, height: 1238 };
+  const RENDER = { width: 2200, height: 1467 };
+  const SQUARE = { aspectKey: "1:1", crop: { cx: 0.4, cy: 0.5, w: 1238 / 2200, h: 1 } };
+  // Where the pointer goes: so far from where it was pressed, and where the corner is to be.
+  const PRESSES = [
+    ["the region", () => editor.pressRegion(), [[-10, 0], [-20, 0], [-30, 0]]],
+    ["a corner of it", () => editor.pressCorner(), [[500, 400], [490, 390], [480, 380]]],
+  ];
+  beforeEach(() => {
+    editor = openEditor(EMBEDDED);
+    editor.record(SQUARE);
+    editor.selectTool("split");
+    editor.setCount(1);
+  });
+
+  for (const [what, press, path] of PRESSES) {
+    it(`${what}: let go of, in the crop as it is on that`, () => {
+      const carried = carryCrop({ ...BASE_STATE, ...SQUARE }, EMBEDDED, RENDER, true);
+      const before = editor.region;
+      press();
+      editor.moveRegion(...path[0]);
+      expect(editor.region).not.toEqual(before);
+      editor.show(RENDER);
+      const region = editor.region;
+      expect(editor.state.split).toMatchObject({ auto: true, basis: RENDER });
+      for (const to of path.slice(1)) {
+        editor.moveRegion(...to);
+        expect(editor.held).toBe(null);
+        expect([editor.state.crop, editor.region]).toEqual([carried.crop, region]);
+      }
+      editor.releaseRegion();
+      expect((editor.state.crop.w * RENDER.width) / (editor.state.crop.h * RENDER.height)).toBeCloseTo(1, 9);
+      expect([editor.step, editor.steps]).toEqual([2, 3]);
+      // The next drag is one.
+      editor.dragRegion(5);
+      expect([editor.step, editor.steps]).toEqual([3, 4]);
+    });
+
+    it(`${what}, of the same size: the drag goes on`, () => {
+      press();
+      editor.moveRegion(...path[0]);
+      editor.show({ ...EMBEDDED });
+      const region = editor.region;
+      editor.moveRegion(...path[1]);
+      expect(editor.region).not.toEqual(region);
+      editor.releaseRegion();
+      expect([editor.step, editor.steps]).toEqual([3, 4]);
     });
   }
 });

@@ -113,7 +113,9 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
     show(RENDER);
     const before = steps();
     for (const go of ["undo", "redo", "undo"]) act(() => result[go]());
+    const { history } = result;
     show({ ...RENDER });
+    expect(result.history).toBe(history);
     expect(steps()).toEqual(before);
     expect(result.editorState).toEqual(before[1]);
   });

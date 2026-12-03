@@ -11,6 +11,7 @@ import { getContentDims, transformOutputView } from "../imageMath";
 import { recorder } from "../render/testing/recordingContext";
 import { BASE_STATE } from "../state/editorStateModel";
 import { fitTransformFor } from "../state/editorView";
+import { useArtboardFit } from "../state/useArtboardFit";
 import { useEditorViewport } from "../state/useEditorViewport";
 import { usePlainPreview } from "../state/usePlainPreview";
 import ArtboardCanvas from "./ArtboardCanvas";
@@ -47,9 +48,10 @@ function Editor({ size, base, state }) {
   });
   useEffect(() => resized([{ contentRect: size }]), [size]);
   const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
-  useEffect(() => {
-    setView(fitTransformFor("artboard", state, { transformedPreview: base, viewportSize, placement }));
-  }, [viewportSize]); // eslint-disable-line react-hooks/exhaustive-deps
+  useArtboardFit({
+    kind: "artboard", hasPicture: true, viewportSize, rotation: 0, editorState: state, editorStateRef: { current: state },
+    fit: (next) => setView(fitTransformFor("artboard", next, { transformedPreview: base, viewportSize, placement })),
+  });
   const plain = usePlainPreview({ open: true, base, gradeCurrent: true, crop, freeAngle: 0 });
   const shown = outputView && transformOutputView(outputView, view);
   return (

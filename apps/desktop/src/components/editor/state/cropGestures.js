@@ -102,13 +102,14 @@ function clampPx(px, preview) {
 }
 
 // What a gesture comes to, in the photo. What it did not change is as it was, to the
-// bit: a crop pressed and let go of is no edit.
-function land(start, px, preview) {
+// bit: a crop pressed and let go of is no edit. And what it has brought back is as it
+// was, where it goes on from `start` and began at `from`.
+function land(start, px, preview, from = start) {
   const held = clampPx(px, preview);
   const to = cropFromScreen(held, preview, HOME);
   const crop = {};
-  for (const key of Object.keys(to)) crop[key] = near(to[key], start.crop[key]) ? start.crop[key] : to[key];
-  const zoom = near(held.imageZoom / start.zoom, 1) ? start.zoom : held.imageZoom;
+  for (const key of Object.keys(to)) crop[key] = snapped(snapped(to[key], from.crop[key]), start.crop[key]);
+  const zoom = [start, from].find((edit) => near(held.imageZoom / edit.zoom, 1))?.zoom ?? held.imageZoom;
   const same = cropEquals(crop, start.crop);
   return same && zoom === start.zoom ? start : { ...start, crop: same ? start.crop : crop, zoom };
 }
@@ -147,8 +148,10 @@ export function resizeCrop(start, handle, point, aspectKey, preview, placement) 
 }
 
 // The crop panel's zoom: of the photo under a box that stays as it is on the stage.
-export function zoomCrop(start, zoom, preview) {
-  return land(start, { ...screenCrop(start, preview, HOME), imageZoom: zoom }, preview);
+// `from`: where its slider was taken hold of. It goes on from where it is (`edit`), and
+// back where it began nothing has changed.
+export function zoomCrop(edit, zoom, preview, from = edit) {
+  return land(edit, { ...screenCrop(edit, preview, HOME), imageZoom: zoom }, preview, from);
 }
 
 // The smallest one there is.
@@ -183,7 +186,7 @@ export function wheelZoom({ crop, zoom }, factor, preview, { fitScale }) {
 // Of the editor's state and the crop tool's zoom: { state, zoom } with `patch`
 // applied. `source` is the preview's size as it is not turned.
 
-function turnedSize(state, source) {
+export function turnedSize(state, source) {
   const { w, h } = d4Dims(d4FromLegacy(state), source.width, source.height);
   return { width: w, height: h };
 }
@@ -229,7 +232,8 @@ export function keepTurn({ state, zoom }, patch, source, viewport) {
   );
   const { cropRect } = screenCrop({ crop, zoom }, preview, getBasePlacement(viewport, preview));
   const refit = swaps ? refitFactor(cropRect, zoom, viewport) : 1;
-  const to = settle({ crop, zoom: zoom * refit, angle: next.freeAngle }, preview);
+  // Multiplied back, the factor up to the largest zoom can be a bit past it.
+  const to = settle({ crop, zoom: Math.min(zoom * refit, MAX_IMAGE_ZOOM), angle: next.freeAngle }, preview);
   return {
     state: {
       ...next,
@@ -251,14 +255,19 @@ export function keepTurn({ state, zoom }, patch, source, viewport) {
 export function carryCrop(state, from, to, first) {
   const was = turnedSize(state, from);
   const preview = turnedSize(state, to);
-  if (Math.abs((was.width / was.height) / (preview.width / preview.height) - 1) < 0.005) return state;
-  // Px of `to` to a px of `from`, the middle of one on the middle of the other.
-  const scale = first
-    ? Math.min(preview.width / was.width, preview.height / was.height)
-    : 1 / Math.min(was.width / preview.width, was.height / preview.height);
-  const x = (was.width * scale) / preview.width;
-  const y = (was.height * scale) / preview.height;
   const { cx, cy, w, h } = state.crop;
-  const crop = { cx: 0.5 + (cx - 0.5) * x, cy: 0.5 + (cy - 0.5) * y, w: w * x, h: h * y };
-  return { ...state, crop: settle({ crop, zoom: 1, angle: state.freeAngle }, preview).crop };
+  let { crop } = state;
+  // As good as the same shape, the fractions are the same ones. At an angle they can
+  // still reach past the edge of it.
+  if (Math.abs((was.width / was.height) / (preview.width / preview.height) - 1) >= 0.005) {
+    // Px of `to` to a px of `from`, the middle of one on the middle of the other.
+    const scale = first
+      ? Math.min(preview.width / was.width, preview.height / was.height)
+      : 1 / Math.min(was.width / preview.width, was.height / preview.height);
+    const x = (was.width * scale) / preview.width;
+    const y = (was.height * scale) / preview.height;
+    crop = { cx: 0.5 + (cx - 0.5) * x, cy: 0.5 + (cy - 0.5) * y, w: w * x, h: h * y };
+  }
+  crop = settle({ crop, zoom: 1, angle: state.freeAngle }, preview).crop;
+  return crop === state.crop ? state : { ...state, crop };
 }

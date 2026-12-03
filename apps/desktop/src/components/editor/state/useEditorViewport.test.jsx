@@ -75,6 +75,25 @@ it("another window moves it on the stage, and none of the crop", () => {
   expect(result.normalizedCrop).toBe(normalizedCrop);
 });
 
+it("another margin, ratio, angle or crop moves what is shown of it", () => {
+  show({ kind: "artboard" });
+  measure(SIZE);
+  const placement = getBasePlacement(SIZE, PREVIEW);
+  let state = STATE;
+  for (const patch of [
+    { canvas: { ...STATE.canvas, pad: PAD } }, { canvas: { ...STATE.canvas, aspect: "9:16" } },
+    // At an angle a long box may be longer than the photo is wide, upright it is not.
+    { crop: { cx: 0.5, cy: 0.5, w: 1.1, h: 0.1 } }, { freeAngle: 30 }, { crop: STATE.crop },
+  ]) {
+    const before = placeEdit(state, 1, PREVIEW, placement);
+    state = { ...state, ...patch };
+    show({ kind: "artboard", editorState: state });
+    const { cropRect, imageRect, outputView } = result;
+    expect({ cropRect, imageRect, outputView }).toEqual(placeEdit(state, 1, PREVIEW, placement));
+    expect(outputView).not.toEqual(before.outputView);
+  }
+});
+
 describe("the crop's fractions are the same ones", () => {
   it("for another margin, LUT or turn with the same crop; and others for another crop or angle", () => {
     show();

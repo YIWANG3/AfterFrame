@@ -8,8 +8,9 @@
 // (drives cursor), `pointerStateRef` (in-flight drag), and `angleDragStartRef`.
 
 import { useEffect, useRef, useState } from "react";
+import { getBasePlacement } from "../imageMath";
 import {
-  aspectCrop, centreTurn, editOf, keepTurn, panCrop, resizeCrop, straighten, zoomCrop,
+  aspectCrop, centreTurn, editOf, keepTurn, panCrop, resizeCrop, straighten, turnedSize, zoomCrop,
 } from "./cropGestures";
 import { cloneState, stateEquals } from "./editorStateModel";
 import { useViewportWheel } from "./useViewportWheel";
@@ -25,7 +26,7 @@ export function useCropTool({
 
   const currentEdit = () => editOf(editorStateRef.current, cropViewRef.current);
   // What a gesture came to, in the rest of the state it goes with.
-  const put = (write, state, { crop, zoom, angle }) => write({ ...state, crop, freeAngle: angle }, { zoom });
+  const put = (write, state, { crop, zoom, angle }, more) => write({ ...state, crop, freeAngle: angle }, { zoom, ...more });
 
   function commitAspect(aspectKey) {
     if (!transformedPreview || !placement) return;
@@ -53,6 +54,7 @@ export function useCropTool({
     pointerStateRef.current = {
       mode,
       pointerId: event.pointerId,
+      source: previewSource,
       state: cloneState(editorStateRef.current),
       edit: currentEdit(),
       ...more,
@@ -74,9 +76,22 @@ export function useCropTool({
     const drag = pointerStateRef.current;
     if (!drag || drag.pointerId !== event.pointerId || !placement) return;
     const point = pointFromClient(event.clientX, event.clientY);
+    // Another rendition of the photo came in the middle of it: the crop it began with is
+    // in fractions of the one before. It goes on from the crop carried over to this one
+    // (useCarriedCrop).
+    if (drag.source !== previewSource) {
+      Object.assign(drag, {
+        source: previewSource, state: cloneState(editorStateRef.current), edit: currentEdit(), point, carried: true,
+      });
+    }
+    // On the photo as the drag has it turned: an undo in the middle of it can show it
+    // turned otherwise.
+    const preview = turnedSize(drag.state, previewSource);
+    const placed = getBasePlacement(viewportSize, preview);
     put(apply, drag.state, drag.mode === "image-pan"
-      ? panCrop(drag.edit, point.x - drag.point.x, point.y - drag.point.y, transformedPreview, placement)
-      : resizeCrop(drag.edit, drag.handle, point, drag.state.aspectKey, transformedPreview, placement));
+      ? panCrop(drag.edit, point.x - drag.point.x, point.y - drag.point.y, preview, placed)
+      : resizeCrop(drag.edit, drag.handle, point, drag.state.aspectKey, preview, placed), { stash: !drag.moved });
+    drag.moved = true;
   }
 
   function handlePointerEnd(event) {
@@ -87,7 +102,7 @@ export function useCropTool({
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
-    if (!stateEquals(drag.state, editorStateRef.current)) commitCurrent();
+    if (drag.carried || !stateEquals(drag.state, editorStateRef.current)) commitCurrent();
   }
 
   // The end of a drag does not get here once the editor is closed, or in Split,
@@ -131,10 +146,11 @@ export function useCropTool({
     angleDragStartRef.current = null;
   }
 
-  // The crop panel's zoom slider, live: its release is the caller's to record.
-  function updateZoom(zoom) {
+  // The crop panel's zoom slider, live: its release is the caller's to record. `from` is
+  // the edit it began on.
+  function updateZoom(zoom, from) {
     if (!placement) return;
-    put(apply, editorStateRef.current, zoomCrop(currentEdit(), zoom, transformedPreview));
+    put(apply, editorStateRef.current, zoomCrop(currentEdit(), zoom, transformedPreview, from));
   }
 
   return {

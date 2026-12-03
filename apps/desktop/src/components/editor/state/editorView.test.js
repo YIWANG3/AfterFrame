@@ -28,6 +28,19 @@ const outputOf = (state, zoom = 1) => placeEdit(state, zoom, transformedPreview,
 const LEFT_HALF = { x: 0, y: 0, width: 0.5, height: 1 };
 const WHOLE = { x: 0, y: 0, width: 1, height: 1 };
 
+describe("the edit on the stage", () => {
+  // The ratio is of the crop and its margins, not of the photo's.
+  it("in a canvas of a ratio has margins that make the crop's output that ratio", () => {
+    for (const [aspect, ratio] of [["1:1", 1], ["9:16", 9 / 16], ["4:5", 4 / 5]]) {
+      for (const box of [WHOLE, LEFT_HALF, { x: 0.2, y: 0.1, width: 0.7, height: 0.2 }]) {
+        const { rect, contentRect } = outputOf(cropped(box, { ...FRAMED, aspect }));
+        expect(contentRect.width / contentRect.height).toBeCloseTo((box.width * 1600) / (box.height * 1000), 9);
+        expect(rect.width / rect.height, aspect).toBeCloseTo(ratio, 2);
+      }
+    }
+  });
+});
+
 describe("what each tool shows", () => {
   it("crop, split, sticker and AI show the whole photo", () => {
     expect(["crop", "split", "sticker", "ai"].map(viewKind)).toEqual(["workspace", "split", "browse", "browse"]);

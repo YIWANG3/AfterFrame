@@ -61,6 +61,7 @@ import {
   showsFrame, viewAfterStep, viewKind, zoomViewBy,
 } from "./editor/state/editorView";
 import { editOf, minZoomOf } from "./editor/state/cropGestures";
+import { useArtboardFit } from "./editor/state/useArtboardFit";
 import { useCarriedCrop } from "./editor/state/useCarriedCrop";
 import { useStickerImageCache } from "./editor/state/useStickerImageCache";
 import { useDepthModel } from "./editor/state/useDepthModel";
@@ -131,11 +132,11 @@ export default function EditorOverlay({
   const panelRef = useRef(null);
   const depthOverlayCanvasRef = useRef(null);
   const quickSavePathRef = useRef(null);
-  // Set once the image scale slider has moved the photo in this gesture: its
-  // release records a step only then. The slider reports a release on every
-  // key up and click, Cmd and Shift included, and recording the live state
-  // there could cut off the redo steps.
-  const zoomSliderMovedRef = useRef(false);
+  // The edit (cropGestures.editOf) the image scale slider began on, once it has moved
+  // the photo in this gesture: its release records a step only then. The slider reports
+  // a release on every key up and click, Cmd and Shift included, and recording the live
+  // state there could cut off the redo steps.
+  const zoomSliderFromRef = useRef(null);
   const bgLiveRef = useRef(false); // a slider shows a background that is no step yet
   // How the edit is looked at, which is no part of it.
   const editorView = useEditorView();
@@ -378,8 +379,8 @@ export default function EditorOverlay({
   // drop it and undo the step before it as well. Before a turn or mirror too,
   // which would be one step with it.
   function flushZoomSlider() {
-    if (!zoomSliderMovedRef.current) return;
-    zoomSliderMovedRef.current = false;
+    if (!zoomSliderFromRef.current) return;
+    zoomSliderFromRef.current = null;
     commitCurrent();
   }
 
@@ -466,7 +467,7 @@ export default function EditorOverlay({
     baseSnapshotRef.current = null;
     quickSavePathRef.current = null;
     flushLayerCommit(); // drop any pending layer scrub before wiping history
-    zoomSliderMovedRef.current = false; // a slider drag cut off by closing does not carry over
+    zoomSliderFromRef.current = null; // a slider drag cut off by closing does not carry over
     bgLiveRef.current = false;
     carriedCrop.end();
     syncHistory([], -1);
@@ -529,8 +530,8 @@ export default function EditorOverlay({
 
   // Crop / transform tool — pointer interactions + commit ops. Owns
   // activeInteraction (cursor) and the in-flight pointer/angle drag state.
-  // The wheel works in every tool but Split: in the others it zooms and pans the
-  // view of that tool.
+  // The wheel works in every tool but Split. A sideways one in the crop tool pans the
+  // photo under the box, which is an edit; the rest is the view's alone.
   const {
     activeInteraction,
     commitAspect, commitTransform,
@@ -549,7 +550,7 @@ export default function EditorOverlay({
   // Seamless split tool — region interactions + aspect/count commits, recorded
   // into the same history via editorState.split (docs/split-carousel-plan.md).
   const splitTool = useSplitTool({
-    active: tool === "split", transformedPreview, placement, sourceDims: splitSourceDims, normalizedCrop,
+    active: tool === "split", previewSource, transformedPreview, placement, sourceDims: splitSourceDims, normalizedCrop,
     editorState, editorStateRef, pointFromClient,
     apply: applyState, record: recordState, commitCurrent,
   });
@@ -572,17 +573,10 @@ export default function EditorOverlay({
 
   // The camera the photo plays back on, when the frame has one.
   const mockupAsset = canvasMockupAsset(editorState.canvas);
-  // Fit the view where the kind of view changes (another tool) and where the
-  // picture comes back (a RAW's other rendering). While rendering: the artboard is
-  // drawn in effects that run before this component's, and the size the view left
-  // behind gives it can be many times the stage's.
-  const hasPicture = !!transformedPreview;
-  const fitKey = `${view}|${hasPicture}`;
-  const [fittedFor, setFittedFor] = useState(fitKey);
-  if (fittedFor !== fitKey) {
-    setFittedFor(fitKey);
-    resetViewToFit(editorState);
-  }
+  useArtboardFit({
+    kind: view, hasPicture: !!transformedPreview, viewportSize, rotation: discreteRotationDeg,
+    editorState, editorStateRef, fit: resetViewToFit,
+  });
   const shownTransform = shownTransformFor(view, artboardView, baseView, viewportSize);
   const screenOutputView = screenViewFor(view, baseView, shownTransform);
   const screenOutputRect = screenOutputView?.rect ?? null;
@@ -636,8 +630,8 @@ export default function EditorOverlay({
   );
 
   // Sticker tool: the part of the photo that is selected, and the picture of it
-  // that detection looks at, held as on screen. No geometry until the edit has its
-  // crop box.
+  // that detection looks at, held as on screen. No geometry until there is a photo and
+  // a measured stage.
   const geometry = useMemo(
     () => (normalizedCrop ? geometryFromLegacy({ quarterTurns, flipX, flipY, freeAngle, normalizedCrop }) : null),
     [quarterTurns, flipX, flipY, freeAngle, normalizedCrop],
@@ -712,13 +706,6 @@ export default function EditorOverlay({
   // Layers are stored in full-photo coords and converted to the current display
   // basis at render (displayLayers, below) — pad/crop changes need no imperative
   // layer remap, and undo/redo can't drift them.
-
-  // Refit when the stage or photo orientation changes under a fixed
-  // artboard view (window resize, quarter-turn) — review F5.
-  useEffect(() => {
-    resetViewToFit(editorStateRef.current);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewportSize.width, viewportSize.height, discreteRotationDeg, hasPicture]);
 
   function handleReset() {
     if (!baseSnapshotRef.current) return;
@@ -1394,11 +1381,11 @@ export default function EditorOverlay({
                 // 80-step history in one drag.
                 onZoomChange={(value) => {
                   if (!placement) return;
-                  if (!zoomSliderMovedRef.current) {
+                  if (!zoomSliderFromRef.current) {
                     flushWheelCommit?.(); // a pending wheel pan is its own step (F8)
-                    zoomSliderMovedRef.current = true;
+                    zoomSliderFromRef.current = editOf(editorStateRef.current, cropViewRef.current);
                   }
-                  updateZoom(value);
+                  updateZoom(value, zoomSliderFromRef.current);
                 }}
                 onZoomCommit={flushZoomSlider}
                 onReset={handleReset}

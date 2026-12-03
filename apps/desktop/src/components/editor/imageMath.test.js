@@ -7,7 +7,8 @@ import {
 } from "./imageMath";
 import { LAYER_SIZE_FIELDS } from "./layerSizeFields";
 import { contentRect } from "./render/renderContent";
-import { panCrop, straighten, zoomCrop } from "./state/cropGestures";
+import { aspectCrop, panCrop, straighten, zoomCrop } from "./state/cropGestures";
+import { BASE_STATE } from "./state/editorStateModel";
 import { placeEdit } from "./state/editorView";
 
 // 2000×1000, cropped to 1200×600: the composed output with these margins is
@@ -429,8 +430,17 @@ describe("outputs of one shape", () => {
 
   it("a smaller crop, or another ratio, does", () => {
     for (const [w, h] of [[0.3, 0.4], [0.6, 0.3], [0.4, 0.4], [0.3, 0.2]]) expect(box(w, h)).toBe(false);
-    expect(box(0.6 * 1.00001, 0.4)).toBe(false);
-    expect(box(0.6, 0.4 * (1 + 1e-9))).toBe(true); // a rounding
+  });
+
+  it("one that is off by less than half a percent does not", () => {
+    expect(box(0.6 * 1.0027, 0.4 * 1.0027)).toBe(true);
+    expect(box(0.6 * 1.006, 0.4 * 1.006)).toBe(false);
+    // A preview of 2200×1467, as a camera's 3:2 comes out: 3:2 is 1466.67 of it high.
+    const photo = { width: 2200, height: 1467 };
+    const whole = { ...base, crop: BASE_STATE.crop };
+    const { crop } = aspectCrop({ crop: whole.crop, zoom: 1, angle: 0 }, "3:2", photo);
+    expect(crop).not.toEqual(whole.crop);
+    expect(outputShapeEquals(whole, { ...whole, crop })).toBe(true);
   });
 
   it("a turn onto its side does, half a turn does not", () => {

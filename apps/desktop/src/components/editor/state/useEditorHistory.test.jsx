@@ -114,6 +114,11 @@ function operations(chance, model) {
       const view = edits.view();
       both((h) => h.apply(next, view));
     },
+    dragged() {
+      const next = edits.state(model.state);
+      const view = { zoom: edits.zoom(), stash: pick([true, false]) };
+      both((h) => h.apply(next, view));
+    },
     zoomed() {
       const zoom = edits.zoom();
       act(() => editor.setCropView({ zoom }));
@@ -173,7 +178,7 @@ function operations(chance, model) {
 
 const USUAL = [
   "record", "record", "commitLayers", "commitLayers", "coalesced", "coalesced", "live", "liveLayers", "recordStale",
-  "zoomed", "commitCurrent", "undo", "undo", "redo", "wait", "flush", "burst",
+  "dragged", "zoomed", "commitCurrent", "undo", "undo", "redo", "wait", "flush", "burst",
 ];
 
 function expectSame(model, at) {
@@ -324,6 +329,18 @@ describe("the crop tool's zoom beside the history", () => {
     expect(editor.historyRef.current[1].cropView).toEqual({ zoom: 1 });
     run((h) => h.undo());
     expect(zoomNow()).toBe(1);
+  });
+
+  // The box that cannot grow any more: the drag zooms, and the crop is the same.
+  it("that a drag changes on its way is not the entry's it began on, which keeps the one it began at", () => {
+    run((h) => h.record(HALF));
+    zoomTo(3);
+    run((h) => h.apply(HALF, { zoom: 4 }));
+    run((h) => h.apply(HALF, { zoom: 5, stash: false }));
+    run((h) => h.apply(CORNER, { zoom: 3, stash: false }));
+    run((h) => h.commitCurrent());
+    run((h) => h.undo());
+    expect([at(), zoomNow()]).toEqual([[1, 3], 3]);
   });
 
   it("costs a drag of a layer nothing as long as the layers", () => {

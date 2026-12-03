@@ -94,7 +94,11 @@ describe("the wheel on the editor", () => {
       viewportRef: { current: { clientHeight: HEIGHT, addEventListener: (_, run) => { listener = run; }, removeEventListener: () => {} } },
       open: true, transformedPreview, placement, editorStateRef: stateRef, cropViewRef, view,
       setCropView: (next) => { cropViewRef.current = next; },
-      applyState: (next) => { applied.push(next); stateRef.current = next; },
+      applyState(next, { zoom } = {}) {
+        applied.push(next);
+        stateRef.current = next;
+        if (zoom) cropViewRef.current = { zoom };
+      },
       commitState: () => { commits += 1; },
     });
   }

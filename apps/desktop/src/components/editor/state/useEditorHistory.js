@@ -94,9 +94,11 @@ export function useEditorHistory({ cropViewRef, setCropView }) {
   }
 
   // Live transform update — no history entry (used per-frame during drags). `zoom`
-  // is the crop tool's, for what changes it along with the crop.
-  function apply(nextState, { zoom = cropViewRef.current.zoom } = {}) {
-    stashView();
+  // is the crop tool's, for what changes it along with the crop. `stash`: false for a
+  // drag that has gone on. One can change the zoom and not the crop on its way, and the
+  // entry it began on is to keep the zoom it began at.
+  function apply(nextState, { zoom = cropViewRef.current.zoom, stash = true } = {}) {
+    if (stash) stashView();
     return setState(nextState, { zoom });
   }
 

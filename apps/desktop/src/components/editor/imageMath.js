@@ -115,10 +115,12 @@ export function getNormalizedCrop({ crop, freeAngle }) {
 
 // Is the output of two states of the same shape? By how much of the photo the crop
 // takes, not by where on it: the output is always fitted to the middle of the stage.
+// To half a percent: a fit that is off by that is not seen, and not worth the place the
+// view was moved to (3:2 picked on a 3:2 camera's photo is off by less).
 export function outputShapeEquals(a, b) {
   if (!canvasShapeEquals(a.canvas, b.canvas)) return false;
   if (Math.abs(a.quarterTurns % 2) !== Math.abs(b.quarterTurns % 2)) return false;
-  return ["w", "h"].every((side) => Math.abs(a.crop[side] - b.crop[side]) <= 1e-6 * Math.max(a.crop[side], b.crop[side]));
+  return ["w", "h"].every((side) => Math.abs(a.crop[side] - b.crop[side]) <= 0.005 * Math.max(a.crop[side], b.crop[side]));
 }
 
 // The CONTENT the border wraps: the crop sub-rect when a crop is active, else

@@ -35,8 +35,8 @@ export function legacyHistory() {
     h.pending = null;
     push();
   };
-  h.apply = (state, { zoom = h.zoom } = {}) => {
-    stash();
+  h.apply = (state, { zoom = h.zoom, stash: stashes = true } = {}) => {
+    if (stashes) stash();
     h.state = cloneState(state);
     h.zoom = zoom;
   };
