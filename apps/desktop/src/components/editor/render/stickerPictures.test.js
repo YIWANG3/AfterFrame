@@ -53,7 +53,7 @@ describe("the pictures of the stickers that are drawn", () => {
     expect([...pictures.keys()]).toEqual(["data:a", "/stickers/b.png"]);
     const [a, b] = pictures.values();
     expect(a).toMatchObject({ src: "data:a", crossOrigin: "anonymous" });
-    expect(b.src).toContain("b.png");
+    expect(b.src).toBe("media:///stickers/b.png");
     a.arrive();
     await settled();
     expect(wait.over).toBe(false);
