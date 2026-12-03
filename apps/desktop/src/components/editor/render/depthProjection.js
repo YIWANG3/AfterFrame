@@ -18,7 +18,8 @@ import { affine, placementForField } from "../../../../shared/editGeometry.mjs";
 // The preview mask's longest edge. It is encoded into a data URL each time the
 // geometry changes.
 const MASK_MAX_EDGE = 1024;
-// Mask px per field px: finer than that shows nothing more of the field.
+// Mask px per field px: finer than that shows nothing more of the field (what
+// is not the field, the edge of a margin, does need more).
 const MASK_PER_FIELD_PX = 2;
 
 // How many occlusions of one field are kept: one per zPosition in use, and a
@@ -98,9 +99,12 @@ export function depthMatrixForOutput({ frames, contentRect }) {
 }
 
 // For a key: the same for the same picture, whatever float noise it came with.
-const rounded = (value) => Math.round(value * 1e4) / 1e4;
-// A size in px. Rounded twice, so that noise does not decide an exact half.
+// Rounded twice, so that noise does not decide an exact half either.
+const rounded = (value) => Math.round(Math.round(value * 1e6) / 100) / 1e4;
+// A size in px, in the same way.
 const pixels = (value) => Math.max(1, Math.round(Math.round(value * 1e6) / 1e6));
+// Whether `outer` is longer than `inner`, by more than float noise.
+const longer = (outer, inner) => outer - inner > outer * 1e-6;
 
 /**
  * The mask over `view.rect` (what is stretched over a layer's wrapper), as
@@ -109,7 +113,8 @@ const pixels = (value) => Math.max(1, Math.round(Math.round(value * 1e6) / 1e6))
  *   `contentRect` where the content is. Not the one the view's own pan and zoom
  *   went through: those move and stretch the mask with its layer.
  * @param field { fw, fh }: no more px than show all of the field, so a tight
- *   crop makes a small mask.
+ *   crop makes a small mask, unless there is a margin: its edge is in the mask
+ *   too, and has to be sharp.
  * @returns {{ width, height, matrix, clip, placement, key }} clip: the content
  *   in the mask's px, null when it is all of the mask
  */
@@ -121,7 +126,8 @@ export function depthMaskForView({ frames, view, field, maxEdge = MASK_MAX_EDGE 
   const w = (rect.width * s3.w) / contentRect.width;
   const h = (rect.height * s3.h) / contentRect.height;
   const density = Math.max(field.fw / s1.w, field.fh / s1.h);
-  const scale = Math.min(maxEdge / Math.max(w, h), MASK_PER_FIELD_PX * density);
+  const margin = longer(rect.width, contentRect.width) || longer(rect.height, contentRect.height);
+  const scale = Math.min(maxEdge / Math.max(w, h), margin ? Infinity : MASK_PER_FIELD_PX * density);
   const width = pixels(w * scale);
   const height = pixels(h * scale);
 
@@ -135,9 +141,7 @@ export function depthMaskForView({ frames, view, field, maxEdge = MASK_MAX_EDGE 
     height: contentRect.height * ky,
   };
   const matrix = toContent(frames, content);
-  const whole = rounded(content.x) === 0 && rounded(content.y) === 0
-    && rounded(content.width) === width && rounded(content.height) === height;
-  const clip = whole ? null : content;
+  const clip = margin ? content : null;
   // From the photo's fractions, not its px: 1e-4 of a factor is most of a px
   // at the far end of a big photo.
   const norm = affine.mul(matrix, affine.scale(s1.w, s1.h));

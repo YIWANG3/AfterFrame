@@ -362,16 +362,49 @@ describe("depthMaskForView", () => {
   }
   const maskOf = (state, view = viewOf(state)) => depthMaskForView({ frames: framesOf(state), view, field });
   const margins = { top: 100, right: 60, bottom: 300, left: 60 };
+  const none = { top: 0, right: 0, bottom: 0, left: 0 };
 
-  it("has as many px as show all of the field, 1024 at most, and is the view's shape", () => {
+  it("has as many px as show all of the field, 1024 at most on either side, and is the view's shape", () => {
     const whole = maskOf(base);
     expect([whole.width, whole.height]).toEqual([1024, 640]);
     expect(whole.clip).toBe(null);
     // A tenth of the photo holds 52 of the field's px across: twice that.
     const tight = maskOf({ ...base, normalizedCrop: { x: 0.4, y: 0.4, width: 0.1, height: 0.1 } });
     expect([tight.width, tight.height]).toEqual([125, 78]); // 392 across 1000 px is the denser way
+    expect(maskOf({ ...base, quarterTurns: 1 })).toMatchObject({ width: 640, height: 1024 });
+    // Of a portrait photo, 518 across 1000 px is.
+    const portrait = { ...base, s1: { w: 1000, h: 1600 }, normalizedCrop: { x: 0.4, y: 0.4, width: 0.1, height: 0.1 } };
+    expect(maskOf(portrait)).toMatchObject({ width: 104, height: 166 });
+    // Less than half a px high.
+    expect(maskOf({ ...base, normalizedCrop: { x: 0, y: 0.5, width: 1, height: 0.0004 } })).toMatchObject({ width: 1024, height: 1 });
     const framed_ = maskOf(base, viewOf(base, { pad: margins }));
     expect([framed_.width, framed_.height]).toEqual([1024, 833]); // 1720 × 1400
+  });
+
+  it("is not smaller for a tight crop with a margin, whose edge is sharp in the file", () => {
+    const tight = { ...base, normalizedCrop: { x: 0.4, y: 0.4, width: 0.1, height: 0.1 } };
+    for (const side of ["top", "right", "bottom", "left"]) {
+      const mask = maskOf(tight, viewOf(tight, { pad: { ...none, [side]: 12 } }));
+      expect(Math.max(mask.width, mask.height), side).toBe(1024);
+    }
+    // And so on screen: the margin in front, the near photo hiding, to within
+    // a px of where they meet, shown 900 px wide.
+    const near = makeField(64, 64, () => 255);
+    const view = viewOf(tight, { scale: 900 / 160, pad: { top: 10, right: 10, bottom: 25, left: 10 } });
+    const mask = depthMaskForView({ frames: framesOf(tight), view, field: near });
+    const shown = projectDepthMask(buildDepthOcclusion(near, 0.5, 0.08), mask.placement, mask.matrix, mask, mask.clip);
+    const at = (x) => shown.sample((x * mask.width) / view.rect.width, mask.height / 2)[3]; // as CSS stretches it
+    const edge = view.contentRect.x - view.rect.x;
+    expect([at(edge - 1.5), at(edge + 1.5)]).toEqual([255, 0]);
+  });
+
+  it("clips a margin on any one side, and does not take float noise for one", () => {
+    const tight = { ...base, normalizedCrop: { x: 0.4, y: 0.4, width: 0.1, height: 0.1 } };
+    for (const side of ["top", "right", "bottom", "left"]) {
+      for (const px of [300, 1]) expect(maskOf(base, viewOf(base, { pad: { ...none, [side]: px } })).clip, side).not.toBe(null);
+      const noise = maskOf(tight, viewOf(tight, { pad: { ...none, [side]: 1e-9 } }));
+      expect(noise, side).toMatchObject({ width: 125, height: 78, clip: null });
+    }
   });
 
   it("puts the photo where the view shows it, in the mask's px", () => {
@@ -454,13 +487,56 @@ describe("depthMaskForView", () => {
     expect(keys.size).toBe(1);
   });
 
-  it("tells a margin from the photo it took the place of", () => {
-    const cropped = { ...base, normalizedCrop: { x: 0, y: 0, width: 0.75, height: 1 } };
-    const bordered = maskOf(cropped, viewOf(cropped, { pad: { top: 0, right: 400, bottom: 0, left: 0 } }));
+  it("keeps its key where a number in it is half of the last digit: 3024 × 4032 on 4:5 has 25.59375 px beside it", () => {
+    const portrait = { ...base, s1: { w: 3024, h: 4032 } };
+    for (const state of [portrait, { ...base, s1: { w: 4032, h: 3024 }, quarterTurns: 1 }]) {
+      const keys = new Set();
+      for (let i = 1; i <= 500; i += 1) {
+        keys.add(maskOf(state, viewOf(state, { scale: i / 701, x: i / 3, y: i / 7, pad: { ...none, right: 100.8, left: 100.8 } })).key);
+      }
+      expect([...keys]).toHaveLength(1);
+    }
+  });
+
+  it("has another key for a crop moved or stretched one way only", () => {
+    const at = (x, y) => maskOf({ ...base, normalizedCrop: { x, y, width: 0.5, height: 0.5 } }).key;
+    expect(new Set([at(0.25, 0.25), at(0.251, 0.25), at(0.25, 0.251)]).size).toBe(3);
+    // By less than makes the mask a px bigger.
+    for (const quarterTurns of [0, 1, 2, 3]) {
+      const of = ([width, height]) => maskOf({ ...base, quarterTurns, normalizedCrop: { x: 0, y: 0, width, height } });
+      const masks = [[0.5, 0.5], [0.5001, 0.5], [0.5, 0.5001]].map(of);
+      for (const { width, height } of masks) expect([width, height]).toEqual([masks[0].width, masks[0].height]);
+      expect(new Set(masks.map(({ key }) => key)).size).toBe(3);
+    }
+    // By just what makes it bigger: all that is in both is in the same place.
+    const square = { ...base, s1: { w: 1000, h: 1000 } };
+    const sizes = [[0.25, 0.25], [0.5, 0.25], [0.25, 0.5]].map(([width, height]) => {
+      const state = { ...square, normalizedCrop: { x: 0.25, y: 0.25, width, height } };
+      return depthMaskForView({ frames: framesOf(state), view: viewOf(state), field: { fw: 500, fh: 500 } });
+    });
+    for (const { matrix } of sizes) matrix.forEach((n, i) => expect(n).toBeCloseTo(sizes[0].matrix[i], 9));
+    expect(new Set(sizes.map(({ key }) => key)).size).toBe(3);
+  });
+
+  it("tells a margin from the photo it took the place of, on any side and however much", () => {
     const whole = maskOf(base);
-    expect([bordered.width, bordered.height]).toEqual([whole.width, whole.height]);
-    bordered.matrix.forEach((n, i) => expect(n).toBeCloseTo(whole.matrix[i], 9));
-    expect(bordered.key).not.toBe(whole.key);
+    const keys = new Set([whole.key]);
+    for (const share of [0.25, 0.5]) {
+      for (const [side, normalizedCrop] of Object.entries({
+        top: { x: 0, y: share, width: 1, height: 1 - share },
+        right: { x: 0, y: 0, width: 1 - share, height: 1 },
+        bottom: { x: 0, y: 0, width: 1, height: 1 - share },
+        left: { x: share, y: 0, width: 1 - share, height: 1 },
+      })) {
+        const cropped = { ...base, normalizedCrop };
+        const across = side === "left" || side === "right" ? s1.w : s1.h;
+        const bordered = maskOf(cropped, viewOf(cropped, { pad: { ...none, [side]: share * across } }));
+        expect([bordered.width, bordered.height]).toEqual([whole.width, whole.height]);
+        bordered.matrix.forEach((n, i) => expect(n).toBeCloseTo(whole.matrix[i], 9));
+        keys.add(bordered.key);
+      }
+    }
+    expect(keys.size).toBe(1 + 2 * 4);
   });
 
   it("tells two crops of a big photo apart that are half a mask px from each other", () => {
