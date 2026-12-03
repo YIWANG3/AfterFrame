@@ -1,4 +1,7 @@
-import cv2,numpy as np
+# usage: repaint-align.py <the original photo>
+# Lays the repaint over the photo it was made from: rep/a.png (the photo, small) and rep/b.png (the repaint)
+# → rep/repaint-before.webp, rep/repaint-after.webp. The moon, crop box and numbers are this picture's.
+import sys,cv2,numpy as np
 a=cv2.imread('rep/a.png'); b=cv2.imread('rep/b.png'); H,W=a.shape[:2]
 def ed(x):
     g=cv2.GaussianBlur(cv2.createCLAHE(4,(6,6)).apply(cv2.cvtColor(x,cv2.COLOR_BGR2GRAY)),(0,0),1.6).astype(np.float32)
@@ -27,7 +30,7 @@ ref=d[190][None].repeat(H,0); d=d*(1-w2)+ref*w2
 mx,my=xx-d[...,0],yy-d[...,1]; out=cv2.remap(b,mx,my,cv2.INTER_LANCZOS4,borderMode=cv2.BORDER_REPLICATE)
 from PIL import Image,ImageOps
 Image.MAX_IMAGE_PIXELS=None
-o=ImageOps.exif_transpose(Image.open('00016 _MG_8308-Enhanced-NR-Edit.jpg')).convert('RGB'); k=o.size[0]/W
+o=ImageOps.exif_transpose(Image.open(sys.argv[1])).convert('RGB'); k=o.size[0]/W
 x0,y0,x1,y1=103,2,103+int(943*1511/1079),945
 o.resize((1511,1079),Image.LANCZOS,box=(x0*k,y0*o.size[1]/H,x1*k,y1*o.size[1]/H)).save('rep/repaint-before.webp',quality=84,method=6)
 Image.fromarray(out[...,::-1]).resize((1511,1079),Image.LANCZOS,box=(x0,y0,x1,y1)).save('rep/repaint-after.webp',quality=82,method=6)

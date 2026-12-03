@@ -1,6 +1,6 @@
-import numpy as np, sys, os
+# Each small photo out of focus, twice: docs/assets/film/NN.webp → blur-a-NN.webp, blur-b-NN.webp. Run from the repository root.
+import numpy as np, os
 from PIL import Image, ImageDraw
-SP='work/'
 IN='docs/assets/film/'
 OUT='docs/assets/film/'
 def lin(c): return np.where(c<=.04045,c/12.92,((c+.055)/1.055)**2.4)

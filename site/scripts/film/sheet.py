@@ -1,3 +1,4 @@
+# usage: sheet.py <dir of shots> <out.jpg> <columns> <width of one>: a contact sheet.
 import sys,glob,os
 from PIL import Image,ImageDraw
 d,o,cols,w=sys.argv[1],sys.argv[2],int(sys.argv[3]),int(sys.argv[4])

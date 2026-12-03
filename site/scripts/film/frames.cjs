@@ -1,8 +1,11 @@
+// usage: node frames.cjs '[[photo number, "template id"], …]' <out dir> [long side]   (from the repository root)
+// Photos in the app's own frames, drawn by the app's frame lab. work/list.json: { assets: [{ image_path, capture_time }] };
+// work/src/NN.jpg: the same photos, as sRGB, 2400 px. Needs apps/desktop's dependencies and exiftool.
 const { chromium } = require('../../../apps/desktop/node_modules/playwright');
-const fs = require('fs'), cp = require('child_process');
+const fs = require('fs'), cp = require('child_process'), path = require('path');
 const N = 'work/';
-const APP = 'apps/desktop';
-const XT = '../../../apps/desktop/native/exiftool/exiftool';
+const APP = path.join(__dirname, '../../../apps/desktop');
+const XT = path.join(APP, 'native/exiftool/exiftool');
 const list = JSON.parse(fs.readFileSync(N + 'list.json')).assets;
 // [photo number, template id]
 const jobs = JSON.parse(process.argv[2]), out = process.argv[3], W = +(process.argv[4] || 1400);
