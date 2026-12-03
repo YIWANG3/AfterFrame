@@ -32,7 +32,7 @@ async function openEditorOnFirstAsset(window) {
   await galleryCards(window).first().waitFor({ timeout: 15_000 });
   await galleryCards(window).first().click();
   await window.keyboard.press("e");
-  await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+  await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
   await waitForEditor(window, { preview: true });
 }
 
@@ -270,7 +270,7 @@ test.describe("LUT tool (macOS)", () => {
     await tool("show_in_app", { asset_ids: [raw.asset_id] });
     await ctx.window.locator(`[data-gallery-item='true'][data-asset-id="${raw.asset_id}"]`).click();
     await ctx.window.keyboard.press("e");
-    await expect(ctx.window.getByRole("button", { name: /^Save$/ })).toBeVisible({ timeout: 30_000 });
+    await expect(ctx.window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 30_000 });
     await waitForEditor(ctx.window, { preview: true, previewTimeout: 90_000 });
     // The last test closed the editor in the LUT tool: this one opens on Crop
     // and asks nothing of Apple's engine until the LUT tool is opened.

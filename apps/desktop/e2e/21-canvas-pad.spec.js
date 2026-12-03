@@ -32,7 +32,7 @@ test.describe("Canvas margin (pad) save", () => {
     await makeFixture();
     ({ app, window, userDataDir } = await launchApp({ testName: "canvas-pad" }));
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), FIX);
-    await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+    await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });
     await window.evaluate(() => window.__afterframeTest.setTool("text"));
     await window.evaluate(() => window.__afterframeTest.addTextLayer("pad"));

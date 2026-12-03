@@ -20,7 +20,7 @@ test.describe("Frame template thumbnails", () => {
     await sharp({ create: { width: 1600, height: 1000, channels: 3, background: { r: 60, g: 90, b: 140 } } }).jpeg().toFile(FIX);
     ({ app, window, userDataDir } = await launchApp({ testName: "frame-thumbs" }));
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), FIX);
-    await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+    await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });
   });
   test.afterAll(async () => {

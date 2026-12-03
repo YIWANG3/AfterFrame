@@ -157,7 +157,7 @@ test("editor: the workspace zooms by the same rule", async () => {
     const w = ctx.window;
     const state = () => w.evaluate(() => window.__afterframeTest.getState());
     await w.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
-    await expect(w.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+    await expect(w.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(w, { preview: true });
     await w.evaluate(() => window.__afterframeTest.setTool("crop"));
     const viewport = w.locator("[data-editor-viewport='true']");

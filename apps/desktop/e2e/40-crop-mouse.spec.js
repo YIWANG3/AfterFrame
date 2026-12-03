@@ -59,7 +59,7 @@ test.beforeAll(async () => {
   fixturePath = await ensureFixture();
   ctx = await launchApp({ testName: "crop-mouse" });
   await ctx.window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
-  await expect(ctx.window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+  await expect(ctx.window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
   await waitForEditor(ctx.window, { preview: true });
   await ctx.window.evaluate(() => window.__afterframeTest.setTool("crop"));
   await ctx.window.evaluate(() => window.__afterframeTest.setAspect("free"));
@@ -375,7 +375,7 @@ test("a slider drag cut off by closing leaves nothing behind, and a wheel zoom j
   await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(false);
 
   await ctx.window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
-  await expect(ctx.window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+  await expect(ctx.window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
   await waitForEditor(ctx.window, { preview: true });
   await ctx.window.evaluate(() => window.__afterframeTest.setTool("crop"));
   await expect(slider).toBeVisible();

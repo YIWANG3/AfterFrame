@@ -57,7 +57,7 @@ test.describe("Camera mockup frame", () => {
     fs.mkdirSync(SHOTS, { recursive: true });
     ({ app, window, userDataDir } = await launchApp({ testName: "frame-mockup" }));
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), FIX);
-    await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+    await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });
     await window.evaluate(() => window.__afterframeTest.setTool("frame"));
     await expect(window.locator("[data-frame-templates]")).toBeVisible();

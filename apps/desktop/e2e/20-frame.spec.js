@@ -40,7 +40,7 @@ test.describe("Frame preset save (unified canvas)", () => {
     fixturePath = await makeBigFixture();
     ({ app, window, userDataDir } = await launchApp({ testName: "unified-frame" }));
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
-    await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+    await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });
     await window.evaluate(() => window.__afterframeTest.setTool("text"));
   });

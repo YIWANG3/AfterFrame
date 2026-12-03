@@ -91,7 +91,7 @@ test.describe("Scene depth", () => {
     // Open a real photograph via the backdoor so depth inference runs on an
     // image with actual scene structure rather than a flat gradient.
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), DEPTH_FIXTURE);
-    await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+    await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window);
     // Switch to Text tool — that's where the Scene Depth section lives.
     // The backdoor registers in an effect a beat after Save becomes visible.
@@ -239,7 +239,7 @@ test.describe("Scene depth", () => {
       await callToolOk(mcpPort, "show_in_app", { asset_ids: [raw.asset_id] });
       await window.locator(`[data-gallery-item='true'][data-asset-id="${raw.asset_id}"]`).click();
       await window.keyboard.press("e");
-      await expect(window.getByRole("button", { name: /^Save$/ })).toBeVisible({ timeout: 30_000 });
+      await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 30_000 });
       await waitForEditor(window, { preview: true, previewTimeout: 90_000 });
       expect((await lutState()).sourcePath).not.toMatch(/raw-edit-cache/);
       await window.evaluate((stickerPath) => {

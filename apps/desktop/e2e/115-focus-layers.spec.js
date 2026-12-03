@@ -221,7 +221,7 @@ test("in the editor, Escape closes the color picker and not the editor", async (
 
   await window.keyboard.press("Escape");
   await expect(picker).toHaveCount(0);
-  await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible();
+  await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible();
 
   // A press on a canvas layer closes it too (the layer stops the press from
   // bubbling), so the editor has its keys back.

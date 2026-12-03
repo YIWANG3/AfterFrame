@@ -66,7 +66,7 @@ test.describe("Golden: crop + transform", () => {
       };
     });
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
-    await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+    await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window);
     await window.evaluate(() => window.__afterframeTest.setTool("crop"));
     await waitPreview(window);
