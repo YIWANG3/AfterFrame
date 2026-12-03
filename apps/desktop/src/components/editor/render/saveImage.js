@@ -72,7 +72,6 @@ export async function saveEditedImage(ctx) {
     depthFieldCanvas,
     depthFeather,
     drawLayersToCtx,
-    nativeSaveSourcePath,
     isLayerRenderable,
     // The LUT step (docs/lut-plan.md): async (canvas) => graded canvas, or null.
     gradeContent = null,
@@ -90,10 +89,10 @@ export async function saveEditedImage(ctx) {
   // Native sharp fast-path: full source resolution, no canvas overhead. Only
   // valid when there are zero overlay layers AND no canvas margin/scrim (sharp
   // can't do the padded-canvas composite) AND no LUT (sharp has no 3D LUT).
-  if (api.has("processAndSave") && nativeSaveSourcePath && layers.length === 0 && !padActive && !canvasScrim && !gradeContent) {
+  if (api.has("processAndSave") && sourcePath && layers.length === 0 && !padActive && !canvasScrim && !gradeContent) {
     try {
       await api.processAndSave({
-        sourcePath: nativeSaveSourcePath,
+        sourcePath,
         savePath,
         quarterTurns,
         freeAngle,

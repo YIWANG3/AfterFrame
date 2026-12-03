@@ -125,7 +125,9 @@ test("an undo and a redo past a crop leave the remembered look as it was", async
   await ctx.window.mouse.up();
   await expect.poll(async () => Math.abs((await editorState()).cropRectRendered.width / full.width - 0.5)).toBeLessThan(0.02);
 
-  await ctx.window.getByTestId("tool-text").click();
+  // Done: back in the Text tool, the text still selected.
+  await ctx.window.getByTestId("crop-done").click();
+  await expect.poll(async () => (await editorState()).tool).toBe("text");
   expect((await editorState()).selectedIds).toEqual([text.id]);
   await expect.poll(async () => Math.round((await shownSize()) / 10)).toBe(26);
   await ctx.window.keyboard.press("ControlOrMeta+z");

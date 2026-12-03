@@ -2,10 +2,6 @@
 // selected and the copy/paste clipboard; the layer STACK + undo/redo live in
 // the unified useEditorHistory (commit is its commitLayers). Layer CRUD here
 // commits a single history entry. Extracted from EditorOverlay (Phase 3b).
-//
-// The heavier "Apply text" bake (composite onto the source + reset the editor)
-// stays in EditorOverlay — like the crop Apply, it's a cross-cutting operation,
-// not tool-local state.
 
 import { useEffect, useRef, useState } from "react";
 import { createDefaultLayer } from "../textState";
@@ -30,9 +26,9 @@ function pastePositions(copied) {
 export function useTextTool({ layers, layersRef, commit, displayBasisRef }) {
   const [selectedIds, setSelectedIds] = useState(new Set());
   // The stack can lose layers without going through deleteLayer — undo of an
-  // add, Apply baking layers into the crop, a preset swap — and a selection
-  // pointing at a vanished id kept the inspector on a ghost layer. Drop ids
-  // that no longer exist whenever the stack changes.
+  // add, a preset swap — and a selection pointing at a vanished id kept the
+  // inspector on a ghost layer. Drop ids that no longer exist whenever the
+  // stack changes.
   useEffect(() => {
     setSelectedIds((prev) => {
       if (prev.size === 0) return prev;

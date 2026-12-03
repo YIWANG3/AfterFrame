@@ -312,22 +312,6 @@ export function buildDepthAlphaMask(depthCanvas, zPosition, feather) {
   return small;
 }
 
-// Full-output depth mask: the photo's depth field is stretched over the given
-// canvas size. Valid when the output IS the photo (pad=0, no crop) — padded /
-// cropped outputs must map the field onto the photo sub-rect instead (see
-// saveImage's composed mask).
-export function buildDepthMaskCanvas(depthCanvas, outW, outH, zPosition, feather) {
-  const small = buildDepthAlphaMask(depthCanvas, zPosition, feather);
-  const big = document.createElement("canvas");
-  big.width = outW;
-  big.height = outH;
-  const bCtx = big.getContext("2d");
-  bCtx.imageSmoothingEnabled = true;
-  bCtx.imageSmoothingQuality = "high";
-  bCtx.drawImage(small, 0, 0, outW, outH);
-  return big;
-}
-
 // The photo with the user's flips and quarter turns: S1 → S2 in
 // shared/editGeometry.mjs. The matrix is whole numbers, so every pixel is
 // copied, none resampled.

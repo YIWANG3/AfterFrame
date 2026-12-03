@@ -10,3 +10,13 @@ export function shouldIgnoreKey(event) {
   if (tagName === "INPUT" && target.type === "range") return false;
   return target.isContentEditable || tagName === "INPUT" || tagName === "TEXTAREA" || tagName === "SELECT";
 }
+
+// What a bare Return does in a tool: Done in Crop, the panels in Split, nothing in
+// the others. Held down, it is for the tool it was pressed in: Done comes back to
+// Split, which must not export of it.
+export function enterAction(tool, event) {
+  if (event.repeat) return null;
+  if (tool === "crop") return "done";
+  if (tool === "split") return "export";
+  return null;
+}

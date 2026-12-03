@@ -7,7 +7,6 @@ import {
   resolveCanvasPad, transformOutputView,
 } from "./imageMath";
 import { LAYER_SIZE_FIELDS } from "./layerSizeFields";
-import { cropRectToPixels } from "./render/bakeCrop";
 
 // 2000×1000, cropped to 1200×600: the composed output with these margins is
 // 1200 + 0.4 × 600 = 1440 px wide, so a stored size is 2000 / 1440 as big there.
@@ -83,8 +82,7 @@ describe("a layer's sizes against the output it is laid out on", () => {
     expect(below.y).toBeGreaterThan(1);
   });
 
-  it("the crop tool's Apply gives a layer the place and the size it is shown at, whatever the margins", () => {
-    // layersToDisplay without margins is what Apply bakes the layers into.
+  it("without margins a layer has its place and its size against the crop", () => {
     const [t] = layersToDisplay([text], preview, { x: 0.2, y: 0, width: 0.5, height: 1 }, null);
     expect(t.x).toBeCloseTo(0.6, 9);
     expect(t.fontSize).toBeCloseTo(200, 9);
@@ -280,12 +278,11 @@ describe("the crop box as fractions of the photo", () => {
     expect(imageRect.x + box.x * imageRect.width).toBeCloseTo(state.cropRect.x, 9);
   });
 
-  it("keeps a box reaching past the photo (a free angle) unclamped, as Apply's cut does", () => {
+  it("keeps a box reaching past the photo (a free angle) unclamped, as the crop is cut", () => {
     const imageRect = { x: 100, y: 100, width: 100, height: 100 };
     const cropRect = { x: 80, y: 90, width: 140, height: 120 };
     expect(getNormalizedCrop({ cropRect, freeAngle: 10 }, imageRect)).toEqual({ x: -0.2, y: -0.1, width: 1.4, height: 1.2 });
     expect(getNormalizedCrop({ cropRect, freeAngle: -0.1 }, imageRect)).toEqual({ x: -0.2, y: -0.1, width: 1.4, height: 1.2 });
-    expect(cropRectToPixels(cropRect, imageRect, 100, 100)).toEqual({ x: -20, y: -10, width: 140, height: 120 });
   });
 
   it("without an angle the box stays inside the photo", () => {

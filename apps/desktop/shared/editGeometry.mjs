@@ -639,10 +639,10 @@ export function sharpLattice(frames) {
 //   contentPx    the content's rect { x, y, w, h } in it (all of it)
 //   photoMatrix  S1 px → raster px, the crop box's centre (not rounded) on the
 //                raster's centre. For a straightened photo (angle not 0) it is
-//                the map cutRotatedCrop draws, given this same unrounded rect,
-//                as bakeCrop does; the saves round the rect first, so theirs is
-//                up to about a pixel off. Without an angle cutRotatedCrop copies
-//                whole pixels: that is exactBlit, or sharp's extract
+//                the map cutRotatedCrop draws, given this same unrounded rect;
+//                the saves round the rect first, so theirs is up to about a
+//                pixel off. Without an angle cutRotatedCrop copies whole
+//                pixels: that is exactBlit, or sharp's extract
 //   exactBlit    S1 px rect { x, y, w, h } to copy as it is, when the content
 //                is an untouched cut of the photo; else null
 //   sharp        { orient, angle, extract, bounds } for the native save, EXIF

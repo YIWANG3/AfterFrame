@@ -496,7 +496,7 @@
       "redo": "Redo",
       "copyLayers": "Copy / Paste Layers",
       "deleteLayer": "Delete Layer",
-      "apply": "Apply",
+      "done": "Finish Crop / Export Panels",
       "pan": "Hold to Pan",
       "copyPaste": "Copy (Photos as Files, or Text) / Paste / Cut",
       "quit": "Quit"

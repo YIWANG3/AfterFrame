@@ -58,7 +58,6 @@ export default function TextPanel({
   onLayersChange,
   onLayersCoalesced,
   onSelectionChange,
-  onApply,
   onReset,
   onUndo,
   onRedo,
@@ -730,13 +729,6 @@ export default function TextPanel({
         <FooterButton icon={RotateCcw} label={t("text.reset")} onClick={onReset} />
         <FooterButton icon={Undo2} onClick={onUndo} disabled={!canUndo} />
         <FooterButton icon={Redo2} onClick={onRedo} disabled={!canRedo} />
-        <button
-          type="button"
-          className="ml-auto flex h-[30px] items-center gap-1.5 rounded-md bg-[rgb(var(--accent-color))] px-4 text-[11px] font-semibold text-accentInk transition-all hover:brightness-110"
-          onClick={onApply}
-        >
-          {t("overlay.apply")}
-        </button>
       </div>
     </>
   );

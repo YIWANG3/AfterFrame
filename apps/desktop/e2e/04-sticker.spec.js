@@ -59,6 +59,38 @@ test.describe("Sticker tool", () => {
     const noSubject = window.getByText(/No subject detected/i);
     await expect(success.or(noSubject)).toBeVisible({ timeout: 120_000 });
   });
+
+  // Last: the main process answers for the detection from here on. It cuts out
+  // of the file, so the whole photo has to be what the box is drawn on.
+  test("after a crop and Done the whole photo is shown, and the detection gets the photo's own file", async () => {
+    await waitForEditor(window, { preview: true });
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler("workspace:sticker-detect");
+      ipcMain.handle("workspace:sticker-detect", (_event, options) => {
+        globalThis.__stickerDetect = options;
+        return { scratchDir: null, instances: [] };
+      });
+    });
+    const state = () => window.evaluate(() => window.__afterframeTest.getState());
+    await window.getByTestId("tool-crop").click();
+    await window.evaluate(() => window.__afterframeTest.setAspect("1:1"));
+    await expect.poll(async () => {
+      const s = await state();
+      return s.cropRectRendered.width / s.imageRect.width;
+    }).toBeCloseTo(384 / 512, 2);
+    const { historyLength } = await state();
+
+    await window.getByTestId("crop-done").click();
+    await expect.poll(async () => (await state()).tool).toBe("sticker");
+    const s = await state();
+    expect(s.historyLength).toBe(historyLength);
+    for (const key of ["x", "y", "width", "height"]) expect(s.outputRect[key], key).toBeCloseTo(s.imageRect[key], 0);
+    expect(s.outputRect.width / s.outputRect.height).toBeCloseTo(512 / 384, 2);
+
+    await window.getByRole("button", { name: /Detect subjects/i }).click();
+    await expect.poll(() => app.evaluate(() => globalThis.__stickerDetect?.sourcePath)).toBe(fixturePath);
+    expect(await app.evaluate(() => globalThis.__stickerDetect.region ?? null)).toBeNull();
+  });
 });
 
 // Real detection path — gated on macOS 14+ like 43-sticker-library.

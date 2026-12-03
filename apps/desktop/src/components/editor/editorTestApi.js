@@ -108,9 +108,6 @@ function buildEditorTestApi(h, latest) {
       return [...sample.getContext("2d").getImageData(0, 0, 1, 1).data];
     },
     addTextLayer: (text) => h.addTextLayer(text),
-    // The Text panel's Apply (layers baked into the picture), on any tool:
-    // on Crop no layer is shown, so nothing has loaded their fonts.
-    applyText: () => h.applyText(),
     setTestLayers: (next) => h.commitLayers(next),
     loadTestDepth: (path) => h.loadDepthFromPath(path),
     getLayerCount: () => h.layers.length,
