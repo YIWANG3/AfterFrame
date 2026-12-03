@@ -12,9 +12,10 @@ export function depthStoreKey({ renditionKey, modelKey }) {
   return `depth|${renditionKey}|${modelKey}`;
 }
 
-/** The field a photo was last shown with, whichever picture of it that was. */
-export function depthLastKey(itemKey) {
-  return `depth-last|${itemKey}`;
+/** The field a photo was last shown with, whichever picture of it that was, in
+ *  one visit: while it stays open (useSceneDepth). */
+export function depthLastKey(visit) {
+  return `depth-last|${visit}`;
 }
 
 /** A field out of its picture, decoded, and what workspace:compute-depth
@@ -43,22 +44,24 @@ export function sameShape(a, b) {
 /**
  * The field to show, or null:
  *   1. the one worked out from the picture on screen, by the model in use;
- *   2. else the one this photo was last shown with, if the picture on screen is
- *      of the same part of it: a RAW's neutral render in place of its preview
- *      (review F25), a key that is still being looked up, a model that is
- *      working or has failed, an inference that ended after the picture was
- *      swapped;
+ *   2. else the one this photo was last shown with since it was opened, if the
+ *      picture on screen is of the same part of it: a RAW's neutral render in
+ *      place of its preview (review F25), a key that is still being looked up, a
+ *      model that is working or has failed, an inference that ended after the
+ *      picture was swapped. Not one of before another photo was open: the file
+ *      may have been replaced since, or the model;
  *   3. none for a photo whose field the user cleared, until they make one again.
  * Another photo's is under another key in both (review F24).
  * @param get   the store's
+ * @param visit this stay on the photo, null with none open
  * @param s1    the size of the picture on screen, upright; null: not known
  */
-export function pickDepthField({ get, itemKey, renditionKey, modelKey, s1 = null, dismissed = false }) {
-  if (dismissed || itemKey == null) return null;
+export function pickDepthField({ get, visit, renditionKey, modelKey, s1 = null, dismissed = false }) {
+  if (dismissed || visit == null) return null;
   // While it is worked out again the store still has the one there was.
   const own = renditionKey && modelKey ? get(depthStoreKey({ renditionKey, modelKey })).value : null;
   if (own) return own;
-  const last = get(depthLastKey(itemKey)).value;
+  const last = get(depthLastKey(visit)).value;
   return last && sameShape({ w: last.srcW, h: last.srcH }, s1) ? last : null;
 }
 

@@ -5,7 +5,7 @@
 // closes; the main process has the maps on disk.
 
 import api from "../../../api";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { localFileUrl } from "../../../utils/format";
 import { createDerivedStore } from "../derived/derivedStore";
 import { IN_MEMORY } from "../render/canvasHelpers";
@@ -17,6 +17,9 @@ const KEPT = { maxEntries: 64, maxBytes: 64 * 1024 ** 2, bytesOf: (field) => fie
 
 // The model of a main process that does not say which it is (the demo's).
 const UNNAMED_MODEL = "unnamed";
+
+// How many times a photo was opened, see `visit`.
+let visits = 0;
 
 /** Is there a depth engine here (not on the web, nor on Windows for now)? */
 export function depthAvailable() {
@@ -78,11 +81,15 @@ export function useSceneDepth({ open, itemKey, sourcePath, rendition, photoChang
     return () => store.clear();
   }, [open, store]);
 
+  // One stay on a photo, until another or none is open: by the time it is back its
+  // file may have been replaced, or the model.
+  const visit = useMemo(() => (open && itemKey != null ? (visits += 1) : null), [open, itemKey]);
+
   const renditionKey = rendition?.renditionKey ?? null;
   const keyNow = renditionKey && depthStoreKey({ renditionKey, modelKey: modelKey ?? UNNAMED_MODEL });
   const field = pickDepthField({
     get: store.get,
-    itemKey: open ? itemKey : null,
+    visit,
     renditionKey,
     modelKey: modelKey ?? UNNAMED_MODEL,
     s1: rendition?.s1 ?? null,
@@ -94,7 +101,7 @@ export function useSceneDepth({ open, itemKey, sourcePath, rendition, photoChang
   // read then: the model's dialog may have been open since the render whose
   // compute() it calls.
   const latest = useRef(null);
-  latest.current = { open, itemKey, sourcePath, rendition, modelKey, keyNow, dismissed };
+  latest.current = { open, itemKey, visit, sourcePath, rendition, modelKey, keyNow, dismissed };
 
   // A picture whose depth was worked out before has it at once: the main
   // process's cache is asked, nothing is inferred. So is it about the picture
@@ -102,17 +109,21 @@ export function useSceneDepth({ open, itemKey, sourcePath, rendition, photoChang
   useEffect(() => {
     if (!open || !renditionKey || !depthAvailable()) return;
     const since = store.generation;
-    store.ensure(`depth-lookup|${renditionKey}`, async () => {
+    store.ensure(`depth-lookup|${visit}|${renditionKey}`, async () => {
       const answer = await askMain({ sourcePath, checkOnly: true });
-      if (!answer?.outputPath || !isAnswerFor(answer, renditionKey)) return answer;
-      const key = depthStoreKey({ renditionKey, modelKey: answer.modelKey ?? UNNAMED_MODEL });
+      if (!isAnswerFor(answer, renditionKey)) return answer;
+      const key = depthStoreKey({ renditionKey, modelKey: answer?.modelKey ?? UNNAMED_MODEL });
       const missing = () => store.get(key).status === "missing"; // nor being worked out
-      if (!missing()) return answer;
-      const found = depthFieldOf(await decodeField(answer.outputPath), answer);
-      if (missing() && store.put(key, found, since)) store.put(depthLastKey(itemKey), found, since);
+      if (answer?.outputPath && missing()) {
+        const found = depthFieldOf(await decodeField(answer.outputPath), answer);
+        if (missing()) store.put(key, found, since);
+      }
+      // Of an earlier visit it is there already.
+      const shown = store.get(key).value;
+      if (shown) store.put(depthLastKey(visit), shown, since);
       return answer;
     }, { force: true }).catch(() => {}); // it has none, then
-  }, [open, itemKey, sourcePath, renditionKey, store]);
+  }, [open, visit, sourcePath, renditionKey, store]);
 
   // Works out the field of the picture on screen, by the model in use now.
   // `force`: again, where there is one.
@@ -146,7 +157,7 @@ export function useSceneDepth({ open, itemKey, sourcePath, rendition, photoChang
         store.evict((stored) => stored === key);
         store.put(depthStoreKey({ renditionKey: picture, modelKey: made.modelKey }), made);
       }
-      store.put(depthLastKey(about.itemKey), made);
+      store.put(depthLastKey(about.visit), made);
       // Unless it was cleared while it was worked out.
       setDismissed((now) => (now === about.dismissed ? null : now));
     } catch {
@@ -160,7 +171,7 @@ export function useSceneDepth({ open, itemKey, sourcePath, rendition, photoChang
     const since = store.generation;
     const adopted = depthFieldOf(await decodeField(fieldPath));
     if (about.keyNow) store.put(about.keyNow, adopted, since);
-    store.put(depthLastKey(about.itemKey), adopted, since);
+    store.put(depthLastKey(about.visit), adopted, since);
     setDismissed(null);
   }
 

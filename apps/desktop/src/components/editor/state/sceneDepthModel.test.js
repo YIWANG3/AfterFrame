@@ -49,10 +49,10 @@ describe("depthFieldOf", () => {
 });
 
 describe("the keys", () => {
-  it("are one per picture and model, and one per photo", () => {
+  it("are one per picture and model, and one per stay on a photo", () => {
     const keys = [
       depthStoreKey({ renditionKey: "r", modelKey: MODEL }), depthStoreKey({ renditionKey: "r2", modelKey: MODEL }),
-      depthStoreKey({ renditionKey: "r", modelKey: OTHER_MODEL }), depthLastKey("a"), depthLastKey("b"), depthLastKey(7),
+      depthStoreKey({ renditionKey: "r", modelKey: OTHER_MODEL }), depthLastKey(1), depthLastKey(2),
     ];
     expect(new Set(keys).size).toBe(keys.length);
   });
@@ -61,9 +61,9 @@ describe("the keys", () => {
 describe("pickDepthField", () => {
   let store;
   beforeEach(() => { store = createDerivedStore(); });
-  const pick = (on) => pickDepthField({ get: store.get, itemKey: "photo A", renditionKey: "a", modelKey: MODEL, s1: S1, ...on });
+  const pick = (on) => pickDepthField({ get: store.get, visit: "photo A", renditionKey: "a", modelKey: MODEL, s1: S1, ...on });
   const put = (field) => store.put(depthStoreKey(field), field);
-  const showed = (itemKey, field) => store.put(depthLastKey(itemKey), field);
+  const showed = (visit, field) => store.put(depthLastKey(visit), field);
 
   it("is the field of the picture on screen by the model in use", () => {
     expect(pick()).toBe(null);
@@ -85,7 +85,7 @@ describe("pickDepthField", () => {
   it("is never another photo's, however late that one's inference ends", async () => {
     let end;
     const slow = store.ensure(depthStoreKey({ renditionKey: "a", modelKey: MODEL }), () => new Promise((resolve) => { end = resolve; }));
-    const onB = { itemKey: "photo B", renditionKey: "b" };
+    const onB = { visit: "photo B", renditionKey: "b" };
     expect(pick(onB)).toBe(null);
     const field = fieldOf("a");
     end(field);
@@ -175,8 +175,8 @@ describe("pickDepthField", () => {
     showed(null, fieldOf("a"));
     showed(undefined, fieldOf("a"));
     put(fieldOf("a"));
-    expect(pick({ itemKey: null })).toBe(null);
-    expect(pick({ itemKey: undefined })).toBe(null);
+    expect(pick({ visit: null })).toBe(null);
+    expect(pick({ visit: undefined })).toBe(null);
   });
 
   it("is none after the editor closed, whatever is still running", async () => {

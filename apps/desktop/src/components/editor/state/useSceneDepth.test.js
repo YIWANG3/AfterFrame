@@ -6,6 +6,7 @@ vi.mock("../../../api", () => ({ default: api }));
 
 import { effectHost } from "../../../testing/effectHost";
 import { useDepthModel } from "./useDepthModel";
+import { useRendition } from "./useRendition";
 import { useSceneDepth } from "./useSceneDepth";
 
 const BUNDLED = "bundled:DepthAnythingV2SmallF16.mlpackage:1";
@@ -374,6 +375,18 @@ describe.each([["", false], [" in StrictMode", true]])("useSceneDepth%s", (_, st
     expect(shown(host)).toBe(url("found.png"));
   });
 
+  it("keeps nothing of a cached field that was still being decoded when the editor closed", async () => {
+    const host = mount();
+    await answer("lookup", { outputPath: "/maps/found.png" });
+    host.render({ open: false });
+    await decode();
+    host.render({ open: true });
+    expect(shown(host)).toBe(null);
+    await answer("lookup", { outputPath: "/maps/found.png" });
+    await decode();
+    expect(shown(host)).toBe(url("found.png"));
+  });
+
   it("starts no inference for an editor that closed while it was asked which model", async () => {
     const host = await opened();
     void host.result.compute();
@@ -506,5 +519,271 @@ describe.each([["", false], [" in StrictMode", true]])("useSceneDepth%s", (_, st
     await settled();
     expect(asked).toEqual([]);
     expect(host.renders).toBe(renders);
+  });
+
+  it("works out the photo it was asked for, if another opens before the main process says which model", async () => {
+    const host = await opened(A);
+    void host.result.compute({ force: true });
+    const which = nextAsk("lookup");
+    host.render(B);
+    await answer("lookup");
+    which.resolve(answerTo(A.sourcePath));
+    await settled();
+    expect(nextAsk("inference").sourcePath).toBe(A.sourcePath);
+  });
+
+  it("says what is wrong when the main process refuses even the question (the file is gone)", async () => {
+    const host = await opened();
+    void host.result.compute();
+    nextAsk("lookup").reject(new Error("Source not found"));
+    await settled();
+    nextAsk("inference").reject(new Error("Source not found"));
+    await settled();
+    expect(host.result).toMatchObject({ generating: false, error: "Source not found" });
+  });
+
+  it("is not stuck on a map that cannot be loaded, nor one that is not there", async () => {
+    const host = await opened();
+    void host.result.compute();
+    await answer("lookup");
+    await answer("inference", { outputPath: "/maps/broken.png" });
+    images.shift().onerror();
+    await settled();
+    expect(host.result).toMatchObject({ field: null, generating: false, error: "Failed to load depth field" });
+    void host.result.compute();
+    await answer("lookup");
+    await answer("inference");
+    expect(images).toEqual([]);
+    expect(host.result).toMatchObject({ generating: false, error: "Empty result" });
+  });
+
+  it("drops the picker's error when a field is asked for, or all is cleared, and has a late one on the photo there is", async () => {
+    const host = await opened();
+    host.result.setError("Path not found");
+    void host.result.compute();
+    expect(host.result.error).toBe(null);
+    await generated("a.png");
+    host.result.setError("Path not found");
+    host.result.clearAll();
+    expect(host.result.error).toBe(null);
+    const { setError } = host.result;
+    host.render(B);
+    await answer("lookup");
+    setError("Path not found");
+    expect(host.result.error).toBe("Path not found");
+  });
+
+  it("goes on working one out when all is cleared, and has it when asked again", async () => {
+    const host = await withField();
+    void host.result.compute({ force: true });
+    await answer("lookup");
+    const slow = nextAsk("inference");
+    host.result.clearAll();
+    expect(host.result).toMatchObject({ field: null, generating: true });
+    slow.resolve(answerTo(A.sourcePath, { outputPath: "/maps/again.png" }));
+    await settled();
+    await decode();
+    void host.result.compute();
+    await answer("lookup");
+    expect(asked).toEqual([]);
+    expect(shown(host)).toBe(url("again.png"));
+  });
+
+  it("does not take a cached field, still being decoded, for the one being worked out", async () => {
+    const host = mount();
+    await answer("lookup", { outputPath: "/maps/found.png" });
+    void host.result.compute({ force: true });
+    await answer("lookup");
+    const slow = nextAsk("inference");
+    await decode();
+    expect(host.result.generating).toBe(true);
+    slow.resolve(answerTo(A.sourcePath, { outputPath: "/maps/again.png" }));
+    await settled();
+    await decode();
+    expect(shown(host)).toBe(url("again.png"));
+  });
+
+  it("keeps it under the model that made it where that was swapped between the two answers", async () => {
+    const host = await opened(A, { modelKey: "custom:before" });
+    void host.result.compute();
+    await answer("lookup", { modelKey: "custom:before" });
+    await answer("inference", { modelKey: "custom:after", outputPath: "/maps/after.png" });
+    await decode();
+    void host.result.compute();
+    await answer("lookup", { modelKey: "custom:after" });
+    expect(asked).toEqual([]);
+  });
+
+  it("works the depth out again for the bundled model, not for a picker closed without one, and says what went wrong", async () => {
+    const compute = vi.fn();
+    const onError = vi.fn();
+    Object.assign(api, {
+      getDepthModel: async () => ({ name: "custom" }),
+      pickDepthModel: async () => null,
+      resetDepthModel: async () => ({ name: "bundled" }),
+    });
+    const model = effectHost(useDepthModel, { onComputeDepth: compute, onError }, { strict });
+    await settled();
+    await model.result.pickDepthModel();
+    expect(compute).not.toHaveBeenCalled();
+    expect(model.result.depthModel).toEqual({ name: "custom" });
+    await model.result.resetDepthModel();
+    expect(compute.mock.calls).toEqual([[{ force: true }]]);
+    expect(model.result.depthModel).toEqual({ name: "bundled" });
+    api.pickDepthModel = async () => { throw new Error("Path not found"); };
+    await model.result.pickDepthModel();
+    api.resetDepthModel = async () => { throw new Error("no"); };
+    await model.result.resetDepthModel();
+    expect(onError.mock.calls).toEqual([["Path not found"], ["no"]]);
+  });
+
+  it("has nothing of the stay before when it comes back as another file: not for a RAW's other picture either", async () => {
+    const host = await withField(RAW, "preview.png");
+    host.render(NEUTRAL);
+    await answer("lookup", { outputPath: "/maps/neutral.png" });
+    await decode();
+    host.render(B);
+    await answer("lookup");
+    // Replaced meanwhile. Its preview is made again in place; its render has another name.
+    const preview = { ...RAW, rendition: { renditionKey: "key of the new preview", s1: S1 } };
+    host.render(preview);
+    expect(shown(host)).toBe(null);
+    await answer("lookup", { renditionKey: preview.rendition.renditionKey });
+    expect(shown(host)).toBe(null);
+    host.render(picture("raw", "raw_neutral_2.jpg"));
+    await answer("lookup");
+    expect(shown(host)).toBe(null);
+  });
+
+  it("has nothing of the stay before from an inference that ends after the photo is back as another file", async () => {
+    const host = await opened(A);
+    void host.result.compute();
+    await answer("lookup");
+    const slow = nextAsk("inference");
+    host.render(B);
+    await answer("lookup");
+    const replaced = { ...A, rendition: { renditionKey: "key of the new file", s1: S1 } };
+    host.render(replaced);
+    await answer("lookup", { renditionKey: replaced.rendition.renditionKey });
+    slow.resolve(answerTo(A.sourcePath, { outputPath: "/maps/a.png" }));
+    await settled();
+    await decode();
+    expect(host.result).toMatchObject({ field: null, generating: false });
+  });
+
+  it("has nothing of the stay before when the model is another by then, nor while that one works", async () => {
+    const host = await withField(A);
+    host.render(B);
+    await answer("lookup", { modelKey: CUSTOM }); // picked on B
+    host.render(A);
+    expect(shown(host)).toBe(null);
+    await answer("lookup", { modelKey: CUSTOM });
+    expect(host.result).toMatchObject({ field: null, generating: false });
+    void host.result.compute();
+    await answer("lookup", { modelKey: CUSTOM });
+    expect(host.result).toMatchObject({ field: null, generating: true });
+    await answer("inference", { modelKey: CUSTOM, outputPath: "/maps/custom.png" });
+    await decode();
+    expect(shown(host)).toBe(url("custom.png"));
+  });
+
+  it("goes on with the first picture's on another stay too, however soon that begins", async () => {
+    // Known from before, and nothing to decode.
+    const host = await withField(RAW, "preview.png");
+    host.render(B);
+    await answer("lookup");
+    host.render(RAW);
+    expect(shown(host)).toBe(url("preview.png"));
+    await answer("lookup", { outputPath: "/maps/preview.png" });
+    expect(images).toEqual([]);
+    host.render(NEUTRAL);
+    await answer("lookup");
+    expect(shown(host)).toBe(url("preview.png"));
+
+    // Left and back before the main process answered.
+    const quick = mount(RAW);
+    quick.render(B);
+    quick.render(RAW);
+    for (const question of asked.splice(0)) {
+      question.resolve(answerTo(question.sourcePath, question.sourcePath === RAW.sourcePath ? { outputPath: "/maps/preview.png" } : {}));
+    }
+    await settled();
+    images.splice(0).forEach((image) => image.load());
+    await settled();
+    quick.render(NEUTRAL);
+    await answer("lookup");
+    expect(shown(quick)).toBe(url("preview.png"));
+  });
+});
+
+// As the editor has the two, over a main process with a cache.
+describe.each([["", false], [" in StrictMode", true]])("useSceneDepth and useRendition%s", (_, strict) => {
+  function useBoth({ open, itemKey, sourcePath }) {
+    const rendition = useRendition({ open, sourcePath });
+    return useSceneDepth({ open, itemKey, sourcePath, rendition, photoChangedLabel: CHANGED });
+  }
+
+  let version; // of the files
+  let model;
+  beforeEach(() => {
+    version = {};
+    model = BUNDLED;
+    const cache = new Map();
+    const keyOf = (file) => `${file}, version ${version[file] ?? 1}`;
+    api.renditionInfo = async ({ path }) => ({ renditionKey: keyOf(path), orientation: 1, W0: S1.w, H0: S1.h });
+    api.computeDepth.mockImplementation(async ({ sourcePath, checkOnly }) => {
+      const key = `${keyOf(sourcePath)}, ${model}`;
+      if (!checkOnly) cache.set(key, "/maps/made.png");
+      return answerTo(sourcePath, { outputPath: cache.get(key) ?? null, modelKey: model, renditionKey: keyOf(sourcePath) });
+    });
+  });
+
+  async function rest() {
+    for (let i = 0; i < 6; i += 1) {
+      await settled();
+      images.splice(0).forEach((image) => image.load());
+    }
+  }
+  // Which picture and model the field shown is of.
+  const fieldIs = (host) => host.result.field && [host.result.field.renditionKey, host.result.field.modelKey];
+  async function withDepth() {
+    const host = effectHost(useBoth, { open: true, itemKey: "a", sourcePath: A.sourcePath }, { strict });
+    await rest();
+    expect(fieldIs(host)).toBe(null);
+    void host.result.compute();
+    await rest();
+    expect(fieldIs(host)).toEqual([`${A.sourcePath}, version 1`, BUNDLED]);
+    return host;
+  }
+  const to = async (host, { itemKey, sourcePath }) => {
+    host.render({ itemKey, sourcePath });
+    await rest();
+  };
+
+  it("a photo that is back has its depth, and none once its file was replaced", async () => {
+    const host = await withDepth();
+    await to(host, B);
+    expect(fieldIs(host)).toBe(null);
+    await to(host, A);
+    expect(fieldIs(host)).toEqual([`${A.sourcePath}, version 1`, BUNDLED]);
+    await to(host, B);
+    version[A.sourcePath] = 2;
+    await to(host, A);
+    expect(host.result).toMatchObject({ field: null, generating: false, error: null });
+    void host.result.compute();
+    await rest();
+    expect(fieldIs(host)).toEqual([`${A.sourcePath}, version 2`, BUNDLED]);
+  });
+
+  it("a photo that is back has the depth of the model in use now, or none", async () => {
+    const host = await withDepth();
+    await to(host, B);
+    model = CUSTOM;
+    void host.result.compute({ force: true });
+    await rest();
+    await to(host, A);
+    expect(host.result).toMatchObject({ field: null, generating: false, error: null, modelKey: CUSTOM });
+    await to(host, B);
+    expect(fieldIs(host)).toEqual([`${B.sourcePath}, version 1`, CUSTOM]);
   });
 });
