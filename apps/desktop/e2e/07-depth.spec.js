@@ -45,6 +45,11 @@ async function writePhotos(dir) {
   await jpeg(scene().rotate(270), "tag6.jpg", 6);
   await jpeg(scene().rotate(270), "sideways.jpg");
   await jpeg(scene().rotate(270), "again.jpg", 6);
+  // An AVIF's turn is in its container, where sharp puts it, and compute-depth
+  // has to find it there itself: nobody tells it.
+  const avif = (image, name, orientation) => image.avif({ quality: 70, effort: 2 }).withMetadata({ orientation }).toFile(file(name));
+  await avif(scene().rotate(180), "tag3.avif", 3);
+  await avif(scene().rotate(270), "tag6.avif", 6);
   // Chromium shows a WebP as it is stored: on screen this one lies sideways.
   await scene().rotate(270).webp({ quality: 95 }).withMetadata({ orientation: 6 }).toFile(file("tag6.webp"));
   // A turn that only the XMP has, which Chromium does not read and Image I/O
@@ -166,7 +171,7 @@ test.describe("Scene depth", () => {
 
     const upright = await generateDepth("upright.jpg");
     expect(upright.shown).toEqual({ width: 1200, height: 800 });
-    for (const name of ["tag2.jpg", "tag3.jpg", "tag6.jpg", "xmp3.jpg"]) {
+    for (const name of ["tag2.jpg", "tag3.jpg", "tag6.jpg", "tag3.avif", "tag6.avif", "xmp3.jpg"]) {
       const { shown, pixels } = await generateDepth(name);
       expect(shown, name).toEqual(upright.shown);
       expect(correlation(pixels, upright.pixels), name).toBeGreaterThan(0.95);
