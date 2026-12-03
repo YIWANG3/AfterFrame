@@ -65,20 +65,29 @@ describe("planRegion", () => {
     }
   });
 
-  it("puts it there when it is made smaller, to what filling the last pixel takes", () => {
-    for (const { turn, freeAngle, region } of cases) {
-      const plan = planRegion({ geometry: geometry({ ...turn, freeAngle }), region, s1: S1, maxEdge: 300 });
-      expect(Math.max(plan.size.w, plan.size.h)).toBe(300);
-      // `fill` moves nothing in the raster by more than a quarter of a pixel;
-      // the corners of the photo, a few rasters away, by that many times more.
-      const reach = Math.hypot(S1.w, S1.h) * plan.scale / Math.min(plan.size.w, plan.size.h);
-      expect(misplaced(plan, S1)).toBeLessThan(0.5 * reach);
-      // Scaled by the same in both directions, and no more than that.
-      const [a, c, , b, d] = plan.matrix;
-      const along = Math.hypot(a, b);
-      expect(Math.hypot(c, d)).toBeCloseTo(along, 12);
-      expect(along).toBeGreaterThanOrEqual(plan.scale - 1e-12);
-      expect(along).toBeLessThan(plan.scale * (1 + 0.5 / Math.min(plan.size.w, plan.size.h) + 1e-9));
+  it("puts the box corner to corner on the picture when it is made smaller, the sides rounded", () => {
+    // Thin ones, where half a pixel of the short side is much of it: what that
+    // takes must not be taken of the long side too.
+    const thin = [
+      { s1: { w: 8256, h: 5504 }, freeAngle: 0, region: { cx: 0.5, cy: 0.4, w: 1, h: 251 / 5504 } }, // 4096 × 124.5
+      { s1: { w: 8256, h: 5504 }, freeAngle: 0, region: { cx: 0.4, cy: 0.5, w: 102 / 8256, h: 1 } },
+      { s1: { w: 4200, h: 40 }, freeAngle: 0, region: { cx: 0.5, cy: 0.5, w: 1, h: 0.99 } },
+      { s1: { w: 9000, h: 6000 }, freeAngle: -12.5, region: { cx: 0.5, cy: 0.5, w: 0.8, h: 0.02 } },
+    ].flatMap((box) => D4.map((turn) => ({ ...box, turn, maxEdge: REGION_MAX_EDGE })));
+    for (const { turn, freeAngle, region, s1 = S1, maxEdge = 300 } of [...cases, ...thin]) {
+      const plan = planRegion({ geometry: geometry({ ...turn, freeAngle }), region, s1, maxEdge });
+      const frames = makeFrames(plan.geometry, { s1 });
+      const { w, h } = frames.s3;
+      expect(plan.scale).toBeLessThan(1);
+      expect(Math.max(plan.size.w, plan.size.h)).toBe(maxEdge);
+      expect(Math.abs(plan.size.w - w * plan.scale)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(plan.size.h - h * plan.scale)).toBeLessThanOrEqual(0.5);
+      const corners = affine.quad(affine.mul(plan.matrix, frames.M("S3", "S1")), { x: 0, y: 0, w, h });
+      const own = affine.quad(affine.identity(), { x: 0, y: 0, ...plan.size });
+      corners.forEach(([x, y], i) => {
+        expect(Math.abs(x - own[i][0])).toBeLessThan(1e-9);
+        expect(Math.abs(y - own[i][1])).toBeLessThan(1e-9);
+      });
     }
   });
 

@@ -18,7 +18,8 @@ export const MIN_REGION_EDGE = 32;
 
 // What to draw, before anything is:
 //   geometry   the one drawn: the region in place of the crop box
-//   scale      raster px per photo px, never above 1
+//   scale      raster px per photo px, never above 1 (but for what rounding the
+//              raster's sides does to it, under half a pixel of each)
 //   size       the raster { w, h }, whole pixels
 //   matrix     S1 px → raster px
 //   tooSmall   a side is under MIN_REGION_EDGE
@@ -48,10 +49,13 @@ function regionMatrix(frames, { size, photoMatrix, sharp }, scale) {
   }
   // Made smaller, the sides are rounded, and a box at the photo's edge that was
   // rounded up would end in a row of half-transparent pixels (8256 × 5504 comes
-  // to 4096 × 2730.67). Drawn larger by as much, at most half a pixel in all.
-  const fill = Math.max(1, size.w / (frames.s3.w * scale), size.h / (frames.s3.h * scale));
+  // to 4096 × 2730.67). So each side is stretched by its own rounding, half a
+  // pixel at most, and the box is the whole raster. Not both by the same: what
+  // half a pixel is of a thin box's short side is many pixels of its long one.
   return affine.mul(
-    affine.translate(size.w / 2, size.h / 2), affine.scale(fill), affine.translate(-size.w / 2, -size.h / 2),
+    affine.translate(size.w / 2, size.h / 2),
+    affine.scale(size.w / (frames.s3.w * scale), size.h / (frames.s3.h * scale)),
+    affine.translate(-size.w / 2, -size.h / 2),
     photoMatrix,
   );
 }
