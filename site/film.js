@@ -23,7 +23,7 @@ const squircle = (x0, y0, x1, y1, r) => {
 const rectMix = (a, b, t) => ({ x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t), w: lerp(a.w, b.w, t), h: lerp(a.h, b.h, t) });
 
 // The film's own time, U. The page scrolls PACE screens for one of it.
-export const END = 18.3;
+export const END = 20.66;
 const PACE = .9;
 const T = {
   headOut: [.12, .4],
@@ -38,21 +38,24 @@ const T = {
   solo: [4.56, 4.96], winOut: [4.52, 4.74], card: [4.74, 4.96],
   wordIn: [4.88, 5.1], tilt: [5.04, 5.38], sep: [5.08, 5.4],
   through: [5.36, 5.9], shut: [5.86, 6.2],
-  frame: [6.28, 6.54], cardOut: [6.72, 6.82], centre: [6.72, 6.93], frameOff: [8.6, 8.61],
+  frame: [6.28, 6.54], cardOut: [6.72, 6.82], centre: [6.72, 6.93], frameOff: [10.96, 10.97],
 };
+// After the first frame, five more go by: their shapes, and when each comes.
+const FRAMES = [1.1287, 0.9244, 1.127, 0.8, 1.1442];
+const FRAME_AT = (k) => 7.04 + 0.46 * k;
 const P = {
-  pan1: 7.02, hand: [7.42], type: [7.52, 7.66], gen: 7.68, result: 7.78, write: [7.78, 8.28], handOut: 8.4,
-  rep: [8.78], repPick: 8.98, repGo: 9.03, wipe: [9.08, 9.52], repOut: 9.6,
-  gather: 9.66, lay: 10.18, layPick: 10.3, morph: 10.32, layOut: 10.8,
-  stack: 10.86, side: 11.12, drag: 11.34, over: 11.62, drop: 11.74, counted: 11.84, sideOut: 12.02,
-  tags: 11.94, chips: 12.4, groups: 12.44, sort: 12.62, tagsOut: 13.38,
-  people: 13.52, ring: 14.0, lift: 14.18, merge: 14.66, name: 14.98, typeName: [15.06, 15.16], named: 15.22, peopleOut: 15.52,
-  grid: 15.64, dlg: 15.78, paste: 15.98, found1: [16.02, 16.14], dim: 16.16, found: 16.3, dlgOut: 16.78,
-  term: 16.92, ask: [17.04, 17.22], lines: [17.22, 17.5], asked: 17.3, termOut: 17.74,
-  end: 17.72, words: [18.06, 18.24],
+  pan1: 9.38, hand: [9.78], type: [9.88, 10.02], gen: 10.04, result: 10.14, write: [10.14, 10.64], handOut: 10.76,
+  rep: [11.14], repPick: 11.34, repGo: 11.39, wipe: [11.44, 11.88], repOut: 11.96,
+  gather: 12.02, lay: 12.54, layPick: 12.66, morph: 12.68, layOut: 13.16,
+  stack: 13.22, side: 13.48, drag: 13.7, over: 13.98, drop: 14.1, counted: 14.2, sideOut: 14.38,
+  tags: 14.3, chips: 14.76, groups: 14.8, sort: 14.98, tagsOut: 15.74,
+  people: 15.88, ring: 16.36, lift: 16.54, merge: 17.02, name: 17.34, typeName: [17.42, 17.52], named: 17.58, peopleOut: 17.88,
+  grid: 18, dlg: 18.14, paste: 18.34, found1: [18.38, 18.5], dim: 18.52, found: 18.66, dlgOut: 19.14,
+  term: 19.28, ask: [19.4, 19.58], lines: [19.58, 19.86], asked: 19.66, termOut: 20.1,
+  end: 20.08, words: [20.42, 20.6],
 };
 // Between two captions there is always one on the way.
-const CAPS = [[.96, 1.74], [1.74, 3.74], [3.74, 4.6], [4.6, 6.26], [6.26, 7.1], [7.1, 8.56], [8.56, 9.72], [9.72, 10.9], [10.9, 12.1], [12.1, 13.56], [13.56, 15.58], [15.58, 16.84], [16.84, 17.76]];
+const CAPS = [[.96, 1.74], [1.74, 3.74], [3.74, 4.6], [4.6, 6.26], [6.26, 7.04], [7.04, 9.46], [9.46, 10.92], [10.92, 12.08], [12.08, 13.26], [13.26, 14.46], [14.46, 15.92], [15.92, 17.94], [17.94, 19.2], [19.2, 20.12]];
 
 // ── the library window, 1120 × 700 ──
 const GAL = { x: 208, y: 8 }, COL = 163.25, ROW = 167.44, TW = 151.25, TH = 113.44;
@@ -185,9 +188,22 @@ function cast(L) {
   ];
   const pastDrop = P.sideOut + .16;
   add('rep', { ...off(S3.photo, W), rad: 13 * ru, o: 1 }, [[P.rep[0] - .3, P.rep[0] + .12, { ...S3.photo }], gather(2), ...rest(2)]);
-  add('hand', { ...off(S2.photo, W), rad: 13 * ru, o: 1 }, [[P.pan1, P.pan1 + .42, { ...S2.photo }], [P.rep[0] - .3, P.rep[0] + .12, { ...off(S2.photo, -W * 1.02) }], [P.gather - .03, P.gather - .01, { ...far[1], rad: rr }], gather(1), ...rest(1)]);
   const fin = L.fin;
-  add('hero', { ...fin, rad: 0, o: 1 }, [[P.pan1, P.pan1 + .42, { ...off(fin, -W * 1.02) }], [P.gather - .03, P.gather - .01, { ...far[0] }], gather(0), ...rest(0), [pastDrop - .1, pastDrop, { o: 0 }, smooth]]);
+  // A strip to the right, one framed photo in the middle at a time, the next
+  // at the edge. `stripX` is how far along it is at each stop.
+  const fmax = Math.min(W - 2 * pad, 1300), gap = wide ? Math.max(48, W * .06) : 26;
+  const frs = FRAMES.map((ar) => { const h = Math.min(ah * .96, fmax / ar); return { w: h * ar, h }; });
+  const stripX = [0];
+  frs.reduce((was, f) => { stripX.push(stripX[stripX.length - 1] + was / 2 + gap + f.w / 2); return f.w; }, fin.w);
+  const pass = (x0) => stripX.slice(1).map((d, k) => [FRAME_AT(k), FRAME_AT(k) + .42, { x: x0 - d }]);
+  frs.forEach((f, i) => {
+    const r = mid(W / 2, cy, f.w, f.h), x0 = r.x + stripX[i + 1];
+    add(`fr${i}`, { ...r, x: x0, o: 1 }, [...pass(x0), [P.pan1, P.pan1 + .42, { x: x0 - stripX[5] - W * 1.02 }]]);
+  });
+  // The next thing on it is the photo that gets written on.
+  const next = stripX[5] + frs[4].w / 2 + gap + S2.photo.w / 2;
+  add('hand', { ...off(S2.photo, next), rad: 13 * ru, o: 1 }, [...pass(S2.photo.x + next), [P.pan1, P.pan1 + .42, { ...S2.photo }], [P.rep[0] - .3, P.rep[0] + .12, { ...off(S2.photo, -W * 1.02) }], [P.gather - .03, P.gather - .01, { ...far[1], rad: rr }], gather(1), ...rest(1)]);
+  add('hero', { ...fin, rad: 0, o: 1 }, [...pass(fin.x), [P.pan1, P.pan1 + .42, { x: fin.x - stripX[5] - W }], [P.gather - .03, P.gather - .01, { ...far[0] }], gather(0), ...rest(0), [pastDrop - .1, pastDrop, { o: 0 }, smooth]]);
 
   // tags: six photos with theirs, three groups
   const tagIds = ['07', '04', '03', '12', '06', '10'], T6 = {}, tg = wide ? 16 : 10;
@@ -435,7 +451,7 @@ export function state(U, L) {
     }
     const h = S.cast.hero, f = visible(h, HERO_AR, .2);
     S.hero = { ...f, crop: f.cx, cropY: f.cy, cropB: f.cb, slot: S.hero.slot };
-    S.heroO = h.o;
+    S.heroO = h.o * (U < P.pan1 + .5 ? 1 - .62 * smooth(clamp(Math.abs(h.x + h.w / 2 - L.W / 2) / (L.W * .5))) : 1);
   } else S.heroO = 1;
   S.num = smooth(seg(U, P.found, P.found + .2)) * (1 - smooth(seg(U, P.dlgOut, P.dlgOut + .16)));
   S.typed = Math.round(11 * seg(U, ...P.type));
@@ -577,7 +593,7 @@ function start() {
     knob: $('.film-range'), num: $('.film-num'), frameCard: $('.film-p-frame'), info: $('.film-p-info'),
     stars: $$('.lib-rate__stars .lib-star'), lens: $('[data-chip="lens"]'), badge: $('.lib-badge'), clear: $('.lib-clear'),
     pop: $('.lib-pop--lens'), popRow: $$('.lib-pop--lens .lib-pop__row')[2],
-    hand: $('.film-hand'), rep: $('.film-rep'), after: $('.film-rep__after'), afterImg: $('.film-rep__after img'), seam: $('.film-rep > i'),
+    frames: $$('.film-fr'), hand: $('.film-hand'), rep: $('.film-rep'), after: $('.film-rep__after'), afterImg: $('.film-rep__after img'), seam: $('.film-rep > i'),
     mkHand: $('.mk-hand'), mkRep: $('.mk-rep'), handText: $('.mk-input__text'), handInput: $('.mk-input'), tpl: $$('.mk-tpl'),
     orgSide: $('.film-side .org-side'), trip: $('[data-id="trip"]'), drag: $('.film-badge'),
     groups: $$('.film-group'), grow: byId('.film-grow', 'tag'), chips: $$('.film-chip'),
@@ -624,7 +640,7 @@ function start() {
     clock.put();
     // Everything else in the order the film comes to it.
     const full = $('.film-flat--full');
-    const first = [full, ...$$('.film-hand img, .mk-hand img, .film-rep img, .film-side img, .film-pors img')].filter((el) => !el.src);
+    const first = [full, ...$$('.film-fr, .film-hand img, .mk-hand img, .film-rep img, .film-side img, .film-pors img')].filter((el) => !el.src);
     full.decode && ready(full).then(() => full.classList.add('is-ready'));
     for (const el of first.slice(1)) { if (el.closest('.film-pors')) el.fetchPriority = 'low'; el.src = el.dataset.src; }
     draw = await writeOn($('.film-hand canvas'));
@@ -750,8 +766,15 @@ function start() {
     }
     for (const [el, id, ar, base, fy] of [[E.hand, 'hand', 4 / 3, 1320, .2], [E.rep, 'rep', 1511 / 1079, 1320, .4]]) {
       const q = C[id], on = q && q.x < L.W && q.x + q.w > 0 && q.y < L.H;
-      if (see(el, on ? q.o : 0)) put(el, { ...cover(q, ar, fy), rad: q.rad }, base);
+      const wait = id === 'hand' && q && U < P.pan1 + .42 ? 1 - .62 * smooth(clamp(Math.abs(q.x + q.w / 2 - L.W / 2) / (L.W * .5))) : 1;
+      if (see(el, on ? q.o * wait : 0)) put(el, { ...cover(q, ar, fy), rad: q.rad }, base);
     }
+    E.frames.forEach((el, i) => {
+      const q = C[`fr${i}`], on = q && q.x < L.W && q.x + q.w > 0;
+      // The one in the middle is lit; the ones beside it wait.
+      const far = q ? clamp(Math.abs(q.x + q.w / 2 - L.W / 2) / (L.W * .5)) : 1;
+      if (see(el, on ? (1 - .62 * smooth(far)) * smooth(seg(U, 6.94, 7.06)) : 0)) css(el, 'transform', `translate(${n(q.x)}px, ${n(q.y)}px) scale(${n5(q.w / 1200)})`);
+    });
     if (draw) once('write', S.write, (v) => draw(v));
     css(E.after, 'clipPath', `inset(0 ${n((1 - S.wipe) * 100)}% 0 0)`);
     css(E.seam, 'transform', `translateX(${n(1320 * S.wipe)}px)`); css(E.seam, 'opacity', S.wipe > 0 && S.wipe < 1 && E.afterImg.naturalWidth ? 1 : 0);
@@ -835,7 +858,7 @@ function start() {
   film.style.setProperty('--film-screens', END * PACE + 1);
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   const frozen = new URLSearchParams(location.search).get('at');
-  const RESTS = [0, 1.6, 2.92, 3.55, 4.5, 6.3, 6.95, 8.39, 9.58, 10.79, 11.93, 13.36, 15.5, 16.76, 17.72, END];
+  const RESTS = [0, 1.6, 2.92, 3.55, 4.5, 6.3, 6.95, 7.48, 7.94, 8.4, 8.86, 9.32, 10.75, 11.94, 13.15, 14.29, 15.72, 17.86, 19.12, 20.08, END];
   const read = () => {
     if (frozen !== null) return clamp(+frozen, 0, END);
     const U = clamp((scrollY - top) / (L.H * PACE), 0, END);
