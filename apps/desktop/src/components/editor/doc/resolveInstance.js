@@ -1,0 +1,408 @@
+// What a template instance draws on its photo (docs/edit-document.md, 7.3): the
+// template's elements as nodes, each with the key of its element, with what the
+// user changed of them and without those they deleted.
+//
+// resolveBuiltin is buildFrameLayers (render/frameRender.js) in the artboard's
+// own lengths. It is another copy so that the two can be held against each other
+// (layout.test.js) while both are in use: a change to one is a change to both.
+//
+// A node with a `place` is on the artboard; one without is on the instance's
+// photo, under what the user attached to it. The ones on the photo are placed
+// like the others and then attached, where they are: a photo under a margin can
+// have an anchor outside [0, 1]. A wash covers the photo.
+
+import { BUILTIN_FRAME_FORMAT, USER_FRAME_FORMAT, createImageLayer, createShapeLayer, createTextLayer } from "../../../../shared/editDocument.mjs";
+import { affine } from "../../../../shared/editGeometry.mjs";
+import { FRAME_FONTS } from "../frameTemplates";
+import { extent, logoRefOf, tokenSourceOf } from "../frameUserTemplates";
+import { layerSize, scaledSizes, sizeFieldsOf } from "../layerSizeFields";
+import { logoHeightFor } from "../render/frameLogos";
+import { coveredFieldsFromLogoVariants, fitLogoBounds, formatExif, layoutRef, resolveTokens } from "../render/frameRender";
+import { withMockupFor } from "../render/mockupRender";
+import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
+import { boundWords, exifOf, inFont, logoImage, logoNeed, naturalSize, profileOf } from "./bindings";
+import { PX_PER_R, nodeSize, placedCentre } from "./boxes";
+import { logoPicture, logoRefOfPicture, pictureFromLegacy } from "./legacy";
+import { scaledNodeSizes } from "./nodeSizes";
+
+const RESOLVERS = { [BUILTIN_FRAME_FORMAT]: resolveBuiltin, [USER_FRAME_FORMAT]: resolveUser };
+const BANDS = ["top", "right", "bottom", "left"];
+
+/**
+ * An instance's nodes on the artboard it is laid out on.
+ * @param {object} node       the instance
+ * @param {object} component  the document's copy of its template
+ * @param {object} layout     resolveArtboard's, as far as the instances: without
+ *   boxes, texts and resolved
+ * @param {object} env        resolveArtboard's
+ * @returns {object[]} in drawing order; `element` is the key, the id the instance's and the key
+ */
+export function resolveInstance(node, component, layout, env) {
+  const { photo } = layout;
+  const resolve = RESOLVERS[component?.format];
+  // A frame is the driver's. A collage's cells are not laid out yet (U5).
+  if (!photo || !resolve || (node.slots.photo ?? layout.driver) !== layout.driver) return [];
+  const { w, h } = photo.box;
+  const template = withMockupFor(
+    { ...component.def, canvas: { ...component.def.canvas, mockup: node.params.mockup ?? null } }, exifOf(env, photo.sid), w, h,
+  );
+  const ctx = {
+    env, layout, photo, template,
+    overrides: node.overrides,
+    camera: layout.mockups[node.id]?.camera ?? null,
+  };
+  return resolve(ctx)
+    .filter(({ element }) => !node.hidden.includes(element))
+    .map(({ element, onPhoto, ...resolved }) => {
+      const changed = withOverride(resolved.node, node.overrides[element]);
+      return { ...(onPhoto ? onThePhoto(changed, ctx) : changed), id: `${node.id}/${element}`, element };
+    });
+}
+
+/**
+ * What an instance's template may need on its photo, whether it comes to it or
+ * not: { logos, texts, stickers } (layout.needsResources). A line may be left out
+ * for a lockup that has not loaded, and take the look of the line above it.
+ */
+export function instanceNeeds(node, component, { driver, sids }, env) {
+  const needs = { logos: [], texts: [], stickers: [] };
+  const ctx = { env, photo: { sid: sids[driver] ?? null }, layout: { sids } };
+  const logo = (picture, override, style) => needs.logos.push(logoNeed(logoRefOfPicture(chosenPicture(picture, override)), env, ctx.photo.sid, style));
+  const text = (look, words, override) => { if (words.text) needs.texts.push({ ...look, ...stripped(override), text: words.text }); };
+  if (component?.format === BUILTIN_FRAME_FORMAT) {
+    const { elements } = component.def;
+    for (const el of elements) {
+      const override = node.overrides[el.key];
+      if (el.type === "logo") {
+        logo(logoPicture(logoRefOf(el)), override, el.style);
+        continue;
+      }
+      const words = wordsOf(override, tokenSourceOf(el), elementWords(el, ctx), ctx);
+      const first = (el.group && elements.find((other) => other.type !== "logo" && other.group === el.group)) || el;
+      for (const style of [el.style, { ...el.style, ...first.style }]) text(fontLook(style ?? {}), words, override);
+    }
+  } else if (component?.format === USER_FRAME_FORMAT) {
+    component.def.layers.forEach((saved, i) => {
+      const override = node.overrides[`l${i}`];
+      if (saved.type === "overlay") return;
+      if (saved.type !== "sticker") text(saved, userWords(saved, override, ctx), override);
+      else if (saved.logoRef) logo(logoPicture(saved.logoRef), override);
+      else needs.stickers.push(pictureFromLegacy(saved).source);
+    });
+  }
+  return needs;
+}
+
+// ── Built-in templates ───────────────────────────────────────────────────────
+
+function resolveBuiltin(ctx) {
+  const { template, layout, photo, camera, overrides } = ctx;
+  const { size } = layout;
+  const overPhoto = template.family === "overlay" || layout.derivedFill;
+  // Every fraction in a template is of this.
+  const unit = Math.max(layoutRef(photo.box.w, photo.box.h), camera ? layoutRef(camera.width, camera.height) : 0);
+
+  // The logo slots first: a lockup may hold a field of the EXIF already (Luna
+  // Ultra's has the model), and a slot with nothing in it lets the other stand
+  // alone (soloAnchor).
+  const logos = template.elements.map((el) => (el.type === "logo" ? logoOf(logoPicture(logoRefOf(el)), overrides[el.key], ctx, el.style) : null));
+  const filled = logos.filter((logo) => logo?.image);
+  const covered = coveredFieldsFromLogoVariants(filled.map((logo) => logo.variant));
+  const solo = template.family === "dual" && filled.length === 1;
+
+  const words = template.elements.map((el) => {
+    if (el.type === "logo") return null;
+    return wordsOf(overrides[el.key], tokenSourceOf(el), elementWords(el, ctx, covered), ctx);
+  });
+  const stacks = stackGroups(template.elements, (i) => !!words[i]?.text);
+
+  const nodes = template.elements.flatMap((el, i) => {
+    const own = solo && el.soloAnchor ? { ...el.anchor, ...el.soloAnchor } : el.anchor;
+    const anchor = { ...own, dy: (own.dy ?? 0) + (stacks.get(i)?.dy ?? 0) };
+    const at = anchorPoint(anchor, layout, unit);
+    let node = null;
+    if (logos[i]?.image?.src) node = builtinLogo(el, logos[i], { at, anchor, unit, ctx });
+    else if (words[i]?.text) node = builtinText(stacks.get(i)?.style ?? el.style ?? {}, words[i], { at, unit, ctx, family: overrides[el.key]?.fontFamily, overPhoto });
+    return node ? [{ element: el.key, onPhoto: !BANDS.includes(anchor.region), node: pinned(node, at.align, size) }] : [];
+  });
+  const scrim = template.canvas.scrim ? [{ element: "scrim", node: washFrom(createOverlayLayer(template.canvas.scrim), null) }] : [];
+  return [...scrim, ...nodes];
+}
+
+function elementWords(el, { env, photo }, covered) {
+  const exif = exifOf(env, photo.sid);
+  return el.type === "exif"
+    ? formatExif(el.fields, exif, { labeled: el.labeled, sep: el.sep })
+    : resolveTokens(el.content, exif, profileOf(env), covered);
+}
+
+// Elements of a group are centred as one about the anchor they share, without the
+// lines the photo has no words for. One left alone that is not the group's first
+// takes the first's look.
+function stackGroups(elements, hasWords) {
+  const groups = new Map();
+  elements.forEach((el, i) => {
+    if (!el.group || el.type === "logo") return;
+    if (!groups.has(el.group)) groups.set(el.group, []);
+    groups.get(el.group).push(i);
+  });
+  const stacks = new Map();
+  for (const members of groups.values()) {
+    const lines = members.filter(hasWords);
+    const promoted = lines.length === 1 && lines[0] !== members[0];
+    const styleOf = (i) => (promoted ? { ...elements[i].style, ...elements[members[0]].style } : elements[i].style);
+    const heights = lines.map((i) => (styleOf(i)?.size || 0.02) * 1.6);
+    let y = -heights.reduce((sum, h) => sum + h, 0) / 2;
+    lines.forEach((i, k) => {
+      stacks.set(i, { dy: y + heights[k] / 2, style: styleOf(i) });
+      y += heights[k];
+    });
+  }
+  return stacks;
+}
+
+// Where an anchor is on the artboard, and the side of it that what stands there
+// is aligned by.
+function anchorPoint(anchor, { size, bands }, unit) {
+  const inset = (anchor.inset ?? 0.05) * unit;
+  const dy = (anchor.dy ?? 0) * unit;
+  const dx = (anchor.dx ?? 0) * unit;
+  const along = (top, bottom) => {
+    if (typeof anchor.v === "number") return anchor.v;
+    return anchor.v === "top" ? top : anchor.v === "bottom" ? bottom : 0.5;
+  };
+  // A strip beside the photo: centred across it, anywhere down the artboard.
+  if (anchor.region === "left" || anchor.region === "right") {
+    const start = anchor.region === "left" ? 0 : size.w - bands.right;
+    const across = anchor.h === "left" ? 0.3 : anchor.h === "right" ? 0.7 : 0.5;
+    return { x: start + bands[anchor.region] * across + dx, y: size.h * along(0.12, 0.88) + dy, align: "center" };
+  }
+  const top = anchor.region === "bottom" ? size.h - bands.bottom : 0;
+  const height = anchor.region === "top" || anchor.region === "bottom" ? bands[anchor.region] : size.h;
+  const y = top + height * along(0.32, 0.68) + dy;
+  if (anchor.h === "left") return { x: inset + dx, y, align: "left" };
+  if (anchor.h === "right") return { x: size.w - inset + dx, y, align: "right" };
+  return { x: size.w / 2 + dx, y, align: "center" };
+}
+
+function builtinLogo(el, { image, variant, ...picture }, { at, anchor, unit, ctx }) {
+  const { size } = ctx.layout;
+  const natural = naturalSize(image) ?? { w: variant?.aspect || 1, h: 1 };
+  const aspect = natural.w / natural.h;
+  const inStrip = anchor.region === "left" || anchor.region === "right";
+  // A wide mark does not fit across a strip, and reads along it.
+  const rotation = inStrip && aspect > 1.6 ? 90 : el.style?.rotation ?? 0;
+  const fitted = fitLogoBounds({
+    x: at.x / size.w, y: at.y / size.h, aspect, rotation, outW: size.w, outH: size.h,
+    scale: ((el.style?.size || 0.05) * logoHeightFor(variant, el) * unit * aspect) / size.w,
+    clampY: inStrip, edgeInsetY: inStrip ? (0.015 * unit) / size.h : 0,
+  });
+  const half = (fitted.w * size.w) / 2;
+  const node = logoNode(createStickerLayer({}, { rotation, opacity: el.style?.opacity ?? 100 }), { image, natural, ...picture }, ctx);
+  return {
+    node: { ...node, height: (fitted.scale * size.w) / aspect },
+    centre: { x: at.x + (at.align === "left" ? half : at.align === "right" ? -half : 0), y: fitted.y * size.h },
+    size: { w: fitted.scale * size.w, h: (fitted.scale * size.w) / aspect },
+  };
+}
+
+const fontLook = (style) => ({
+  fontFamily: FRAME_FONTS[style.font] ?? FRAME_FONTS.grotesk,
+  fontWeight: style.weight ?? 400,
+  italic: !!style.italic,
+});
+
+function builtinText(style, words, { at, unit, ctx, family, overPhoto }) {
+  const { env, layout: { size } } = ctx;
+  const look = fontLook(style);
+  const fontSize = (style.size || 0.02) * unit; // R
+  const shown = textIn(words, family ?? look.fontFamily, env);
+  const colors = overPhoto
+    ? overPhotoColors({ x: at.x - 0.17 * size.w, y: at.y - 0.8 * fontSize, w: 0.34 * size.w, h: 1.6 * fontSize }, env)
+    : { fillColor: style.color || "#141414", shadow: false, shadowColor: "#000000" };
+  const layer = createDefaultLayer({
+    ...look,
+    tracking: style.tracking ?? 0,
+    opacity: style.opacity ?? 100,
+    rotation: style.rotation ?? 0,
+    ...colors,
+    fontSize: (fontSize / size.w) * PX_PER_R,
+    shadowOpacity: 38,
+    shadowBlur: (fontSize / size.w) * PX_PER_R * 0.4,
+    shadowX: 0,
+    shadowY: 0,
+  });
+  const node = textNode(layer, shown, { ...ctx, autoColor: !overPhoto });
+  const measured = nodeSize(node, { measure: env.measure });
+  const toCentre = at.align === "left" ? measured.w / 2 : at.align === "right" ? -measured.w / 2 : 0;
+  return { node, centre: { x: at.x + toCentre, y: at.y }, size: measured };
+}
+
+// Text over the photo's pixels is black or white by what is behind it, with a
+// soft shadow of the other. White where that is not known (yet).
+function overPhotoColors(rect, env) {
+  const luminance = env.sampleBase?.(rect) ?? null;
+  const dark = luminance === null || luminance < 0.55;
+  return { fillColor: dark ? "#ffffff" : "#141414", shadow: true, shadowColor: dark ? "#000000" : "#ffffff" };
+}
+
+// What is aligned to a side keeps that side when its words or its size change.
+function pinned({ node, centre, size: { w, h } }, align, size) {
+  const { ew } = extent(w, h, node.rotation);
+  const pin = {
+    left: { edge: "left", d: centre.x - ew / 2 },
+    right: { edge: "right", d: size.w - centre.x - ew / 2 },
+    center: { edge: "center", d: centre.x - size.w / 2 },
+  }[align];
+  return { ...node, place: { h: pin, v: { edge: "center", d: centre.y - size.h / 2 }, of: "parent" } };
+}
+
+// ── User templates ───────────────────────────────────────────────────────────
+// layersFromTemplate (frameUserTemplates.js). A saved layer has no key: it is
+// called by its place in the template.
+
+function resolveUser(ctx) {
+  return (ctx.template.layers ?? []).flatMap((saved, i) => {
+    const element = `l${i}`;
+    if (saved.type === "overlay") return [{ element, node: washFrom(createOverlayLayer(saved), saved.sourceLabel ?? null) }];
+    const { pin, heightS, sizeS, sourceLabel = null, ...style } = saved;
+    const look = { ...style, ...outputSizes(saved, ctx.layout.size) };
+    const node = saved.type === "sticker"
+      ? userSticker(look, { name: sourceLabel, height: heightS || 0 }, ctx, ctx.overrides[element])
+      : userText(look, sourceLabel, ctx, ctx.overrides[element]);
+    return node ? [{ element, node: { ...node, place: { h: pin?.h ?? CENTRED, v: pin?.v ?? CENTRED, of: "parent" } } }] : [];
+  });
+}
+
+const CENTRED = Object.freeze({ edge: "center", d: 0 });
+
+// A saved layer's sizes against the output's width: from the short edges it has
+// them in, else (a template saved before it had a field there) its style's own.
+function outputSizes(saved, size) {
+  return Object.fromEntries(sizeFieldsOf(saved).map((field) => [
+    field, saved.sizeS?.[field] != null ? (saved.sizeS[field] / size.w) * PX_PER_R : layerSize(saved, field),
+  ]));
+}
+
+function userWords({ tokenSource = null, text }, override, ctx) {
+  const words = wordsOf(override, tokenSource, tokenSource ? boundWords(tokenSource, ctx.env, ctx.photo.sid) : text, ctx);
+  return words.bind ? words : { ...words, typed: true };
+}
+
+function userText(saved, name, ctx, override) {
+  const { tokenSource: _token, text: _text, ...look } = saved;
+  const words = userWords(saved, override, ctx);
+  if (!words.text) return null;
+  return { ...textNode(createDefaultLayer(look), textIn(words, override?.fontFamily ?? look.fontFamily, ctx.env), { ...ctx, autoColor: true }), name };
+}
+
+function userSticker({ logoRef, stickerPath, naturalWidth, naturalHeight, handwriting, ...look }, { name, height }, ctx, override) {
+  const layer = createStickerLayer({}, look);
+  if (logoRef) {
+    const logo = logoOf(logoPicture(logoRef), override, ctx);
+    if (!logo.image) return null;
+    return { ...logoNode(layer, { ...logo, natural: naturalSize(logo.image), name: override?.source ? null : name }, ctx), height };
+  }
+  return {
+    ...pictureNode(layer, ctx),
+    ...pictureFromLegacy({ stickerPath, handwriting }),
+    natural: { w: naturalWidth ?? 0, h: naturalHeight ?? 0 },
+    name,
+    height,
+  };
+}
+
+// ── Nodes ────────────────────────────────────────────────────────────────────
+
+// A layer's style as a node on the artboard has it: its sizes in R, not against
+// the output's width.
+function styleOf(layer, { layout }) {
+  const { id: _id, type: _type, x: _x, y: _y, scale: _scale, zPosition: _z, ...style } = { ...layer, ...scaledSizes(layer, layout.size.w) };
+  return style;
+}
+
+function textNode(layer, { text, bind }, ctx) {
+  return createTextLayer({ ...styleOf(layer, ctx), text, bind, autoColor: ctx.autoColor });
+}
+
+function pictureNode(layer, ctx) {
+  const { stickerPath: _path, naturalWidth: _w, naturalHeight: _h, sourceLabel: _label, logoRef: _ref, ...style } = styleOf(layer, ctx);
+  return createImageLayer(style);
+}
+
+function logoNode(layer, { image, natural, source, tint, name = null }, ctx) {
+  return {
+    ...pictureNode(layer, ctx),
+    // A camera's is called by its camera, whichever that is.
+    name: source.kind === "brand-logo" ? ctx.env.label?.[ctx.photo.sid] ?? null : name,
+    source,
+    ...(tint ? { tint } : null),
+    natural,
+    src: image.src,
+  };
+}
+
+function washFrom({ id: _id, type: _type, sourceLabel: _label, ...wash }, name) {
+  return createShapeLayer({ ...wash, name });
+}
+
+// A template text's words: the user's, as they typed them; else of what they
+// bound it to; else the template's.
+function wordsOf(override, tokenSource, given, { env, photo, layout }) {
+  if (override?.text != null) return { text: override.text, bind: null, typed: true };
+  if (override?.bind) {
+    const bind = { from: "driver", ...override.bind };
+    return { text: boundWords(bind, env, bind.from === "driver" ? photo.sid : layout.sids[bind.from]), bind };
+  }
+  return { text: given, bind: tokenSource ? { ...tokenSource, from: "driver" } : null };
+}
+
+function textIn({ text, bind, typed }, family, env) {
+  const shown = typed ? text : inFont(text, family, env);
+  return { text: shown, bind: bind && { ...bind, resolved: shown } };
+}
+
+function chosenPicture(picture, override) {
+  const { source, tint } = override ?? {};
+  return source ? { source, tint } : { ...picture, ...(tint ? { tint } : null) };
+}
+
+// The logo a template has in a place on this photo, or the one the user chose for
+// it: { source, tint, variant, image }, the image null when there is none.
+function logoOf(picture, override, { env, photo }, style) {
+  const chosen = chosenPicture(picture, override);
+  const need = logoNeed(logoRefOfPicture(chosen), env, photo.sid, style);
+  return { ...chosen, variant: need?.variant ?? null, image: logoImage(need, env) };
+}
+
+// ── What the user changed ────────────────────────────────────────────────────
+
+// What says which node it is; and a text's words and a logo's picture, which are
+// the user's already.
+const NOT_OVER = new Set(["id", "type", "element", "text", "bind", "source", "tint"]);
+
+// Like the node, a change is in the artboard's lengths, wherever the node goes.
+function withOverride(node, override) {
+  const patch = stripped(override);
+  return { ...node, ...patch, ...(node.type === "text" && patch.fillColor !== undefined ? { autoColor: false } : null) };
+}
+
+function stripped(override) {
+  return Object.fromEntries(Object.entries(override ?? {}).filter(([field, value]) => value != null && !NOT_OVER.has(field)));
+}
+
+// An artboard node attached to the instance's photo, where it is.
+function onThePhoto(node, { env, layout, photo }) {
+  const aspect = node.natural ? node.natural.w / node.natural.h : 1;
+  const size = nodeSize(node, { measure: env.measure, aspect });
+  const { x, y } = placedCentre(node, size, { x: 0, y: 0, ...layout.size });
+  const [u, v] = affine.apply(photo.toS1n, [x, y]);
+  const { place: _place, height: _height, width: _width, children: _children, ...rest } = node;
+  return {
+    ...rest,
+    ...scaledNodeSizes(rest, 1 / photo.unit),
+    ...(node.type === "image" ? { scale: size.w / photo.unit } : null),
+    anchor: { u, v },
+    occlusion: null,
+  };
+}

@@ -137,7 +137,7 @@ export function legacyFromAttached(node, frames, { blobs } = {}) {
 // tint and all, whatever they were made from. In the document it is what it was
 // made from; what was drawn stays beside it as `pixels`, for as long as today's
 // renderers draw from that (the way back reads it).
-function pictureFromLegacy({ stickerPath, logoRef, handwriting }, blobs) {
+export function pictureFromLegacy({ stickerPath, logoRef, handwriting }, blobs) {
   const pixels = pixelsRef(stickerPath, blobs);
   if (handwriting) {
     const { fill, refImagePath, ...made } = handwriting;
@@ -149,15 +149,23 @@ function pictureFromLegacy({ stickerPath, logoRef, handwriting }, blobs) {
       generation: { kind: "handwriting", ...made, ...(refImagePath === undefined ? null : { refImage: refImagePath }) },
     };
   }
-  if (logoRef) {
-    const { color, ...ref } = logoRef;
-    return {
-      source: isPersonalLogoRef(ref) ? { kind: "personal-logo", key: ref.id } : { kind: "brand-logo", logoRef: ref, bind: "driver" },
-      pixels,
-      ...(color ? { tint: { color } } : null),
-    };
-  }
+  if (logoRef) return { ...logoPicture(logoRef), pixels };
   return { source: pixels };
+}
+
+/** A logo's source and tint. */
+export function logoPicture({ color, ...ref }) {
+  return {
+    source: isPersonalLogoRef(ref) ? { kind: "personal-logo", key: ref.id } : { kind: "brand-logo", logoRef: ref, bind: "driver" },
+    ...(color ? { tint: { color } } : null),
+  };
+}
+
+/** And back: the logoRef of an image that is one, else null. */
+export function logoRefOfPicture({ source, tint }) {
+  const color = tint?.color ?? null;
+  if (source.kind === "personal-logo") return { source: "personal", id: source.key, color };
+  return source.kind === "brand-logo" ? { ...source.logoRef, color } : null;
 }
 
 function pictureToLegacy({ source, pixels = source, tint, generation }, blobs) {
@@ -166,9 +174,8 @@ function pictureToLegacy({ source, pixels = source, tint, generation }, blobs) {
     const { kind: _kind, refImage, ...made } = generation;
     picture.handwriting = { ...made, ...(refImage === undefined ? null : { refImagePath: refImage }), ...(tint?.fill ? { fill: tint.fill } : null) };
   }
-  const color = tint?.color ?? null;
-  if (source.kind === "personal-logo") picture.logoRef = { source: "personal", id: source.key, color };
-  if (source.kind === "brand-logo") picture.logoRef = { ...source.logoRef, color };
+  const logoRef = logoRefOfPicture({ source, tint });
+  if (logoRef) picture.logoRef = logoRef;
   return picture;
 }
 

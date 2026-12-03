@@ -94,7 +94,7 @@ export function dropEditedSources(next, prev) {
   return changed ? out : next;
 }
 
-function extent(w, h, rotation) {
+export function extent(w, h, rotation) {
   const r = ((rotation || 0) * Math.PI) / 180;
   const c = Math.abs(Math.cos(r));
   const s = Math.abs(Math.sin(r));
@@ -108,7 +108,7 @@ function pinAxis(center, half, length, short, [start, end]) {
   const fromEnd = length - (center + half);
   return fromStart <= fromEnd ? { edge: start, d: fromStart / short } : { edge: end, d: fromEnd / short };
 }
-function placeAxis(pin, half, length, short) {
+export function placeAxis(pin, half, length, short) {
   if (!pin || pin.edge === "center") return length / 2 + (pin?.d || 0) * short;
   if (pin.edge === "left" || pin.edge === "top") return pin.d * short + half;
   return length - pin.d * short - half;
@@ -135,7 +135,7 @@ function sizesFromShorts(saved, g) {
   return sizes;
 }
 
-function textBox(layer, fontPx, measure) {
+export function textBox(layer, fontPx, measure) {
   const text = String(layer.text ?? "");
   const lines = Math.max(1, text.split("\n").length);
   const w = measure(text, {

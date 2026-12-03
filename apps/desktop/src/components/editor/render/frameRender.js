@@ -328,6 +328,8 @@ function sampleLuminance(ctx, cx, cy, w, h) {
 // renderFrame so the same "template → layers" conversion can feed both the
 // baked export and (later) the editable layer stack. Takes `ctx` because
 // overlay (on-photo) text picks its color from the luminance already drawn.
+// doc/resolveInstance.js lays a template out the same way for the document; a
+// change here is one there too (doc/layout.test.js holds the two together).
 export function buildFrameLayers(ctx, { template, exif, profile, geom, adjust, factor, registry, logoImages, logoColor, isOverlay }) {
   const g = geom;
   const adj = adjust;
