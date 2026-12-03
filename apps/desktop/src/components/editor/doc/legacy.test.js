@@ -5,6 +5,7 @@ import { FRAME_TEMPLATES } from "../frameTemplates";
 import { tokenSourceOf } from "../frameUserTemplates";
 import { formatExif, resolveTokens } from "../render/frameRender";
 import { BASE_STATE, stateEquals } from "../state/editorStateModel";
+import { layersEqual } from "../state/useEditorHistory";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { attachedFromLegacy, docFromLegacy, legacyFromAttached, legacyFromDoc, rebaseAttached } from "./legacy";
 
@@ -133,6 +134,17 @@ describe("a layer on the photo, as a node attached to it, and back", () => {
     expect(attachedFromLegacy(LAYERS.text, framesFor({ quarterTurns: 2 })).fontSize).toBe(220);
   });
 
+  it("two layers that both came back are the same to the history, whose comparison is by the keys' order too", () => {
+    const blobs = blobStore();
+    for (const crop of CROPS) {
+      const frames = framesFor({}, 0, crop);
+      const back = (layer) => legacyFromAttached(attachedFromLegacy(layer, frames, { blobs }), frames, { blobs });
+      const once = Object.values(LAYERS).map(back);
+      expect(layersEqual(once, once.map(back))).toBe(true);
+      expect(layersEqual(once, once.map((layer) => back({ ...layer, x: layer.x + Number.EPSILON })))).toBe(false);
+    }
+  });
+
   it("a layer that leaves fields out (a test's) is drawn as it was", () => {
     const bare = { type: "sticker", stickerPath: "/a.png", x: 0.1, y: 0.2 };
     const node = attachedFromLegacy(bare, UPRIGHT, { index: 3 });
@@ -210,13 +222,25 @@ describe("keeping today's positions when the geometry changes", () => {
 
   it("turned, mirrored, straightened, cropped: every layer reads back where it was", () => {
     const blobs = blobStore();
-    const before = framesFor({ flipX: true }, 5, CROPS[1]);
-    const nodes = all.map((layer) => attachedFromLegacy(layer, before, { blobs }));
-    eachGeometry((after, at) => {
-      rebaseAttached(nodes, before, after).forEach((node, i) => {
-        near(places(legacyFromAttached(node, after, { blobs })), places(legacyFromAttached(nodes[i], before, { blobs })), 1e-9, JSON.stringify(at));
+    for (const before of [framesFor({ flipX: true }, 5, CROPS[1]), framesFor({ quarterTurns: 1 }), framesFor({ quarterTurns: 3, flipY: true }, -20, CROPS[2])]) {
+      const nodes = all.map((layer) => attachedFromLegacy(layer, before, { blobs }));
+      eachGeometry((after, at) => {
+        rebaseAttached(nodes, before, after).forEach((node, i) => {
+          near(places(legacyFromAttached(node, after, { blobs })), places(all[i]), 1e-9, JSON.stringify(at));
+        });
       });
-    });
+    }
+  });
+
+  it("a straightened photo's crop moved along one side only moves them too", () => {
+    const blobs = blobStore();
+    const at = (x, y) => framesFor({}, 7, { x, y, width: 0.5, height: 0.5 });
+    const nodes = all.map((layer) => attachedFromLegacy(layer, at(0.1, 0.2), { blobs }));
+    for (const after of [at(0.2, 0.2), at(0.1, 0.3)]) {
+      rebaseAttached(nodes, at(0.1, 0.2), after).forEach((node, i) => {
+        near(places(legacyFromAttached(node, after, { blobs })), places(all[i]), 1e-9);
+      });
+    }
   });
 
   it("a wash, and everything else about a layer, stays as it is", () => {
@@ -315,6 +339,13 @@ describe("a whole edit as a document, and back", () => {
     // All of the photo, given or not.
     expect(roundTrip({ crop: null }).doc).toEqual(roundTrip({ crop: { x: 0, y: 0, width: 1, height: 1 } }).doc);
     expect(roundTrip({ crop: { x: 0, y: 0, width: 1, height: 1 } }).back.normalizedCrop).toBe(null);
+  });
+
+  it("a crop that is centred, or as wide or as high as the photo, is still a crop", () => {
+    for (const crop of [
+      { x: 0.1, y: 0.1, width: 0.8, height: 0.8 }, { x: 0.125, y: 0, width: 0.75, height: 1 }, { x: 0, y: 0.125, width: 1, height: 0.75 },
+      { x: 0.25, y: 0, width: 0.75, height: 1 }, { x: 0, y: 0.25, width: 1, height: 0.75 },
+    ]) near(roundTrip({ crop }).back.normalizedCrop, crop, 1e-12, JSON.stringify(crop));
   });
 
   it("has the transition's form only, for now", () => {
@@ -420,6 +451,27 @@ describe("the parts of an edit", () => {
     expect(doc.artboards[0].legacyFrame.order).toEqual(["legacy-0", "legacy-1", "legacy-2"]);
     expect(back.layers.map((layer) => [layer.id, layer.type, layer.text])).toEqual([["legacy-0", "text", "a"], ["legacy-1", "text", "b"], ["legacy-2", "overlay", undefined]]);
     expect(validateDoc(doc, { transition: true })).toEqual([]);
+  });
+
+  it("no layer is lost for having no id, or another's: each gets one of its own", () => {
+    const layer = (words, id) => ({ type: "text", text: words, x: 0, y: 0, ...(id === undefined ? null : { id }) });
+    for (const [layers, ids] of [
+      // What a name by its place would be is taken, by a layer after it.
+      [[layer("a"), layer("b", "legacy-0")], ["legacy-1", "legacy-0"]],
+      [[layer("a"), layer("b", "legacy-0"), layer("c"), layer("d", "legacy-2")], ["legacy-1", "legacy-0", "legacy-3", "legacy-2"]],
+      [[layer("a"), layer("b"), layer("c", "legacy-0")], ["legacy-1", "legacy-2", "legacy-0"]],
+      [[layer("a", "t"), layer("b", "t"), { ...layer("c", "t"), fromPreset: true }], ["t", "legacy-1", "legacy-2"]],
+      [[layer("a", null), layer("b", null)], ["legacy-0", "legacy-1"]],
+      [[layer("a", "photo")], ["legacy-0"]],
+    ]) {
+      const { doc, back } = roundTrip({ layers });
+      expect(validateDoc(doc, { transition: true })).toEqual([]);
+      expect(doc.artboards[0].legacyFrame.order).toEqual(ids);
+      expect(back.layers.map((l) => [l.id, l.text])).toEqual(layers.map((l, i) => [ids[i], l.text]));
+      // Named, they keep it.
+      expect(roundTrip({ layers: back.layers }).doc).toEqual(doc);
+    }
+    expect(attachedFromLegacy(layer("a", null), UPRIGHT, { index: 3 }).id).toBe("legacy-3");
   });
 
   it("layers the order has not heard of come last; ids it has and nothing else does are left out", () => {

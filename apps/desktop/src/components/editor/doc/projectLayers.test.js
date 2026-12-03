@@ -155,6 +155,22 @@ describe("an attached layer, projected", () => {
     expect((layer.fontSize * 1000) / 1920).toBeCloseTo((100 * S1.w * 0.1) / 1920, 9);
   });
 
+  it("a wash turns with it, about the content's centre, and covers no more than the content", () => {
+    const frames = makeFrames(geometryFromLegacy({ normalizedCrop: { x: 0.1, y: 0.2, width: 0.5, height: 0.6 } }), { s1: S1 });
+    const target = { w: 1500, h: 1000 };
+    const toTarget = affine.mul(affine.translate(800, 100), affine.rotateDeg(45), affine.scale(0.2));
+    const { overlayRect, rotation } = projectAttached(createShapeLayer({ id: "w", edge: "left", coverage: 0.4 }), { frames, toTarget, target });
+    expect(rotation).toBeCloseTo(45, 9);
+    expect(overlayRect.width * target.w).toBeCloseTo(0.5 * S1.w * 0.2, 9);
+    expect(overlayRect.height * target.h).toBeCloseTo(0.6 * S1.h * 0.2, 9);
+    // Its corners, turned about its centre, are the content's.
+    const box = { x: overlayRect.x * target.w, y: overlayRect.y * target.h, w: overlayRect.width * target.w, h: overlayRect.height * target.h };
+    const [cx, cy] = [box.x + box.w / 2, box.y + box.h / 2];
+    const turn = affine.mul(affine.translate(cx, cy), affine.rotateDeg(rotation), affine.translate(-cx, -cy));
+    const content = affine.quad(toTarget, { x: 0, y: 0, w: frames.s3.w, h: frames.s3.h });
+    affine.quad(turn, box).forEach(([x, y], i) => expect(Math.hypot(x - content[i][0], y - content[i][1])).toBeLessThan(1e-9));
+  });
+
   it("a wash covers the content", () => {
     const frames = makeFrames(geometryFromLegacy({ freeAngle: 5, normalizedCrop: { x: 0.2, y: 0.3, width: 0.5, height: 0.4 } }), { s1: S1 });
     const toTarget = affine.mul(affine.translate(100, 50), affine.scale(0.5));

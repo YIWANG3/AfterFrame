@@ -32,8 +32,9 @@ export function contentPoint({ x, y }, { s2, s3, crop }) {
 }
 
 // Without an angle the crop has no say in it, and the numbers go through no
-// matrix: on a photo that is not turned they come back to the last bit, and a
-// history that compares layers exactly does not see a change where there is none.
+// matrix: on a photo that is not turned they come back to the last bit. A layer's
+// keys come back in another order, which the history's comparison (layersEqual)
+// takes for a change: compare two layers that both came back.
 function anchorAt(position, frames) {
   const [u, v] = frames.angle
     ? frames.P("S3", "S1n")(contentPoint(position, frames))
@@ -70,9 +71,9 @@ const isBehindSubject = ({ zPosition }) => zPosition != null && zPosition < 1;
  *   index: its place in the array, which names a layer that has no id
  */
 export function attachedFromLegacy(layer, frames, { blobs, index } = {}) {
-  const { id = `legacy-${index}`, type: _type, x, y, zPosition, sourceLabel, fromPreset: _photo, ...rest } = layer;
+  const { type: _type, x, y, zPosition, sourceLabel, fromPreset: _photo, ...rest } = layer;
   const occlusion = isBehindSubject(layer) ? { mask: DEPTH_MASK_ID, invert: false, z: zPosition } : null;
-  const common = { id, name: sourceLabel ?? null };
+  const common = { id: layer.id ?? `legacy-${index}`, name: sourceLabel ?? null };
   if (isOverlayLayer(layer)) return createShapeLayer({ ...rest, ...common, ...(occlusion ? { occlusion } : null), rotation: 0 });
 
   const k = turnedWidth(frames);
@@ -228,7 +229,7 @@ export function docFromLegacy({ editorState, layers, depth = null }, { normalize
   const geometry = geometryFromLegacy({ ...state, normalizedCrop });
   const frames = makeFrames(geometry, { s1 });
   const { canvas } = state;
-  const named = (layers || []).map((layer, i) => (layer.id == null ? { ...layer, id: `legacy-${i}` } : layer));
+  const named = withOwnIds(layers || []);
 
   return photoDoc({
     s1,
@@ -296,6 +297,23 @@ export function legacyFromDoc(doc, { s1, blobs }) {
     layers: [...ids].map((id) => byId.get(id)),
     depth: { feather: depthMask ? depthMask.feather : DEFAULT_FEATHER },
   };
+}
+
+// Every layer by an id of its own: one that has none, or that of a layer before
+// it or of the photo, is named by its place in the array.
+function withOwnIds(layers) {
+  const given = new Set(layers.map((layer) => layer.id));
+  const taken = new Set([PHOTO_ID]);
+  return layers.map((layer, i) => {
+    let { id } = layer;
+    if (id == null || taken.has(id)) {
+      let n = i;
+      while (given.has(`legacy-${n}`) || taken.has(`legacy-${n}`)) n += 1;
+      id = `legacy-${n}`;
+    }
+    taken.add(id);
+    return id === layer.id ? layer : { ...layer, id };
+  });
 }
 
 const isWhole = ({ cx, cy, w, h }) => cx === 0.5 && cy === 0.5 && w === 1 && h === 1;
