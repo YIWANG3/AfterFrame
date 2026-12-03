@@ -171,16 +171,17 @@ test.describe("Sticker detection (real extract-sticker run)", () => {
 // the display's colour profile. As it is in the file: lighter to the right and a
 // little downwards, with a disc in each quarter, every one of another grey and
 // with a spot off its middle, so that no part of it looks like a turn or mirror
-// of itself or of another part.
+// of itself or of another part. No spot is of a disc's grey: a disc is found by
+// its own.
 const LEVELS_SIZE = [1200, 900];
 const SMALL = 600;
 const LARGE_SIZE = [4800, 3200];
 const ground = (x, y) => 170 + (40 * x) / LEVELS_SIZE[0] + (20 * y) / LEVELS_SIZE[1];
 const DISCS = {
-  a: { x: 300, y: 250, grey: 60, spot: 250 },
-  b: { x: 900, y: 250, grey: 100, spot: 250 },
-  c: { x: 300, y: 650, grey: 140, spot: 250 },
-  d: { x: 900, y: 650, grey: 250, spot: 60 },
+  a: { x: 300, y: 250, grey: 60, spot: 225 },
+  b: { x: 900, y: 250, grey: 100, spot: 225 },
+  c: { x: 300, y: 650, grey: 140, spot: 225 },
+  d: { x: 900, y: 650, grey: 250, spot: 20 },
 };
 const DISC_RADIUS = 110;
 const SPOT = { dx: 50, dy: -35, r: 30 };
