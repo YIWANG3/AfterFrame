@@ -8,7 +8,7 @@
 // Playwright's mouse.
 
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, waitForEditor } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, expectSoundDocument } = require("./helpers/app");
 const { ensureFixture } = require("./fixtures/make-fixture");
 
 let ctx;
@@ -53,6 +53,8 @@ test.beforeAll(async () => {
   await waitForEditor(ctx.window, { preview: true });
   await ctx.window.evaluate(() => window.__afterframeTest.setTool("text"));
 });
+
+test.afterEach(() => expectSoundDocument(ctx.window));
 
 test.afterAll(async () => {
   if (ctx) await closeApp(ctx.app, ctx.userDataDir);

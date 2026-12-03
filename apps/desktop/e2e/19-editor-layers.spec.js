@@ -3,7 +3,7 @@
 // selection via getState(), so the text-tool extraction can't change it.
 
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor, expectSoundDocument } = require("./helpers/app");
 const { captureElement, captureComposed, sampleComposedPixel } = require("./helpers/screenshot");
 const { ensureFixture } = require("./fixtures/make-fixture");
 
@@ -34,6 +34,7 @@ test.describe("Depth-mask layer stacking", () => {
     textLayer = await window.evaluate(() => window.__afterframeTest.addTextLayer("MMMM"));
     await window.evaluate((p) => window.__afterframeTest.loadTestDepth(p), "data:image/png;base64," + fs.readFileSync(depthPath).toString("base64"));
   });
+  test.afterEach(() => expectSoundDocument(window));
   test.afterAll(async () => {
     await closeApp(app, userDataDir);
     if (temp) fs.rmSync(temp, { recursive: true, force: true });
@@ -124,6 +125,7 @@ test.describe("Glow sizes", () => {
     await waitForEditor(window, { preview: true });
     await window.evaluate(() => window.__afterframeTest.setTool("text"));
   });
+  test.afterEach(() => expectSoundDocument(window));
   test.afterAll(async () => {
     await closeApp(app, userDataDir);
     fs.rmSync(temp, { recursive: true, force: true });
@@ -225,6 +227,7 @@ test.describe("Golden: text layers", () => {
     await waitForEditor(window);
     await window.evaluate(() => window.__afterframeTest.setTool("text"));
   });
+  test.afterEach(() => expectSoundDocument(window));
   test.afterAll(async () => { await closeApp(app, userDataDir); });
 
   test("add two text layers → count + order", async () => {
@@ -278,6 +281,7 @@ test.describe("Overlay layers", () => {
     await waitForEditor(window, { preview: true });
     await window.evaluate(() => window.__afterframeTest.setTool("text"));
   });
+  test.afterEach(() => expectSoundDocument(window));
   test.afterAll(async () => { await closeApp(app, userDataDir); });
 
   test("adds multiple overlays, reorders them; Done keeps them as layers over the untouched photo, saved and undone as such", async () => {
@@ -343,6 +347,7 @@ test.describe("Overlay coverage + multi-stop gradient", () => {
     await waitForEditor(window, { preview: true });
     await window.evaluate(() => window.__afterframeTest.setTool("text"));
   });
+  test.afterEach(() => expectSoundDocument(window));
   test.afterAll(async () => { await closeApp(app, userDataDir); });
 
   const overlayEl = () => window.locator('[data-editor-layer-type="overlay"]').first();
@@ -430,6 +435,7 @@ test.describe("Overlay coverage + multi-stop gradient", () => {
   // left there is nothing to lay out. The photo has a camera, so the template
   // has a logo and a line of text to bring back if it were.
   test("a preset cut down to its scrim: a ratio leaves the scrim alone and brings nothing back", async () => {
+    await expectSoundDocument(window);
     await closeEditor(window);
     const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 })
       .then((rows) => rows.find((r) => r.stem === "0Y1A6707-9"))); // Canon EOS R6 Mark II
@@ -472,6 +478,7 @@ test.describe("Unified undo/redo (transform + layers, one timeline)", () => {
     await waitForEditor(window, { preview: true });
     await window.evaluate(() => window.__afterframeTest.setTool("text"));
   });
+  test.afterEach(() => expectSoundDocument(window));
   test.afterAll(async () => { await closeApp(app, userDataDir); });
 
   test("global undo reverses a text-layer add; redo re-applies (same stack)", async () => {

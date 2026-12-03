@@ -9,7 +9,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
 const sharp = require("sharp");
-const { launchApp, closeApp, waitForEditor } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, expectSoundDocument } = require("./helpers/app");
 
 const SRC_W = 1600, SRC_H = 1200; // small enough that sourceImage == full res
 const FIX = path.join(__dirname, "fixtures", "canvas-pad-1600.jpg");
@@ -37,6 +37,7 @@ test.describe("Canvas margin (pad) save", () => {
     await window.evaluate(() => window.__afterframeTest.setTool("text"));
     await window.evaluate(() => window.__afterframeTest.addTextLayer("pad"));
   });
+  test.afterEach(() => expectSoundDocument(window));
   test.afterAll(async () => {
     await closeApp(app, userDataDir);
     fs.rmSync(tmp, { recursive: true, force: true });

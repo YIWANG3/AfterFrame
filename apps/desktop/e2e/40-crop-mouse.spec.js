@@ -10,7 +10,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor, expectSoundDocument } = require("./helpers/app");
 const { captureElement } = require("./helpers/screenshot");
 const { ensureFixture } = require("./fixtures/make-fixture");
 
@@ -69,6 +69,8 @@ test.beforeAll(async () => {
   await ctx.window.evaluate(() => window.__afterframeTest.setAspect("free"));
   await expect.poll(async () => (await state()).aspectKey).toBe("free");
 });
+
+test.afterEach(() => expectSoundDocument(ctx.window));
 
 test.afterAll(async () => {
   if (ctx) await closeApp(ctx.app, ctx.userDataDir);
@@ -581,6 +583,7 @@ test("a straightened photo keeps the whole of a narrow crop when saved", async (
     () => ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p).then((d) => d?.asset_id || null), photo),
     { timeout: 10_000 },
   ).toBeTruthy();
+  await expectSoundDocument(ctx.window);
   await closeEditor(ctx.window);
   await openEditorOn(ctx.window, photo, "crop");
   await ctx.window.evaluate(() => window.__afterframeTest.setAspect("free"));
