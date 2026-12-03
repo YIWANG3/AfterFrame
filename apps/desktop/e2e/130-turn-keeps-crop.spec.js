@@ -1,7 +1,7 @@
 // Turning or mirroring a cropped photo keeps the crop: the box goes with the
 // part of the photo under it. It used to be put back to a centred one, as
 // large as the photo, with the zoom and the pan. The geometry on its own is in
-// state/transformCrop.test.js; here the buttons, the history and the saved
+// state/cropTurns.test.js; here the buttons, the history and the saved
 // file are in it.
 
 const fs = require("node:fs");
@@ -271,7 +271,8 @@ test("a straightened, zoomed crop is kept by a mirror, a turn and a resized wind
   const [u, v] = (await saveAs("straightened")).photoAt(0.5, 0.5);
   expect(Math.max(Math.abs(u - (b.x + b.width / 2)), Math.abs(v - (b.y + b.height / 2)))).toBeLessThan(0.025);
 
-  // A wheel zoom right before the turn is a step of its own.
+  // A wheel zoom right before the turn is no step; the turn keeps it, and its undo
+  // comes back to it.
   const at = await viewport().boundingBox();
   const c = flipped.cropRectRendered;
   await ctx.window.mouse.move(at.x + c.x + c.width / 2, at.y + c.y + c.height / 2);
@@ -281,7 +282,7 @@ test("a straightened, zoomed crop is kept by a mirror, a turn and a resized wind
   await button("90° R").click();
   await expect.poll(async () => (await state()).quarterTurns).toBe(1);
   const turned = await rendered();
-  expect(turned.historyIndex).toBe(flipped.historyIndex + 2);
+  expect(turned.historyIndex).toBe(flipped.historyIndex + 1);
   // A turn drops the angle, and nothing else.
   expect(turned.freeAngle).toBe(0);
   expect(turned.imageZoom).toBeCloseTo(zoomed.imageZoom, 6);
@@ -315,8 +316,7 @@ test("a straightened, zoomed crop is kept by a mirror, a turn and a resized wind
     await expect.poll(async () => Math.abs((await state()).imageRect.height - turned.imageRect.height)).toBeGreaterThan(10);
     await expect.poll(() => offBy(kept)).toBeLessThan(1e-6);
     await ctx.window.evaluate(() => window.__afterframeTest.undo());
-    // Straightened, it is held 2 screen pixels clear of the photo's edges.
-    await expect.poll(() => offBy(box(zoomed))).toBeLessThan(0.01);
+    await expect.poll(() => offBy(box(zoomed))).toBeLessThan(1e-6);
   } finally {
     await ctx.app.evaluate(({ BrowserWindow }, was) => {
       const win = BrowserWindow.getAllWindows()[0];

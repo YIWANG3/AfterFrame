@@ -18,6 +18,10 @@ let ctx;
 let fixturePath;
 let narrowDir; // the last test's photo and saves
 const state = () => ctx.window.evaluate(() => window.__afterframeTest.getState());
+const history = async () => {
+  const { historyIndex, historyLength } = await state();
+  return [historyIndex, historyLength];
+};
 const viewport = () => ctx.window.locator("[data-editor-viewport='true']");
 
 async function geometry() {
@@ -106,7 +110,7 @@ test("a fixed aspect keeps the ratio through a corner drag", async () => {
   await ctx.window.evaluate(() => window.__afterframeTest.setAspect("free"));
 });
 
-test("the wheel is a workspace zoom: crop and photo scale together about the crop centre", async () => {
+test("the wheel zooms the view, box and photo together about the crop centre: the crop is the same, and it is no step", async () => {
   const before = await geometry();
   const centre = before.page(before.r.x + before.r.width / 2, before.r.y + before.r.height / 2);
   await ctx.window.mouse.move(centre.x, centre.y);
@@ -119,8 +123,10 @@ test("the wheel is a workspace zoom: crop and photo scale together about the cro
   expect(after.r.width / before.r.width).toBeCloseTo(factor, 2);
   expect(after.r.height / before.r.height).toBeCloseTo(factor, 2);
   expect(Math.abs((after.r.x + after.r.width / 2) - (before.r.x + before.r.width / 2))).toBeLessThan(1);
-  // The commit is debounced (160 ms): the gesture lands as one history entry.
-  await expect.poll(async () => (await state()).historyLength, { timeout: 5_000 }).toBe(before.s.historyLength + 1);
+  expect(after.s.crop).toEqual(before.s.crop);
+  // A pan of the photo is a step 160 ms after the wheel's last event.
+  await ctx.window.waitForTimeout(300);
+  expect(await history()).toEqual([before.s.historyIndex, before.s.historyLength]);
 });
 
 test("dragging inside the crop pans the photo and leaves the crop where it is", async () => {
@@ -227,21 +233,19 @@ test("a zoom slider drag is one undo step, and Undo goes back to before it", asy
   expect((await state()).imageZoom).toBeCloseTo(shown + 0.02, 3);
 });
 
-// A key released on the focused slider without moving it records nothing.
-// The slider reports every key up as the end of a gesture, and recording the
-// live state there cut off the redo steps: a smaller window raises the zoom of
-// a straightened photo held at its smallest without recording it, so the live
-// state differs from the step it is on. (A flip no longer does that: it keeps
-// the crop and the zoom, 130-turn-keeps-crop.)
-test("a key released on the focused zoom slider keeps the redo steps", async () => {
+// A key released on the focused slider without moving it records nothing. The
+// slider reports every key up as the end of a gesture, and recording the live
+// state there cut off the redo steps. The live state differed from the step it was
+// on in a smaller window, which raised the zoom of a straightened photo held at its
+// smallest; a window's size is no part of the edit any more. It still does while the
+// ruler is held.
+test("a key released on the focused zoom slider keeps the redo steps, in a smaller window too", async () => {
   const slider = ctx.window.getByRole("slider", { name: /image scale/i });
+  const ruler = await ctx.window.getByTestId("angle-ruler").boundingBox();
+  const zero = { x: ruler.x + ruler.width / 2, y: ruler.y + ruler.height / 2 };
   // Turned by the angle ruler test when the spec runs in order. Run on its
   // own (a retry starts the editor afresh) it turns the photo itself.
-  if (Math.abs((await state()).freeAngle) <= 1) {
-    const ruler = await ctx.window.getByTestId("angle-ruler").boundingBox();
-    const centre = { x: ruler.x + ruler.width / 2, y: ruler.y + ruler.height / 2 };
-    await drag(centre, { x: centre.x + 50, y: centre.y });
-  }
+  if (Math.abs((await state()).freeAngle) <= 1) await drag(zero, { x: zero.x + 50, y: zero.y });
   expect(Math.abs((await state()).freeAngle)).toBeGreaterThan(1);
   // A slider that already has the focus, from the keyboard (an earlier test),
   // keeps it through a drag; focusAfterDrag wants one the drag focused.
@@ -262,6 +266,8 @@ test("a key released on the focused zoom slider keeps the redo steps", async () 
   await ctx.window.evaluate(() => window.__afterframeTest.undo());
   await expect.poll(async () => (await state()).imageZoom).toBeCloseTo(smallest.imageZoom, 6);
   await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
+  const before = await state();
+  expect(before.historyIndex).toBe(before.historyLength - 2); // the zoom, to redo
   const size = await ctx.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
   const minimum = await ctx.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getMinimumSize());
   try {
@@ -270,21 +276,19 @@ test("a key released on the focused zoom slider keeps the redo steps", async () 
       win.setMinimumSize(800, 480);
       win.setSize(...target);
     }, [size[0] - 160, size[1] - 120]); // both, whichever the photo is fitted by
-    // The turned box is held 2 screen pixels clear of the photo's edges, which
-    // is more of a smaller photo. That is not recorded, so the live state
-    // differs from the step, which this test needs.
-    await expect.poll(async () => (await state()).imageZoom).toBeGreaterThan(smallest.imageZoom + 1e-4);
+    await expect.poll(async () => (await state()).stageBounds.height).toBeLessThan(before.stageBounds.height - 60);
     await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
-    const before = await state();
-    expect(before.historyLength).toBe(zoomed.historyLength);
+    // The photo is smaller on screen, and nothing of the edit is another.
+    const smaller = await state();
+    for (const key of ["crop", "imageZoom", "freeAngle", "historyIndex", "historyLength"]) expect(smaller[key], key).toEqual(before[key]);
 
     await focusAfterDrag(slider);
     await ctx.window.keyboard.press("Shift");
     await ctx.window.keyboard.press("Meta");
-    const released = await state();
-    expect([released.historyIndex, released.historyLength]).toEqual([before.historyIndex, before.historyLength]);
+    expect(await history()).toEqual([before.historyIndex, before.historyLength]);
     await ctx.window.evaluate(() => window.__afterframeTest.redo());
     await expect.poll(async () => (await state()).imageZoom).toBeCloseTo(zoomed.imageZoom, 3);
+    expect((await state()).crop).toEqual(zoomed.crop);
   } finally {
     await ctx.app.evaluate(({ BrowserWindow }, was) => {
       const win = BrowserWindow.getAllWindows()[0];
@@ -293,6 +297,23 @@ test("a key released on the focused zoom slider keeps the redo steps", async () 
     }, { size, minimum });
   }
   await expect.poll(async () => Math.abs((await state()).stageBounds.height - smallest.stageBounds.height)).toBeLessThan(2);
+  await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
+
+  // The ruler held, which is no step yet: the key does not make it one.
+  await ctx.window.mouse.move(zero.x, zero.y);
+  await ctx.window.mouse.down();
+  await ctx.window.mouse.move(zero.x + 100, zero.y, { steps: 6 });
+  await expect.poll(async () => (await state()).freeAngle).toBeGreaterThan(13);
+  const held = await state();
+  expect([held.historyIndex, held.historyLength]).toEqual([before.historyIndex + 1, before.historyLength]);
+  await slider.focus();
+  await ctx.window.keyboard.press("Shift");
+  await ctx.window.keyboard.press("Meta");
+  expect(await history()).toEqual([before.historyIndex + 1, before.historyLength]);
+  await ctx.window.mouse.up();
+  await expect.poll(history).toEqual([before.historyIndex + 2, before.historyLength + 1]);
+  await ctx.window.evaluate(() => window.__afterframeTest.undo());
+  await expect.poll(async () => (await state()).freeAngle).toBe(zoomed.freeAngle);
   await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
 });
 
@@ -361,10 +382,11 @@ test("Redo in the middle of a zoom slider drag keeps the drag", async () => {
 
 // It closes and reopens the editor. A drag cut off by Esc (the editor
 // closes before the slider sees the mouse let go) leaves nothing behind for
-// the next photo. And a wheel zoom still waiting to be recorded (160 ms) when
-// the slider moves is recorded as its own step first, so the slider step
-// after it can be undone alone.
-test("a slider drag cut off by closing leaves nothing behind, and a wheel zoom just before a slider step stays its own step", async () => {
+// the next photo. A wheel zoom is no step, and what the slider's step is undone to
+// has it. A pan by the wheel still waiting to be recorded (160 ms) when the slider
+// moves is recorded as its own step first, so the slider step after it can be
+// undone alone.
+test("a slider drag cut off by closing leaves nothing behind; a wheel zoom before a slider step stays when that is undone, and a wheel pan is its own step", async () => {
   const slider = ctx.window.getByRole("slider", { name: /image scale/i });
   let box = await slider.boundingBox();
   await ctx.window.mouse.move(box.x + 4, box.y + box.height / 2);
@@ -388,11 +410,24 @@ test("a slider drag cut off by closing leaves nothing behind, and a wheel zoom j
   await expect.poll(async () => (await state()).imageZoom).toBeGreaterThan(g.s.imageZoom + 0.05);
   const wheeled = await state();
   await ctx.window.keyboard.press("ArrowRight");
+  await expect.poll(history).toEqual([g.s.historyIndex + 1, g.s.historyIndex + 2]);
+  await ctx.window.evaluate(() => window.__afterframeTest.undo());
+  await expect.poll(async () => (await state()).crop).toEqual(wheeled.crop);
+  expect((await state()).imageZoom).toBe(wheeled.imageZoom);
+
+  // A square, which has room to pan in.
+  await ctx.window.evaluate(() => window.__afterframeTest.setAspect("1:1"));
+  await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
+  const square = await state();
+  await ctx.window.mouse.wheel(60, 0);
+  await expect.poll(async () => (await state()).crop.cx).toBeGreaterThan(square.crop.cx + 0.01);
+  const panned = await state();
+  await ctx.window.keyboard.press("ArrowRight");
   // Two steps, the wheel's and the key's. With the wheel left pending, the
   // key's release recorded both as one and the timer found nothing left.
-  await expect.poll(async () => (await state()).historyIndex).toBe(g.s.historyIndex + 2);
+  await expect.poll(async () => (await state()).historyIndex).toBe(square.historyIndex + 2);
   await ctx.window.evaluate(() => window.__afterframeTest.undo());
-  await expect.poll(async () => (await state()).imageZoom).toBeCloseTo(wheeled.imageZoom, 3);
+  await expect.poll(async () => (await state()).crop).toEqual(panned.crop);
 });
 
 // Where a mark is in a picture (raw RGB): the middle of its pixels and how many

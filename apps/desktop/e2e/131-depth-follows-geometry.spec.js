@@ -494,10 +494,10 @@ test("a resized window and a zoomed crop: the screen and the file still agree", 
       w.setSize(width, height - 120);
     }, size);
     await expect.poll(async () => (await state()).outputContentRect.width).not.toBe(before);
-    // The photo's rect and the crop's move in separate renders.
+    // Until it is fitted to the new window.
     let last = null;
     await expect.poll(async () => {
-      const now = JSON.stringify(cropOf(await state()));
+      const now = JSON.stringify((await state()).outputContentRect);
       const settled = now === last;
       last = now;
       return settled;

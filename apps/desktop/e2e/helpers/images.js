@@ -88,15 +88,18 @@ function writeXmpOrientation(file, orientation) {
 // preview in IFD0, the raw image in a SubIFD; LibRaw, Image I/O and ExifTool
 // all read it. The pixels are a smooth colour field, so no renderer turns it
 // black and every size difference shows. The preview is one colour, or the photo
-// in `previewOf` (a file's path).
-async function writeSyntheticDng(file, { width = 2048, height = 1152, previewWidth = 2000, previewHeight = 1125, previewOf = null } = {}) {
+// in `previewOf` (a file's path). `black`: a box of the raw image to find it by,
+// { x, y, width, height }.
+async function writeSyntheticDng(file, { width = 2048, height = 1152, previewWidth = 2000, previewHeight = 1125, previewOf = null, black = null } = {}) {
   const picture = previewOf
     ? sharp(previewOf).resize(previewWidth, previewHeight, { fit: "fill" })
     : sharp({ create: { width: previewWidth, height: previewHeight, channels: 3, background: { r: 200, g: 120, b: 60 } } });
   const preview = await picture.jpeg({ quality: 90 }).toBuffer();
   const raw = Buffer.alloc(width * height * 2);
+  const isBlack = (x, y) => black && x >= black.x && x < black.x + black.width && y >= black.y && y < black.y + black.height;
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {
+      if (isBlack(x, y)) continue;
       const red = (y % 2 === 0) && (x % 2 === 0);
       const blue = (y % 2 === 1) && (x % 2 === 1);
       const level = red ? 30000 + (x * 20000) / width : blue ? 12000 + (y * 20000) / height : 22000;

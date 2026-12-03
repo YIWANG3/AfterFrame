@@ -196,9 +196,10 @@ test.describe("Canvas margin (pad) save", () => {
     await expect
       .poll(() => window.evaluate(() => window.__afterframeTest.getState().outputRect.width), { timeout: 5_000 })
       .not.toBeCloseTo(before, 3);
-    await expect
-      .poll(() => window.evaluate(() => window.__afterframeTest.getState().historyLength), { timeout: 5_000 })
-      .toBe(historyBefore + 1);
+    // The view's alone: no step, and undo takes back the border.
+    expect(await window.evaluate(() => window.__afterframeTest.getState().historyLength)).toBe(historyBefore);
+    await window.evaluate(() => window.__afterframeTest.undo());
+    expect(await window.evaluate(() => window.__afterframeTest.getState().canvasPad?.bottom)).toBe(0);
     await window.evaluate(() => window.__afterframeTest.setPad({}));
   });
 

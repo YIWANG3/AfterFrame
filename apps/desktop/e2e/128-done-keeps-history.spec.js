@@ -147,15 +147,16 @@ async function straighten() {
   return rendered();
 }
 
-// In the crop tool: a notch of the wheel in on the crop box, one step.
+// In the crop tool: a notch of the wheel in on the crop box. The view's alone, no step.
 async function wheelIn() {
   const { cropRectRendered: box, imageZoom, historyLength } = await rendered();
   const at = await viewport().boundingBox();
   await ctx.window.mouse.move(at.x + box.x + box.width / 2, at.y + box.y + box.height / 2);
   await ctx.window.mouse.wheel(0, -120);
   await expect.poll(async () => (await state()).imageZoom).toBeGreaterThan(imageZoom * 1.2);
-  // Recorded once the wheel rests.
-  await expect.poll(async () => (await state()).historyLength).toBe(historyLength + 1);
+  // A pan by the wheel would be a step by now.
+  await ctx.window.waitForTimeout(300);
+  expect((await state()).historyLength).toBe(historyLength);
   return rendered();
 }
 
@@ -348,18 +349,28 @@ test("what is still going on when Return comes is a step of its own; a drag on t
   await open(photos.columns);
   await cropTo(0.5);
 
-  // The wheel, which is recorded a moment after it rests: both in one go, so that
-  // the moment has not passed.
-  const wheeled = await ctx.window.evaluate(() => {
-    const { historyLength, imageZoom } = window.__afterframeTest.getState();
+  // A wheel, and Return in one go with it.
+  const wheelThenReturn = (wheel) => ctx.window.evaluate((init) => {
+    const before = window.__afterframeTest.getState();
     const stage = document.querySelector("[data-editor-viewport='true']");
-    stage.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true, cancelable: true }));
+    stage.dispatchEvent(new WheelEvent("wheel", { ...init, bubbles: true, cancelable: true }));
     document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-    const now = window.__afterframeTest.getState();
-    return { steps: now.historyLength - historyLength, zoomed: now.imageZoom / imageZoom };
-  });
-  expect(wheeled.zoomed).toBeGreaterThan(1.2);
-  expect(wheeled.steps).toBe(1);
+    return { before, after: window.__afterframeTest.getState() };
+  }, wheel);
+
+  // A pan by it is recorded a moment after it rests, and the moment has not passed.
+  const panned = await wheelThenReturn({ deltaX: 40 });
+  expect(panned.after.imageOffsetX - panned.before.imageOffsetX).toBeCloseTo(-40, 6);
+  expect(panned.after.historyLength).toBe(panned.before.historyLength + 1);
+  await inTool("text");
+  await ctx.window.waitForTimeout(300);
+  expect(edit(await rendered())).toEqual(edit(panned.after));
+
+  // A zoom by it is no step, then or later.
+  await pickTool("crop");
+  const zoomed = await wheelThenReturn({ deltaY: -120 });
+  expect(zoomed.after.imageZoom / zoomed.before.imageZoom).toBeGreaterThan(1.2);
+  expect(zoomed.after.historyLength).toBe(zoomed.before.historyLength);
   let last = await inTool("text");
   await ctx.window.waitForTimeout(300);
   expect(work(await rendered())).toEqual(work(last));
@@ -681,29 +692,36 @@ test("another crop, another window size, an undo past the crop: fitted again eac
   await expectFitted();
 });
 
-test("a zoom made in the crop tool, undone and redone from another: fitted all the same, a panned view where it was", async () => {
+test("a crop zoomed in on, undone and redone from another tool: fitted all the same, a panned view where it was", async () => {
   await open(photos.columns);
-  await cropTo(0.5);
+  const cropped = await cropTo(0.5);
+  // The same box on another part, which the zoom is of.
+  await dragBy(await middle(), -60, 0);
+  await expect.poll(async () => (await state()).historyLength).toBe(cropped.historyLength + 1);
   const zoomed = await wheelIn();
+  expect(zoomed.crop.cx).toBeGreaterThan(cropped.crop.cx + 0.02);
+  expect([zoomed.crop.w, zoomed.crop.h]).toEqual([cropped.crop.w, cropped.crop.h]);
   await pickTool("text");
   await expectFitted();
-  const undoZoom = async () => {
+  const undoPan = async () => {
     await undo();
-    await expect.poll(async () => (await state()).imageZoom).toBeLessThan(zoomed.imageZoom * 0.8);
+    await expect.poll(async () => (await state()).imageZoom).toBeCloseTo(cropped.imageZoom, 6);
   };
-  const redoZoom = async () => {
-    await ctx.window.keyboard.press("ControlOrMeta+Shift+z");
+  const redoPan = async () => {
+    await redo();
     await expect.poll(async () => (await state()).imageZoom).toBeCloseTo(zoomed.imageZoom, 6);
   };
-  await undoZoom();
+  await undoPan();
+  expect((await state()).crop).toEqual(cropped.crop);
   await expectFitted();
-  await redoZoom();
+  await redoPan();
+  expect((await state()).crop).toEqual(zoomed.crop);
   await expectFitted();
 
   const hotspot = await ctx.window.locator("[data-editor-photo-pan-hotspot='true']").boundingBox();
   await drag({ x: hotspot.x + 30, y: hotspot.y + 30 }, { x: hotspot.x + 70, y: hotspot.y + 55 });
   const panned = (await rendered()).outputRect;
-  for (const step of [undoZoom, redoZoom]) {
+  for (const step of [undoPan, redoPan]) {
     await step();
     const { outputRect } = await rendered();
     for (const key of ["x", "y", "width", "height"]) expect(outputRect[key], key).toBeCloseTo(panned[key], 0);
@@ -927,9 +945,9 @@ for (const [name, steps] of [
 
 // ── Moving the view ──────────────────────────────────────────────────────────
 
-// All of the edit a gesture could move, and the history.
-const edit = ({ cropRect, imageZoom, imageOffsetX, imageOffsetY, historyIndex, historyLength }) => (
-  { cropRect, imageZoom, imageOffsetX, imageOffsetY, historyIndex, historyLength }
+// All of the edit and of the crop tool's view a gesture could move, and the history.
+const edit = ({ crop, cropRect, imageZoom, imageOffsetX, imageOffsetY, historyIndex, historyLength }) => (
+  { crop, cropRect, imageZoom, imageOffsetX, imageOffsetY, historyIndex, historyLength }
 );
 
 // Where the photo's own canvas is on screen: the box around it, straightened.
@@ -1036,7 +1054,7 @@ test("in the text tool Space moves the view from beside the picture too; a doubl
   expect(edit(await expectFitted())).toEqual(edit(before));
 });
 
-test("in the text tool a sideways wheel pans the view; past the smallest crop box, a wheel out zooms it", async () => {
+test("in the text tool a sideways wheel pans the view and a wheel out zooms it, down to 48 px; the crop tool's zoom is its own", async () => {
   await open(photos.columns);
   await cropTo(0.25);
   await cropToHeight(0.3);
@@ -1054,30 +1072,29 @@ test("in the text tool a sideways wheel pans the view; past the smallest crop bo
   expect([after.width, after.height]).toEqual([saved.width, saved.height]);
   expect(after.pixels.equals(saved.pixels)).toBe(true);
 
-  const notchOut = async () => {
-    const { width } = (await state()).outputRect;
-    await ctx.window.mouse.wheel(0, 120);
-    await expect.poll(async () => (await state()).outputRect.width).toBeLessThan(width * 0.8);
-    return rendered();
+  const shortSide = ({ width, height }) => Math.min(width, height);
+  const notchesOut = async (count) => {
+    for (let i = 0; i < count; i++) await ctx.window.mouse.wheel(0, 120);
   };
-  // The box and the photo, until the box would be less than 48 px.
-  let last = panned;
-  let next = await notchOut();
-  expect(next.cropRect.width).toBeLessThan(last.cropRect.width * 0.8);
-  for (let i = 0; i < 12 && next.cropRect.width < last.cropRect.width; i++) [last, next] = [next, await notchOut()];
-  expect(next.cropRect).toEqual(last.cropRect);
-  const shortSide = Math.min(next.cropRect.width, next.cropRect.height);
-  expect(shortSide).toBeGreaterThanOrEqual(48);
-  expect(shortSide).toBeLessThan(48 * 1.36);
-  expect(next.viewTransform.scale).toBeLessThan(last.viewTransform.scale * 0.8);
-  // That zoom is recorded once the wheel rests; the view's is not.
-  await expect.poll(async () => (await state()).historyLength).toBeGreaterThan(before.historyLength);
+  await notchesOut(1);
+  await expect.poll(async () => (await state()).outputRect.width).toBeLessThan(panned.outputRect.width * 0.8);
+  expect(edit(await rendered())).toEqual(edit(before));
+  await notchesOut(14);
+  await expect.poll(async () => shortSide((await state()).outputRect)).toBeCloseTo(48, 6);
   await ctx.window.waitForTimeout(300);
-  const rested = await rendered();
-  const smaller = await notchOut();
+  expect(edit(await rendered())).toEqual(edit(before));
+
+  // The crop tool has the zoom it was left at. Its box is made no smaller than that
+  // either, and what it holds is the same.
+  const crop = await pickTool("crop");
+  expect(edit(crop)).toEqual(edit(before));
+  const { x, y } = await middle();
+  await ctx.window.mouse.move(x, y);
+  await notchesOut(15);
+  await expect.poll(async () => shortSide((await state()).cropRect)).toBeCloseTo(48, 6);
   await ctx.window.waitForTimeout(300);
-  expect(edit(await rendered())).toEqual(edit(rested));
-  expect(smaller.outputRect.width).toBeLessThan(rested.outputRect.width * 0.8);
+  const smallest = await rendered();
+  expect([smallest.crop, smallest.historyLength]).toEqual([before.crop, before.historyLength]);
 });
 
 // The part of what is on screen that is in sight, on the page: not past the edges of
