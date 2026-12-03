@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { URL } from "node:url";
 import {
-  ADJUSTMENT_KINDS, BIND_EXIF_FIELDS, BIND_TOKENS, COMPONENT_FORMATS, DEFAULT_GEOMETRY, DOC_SCHEMA, DOC_VERSION,
+  ADJUSTMENT_KINDS, BIND_EXIF_FIELDS, BIND_TOKENS, COMPONENT_FORMATS, DEFAULT_FEATHER, DEFAULT_GEOMETRY, DOC_SCHEMA, DOC_VERSION,
   LAYER_SIZE_FIELDS, MASK_KINDS, SOURCE_KINDS,
   createArtboard, createDoc, createGroup, createImageLayer, createInstance, createShapeLayer, createTextLayer,
   docEquals, findNode, migrateDoc, normalizeDoc, stableHash, validateDoc, walkNodes, withoutIds,
@@ -25,6 +25,8 @@ function changed(change, name = "framed") {
   return doc;
 }
 
+const slicesOver = (region, patch) => ({ kind: "row", aspectKey: "3:4", custom: null, count: 3, region, auto: false, ...patch });
+const place = () => copy(node(EXAMPLES.framed, "sig").place);
 const text = (patch) => createTextLayer({ id: "x", place: { h: { edge: "left", d: 0 }, v: { edge: "top", d: 0 }, of: "parent" }, ...patch });
 const wash = (patch) => createShapeLayer({ id: "w", mode: "solid", color: "#000000", gradient: null, edge: "bottom", coverage: 1, ...patch });
 
@@ -46,6 +48,7 @@ const BROKEN = [
   ["another version", (d) => { d.version = 1; }, "version", "version"],
   ["no artboard", (d) => { d.artboards = []; }, "artboards", "artboard-count"],
   ["two artboards", (d) => { d.artboards.push({ ...copy(board(d)), id: "ab2", children: [] }); }, "artboards", "artboard-count", "driver"],
+  ["an artboard that is not one", (d) => { d.artboards = [null]; }, "artboards[0]", "bad-node"],
   ["a source without a shape", (d) => { d.sources.s1.s1Aspect = 0; }, 'sources["s1"].s1Aspect', "s1-aspect"],
   ["a source that is not there", (d) => { photo(d).source.sid = "s9"; }, "artboards[0].children[0].source", "source"],
   ["something that is not a node", (d) => { board(d).children.push(null); }, "artboards[0].children[3]", "bad-node"],
@@ -84,6 +87,7 @@ const BROKEN = [
   ["an instance of a template that is not there", (d) => { node(d, "frame").component = "builtin:other@1"; }, "artboards[0].children[1].component", "component"],
   ["a slot that holds a text", (d) => { node(d, "frame").slots.photo = "sig"; }, "artboards[0].children[1].slots.photo", "slot-target"],
   ["a slot that holds an attached picture", (d) => { node(d, "frame").slots.photo = "k1"; }, "artboards[0].children[1].slots.photo", "slot-target"],
+  ["a slot that holds a picture in a group", (d) => { board(d).children.push(createGroup({ id: "g", children: [createImageLayer({ id: "q", source: { kind: "source", sid: "s1" } })] })); node(d, "frame").slots.photo = "q"; }, "artboards[0].children[1].slots.photo", "slot-target", "place"],
   ["a photo in two slots", (d) => { board(d).children.push({ ...copy(node(d, "frame")), id: "frame2" }); }, "artboards[0].children[3].slots.photo", "slot-shared"],
   ["a blend mode", (d) => { node(d, "sig").blend = "multiply"; }, "artboards[0].children[2].blend", "blend"],
   ["a crop past the photo", (d) => { photo(d).geometry.crop.cx = 0.9; }, "artboards[0].children[0].geometry.crop", "crop-fits"],
@@ -95,6 +99,64 @@ const BROKEN = [
   ["no slice region, though the user dragged one", (d) => { board(d).slices = { kind: "row", aspectKey: "3:4", custom: null, count: 3, auto: false }; }, "artboards[0].slices.region", "slices-region"],
   ["today's split", (d) => { board(d).slices = { kind: "row", aspectKey: "3:4", custom: null, count: 3, region: { x: 0, y: 0, w: 1, h: 1 }, auto: false, legacy: true }; }, "artboards[0].slices", "slices-legacy"],
   ["today's frame layers", (d) => { board(d).legacyFrame = { layers: [], order: [], mockup: null, scrim: null }; }, "artboards[0].legacyFrame", "legacy-frame"],
+  ["a margin that is no number, on top", (d) => { board(d).size.pad.top = NaN; }, "artboards[0].size.pad", "pad"],
+  ["a margin that is no number, on the right", (d) => { board(d).size.pad.right = "0"; }, "artboards[0].size.pad", "pad"],
+  ["a margin that is no number, at the bottom", (d) => { board(d).size.pad.bottom = Infinity; }, "artboards[0].size.pad", "pad"],
+  ["a ratio without a height", (d) => { board(d).size.aspect = { w: 4, h: 0 }; }, "artboards[0].size.aspect", "size-aspect"],
+  ["a ratio of more digits than a number has", (d) => { board(d).size.aspect = `${"9".repeat(400)}:1`; }, "artboards[0].size.aspect", "size-aspect"],
+  ["no size at all", (d) => { delete board(d).size; }, "artboards[0].size", "size"],
+  ["a photo to hug that is turned by no number", (d) => { photo(d).rotation = NaN; }, "artboards[0].driver", "driver-rotation"],
+  ["a photo to hug that is turned by an empty text", (d) => { photo(d).rotation = ""; }, "artboards[0].driver", "driver-rotation"],
+  ["an empty id", (d) => { node(d, "sig").id = ""; }, "artboards[0].children[2]", "node-id"],
+  ["an adjustment without an id", (d) => { photo(d).adjustments[0].id = ""; }, "artboards[0].children[0].adjustments[0]", "adjustment-id"],
+  ["half an anchor", (d) => { delete node(d, "t1").anchor.v; }, "artboards[0].children[0].children[0].anchor", "anchor"],
+  ["an anchor above the photo", (d) => { node(d, "t1").anchor.v = -0.2; }, "artboards[0].children[0].children[0].anchor", "anchor-range"],
+  ["an anchor left of the photo", (d) => { node(d, "t1").anchor.u = -0.2; }, "artboards[0].children[0].children[0].anchor", "anchor-range"],
+  ["an anchor below the photo", (d) => { node(d, "t1").anchor.v = 1.2; }, "artboards[0].children[0].children[0].anchor", "anchor-range"],
+  ["behind a depth mask before the start of it", (d) => { node(d, "t1").occlusion.z = -0.1; }, "artboards[0].children[0].children[0].occlusion", "mask-z"],
+  ["a place infinitely far from its edge", (d) => { node(d, "sig").place.h.d = Infinity; }, "artboards[0].children[2].place", "place"],
+  ["a place no distance from its edge", (d) => { delete node(d, "sig").place.v.d; }, "artboards[0].children[2].place", "place"],
+  ["a place on a side that is not one", (d) => { node(d, "sig").place.h.edge = "middle"; }, "artboards[0].children[2].place", "place"],
+  ["a clip group without a height", (d) => { board(d).children.push(createGroup({ id: "g", kind: "clip", width: 1, place: place() })); }, "artboards[0].children[3]", "clip-size"],
+  ["a text with layers of its own", (d) => { node(d, "sig").children = [text()]; }, "artboards[0].children[2].children", "children"],
+  ["an instance with layers of its own", (d) => { node(d, "frame").children = [text()]; }, "artboards[0].children[1].children", "children"],
+  ["a wash with layers of its own", (d) => { board(d).children.push(wash({ children: [createGroup({ id: "g" })] })); }, "artboards[0].children[3].children", "children"],
+  ["a mirror that is neither", (d) => { photo(d).geometry.orient.flop = "yes"; }, "artboards[0].children[0].geometry", "geometry"],
+  ["an angle that is no number", (d) => { photo(d).geometry.angle = NaN; }, "artboards[0].children[0].geometry", "geometry"],
+  ["an empty crop", (d) => { photo(d).geometry.crop.w = 0; }, "artboards[0].children[0].geometry", "geometry"],
+  ["a crop that is nowhere", (d) => { photo(d).geometry.crop.cx = NaN; }, "artboards[0].children[0].geometry", "geometry"],
+  ["a crop that may leave the photo, not in so many words", (d) => { Object.assign(photo(d).geometry, { overflow: "no" }).crop.cx = 0.9; }, "artboards[0].children[0].geometry", "geometry"],
+  ["a straightened crop that would fit a square photo, or this one unturned", (d) => { Object.assign(photo(d).geometry, { angle: 5, crop: { cx: 0.5, cy: 0.5, w: 0.8, h: 0.9 } }); }, "artboards[0].children[0].geometry.crop", "crop-fits"],
+  ["a straightened sticker cropped past itself, whatever its shape", (d) => { Object.assign(node(d, "k1").geometry, { angle: 5, crop: { cx: 0.5, cy: 0.5, w: 1, h: 1.1 } }); }, "artboards[0].children[0].children[1].geometry.crop", "crop-fits"],
+  ["a straightened sticker cropped beside itself", (d) => { Object.assign(node(d, "k1").geometry, { angle: 5, crop: { cx: 40, cy: 0.5, w: 1, h: 1 } }); }, "artboards[0].children[0].children[1].geometry.crop", "crop-fits"],
+  ["a source called like something every object has", (d) => { photo(d).source.sid = "constructor"; }, "artboards[0].children[0].source", "source"],
+  ["a template called like something every object has", (d) => { node(d, "frame").component = "constructor"; }, "artboards[0].children[1].component", "component"],
+  ["a slice region that starts before the artboard", (d) => { board(d).slices = slicesOver({ x: -0.2, y: 0, w: 0.5, h: 1 }); }, "artboards[0].slices.region", "slices-region"],
+  ["a slice region that ends below the artboard", (d) => { board(d).slices = slicesOver({ x: 0, y: 0.5, w: 1, h: 0.9 }); }, "artboards[0].slices.region", "slices-region"],
+];
+
+// A part that is not of its type is not an empty one.
+const MISTYPED = [
+  ["sources that are no table", (d) => { d.sources = [copy(d.sources.s1)]; }, "sources", "not-an-object", "source"],
+  ["templates that are no table", (d) => { d.components = "none"; }, "components", "not-an-object", "component"],
+  ["an encoding that is a word", (d) => { d.encode = "png"; }, "encode", "not-an-object"],
+  ["a size that is a word", (d) => { board(d).size = "fixed"; }, "artboards[0].size", "size"],
+  ["an export that is a word", (d) => { board(d).export = "native"; }, "artboards[0].export", "not-an-object"],
+  ["margins that are a list", (d) => { board(d).size.pad = [0, 0, 0, 0]; }, "artboards[0].size.pad", "pad"],
+  ["layers that are no list", (d) => { board(d).children = { 0: copy(node(d, "sig")) }; }, "artboards[0].children", "not-a-list", "driver"],
+  ["attached layers that are no list", (d) => { photo(d).children = { a: 1 }; }, "artboards[0].children[0].children", "not-a-list"],
+  ["a group of a word", (d) => { board(d).children.push(createGroup({ id: "g", children: "x" })); }, "artboards[0].children[3].children", "not-a-list"],
+  ["adjustments that are no list", (d) => { photo(d).adjustments = { 0: { id: "e", kind: "exposure", v: 9 } }; }, "artboards[0].children[0].adjustments", "not-a-list"],
+  ["masks that are no list", (d) => { photo(d).masks = {}; node(d, "t1").occlusion = null; }, "artboards[0].children[0].masks", "not-a-list"],
+  ["earlier sources that are no list", (d) => { photo(d).sourceVersions = { 0: { source: { kind: "cloud" } } }; }, "artboards[0].children[0].sourceVersions", "not-a-list"],
+  ["a geometry that is a word", (d) => { photo(d).geometry = "whole"; }, "artboards[0].children[0].geometry", "geometry"],
+  ["a turn that is a number", (d) => { photo(d).geometry.orient = 1; }, "artboards[0].children[0].geometry", "geometry"],
+  ["a crop that is a list", (d) => { photo(d).geometry.crop = [0, 0, 1, 1]; }, "artboards[0].children[0].geometry", "geometry"],
+  ["slots that are no table", (d) => { node(d, "frame").slots = "photo"; }, "artboards[0].children[1].slots", "not-an-object"],
+  ["cells that are no table", (d) => { node(d, "frame").slots.cells = ["photo"]; }, "artboards[0].children[1].slots.cells", "not-an-object"],
+  ["parameters that are no table", (d) => { node(d, "frame").params = []; }, "artboards[0].children[1].params", "not-an-object"],
+  ["overrides that are no table", (d) => { node(d, "frame").overrides = []; }, "artboards[0].children[1].overrides", "not-an-object"],
+  ["deleted elements that are no list", (d) => { node(d, "frame").hidden = { lens: true }; }, "artboards[0].children[1].hidden", "not-a-list"],
 ];
 
 const BROKEN_COLLAGE = [
@@ -108,12 +170,18 @@ const BROKEN_COLLAGE = [
   ["a cell with a LUT", (d) => { node(d, "p1").adjustments = copy(photo(EXAMPLES.framed).adjustments); }, "artboards[0].children[0]", "fixed-locked"],
   ["a cell with a mask", (d) => { node(d, "p1").masks = copy(photo(EXAMPLES.framed).masks); }, "artboards[0].children[0]", "fixed-locked"],
   ["text on a cell's photo", (d) => { node(d, "p1").children = [createTextLayer({ id: "t", anchor: { u: 0.5, v: 0.5 } })]; }, "artboards[0].children[0]", "fixed-locked"],
+  ["a cell that is mirrored", (d) => { node(d, "p2").geometry.orient.flop = true; }, "artboards[0].children[1]", "fixed-locked"],
+  ["a cell whose crop may leave the photo", (d) => { node(d, "p2").geometry.overflow = true; }, "artboards[0].children[1]", "fixed-locked"],
+  ["a warped cell", (d) => { node(d, "p2").geometry.warp = {}; }, "artboards[0].children[1]", "fixed-locked"],
+  ["a photo in two cells", (d) => { node(d, "grid").slots.cells.c4 = "p1"; }, 'artboards[0].children[4].slots.cells["c4"]', "slot-shared"],
+  ["a photo in the collage and in no cell of it", (d) => { const { slots } = node(d, "grid"); slots.photo = slots.cells.c3; delete slots.cells.c3; }, "artboards[0].children[3]", "fixed-children"],
+  ["a photo in no cell, which does not fill one either", (d) => { const { slots } = node(d, "grid"); slots.photo = slots.cells.c3; delete slots.cells.c3; node(d, "p4").fit = "crop"; }, "artboards[0].children[3]", "fixed-children"],
   ["a cell's photo that does not fill it", (d) => { node(d, "p3").fit = "crop"; }, 'artboards[0].children[4].slots.cells["c2"]', "cell-fit"],
 ];
 
 // And nothing else: a check that trips over its neighbours says nothing about
 // the rule it is named for. `also` is what cannot be broken alone.
-for (const [name, rows] of [["framed", BROKEN], ["collage", BROKEN_COLLAGE]]) {
+for (const [name, rows] of [["framed", BROKEN], ["framed", MISTYPED], ["collage", BROKEN_COLLAGE]]) {
   for (const [what, change, path, code, ...also] of rows) {
     test(`not sound: ${what}`, () => {
       const problems = validateDoc(changed(change, name));
@@ -123,10 +191,19 @@ for (const [name, rows] of [["framed", BROKEN], ["collage", BROKEN_COLLAGE]]) {
   }
 }
 
+for (const [what, change, path] of MISTYPED) {
+  test(`kept as it is, for the check to refuse: ${what}`, () => {
+    const raw = changed(change);
+    assert.deepEqual(normalizeDoc(raw).doc, raw);
+    assert.ok(validateDoc(normalizeDoc(raw).doc).some((p) => p.path === path));
+  });
+}
+
 test("sound: what looks like one of those and is not", () => {
   const SOUND = [
     ["keys of elements the template no longer has", (d) => { node(d, "frame").hidden.push("gone"); node(d, "frame").overrides.gone = { text: "x" }; }],
     ["a mask nothing refers to", (d) => { node(d, "t1").occlusion = null; }],
+    ["nothing in front of it, on the artboard", (d) => { node(d, "sig").occlusion = null; }],
     ["depth 0", (d) => { node(d, "t1").occlusion.z = 0; }],
     ["a wash, on the photo and on the artboard", (d) => { photo(d).children.push(wash()); board(d).children.push(wash({ id: "w2" })); }],
     ["a group, with a text in it", (d) => { board(d).children.push(createGroup({ id: "g", children: [text()] })); }],
@@ -138,7 +215,9 @@ test("sound: what looks like one of those and is not", () => {
     ["an agent's straightened photo with empty corners, and a text in one", (d) => { photo(d).geometry = { ...copy(DEFAULT_GEOMETRY), angle: 20, overflow: true }; node(d, "t1").anchor.u = 1.1; }],
     ["slices over the default region", (d) => { board(d).slices = { kind: "row", aspectKey: "3:4", custom: null, count: null, auto: true }; }],
     ["slices over a region at the edge", (d) => { board(d).slices = { kind: "row", aspectKey: "3:4", custom: null, count: 2, auto: false, region: { x: 0.3, y: -2e-16, w: 0.7 + 1e-16, h: 1 } }; }],
+    ["a straightened crop that fits this photo, and neither a square one nor this one unturned", (d) => { Object.assign(photo(d).geometry, { angle: 5, crop: { cx: 0.5, cy: 0.5, w: 0.95, h: 0.8 } }); }],
     ["a camera's picture, whose shape is not in the document", (d) => { node(d, "k1").geometry.angle = 5; }],
+    ["a crop wider than its picture, turned: on a 3:2 picture it fits", (d) => { Object.assign(node(d, "k1").geometry, { angle: 30, crop: { cx: 0.5, cy: 0.5, w: 1.1, h: 0.1 } }); }],
   ];
   for (const [what, change] of SOUND) assert.deepEqual(validateDoc(changed(change)), [], what);
 });
@@ -146,12 +225,12 @@ test("sound: what looks like one of those and is not", () => {
 test("the transition allows its three exceptions and nothing else", () => {
   const doc = changed((d) => {
     board(d).legacyFrame = { layers: [], order: [], mockup: null, scrim: null };
-    board(d).slices = { kind: "row", aspectKey: "3:4", custom: { w: 3, h: 4 }, count: null, region: null, auto: true, legacy: true };
+    board(d).slices = { kind: "row", aspectKey: "3:4", custom: { w: 3, h: 4 }, count: null, region: null, auto: false, legacy: true };
     node(d, "t1").anchor = { u: -0.2, v: 1.4 };
   });
   assert.deepEqual(validateDoc(doc, { transition: true }), []);
   assert.deepEqual(validateDoc(doc).map((p) => p.code).sort(), ["anchor-range", "legacy-frame", "slices-legacy"]);
-  for (const [what, change, , code] of BROKEN.filter(([, , , c]) => !["anchor-range", "legacy-frame", "slices-legacy"].includes(c))) {
+  for (const [what, change, , code] of [...BROKEN, ...MISTYPED].filter(([, , , c]) => !["anchor-range", "legacy-frame", "slices-legacy"].includes(c))) {
     assert.ok(validateDoc(changed(change), { transition: true }).some((p) => p.code === code), what);
   }
 });
@@ -174,12 +253,25 @@ const READ_ONLY = [
   ["an adjustment called like something every object has", (d) => { photo(d).adjustments[0].kind = "constructor"; }, "unknown-adjustment", "artboards[0].children[0].adjustments[0]"],
   ["a newer LUT", (d) => { photo(d).adjustments[0].v = 2; }, "newer-adjustment", "artboards[0].children[0].adjustments[0]"],
   ["a mask of another kind", (d) => { photo(d).masks[0].kind = "sky"; delete node(d, "t1").occlusion.z; }, "unknown-mask", "artboards[0].children[0].masks[0]"],
+  ["a mask called like something every object has", (d) => { photo(d).masks[0].kind = "constructor"; delete node(d, "t1").occlusion.z; }, "unknown-mask", "artboards[0].children[0].masks[0]"],
   ["a newer depth mask", (d) => { photo(d).masks[0].v = 2; }, "newer-mask", "artboards[0].children[0].masks[0]"],
+  ["a LUT of a version that is no number", (d) => { photo(d).adjustments[0].v = "1"; }, "newer-adjustment", "artboards[0].children[0].adjustments[0]"],
+  ["a process of a version that is no number", (d) => { photo(d).process = { toString: 1, valueOf: 1 }; }, "newer-process", "artboards[0].children[0].process"],
   ["a newer process", (d) => { photo(d).process = 2; }, "newer-process", "artboards[0].children[0].process"],
   ["a warp", (d) => { photo(d).geometry.warp = { corners: [] }; }, "warp", "artboards[0].children[0].geometry.warp"],
   ["two artboards", (d) => { d.artboards.push({ ...copy(board(d)), id: "ab2", children: [] }); }, "unsupported", "artboards"],
   ["a size of another mode", (d) => { board(d).size = { mode: "infinite" }; }, "unsupported", "artboards[0].size.mode"],
   ["a fill of another kind", (d) => { board(d).fill = { kind: "image" }; }, "unsupported", "artboards[0].fill.kind"],
+  ["a fill from the photo of another kind", (d) => { board(d).fill = { kind: "derived", from: "photo", mode: "mesh" }; }, "unsupported", "artboards[0].fill.mode"],
+  ["a fill that is nothing", (d) => { board(d).fill = ""; }, "unsupported", "artboards[0].fill.kind"],
+  ["another file format", (d) => { d.encode.format = "avif"; }, "unsupported", "encode.format"],
+  ["an encoding that is a word", (d) => { d.encode = "png"; }, "unsupported", "encode.format"],
+  ["a size that is a word", (d) => { board(d).size = "fixed"; }, "unsupported", "artboards[0].size.mode"],
+  ["an export size that is a word", (d) => { board(d).export.scale = "native"; }, "unsupported", "artboards[0].export.scale.mode"],
+  ["a template with a text of another token", (d) => { d.components["builtin:bar-id@1"].def.elements[0].content = "{weather}"; }, "unknown-token", 'components["builtin:bar-id@1"].def.elements[0].content'],
+  ["a template with a row of another EXIF field", (d) => { d.components["builtin:bar-id@1"].def.elements.push({ key: "row", type: "exif", fields: ["iso", "flash"] }); }, "unknown-token", 'components["builtin:bar-id@1"].def.elements[3].fields'],
+  ["a template of the user's with a text of another token", (d) => { Object.assign(d.components["builtin:bar-id@1"], { format: "frame-user@1", def: { layers: [{ type: "overlay" }, { type: "text", tokenSource: { content: "{weather}" } }] } }); }, "unknown-token", 'components["builtin:bar-id@1"].def.layers[1].tokenSource'],
+  ["a template's text the user bound to another token", (d) => { node(d, "frame").overrides.model = { bind: { content: "{weather}", from: "driver", resolved: "" } }; }, "unknown-token", 'artboards[0].children[1].overrides["model"].bind'],
   ["an export size of another kind", (d) => { board(d).export.scale = { mode: "megapixels", mp: 12 }; }, "unsupported", "artboards[0].export.scale.mode"],
   ["slices of another kind", (d) => { board(d).slices = { kind: "grid" }; }, "unsupported", "artboards[0].slices.kind"],
   ["a blend mode", (d) => { node(d, "sig").blend = "multiply"; }, "unsupported", "artboards[0].children[2].blend"],
@@ -205,6 +297,20 @@ for (const [what, change, reason, at] of READ_ONLY) {
     assert.ok(refused.some((p) => p.path === at && (p.code === reason || at === "version")), JSON.stringify(refused));
   });
 }
+
+test("every file format, every fill from the photo, and every token a template may have", () => {
+  for (const change of [
+    ...[null, "jpeg", "png", "webp"].map((format) => (d) => { d.encode.format = format; }),
+    ...["blur", "palette"].map((mode) => (d) => { board(d).fill = { kind: "derived", from: "photo", mode }; }),
+    (d) => { d.components["builtin:bar-id@1"].def.elements.push({ key: "row", type: "exif", fields: BIND_EXIF_FIELDS }, { key: "all", type: "text", content: BIND_TOKENS.map((token) => `{${token}}`).join(" ") }, { key: "logo2", type: "logo", content: "{weather}" }); },
+    (d) => { Object.assign(d.components["builtin:bar-id@1"], { format: "frame-user@1", def: { layers: [{ type: "overlay" }, { type: "text", tokenSource: { exif: { fields: ["iso"], labeled: true } } }] } }); },
+    (d) => { node(d, "frame").overrides.model = { bind: null, content: "{weather}" }; },
+  ]) {
+    const doc = changed(change);
+    assert.equal(normalizeDoc(doc).readOnly, null, String(change));
+    assert.deepEqual(validateDoc(doc, { forWrite: true }), [], String(change));
+  }
+});
 
 test("registered kinds are no structural mistake, only not to be written", () => {
   for (const change of [
@@ -285,6 +391,29 @@ test("what is left out is filled in, and the document given is not touched", () 
   assert.deepEqual(normalizeDoc(doc).doc, doc);
 });
 
+test("null, where it says nothing, and undefined are left out", () => {
+  const filled = createDoc({ artboards: [createArtboard({ id: "ab" })] });
+  for (const nothing of [null, undefined]) {
+    assert.deepEqual(createDoc({ sources: nothing, components: nothing, encode: nothing, schema: nothing, version: nothing, artboards: filled.artboards }), filled);
+    const bare = createArtboard({ id: "ab", name: nothing, driver: nothing, fill: nothing, slices: nothing, children: nothing, size: nothing, export: nothing });
+    assert.deepEqual(bare, filled.artboards[0]);
+    assert.deepEqual(createArtboard({ id: "ab", size: { mode: nothing, target: nothing, aspect: nothing, pad: { left: nothing } }, export: { scale: nothing } }), filled.artboards[0]);
+    assert.ok(docEquals(filled, createDoc({ artboards: [bare] })));
+    assert.deepEqual(createImageLayer({ geometry: { orient: nothing, crop: { w: nothing }, overflow: nothing }, adjustments: nothing, masks: nothing, sourceVersions: nothing }), createImageLayer({}));
+    assert.equal(createImageLayer({ adjustments: [{ id: "lut", kind: "lut", v: 1, enabled: nothing, strength: nothing }] }).adjustments[0].enabled, true);
+  }
+  const given = { ...EXAMPLES.framed, sources: null, components: null };
+  assert.deepEqual([normalizeDoc(given).doc.sources, normalizeDoc(given).doc.components], [{}, {}]);
+  assert.deepEqual(normalizeDoc({ ...EXAMPLES.framed, version: null }), { doc: EXAMPLES.framed, readOnly: null });
+});
+
+test("a depth mask is as soft as it is until told otherwise", () => {
+  const masks = (mask) => createImageLayer({ masks: [mask] }).masks[0];
+  assert.deepEqual(masks({ id: "depth", kind: "depth", v: 1 }), { id: "depth", kind: "depth", v: 1, feather: DEFAULT_FEATHER, model: null });
+  assert.equal(masks({ id: "depth", kind: "depth", v: 1, feather: 0 }).feather, 0);
+  assert.deepEqual(masks({ id: "s", kind: "subject", v: 1 }), { id: "s", kind: "subject", v: 1 });
+});
+
 test("only a document is one", () => {
   for (const raw of [null, undefined, 3, "x", []]) {
     assert.throws(() => normalizeDoc(raw), TypeError);
@@ -296,8 +425,16 @@ test("only a document is one", () => {
   for (const version of [undefined, "2", 0, 1, 1.5]) assert.throws(() => migrateDoc({ ...EXAMPLES.framed, version }), RangeError);
 });
 
-test("the check takes anything, in any place, and does not throw", () => {
-  const JUNK = [null, 0, "x", true, [], [null], {}, { id: "photo" }, undefined];
+// Everything `raw` says is in `doc` too; what it has as null may be filled in.
+function keeps(doc, raw) {
+  if (raw == null) return true;
+  if (typeof raw !== "object") return Object.is(doc, raw);
+  if (doc === null || typeof doc !== "object" || Array.isArray(doc) !== Array.isArray(raw)) return false;
+  return (!Array.isArray(raw) || raw.length === doc.length) && Object.keys(raw).every((key) => keeps(doc[key], raw[key]));
+}
+
+test("the check takes anything, in any place, and does not throw; reading keeps it", () => {
+  const JUNK = [null, 0, "x", true, [], [null], {}, { id: "photo" }, { toString: 1, valueOf: 1 }, undefined];
   // Every member of the documents, as a list of keys to it.
   const paths = [];
   const collect = (value, path) => {
@@ -318,8 +455,52 @@ test("the check takes anything, in any place, and does not throw", () => {
         }, name);
         assert.doesNotThrow(() => validateDoc(doc, { forWrite: true }), `${path.join(".")} = ${JSON.stringify(junk)}`);
         assert.doesNotThrow(() => normalizeDoc(doc, { capabilities: { lut: false, depth: false } }), `${path.join(".")} = ${JSON.stringify(junk)}`);
+        assert.ok(keeps(normalizeDoc(doc).doc, doc), `${path.join(".")} = ${JSON.stringify(junk)}`);
       }
     }
+  }
+});
+
+test("layers nested without end are not followed there", () => {
+  const nested = (depth) => {
+    let inner = text();
+    for (let i = depth - 1; i > 0; i -= 1) inner = createGroup({ id: `g${i}`, children: [inner] });
+    return changed((d) => { board(d).children.push(inner); });
+  };
+  const at = `artboards[0].children[3]${".children[0]".repeat(99)}`;
+  // A hundred deep is as deep as it goes, and all of it is read.
+  assert.deepEqual(validateDoc(nested(100), { forWrite: true }), []);
+  assert.equal(normalizeDoc(nested(100)).readOnly, null);
+  const bare = nested(100);
+  delete findNode(bare, "x").node.locked;
+  assert.equal(findNode(normalizeDoc(bare).doc, "x").node.locked, false);
+  for (const depth of [101, 20000]) {
+    const doc = nested(101);
+    // `changed` copies through JSON, which has a limit of its own.
+    if (depth > 101) for (let i = 101; i < depth; i += 1) board(doc).children[3] = createGroup({ id: `h${i}`, children: [board(doc).children[3]] });
+    for (const options of [{}, { transition: true }, { forWrite: true }]) assert.deepEqual(validateDoc(doc, options), [{ path: at, code: "too-deep" }]);
+    const read = normalizeDoc(doc);
+    assert.deepEqual(read.readOnly, { reason: "too-deep", at });
+    assert.equal(findNode(read.doc, "x"), null);
+    // Further down nothing is filled in, nor lost.
+    let [before, after] = [board(doc).children[3], board(read.doc).children[3]];
+    for (let i = 1; i < 100; i += 1) [before, after] = [before.children[0], after.children[0]];
+    assert.equal(after.children, before.children);
+  }
+});
+
+test("a number JSON has no word for is not written, wherever it is", () => {
+  for (const [change, path] of [
+    [(d) => { node(d, "k1").scale = NaN; }, "artboards[0].children[0].children[1].scale"],
+    [(d) => { node(d, "t1").fontSize = NaN; }, "artboards[0].children[0].children[0].fontSize"],
+    [(d) => { node(d, "sig").opacity = -Infinity; }, "artboards[0].children[2].opacity"],
+    [(d) => { photo(d).adjustments[0].strength = Infinity; }, "artboards[0].children[0].adjustments[0].strength"],
+    [(d) => { d.encode.quality = NaN; }, "encode.quality"],
+    [(d) => { board(d).export.scale = { mode: "width", px: NaN }; }, "artboards[0].export.scale.px"],
+    [(d) => { d.later = [[{ a: NaN }]]; }, "later[0][0].a"],
+  ]) {
+    assert.deepEqual(validateDoc(changed(change)), []);
+    assert.deepEqual(validateDoc(changed(change), { forWrite: true }), [{ path, code: "not-finite" }]);
   }
 });
 
@@ -388,6 +569,8 @@ test("equal: key order, undefined members, sources and where 0 came from make no
   assert.ok(docEquals(doc, changed((d) => { node(d, "t1").later = undefined; d.extra = undefined; })));
   assert.ok(docEquals(doc, changed((d) => { d.sources.s1.rendition = "raw-hd"; d.sources.s2 = {}; })));
   assert.ok(docEquals(doc, changed((d) => { node(d, "t1").shadowX = -0; })));
+  const broken = () => changed((d) => { node(d, "t1").shadowX = NaN; });
+  assert.ok(docEquals(broken(), broken()));
 });
 
 test("not equal: anything else, to the last bit", () => {
@@ -403,7 +586,17 @@ test("not equal: anything else, to the last bit", () => {
     (d) => { d.encode.quality = 90; },
     (d) => { board(d).slices = { kind: "row", aspectKey: "3:4", custom: null, count: null, auto: true }; },
     (d) => { d.artboards = []; },
-  ]) assert.equal(docEquals(doc, changed(change)), false, String(change));
+    (d) => { board(d).children.push(text()); },
+    (d) => { d.artboards.push(copy(board(d))); },
+    (d) => { photo(d).masks.push({ id: "m2", kind: "depth", v: 1 }); },
+  ]) {
+    assert.equal(docEquals(doc, changed(change)), false, String(change));
+    assert.equal(docEquals(changed(change), doc), false, String(change));
+  }
+  const having = (later) => changed((d) => { d.later = later; });
+  assert.equal(docEquals(having({}), having([])), false);
+  assert.equal(docEquals(having({ x: {} }), having({ x: [] })), false);
+  assert.equal(docEquals(having({ 0: "a" }), having(["a"])), false);
   assert.equal(docEquals(doc, null), false);
   assert.ok(docEquals(null, null));
 });
@@ -435,9 +628,13 @@ const renamed = () => changed((d) => {
   node(d, "t1").occlusion.mask = "m7";
   node(d, "t1").id = "t7";
   node(d, "k1").id = "k7";
+  node(d, "t7").bind = { content: "{date}", from: "p7", resolved: "2026.12.01" };
   photo(d).id = "p7";
 });
-const local = () => changed((d) => { photo(d).adjustments[0].mask = { mask: "depth", invert: false, z: 0.2 }; });
+const local = () => changed((d) => {
+  photo(d).adjustments[0].mask = { mask: "depth", invert: false, z: 0.2 };
+  node(d, "t1").bind = { content: "{date}", from: "photo", resolved: "2026.12.01" };
+});
 
 test("a key says nothing about ids", () => {
   assert.equal(key(board(local()).children[0]), key(board(renamed()).children[0]));
@@ -445,6 +642,8 @@ test("a key says nothing about ids", () => {
   assert.notEqual(key(photo(EXAMPLES.framed)), key(photo(changed((d) => { node(d, "k1").source.id = "other"; }))));
   assert.notEqual(key(photo(EXAMPLES.framed)), key(photo(changed((d) => { photo(d).adjustments[0].lut.id = "other"; }))));
   assert.equal(JSON.stringify(withoutIds(photo(EXAMPLES.framed))).includes('"k1"'), false);
+  // What a bound text says is in it.
+  assert.notEqual(key(photo(local())), key(photo(changed((d) => { photo(d).adjustments = photo(local()).adjustments; node(d, "t1").bind = { content: "{date}", from: "photo", resolved: "2026.12.02" }; }))));
 });
 
 test("a key says which mask", () => {

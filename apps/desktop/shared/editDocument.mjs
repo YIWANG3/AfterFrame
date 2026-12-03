@@ -64,7 +64,10 @@ export const SOURCE_KINDS = Object.freeze([
   "blob", "library", "file", "personal-logo",
 ]);
 
-export const COMPONENT_FORMATS = Object.freeze(["frame-builtin@1", "frame-user@1", "collage@1"]);
+const BUILTIN_FRAME_FORMAT = "frame-builtin@1";
+const USER_FRAME_FORMAT = "frame-user@1";
+const COLLAGE_FORMAT = "collage@1";
+export const COMPONENT_FORMATS = Object.freeze([BUILTIN_FRAME_FORMAT, USER_FRAME_FORMAT, COLLAGE_FORMAT]);
 export const GROUP_KINDS = Object.freeze(["group", "clip"]);
 export const SHAPE_KINDS = Object.freeze(["wash"]);
 export const SLICE_KINDS = Object.freeze(["row"]);
@@ -77,10 +80,16 @@ const NODE_TYPES = ["image", "text", "shape", "group", "instance"];
 const ADJUSTMENT_LAYER = "adjustment"; // registered: a layer adjusting what is under it, not made yet
 const SIZE_MODES = ["hug", "fixed"];
 const FILL_KINDS = ["solid", "gradient", "derived"];
+const DERIVED_MODES = ["blur", "palette"];
+const ENCODE_FORMATS = [null, "jpeg", "png", "webp"];
 const SCALE_MODES = ["native", "width", "long-edge", "factor"];
 const FITS = ["crop", "fill"];
 const MATTE_KINDS = ["luminance"];
-const COLLAGE_FORMAT = "collage@1";
+const NO_PAD = { top: 0, right: 0, bottom: 0, left: 0 };
+
+// Layers nest about four deep. Nothing is read further down than this, where a
+// document not made here could take more stack than there is.
+const MAX_DEPTH = 100;
 
 // The sizes in a layer's style, all in one unit: 1/1920 of the width of what the
 // layer is laid out on (a photo it is attached to), or of R on the artboard. An
@@ -104,7 +113,18 @@ function isObject(value) {
 
 const isPlain = (value) => isObject(value) && !Array.isArray(value);
 const list = (value) => (Array.isArray(value) ? value : []);
-const own = (object, key) => (isPlain(object) && Object.hasOwn(object, key) ? object[key] : undefined);
+const own = (object, key) => (isPlain(object) && typeof key === "string" && Object.hasOwn(object, key) ? object[key] : undefined);
+// Newer than what this app knows. A version that is no number could be anything.
+const isNewer = (version, known) => version != null && !(typeof version === "number" && version <= known);
+
+// `value` with what it leaves out (or has as null) from `defaults`. What is not
+// an object has nowhere to put them, and stays what it is.
+function filled(defaults, value) {
+  if (value == null) return { ...defaults };
+  if (!isPlain(value)) return value;
+  const missing = Object.entries(defaults).filter(([key]) => value[key] == null);
+  return { ...value, ...Object.fromEntries(missing) };
+}
 
 // ── Making parts ─────────────────────────────────────────────────────────────
 // Each takes what is known and fills in the rest; anything else it is given
@@ -112,29 +132,20 @@ const own = (object, key) => (isPlain(object) && Object.hasOwn(object, key) ? ob
 
 export function createDoc(patch = {}) {
   return {
-    schema: DOC_SCHEMA,
-    version: DOC_VERSION,
-    sources: {},
-    components: {},
-    artboards: [],
-    ...patch,
-    encode: { format: null, quality: 92, ...patch.encode },
+    ...filled({ schema: DOC_SCHEMA, version: DOC_VERSION, sources: {}, components: {}, artboards: [] }, patch),
+    encode: filled({ format: null, quality: 92 }, patch.encode),
   };
 }
 
 export function createArtboard(patch = {}) {
-  const size = { mode: "hug", ...patch.size };
+  const size = filled({ mode: "hug" }, patch.size);
+  const output = filled({}, patch.export);
   return {
-    name: null,
-    driver: null,
-    fill: null,
-    slices: null,
-    children: [],
-    ...patch,
+    ...filled({ name: null, driver: null, fill: null, slices: null, children: [] }, patch),
     size: size.mode === "hug"
-      ? { target: patch.driver ?? null, aspect: null, ...size, pad: { top: 0, right: 0, bottom: 0, left: 0, ...size.pad } }
+      ? { ...filled({ target: patch.driver ?? null, aspect: null }, size), pad: filled(NO_PAD, size.pad) }
       : size,
-    export: { ...patch.export, scale: { mode: "native", ...patch.export?.scale } },
+    export: isPlain(output) ? { ...output, scale: filled({ mode: "native" }, output.scale) } : output,
   };
 }
 
@@ -153,21 +164,28 @@ export function createImageLayer(patch = {}, { attached = patch.anchor !== undef
     type: "image",
     rotation: patch.rotation ?? 0,
     sourceVersions: patch.sourceVersions ?? [],
-    geometry: {
-      ...DEFAULT_GEOMETRY,
-      ...patch.geometry,
-      orient: { ...DEFAULT_GEOMETRY.orient, ...patch.geometry?.orient },
-      crop: { ...DEFAULT_GEOMETRY.crop, ...patch.geometry?.crop },
-    },
+    geometry: createGeometry(patch.geometry),
     fit: patch.fit ?? "crop",
     process: patch.process ?? PROCESS_VERSION,
-    adjustments: list(patch.adjustments).map((item) => (isPlain(item) ? { enabled: true, mask: null, strength: 1, ...item } : item)),
-    masks: patch.masks ?? [],
+    adjustments: mapItems(patch.adjustments, (item) => filled({ enabled: true, mask: null, strength: 1 }, item)),
+    masks: mapItems(patch.masks, (mask) => (mask.kind === "depth" ? filled({ feather: DEFAULT_FEATHER, model: null }, mask) : mask)),
     style: patch.style ?? null,
     ...attachable(patch),
     // Only a photo has layers of its own; an attached picture does not.
     ...(attached ? null : { children: patch.children ?? [] }),
   };
+}
+
+function createGeometry(patch) {
+  const geometry = filled(DEFAULT_GEOMETRY, patch);
+  return isPlain(geometry)
+    ? { ...geometry, orient: filled(DEFAULT_GEOMETRY.orient, geometry.orient), crop: filled(DEFAULT_GEOMETRY.crop, geometry.crop) }
+    : geometry;
+}
+
+// A list's items that are objects, each through `fill`.
+function mapItems(items, fill) {
+  return Array.isArray(items) ? items.map((item) => (isPlain(item) ? fill(item) : item)) : items ?? [];
 }
 
 export function createTextLayer(patch = {}) {
@@ -205,18 +223,21 @@ export function createInstance(patch = {}) {
 // ── The tree ─────────────────────────────────────────────────────────────────
 
 /** Every node, parents before children, in drawing order: visit(node, { parent,
- *  path }), the parent an artboard, a group or the photo it is attached to. */
+ *  path, depth }), the parent an artboard, a group or the photo it is attached
+ *  to. Those nested deeper than MAX_DEPTH are left out (`too-deep`). */
 export function walkNodes(doc, visit) {
-  const walk = (parent, path) => {
+  const walk = (parent, path, depth) => {
     list(parent.children).forEach((node, i) => {
       if (!isPlain(node)) return;
       const at = `${path}.children[${i}]`;
-      visit(node, { parent, path: at });
-      walk(node, at);
+      visit(node, { parent, path: at, depth });
+      if (depth < MAX_DEPTH) walk(node, at, depth + 1);
     });
   };
-  list(doc?.artboards).forEach((board, i) => { if (isPlain(board)) walk(board, `artboards[${i}]`); });
+  list(doc?.artboards).forEach((board, i) => { if (isPlain(board)) walk(board, `artboards[${i}]`, 1); });
 }
+
+const isTooDeep = (node, depth) => depth >= MAX_DEPTH && list(node.children).length > 0;
 
 /** { node, parent, path } of the node with this id, or null. */
 export function findNode(doc, id) {
@@ -240,9 +261,9 @@ export function findNode(doc, id) {
  */
 export function normalizeDoc(raw, { capabilities = null } = {}) {
   if (!isPlain(raw)) throw new TypeError("Not an edit document");
-  if (raw.version > DOC_VERSION) return { doc: raw, readOnly: { reason: "newer-version", at: "version" } };
+  if (isNewer(raw.version, DOC_VERSION)) return { doc: raw, readOnly: { reason: "newer-version", at: "version" } };
   const doc = createDoc(raw);
-  doc.artboards = list(raw.artboards).map((board) => (isPlain(board) ? fillArtboard(board) : board));
+  doc.artboards = mapItems(doc.artboards, fillArtboard);
   return { doc, readOnly: firstOf(unsupportedIn(doc, capabilities)) };
 }
 
@@ -252,7 +273,7 @@ export function normalizeDoc(raw, { capabilities = null } = {}) {
 export function migrateDoc(raw, options) {
   if (!isPlain(raw) || raw.schema !== DOC_SCHEMA) throw new TypeError("Not an edit document");
   if (!Number.isInteger(raw.version) || raw.version < DOC_VERSION) {
-    throw new RangeError(`No such version of an edit document: ${raw.version}`);
+    throw new RangeError(`No such version of an edit document: ${JSON.stringify(raw.version)}`);
   }
   return normalizeDoc(raw, options);
 }
@@ -263,14 +284,13 @@ function firstOf(iterator) {
 }
 
 function fillArtboard(board) {
-  return createArtboard({ ...board, children: list(board.children).map((node) => fillNode(node, false)) });
+  return createArtboard({ ...board, children: mapItems(board.children, (node) => fillNode(node, false, 1)) });
 }
 
-function fillNode(raw, attached) {
-  if (!isPlain(raw)) return raw;
+function fillNode(raw, attached, depth) {
   const inPhoto = raw.type === "image";
-  const node = Array.isArray(raw.children)
-    ? { ...raw, children: raw.children.map((child) => fillNode(child, inPhoto)) }
+  const node = Array.isArray(raw.children) && depth < MAX_DEPTH
+    ? { ...raw, children: mapItems(raw.children, (child) => fillNode(child, inPhoto, depth + 1)) }
     : raw;
   switch (node.type) {
     case "image": return createImageLayer(node, { attached });
@@ -289,7 +309,12 @@ function* unsupportedIn(doc, capabilities = null) {
   const lacks = (kind) => kind.capability && capabilities?.[kind.capability] === false;
 
   for (const [id, component] of Object.entries(isPlain(doc.components) ? doc.components : {})) {
-    if (!COMPONENT_FORMATS.includes(component?.format)) yield { reason: "unknown-format", at: `components["${id}"].format` };
+    const at = `components["${id}"]`;
+    if (!COMPONENT_FORMATS.includes(component?.format)) yield { reason: "unknown-format", at: `${at}.format` };
+    else for (const [path, bind] of templateBindings(component)) if (hasUnknownToken(bind)) yield { reason: "unknown-token", at: `${at}.${path}` };
+  }
+  if (doc.encode != null && !(isPlain(doc.encode) && ENCODE_FORMATS.includes(doc.encode.format ?? null))) {
+    yield { reason: "unsupported", at: "encode.format" };
   }
 
   const boards = list(doc.artboards);
@@ -297,14 +322,17 @@ function* unsupportedIn(doc, capabilities = null) {
   for (const [i, board] of boards.entries()) {
     const at = `artboards[${i}]`;
     if (!SIZE_MODES.includes(board?.size?.mode)) yield { reason: "unsupported", at: `${at}.size.mode` };
-    if (board?.fill && !FILL_KINDS.includes(board.fill.kind)) yield { reason: "unsupported", at: `${at}.fill.kind` };
-    if (board?.slices && !SLICE_KINDS.includes(board.slices.kind)) yield { reason: "unsupported", at: `${at}.slices.kind` };
-    if (board?.export && !SCALE_MODES.includes(board.export.scale?.mode)) yield { reason: "unsupported", at: `${at}.export.scale.mode` };
+    const fill = board?.fill;
+    if (fill != null && !FILL_KINDS.includes(fill.kind)) yield { reason: "unsupported", at: `${at}.fill.kind` };
+    if (fill?.kind === "derived" && !DERIVED_MODES.includes(fill.mode)) yield { reason: "unsupported", at: `${at}.fill.mode` };
+    if (board?.slices != null && !SLICE_KINDS.includes(board.slices.kind)) yield { reason: "unsupported", at: `${at}.slices.kind` };
+    if (board?.export != null && !SCALE_MODES.includes(board.export.scale?.mode)) yield { reason: "unsupported", at: `${at}.export.scale.mode` };
   }
 
   const nodes = [];
-  walkNodes(doc, (node, { parent, path }) => nodes.push({ node, parent, path }));
-  for (const { node, parent, path } of nodes) {
+  walkNodes(doc, (node, { parent, path, depth }) => nodes.push({ node, parent, path, depth }));
+  for (const { node, parent, path, depth } of nodes) {
+    if (isTooDeep(node, depth)) yield { reason: "too-deep", at: path };
     if (node.type === ADJUSTMENT_LAYER) yield { reason: "adjustment-layer", at: path };
     else if (!NODE_TYPES.includes(node.type)) yield { reason: "unknown-node", at: path };
     if (node.blend !== undefined && node.blend !== "normal") yield { reason: "unsupported", at: `${path}.blend` };
@@ -312,6 +340,9 @@ function* unsupportedIn(doc, capabilities = null) {
     if (node.type === "group" && !GROUP_KINDS.includes(node.kind)) yield { reason: "unknown-group", at: path };
     if (node.type === "shape" && !SHAPE_KINDS.includes(node.shape)) yield { reason: "unknown-node", at: `${path}.shape` };
     if (node.type === "text" && hasUnknownToken(node.bind)) yield { reason: "unknown-token", at: `${path}.bind` };
+    for (const [key, override] of Object.entries(node.type === "instance" && isPlain(node.overrides) ? node.overrides : {})) {
+      if (hasUnknownToken(override?.bind)) yield { reason: "unknown-token", at: `${path}.overrides["${key}"].bind` };
+    }
     if (node.type === "image") yield* unsupportedInImage(node, path, lacks);
     // Only a mask something refers to has to be worked out.
     if (parent.type === "image") yield* missingMask(node.occlusion, parent.masks, `${path}.occlusion`, lacks);
@@ -324,15 +355,15 @@ function* unsupportedInImage(layer, path, lacks) {
     if (!SOURCE_KINDS.includes(version?.source?.kind)) yield { reason: "unknown-source", at: `${path}.sourceVersions[${i}]` };
   }
   if (!FITS.includes(layer.fit)) yield { reason: "unsupported", at: `${path}.fit` };
-  if (layer.matte && !MATTE_KINDS.includes(layer.matte.kind)) yield { reason: "unsupported", at: `${path}.matte.kind` };
-  if (layer.process > PROCESS_VERSION) yield { reason: "newer-process", at: `${path}.process` };
+  if (layer.matte != null && !MATTE_KINDS.includes(layer.matte.kind)) yield { reason: "unsupported", at: `${path}.matte.kind` };
+  if (isNewer(layer.process, PROCESS_VERSION)) yield { reason: "newer-process", at: `${path}.process` };
   if (layer.geometry?.warp != null) yield { reason: "warp", at: `${path}.geometry.warp` };
   for (const [i, adjustment] of list(layer.adjustments).entries()) {
     const at = `${path}.adjustments[${i}]`;
     const kind = own(ADJUSTMENT_KINDS, adjustment?.kind);
     if (!kind) yield { reason: "unknown-adjustment", at };
     else if (!kind.implemented) yield { reason: "unimplemented-adjustment", at };
-    else if (adjustment.v > kind.v) yield { reason: "newer-adjustment", at };
+    else if (isNewer(adjustment.v, kind.v)) yield { reason: "newer-adjustment", at };
     else if (lacks(kind)) yield { reason: "no-executor", at };
     yield* missingMask(adjustment?.mask, layer.masks, `${at}.mask`, lacks);
   }
@@ -341,7 +372,7 @@ function* unsupportedInImage(layer, path, lacks) {
     const kind = own(MASK_KINDS, mask?.kind);
     if (!kind) yield { reason: "unknown-mask", at };
     else if (!kind.implemented) yield { reason: "unimplemented-mask", at };
-    else if (mask.v > kind.v) yield { reason: "newer-mask", at };
+    else if (isNewer(mask.v, kind.v)) yield { reason: "newer-mask", at };
   }
 }
 
@@ -349,6 +380,20 @@ function* missingMask(ref, masks, at, lacks) {
   const mask = ref && list(masks).find((item) => item?.id === ref.mask);
   const kind = mask && own(MASK_KINDS, mask.kind);
   if (kind && lacks(kind)) yield { reason: "mask-unavailable", at };
+}
+
+// What the texts of a template are bound to, as [path, bind]: frameUserTemplates'
+// tokenSourceOf, of the template as its document keeps it.
+function* templateBindings({ format, def }) {
+  if (format === BUILTIN_FRAME_FORMAT) {
+    for (const [i, element] of list(def?.elements).entries()) {
+      const at = `def.elements[${i}]`;
+      if (element?.type === "exif") yield [`${at}.fields`, { exif: { fields: element.fields } }];
+      else if (element?.type === "text" && typeof element.content === "string") yield [`${at}.content`, { content: element.content }];
+    }
+  } else if (format === USER_FRAME_FORMAT) {
+    for (const [i, layer] of list(def?.layers).entries()) yield [`def.layers[${i}].tokenSource`, layer?.tokenSource];
+  }
 }
 
 function hasUnknownToken(bind) {
@@ -370,17 +415,18 @@ const isPositive = (value) => isNumber(value) && value > 0;
 const isPair = (value) => isPlain(value) && isPositive(value.w) && isPositive(value.h);
 // { w, h } or "W:H" (imageMath.aspectRatioOf).
 const isRatio = (value) => isPair(value)
-  || (typeof value === "string" && /^\d+(\.\d+)?:\d+(\.\d+)?$/.test(value) && value.split(":").every((side) => Number(side) > 0));
+  || (typeof value === "string" && /^\d+(\.\d+)?:\d+(\.\d+)?$/.test(value) && value.split(":").every((side) => isPositive(Number(side))));
 
 /**
  * What is wrong with a document, as { path, code } (section 3.10); empty when it
- * is sound. Takes any value, an agent's included, and never throws.
+ * is sound. Takes any JSON value, an agent's included, and never throws.
  * @param {object} options
  *   transition: allow what is only in memory while the editor moves over to
  *     documents (section 3.13): `legacyFrame`, anchors off the photo, slices
  *     that are still today's split.
  *   forWrite: also refuse what this app does not draw, the registered kinds
- *     included (the codes are normalizeDoc's reasons).
+ *     included (the codes are normalizeDoc's reasons), and numbers JSON has no
+ *     word for.
  */
 export function validateDoc(doc, { transition = false, forWrite = false } = {}) {
   const problems = [];
@@ -389,13 +435,15 @@ export function validateDoc(doc, { transition = false, forWrite = false } = {}) 
 
   if (doc.schema !== DOC_SCHEMA) add("schema", "schema");
   if (doc.version !== DOC_VERSION) add("version", "version");
+  checkObjects(doc, ["sources", "components", "encode"], "", add);
   for (const [sid, source] of Object.entries(isPlain(doc.sources) ? doc.sources : {})) {
     if (!isPositive(source?.s1Aspect)) add(`sources["${sid}"].s1Aspect`, "s1-aspect");
   }
   if (list(doc.artboards).length !== 1) add("artboards", "artboard-count");
 
   const ids = new Set();
-  walkNodes(doc, (node, { path }) => {
+  walkNodes(doc, (node, { path, depth }) => {
+    if (isTooDeep(node, depth)) add(path, "too-deep");
     if (typeof node.id !== "string" || !node.id) add(path, "node-id");
     else if (ids.has(node.id)) add(path, "duplicate-id");
     else ids.add(node.id);
@@ -404,8 +452,33 @@ export function validateDoc(doc, { transition = false, forWrite = false } = {}) 
     if (isPlain(board)) checkArtboard(board, `artboards[${i}]`, { doc, transition, add });
     else add(`artboards[${i}]`, "bad-node");
   });
-  if (forWrite) for (const { reason, at } of unsupportedIn(doc)) add(at, reason);
+  if (forWrite) {
+    for (const { reason, at } of unsupportedIn(doc)) if (reason !== "too-deep") add(at, reason);
+    checkFinite(doc, add);
+  }
   return problems;
+}
+
+// What is left out is for normalizeDoc to fill in; what is there and is of
+// another type would be taken for empty, or lost.
+function checkObjects(holder, keys, path, add) {
+  for (const key of keys) if (holder[key] !== undefined && !isPlain(holder[key])) add(`${path}${key}`, "not-an-object");
+}
+
+function checkLists(holder, keys, path, add) {
+  for (const key of keys) if (holder[key] !== undefined && !Array.isArray(holder[key])) add(`${path}${key}`, "not-a-list");
+}
+
+// NaN and the infinities are written as null, so what is read again would be
+// another document.
+function checkFinite(doc, add) {
+  const queue = [{ value: doc, path: "" }];
+  while (queue.length) {
+    const { value, path } = queue.pop();
+    if (typeof value === "number" && !Number.isFinite(value)) add(path, "not-finite");
+    if (Array.isArray(value)) value.forEach((item, i) => queue.push({ value: item, path: `${path}[${i}]` }));
+    else if (isObject(value)) for (const [key, member] of Object.entries(value)) queue.push({ value: member, path: path ? `${path}.${key}` : key });
+  }
 }
 
 function checkArtboard(board, path, { doc, transition, add }) {
@@ -422,7 +495,7 @@ function checkArtboard(board, path, { doc, transition, add }) {
   if (size.mode === "hug") {
     if (board.driver == null) add(`${path}.driver`, "driver");
     if (driver && driver.fit !== "crop") add(`${path}.driver`, "driver-fit");
-    if (driver && driver.rotation) add(`${path}.driver`, "driver-rotation");
+    if (driver && (driver.rotation ?? 0) !== 0) add(`${path}.driver`, "driver-rotation");
     const target = instances.find((node) => node.id === size.target);
     if (driver && size.target !== board.driver && !(target && slotTargets([target]).has(board.driver))) add(`${path}.size.target`, "hug-target");
     if (!["top", "right", "bottom", "left"].every((edge) => isNumber(size.pad?.[edge]))) add(`${path}.size.pad`, "pad");
@@ -430,7 +503,10 @@ function checkArtboard(board, path, { doc, transition, add }) {
   } else if (size.mode === "fixed") {
     if (!isPair(size.aspect)) add(`${path}.size.aspect`, "size-aspect");
     checkFixed(board, path, { doc, add });
+  } else if (size.mode == null) {
+    add(`${path}.size`, "size");
   }
+  checkObjects(board, ["export"], `${path}.`, add);
   if (board.legacyFrame !== undefined && !transition) add(`${path}.legacyFrame`, "legacy-frame");
   checkSlices(board.slices, `${path}.slices`, { transition, add });
 
@@ -453,13 +529,14 @@ function* slotsOf(instance) {
   for (const [key, id] of Object.entries(isPlain(slots.cells) ? slots.cells : {})) yield [`slots.cells["${key}"]`, id];
 }
 
-// A collage: one instance of a layout and the photos in its cells, which only
-// the crop tells apart (the ratio it is held to is the cell's).
+// A collage: one instance of a layout and the photos in its cells (its slot for a
+// single photo shows none), which only the crop tells apart (the ratio it is held
+// to is the cell's).
 function checkFixed(board, path, { doc, add }) {
   const children = list(board.children);
   const collage = children.find((node) => node?.type === "instance" && own(doc.components, node.component)?.format === COLLAGE_FORMAT);
   if (!collage) add(path, "fixed-children");
-  const cells = slotTargets(collage ? [collage] : []);
+  const cells = new Set(isPlain(collage?.slots?.cells) ? Object.values(collage.slots.cells) : []);
   children.forEach((node, i) => {
     if (node === collage) return;
     const at = `${path}.children[${i}]`;
@@ -487,6 +564,7 @@ function checkSlices(slices, path, { transition, add }) {
 }
 
 function checkChildren(container, path, { add }) {
+  checkLists(container, ["children"], `${path}.`, add);
   list(container.children).forEach((node, i) => { if (!isPlain(node)) add(`${path}.children[${i}]`, "bad-node"); });
 }
 
@@ -502,6 +580,7 @@ function checkNode(node, parent, path, context) {
 
 function checkImage(layer, path, { doc, add }) {
   if (layer.source?.kind === "source" && !own(doc.sources, layer.source.sid)) add(`${path}.source`, "source");
+  checkLists(layer, ["adjustments", "masks", "sourceVersions"], `${path}.`, add);
   checkItems(layer.adjustments, `${path}.adjustments`, "adjustment", add);
   checkItems(layer.masks, `${path}.masks`, "mask", add);
   list(layer.adjustments).forEach((item, i) => checkMaskRef(item?.mask, layer.masks, `${path}.adjustments[${i}].mask`, add));
@@ -510,16 +589,25 @@ function checkImage(layer, path, { doc, add }) {
     return;
   }
   // The photo's shape is its source's. A picture whose shape the document does
-  // not hold (a sticker) is only judged unturned, where any shape will do.
+  // not hold (a sticker) is judged by what is so of every shape.
   const aspect = layer.source?.kind === "source" ? own(doc.sources, layer.source.sid)?.s1Aspect : null;
-  if (!isPositive(aspect) && layer.geometry.angle) return;
-  const s2 = d4Dims(layer.geometry.orient, isPositive(aspect) ? aspect : 1, 1);
-  if (!layer.geometry.overflow && !cropFits(layer.geometry, s2)) add(`${path}.geometry.crop`, "crop-fits");
+  const fits = isPositive(aspect)
+    ? cropFits(layer.geometry, d4Dims(layer.geometry.orient, aspect, 1))
+    : cropFits(leastExtent(layer.geometry), { w: 1, h: 1 });
+  if (!layer.geometry.overflow && !fits) add(`${path}.geometry.crop`, "crop-fits");
+}
+
+// The least of the photo a crop takes up, whatever the photo's shape: turned, its
+// width still goes w·cos across it and its height h·cos down it. What each adds
+// to the other depends on the shape, and is left out.
+function leastExtent(geometry) {
+  const cos = Math.abs(Math.cos((geometry.angle * Math.PI) / 180));
+  return { ...geometry, angle: 0, crop: { ...geometry.crop, w: geometry.crop.w * cos, h: geometry.crop.h * cos } };
 }
 
 function isSoundGeometry(geometry) {
-  const { orient, angle, crop } = isPlain(geometry) ? geometry : {};
-  return [0, 1, 2, 3].includes(orient?.q) && typeof orient.flop === "boolean" && isNumber(angle)
+  const { orient, angle, crop, overflow } = isPlain(geometry) ? geometry : {};
+  return [0, 1, 2, 3].includes(orient?.q) && typeof orient.flop === "boolean" && isNumber(angle) && typeof overflow === "boolean"
     && isNumber(crop?.cx) && isNumber(crop.cy) && isPositive(crop.w) && isPositive(crop.h);
 }
 
@@ -544,6 +632,9 @@ function checkMaskRef(ref, masks, path, add) {
 
 function checkInstance(node, path, { doc, images, taken, add }) {
   if (!own(doc.components, node.component)) add(`${path}.component`, "component");
+  checkObjects(node, ["slots", "params", "overrides"], `${path}.`, add);
+  checkLists(node, ["hidden"], `${path}.`, add);
+  if (isPlain(node.slots)) checkObjects(node.slots, ["cells"], `${path}.slots.`, add);
   for (const [slot, id] of slotsOf(node)) {
     const image = images.get(id);
     if (!image) add(`${path}.${slot}`, "slot-target");
@@ -575,6 +666,8 @@ const EDGES = { h: ["left", "center", "right"], v: ["top", "center", "bottom"] }
 
 function checkPlaced(node, parent, path, { images, slotted, driver, add }) {
   if (node.occlusion != null) add(`${path}.occlusion`, "occlusion");
+  // Only photos and groups have layers of their own.
+  if (node.children !== undefined && ["text", "shape", "instance"].includes(node.type)) add(`${path}.children`, "children");
   const clip = node.type === "group" && node.kind === "clip";
   if (clip && !(isPositive(node.width) && isPositive(node.height))) add(path, "clip-size");
   // What has no place of its own: the photo the artboard hugs, one an instance
@@ -627,10 +720,11 @@ function equalItems(x, y, same) {
 }
 
 /** A node (or an array of nodes) for a cache key: without the ids of nodes,
- *  adjustments and masks, which say nothing about the pixels, and with a
- *  reference to a mask as its place among the photo's masks. A reference to a
- *  mask that is not in `value` stays as it is: take the `children` or
- *  `adjustments` of the layer's result, not the result of them alone. */
+ *  adjustments and masks, which say nothing about the pixels (nor does which
+ *  photo a text is bound to: what it says is there), and with a reference to a
+ *  mask as its place among the photo's masks. A reference to a mask that is not
+ *  in `value` stays as it is: take the `children` or `adjustments` of the layer's
+ *  result, not the result of them alone. */
 export function withoutIds(value) {
   return stripIds(value, null);
 }
@@ -643,6 +737,10 @@ function stripIds(value, masks) {
     const index = ref ? list(among).findIndex((mask) => mask?.id === ref.mask) : -1;
     return index < 0 ? ref : { ...ref, mask: index };
   };
+  if (isPlain(node.bind)) {
+    const { from: _from, ...bind } = node.bind;
+    node.bind = bind;
+  }
   if (node.occlusion) node.occlusion = indexed(node.occlusion, masks);
   if (Array.isArray(node.masks)) node.masks = node.masks.map(({ id: _mask, ...mask }) => mask);
   if (Array.isArray(node.adjustments)) {
