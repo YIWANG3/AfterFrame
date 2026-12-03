@@ -7,14 +7,14 @@
 // zoom-free photo rect (`splitImageRect`): the crop tool's zoom/pan never
 // affects where the split region lands, and a viewport resize needs no remap.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getImageRect } from "../imageMath";
 import {
   createDefaultSplitRect, denormalizeSplitRect, fitSplitRect, getSplitPanelAspect,
   moveSplitRect, normalizeSplitRect, reshapeSplitRect, resizeSplitRect, resolveSplitCount,
   CUSTOM_SPLIT_ASPECT_KEY, SPLIT_ASPECT_KEYS, isValidCustomAspect,
 } from "../splitMath";
-import { BASE_STATE, cloneState, rectEquals } from "./editorStateModel";
+import { BASE_STATE, cloneState } from "./editorStateModel";
 import { readPref, writePref } from "../../../utils/prefs";
 
 const ZOOM_FREE = { imageZoom: 1, imageOffsetX: 0, imageOffsetY: 0 };
@@ -42,6 +42,15 @@ function nearlyEqualRect(a, b, epsilon = 0.5) {
   if (!a || !b) return a === b;
   return Math.abs(a.x - b.x) < epsilon && Math.abs(a.y - b.y) < epsilon
     && Math.abs(a.width - b.width) < epsilon && Math.abs(a.height - b.height) < epsilon;
+}
+
+// Two normalized regions, a rounding error apart at most: one held at the
+// photo's edge comes back from a drag 2e-16 from where it was.
+const sameRegion = (a, b) => nearlyEqualRect(a, b, 1e-9);
+
+// Whether there is a region and it was made for the photo as it is turned now.
+function regionIsFor(split, preview) {
+  return !!split.rect && split.basis?.width === preview.width && split.basis?.height === preview.height;
 }
 
 export function useSplitTool({
@@ -82,26 +91,29 @@ export function useSplitTool({
 
   // Seed the default region the first time the tool is used on this photo
   // basis, regenerate it after a quarter turn (basis changed), and re-fit it
-  // when a straighten angle set in the crop tool pushed its extent outside.
-  // Live `apply`: the default region is not an undoable edit.
-  useEffect(() => {
+  // when a straighten angle set in the crop tool pushed its extent outside (a
+  // default one is made again for the angle).
+  // An undo or redo can land on a step from before the region was made, or
+  // from before the photo was turned or straightened, with nothing else here
+  // changed: split.rect.
+  // Before paint, so no frame is drawn without the region. Live `apply`: the
+  // default region is not an undoable edit.
+  useLayoutEffect(() => {
     if (!active || !bounds || !transformedPreview) return;
     const s = editorStateRef.current;
     const current = s.split || BASE_STATE.split;
-    const basis = { width: transformedPreview.width, height: transformedPreview.height };
-    const basisOk = current.rect && current.basis
-      && current.basis.width === basis.width && current.basis.height === basis.height;
-    if (!basisOk) {
-      const px = createDefaultSplitRect(bounds, regionAspect, s.freeAngle || 0);
-      apply({ ...s, split: { ...current, rect: normalizeSplitRect(px, bounds), basis } });
+    const defaultPx = createDefaultSplitRect(bounds, regionAspect, s.freeAngle || 0);
+    if (!regionIsFor(current, transformedPreview)) {
+      const basis = { width: transformedPreview.width, height: transformedPreview.height };
+      apply({ ...s, split: { ...current, rect: normalizeSplitRect(defaultPx, bounds), basis, auto: true } });
       return;
     }
     const px = denormalizeSplitRect(current.rect, bounds);
-    const fitted = fitSplitRect(px, bounds, s.freeAngle || 0);
+    const fitted = current.auto ? defaultPx : fitSplitRect(px, bounds, s.freeAngle || 0);
     if (!nearlyEqualRect(px, fitted)) {
       apply({ ...s, split: { ...current, rect: normalizeSplitRect(fitted, bounds) } });
     }
-  }, [active, bounds, transformedPreview, regionAspect, freeAngle]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [active, bounds, transformedPreview, regionAspect, freeAngle, split.rect]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const countFor = (aspect, requested) => resolveSplitCount(
     sourceDims?.width || transformedPreview?.width, sourceDims?.height || transformedPreview?.height, aspect, requested,
@@ -139,7 +151,7 @@ export function useSplitTool({
     if (!bounds) return;
     const s = editorStateRef.current;
     const px = createDefaultSplitRect(bounds, regionAspect, s.freeAngle || 0);
-    record(withRegion({}, px));
+    record(withRegion({ auto: true }, px));
   }
 
   function beginResize(handle, event) {
@@ -180,9 +192,13 @@ export function useSplitTool({
     const nextPx = drag.mode === "split-move"
       ? moveSplitRect(drag.startRect, bounds, point.x - drag.startPoint.x, point.y - drag.startPoint.y, angle)
       : resizeSplitRect(drag.startRect, drag.handle, point, bounds, regionAspect, angle);
-    const nextRect = normalizeSplitRect(nextPx, bounds);
-    if (rectEquals(nextRect, editorStateRef.current.split?.rect)) return;
-    apply({ ...drag.startState, split: { ...drag.startState.split, rect: nextRect } });
+    // Fitted once more: the 2px a turned region keeps clear do not shrink with
+    // it, so one that had to shrink still sticks out by up to that. The effect
+    // above would see to it only after the drag was recorded.
+    const nextRect = normalizeSplitRect(fitSplitRect(nextPx, bounds, angle), bounds);
+    if (sameRegion(nextRect, editorStateRef.current.split?.rect)) return;
+    drag.moved = true;
+    apply({ ...drag.startState, split: { ...drag.startState.split, rect: nextRect, auto: false } });
   }
 
   function handlePointerEnd(event) {
@@ -193,8 +209,13 @@ export function useSplitTool({
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
-    if (rectEquals(drag.startState.split?.rect, editorStateRef.current.split?.rect)) {
-      apply(drag.startState);
+    // Nothing to record or put back: the region was pressed and not moved, or
+    // an undo while it was held left the default one, which no drag does.
+    const s = editorStateRef.current;
+    if (!drag.moved || s.split.auto) return;
+    const { rect, auto } = drag.startState.split;
+    if (sameRegion(rect, s.split.rect)) {
+      apply({ ...s, split: { ...s.split, rect, auto } });
     } else {
       commitCurrent();
     }
