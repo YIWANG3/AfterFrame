@@ -193,6 +193,8 @@ describe("the edit_asset shorthand as a document", () => {
     expect(board(docOf({ canvas: { pad } })).fill).toEqual({ kind: "solid", color: "#ffffff" });
     expect(board(docOf({ canvas: { pad, bg: "#112233" } })).fill).toEqual({ kind: "solid", color: "#112233" });
     expect(board(docOf({ canvas: { pad } })).size).toEqual({ mode: "hug", target: "photo", pad: { top: 0, right: 0, bottom: 0.2, left: 0 }, aspect: null });
+    const each = { top: 0.01, right: 0.02, bottom: 0.03, left: 0.04 };
+    expect(board(docOf({ canvas: { pad: each } })).size.pad).toEqual(each);
     expect((await todays({ canvas: { pad } })).canvasBg).toEqual({ mode: "solid", color: "#ffffff" });
   });
 

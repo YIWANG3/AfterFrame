@@ -67,7 +67,9 @@ export const SOURCE_KINDS = Object.freeze([
 const BUILTIN_FRAME_FORMAT = "frame-builtin@1";
 const USER_FRAME_FORMAT = "frame-user@1";
 const COLLAGE_FORMAT = "collage@1";
-export const COMPONENT_FORMATS = Object.freeze([BUILTIN_FRAME_FORMAT, USER_FRAME_FORMAT, COLLAGE_FORMAT]);
+// The list a template's `def` is made of, by its format.
+const TEMPLATE_PARTS = Object.freeze({ [BUILTIN_FRAME_FORMAT]: "elements", [USER_FRAME_FORMAT]: "layers", [COLLAGE_FORMAT]: "cells" });
+export const COMPONENT_FORMATS = Object.freeze(Object.keys(TEMPLATE_PARTS));
 export const GROUP_KINDS = Object.freeze(["group", "clip"]);
 export const SHAPE_KINDS = Object.freeze(["wash"]);
 export const SLICE_KINDS = Object.freeze(["row"]);
@@ -389,7 +391,7 @@ function* templateBindings({ format, def }) {
     for (const [i, element] of list(def?.elements).entries()) {
       const at = `def.elements[${i}]`;
       if (element?.type === "exif") yield [`${at}.fields`, { exif: { fields: element.fields } }];
-      else if (element?.type === "text" && typeof element.content === "string") yield [`${at}.content`, { content: element.content }];
+      else if (element?.type === "text" && element.content != null) yield [`${at}.content`, { content: element.content }];
     }
   } else if (format === USER_FRAME_FORMAT) {
     for (const [i, layer] of list(def?.layers).entries()) yield [`def.layers[${i}].tokenSource`, layer?.tokenSource];
@@ -398,7 +400,11 @@ function* templateBindings({ format, def }) {
 
 function hasUnknownToken(bind) {
   if (bind == null) return false;
-  if (bind.exif) return list(bind.exif.fields).some((field) => !BIND_EXIF_FIELDS.includes(field));
+  if (bind.exif != null && !isPlain(bind.exif)) return true;
+  if (bind.exif) {
+    const fields = bind.exif.fields ?? [];
+    return !Array.isArray(fields) || fields.some((field) => !BIND_EXIF_FIELDS.includes(field));
+  }
   if (typeof bind.content !== "string") return true;
   return [...bind.content.matchAll(/\{(\w+)\}/g)].some(([, token]) => !BIND_TOKENS.includes(token));
 }
@@ -439,6 +445,8 @@ export function validateDoc(doc, { transition = false, forWrite = false } = {}) 
   for (const [sid, source] of Object.entries(isPlain(doc.sources) ? doc.sources : {})) {
     if (!isPositive(source?.s1Aspect)) add(`sources["${sid}"].s1Aspect`, "s1-aspect");
   }
+  checkMembers(doc.components, "components", add);
+  for (const [cid, component] of Object.entries(isPlain(doc.components) ? doc.components : {})) checkTemplate(component, `components["${cid}"].def`, add);
   if (list(doc.artboards).length !== 1) add("artboards", "artboard-count");
 
   const ids = new Set();
@@ -467,6 +475,25 @@ function checkObjects(holder, keys, path, add) {
 
 function checkLists(holder, keys, path, add) {
   for (const key of keys) if (holder[key] !== undefined && !Array.isArray(holder[key])) add(`${path}${key}`, "not-a-list");
+}
+
+// The members of a table of objects.
+function checkMembers(table, path, add) {
+  for (const [key, member] of Object.entries(isPlain(table) ? table : {})) {
+    if (member != null && !isPlain(member)) add(`${path}["${key}"]`, "not-an-object");
+  }
+}
+
+// Nothing fills a template in, so it has to be there. What one of a format this
+// app does not know is made of is not its to judge.
+function checkTemplate(component, path, add) {
+  const parts = own(TEMPLATE_PARTS, component?.format);
+  if (!parts) return;
+  if (!isPlain(component.def)) add(path, "not-an-object");
+  else if (component.def[parts] != null) {
+    checkLists(component.def, [parts], `${path}.`, add);
+    list(component.def[parts]).forEach((part, i) => { if (!isPlain(part)) add(`${path}.${parts}[${i}]`, "not-an-object"); });
+  }
 }
 
 // NaN and the infinities are written as null, so what is read again would be
@@ -507,7 +534,7 @@ function checkArtboard(board, path, { doc, transition, add }) {
     add(`${path}.size`, "size");
   }
   checkObjects(board, ["export"], `${path}.`, add);
-  if (board.legacyFrame !== undefined && !transition) add(`${path}.legacyFrame`, "legacy-frame");
+  if (board.legacyFrame !== undefined && !(transition && isLegacyFrame(board.legacyFrame))) add(`${path}.legacyFrame`, "legacy-frame");
   checkSlices(board.slices, `${path}.slices`, { transition, add });
 
   const context = { doc, transition, add, images, slotted, driver, taken: new Set() };
@@ -515,6 +542,11 @@ function checkArtboard(board, path, { doc, transition, add }) {
   walkNodes({ artboards: [board] }, (node, { parent, path: at }) => {
     checkNode(node, parent, at.replace("artboards[0]", path), context);
   });
+}
+
+// Today's frame layers, as legacyFromDoc reads them.
+function isLegacyFrame(frame) {
+  return frame === null || (isPlain(frame) && Array.isArray(frame.order) && Array.isArray(frame.layers) && frame.layers.every(isPlain));
 }
 
 // The photos these instances' slots hold, by id.
@@ -634,7 +666,9 @@ function checkInstance(node, path, { doc, images, taken, add }) {
   if (!own(doc.components, node.component)) add(`${path}.component`, "component");
   checkObjects(node, ["slots", "params", "overrides"], `${path}.`, add);
   checkLists(node, ["hidden"], `${path}.`, add);
-  if (isPlain(node.slots)) checkObjects(node.slots, ["cells"], `${path}.slots.`, add);
+  checkMembers(node.overrides, `${path}.overrides`, add);
+  const { cells } = isPlain(node.slots) ? node.slots : {};
+  if (cells != null && !isPlain(cells)) add(`${path}.slots.cells`, "not-an-object");
   for (const [slot, id] of slotsOf(node)) {
     const image = images.get(id);
     if (!image) add(`${path}.${slot}`, "slot-target");

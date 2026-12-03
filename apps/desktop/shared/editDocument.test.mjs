@@ -26,6 +26,7 @@ function changed(change, name = "framed") {
 }
 
 const slicesOver = (region, patch) => ({ kind: "row", aspectKey: "3:4", custom: null, count: 3, region, auto: false, ...patch });
+const BAR = "builtin:bar-id@1"; // the framed example's template
 const place = () => copy(node(EXAMPLES.framed, "sig").place);
 const text = (patch) => createTextLayer({ id: "x", place: { h: { edge: "left", d: 0 }, v: { edge: "top", d: 0 }, of: "parent" }, ...patch });
 const wash = (patch) => createShapeLayer({ id: "w", mode: "solid", color: "#000000", gradient: null, edge: "bottom", coverage: 1, ...patch });
@@ -104,6 +105,11 @@ const BROKEN = [
   ["a margin that is no number, at the bottom", (d) => { board(d).size.pad.bottom = Infinity; }, "artboards[0].size.pad", "pad"],
   ["a ratio without a height", (d) => { board(d).size.aspect = { w: 4, h: 0 }; }, "artboards[0].size.aspect", "size-aspect"],
   ["a ratio of more digits than a number has", (d) => { board(d).size.aspect = `${"9".repeat(400)}:1`; }, "artboards[0].size.aspect", "size-aspect"],
+  ["hugging a text, though there is an instance that holds the photo", (d) => { board(d).size.target = "sig"; }, "artboards[0].size.target", "hug-target"],
+  ["a clip group without a width", (d) => { board(d).children.push(createGroup({ id: "g", kind: "clip", height: 1, place: place() })); }, "artboards[0].children[3]", "clip-size"],
+  ["an anchor that is nowhere", (d) => { node(d, "t1").anchor.u = NaN; }, "artboards[0].children[0].children[0].anchor", "anchor"],
+  ["a source infinitely wide", (d) => { d.sources.s1.s1Aspect = Infinity; }, 'sources["s1"].s1Aspect', "s1-aspect"],
+  ["a template that is nothing but its format", (d) => { delete d.components[BAR].def; }, `components["${BAR}"].def`, "not-an-object"],
   ["no size at all", (d) => { delete board(d).size; }, "artboards[0].size", "size"],
   ["a photo to hug that is turned by no number", (d) => { photo(d).rotation = NaN; }, "artboards[0].driver", "driver-rotation"],
   ["a photo to hug that is turned by an empty text", (d) => { photo(d).rotation = ""; }, "artboards[0].driver", "driver-rotation"],
@@ -156,6 +162,14 @@ const MISTYPED = [
   ["cells that are no table", (d) => { node(d, "frame").slots.cells = ["photo"]; }, "artboards[0].children[1].slots.cells", "not-an-object"],
   ["parameters that are no table", (d) => { node(d, "frame").params = []; }, "artboards[0].children[1].params", "not-an-object"],
   ["overrides that are no table", (d) => { node(d, "frame").overrides = []; }, "artboards[0].children[1].overrides", "not-an-object"],
+  ["an element's overrides that are a list", (d) => { node(d, "frame").overrides.model = [{ bind: { content: "{weather}" } }]; }, 'artboards[0].children[1].overrides["model"]', "not-an-object"],
+  ["a template that is a word", (d) => { d.components[BAR] = "bar"; }, `components["${BAR}"]`, "not-an-object"],
+  ["a template of a word", (d) => { d.components[BAR].def = "bar"; }, `components["${BAR}"].def`, "not-an-object"],
+  ["a template of a list", (d) => { d.components[BAR].def = d.components[BAR].def.elements; }, `components["${BAR}"].def`, "not-an-object"],
+  ["a template's elements that are no list", (d) => { d.components[BAR].def.elements = { 0: { type: "text", content: "{weather}" } }; }, `components["${BAR}"].def.elements`, "not-a-list"],
+  ["a template's element that is a word", (d) => { d.components[BAR].def.elements[1] = "{weather}"; }, `components["${BAR}"].def.elements[1]`, "not-an-object"],
+  ["a template of the user's whose layers are no list", (d) => { Object.assign(d.components[BAR], { format: "frame-user@1", def: { layers: { 0: { type: "text", tokenSource: { content: "{weather}" } } } } }); }, `components["${BAR}"].def.layers`, "not-a-list"],
+  ["a template of the user's with nothing for a layer", (d) => { Object.assign(d.components[BAR], { format: "frame-user@1", def: { layers: [null] } }); }, `components["${BAR}"].def.layers[0]`, "not-an-object"],
   ["deleted elements that are no list", (d) => { node(d, "frame").hidden = { lens: true }; }, "artboards[0].children[1].hidden", "not-a-list"],
 ];
 
@@ -176,6 +190,7 @@ const BROKEN_COLLAGE = [
   ["a photo in two cells", (d) => { node(d, "grid").slots.cells.c4 = "p1"; }, 'artboards[0].children[4].slots.cells["c4"]', "slot-shared"],
   ["a photo in the collage and in no cell of it", (d) => { const { slots } = node(d, "grid"); slots.photo = slots.cells.c3; delete slots.cells.c3; }, "artboards[0].children[3]", "fixed-children"],
   ["a photo in no cell, which does not fill one either", (d) => { const { slots } = node(d, "grid"); slots.photo = slots.cells.c3; delete slots.cells.c3; node(d, "p4").fit = "crop"; }, "artboards[0].children[3]", "fixed-children"],
+  ["a layout's cells that are no list", (d) => { const { def } = d.components["builtin:collage-4-grid@1"]; def.cells = { ...def.cells }; }, 'components["builtin:collage-4-grid@1"].def.cells', "not-a-list"],
   ["a cell's photo that does not fill it", (d) => { node(d, "p3").fit = "crop"; }, 'artboards[0].children[4].slots.cells["c2"]', "cell-fit"],
 ];
 
@@ -203,9 +218,13 @@ test("sound: what looks like one of those and is not", () => {
   const SOUND = [
     ["keys of elements the template no longer has", (d) => { node(d, "frame").hidden.push("gone"); node(d, "frame").overrides.gone = { text: "x" }; }],
     ["a mask nothing refers to", (d) => { node(d, "t1").occlusion = null; }],
-    ["nothing in front of it, on the artboard", (d) => { node(d, "sig").occlusion = null; }],
+    ["slots, overrides and a template's elements that are left out as null", (d) => { Object.assign(node(d, "frame").slots, { photo: null, cells: null }); node(d, "frame").overrides.model = null; d.components[BAR].def.elements = null; }],
+  ["a template of a format this app does not know, whatever it is", (d) => { Object.assign(d.components[BAR], { format: "frame-builtin@2", def: ["x"] }); }],
+  ["nothing in front of it, on the artboard", (d) => { node(d, "sig").occlusion = null; }],
     ["depth 0", (d) => { node(d, "t1").occlusion.z = 0; }],
     ["a wash, on the photo and on the artboard", (d) => { photo(d).children.push(wash()); board(d).children.push(wash({ id: "w2" })); }],
+    ...["left", "center", "right"].map((edge) => [`a text from the ${edge}`, (d) => { node(d, "sig").place.h.edge = edge; }]),
+    ...["top", "center", "bottom"].map((edge) => [`a text from the ${edge}`, (d) => { node(d, "sig").place.v.edge = edge; }]),
     ["a group, with a text in it", (d) => { board(d).children.push(createGroup({ id: "g", children: [text()] })); }],
     ["a clip group", (d) => { board(d).children.push(createGroup({ id: "g", kind: "clip", width: 1, height: 1, place: copy(node(d, "sig").place) })); }],
     ["hugging the instance the photo is in", (d) => { board(d).size.target = "frame"; }],
@@ -230,6 +249,12 @@ test("the transition allows its three exceptions and nothing else", () => {
   });
   assert.deepEqual(validateDoc(doc, { transition: true }), []);
   assert.deepEqual(validateDoc(doc).map((p) => p.code).sort(), ["anchor-range", "legacy-frame", "slices-legacy"]);
+  // Only frame layers that can be read back.
+  const withFrame = (legacyFrame) => validateDoc(changed((d) => { board(d).legacyFrame = legacyFrame; }), { transition: true, forWrite: true });
+  for (const frame of [null, { layers: [], order: [] }, { layers: [{ id: "f" }], order: ["t1", "f"], mockup: null, scrim: null }]) assert.deepEqual(withFrame(frame), [], JSON.stringify(frame));
+  for (const frame of [{}, "x", [], { layers: [] }, { order: [] }, { layers: {}, order: [] }, { layers: [], order: {} }, { layers: [null], order: [] }]) {
+    assert.deepEqual(withFrame(frame), [{ path: "artboards[0].legacyFrame", code: "legacy-frame" }], JSON.stringify(frame));
+  }
   for (const [what, change, , code] of [...BROKEN, ...MISTYPED].filter(([, , , c]) => !["anchor-range", "legacy-frame", "slices-legacy"].includes(c))) {
     assert.ok(validateDoc(changed(change), { transition: true }).some((p) => p.code === code), what);
   }
@@ -249,6 +274,11 @@ const READ_ONLY = [
   ["a binding to a token of another name", (d) => { node(d, "sig").bind = { content: "{camera_model} {weather}", from: "driver", resolved: "" }; }, "unknown-token", "artboards[0].children[2].bind"],
   ["a binding to another EXIF field", (d) => { node(d, "sig").bind = { exif: { fields: ["iso", "flash"], labeled: false }, from: "driver", resolved: "" }; }, "unknown-token", "artboards[0].children[2].bind"],
   ["a binding to something else", (d) => { node(d, "sig").bind = { place: true, from: "driver", resolved: "" }; }, "unknown-token", "artboards[0].children[2].bind"],
+  ["a binding to EXIF fields that are no list", (d) => { node(d, "sig").bind = { exif: { fields: { 0: "flash" }, labeled: false }, from: "driver", resolved: "" }; }, "unknown-token", "artboards[0].children[2].bind"],
+  ["a binding to EXIF that is an empty text, beside one to the date", (d) => { node(d, "sig").bind = { exif: "", content: "{date}", from: "driver", resolved: "" }; }, "unknown-token", "artboards[0].children[2].bind"],
+  ["a binding to an empty text of EXIF fields", (d) => { node(d, "sig").bind = { exif: { fields: "", labeled: false }, from: "driver", resolved: "" }; }, "unknown-token", "artboards[0].children[2].bind"],
+  ["a binding to EXIF that is a list", (d) => { node(d, "sig").bind = { exif: ["iso"], from: "driver", resolved: "" }; }, "unknown-token", "artboards[0].children[2].bind"],
+  ["a binding to EXIF that is a word", (d) => { node(d, "sig").bind = { exif: "iso", from: "driver", resolved: "" }; }, "unknown-token", "artboards[0].children[2].bind"],
   ["an adjustment of another kind", (d) => { photo(d).adjustments[0].kind = "dehaze"; }, "unknown-adjustment", "artboards[0].children[0].adjustments[0]"],
   ["an adjustment called like something every object has", (d) => { photo(d).adjustments[0].kind = "constructor"; }, "unknown-adjustment", "artboards[0].children[0].adjustments[0]"],
   ["a newer LUT", (d) => { photo(d).adjustments[0].v = 2; }, "newer-adjustment", "artboards[0].children[0].adjustments[0]"],
@@ -270,6 +300,8 @@ const READ_ONLY = [
   ["an export size that is a word", (d) => { board(d).export.scale = "native"; }, "unsupported", "artboards[0].export.scale.mode"],
   ["a template with a text of another token", (d) => { d.components["builtin:bar-id@1"].def.elements[0].content = "{weather}"; }, "unknown-token", 'components["builtin:bar-id@1"].def.elements[0].content'],
   ["a template with a row of another EXIF field", (d) => { d.components["builtin:bar-id@1"].def.elements.push({ key: "row", type: "exif", fields: ["iso", "flash"] }); }, "unknown-token", 'components["builtin:bar-id@1"].def.elements[3].fields'],
+  ["a template with a row of EXIF fields that are no list", (d) => { d.components[BAR].def.elements.push({ key: "row", type: "exif", fields: { 0: "flash" } }); }, "unknown-token", `components["${BAR}"].def.elements[3].fields`],
+  ["a template with a text that is a list", (d) => { d.components[BAR].def.elements[0].content = ["{weather}"]; }, "unknown-token", `components["${BAR}"].def.elements[0].content`],
   ["a template of the user's with a text of another token", (d) => { Object.assign(d.components["builtin:bar-id@1"], { format: "frame-user@1", def: { layers: [{ type: "overlay" }, { type: "text", tokenSource: { content: "{weather}" } }] } }); }, "unknown-token", 'components["builtin:bar-id@1"].def.layers[1].tokenSource'],
   ["a template's text the user bound to another token", (d) => { node(d, "frame").overrides.model = { bind: { content: "{weather}", from: "driver", resolved: "" } }; }, "unknown-token", 'artboards[0].children[1].overrides["model"].bind'],
   ["an export size of another kind", (d) => { board(d).export.scale = { mode: "megapixels", mp: 12 }; }, "unsupported", "artboards[0].export.scale.mode"],
@@ -298,6 +330,11 @@ for (const [what, change, reason, at] of READ_ONLY) {
   });
 }
 
+test("a newer version is not filled in", () => {
+  const raw = { schema: DOC_SCHEMA, version: 3, artboards: [{ id: "ab" }] };
+  assert.deepEqual(migrateDoc(raw), { doc: raw, readOnly: { reason: "newer-version", at: "version" } });
+});
+
 test("every file format, every fill from the photo, and every token a template may have", () => {
   for (const change of [
     ...[null, "jpeg", "png", "webp"].map((format) => (d) => { d.encode.format = format; }),
@@ -305,6 +342,9 @@ test("every file format, every fill from the photo, and every token a template m
     (d) => { d.components["builtin:bar-id@1"].def.elements.push({ key: "row", type: "exif", fields: BIND_EXIF_FIELDS }, { key: "all", type: "text", content: BIND_TOKENS.map((token) => `{${token}}`).join(" ") }, { key: "logo2", type: "logo", content: "{weather}" }); },
     (d) => { Object.assign(d.components["builtin:bar-id@1"], { format: "frame-user@1", def: { layers: [{ type: "overlay" }, { type: "text", tokenSource: { exif: { fields: ["iso"], labeled: true } } }] } }); },
     (d) => { node(d, "frame").overrides.model = { bind: null, content: "{weather}" }; },
+    (d) => { node(d, "sig").bind = { exif: null, content: "{date}", from: "driver", resolved: "" }; },
+    (d) => { node(d, "sig").bind = { exif: { fields: null, labeled: false }, from: "driver", resolved: "" }; },
+    (d) => { d.components[BAR].def.elements.push({ key: "row", type: "exif", fields: null }, { key: "none", type: "text", content: null }); },
   ]) {
     const doc = changed(change);
     assert.equal(normalizeDoc(doc).readOnly, null, String(change));
@@ -598,6 +638,7 @@ test("not equal: anything else, to the last bit", () => {
   assert.equal(docEquals(having({ x: {} }), having({ x: [] })), false);
   assert.equal(docEquals(having({ 0: "a" }), having(["a"])), false);
   assert.equal(docEquals(doc, null), false);
+  assert.equal(docEquals(doc, { ...doc, artboards: null }), false);
   assert.ok(docEquals(null, null));
 });
 
