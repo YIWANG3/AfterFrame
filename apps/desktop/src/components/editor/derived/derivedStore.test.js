@@ -294,6 +294,40 @@ describe("limits", () => {
     expect([store.get("slow").value, store.get("b").status]).toEqual(["there", "missing"]);
   });
 
+  it("counts nothing for no value, and for one that has no size", async () => {
+    const store = createDerivedStore({ maxBytes: 100, bytesOf: (value) => value.size });
+    store.put("field", { size: 60 });
+    // A lookup that finds nothing, and one that finds something else than a field.
+    expect(await store.ensure("lookup", async () => null)).toBe(null);
+    expect(store.get("lookup")).toEqual({ status: "ready", value: null, error: null });
+    expect(await store.ensure("nothing", async () => undefined)).toBe(undefined);
+    expect(store.get("nothing").status).toBe("ready");
+    await store.ensure("answer", async () => ({ outputPath: null }));
+    store.put("too big to say", { size: Infinity });
+    expect(store.bytes).toBe(60);
+    expect(store.get("field").status).toBe("ready");
+    store.put("field", null);
+    expect(store.get("field")).toEqual({ status: "ready", value: null, error: null });
+    expect(store.bytes).toBe(0);
+  });
+
+  it("loses nothing to a value whose size cannot be worked out", async () => {
+    const store = createDerivedStore({ bytesOf: (value) => value.canvas.width });
+    const field = { canvas: { width: 7 } };
+    store.put("a", field);
+    expect(() => store.put("a", { outputPath: null })).toThrow(TypeError);
+    expect(store.get("a")).toEqual({ status: "ready", value: field, error: null });
+    // A failure like any other: said, not left pending, and tried again when asked.
+    const statuses = [];
+    store.subscribe(() => statuses.push(store.get("a").status));
+    await expect(store.ensure("a", async () => ({}), { force: true })).rejects.toThrow(TypeError);
+    expect(store.get("a")).toMatchObject({ status: "error", value: field });
+    expect(statuses).toEqual(["pending", "error"]);
+    expect(store.bytes).toBe(7);
+    await expect(store.ensure("a", async () => ({ canvas: { width: 9 } }))).resolves.toEqual({ canvas: { width: 9 } });
+    expect(store.bytes).toBe(9);
+  });
+
   it("counts a value kept while it is worked out again, once", async () => {
     const store = createDerivedStore({ bytesOf: (value) => value.size });
     store.put("a", { size: 7 });

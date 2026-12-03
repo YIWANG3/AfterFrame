@@ -30,7 +30,9 @@
 
 const MISSING = Object.freeze({ status: "missing", value: undefined, error: null });
 
-/** bytesOf(value): what a value counts for against maxBytes. */
+/** bytesOf(value): what a value counts for against maxBytes. Not asked of null
+ *  or undefined; one that gives no number (a lookup's answer, where the sizes
+ *  are of fields) counts for nothing. */
 export function createDerivedStore({ maxEntries = Infinity, maxBytes = Infinity, bytesOf = () => 0 } = {}) {
   const slots = new Map(); // key → { entry, bytes, promise }, least recently used first
   const listeners = new Set();
@@ -53,12 +55,14 @@ export function createDerivedStore({ maxEntries = Infinity, maxBytes = Infinity,
 
   // A new slot each time: a computation knows by it whether it is still wanted.
   function set(key, entry, promise = null) {
-    if (slots.has(key)) drop(key);
+    // First, so that nothing is lost if it throws.
+    const size = entry.value == null ? 0 : bytesOf(entry.value);
     const slot = {
       entry: Object.freeze({ value: undefined, error: null, ...entry }),
-      bytes: entry.value === undefined ? 0 : bytesOf(entry.value),
+      bytes: Number.isFinite(size) ? size : 0,
       promise,
     };
+    if (slots.has(key)) drop(key);
     slots.set(key, slot);
     bytes += slot.bytes;
     return slot;
@@ -93,16 +97,13 @@ export function createDerivedStore({ maxEntries = Infinity, maxBytes = Infinity,
 
     const before = slot?.entry.value;
     // compute() runs now, but nothing of it is seen before the slot is there.
-    const promise = new Promise((resolve) => { resolve(compute()); }).then(
-      (value) => {
-        settle(key, pending, { status: "ready", value });
-        return value;
-      },
-      (error) => {
-        settle(key, pending, { status: "error", value: before, error });
-        throw error;
-      },
-    );
+    const promise = new Promise((resolve) => { resolve(compute()); }).then((value) => {
+      settle(key, pending, { status: "ready", value });
+      return value;
+    }).catch((error) => {
+      settle(key, pending, { status: "error", value: before, error });
+      throw error;
+    });
     const pending = set(key, { status: "pending", value: before }, promise);
     notify();
     return promise;
