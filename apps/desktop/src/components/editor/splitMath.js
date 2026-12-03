@@ -140,8 +140,8 @@ function largestIn(box, aspect) {
 }
 
 // Whether a turned crop lies in the photo. The crop tool keeps it clear of the
-// edge by cropExtentForAngle's 2px of the photo as it is zoomed there, which is
-// less of the photo than 2px here: hence 1px more, each side.
+// edge by some pixels of the preview (cropGestures.edgeOf), which can be less here
+// than cropExtentForAngle's 1px a side: hence 1px more, each side.
 function turnedCropFits(box, bounds, freeAngle) {
   const extent = cropExtentForAngle(box, freeAngle);
   return extent.x > bounds.x - 1 && extent.x + extent.width < bounds.x + bounds.width + 1

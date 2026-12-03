@@ -1,29 +1,24 @@
 import { useEffect, useRef } from "react";
-import { clampImagePlacement, MAX_IMAGE_ZOOM } from "../imageMath";
 import { wheelZoomFactor } from "../../../utils/wheelZoom";
+import { editOf, panCrop, wheelZoom } from "./cropGestures";
 import { movesView } from "./editorView";
-
-const MIN_CROP_SIZE = 48;
 
 // What a wheel event over the editor does, going by what the tool shows (`kind`,
 // editorView.js), or null:
-//   zoom-crop   a vertical wheel or a pinch: the crop box and the photo with it
-//   zoom-view   the same where the box would be smaller than it may be: the view
-//               alone, if it can be
+//   zoom-crop   a vertical wheel or a pinch in the crop tool: its zoom, of the crop box
+//               and the photo with it
+//   zoom-view   the same in any other: the view alone
 //   pan-photo   a horizontal trackpad scroll in the crop tool: the photo under the box
 //   pan-view    the same in any other: the view alone
-// The two on the view are no edits: what is saved, and the history, stay as they are.
-export function wheelAction(event, { cropRect }, kind, pageHeight) {
+// Only pan-photo is an edit: the rest leave what is saved, and the history, as it is.
+export function wheelAction(event, kind, pageHeight) {
   const isZoom = event.ctrlKey || event.metaKey || Math.abs(event.deltaY) > Math.abs(event.deltaX);
   if (!isZoom) {
     return { type: movesView(kind) ? "pan-view" : "pan-photo", dx: -event.deltaX, dy: -event.deltaY };
   }
   const factor = wheelZoomFactor(event, pageHeight);
   if (factor === 1) return null;
-  if (cropRect.width * factor >= MIN_CROP_SIZE && cropRect.height * factor >= MIN_CROP_SIZE) {
-    return { type: "zoom-crop", factor };
-  }
-  return movesView(kind) ? { type: "zoom-view", factor } : null;
+  return { type: movesView(kind) ? "zoom-view" : "zoom-crop", factor };
 }
 
 // Wires native wheel events on the editor viewport (wheelAction). `view`: what the
@@ -37,6 +32,8 @@ export function useViewportWheel({
   transformedPreview,
   placement,
   editorStateRef,
+  cropViewRef,
+  setCropView,
   applyState,
   commitState,
   view,
@@ -56,7 +53,7 @@ export function useViewportWheel({
   }
 
   // Run any pending debounced commit NOW — undo/redo call this first so the
-  // pending wheel edit becomes a real history entry before the index moves,
+  // pending wheel pan becomes a real history entry before the index moves,
   // instead of being swallowed or over-rewinding (review F8).
   function flushCommit() {
     if (!commitTimerRef.current) return;
@@ -86,10 +83,7 @@ export function useViewportWheel({
       const { transformedPreview: tp, placement: pl, view: shown } = ctxRef.current || {};
       if (!tp || !pl) return;
       event.preventDefault();
-      const current = editorStateRef.current;
-      if (!current.cropRect) return;
-
-      const action = wheelAction(event, current, shown.kind, el.clientHeight);
+      const action = wheelAction(event, shown.kind, el.clientHeight);
       if (!action) return;
       if (action.type === "pan-view") {
         shown.pan(action.dx, action.dy);
@@ -99,56 +93,17 @@ export function useViewportWheel({
         shown.zoom(action.factor);
         return;
       }
+      const state = editorStateRef.current;
+      const edit = editOf(state, cropViewRef.current);
       if (action.type === "zoom-crop") {
-        // Workspace zoom anchored to crop box center. The box by no more than the
-        // photo has left to zoom: what is cropped stays the same.
-        const factor = Math.min(action.factor, Math.max(1, MAX_IMAGE_ZOOM / current.imageZoom));
-        if (factor === 1) return;
-        const nextZoom = Math.min(current.imageZoom * action.factor, MAX_IMAGE_ZOOM);
-        const pt = {
-          x: current.cropRect.x + current.cropRect.width / 2,
-          y: current.cropRect.y + current.cropRect.height / 2,
-        };
-
-        const nextCrop = {
-          x: pt.x + (current.cropRect.x - pt.x) * factor,
-          y: pt.y + (current.cropRect.y - pt.y) * factor,
-          width: current.cropRect.width * factor,
-          height: current.cropRect.height * factor,
-        };
-
-        const oldCenterX = pl.centerX + current.imageOffsetX;
-        const oldCenterY = pl.centerY + current.imageOffsetY;
-        const newCenterX = pt.x + (oldCenterX - pt.x) * factor;
-        const newCenterY = pt.y + (oldCenterY - pt.y) * factor;
-
-        const next = clampImagePlacement(
-          {
-            ...current,
-            imageZoom: nextZoom,
-            cropRect: nextCrop,
-            imageOffsetX: newCenterX - pl.centerX,
-            imageOffsetY: newCenterY - pl.centerY,
-          },
-          tp,
-          pl,
-        );
-        applyState(next);
-        scheduleCommit();
-      } else {
-        // Horizontal trackpad scroll = pan image inside crop.
-        const next = clampImagePlacement(
-          {
-            ...current,
-            imageOffsetX: current.imageOffsetX + action.dx,
-            imageOffsetY: current.imageOffsetY + action.dy,
-          },
-          tp,
-          pl,
-        );
-        applyState(next);
-        scheduleCommit();
+        const zoom = wheelZoom(edit, action.factor, tp, pl);
+        if (zoom !== edit.zoom) setCropView({ zoom });
+        return;
       }
+      // Horizontal trackpad scroll = pan image inside crop.
+      const { crop } = panCrop(edit, action.dx, action.dy, tp, pl);
+      applyState({ ...state, crop });
+      scheduleCommit();
     }
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => {

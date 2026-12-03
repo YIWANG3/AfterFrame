@@ -19,6 +19,9 @@ import { createCenteredCrop, getAspectRatio, MAX_FREE_ANGLE, MIN_CROP_SIZE, MIN_
 import { getBasePlacement, MAX_IMAGE_ZOOM, MIN_IMAGE_ZOOM } from "../imageMath";
 import { cropEquals } from "./editorStateModel";
 
+// What a gesture starts from, of the editor's state and the crop tool's view.
+export const editOf = ({ crop, freeAngle }, { zoom }) => ({ crop, zoom, angle: freeAngle });
+
 // A stage the photo is as large on as the preview, its middle at 0, 0: what the
 // gestures are worked out on.
 const HOME = { fitScale: 1, centerX: 0, centerY: 0 };

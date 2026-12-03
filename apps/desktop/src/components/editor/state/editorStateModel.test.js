@@ -44,6 +44,14 @@ describe("the split region in the editor state", () => {
 describe("the crop in the editor state", () => {
   const CROP = { cx: 0.4, cy: 0.5, w: 0.3, h: 0.6 };
 
+  // The zoom, a box or a pan in pixels: useEditorView's, and worked out.
+  it("is all there is of it: nothing of the window it is looked at in", () => {
+    expect(Object.keys(BASE_STATE).sort()).toEqual([
+      "aspectKey", "canvas", "crop", "flipX", "flipY", "freeAngle", "lut", "quarterTurns", "split",
+    ]);
+    expect(Object.keys(cloneState(BASE_STATE)).sort()).toEqual(Object.keys(BASE_STATE).sort());
+  });
+
   it("starts as all of the photo", () => {
     expect(BASE_STATE.crop).toEqual({ cx: 0.5, cy: 0.5, w: 1, h: 1 });
     expect(cloneState({ ...BASE_STATE, crop: undefined }).crop).toEqual(BASE_STATE.crop);

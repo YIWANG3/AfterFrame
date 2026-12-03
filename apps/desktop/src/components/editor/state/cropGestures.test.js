@@ -3,15 +3,13 @@ import { createRequire } from "node:module";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cropFits, d4Dims, d4FromLegacy } from "../../../../shared/editGeometry.mjs";
 import { createCenteredCrop, getAspectRatio, MAX_FREE_ANGLE, MIN_CROP_SIZE, symmetricResize } from "../cropMath";
-import {
-  clampImagePlacement, getBasePlacement, getImageRect, getMinZoomForCrop, getNormalizedCrop, MAX_IMAGE_ZOOM, MIN_IMAGE_ZOOM,
-} from "../imageMath";
+import { getBasePlacement, getImageRect, MAX_IMAGE_ZOOM, MIN_IMAGE_ZOOM } from "../imageMath";
 import {
   aspectCrop, carryCrop, centreTurn, cropFromScreen, edgeOf, keepTurn, minZoomOf, panCrop, resizeCrop, screenCrop,
   straighten, wheelZoom, zoomCrop,
 } from "./cropGestures";
+import { centreCrop, clampImagePlacement, getMinZoomForCrop, getNormalizedCrop, transformCrop } from "./cropPixels.reference";
 import { BASE_STATE } from "./editorStateModel";
-import { centreCrop, transformCrop } from "./transformCrop";
 
 const WINDOWS = [{ width: 1440, height: 860 }, { width: 1100, height: 700 }, { width: 2000, height: 1200 }];
 const PHOTO = { width: 2200, height: 1467 };

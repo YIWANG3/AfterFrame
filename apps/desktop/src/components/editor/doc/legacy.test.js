@@ -272,8 +272,7 @@ const frameLayer = (layer, extra = {}) => ({ ...layer, id: `frame-${layer.id}`, 
 const FRAME_LAYERS = [frameLayer(LAYERS.text, { presetKey: "model" }), frameLayer(LAYERS["brand logo"], { zPosition: 0.6 }), frameLayer(LAYERS["text bound to the photo"])];
 const SCRIM_LAYER = createOverlayLayer({ edge: "bottom", from: "rgba(0,0,0,0)", to: "rgba(0,0,0,0.5)", height: 0.3, fromPreset: true });
 
-// cropRect and the zoom are screen pixels, which stay out.
-const editorState = (patch = {}) => ({ ...BASE_STATE, cropRect: { x: 10, y: 20, width: 300, height: 200 }, imageZoom: 1.4, imageOffsetX: 3, ...patch });
+const editorState = (patch = {}) => ({ ...BASE_STATE, ...patch });
 const canvas = (patch) => ({ ...BASE_STATE.canvas, ...patch });
 
 function roundTrip({ state = editorState(), layers = [], depth = null, crop = null, s1 = S1 } = {}) {
@@ -282,9 +281,8 @@ function roundTrip({ state = editorState(), layers = [], depth = null, crop = nu
   return { doc, back: legacyFromDoc(doc, { s1, blobs }) };
 }
 
-// Equal in the history's eyes, what a document does not hold (cropRect, the
-// zoom) taken from the state.
-const sameState = (back, state) => stateEquals({ ...state, ...back }, state);
+// Equal in the history's eyes: a document holds all of the state.
+const sameState = (back, state) => stateEquals(back, state);
 
 describe("a whole edit as a document, and back", () => {
   it.each(TURNS)("every turn, angle and crop: $quarterTurns, mirrored $flipX and $flipY", (turn) => {

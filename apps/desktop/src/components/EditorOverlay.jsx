@@ -57,9 +57,10 @@ import { canExportSplit, useSplitExport, resolveSplitOutputDir } from "./editor/
 import { useTextTool } from "./editor/state/useTextTool";
 import { useLastTool } from "./editor/state/useLastTool";
 import {
-  baseViewFor, fitTransformFor, isWindowView, movesView, panViewBy, screenViewFor, shownTransformFor,
+  baseViewFor, fitTransformFor, isWindowView, maxScaleFor, movesView, panViewBy, screenViewFor, shownTransformFor,
   showsFrame, viewAfterStep, viewKind, zoomViewBy,
 } from "./editor/state/editorView";
+import { editOf, minZoomOf } from "./editor/state/cropGestures";
 import { useStickerImageCache } from "./editor/state/useStickerImageCache";
 import { useDepthModel } from "./editor/state/useDepthModel";
 import { useRendition } from "./editor/state/useRendition";
@@ -77,10 +78,6 @@ import {
   PANEL_WIDTH,
   PANEL_GAP,
   CANVAS_SIDE_PADDING,
-  getBasePlacement,
-  getMinZoomForCrop,
-  getImageRect,
-  clampImagePlacement,
   canvasActive,
   canvasMockupAsset,
   canvasShapeEquals,
@@ -113,24 +110,8 @@ async function dirExists(dir) {
   return !!found?.includes(dir);
 }
 
-function createInitialSnapshot(viewportSize, transformedPreview) {
-  const placement = getBasePlacement(viewportSize, transformedPreview);
-  const baseState = {
-    ...BASE_STATE,
-    split: initialSplitState(),
-    imageZoom: 1,
-  };
-  const imageRect = getImageRect(baseState, transformedPreview, placement);
-  return {
-    ...baseState,
-    cropRect: {
-      ...imageRect,
-      x: placement.centerX - imageRect.width / 2,
-      y: placement.centerY - imageRect.height / 2,
-    },
-  };
-}
-
+// What a photo is opened with, and Reset goes back to: all of it.
+const createInitialSnapshot = () => ({ ...BASE_STATE, split: initialSplitState() });
 
 export default function EditorOverlay({
   open, item, catalogKey = null, collections, sourceCollectionId, onAddToCollection, onClose, onSaveComplete, pushToast,
@@ -157,14 +138,14 @@ export default function EditorOverlay({
   const bgLiveRef = useRef(false); // a slider shows a background that is no step yet
   // How the edit is looked at, which is no part of it.
   const editorView = useEditorView();
-  const { artboardView, setArtboardView } = editorView;
+  const { cropView, cropViewRef, setCropView, artboardView, setArtboardView } = editorView;
   // Unified undo/redo: ONE timeline over both the transform state AND the layer
   // stack, so Cmd+Z and every panel Undo button reverse the same last action.
   const {
     editorState, editorStateRef,
     layers, layersRef,
     history, historyIndex, historyRef, historyIndexRef, baseSnapshotRef,
-    syncHistory, mapHistory, apply: applyState, applyLayers, record: recordState, commitCurrent,
+    syncHistory, apply: applyState, applyLayers, record: recordState, commitCurrent,
     commitLayers, commitLayersCoalesced, flushLayerCommit,
     undo: rawHandleUndo, redo: rawHandleRedo,
   } = useEditorHistory(editorView);
@@ -290,12 +271,14 @@ export default function EditorOverlay({
     quarterTurns,
     flipX,
     flipY,
-    cropRect,
-    imageZoom,
   } = editorState;
   const discreteRotationDeg = quarterTurns * 90;
   const rotationDeg = discreteRotationDeg + freeAngle;
   const showCropUi = tool === "crop";
+  // What the tool shows of the edit (editorView.js). Text, Frame and LUT show what
+  // is saved, the cropped content in its margins (LUT without the layers); every
+  // other view is the plain crop-space photo.
+  const view = viewKind(tool);
   // Full-resolution photo size in the split region's basis (after quarter turns).
   const splitSourceDims = useMemo(() => {
     if (!sourceImage) return null;
@@ -330,7 +313,7 @@ export default function EditorOverlay({
   }
 
   function getFitTransformForState(state) {
-    return fitTransformFor(viewKind(tool), state, { transformedPreview, viewportSize, placement });
+    return fitTransformFor(view, state, { transformedPreview, viewportSize, placement });
   }
 
   function resetViewToFit(state = editorStateRef.current) {
@@ -412,7 +395,7 @@ export default function EditorOverlay({
   // border or crop change fits it again so the output stays centered (review F5).
   function stepHistory(step) {
     dropFrameChanges();
-    flushWheelCommit?.(); // land a pending wheel edit as its own step first (F8)
+    flushWheelCommit?.(); // land a pending wheel pan as its own step first (F8)
     flushZoomSlider();
     const before = editorStateRef.current;
     step();
@@ -459,8 +442,8 @@ export default function EditorOverlay({
     setArtboardView((current) => panViewBy(current, dx, dy, { rect: baseView?.rect, viewport: viewportSize }));
   }
   function zoomView(factor) {
-    const fitScale = getFitTransformForState(editorStateRef.current).scale;
-    setArtboardView((current) => zoomViewBy(current, factor, { rect: baseView?.rect, viewport: viewportSize, placement, fitScale }));
+    const maxScale = maxScaleFor(view, getFitTransformForState(editorStateRef.current).scale, cropView.zoom);
+    setArtboardView((current) => zoomViewBy(current, factor, { rect: baseView?.rect, placement, maxScale }));
   }
 
   // Reset editor state for a new source image (the image load itself lives in
@@ -485,7 +468,7 @@ export default function EditorOverlay({
     zoomSliderMovedRef.current = false; // a slider drag cut off by closing does not carry over
     bgLiveRef.current = false;
     syncHistory([], -1);
-    applyState(BASE_STATE);
+    applyState(BASE_STATE, { zoom: 1 });
     setArtboardView(IDENTITY_VIEW_TRANSFORM); // review F7: don't carry a stale fit across photos
     layerResetHard();
 
@@ -501,21 +484,19 @@ export default function EditorOverlay({
     return buildTransformedCanvas(previewSource, previewSource.width, previewSource.height, discreteRotationDeg, flipX, flipY);
   }, [previewSource, discreteRotationDeg, flipX, flipY]);
 
-  // Viewport geometry (ref, measured size, placement, image rect, normalized
-  // crop, composed output view, coord mapping).
-  const { viewportRef, viewportSize, placement, imageRect, normalizedCrop, outputView, pointFromClient } =
-    useEditorViewport({ open, transformedPreview, editorState });
+  // Viewport geometry (ref, measured size, placement, crop and image rect,
+  // normalized crop, composed output view, coord mapping).
+  const { viewportRef, viewportSize, placement, cropRect, imageRect, normalizedCrop, outputView, pointFromClient } =
+    useEditorViewport({ open, transformedPreview, editorState, kind: view, cropZoom: cropView.zoom });
 
-  // Once the preview + viewport are ready, seed the initial centered-crop
-  // snapshot (also the "Reset" target). Stays here — it records into history.
+  // Once there is a photo and a stage to put it on, what it opens with is recorded,
+  // the first step of the history and what Reset goes back to.
   useEffect(() => {
     if (!transformedPreview || !placement || baseSnapshotRef.current) return;
-    // Do not put the zero-size placeholder stage into undo/Reset history.
-    if (viewportSize.width <= 0 || viewportSize.height <= 0) return;
-    const initial = createInitialSnapshot(viewportSize, transformedPreview);
+    const initial = createInitialSnapshot();
     baseSnapshotRef.current = cloneState(initial);
-    recordState(initial);
-  }, [placement, transformedPreview, viewportSize]); // eslint-disable-line react-hooks/exhaustive-deps
+    recordState(initial, { zoom: 1 });
+  }, [placement, transformedPreview]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The margins as laid out: the user's, widened to the canvas ratio.
   const layoutPad = useMemo(
@@ -539,27 +520,24 @@ export default function EditorOverlay({
   const commitLayersDisplay = (dl) => commitLayers(toStorage(dl));
   const commitLayersCoalescedDisplay = (dl, sig) => commitLayersCoalesced(toStorage(dl), sig);
 
-  // What the tool shows of the edit (editorView.js). Text, Frame and LUT show what
-  // is saved, the cropped content in its margins (LUT without the layers); every
-  // other view is the plain crop-space photo.
-  const view = viewKind(tool);
   const baseView = baseViewFor(view, outputView);
 
   // Crop / transform tool — pointer interactions + commit ops. Owns
   // activeInteraction (cursor) and the in-flight pointer/angle drag state.
-  // The wheel works in every tool but Split: in the others it zooms the crop box
-  // and the photo too, and pans the view.
+  // The wheel works in every tool but Split: in the others it zooms and pans the
+  // view of that tool.
   const {
-    activeInteraction, cropPlaced,
+    activeInteraction,
     commitAspect, commitTransform,
     beginCropResize, beginImagePan,
     handlePointerMove, handlePointerEnd,
     beginAngleDrag, updateAngle, endAngleDrag,
+    updateZoom,
     flushWheelCommit,
   } = useCropTool({
-    open: open && tool !== "split", previewSource, transformedPreview, viewportSize, placement, imageRect,
-    viewportRef, editorState, editorStateRef, pointFromClient,
-    apply: applyState, record: recordState, commitCurrent, mapHistory, layersRef,
+    open: open && tool !== "split", previewSource, transformedPreview, viewportSize, placement,
+    viewportRef, editorStateRef, cropViewRef, setCropView, pointFromClient,
+    apply: applyState, record: recordState, commitCurrent, layersRef,
     view: { kind: view, pan: panView, zoom: zoomView },
   });
 
@@ -731,9 +709,7 @@ export default function EditorOverlay({
   // layer remap, and undo/redo can't drift them.
 
   // Refit when the stage or photo orientation changes under a fixed
-  // artboard view (window resize, quarter-turn) — review F5. After
-  // useCropTool's effects, which put the crop box into the new stage. Not on
-  // every change of the crop: the wheel zooms the view by it.
+  // artboard view (window resize, quarter-turn) — review F5.
   useEffect(() => {
     resetViewToFit(editorStateRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -742,7 +718,7 @@ export default function EditorOverlay({
   function handleReset() {
     if (!baseSnapshotRef.current) return;
     // The crop panel's Reset is about the geometry; a chosen LUT stays.
-    recordState({ ...cloneState(baseSnapshotRef.current), lut: editorStateRef.current.lut });
+    recordState({ ...cloneState(baseSnapshotRef.current), lut: editorStateRef.current.lut }, { zoom: 1 });
   }
 
   // Save / export pipeline. buildSaveArgs assembles the full saveEditedImage
@@ -778,7 +754,7 @@ export default function EditorOverlay({
   const { saving, executeSaveRef, handleExport, handleQuickSave } = useEditorSave({
     saveBasePath,
     buildSaveArgs,
-    canSave: () => !!(cropRect && imageRect),
+    canSave: () => !!normalizedCrop,
     quickSavePathRef,
     onSaveComplete,
     pushToast,
@@ -854,8 +830,8 @@ export default function EditorOverlay({
   // Apply a frame preset (`res` from generatePresetLayers) or clear it (res=null)
   // as ONE atomic history entry: set canvas margins/bg/scrim AND replace the
   // preset's layers (keeping the user's own, re-expressed into the new basis)
-  // together, so a single undo reverses the whole preset. Crop and zoom/offset
-  // stay untouched — the composed output view wraps the CROPPED photo. Sets
+  // together, so a single undo reverses the whole preset. The crop
+  // stays untouched — the composed output view wraps the CROPPED photo. Sets
   // layerBasisRef so the basis-sync effect treats the fresh head as current.
   // `relayout`: the same template laid out again on a changed canvas: what the
   // template itself set (presetCanvasRef) stays as it was.
@@ -994,9 +970,10 @@ export default function EditorOverlay({
 
   // e2e backdoor (editorTestApi.js): the handles are passed fresh each render.
   useEditorTestApi(open, {
-    executeSaveRef, previewReady: !!previewSource, resetItemRef, itemKey, baseSnapshotRef, sourceImageRef,
+    executeSaveRef, previewSource, resetItemRef, itemKey, baseSnapshotRef, sourceImageRef,
     addTextLayer, commitLayers, adoptDepthField, layers, tool, setTool,
-    editorState, editorStateRef, layersRef, cropRect, displayLayers, selectedIds, historyIndexRef, historyRef,
+    editorState, editorStateRef, layersRef, cropView, cropViewRef, setCropView,
+    cropRect, displayLayers, selectedIds, historyIndexRef, historyRef,
     imageRect, screenOutputRect, screenOutputView, viewTransform: shownTransform, placement, viewportSize,
     commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef,
     deleteLayer: handleDeleteLayer, moveLayer: handleMoveLayer, selectLayers, undo: handleUndo, redo: handleRedo,
@@ -1181,7 +1158,7 @@ export default function EditorOverlay({
         ref={viewportRef}
         data-editor-viewport="true"
         className="relative min-h-0 flex-1 overflow-hidden bg-app"
-        style={{ cursor: spacePressed && beginPan ? "grab" : activeInteraction === "rotate" ? "crosshair" : panning ? "grabbing" : "default" }}
+        style={{ cursor: spacePressed && beginPan ? "grab" : panning ? "grabbing" : "default" }}
         onPointerDown={spacePressed ? beginPan : undefined}
         onPointerMove={viewportPointerMove}
         onPointerUp={viewportPointerEnd}
@@ -1219,7 +1196,6 @@ export default function EditorOverlay({
                     photoStyle={editorState.canvas?.photo}
                     mockup={mockupAsset ? editorState.canvas.mockup : null}
                     plain={plain}
-                    hold={!cropPlaced}
                   />
                 )}
                 <div
@@ -1403,25 +1379,21 @@ export default function EditorOverlay({
                 flipX={flipX}
                 flipY={flipY}
                 onCommitTransform={(patch) => {
-                  flushZoomSlider(); // the turn keeps the zoom: an arrow key still held on the slider is its own step
+                  flushZoomSlider(); // an arrow key still held on the slider is its own step, not one with the turn
                   commitTransform(patch);
                 }}
-                imageZoom={imageZoom}
-                minZoom={getMinZoomForCrop(cropRect, transformedPreview, placement, freeAngle)}
+                imageZoom={cropView.zoom}
+                minZoom={placement ? minZoomOf(editOf(editorState, cropView), transformedPreview) : 0}
                 // Live while the slider drags, one undo step when it is let
                 // go (or a key press ends): recording every step filled the
                 // 80-step history in one drag.
                 onZoomChange={(value) => {
-                  if (!transformedPreview || !placement) return;
+                  if (!placement) return;
                   if (!zoomSliderMovedRef.current) {
-                    flushWheelCommit?.(); // a pending wheel zoom is its own step (F8)
+                    flushWheelCommit?.(); // a pending wheel pan is its own step (F8)
                     zoomSliderMovedRef.current = true;
                   }
-                  applyState(clampImagePlacement(
-                    { ...editorStateRef.current, imageZoom: value },
-                    transformedPreview,
-                    placement,
-                  ));
+                  updateZoom(value);
                 }}
                 onZoomCommit={flushZoomSlider}
                 onReset={handleReset}

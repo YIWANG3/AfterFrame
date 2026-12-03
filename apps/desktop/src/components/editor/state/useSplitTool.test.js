@@ -50,9 +50,9 @@ const react = vi.hoisted(() => {
 });
 vi.mock("react", async (original) => ({ ...(await original()), ...react.hooks }));
 
-import { clampImagePlacement, getBasePlacement, getImageRect, getNormalizedCrop } from "../imageMath";
+import { getBasePlacement, getNormalizedCrop } from "../imageMath";
+import { centreTurn, cropFromScreen, panCrop, screenCrop } from "./cropGestures";
 import { BASE_STATE, cloneState, stateEquals } from "./editorStateModel";
-import { centreCrop } from "./transformCrop";
 import { useEditorHistory } from "./useEditorHistory";
 import { useEditorView } from "./useEditorView";
 import { useSplitTool } from "./useSplitTool";
@@ -60,13 +60,8 @@ import { useSplitTool } from "./useSplitTool";
 const VIEWPORT = { width: 1000, height: 700 };
 // Three 3:4 panels are 2250 of its 2600 px, so the default region can move.
 const PHOTO = { width: 2600, height: 1000 };
-const PLACEMENT = getBasePlacement(VIEWPORT, PHOTO);
-const PHOTO_RECT = getImageRect(BASE_STATE, PHOTO, PLACEMENT);
-// The crop tool's left half: the box half as wide, the photo moved under it.
-const LEFT_HALF = {
-  cropRect: { ...PHOTO_RECT, x: PHOTO_RECT.x + PHOTO_RECT.width / 4, width: PHOTO_RECT.width / 2 },
-  imageOffsetX: PHOTO_RECT.width / 4,
-};
+const WHOLE = { crop: BASE_STATE.crop };
+const LEFT_HALF = { crop: { cx: 0.25, cy: 0.5, w: 0.5, h: 1 } };
 // The default regions: three 3:4 panels across the whole photo, two in its left
 // half (1300 of the 2600 px, so 867 of the 1000 high).
 const near = (rect) => Object.fromEntries(Object.entries(rect).map(([side, value]) => [side, expect.closeTo(value, 9)]));
@@ -91,7 +86,7 @@ function openEditor(photo = PHOTO, viewport = VIEWPORT) {
     const { preview, placement } = views[editorState.quarterTurns % 2];
     const split = useSplitTool({
       active: tool === "split", transformedPreview: preview, placement, sourceDims: preview,
-      normalizedCrop: getNormalizedCrop(editorState, getImageRect(editorState, preview, placement)),
+      normalizedCrop: getNormalizedCrop(editorState),
       editorState, editorStateRef, pointFromClient: (x, y) => ({ x, y }),
       apply, record, commitCurrent,
     });
@@ -100,7 +95,7 @@ function openEditor(photo = PHOTO, viewport = VIEWPORT) {
   const render = () => { now = react.render(Editor); };
   const run = (act) => { act(now); render(); };
   const seed = () => run(({ baseSnapshotRef, syncHistory, record }) => {
-    baseSnapshotRef.current = cloneState({ ...BASE_STATE, cropRect: getImageRect(BASE_STATE, photo, views[0].placement) });
+    baseSnapshotRef.current = cloneState(BASE_STATE);
     syncHistory([], -1);
     record(baseSnapshotRef.current);
   });
@@ -125,7 +120,7 @@ function openEditor(photo = PHOTO, viewport = VIEWPORT) {
     },
     record: (patch) => run((e) => e.record({ ...e.editorStateRef.current, ...patch })),
     // A quarter turn, which leaves the whole of the turned photo in the crop box.
-    turn: () => run((e) => e.record(centreCrop(e.editorStateRef.current, { quarterTurns: 1 }, photo, viewport))),
+    turn: () => run((e) => e.record(centreTurn({ state: e.editorStateRef.current }, { quarterTurns: 1 }, photo).state)),
     // What a click on a layer that does not move it ends with.
     commitCurrent: () => run((e) => e.commitCurrent()),
     undo: () => run((e) => e.undo()),
@@ -154,6 +149,14 @@ function openEditor(photo = PHOTO, viewport = VIEWPORT) {
   };
 }
 
+// A crop of the photo straightened by `freeAngle`, the photo zoomed under the box and
+// moved by dx, dy, as far as the crop tool lets it.
+function straightened(photo, freeAngle, { crop = WHOLE.crop, zoom = 1, dx = 0, dy = 0 } = {}) {
+  const placement = getBasePlacement(VIEWPORT, photo);
+  const zoomed = cropFromScreen({ ...screenCrop({ crop, zoom: 1 }, photo, placement), imageZoom: zoom }, photo, placement);
+  return { freeAngle, crop: panCrop({ crop: zoomed, zoom, angle: freeAngle }, dx, dy, photo, placement).crop };
+}
+
 let editor;
 beforeEach(() => { editor = openEditor(); });
 
@@ -163,11 +166,11 @@ describe("undo in the split tool", () => {
     editor.selectTool("split");
     expect(editor.region).toEqual(IN_LEFT_HALF);
     editor.undo();
-    expect(editor.state.imageOffsetX).toBe(0);
+    expect(editor.state.crop).toEqual(WHOLE.crop);
     expect(editor.region).toEqual(IN_PHOTO);
     expect(editor.canRedo).toBe(true);
     editor.redo();
-    expect(editor.state.imageOffsetX).toBe(LEFT_HALF.imageOffsetX);
+    expect(editor.state.crop).toEqual(LEFT_HALF.crop);
     expect(editor.region).toEqual(IN_LEFT_HALF);
   });
 
@@ -288,7 +291,7 @@ describe("undo in the split tool", () => {
       const before = editor.region;
       const { auto } = editor.state.split;
       undoHeld(held, then);
-      expect(editor.state.imageOffsetX).toBe(0);
+      expect(editor.state.crop).toEqual(WHOLE.crop);
       expect(editor.region).toEqual(auto ? IN_PHOTO : before);
       expect(editor.state.split.auto).toBe(auto);
       expect([editor.step, editor.steps]).toEqual([editor.steps - 2, editor.steps]);
@@ -446,7 +449,7 @@ describe("the default region of a cropped photo", () => {
     editor.record(LEFT_HALF);
     editor.selectTool("split");
     editor.selectTool("crop");
-    editor.record({ cropRect: PHOTO_RECT, imageOffsetX: 0 });
+    editor.record(WHOLE);
     editor.selectTool("split");
     expect(editor.region).toEqual(IN_PHOTO);
     expect(editor.count).toBe(3);
@@ -500,18 +503,16 @@ describe("the default region of a cropped photo", () => {
     editor = openEditor({ width: 2995, height: 1000 });
     editor.selectTool("split");
     expect(editor.count).toBe(3);
-    const { x, y, width, height } = PHOTO_RECT;
     editor = openEditor();
     // 2246 of the 2600 px: 4 px short of three panels.
-    editor.record({ cropRect: { x: x + (width * 177) / 2600, y, width: (width * 2246) / 2600, height } });
+    editor.record({ crop: { ...WHOLE.crop, w: 2246 / 2600 } });
     editor.selectTool("split");
     expect(editor.count).toBe(3);
   });
 
   // A narrow crop: 260 of the 2600 px, the full height.
   it("is as wide as a narrow crop, in its middle", () => {
-    const width = PHOTO_RECT.width / 10;
-    editor.record({ cropRect: { ...PHOTO_RECT, x: PLACEMENT.centerX - width / 2, width }, imageOffsetX: PHOTO_RECT.width * 0.3 });
+    editor.record({ crop: { cx: 0.2, cy: 0.5, w: 0.1, h: 1 } });
     editor.selectTool("split");
     expect(editor.count).toBe(2);
     expect(editor.region).toEqual(near({ x: 0.15, y: 0.5 - 0.26 / 3, width: 0.1, height: 0.52 / 3 }));
@@ -522,10 +523,10 @@ describe("the default region of a cropped photo", () => {
   // photo's edges too, where the crop tool leaves it once it is straightened.
   it("of a straightened photo is in the middle of the turned crop", () => {
     for (const angle of [5, -20, 45]) {
-      for (const crop of [LEFT_HALF, { ...LEFT_HALF, imageZoom: 1.6 }, {}]) {
+      for (const crop of [LEFT_HALF, { ...LEFT_HALF, zoom: 1.6 }, {}]) {
         editor = openEditor();
-        editor.record(clampImagePlacement({ ...editor.state, ...crop, freeAngle: angle }, PHOTO, PLACEMENT));
-        const box = getNormalizedCrop(editor.state, getImageRect(editor.state, PHOTO, PLACEMENT));
+        editor.record(straightened(PHOTO, angle, crop));
+        const box = getNormalizedCrop(editor.state);
         expect(box.width).toBeLessThan(0.95);
         editor.selectTool("split");
         const { x, y, width, height } = editor.region;
@@ -543,22 +544,18 @@ describe("the default region of a cropped photo", () => {
     const photo = { width: 1200, height: 800 };
     for (const angle of [5, -20, 45]) {
       editor = openEditor(photo);
-      const placement = getBasePlacement(VIEWPORT, photo);
-      editor.record(clampImagePlacement({ ...editor.state, freeAngle: angle }, photo, placement));
+      editor.record(straightened(photo, angle));
       editor.selectTool("split");
       expect(editor.count).toBe(2);
-      expect(editor.region).toEqual(near(getNormalizedCrop(editor.state, getImageRect(editor.state, photo, placement))));
+      expect(editor.region).toEqual(near(getNormalizedCrop(editor.state)));
     }
   });
 
   // Turned, a long crop lies in a photo its upright box is wider than.
   it("of a straightened photo can be wider than the photo is", () => {
     const tall = { width: 1000, height: 3000 };
-    const placement = getBasePlacement(VIEWPORT, tall);
     editor = openEditor(tall);
-    const { width } = editor.state.cropRect;
-    const cropRect = { x: placement.centerX - width / 2, y: placement.centerY - width / 16, width, height: width / 8 };
-    editor.record(clampImagePlacement({ ...editor.state, cropRect, imageZoom: 0.82, freeAngle: 45 }, tall, placement));
+    editor.record(straightened(tall, 45, { crop: { cx: 0.5, cy: 0.5, w: 1, h: 1 / 24 }, zoom: 0.82 }));
     editor.selectTool("split");
     editor.setCount(10);
     const region = editor.region;
@@ -568,16 +565,16 @@ describe("the default region of a cropped photo", () => {
     editor.dragRegion(0, 100);
     expect(editor.region.width).toBeCloseTo(region.width, 9);
     expect(editor.region.y).toBeGreaterThan(region.y + 0.02);
+    // Out of the crop: as wide as the photo.
     editor.setCount(9);
-    expect(editor.region.x).toBeLessThan(0);
+    expect(editor.region).toMatchObject(near({ x: 0, width: 1 }));
     expect((editor.region.width * tall.width) / (editor.region.height * tall.height)).toBeCloseTo(6.75, 9);
   });
 });
 
-// Straightened, with the photo moved as far as the crop tool lets it.
-function openStraightened(photo, freeAngle, patch) {
+function openStraightened(photo, freeAngle, crop) {
   const opened = openEditor(photo);
-  opened.record(clampImagePlacement({ ...opened.state, freeAngle, ...patch }, photo, getBasePlacement(VIEWPORT, photo)));
+  opened.record(straightened(photo, freeAngle, crop));
   opened.selectTool("split");
   return opened;
 }
@@ -591,7 +588,7 @@ describe("a dragged region of a cropped photo", () => {
     expect(editor.region).toEqual(dragged);
     expect(editor.count).toBe(3);
     editor.selectTool("crop");
-    editor.record({ cropRect: PHOTO_RECT, imageOffsetX: 0 });
+    editor.record(WHOLE);
     editor.selectTool("split");
     expect(editor.region).toEqual(dragged);
     expect(editor.state.split.auto).toBe(false);
@@ -635,8 +632,8 @@ describe("a dragged region of a cropped photo", () => {
 
   // Straight down the turned crop, which is down and to the right on the photo.
   it("that lies in the turned crop takes another count in there", () => {
-    editor = openStraightened(PHOTO, 30, { ...LEFT_HALF, imageZoom: 1.6 });
-    const box = getNormalizedCrop(editor.state, getImageRect(editor.state, PHOTO, PLACEMENT));
+    editor = openStraightened(PHOTO, 30, { ...LEFT_HALF, zoom: 1.6 });
+    const box = getNormalizedCrop(editor.state);
     editor.setCount(6);
     editor.dragRegion(Math.sin(Math.PI / 6) * 20, Math.cos(Math.PI / 6) * 20);
     editor.setCount(5);
@@ -646,7 +643,7 @@ describe("a dragged region of a cropped photo", () => {
   // The crop is up against two edges, so the region that fills it is moved off
   // them, out of it by most of a pixel: it is in there all the same.
   it("stays in a straightened crop in the photo's corner, whatever is clicked again", () => {
-    editor = openStraightened(PHOTO, -2, { imageZoom: 2.5, imageOffsetX: 1e4, imageOffsetY: 1e4 });
+    editor = openStraightened(PHOTO, -2, { zoom: 2.5, dx: 1e4, dy: 1e4 });
     const { x, y, width, height } = editor.regionPx;
     editor.dragCorner(x + width * 0.6, y + height * 0.6);
     editor.setAspect("1:1");
@@ -664,9 +661,7 @@ describe("a dragged region of a cropped photo", () => {
   // than the crop tool's minimum, which is wider than the photo.
   it("keeps its panels, however small it is", () => {
     const portrait = { width: 2000, height: 3000 };
-    const { cropRect } = openEditor(portrait).state;
-    const height = cropRect.width / 9;
-    editor = openStraightened(portrait, 0, { cropRect: { ...cropRect, y: cropRect.y + (cropRect.height - height) / 2, height } });
+    editor = openStraightened(portrait, 0, { crop: { cx: 0.5, cy: 0.5, w: 1, h: 2000 / 9 / 3000 } });
     editor.setAspect("1:1");
     expect(editor.count).toBe(9);
     const strip = editor.region;
@@ -748,7 +743,7 @@ describe("the split's own edits", () => {
   // The default region of this crop is nearer the photo's edge than a drag may
   // leave it, so a move would shift it, were it only by 0.
   it("nor is either, of a straightened crop at the photo's edge", () => {
-    editor = openStraightened({ width: 1200, height: 800 }, -45, { imageOffsetX: 1e4 });
+    editor = openStraightened({ width: 1200, height: 800 }, -45, { dx: 1e4 });
     const made = editor.region;
     const { steps } = editor;
     for (const move of [[], [[0, 0]], [[3, 2], [0, 0]], [[3, 2], [0, 0], [0, 0]]]) {

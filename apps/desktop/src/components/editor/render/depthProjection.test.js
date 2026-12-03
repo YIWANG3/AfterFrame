@@ -5,9 +5,8 @@ import {
 } from "./depthProjection";
 import { mockupById } from "../mockups";
 import { mockupOutputScale } from "./mockupLayout";
-import {
-  getBasePlacement, getImageRect, getNormalizedCrop, getOutputView, resolveCanvasPad, transformOutputView,
-} from "../imageMath";
+import { getBasePlacement, resolveCanvasPad, transformOutputView } from "../imageMath";
+import { placeEdit } from "../state/editorView";
 import { photoPoint } from "../../../testing/photoPoint";
 import { SoftCanvas } from "../../../testing/softCanvas";
 import { affine, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
@@ -468,20 +467,11 @@ describe("depthMaskForView", () => {
     const viewport = { width: 1440, height: 860 };
     const preview = { width: 1600, height: 1000 };
     const placement = getBasePlacement(viewport, preview);
-    const whole = getImageRect({ imageZoom: 1, imageOffsetX: 0, imageOffsetY: 0 }, preview, placement);
-    // As the crop tool leaves it, cropped to `box` (fractions of the photo).
+    // Cropped to `box` (fractions of the photo).
     const maskIn = (box, canvas, transform) => {
-      const [width, height] = [box.width * whole.width, box.height * whole.height];
-      const state = {
-        canvas, imageZoom: 1,
-        imageOffsetX: (0.5 - box.x - box.width / 2) * whole.width,
-        imageOffsetY: (0.5 - box.y - box.height / 2) * whole.height,
-        cropRect: { x: placement.centerX - width / 2, y: placement.centerY - height / 2, width, height },
-      };
-      const imageRect = getImageRect(state, preview, placement);
-      const normalizedCrop = getNormalizedCrop(state, imageRect);
-      const view = getOutputView(state, preview, normalizedCrop, imageRect);
-      return maskOf({ ...base, normalizedCrop }, transform ? transformOutputView(view, transform) : view);
+      const crop = { cx: box.x + box.width / 2, cy: box.y + box.height / 2, w: box.width, h: box.height };
+      const { outputView: view } = placeEdit({ crop, freeAngle: 0, canvas }, 1, preview, placement);
+      return maskOf({ ...base, normalizedCrop: crop }, transform ? transformOutputView(view, transform) : view);
     };
     const WHOLE = CROPS[0];
     const LEFT_HALF = { x: 0, y: 0, width: 0.5, height: 1 };

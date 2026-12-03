@@ -1,8 +1,8 @@
-// The crop tool on its own: the turn and mirror as the history sees them, whose
-// geometry is transformCrop's (transformCrop.test.js), what is left of a drag
-// that did not get to its end, and the crop on a stage of another size.
+// The crop tool on its own: the gestures as the history sees them, whose geometry is
+// cropGestures.js's (cropGestures.test.js, cropTurns.test.js), what is left of a drag
+// that did not get to its end, and a window made another size.
 
-import { act, StrictMode, useEffect, useMemo } from "react";
+import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -11,18 +11,17 @@ vi.mock("./useViewportWheel", () => ({
   useViewportWheel: () => ({ flushCommit: () => calls.push("wheel"), cancelCommit: () => {} }),
 }));
 
-import { getBasePlacement, getImageRect, getNormalizedCrop } from "../imageMath";
-import { BASE_STATE } from "./editorStateModel";
-import { centreCrop, transformCrop } from "./transformCrop";
+import { getBasePlacement } from "../imageMath";
+import { centreTurn, editOf, keepTurn, panCrop, resizeCrop, straighten, zoomCrop } from "./cropGestures";
+import { BASE_STATE, stateEquals } from "./editorStateModel";
 import { useCropTool } from "./useCropTool";
 import { useEditorHistory } from "./useEditorHistory";
 import { useEditorView } from "./useEditorView";
 
 const viewportSize = { width: 1440, height: 860 };
 const previewSource = { width: 2200, height: 1467 };
-const state = {
-  ...BASE_STATE, cropRect: { x: 500, y: 300, width: 300, height: 200 }, imageZoom: 1.5, imageOffsetX: 60, imageOffsetY: 30,
-};
+const state = { ...BASE_STATE, crop: { cx: 0.46, cy: 0.47, w: 0.22, h: 0.21 } };
+const ZOOM = 1.5;
 
 // Just enough of a document for a component that draws nothing.
 function stubDocument() {
@@ -51,25 +50,29 @@ function Host(props) {
 }
 function CropTool(over = {}) {
   const props = {
-    open: true, previewSource, viewportSize, editorState: state, editorStateRef: { current: state },
+    open: true, previewSource, viewportSize, editorStateRef: { current: state }, cropViewRef: { current: { zoom: ZOOM } },
     apply: () => calls.push("apply"), commitCurrent: () => calls.push("commit"),
-    record: (next) => calls.push(next), layersRef: { current: [] }, ...over,
+    record: (next, view) => calls.push({ state: next, ...view }), layersRef: { current: [] }, ...over,
   };
   act(() => root.render(<Host {...props} />));
   return result;
 }
 
 describe("commitTransform", () => {
-  it("is one step, after a wheel zoom still waiting to be one", () => {
+  const from = { state, zoom: ZOOM };
+
+  it("is one step, after a wheel pan still waiting to be one", () => {
     const patch = { quarterTurns: 1, freeAngle: 0 };
     CropTool().commitTransform(patch);
-    expect(calls).toEqual(["wheel", transformCrop(state, patch, previewSource, viewportSize)]);
+    expect(calls).toEqual(["wheel", keepTurn(from, patch, previewSource, viewportSize)]);
   });
 
-  it("starts from the state the wheel left, not from the one last rendered", () => {
-    const wheeled = { ...state, imageZoom: 2 };
-    CropTool({ editorStateRef: { current: wheeled } }).commitTransform({ flipX: true });
-    expect(calls[1].imageZoom).toBe(2);
+  it("starts from the crop and the zoom the wheel left, not from the ones last rendered", () => {
+    const wheeled = { ...state, crop: { ...state.crop, cx: 0.6 } };
+    const patch = { flipX: true };
+    CropTool({ editorStateRef: { current: wheeled }, cropViewRef: { current: { zoom: 2 } } }).commitTransform(patch);
+    expect(calls[1]).toEqual(keepTurn({ state: wheeled, zoom: 2 }, patch, previewSource, viewportSize));
+    expect([calls[1].zoom, calls[1].state.crop.cx]).toEqual([2, 0.4]);
   });
 
   it("puts the crop back to a centred one when the photo has a layer, which does not follow a turn yet", () => {
@@ -77,8 +80,8 @@ describe("commitTransform", () => {
       calls.length = 0;
       const patch = { quarterTurns: 1, freeAngle: 0 };
       CropTool({ layersRef: { current: [layer] } }).commitTransform(patch);
-      expect(calls).toEqual(["wheel", centreCrop(state, patch, previewSource, viewportSize)]);
-      expect(calls[1]).not.toEqual(transformCrop(state, patch, previewSource, viewportSize));
+      expect(calls).toEqual(["wheel", centreTurn(from, patch, previewSource, viewportSize)]);
+      expect(calls[1]).not.toEqual(keepTurn(from, patch, previewSource, viewportSize));
     }
   });
 
@@ -90,20 +93,20 @@ describe("commitTransform", () => {
 
 // On the editor's own history, with the hooks as the editor calls them.
 const transformed = { ...previewSource };
-function Editor({ open }) {
-  const history = useEditorHistory(useEditorView());
-  const { editorState, editorStateRef, apply, record, mapHistory, layersRef } = history;
-  const placement = getBasePlacement(viewportSize, transformed);
+function Editor({ open, size = viewportSize }) {
+  const view = useEditorView();
+  const history = useEditorHistory(view);
+  const { editorStateRef, apply, record, layersRef } = history;
   const crop = useCropTool({
-    open, previewSource, transformedPreview: transformed, viewportSize, placement,
-    imageRect: getImageRect(editorState, transformed, placement), viewportRef: { current: null },
-    editorState, editorStateRef, pointFromClient: (x, y) => ({ x, y }), apply, record, mapHistory, layersRef,
+    open, previewSource, transformedPreview: transformed, viewportSize: size, placement: getBasePlacement(size, transformed),
+    viewportRef: { current: null }, editorStateRef, cropViewRef: view.cropViewRef, setCropView: view.setCropView,
+    pointFromClient: (x, y) => ({ x, y }), apply, record, layersRef,
     commitCurrent: () => {
       calls.push("commit");
       history.commitCurrent();
     },
   });
-  result = { ...crop, ...history };
+  result = { ...crop, ...history, ...view };
   return null;
 }
 const pointer = (x, y) => ({ pointerId: 1, clientX: x, clientY: y, currentTarget: {}, preventDefault() {}, stopPropagation() {} });
@@ -117,7 +120,7 @@ for (const mode of ["plain", "StrictMode"]) {
     // A photo just opened, as the editor seeds it.
     const seed = (patch) => act(() => {
       result.syncHistory([], -1);
-      result.record({ ...state, ...patch });
+      result.record({ ...state, ...patch }, { zoom: ZOOM });
     });
     const now = () => ({
       edit: result.editorStateRef.current, shown: result.editorState, length: result.history.length, index: result.historyIndex,
@@ -173,7 +176,7 @@ for (const mode of ["plain", "StrictMode"]) {
       show(false);
       show(true);
       seed({});
-      act(() => result.record({ ...state, imageOffsetX: 40 }));
+      act(() => result.record({ ...state, flipY: true }));
       act(() => result.undo());
       const before = now();
       calls.length = 0;
@@ -199,64 +202,179 @@ for (const mode of ["plain", "StrictMode"]) {
   });
 }
 
-// The same with a stage of `size`. The browser may paint between a commit and its
-// passive effects: what the edit is by the first of those is what can be seen.
-let seen; // the part of the photo the crop keeps on each stage
-let renders; // and in each render, with whether the crop is said to be in its place
-function Stage({ size }) {
-  const { editorState, editorStateRef, apply, record, mapHistory, layersRef, commitCurrent } = useEditorHistory(useEditorView());
-  const placement = useMemo(() => getBasePlacement(size, transformed), [size]);
-  const keeps = (edit) => edit.cropRect && getNormalizedCrop(edit, getImageRect(edit, transformed, placement));
-  useEffect(() => { seen.push(keeps(editorStateRef.current)); }, [size]); // eslint-disable-line react-hooks/exhaustive-deps
-  const { cropPlaced } = useCropTool({
-    open: true, previewSource, transformedPreview: transformed, viewportSize: size, placement,
-    imageRect: getImageRect(editorState, transformed, placement), viewportRef: { current: null },
-    editorState, editorStateRef, pointFromClient: (x, y) => ({ x, y }), apply, record, mapHistory, layersRef, commitCurrent,
+for (const mode of ["plain", "StrictMode"]) {
+  const show = (size) => act(() => {
+    const editor = <Editor open size={size} />;
+    root.render(mode === "StrictMode" ? <StrictMode>{editor}</StrictMode> : editor);
   });
-  result = { record, editorState, editorStateRef, keeps };
-  renders.push({ cropPlaced, kept: keeps(editorState) });
-  return null;
-}
-
-describe("a stage of another size", () => {
-  const SIZES = [{ width: 1600, height: 900 }, { width: 1080, height: 720 }, { width: 1300, height: 860 }];
-  const whole = getImageRect(BASE_STATE, transformed, getBasePlacement(viewportSize, transformed));
-  const crops = {
-    "the whole photo": { cropRect: whole },
-    "a part of it": { cropRect: state.cropRect, imageZoom: 1.5, imageOffsetX: 60, imageOffsetY: 30 },
-    "a part of it, straightened": { cropRect: state.cropRect, imageZoom: 1.5, imageOffsetX: 60, imageOffsetY: 30, freeAngle: 8 },
+  const placement = getBasePlacement(viewportSize, transformed);
+  const start = editOf(state, { zoom: ZOOM });
+  // A photo opened and cropped, two steps.
+  function open(patch = {}) {
+    show(viewportSize);
+    act(() => {
+      result.syncHistory([], -1);
+      result.record(BASE_STATE, { zoom: 1 });
+    });
+    act(() => result.record({ ...state, ...patch }, { zoom: ZOOM }));
+    calls.length = 0;
+  }
+  const at = () => [result.historyIndex, result.history.length];
+  const move = (x, y) => act(() => result.handlePointerMove(pointer(x, y)));
+  const release = (x, y) => act(() => result.handlePointerEnd(pointer(x, y)));
+  const press = {
+    "a handle of the box": () => act(() => result.beginCropResize("e", pointer(800, 400))),
+    "the photo under it": () => act(() => result.beginImagePan(pointer(800, 400))),
   };
 
-  for (const mode of ["plain", "StrictMode"]) {
-    for (const [name, crop] of Object.entries(crops)) {
-      it(`has ${name} in the crop before anything of it is seen (${mode})`, () => {
-        const show = (size) => act(() => {
-          const stage = <Stage size={size} />;
-          root.render(mode === "StrictMode" ? <StrictMode>{stage}</StrictMode> : stage);
-        });
-        seen = [];
-        renders = [];
-        show(viewportSize);
-        act(() => result.record({ ...BASE_STATE, ...crop }));
-        const kept = result.keeps(result.editorState);
-        for (const size of SIZES) {
-          seen = [];
-          renders = [];
-          show(size);
-          expect(seen).toHaveLength(1);
-          // What is drawn while rendering goes by it: the crop it renders is the crop,
-          // or it says so.
-          expect(renders[0].cropPlaced, `${size.width}`).toBe(false);
-          expect(renders.at(-1).cropPlaced).toBe(true);
-          for (const { cropPlaced, kept: now } of renders) {
-            const off = Math.max(...["x", "y", "width", "height"].map((side) => Math.abs(now[side] - kept[side])));
-            if (cropPlaced) expect(off, `${size.width}`).toBeLessThan(1e-9);
-          }
-          for (const now of [seen[0], result.keeps(result.editorState)]) {
-            for (const side of ["x", "y", "width", "height"]) expect(now[side], `${size.width}: ${side}`).toBeCloseTo(kept[side], 9);
-          }
+  describe(`a drag (${mode})`, () => {
+    it("is the gesture from where it began, at every move", () => {
+      open();
+      press["the photo under it"]();
+      for (const [x, y] of [[830, 380], [700, 500], [803, 402]]) {
+        move(x, y);
+        expect(result.editorState.crop).toEqual(panCrop(start, x - 800, y - 400, transformed, placement).crop);
+        expect(result.cropView.zoom).toBe(ZOOM);
+      }
+      release(803, 402);
+      expect(at()).toEqual([2, 3]);
+      const edit = editOf(result.editorStateRef.current, result.cropViewRef.current);
+      press["a handle of the box"]();
+      for (const x of [820, 1300, 760]) {
+        move(x, 400);
+        const to = resizeCrop(edit, "e", { x, y: 400 }, "free", transformed, placement);
+        expect(result.editorState.crop).toEqual(to.crop);
+        expect(result.cropView.zoom).toBe(to.zoom);
+      }
+      release(760, 400);
+      expect(at()).toEqual([3, 4]);
+    });
+
+    it("pressed and let go of is no step, and the edit as it was", () => {
+      for (const begin of Object.values(press)) {
+        open();
+        const before = result.editorStateRef.current;
+        begin();
+        release(800, 400);
+        expect(result.editorStateRef.current).toBe(before);
+        expect([at(), calls]).toEqual([[1, 2], []]);
+      }
+      // Moved and moved back, too: to the bit.
+      open();
+      press["the photo under it"]();
+      move(900, 300);
+      move(800, 400);
+      release(800, 400);
+      expect([at(), calls, result.editorState]).toEqual([[1, 2], [], state]);
+    });
+
+    it("undone in the middle of it and let go of: the steps there were, and the redo", () => {
+      for (const begin of Object.values(press)) {
+        for (const moved of [false, true]) {
+          open();
+          begin();
+          if (moved) move(830, 380);
+          act(() => result.undo());
+          release(830, 380);
+          expect(at()).toEqual([0, 2]);
+          expect(stateEquals(result.editorState, BASE_STATE)).toBe(true);
+          act(() => result.redo());
+          expect([at(), result.editorState, result.cropView]).toEqual([[1, 2], state, { zoom: ZOOM }]);
         }
+      }
+    });
+
+    it("goes on in a window made another size, by what the pointer says in that one", () => {
+      const other = { width: 1080, height: 720 };
+      const there = getBasePlacement(other, transformed);
+      open();
+      press["the photo under it"]();
+      move(830, 380);
+      const before = result.editorStateRef.current;
+      show(other);
+      expect(result.editorStateRef.current).toBe(before);
+      move(840, 390);
+      expect(result.editorState.crop).toEqual(panCrop(start, 40, -10, transformed, there).crop);
+      release(840, 390);
+      expect(at()).toEqual([2, 3]);
+
+      const edit = editOf(result.editorStateRef.current, result.cropViewRef.current);
+      press["a handle of the box"]();
+      show(viewportSize);
+      move(850, 400);
+      const to = resizeCrop(edit, "e", { x: 850, y: 400 }, "free", transformed, placement);
+      expect([result.editorState.crop, result.cropView.zoom]).toEqual([to.crop, to.zoom]);
+    });
+  });
+
+  describe(`a window made another size (${mode})`, () => {
+    const SIZES = [{ width: 1600, height: 900 }, { width: 1080, height: 720 }, { width: 390, height: 700 }];
+
+    for (const [name, patch] of Object.entries({
+      "the whole photo": { crop: BASE_STATE.crop, flipX: true }, "a part of it": {}, "a part of it, straightened": { freeAngle: 8 },
+    })) {
+      it(`changes nothing of the edit, its steps or its zoom: ${name}`, () => {
+        open(patch);
+        act(() => result.undo());
+        const { editorStateRef: { current: edit }, historyRef: { current: steps }, cropViewRef: { current: view } } = result;
+        for (const size of SIZES) {
+          show(size);
+          expect(result.editorStateRef.current).toBe(edit);
+          expect(result.historyRef.current).toBe(steps);
+          expect(result.cropViewRef.current).toBe(view);
+        }
+        act(() => result.commitCurrent());
+        expect(at()).toEqual([0, 2]);
+        act(() => result.redo());
+        expect([result.editorState, result.cropView]).toEqual([{ ...state, ...patch }, { zoom: ZOOM }]);
       });
     }
-  }
+  });
+
+  describe(`the panel (${mode})`, () => {
+    it("the ratio is one step, and none when it has it already", () => {
+      for (const freeAngle of [0, 6]) {
+        open({ crop: { ...state.crop, cx: 0.5, cy: 0.5 }, freeAngle });
+        act(() => result.commitAspect("1:1"));
+        expect(at()).toEqual([2, 3]);
+        const { editorStateRef: { current: edit }, cropViewRef: { current: view } } = result;
+        expect((edit.crop.w * transformed.width) / (edit.crop.h * transformed.height)).toBeCloseTo(1, 9);
+        expect(edit).toMatchObject({ aspectKey: "1:1", freeAngle });
+        // Zoomed in on it: that stays too.
+        act(() => result.setCropView({ zoom: view.zoom * 1.2 }));
+        for (let i = 0; i < 3; i++) act(() => result.commitAspect("1:1"));
+        expect([at(), result.editorState, result.cropView.zoom]).toEqual([[2, 3], edit, view.zoom * 1.2]);
+      }
+    });
+
+    it("the zoom slider and the ruler are live, and from where they are, not from where they began", () => {
+      open();
+      act(() => result.updateZoom(2));
+      act(() => result.updateZoom(3));
+      let to = zoomCrop(zoomCrop(start, 2, transformed), 3, transformed);
+      expect([result.editorState.crop, result.cropView.zoom]).toEqual([to.crop, to.zoom]);
+      expect(at()).toEqual([1, 2]);
+      act(() => result.beginAngleDrag());
+      act(() => result.updateAngle(10));
+      act(() => result.updateAngle(4));
+      to = straighten(straighten(to, 10, transformed), 4, transformed);
+      expect(result.editorState).toMatchObject({ crop: to.crop, freeAngle: 4 });
+      expect(result.cropView.zoom).toBe(to.zoom);
+      act(() => result.endAngleDrag());
+      expect(at()).toEqual([2, 3]);
+    });
+  });
+}
+
+it("waits for a stage: there is none to put a crop on before it is measured", () => {
+  const tool = CropTool({ transformedPreview: transformed, placement: null, pointFromClient: () => ({ x: 0, y: 0 }) });
+  act(() => {
+    tool.beginImagePan(pointer(0, 0));
+    tool.handlePointerMove(pointer(9, 9));
+    tool.handlePointerEnd(pointer(9, 9));
+    tool.updateZoom(2);
+    tool.updateAngle(2);
+    tool.commitAspect("1:1");
+  });
+  expect(calls).toEqual([]);
 });

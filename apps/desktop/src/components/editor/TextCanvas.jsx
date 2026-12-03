@@ -312,9 +312,8 @@ export default function TextCanvas({
   // The masks of the layers behind something, as data URLs, by position and by
   // where the depth goes: not the view's pan and zoom, which move and stretch a
   // mask with its wrapper. Least recently used first, and the last few are kept:
-  // while the window is resized every other render has the crop box of the size
-  // before, and an undo goes back to the mask there was. The dep list IS what they
-  // are of: a fresh Map whenever any of it changes, nothing read inside, hence the
+  // an undo goes back to the mask there was. The dep list IS what they are of: a
+  // fresh Map whenever any of it changes, nothing read inside, hence the
   // "unnecessary dependency" opt-out.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const maskUrls = useMemo(() => new Map(), [depthField, depthFeather]);

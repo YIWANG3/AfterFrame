@@ -146,9 +146,8 @@ function finalParts(layers, { canvas, frames, docOf, blobs, env, layoutShort = I
  *   layout: resolveArtboard's. Without it only the transition's form can be read,
  *     at once: no template to lay out, no text to measure
  * @returns {{ state, normalizedCrop, layers, depth: { feather } }}
- *   state: BASE_STATE but for cropRect, the zoom and the offsets, which are
- *   screen pixels. Its crop is the document's; normalizedCrop is the same box by
- *   its corner, null when it is all of the photo
+ *   state: all of BASE_STATE. normalizedCrop is its crop by the corner, null when
+ *   it is all of the photo
  */
 export function legacyFromDoc(doc, { s1, blobs, layout = null }) {
   const [board] = doc.artboards;

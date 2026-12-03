@@ -1,5 +1,6 @@
-// The editor's transform state — the snapshot that crop/rotate/flip/zoom edits
-// mutate and that the undo/redo history stores. Kept as a plain, cloneable
+// The editor's transform state — the snapshot that crop/rotate/flip edits mutate
+// and that the undo/redo history stores. Nothing of the window is in it: how the
+// edit is looked at is useEditorView's. Kept as a plain, cloneable
 // object with value-equality helpers. Extracted from EditorOverlay (Phase 1b).
 
 export const BASE_STATE = {
@@ -9,13 +10,8 @@ export const BASE_STATE = {
   flipX: false,
   flipY: false,
   // The crop box, its centre and size as fractions of the turned photo
-  // (geometry.crop of shared/editGeometry.mjs). The crop tool does not keep it
-  // up yet: it goes by the box, the zoom and the pan in screen pixels, below.
+  // (geometry.crop of shared/editGeometry.mjs).
   crop: { cx: 0.5, cy: 0.5, w: 1, h: 1 },
-  cropRect: null,
-  imageZoom: 1,
-  imageOffsetX: 0,
-  imageOffsetY: 0,
   // Canvas expansion: the (cropped) photo becomes a sub-rect of an output
   // canvas padded by `pad` (fractions of the content short edge), filled with
   // `bg`, with an optional `scrim` gradient over the photo (overlay presets).
@@ -168,7 +164,6 @@ export function cloneState(state) {
   return {
     ...state,
     crop: { ...(state.crop || BASE_STATE.crop) },
-    cropRect: state.cropRect ? { ...state.cropRect } : null,
     canvas: cloneCanvas(state.canvas),
     split: cloneSplit(state.split),
     lut: state.lut ? { ...state.lut } : null,
@@ -183,10 +178,6 @@ export function stateEquals(a, b) {
     a.flipX === b.flipX &&
     a.flipY === b.flipY &&
     cropEquals(a.crop, b.crop) &&
-    a.imageZoom === b.imageZoom &&
-    a.imageOffsetX === b.imageOffsetX &&
-    a.imageOffsetY === b.imageOffsetY &&
-    rectEquals(a.cropRect, b.cropRect) &&
     canvasEquals(a.canvas, b.canvas) &&
     splitEquals(a.split, b.split) &&
     lutEquals(a.lut, b.lut)

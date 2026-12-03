@@ -1,195 +1,93 @@
-// Crop / transform tool. Owns the pointer-interaction state (resize / rotate /
-// pan handles, straighten-ruler drag) and the commit operations (aspect ratio,
-// quarter-turn / flip, free angle). Extracted from EditorOverlay (Phase 3a).
+// Crop / transform tool. Owns the pointer-interaction state (resize / pan
+// handles, straighten-ruler drag) and the commit operations (aspect ratio,
+// quarter-turn / flip, free angle, zoom). What a gesture does to the crop is
+// cropGestures.js's: here it is made to start, and become a step of the history.
 //
 // Reads the viewport geometry + transform history it operates on, and returns
 // the pointer/commit handlers the crop UI wires up. It owns `activeInteraction`
 // (drives cursor), `pointerStateRef` (in-flight drag), and `angleDragStartRef`.
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
-  getAspectRatio, createCenteredCrop, symmetricResize, MIN_FREE_ANGLE, MAX_FREE_ANGLE,
-} from "../cropMath";
-import {
-  clampImagePlacement, getMinZoomForCrop, MIN_IMAGE_ZOOM, MAX_IMAGE_ZOOM,
-} from "../imageMath";
+  aspectCrop, centreTurn, editOf, keepTurn, panCrop, resizeCrop, straighten, zoomCrop,
+} from "./cropGestures";
 import { cloneState, stateEquals } from "./editorStateModel";
 import { useViewportWheel } from "./useViewportWheel";
-import { rebaseViewport } from "./rebaseViewport";
-import { centreCrop, transformCrop } from "./transformCrop";
-import { clamp } from "../../../utils/math";
 
 export function useCropTool({
-  open, previewSource, transformedPreview, viewportSize, placement, imageRect,
-  viewportRef, editorState, editorStateRef, pointFromClient,
-  apply, record, commitCurrent, mapHistory, layersRef, view,
+  open, previewSource, transformedPreview, viewportSize, placement,
+  viewportRef, editorStateRef, cropViewRef, setCropView, pointFromClient,
+  apply, record, commitCurrent, layersRef, view,
 }) {
   const pointerStateRef = useRef(null);
   const angleDragStartRef = useRef(null);
   const [activeInteraction, setActiveInteraction] = useState(null);
-  const cropRect = editorState.cropRect;
-  // The stage the crop is in stage pixels of (the remap below). By value: what makes
-  // the placement may make it anew with nothing changed.
-  const stage = placement ? [placement.fitScale, placement.centerX, placement.centerY].join() : null;
-  const [placedIn, setPlacedIn] = useState(stage);
 
-  function commitAspect(nextAspectKey) {
-    if (!transformedPreview || !imageRect || !editorStateRef.current.cropRect) return;
-    const aspect = getAspectRatio(nextAspectKey, imageRect.width / imageRect.height);
-    const cx = editorStateRef.current.cropRect.x + editorStateRef.current.cropRect.width / 2;
-    const cy = editorStateRef.current.cropRect.y + editorStateRef.current.cropRect.height / 2;
-    const nextCrop = createCenteredCrop(imageRect.width, imageRect.height, aspect, cx, cy);
-    const next = clampImagePlacement(
-      { ...editorStateRef.current, aspectKey: nextAspectKey, cropRect: nextCrop },
-      transformedPreview,
-      placement,
-    );
-    record(next);
+  const currentEdit = () => editOf(editorStateRef.current, cropViewRef.current);
+  // What a gesture came to, in the rest of the state it goes with.
+  const put = (write, state, { crop, zoom, angle }) => write({ ...state, crop, freeAngle: angle }, { zoom });
+
+  function commitAspect(aspectKey) {
+    if (!transformedPreview || !placement) return;
+    put(record, { ...editorStateRef.current, aspectKey }, aspectCrop(currentEdit(), aspectKey, transformedPreview));
   }
 
   function commitTransform(patch) {
     if (!previewSource) return;
-    flushWheelCommit(); // a pending wheel zoom, which the turn keeps, is its own step (F8)
+    flushWheelCommit(); // a pending wheel pan, which the turn keeps, is its own step (F8)
     // Layers do not follow a turn yet, so with any on the photo the crop is put
-    // back to a centred one (centreCrop says why); without, it is kept.
-    const turned = layersRef.current.length ? centreCrop : transformCrop;
-    record(turned(editorStateRef.current, patch, previewSource, viewportSize));
+    // back to a centred one (centreTurn says why); without, it is kept.
+    const turned = layersRef.current.length ? centreTurn : keepTurn;
+    const { state, zoom } = turned(
+      { state: editorStateRef.current, zoom: cropViewRef.current.zoom }, patch, previewSource, viewportSize,
+    );
+    record(state, { zoom });
+  }
+
+  // A drag, from the state it begins in: a window made another size in the middle of
+  // it changes where that is on screen, and nothing of it.
+  function beginDrag(event, mode, more) {
+    event.preventDefault();
+    if (!placement) return;
+    cancelWheelCommit(); // don't let a pending wheel commit fire mid-drag (F8)
+    pointerStateRef.current = {
+      mode,
+      pointerId: event.pointerId,
+      state: cloneState(editorStateRef.current),
+      edit: currentEdit(),
+      ...more,
+    };
+    setActiveInteraction(mode);
+    event.currentTarget.setPointerCapture?.(event.pointerId);
   }
 
   function beginCropResize(handle, event) {
-    event.preventDefault();
     event.stopPropagation();
-    if (!cropRect) return;
-    cancelWheelCommit(); // don't let a pending wheel commit fire mid-drag (F8)
-    pointerStateRef.current = {
-      mode: "crop-resize",
-      handle,
-      pointerId: event.pointerId,
-      startState: cloneState(editorStateRef.current),
-    };
-    setActiveInteraction("crop-resize");
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-  }
-
-  function beginRotate(event) {
-    event.preventDefault();
-    event.stopPropagation();
-    if (!cropRect) return;
-    cancelWheelCommit(); // F8
-    const point = pointFromClient(event.clientX, event.clientY);
-    const center = { x: cropRect.x + cropRect.width / 2, y: cropRect.y + cropRect.height / 2 };
-    pointerStateRef.current = {
-      mode: "rotate",
-      pointerId: event.pointerId,
-      startState: cloneState(editorStateRef.current),
-      startAngle: Math.atan2(point.y - center.y, point.x - center.x),
-    };
-    setActiveInteraction("rotate");
-    event.currentTarget.setPointerCapture?.(event.pointerId);
+    beginDrag(event, "crop-resize", { handle });
   }
 
   function beginImagePan(event) {
-    event.preventDefault();
-    if (!imageRect || !cropRect) return;
-    cancelWheelCommit(); // F8
-    const point = pointFromClient(event.clientX, event.clientY);
-    pointerStateRef.current = {
-      mode: "image-pan",
-      pointerId: event.pointerId,
-      startPoint: point,
-      startState: cloneState(editorStateRef.current),
-    };
-    setActiveInteraction("image-pan");
-    event.currentTarget.setPointerCapture?.(event.pointerId);
+    beginDrag(event, "image-pan", { point: pointFromClient(event.clientX, event.clientY) });
   }
 
   function handlePointerMove(event) {
-    const active = pointerStateRef.current;
-    if (!active || active.pointerId !== event.pointerId || !transformedPreview || !placement) return;
+    const drag = pointerStateRef.current;
+    if (!drag || drag.pointerId !== event.pointerId || !placement) return;
     const point = pointFromClient(event.clientX, event.clientY);
-
-    if (active.mode === "image-pan") {
-      const next = clampImagePlacement(
-        {
-          ...active.startState,
-          imageOffsetX: active.startState.imageOffsetX + (point.x - active.startPoint.x),
-          imageOffsetY: active.startState.imageOffsetY + (point.y - active.startPoint.y),
-        },
-        transformedPreview,
-        placement,
-      );
-      apply(next);
-      return;
-    }
-
-    if (active.mode === "rotate") {
-      const center = {
-        x: active.startState.cropRect.x + active.startState.cropRect.width / 2,
-        y: active.startState.cropRect.y + active.startState.cropRect.height / 2,
-      };
-      const currentAngle = Math.atan2(point.y - center.y, point.x - center.x);
-      const deltaDegrees = ((currentAngle - active.startAngle) * 180) / Math.PI;
-      // Re-clamp: the crop box's rotated extent must stay inside the photo,
-      // so a steeper angle zooms the photo in (Photos-style straighten).
-      apply(clampImagePlacement({
-        ...active.startState,
-        freeAngle: clamp(active.startState.freeAngle + deltaDegrees, MIN_FREE_ANGLE, MAX_FREE_ANGLE),
-      }, transformedPreview, placement));
-      return;
-    }
-
-    const nextCrop = symmetricResize(
-      active.startState.cropRect,
-      active.handle,
-      point,
-      getAspectRatio(active.startState.aspectKey, active.startState.cropRect.width / active.startState.cropRect.height),
-    );
-
-    const w = nextCrop.width;
-    const h = nextCrop.height;
-    const w0 = active.startState.cropRect.width;
-    const h0 = active.startState.cropRect.height;
-
-    // Check if the new crop forces the image to zoom in
-    const minZ = getMinZoomForCrop(nextCrop, transformedPreview, placement, editorStateRef.current.freeAngle);
-    const nextZ = clamp(Math.max(active.startState.imageZoom, minZ), MIN_IMAGE_ZOOM, MAX_IMAGE_ZOOM);
-    const factor = nextZ / active.startState.imageZoom;
-
-    // Keep the anchored corner/edge glued to the image pixel
-    let dx = 0;
-    let dy = 0;
-    if (active.handle.includes("w")) dx = (w - factor * w0) / 2;
-    if (active.handle.includes("e")) dx = (factor * w0 - w) / 2;
-    if (active.handle.includes("n")) dy = (h - factor * h0) / 2;
-    if (active.handle.includes("s")) dy = (factor * h0 - h) / 2;
-
-    const next = clampImagePlacement(
-      {
-        ...active.startState,
-        imageZoom: nextZ,
-        cropRect: nextCrop,
-        imageOffsetX: active.startState.imageOffsetX * factor + dx,
-        imageOffsetY: active.startState.imageOffsetY * factor + dy,
-      },
-      transformedPreview,
-      placement,
-    );
-    apply(next);
+    put(apply, drag.state, drag.mode === "image-pan"
+      ? panCrop(drag.edit, point.x - drag.point.x, point.y - drag.point.y, transformedPreview, placement)
+      : resizeCrop(drag.edit, drag.handle, point, drag.state.aspectKey, transformedPreview, placement));
   }
 
   function handlePointerEnd(event) {
-    const active = pointerStateRef.current;
-    if (!active || active.pointerId !== event.pointerId) return;
+    const drag = pointerStateRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
     pointerStateRef.current = null;
     setActiveInteraction(null);
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
-    if (JSON.stringify(active.startState) !== JSON.stringify(editorStateRef.current)) {
-      commitCurrent();
-    } else {
-      apply(active.startState);
-    }
+    if (!stateEquals(drag.state, editorStateRef.current)) commitCurrent();
   }
 
   // The end of a drag does not get here once the editor is closed, or in Split,
@@ -209,67 +107,20 @@ export function useCropTool({
     transformedPreview,
     placement,
     editorStateRef,
+    cropViewRef,
+    setCropView,
     applyState: apply,
     commitState: commitCurrent,
     view,
   });
 
-  // Crop geometry lives in stage pixels, so a placement change (window resize,
-  // late first measurement) must REMAP it — scale crop + pan offsets around the
-  // old/new stage centers — before the usual clamp. Without this the photo
-  // refits but the crop veil stays at its old pixels. A transformed preview
-  // change is different: commitTransform (or undo/redo) already supplies the
-  // crop in that preview's coordinate space. Remapping it again crops away
-  // part of the image on a quarter turn.
-  // Before the paint: the old stage's crop would be seen on the new one as
-  // another crop. But not before what is drawn by it is, in layout effects that come
-  // before this one: that goes by cropPlaced.
-  const prevGeometryRef = useRef({ placement, preview: transformedPreview, viewport: viewportSize });
-  useLayoutEffect(() => {
-    setPlacedIn(stage);
-    const { placement: prev, preview: prevPreview, viewport: prevViewport } = prevGeometryRef.current;
-    prevGeometryRef.current = { placement, preview: transformedPreview, viewport: viewportSize };
-    if (!transformedPreview || !placement || !editorStateRef.current.cropRect) return;
-    if (prevViewport.width > 0 && prevViewport.height > 0
-      && (prevViewport.width !== viewportSize.width || prevViewport.height !== viewportSize.height)) {
-      mapHistory((snapshot) => rebaseViewport(snapshot, previewSource, prevViewport, viewportSize));
-    }
-    let state = editorStateRef.current;
-    if (
-      prevPreview === transformedPreview && prev && prev !== placement
-      && prevViewport.width > 0 && prevViewport.height > 0
-      && prev.fitScale > 0 && Number.isFinite(placement.fitScale)
-      && (prev.fitScale !== placement.fitScale || prev.centerX !== placement.centerX || prev.centerY !== placement.centerY)
-    ) {
-      const s = placement.fitScale / prev.fitScale;
-      const r = state.cropRect;
-      state = {
-        ...state,
-        cropRect: {
-          x: placement.centerX + (r.x - prev.centerX) * s,
-          y: placement.centerY + (r.y - prev.centerY) * s,
-          width: r.width * s,
-          height: r.height * s,
-        },
-        imageOffsetX: state.imageOffsetX * s,
-        imageOffsetY: state.imageOffsetY * s,
-      };
-    }
-    const clamped = clampImagePlacement(state, transformedPreview, placement);
-    if (!stateEquals(clamped, editorStateRef.current)) {
-      apply(clamped);
-    }
-  }, [transformedPreview, placement]); // eslint-disable-line react-hooks/exhaustive-deps
-
   function beginAngleDrag() {
     angleDragStartRef.current = cloneState(editorStateRef.current);
   }
 
-  function updateAngle(nextAngle) {
-    apply(clampImagePlacement({
-      ...editorStateRef.current,
-      freeAngle: clamp(nextAngle, MIN_FREE_ANGLE, MAX_FREE_ANGLE),
-    }, transformedPreview, placement));
+  function updateAngle(angle) {
+    if (!placement) return;
+    put(apply, editorStateRef.current, straighten(currentEdit(), angle, transformedPreview));
   }
 
   function endAngleDrag() {
@@ -280,15 +131,19 @@ export function useCropTool({
     angleDragStartRef.current = null;
   }
 
+  // The crop panel's zoom slider, live: its release is the caller's to record.
+  function updateZoom(zoom) {
+    if (!placement) return;
+    put(apply, editorStateRef.current, zoomCrop(currentEdit(), zoom, transformedPreview));
+  }
+
   return {
     activeInteraction,
-    // Whether the crop is in the pixels of the stage it is rendered on: not in the one
-    // render in which the stage has changed and the crop has not been put into it.
-    cropPlaced: placedIn === stage,
     commitAspect, commitTransform,
-    beginCropResize, beginRotate, beginImagePan,
+    beginCropResize, beginImagePan,
     handlePointerMove, handlePointerEnd,
     beginAngleDrag, updateAngle, endAngleDrag,
+    updateZoom,
     flushWheelCommit, cancelWheelCommit,
   };
 }

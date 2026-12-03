@@ -6,6 +6,7 @@ import {
   getOutputView, getStageBounds, IDENTITY_VIEW_TRANSFORM, MAX_IMAGE_ZOOM, outputShapeEquals, transformOutputView,
 } from "../imageMath";
 import { clamp } from "../../../utils/math";
+import { screenCrop } from "./cropGestures";
 
 //   workspace  the whole photo under the crop box (Crop)
 //   split      the whole photo under the split region
@@ -39,6 +40,21 @@ export function showsFrame(kind, canvas) {
   return kind === "artboard" && canvasActive(canvas);
 }
 
+// The zoom of the crop tool's view, as the kind goes by it. The output has none but
+// the view transform's, so it stays as large on screen whatever an undo makes of this
+// one; the whole photo is as the crop tool has it.
+export function zoomFor(kind, cropZoom) {
+  return isWindowView(kind) ? 1 : cropZoom;
+}
+
+// The edit on the stage at that zoom, before the view transform: the crop box, the
+// photo under it, and the two in their margins (imageMath.getOutputView).
+export function placeEdit({ crop, freeAngle, canvas }, zoom, preview, placement) {
+  const px = screenCrop({ crop, zoom, angle: freeAngle }, preview, placement);
+  const on = { cropRect: px.cropRect, imageRect: getImageRect(px, preview, placement) };
+  return { ...on, outputView: getOutputView(canvas, preview, getNormalizedCrop({ crop, freeAngle }), on) };
+}
+
 // The output view as the kind shows it, before the view transform; `rect` is what
 // is shown: the output, the whole photo.
 export function baseViewFor(kind, outputView) {
@@ -55,23 +71,15 @@ export function screenViewFor(kind, baseView, transform) {
 // `geometry`: { transformedPreview, viewportSize, placement }.
 export function fitTransformFor(kind, state, { transformedPreview, viewportSize, placement }) {
   if (!isWindowView(kind) || !transformedPreview || !viewportSize || !placement) return IDENTITY_VIEW_TRANSFORM;
-  const imageRect = getImageRect(state, transformedPreview, placement);
-  const outputView = getOutputView(state, transformedPreview, getNormalizedCrop(state, imageRect), imageRect);
-  return fitViewTransformToStage(baseViewFor(kind, outputView)?.rect, viewportSize, placement);
+  const { outputView } = placeEdit(state, zoomFor(kind), transformedPreview, placement);
+  return fitViewTransformToStage(baseViewFor(kind, outputView).rect, viewportSize, placement);
 }
 
-// The view transform once an undo or redo has put `after` in place of `before`.
-// `fitFor(state)`: the one that fits the state. Another shape is fitted. So is the
-// same shape where the view was the fit, with its pan kept: a wheel zoom made in
-// the crop tool, before that fit, has the box at another size. One made in this
-// view since is not folded into it: the view stays, and undo takes the zoom back.
+// The view transform once an undo or redo has put `after` in place of `before`:
+// `fitFor(state)`, the one that fits the state, for an output of another shape.
+// Otherwise the view stays as it is.
 export function viewAfterStep(view, before, after, fitFor) {
-  const to = fitFor(after);
-  if (!outputShapeEquals(before, after)) return to;
-  const from = fitFor(before);
-  if (Math.abs(view.scale / from.scale - 1) > 1e-6) return view;
-  if (from.scale === to.scale && from.x === to.x && from.y === to.y) return view;
-  return { scale: to.scale, x: to.x + (view.x - from.x), y: to.y + (view.y - from.y) };
+  return outputShapeEquals(before, after) ? view : fitFor(after);
 }
 
 // How much of the picture must remain in sight when the view is moved: keeps a
@@ -92,9 +100,9 @@ export function clampViewPan(transform, rect, viewport) {
   };
 }
 
-// The view transform as it is shown, the pan held to what the picture is now: the
-// wheel makes the crop box smaller in every tool, about its own middle, and one
-// panned to the edge would leave by it. It is only shown so: zoomed in again, the
+// The view transform as it is shown, the pan held to the size the picture has now:
+// the wheel zooms about the middle of what the crop keeps, and out from a picture
+// panned to the edge it would leave by it. It is only shown so: zoomed in again, the
 // picture is back where it was.
 export function shownTransformFor(kind, transform, baseView, viewport) {
   return movesView(kind) ? clampViewPan(transform, baseView?.rect, viewport) : transform;
@@ -108,26 +116,26 @@ export function panViewBy(transform, dx, dy, { rect, viewport }) {
 }
 
 // How far the view zooms out: until the picture's short side is this, which is as
-// small as a wheel makes the crop box (useViewportWheel).
+// small as a wheel makes the crop box (cropGestures.wheelZoom).
 const VIEW_MIN_SIDE = 48;
 
-// `transform` zoomed by `factor` about the middle of the stage (`placement`), from
-// where it is shown too; `fitScale` is the scale that fits the picture: the view goes
-// as far in from there as the crop tool does from the whole photo.
-export function zoomViewBy(transform, factor, { rect, viewport, placement, fitScale }) {
+// How far it zooms in: until the picture is 20 times as large as it is fitted. For
+// the whole photo that is as far as the crop tool goes, whose zoom it has already.
+export function maxScaleFor(kind, fitScale, cropZoom) {
+  return (fitScale * MAX_IMAGE_ZOOM) / zoomFor(kind, cropZoom);
+}
+
+// `transform` zoomed by `factor` about the middle of what the crop keeps, which is
+// that of the stage (`placement`) before it. `rect` is the picture before it.
+export function zoomViewBy(transform, factor, { rect, placement, maxScale }) {
   if (!rect || !placement) return transform;
   const smallest = VIEW_MIN_SIDE / Math.min(rect.width, rect.height);
   const scale = clamp(
     transform.scale * factor,
     Math.min(transform.scale, smallest),
-    Math.max(transform.scale, fitScale * MAX_IMAGE_ZOOM),
+    Math.max(transform.scale, maxScale),
   );
   if (scale === transform.scale) return transform;
-  const from = clampViewPan(transform, rect, viewport);
-  const k = scale / from.scale;
-  return clampViewPan({
-    scale,
-    x: placement.centerX + (from.x - placement.centerX) * k,
-    y: placement.centerY + (from.y - placement.centerY) * k,
-  }, rect, viewport);
+  const by = transform.scale - scale;
+  return { scale, x: transform.x + placement.centerX * by, y: transform.y + placement.centerY * by };
 }

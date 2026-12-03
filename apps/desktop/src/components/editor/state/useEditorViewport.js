@@ -1,16 +1,19 @@
 // Viewport geometry for the editor. Owns the viewport element ref + its measured
 // size (ResizeObserver), and derives the base placement (how the transformed
-// preview is fitted into the viewport) and the current image rect (placement +
-// crop/zoom). Also converts client coords to viewport-relative points for
-// pointer handlers. Extracted verbatim from EditorOverlay (Phase 1c).
+// preview is fitted into the viewport) and where the crop and the photo are on it.
+// Also converts client coords to viewport-relative points for pointer handlers.
 //
 // Inputs are the cross-cutting derived values it reads: `transformedPreview`
-// (photo + rotation/flip, owned by EditorOverlay) and `editorState`.
+// (photo + rotation/flip, owned by EditorOverlay), `editorState`, and how the edit
+// is looked at: the `kind` of view (editorView.js) and the crop tool's `cropZoom`.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { getBasePlacement, getImageRect, getNormalizedCrop, getOutputView } from "../imageMath";
+import { getBasePlacement, getNormalizedCrop } from "../imageMath";
+import { placeEdit, zoomFor } from "./editorView";
 
-export function useEditorViewport({ open, transformedPreview, editorState }) {
+const NOWHERE = { cropRect: null, imageRect: null, outputView: null };
+
+export function useEditorViewport({ open, transformedPreview, editorState, kind, cropZoom }) {
   const viewportRef = useRef(null);
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
 
@@ -26,32 +29,30 @@ export function useEditorViewport({ open, transformedPreview, editorState }) {
     return () => observer.disconnect();
   }, [open]);
 
-  // Crop-space placement — deliberately pad-free so its identity is stable
-  // across border edits and pointer-drag applies (canvas margins never reflow
-  // the crop workspace).
+  // Where the whole photo is fitted: the same whatever the crop and the margins are.
+  // Nowhere until there is a photo, and a stage that has been measured.
+  const { width, height } = viewportSize;
   const placement = useMemo(
-    () => getBasePlacement(viewportSize, transformedPreview),
-    [viewportSize, transformedPreview],
+    () => (width > 0 && height > 0 ? getBasePlacement({ width, height }, transformedPreview) : null),
+    [width, height, transformedPreview],
   );
 
-  // Photo rect in crop space (crop overlay / image pan-zoom basis).
-  const imageRect = useMemo(
-    () => getImageRect(editorState, transformedPreview, placement),
-    [editorState, transformedPreview, placement],
-  );
-
-  // Crop as photo fractions, derived from the pad-free geometry above.
+  // Of the crop's numbers, not of the state: what is cut and drawn goes by it, and is
+  // not made anew for a margin or a LUT.
+  const { crop: { cx, cy, w, h }, freeAngle, canvas } = editorState;
+  const placed = !!placement;
   const normalizedCrop = useMemo(
-    () => getNormalizedCrop(editorState, imageRect),
-    [editorState, imageRect],
+    () => (placed ? getNormalizedCrop({ crop: { cx, cy, w, h }, freeAngle }) : null),
+    [placed, cx, cy, w, h, freeAngle],
   );
 
-  // Composed output view (cropped content + margins) — the basis for LAYER
-  // positioning and what Text, Frame and LUT show. The crop itself without
-  // margins.
-  const outputView = useMemo(
-    () => getOutputView(editorState, transformedPreview, normalizedCrop, imageRect),
-    [editorState, transformedPreview, normalizedCrop, imageRect],
+  // Where the crop box and the photo are on the stage, and the composed output view
+  // (cropped content + margins): the basis for LAYER positioning and what Text, Frame
+  // and LUT show. The crop itself without margins.
+  const zoom = zoomFor(kind, cropZoom);
+  const { cropRect, imageRect, outputView } = useMemo(
+    () => (placement ? placeEdit({ crop: { cx, cy, w, h }, freeAngle, canvas }, zoom, transformedPreview, placement) : NOWHERE),
+    [placement, transformedPreview, cx, cy, w, h, freeAngle, canvas, zoom],
   );
 
   function pointFromClient(clientX, clientY) {
@@ -64,5 +65,5 @@ export function useEditorViewport({ open, transformedPreview, editorState }) {
     };
   }
 
-  return { viewportRef, viewportSize, placement, imageRect, normalizedCrop, outputView, pointFromClient };
+  return { viewportRef, viewportSize, placement, cropRect, imageRect, normalizedCrop, outputView, pointFromClient };
 }

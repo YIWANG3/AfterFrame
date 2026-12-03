@@ -1,5 +1,5 @@
 // Unified undo/redo history for the editor. ONE timeline holds combined
-// snapshots of BOTH the transform state (crop/rotate/flip/zoom/canvas) AND the
+// snapshots of BOTH the transform state (crop/rotate/flip/canvas) AND the
 // text/sticker layer stack, so a single undo/redo reverses the user's last
 // action regardless of which it touched. Cmd+Z and every panel Undo button drive
 // the same stack — no more split transform-vs-layer histories on different keys.
@@ -9,8 +9,8 @@
 // the zoom of another one would be a box larger than the window.
 //
 // Refs mirror the live values so pointer handlers can read/commit synchronously
-// without waiting for a React re-render. `baseSnapshotRef` holds the initial
-// centered-crop snapshot used by "Reset". Callers destructure with their prior
+// without waiting for a React re-render. `baseSnapshotRef` holds what the
+// photo was opened with, for "Reset". Callers destructure with their prior
 // names (apply/record/commitCurrent/undo/redo + the layer variants).
 
 import { useRef, useState } from "react";
