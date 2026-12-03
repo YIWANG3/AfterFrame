@@ -24,28 +24,36 @@ function inverse([a, b, c, d, e, f]) {
 
 const quad = (m, x, y, w, h) => [map(m, x, y), map(m, x + w, y), map(m, x + w, y + h), map(m, x, y + h)];
 
-// Inside a convex polygon, whichever way round it goes.
-function inside(polygon, x, y) {
-  let positive = false;
-  let negative = false;
-  for (let i = 0; i < polygon.length; i += 1) {
-    const [ax, ay] = polygon[i];
+// The edges of a convex polygon, as [x, y, dx, dy] each in one array: these are
+// asked about at every pixel, so nothing is allocated for an answer.
+function edgesOf(polygon) {
+  return Float64Array.from(polygon.flatMap(([ax, ay], i) => {
     const [bx, by] = polygon[(i + 1) % polygon.length];
-    const side = (bx - ax) * (y - ay) - (by - ay) * (x - ax);
-    if (side > 0) positive = true;
-    if (side < 0) negative = true;
-  }
-  return !(positive && negative);
+    return [ax, ay, bx - ax, by - ay];
+  }));
 }
 
-// How much of the pixel at (x, y) is inside every polygon, 0..1.
-function coverage(polygons, x, y) {
-  const all = (px, py) => polygons.every((polygon) => inside(polygon, px, py));
-  if (all(x, y) && all(x + 1, y) && all(x, y + 1) && all(x + 1, y + 1)) return 1;
+// Inside every convex polygon, whichever way round they go.
+function inside(shapes, x, y) {
+  for (const edges of shapes) {
+    let positive = false;
+    let negative = false;
+    for (let i = 0; i < edges.length; i += 4) {
+      const side = edges[i + 2] * (y - edges[i + 1]) - edges[i + 3] * (x - edges[i]);
+      if (side > 0) positive = true;
+      if (side < 0) negative = true;
+    }
+    if (positive && negative) return false;
+  }
+  return true;
+}
+
+// How much of the pixel at (x, y), cut through by an edge, is inside, 0..1.
+function coverage(shapes, x, y) {
   let hits = 0;
   for (let i = 0; i < EDGE_SAMPLES; i += 1) {
     for (let j = 0; j < EDGE_SAMPLES; j += 1) {
-      if (all(x + (i + 0.5) / EDGE_SAMPLES, y + (j + 0.5) / EDGE_SAMPLES)) hits += 1;
+      if (inside(shapes, x + (i + 0.5) / EDGE_SAMPLES, y + (j + 0.5) / EDGE_SAMPLES)) hits += 1;
     }
   }
   return hits / EDGE_SAMPLES ** 2;
@@ -127,9 +135,21 @@ class SoftContext {
     const from = (axis) => Math.max(0, ...polygons.map((p) => Math.floor(Math.min(...p.map((point) => point[axis])))));
     const to = (axis, limit) => Math.min(limit, ...polygons.map((p) => Math.ceil(Math.max(...p.map((point) => point[axis])))));
     const [x0, y0, x1, y1] = [from(0), from(1), to(0, width), to(1, height)];
+    const shapes = polygons.map(edgesOf);
+    // Which corners of the row's pixels are inside, along its top and its bottom.
+    const cornersAt = (y, row) => {
+      for (let x = x0; x <= x1; x += 1) row[x - x0] = inside(shapes, x, y) ? 1 : 0;
+      return row;
+    };
+    let above = new Uint8Array(Math.max(x1 - x0 + 1, 0));
+    let below = cornersAt(y0, new Uint8Array(above.length));
     for (let y = y0; y < y1; y += 1) {
+      [above, below] = [below, above];
+      cornersAt(y + 1, below);
       for (let x = x0; x < x1; x += 1) {
-        const share = coverage(polygons, x, y);
+        const i0 = x - x0;
+        const whole = above[i0] && above[i0 + 1] && below[i0] && below[i0 + 1];
+        const share = whole ? 1 : coverage(shapes, x, y);
         if (!share) continue;
         const color = colorAt(x + 0.5, y + 0.5);
         const i = (y * width + x) * 4;
@@ -199,17 +219,21 @@ export class SoftCanvas {
   }
 
   sample(u, v) {
-    const { width, height, pixels } = this;
-    const held = (value, limit) => Math.min(Math.max(value, 0), limit);
-    const x = held(u - 0.5, width - 1);
-    const y = held(v - 0.5, height - 1);
-    const [x0, y0] = [Math.floor(x), Math.floor(y)];
-    const [x1, y1] = [Math.min(x0 + 1, width - 1), Math.min(y0 + 1, height - 1)];
-    const [fx, fy] = [x - x0, y - y0];
+    const { pixels } = this;
+    const { width, height } = this.#size;
+    const x = Math.min(Math.max(u - 0.5, 0), width - 1);
+    const y = Math.min(Math.max(v - 0.5, 0), height - 1);
+    const x0 = Math.floor(x);
+    const y0 = Math.floor(y);
+    const right = (Math.min(x0 + 1, width - 1) - x0) * 4;
+    const topLeft = (y0 * width + x0) * 4;
+    const bottomLeft = topLeft + (Math.min(y0 + 1, height - 1) - y0) * width * 4;
+    const fx = x - x0;
+    const fy = y - y0;
     const out = [0, 0, 0, 0];
     for (let k = 0; k < 4; k += 1) {
-      const top = pixels[(y0 * width + x0) * 4 + k] * (1 - fx) + pixels[(y0 * width + x1) * 4 + k] * fx;
-      const bottom = pixels[(y1 * width + x0) * 4 + k] * (1 - fx) + pixels[(y1 * width + x1) * 4 + k] * fx;
+      const top = pixels[topLeft + k] * (1 - fx) + pixels[topLeft + right + k] * fx;
+      const bottom = pixels[bottomLeft + k] * (1 - fx) + pixels[bottomLeft + right + k] * fx;
       out[k] = top * (1 - fy) + bottom * fy;
     }
     return out;

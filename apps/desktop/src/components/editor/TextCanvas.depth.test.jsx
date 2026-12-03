@@ -33,8 +33,11 @@ function field(fw = 64, fh = 64) {
 
 const viewOf = (rect, contentRect = rect) => ({ rect, contentRect });
 
+// How many px a mask has is depthMaskForView's matter (depthProjection.test.js):
+// small ones here, they are drawn in JavaScript.
 function maskFor(of, state = {}, view = viewOf(RECT)) {
-  return depthMaskForView({ frames: makeFrames(geometryFromLegacy({ normalizedCrop: null, ...state }), { s1: S1 }), view, field: of });
+  const frames = makeFrames(geometryFromLegacy({ normalizedCrop: null, ...state }), { s1: S1 });
+  return depthMaskForView({ frames, view, field: of, maxEdge: 256 });
 }
 
 function host(props) {
@@ -80,10 +83,10 @@ describe("the mask of a layer that is behind something", () => {
   it("is made again for other margins, another softness or another field", () => {
     const of = field();
     const canvas = host({ layers: [text("a", 0.5)], depthField: of, depthMask: maskFor(of), depthFeather: 0.08 });
-    const margins = viewOf(RECT, { x: 45, y: 33, width: 790, height: 493.75 });
+    const margins = viewOf(RECT, { x: 80, y: 55, width: 720, height: 450 });
     canvas.render({ depthMask: maskFor(of, {}, margins) });
     expect(made.length).toBe(2);
-    expect(masks(canvas).a).toMatch(/^url\(mask-2:1024x640:255:255\)$/); // its edges are the margins now
+    expect(masks(canvas).a).toMatch(/^url\(mask-2:256x160:255:255\)$/); // its edges are the margins now
     canvas.render({ depthFeather: 0.3 });
     expect(made.length).toBe(3);
     canvas.render({ depthField: field() });
