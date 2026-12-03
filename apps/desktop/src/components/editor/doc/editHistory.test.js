@@ -1,6 +1,7 @@
 // What of the history the comparison with today's (historyEquivalence.test.js) does not
 // see: the photo it is of, its beginning and its end, what it shares and what it keeps.
-// And what of today's rules a long run of edits only comes to by chance.
+// And some of today's rules by themselves: where a run of layer edits ends, and whose
+// the crop tool's zoom is.
 
 import { beforeEach, describe, expect, it } from "vitest";
 import { deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
