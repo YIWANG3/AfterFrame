@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   SHORTCUT_ACTIONS,
   FIXED_SHORTCUTS,
+  bindingKeys,
   bindingProblem,
   bindingsFor,
   defaultBindings,
@@ -71,6 +72,17 @@ describe("shortcut bindings", () => {
     expect(formatBinding("Digit0", "darwin")).toBe("0");
     expect(formatBinding("Space", "darwin", { Space: "空格" })).toBe("空格");
     expect(formatBinding("Mod+Shift+", "darwin")).toBe("⇧⌘");
+    expect(formatBinding("Mod+Shift+", "win32")).toBe("Ctrl+Shift+");
+  });
+
+  it("takes a binding apart into its keys, in the order shown", () => {
+    expect(bindingKeys("Mod+Shift+KeyP", "darwin")).toEqual([
+      { key: "Shift", label: "⇧" }, { key: "Mod", label: "⌘" }, { key: "KeyP", label: "P" },
+    ]);
+    expect(bindingKeys("Mod+Shift+KeyP", "win32").map((entry) => entry.label)).toEqual(["Ctrl", "Shift", "P"]);
+    expect(bindingKeys("Space", "darwin", { Space: "空格" })).toEqual([{ key: "Space", label: "空格" }]);
+    expect(bindingKeys("Mod+", "darwin")).toEqual([{ key: "Mod", label: "⌘" }]);
+    expect(bindingKeys("", "darwin")).toEqual([]);
   });
 
   it("turns bindings into Electron accelerators", () => {

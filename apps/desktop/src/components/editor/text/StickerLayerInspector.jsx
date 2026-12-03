@@ -69,10 +69,13 @@ export default function StickerLayerInspector({ layer, update, hasSceneDepth }) 
   const { t } = useTranslation("editor");
   const hasOutline = (layer.outlineWidth || 0) > 0;
   const hwFill = layer.handwriting?.fill;
+  // Against the output's width, so a crop with margins can show a sticker past
+  // the usual 2..200: the range reaches as far as it is.
+  const sizePct = Math.round((layer.scale ?? 0.4) * 100);
   return (
     <>
       <Section label={t("text.transform")}>
-        <SliderRow label={t("text.size")} min={2} max={200} value={Math.round((layer.scale ?? 0.4) * 100)} onChange={(v) => update(layer.id, { scale: v / 100 })} suffix="%" />
+        <SliderRow label={t("text.size")} min={Math.max(1, Math.min(2, sizePct))} max={Math.max(200, sizePct)} holdRange value={sizePct} onChange={(v) => update(layer.id, { scale: v / 100 })} suffix="%" />
         <SliderRow label={t("text.opacity")} min={0} max={100} value={layer.opacity ?? 100} onChange={(v) => update(layer.id, { opacity: v })} suffix="%" />
       </Section>
 

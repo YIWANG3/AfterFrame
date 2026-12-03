@@ -57,10 +57,14 @@ export default function NamePersonPopover({
     setPos({ left, top });
   }, [anchorRect]);
 
+  // The field is rendered once the panel has a position, not on the first
+  // render. Only then, so a later move doesn't reselect what was typed.
+  const placed = pos !== null;
   useEffect(() => {
+    if (!placed) return;
     inputRef.current?.focus();
     inputRef.current?.select();
-  }, []);
+  }, [placed]);
 
   useDismiss(panelRef, onClose);
 

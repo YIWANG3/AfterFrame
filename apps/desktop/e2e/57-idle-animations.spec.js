@@ -19,9 +19,8 @@ test.describe("Idle app", () => {
   test("a loaded gallery runs no endless animations on screen", async () => {
     const cards = galleryCards(window);
     await expect(cards.first()).toBeVisible({ timeout: 10_000 });
-    // Only the thumbnails in view. Cards up to 600 px below the fold already
-    // have their <img>, but it is loading="lazy" and won't load until scrolled
-    // to: in the CI VM's 1024×681 window most of the 14 never do.
+    // Only the thumbnails in view: the ones below the fold are
+    // 123-gallery-preload's business.
     await expect.poll(() => window.evaluate(() => {
       const bottom = document.querySelector('[data-testid="gallery-scroll"]').getBoundingClientRect().bottom;
       const imgs = [...document.querySelectorAll("[data-gallery-item='true'] img")]

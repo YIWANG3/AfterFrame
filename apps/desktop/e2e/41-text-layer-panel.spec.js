@@ -193,3 +193,174 @@ test("stroke and shadow switches enable their fields; typed values apply", async
   await x.press("Enter");
   await expect.poll(async () => (await layerById(layer.id)).shadowX).toBe(12);
 });
+
+// In a crop with margins the panel shows every size and place against the
+// output, not as it is stored, and the conversion there and back is off in the
+// last bit. Looking at a value (a click into its field, a double click into
+// the text) used to write that back, the two decimals shown included: the
+// value drifted, the undo history grew a step and the redo was cut off.
+// Each test makes its own crop (see ensureLayer above).
+
+const SQUARE = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+async function cropWithMargins(width, margin) {
+  await ctx.window.evaluate(() => window.__afterframeTest.setPad({}));
+  await ctx.window.evaluate(() => window.__afterframeTest.setTool("crop"));
+  await ctx.window.evaluate(() => window.__afterframeTest.setAspect("free")); // the whole photo again
+  await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
+  // The box stays centred, its right edge where the pointer is.
+  const box = await ctx.window.locator("[data-editor-viewport='true']").boundingBox();
+  const { cropRectRendered: r, imageRect } = await state();
+  const y = box.y + r.y + r.height / 2;
+  await drag({ x: box.x + r.x + r.width - 12, y }, { x: box.x + r.x + r.width / 2 + (imageRect.width * width) / 2, y });
+  await expect.poll(async () => {
+    const s = await state();
+    return Math.abs(s.cropRectRendered.width / s.imageRect.width - width);
+  }, { timeout: 5_000 }).toBeLessThan(0.01);
+  await ctx.window.evaluate((m) => window.__afterframeTest.setPad({ top: m, right: m, bottom: m, left: m }), margin);
+  await expect.poll(async () => (await state()).canvasPad?.left).toBe(margin);
+  await ctx.window.evaluate(() => window.__afterframeTest.setTool("text"));
+  await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
+}
+
+const textLayer = (id, patch) => ({
+  id, type: "text", text: id, fontFamily: "Inter", fontSize: 70, fontWeight: 400, tracking: 0, lineHeight: 1.2, textCase: "none", align: "center",
+  fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100, opacity: 100, rotation: 0, zPosition: 1, bgMode: "none",
+  strokeEnabled: false, strokeColor: "#000000", strokeWidth: 0,
+  shadow: false, shadowColor: "#000000", shadowX: 0, shadowY: 2, shadowBlur: 8, shadowOpacity: 60,
+  x: 0.3, y: 0.5, ...patch,
+});
+
+async function setLayers(layers) {
+  await ctx.window.evaluate((ls) => window.__afterframeTest.setTestLayers(ls), layers);
+  await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
+}
+
+const numberField = (section) => ctx.window.locator(`[data-editor-section="${section}"] input[type="number"]`).first();
+const sectionLabel = (section) => ctx.window.locator(`[data-editor-section="${section}"]`).getByText(section, { exact: true }).first();
+
+// A click into the section's first number field, and one out of it again.
+async function clickInAndOut(section) {
+  const field = numberField(section);
+  await field.click();
+  await expect(field).toBeFocused();
+  await sectionLabel(section).click();
+  await expect(field).not.toBeFocused();
+  await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
+}
+
+// What looking at a value must leave alone, every decimal of the layers too.
+async function editsSoFar() {
+  const { layers, historyLength, historyIndex } = await state();
+  return { layers, historyLength, historyIndex };
+}
+
+test("clicking into a text or a number field and out again changes nothing and keeps the redo", async () => {
+  await cropWithMargins(0.6, 0.07);
+  const layers = [
+    { id: "wash", type: "overlay", mode: "solid", color: "#000000", opacity: 10, edge: "bottom", coverage: 1 },
+    textLayer("one", { x: 0.21, y: 0.08, fontSize: 31 }),
+    textLayer("two", { x: 0.37, y: 0.17, fontSize: 44, shadow: true, shadowX: 3, shadowY: 7 }),
+    textLayer("three", { x: 0.19, y: 0.27, fontSize: 23, strokeEnabled: true, strokeWidth: 3 }),
+    textLayer("four", { x: 0.41, y: 0.35, fontSize: 57, glow: true, glowBlur: 11 }),
+    { id: "mark", type: "sticker", stickerPath: SQUARE, naturalWidth: 1, naturalHeight: 1, scale: 0.03, x: 0.11, y: 0.83, rotation: 0, opacity: 100, zPosition: 1, shadowX: 1, shadowY: 8, shadowBlur: 13 },
+    textLayer("five", { x: 0.39, y: 0.8, fontSize: 37 }),
+    // The one that is looked at. Its last line break is kept, too.
+    textLayer("six", { text: "Harbour\n", x: 0.3, y: 0.55, fontSize: 70 }),
+  ];
+  expect(layers).toHaveLength(8);
+  await setLayers(layers);
+  await setLayers(layers.map((l) => (l.id === "one" ? { ...l, text: "later" } : l)));
+  await ctx.window.evaluate(() => window.__afterframeTest.undo());
+  await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
+  await ctx.window.evaluate(() => window.__afterframeTest.selectLayers(["six"]));
+  await expect.poll(async () => (await state()).selectedIds).toEqual(["six"]);
+  const before = await editsSoFar();
+  expect(before.historyIndex).toBe(before.historyLength - 2); // one step to redo
+  expect(before.layers.find((l) => l.id === "six").fontSize).toBe(70);
+
+  // Into the text with a double click, out of it with a click on the photo.
+  await wrapper("six").locator("div").first().dblclick();
+  await expect(ctx.window.locator("[contenteditable]")).toBeVisible();
+  const photo = ctx.window.locator("[data-editor-photo-pan-hotspot='true']");
+  const photoBox = await photo.boundingBox();
+  await photo.click({ position: { x: photoBox.width * 0.95, y: photoBox.height * 0.97 } });
+  await expect(ctx.window.locator("[contenteditable]")).toHaveCount(0);
+  await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
+  expect(await editsSoFar()).toEqual(before);
+
+  await ctx.window.evaluate(() => window.__afterframeTest.selectLayers(["six"]));
+  await expect.poll(async () => (await state()).selectedIds).toEqual(["six"]);
+  await clickInAndOut("Font"); // its first number is the size
+  expect(await editsSoFar()).toEqual(before);
+
+  // A panel edit lands in the history a moment later; redo would land it first
+  // and find nothing to redo.
+  await ctx.window.evaluate(() => window.__afterframeTest.redo());
+  await expect.poll(async () => (await layerById("one")).text).toBe("later");
+  const after = await editsSoFar();
+  expect(after.historyLength).toBe(before.historyLength);
+  expect(after.historyIndex).toBe(before.historyLength - 1);
+  expect(after.layers).toEqual(before.layers.map((l) => (l.id === "one" ? { ...l, text: "later" } : l)));
+
+  // A real edit goes through the conversion: the field that was edited is the
+  // only one that moves, every other field and layer keeps all its decimals.
+  const size = numberField("Font");
+  await size.fill("90");
+  await size.press("Enter");
+  await expect.poll(async () => (await layerById("six")).fontSize).not.toBe(70);
+  const { layers: edited } = await state();
+  const { fontSize } = edited.find((l) => l.id === "six");
+  expect(edited).toEqual(after.layers.map((l) => (l.id === "six" ? { ...l, fontSize } : l)));
+});
+
+test("a stroke shown past its field's usual limit stays as it is until it is dragged", async () => {
+  // A narrow crop: the output is about an eighth of the photo, so a stroke of
+  // 8 is shown as about 64, over the field's usual limit of 50.
+  await cropWithMargins(0.12, 0.02);
+  await setLayers([textLayer("outlined", { x: 0.06, strokeEnabled: true, strokeWidth: 8 })]);
+  await ctx.window.evaluate(() => window.__afterframeTest.selectLayers(["outlined"]));
+  await expect.poll(async () => (await state()).selectedIds).toEqual(["outlined"]);
+  const before = await editsSoFar();
+  const width = numberField("Stroke");
+  const shown = Number(await width.inputValue());
+  expect(shown).toBeGreaterThan(57);
+
+  await clickInAndOut("Stroke");
+  expect(await editsSoFar()).toEqual(before);
+  expect(Number(await width.inputValue())).toBe(shown);
+
+  // 6 px to the left: six less, from where it was and not from 50.
+  const box = await width.boundingBox();
+  const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await drag(from, { x: from.x - 6, y: from.y });
+  await expect.poll(async () => Math.abs(Number(await width.inputValue()) - (shown - 6))).toBeLessThanOrEqual(1);
+  const { strokeWidth } = await layerById("outlined");
+  expect(strokeWidth).toBeLessThan(8);
+  expect(strokeWidth).toBeGreaterThan((8 * 50) / shown);
+  // How many steps the drag makes is 19-editor-layers' business: on a slow
+  // runner two moves can be further apart than the history waits.
+  await expect.poll(async () => (await state()).historyLength).toBeGreaterThan(before.historyLength);
+});
+
+test("the slider takes a sticker shown past its usual range from where it is", async () => {
+  // 0.4 of the photo's width is about 320 % of this output, over the usual 200.
+  await cropWithMargins(0.12, 0.02);
+  await setLayers([{ id: "mark", type: "sticker", stickerPath: SQUARE, naturalWidth: 1, naturalHeight: 1, scale: 0.4, x: 0.06, y: 0.5, rotation: 0, opacity: 100, zPosition: 1 }]);
+  await ctx.window.evaluate(() => window.__afterframeTest.selectLayers(["mark"]));
+  await expect.poll(async () => (await state()).selectedIds).toEqual(["mark"]);
+  const slider = ctx.window.locator('[data-editor-section="Transform"] input[type="range"]').first();
+  await slider.scrollIntoViewIfNeeded();
+  const shown = Number(await slider.inputValue());
+  expect(shown).toBeGreaterThan(260);
+
+  // A quarter of the track to the left, in small moves: a quarter less. A
+  // range that ends at 200 would start from there, one whose end came in with
+  // the value would lose the pointer on the way.
+  const box = await slider.boundingBox();
+  const from = { x: box.x + box.width - 6, y: box.y + box.height / 2 }; // the thumb is 12 px
+  const dx = (box.width - 12) / 4;
+  await drag(from, { x: from.x - dx, y: from.y });
+  await expect.poll(async () => Math.abs((await layerById("mark")).scale / 0.4 - 0.75)).toBeLessThan(0.05);
+  expect(Number(await slider.inputValue()) / shown).toBeCloseTo((await layerById("mark")).scale / 0.4, 2);
+});

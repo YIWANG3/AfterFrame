@@ -261,20 +261,29 @@ function keyLabel(code, mac, names) {
   return (mac ? KEY_LABELS_MAC : KEY_LABELS_PC)[code] || code;
 }
 
-// "⇧⌘P" on macOS, "Ctrl+Shift+P" elsewhere. `names` overrides a key's label
-// (the renderer passes the translated "Space"). A partial binding ("Mod+")
-// shows its modifiers alone.
-export function formatBinding(binding, platform, names) {
+// A binding's keys in the order they are shown, each { key, label }: key is the
+// modifier's name ("Mod") or the code ("KeyP"), label what that platform calls
+// it. `names` overrides a key's label (the renderer passes the translated
+// "Space"). A partial binding ("Mod+") has its modifiers alone.
+export function bindingKeys(binding, platform, names) {
   const parsed = parseBinding(binding);
-  if (!parsed) return "";
+  if (!parsed) return [];
   const mac = platform === "darwin";
-  if (mac) {
-    const mods = MAC_MODIFIER_ORDER.filter((m) => parsed.modifiers.includes(m)).map((m) => MAC_MODIFIER_GLYPHS[m]).join("");
-    return parsed.code ? `${mods}${keyLabel(parsed.code, true, names)}` : mods;
-  }
-  const mods = MODIFIER_ORDER.filter((m) => parsed.modifiers.includes(m)).map((m) => PC_MODIFIER_NAMES[m]);
-  const unique = [...new Set(mods)];
-  return parsed.code ? [...unique, keyLabel(parsed.code, false, names)].join("+") : unique.map((m) => `${m}+`).join("");
+  const labels = mac ? MAC_MODIFIER_GLYPHS : PC_MODIFIER_NAMES;
+  const keys = (mac ? MAC_MODIFIER_ORDER : MODIFIER_ORDER)
+    .filter((m) => parsed.modifiers.includes(m))
+    .map((m) => ({ key: m, label: labels[m] }))
+    .filter((entry, i, list) => list.findIndex((other) => other.label === entry.label) === i);
+  if (parsed.code) keys.push({ key: parsed.code, label: keyLabel(parsed.code, mac, names) });
+  return keys;
+}
+
+// The same in one string: "⇧⌘P" on macOS, "Ctrl+Shift+P" elsewhere ("Ctrl+"
+// for a partial one).
+export function formatBinding(binding, platform, names) {
+  const labels = bindingKeys(binding, platform, names).map((entry) => entry.label);
+  if (platform === "darwin") return labels.join("");
+  return parseBinding(binding)?.code ? labels.join("+") : labels.map((label) => `${label}+`).join("");
 }
 
 // ── Electron accelerators ────────────────────────────────────────────────
