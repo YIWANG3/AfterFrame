@@ -1,8 +1,9 @@
 // The editor's document: one JSON value for everything an edit is made of — the
 // photos it uses, the templates it applied, and one artboard with its tree of
-// layers. docs/edit-document.md, section 3, has the shape of every part. Nothing
-// in the app reads it yet: the editor still runs on editorState and its array of
-// layers (src/components/editor/doc/legacy.js goes between the two).
+// layers. docs/edit-document.md, section 3, has the shape of every part. The app
+// makes none yet: the editor still runs on editorState and its array of layers
+// (src/components/editor/doc/legacy.js goes between the two), and has only the
+// table of their sizes from here (layerSizeFields.js).
 //
 // Lengths on the artboard are in R, the short edge of the photo's content;
 // sizes of what is attached to a photo are 1/1920 of its width. Nothing in a

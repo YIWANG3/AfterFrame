@@ -70,7 +70,7 @@ export function changesOfFrame(layers, component, { instance, layoutWith, frames
   const overrides = {};
   const round = (made, changeOf) => {
     for (const [key, layer] of own) {
-      if (!made.has(key)) { // without words, or said by the new logo: no element at all
+      if (!made.has(key)) { // without words, or said by another logo now: no element at all
         own.delete(key);
         delete overrides[key];
         continue;
@@ -84,12 +84,16 @@ export function changesOfFrame(layers, component, { instance, layoutWith, frames
   const last = madeWith(overrides);
   round(last, (layer, made, key) => {
     if (isOverlayLayer(layer)) return {};
-    // Other words keep the side the template has theirs at, however long they are.
+    // Today a text's words are typed about its centre; in the document it keeps the
+    // side the template has it at. With other words it is where it was put either way.
     const { text, bind } = overrides[key] ?? {};
-    const { node, layout } = text != null || bind ? first.get(key) : made;
-    const [x, y] = affine.apply(layout.boxes[node.id].matrix, [0.5, 0.5]);
-    const at = centreOnBoard(layer, frames, boardOf(layout));
-    return Math.hypot(at.x - x, at.y - y) > slack ? { place: asNode(layer, layout).place } : {};
+    const at = centreOnBoard(layer, frames, boardOf(made.layout));
+    const isAt = ({ node, layout }) => {
+      const [x, y] = affine.apply(layout.boxes[node.id].matrix, [0.5, 0.5]);
+      return Math.hypot(at.x - x, at.y - y) <= slack;
+    };
+    const isPut = isAt(made) || ((text != null || bind) && isAt(first.get(key)));
+    return isPut ? {} : { place: asNode(layer, made.layout).place };
   });
   return { overrides, hidden: [...last.keys()].filter((key) => !own.has(key)), own: new Set(own.values()) };
 }

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import fixture from "../../../../shared/fixtures/edit-document.json";
 import { validateDoc } from "../../../../shared/editDocument.mjs";
+import versions from "../fixtures/frameTemplates.json";
 import { FRAME_TEMPLATES, MOCKUP_TEMPLATE_ID } from "../frameTemplates";
 import { outputGeometry, templateFromLayers } from "../frameUserTemplates";
 import { withMockupFor } from "../render/mockupRender";
@@ -61,6 +63,12 @@ describe("a built-in template as a component", () => {
     const noCamera = withMockupFor({ ...tpl, canvas: { ...tpl.canvas, mockup: { ...tpl.canvas.mockup, id: "none-such" } } }, {}, 3000, 2000);
     expect(noCamera.elements).not.toEqual(tpl.elements);
     expect(componentFromBuiltin(noCamera).def).toEqual(tpl);
+  });
+
+  it("is in the example document as its version is in the table's list of them", () => {
+    const { id, version, name, origin, format, def: { version: _version, elements, ...def } } = fixture.framed.components["builtin:bar-id@1"];
+    expect({ id, version, name, origin, format }).toEqual({ id: "bar-id", version: 1, name: def.name, origin: "builtin", format: "frame-builtin@1" });
+    expect({ ...def, elements: elements.map(({ key: _key, ...element }) => element) }).toEqual(versions["bar-id@1"]);
   });
 
   it("is only of a template there is", () => {

@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import fixture from "../../../../shared/fixtures/edit-document.json";
 import { normalizeDoc, stableHash, validateDoc } from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { FRAME_TEMPLATES } from "../frameTemplates";
@@ -16,6 +17,7 @@ beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
 afterAll(() => vi.unstubAllGlobals());
 
 const builtin = (id) => FRAME_TEMPLATES.find((tpl) => tpl.id === id);
+const copy = (value) => JSON.parse(JSON.stringify(value));
 const CANON = EXIF["Canon R5"];
 
 function blobStore() {
@@ -474,7 +476,7 @@ describe("the rest of the edit", () => {
 
     expect(validateDoc(made.doc, { transition: true })).toEqual([]);
     expect(validateDoc(made.doc).map(({ code }) => code)).toEqual(["slices-legacy"]);
-    const saved = JSON.parse(JSON.stringify(made.doc));
+    const saved = copy(made.doc);
     expect(normalizeDoc(saved)).toEqual({ doc: saved, readOnly: null });
     expect(changesIn(made)).toEqual({ overrides: {}, hidden: [] });
 
@@ -493,6 +495,24 @@ describe("the rest of the edit", () => {
       else expect(Math.abs(again.fontSize / layer.fontSize - 1)).toBeLessThan(k);
       expect(again.zPosition).toBe(layer.zPosition);
     }
+  });
+
+  it("the example document, as today's edit and back", () => {
+    const { doc: example } = normalizeDoc(copy(fixture.framed));
+    const env = envOf(EXIF["Sony α7C II"], { pictureSize: () => ({ w: 300, h: 200 }) });
+    const s1 = { w: 6000, h: 6000 / example.sources.s1.s1Aspect };
+    const blobs = blobStore();
+    const { state, layers, normalizedCrop } = legacyFromDoc(example, { s1, blobs, layout: resolveArtboard(example, env) });
+    expect(layers.map(({ id, presetKey }) => presetKey ?? id)).toEqual(["t1", "k1", "model", "logo", "sig"]);
+    expect(state.split).toEqual(BASE_STATE.split); // it has none
+    const again = docFromLegacy({ editorState: state, layers, depth: { feather: 0.08 } }, { normalizedCrop, s1, blobs, frame: "instance", env });
+
+    const [was, now] = [example, again].map(({ artboards: [board], components }) => {
+      const [photo, frame, sig] = board.children;
+      const [{ id: t1, name: _t, ...text }, { anchor, scale }] = photo.children;
+      return { components, size: board.size, fill: board.fill, geometry: photo.geometry, frame, sig, t1, text, sticker: { anchor, scale } };
+    });
+    expect(differences(now, was)).toEqual([]);
   });
 
   it("where nothing is cut off, the layers are drawn where they are drawn today", () => {

@@ -44,7 +44,9 @@ const SCRIM_ID = "scrim";
  *   blobs: as in attachedFromLegacy
  *   frame: "legacy" | "instance"
  *   and for an instance
- *   env: resolveArtboard's; the photo's source is "s1"
+ *   env: resolveArtboard's, with all the layers were made from (the photo is "s1",
+ *     the logos are loaded): a layer of an element that is not made is a node of
+ *     its own
  *   layoutShort: the short edge, in px, of the preview the layers were laid out
  *     on: a template's were at whole pixels of it
  *   userTemplates: the user's, as they are now
