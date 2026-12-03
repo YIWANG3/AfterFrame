@@ -261,8 +261,10 @@ describe("writing what is not another one", () => {
     const { T, doc } = open({ layers: [wash("w"), text("t")] });
     const [w, t] = T.layers(doc);
     expect(T.writeLayers(doc, [{ ...w, x: 0.2, rotation: 40, zPosition: 1 }, { ...t, zPosition: 1.2, presetKey: "k" }])).toBe(doc);
-    // Beside a change it is not read back.
-    expect(T.layers(T.writeLayers(doc, [w, { ...t, zPosition: 1.2, x: 0.2 }]))[1]).toEqual({ ...t, x: 0.2 });
+    // Beside a change it is not read back, and a layer of nothing else is the one it was.
+    const out = T.writeLayers(doc, [{ ...w, x: 0.2 }, { ...t, zPosition: 1.2, x: 0.2 }]);
+    expect(T.layers(out)[0]).toBe(w);
+    expect(T.layers(out)[1]).toEqual({ ...t, x: 0.2 });
   });
 });
 
@@ -527,6 +529,23 @@ describe("another geometry", () => {
     expect(T.layers(doc)).toBe(before);
   });
 
+  // The pixels of the crop's centre are all a node's place depends on, and they round.
+  it("with its centre on the same pixels, a last bit away, leaves the nodes and what they read as", () => {
+    const at = (cx) => ({ ...GEOMETRIES.straightened, crop: { ...GEOMETRIES.straightened.crop, cx } });
+    const [cx, next] = [0.35136999999999996, 0.35137];
+    expect(next - cx).toBe(Number.EPSILON / 4);
+    expect(next * S1.w).toBe(cx * S1.w);
+    const { T, doc } = open({ state: at(cx) });
+    const written = T.writeLayers(doc, [text("t", { x: 0.10310000000000001 })]);
+    const before = T.layers(written);
+    const out = T.setGeometry(written, geometryOf(at(next)));
+    expect(photoOf(out).geometry.crop.cx).toBe(next);
+    expect(photoOf(out).children).toBe(photoOf(written).children);
+    expect(T.layers(out)).toBe(before);
+    expect(T.layers(written)).toBe(before);
+    expect(before[0].x).toBe(0.10310000000000001);
+  });
+
   it("is the one there is, where it says the same", () => {
     const { T, doc } = open({ state: GEOMETRIES.straightened, layers });
     expect(T.setGeometry(doc, structuredClone(photoOf(doc).geometry))).toBe(doc);
@@ -650,6 +669,7 @@ describe("what comes to be as the head has it", () => {
 
 describe("writing the state", () => {
   const everything = stateWith({ canvas: CANVAS, lut: LUT, split: splitWith({ count: 3, rect: { x: 0.1, y: 0, width: 0.5, height: 1 }, basis: { width: 2200, height: 1464 }, auto: false }) });
+  const scrim = { edge: "bottom", from: "rgba(0,0,0,0)", to: "rgba(0,0,0,0.5)", height: 0.3 };
   const layers = [...ONE_OF_EACH, framed(text("f"))];
 
   // [what, the state from the one there is, what of the photo and the artboard changes]
@@ -665,7 +685,7 @@ describe("writing the state", () => {
     ["the photo's corners", (s) => ({ ...s, canvas: { ...s.canvas, photo: { radius: 9, shadow: 4 } } }), ["style"], ["children"]],
     ["the camera", (s) => ({ ...s, canvas: { ...s.canvas, mockup: { ...s.canvas.mockup, reflection: true } } }), [], ["legacyFrame"]],
     ["no camera", (s) => ({ ...s, canvas: { ...s.canvas, mockup: null } }), [], ["legacyFrame"]],
-    ["an old scrim", (s) => ({ ...s, canvas: { ...s.canvas, scrim: { edge: "bottom", from: "rgba(0,0,0,0)", to: "rgba(0,0,0,0.5)", height: 0.3 } } }), [], ["legacyFrame"]],
+    ["an old scrim", (s) => ({ ...s, canvas: { ...s.canvas, scrim } }), [], ["legacyFrame"]],
     ["the LUT", (s) => ({ ...s, lut: { ...s.lut, strength: 0.41 } }), ["adjustments"], ["children"]],
     ["no LUT", (s) => ({ ...s, lut: null }), ["adjustments"], ["children"]],
     ["the split", (s) => ({ ...s, split: { ...s.split, aspectKey: "custom", custom: { width: 5, height: 7 } } }), [], ["slices"]],
@@ -697,10 +717,13 @@ describe("writing the state", () => {
 
   it.each([
     ["a LUT's name", (s) => ({ ...s, lut: { ...s.lut, name: "K2" } })],
+    ["a background without a gradient, written out", (s) => ({ ...s, canvas: { ...s.canvas, bg: { ...s.canvas.bg, gradient: null } } })],
+    ["a name of the photo's corners and shadow", (s) => ({ ...s, canvas: { ...s.canvas, photo: { ...s.canvas.photo, name: "soft" } } })],
+    ["an old scrim without a gradient, written out", (s) => ({ ...s, canvas: { ...s.canvas, scrim: { ...scrim, gradient: null } } }), { scrim }],
     ["a camera's layout, written out", (s) => ({ ...s, canvas: { ...s.canvas, mockup: { ...s.canvas.mockup, layout: "screen", exposure: 0, radius: 0 } } })],
     ["a canvas without what it does not have", (s) => ({ ...s, canvas: { pad: s.canvas.pad, bg: s.canvas.bg, aspect: s.canvas.aspect, photo: s.canvas.photo, mockup: s.canvas.mockup } })],
-  ])("is as today's history has it: %s is no change", (_what, change) => {
-    const { T, doc } = open({ state: everything });
+  ])("is as today's history has it: %s is no change", (_what, change, canvas = null) => {
+    const { T, doc } = open({ state: { ...everything, canvas: { ...everything.canvas, ...canvas } } });
     expect(T.writeState(doc, change(T.state(doc)))).toBe(doc);
   });
 

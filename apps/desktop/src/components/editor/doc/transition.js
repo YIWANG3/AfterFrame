@@ -128,11 +128,11 @@ export function createTransition({ s1, blobs }) {
     if (!basis) {
       const { orient, angle, crop } = geometry;
       const { cx, cy } = angle ? crop : { cx: 0.5, cy: 0.5 };
-      basis = {
-        key: [orient.q, orient.flop, angle, cx, cy].join(),
-        // Without the crop's own size, whose only say in it would be in the last digit.
-        frames: makeFrames({ ...geometry, crop: { cx, cy, w: 1, h: 1 } }, { s1 }),
-      };
+      // Without the crop's own size, whose only say in it would be in the last digit.
+      const frames = makeFrames({ ...geometry, crop: { cx, cy, w: 1, h: 1 } }, { s1 });
+      // The centre in pixels, as rebaseAttached goes by it: two that are a last bit apart
+      // can be on the same ones, and then no node moves.
+      basis = { key: [orient.q, orient.flop, angle, frames.crop.cx, frames.crop.cy].join(), frames };
       bases.set(geometry, basis);
     }
     return basis;
@@ -317,6 +317,8 @@ export function createTransition({ s1, blobs }) {
       const { fields, whole } = node ? changesOf(was, layer, basis) : { whole: attachedFromLegacy(layer, basis.frames, { blobs }) };
       out = whole ? putNode(out, whole) : setNodeFields(out, layer.id, fields);
       const now = photoOf(out).children.find(({ id }) => id === layer.id);
+      // The same node, of what it has no place for, or of a number that is a last bit away
+      // at an angle: it goes on being read as it was.
       if (now !== node) remember(now, basis, settled(legacyFromAttached(now, basis.frames, { blobs }), layer));
     }
     out = reorderChildren(out, photo.id, ids, named.map(({ id }) => id));
