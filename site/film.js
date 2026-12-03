@@ -454,9 +454,15 @@ export function state(U, L) {
   S.paste = U >= P.paste; S.keys = Math.round(4 * seg(U, ...P.found1)); S.dlgName = U >= P.found + .2;
   S.ask = Math.round(37 * seg(U, ...P.ask)); S.lines = Math.floor(7.001 * seg(U, ...P.lines)); S.caret = U >= P.term + .1 && U < P.lines[0];
   S.end = smooth(seg(U, ...P.words));
-  // The lights go round a little as the film goes on, each at its own pace.
-  S.lights = [[.9, 0], [.7, 1.9], [1.1, 3.4], [.8, 4.6], [.95, 5.7]].map(([f, at0]) => ({ x: (Math.sin(U * f + at0) - Math.sin(at0)) * L.W * .13, y: (Math.cos(U * f * .8 + at0) - Math.cos(at0)) * L.H * .12 }));
-  S.glow = Math.max(.8 * (1 - S.chrome.plate), .3 * (1 - S.black), .34 * smooth(seg(U, 4.5, 4.9)), .8 * smooth(seg(U, P.end, P.end + .5)));
+  // The lights go round the stage with the scroll, twice in the film, so it
+  // ends under the light it began in; not all at one pace, so no two moments
+  // have the same.
+  const turn = U / END * Math.PI * 4;
+  S.lights = [0, 1, 2, 3, 4, 5, 6].map((i) => {
+    const t = -.86 + i / 7 * Math.PI * 2 + turn + .16 * (Math.sin(turn + i * 1.7) - Math.sin(i * 1.7)), r = 1 + .06 * (Math.sin(turn * 1.5 + i * 2) - Math.sin(i * 2));
+    return { x: Math.cos(t) * L.W * .52 * r, y: Math.sin(t) * L.H * .54 * r };
+  });
+  S.glow = Math.max(1 - S.chrome.plate, .8 * (1 - S.black), .8 * smooth(seg(U, 4.5, 4.9)), smooth(seg(U, P.end, P.end + .5)));
   let drag = null;
   if (U > P.stack && U < P.drop + .3) {
     // The pointer stays where it let go.
@@ -690,7 +696,7 @@ function start() {
     css(E.over, 'visibility', U > T.popOpen - .1 && U < T.popShut + .3 ? 'visible' : 'hidden');
     // the grid's photos end with the panel
     for (const box of E.phs) css(box, 'clipPath', U > T.land[1] && U < T.grow[0] ? `inset(-200px -200px ${n(L.H - (c.ay + (L.winH - 8 - c.cy) * c.s))}px -200px)` : 'none');
-    if (see(E.glow, S.glow)) E.lights5.forEach((el, i) => css(el, 'transform', `translate(${n(S.lights[i].x)}px, ${n(S.lights[i].y)}px)`));
+    if (see(E.glow, S.glow * (L.wide ? 1 : .68))) E.lights5.forEach((el, i) => css(el, 'transform', `translate(${n(S.lights[i].x)}px, ${n(S.lights[i].y)}px)`));
     // ── the photos ──
     for (const id in photos) {
       const q = S.tiles[id], el = photos[id];
