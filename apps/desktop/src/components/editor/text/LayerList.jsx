@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { Trash2, Type, GripVertical, Cannabis, Blend } from "lucide-react";
 import { isStickerLayer, isOverlayLayer, layerLabel } from "../layerStack";
 
-export default function LayerList({ layers, selectedIds, onSelect, onLayersChange, onDelete }) {
+export default function LayerList({ layers, selectedIds, onSelect, onOrder, onDelete }) {
   const { t } = useTranslation("editor");
   const dragSrcIdRef = useRef(null);
   const [overInfo, setOverInfo] = useState(null); // { id, position: 'above'|'below' } in display order
@@ -62,7 +62,7 @@ export default function LayerList({ layers, selectedIds, onSelect, onLayersChang
     // In DISPLAY order (reversed), "above" target is visually above; in array, above-display = HIGHER array index.
     const insertIdx = overInfo?.position === "above" ? newTargetIdx + 1 : newTargetIdx;
     next.splice(insertIdx, 0, moved);
-    onLayersChange(next);
+    onOrder(next.map((layer) => layer.id));
   }
 
   return (

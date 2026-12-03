@@ -42,7 +42,7 @@ function maskFor(of, state = {}, view = viewOf(RECT)) {
 
 function host(props) {
   return effectHost(TextCanvas, {
-    tool: "text", selectedIds: new Set(), imageRect: RECT, onSelectionChange() {}, onLayersChange() {}, ...props,
+    tool: "text", selectedIds: new Set(), imageRect: RECT, onSelectionChange() {}, onPatch() {}, ...props,
   });
 }
 

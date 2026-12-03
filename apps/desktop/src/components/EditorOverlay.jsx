@@ -23,6 +23,7 @@ import { mockupHidesPhoto, mockupRotation } from "./editor/render/mockupLayout";
 import { templateLayoutUnit } from "./editor/render/frameRender";
 import { isUserTemplate } from "./editor/frameUserTemplates";
 import { createOverlayLayer } from "./editor/textState";
+import { addLayers, orderLayers, patchLayers } from "./editor/layerEdits";
 import { isFrameLayer } from "./editor/layerStack";
 import EditorHeader from "./editor/components/EditorHeader";
 import EditorLoading from "./editor/components/EditorLoading";
@@ -90,7 +91,6 @@ import {
   hasPad,
   layersToDisplay,
   layersFromDisplay,
-  foldDisplayEdits,
   IDENTITY_VIEW_TRANSFORM,
   padEquals,
 } from "./editor/imageMath";
@@ -503,10 +503,10 @@ export default function EditorOverlay({
     [editorState.canvas, transformedPreview, normalizedCrop],
   );
   // Layers are STORED in full-photo coords; the panels edit in the current
-  // display basis. Derive display layers on render, and fold edits back to
-  // storage in the change callbacks — a pure, drift-free boundary (a field that
-  // was not edited keeps its stored value) that replaces the old imperative
-  // basis remapping.
+  // display basis. Derive display layers on render, and write back what is
+  // edited, field by field (layerEdits) — a pure, drift-free boundary (a field
+  // that was not edited keeps its stored value) that replaces the old
+  // imperative basis remapping.
   const displayLayers = useMemo(
     () => layersToDisplay(layers, transformedPreview, normalizedCrop, layoutPad),
     [layers, transformedPreview, normalizedCrop, layoutPad],
@@ -514,10 +514,15 @@ export default function EditorOverlay({
   const toDisplay = (stored) => layersToDisplay(stored, transformedPreview, normalizedCrop, layoutPad);
   const fromDisplay = (shown) => layersFromDisplay(shown, transformedPreview, normalizedCrop, layoutPad);
   displayBasisRef.current = { toDisplay, fromDisplay };
-  const toStorage = (dl) => foldDisplayEdits(dl, displayLayers, layers, fromDisplay);
-  const applyLayersDisplay = (dl) => applyLayers(() => toStorage(dl));
-  const commitLayersDisplay = (dl) => commitLayers(() => toStorage(dl));
-  const commitLayersCoalescedDisplay = (dl, sig) => commitLayersCoalesced(() => toStorage(dl), sig);
+  // What the panels and the canvas change, by id, in the numbers they show: those of
+  // the latest render by the time it is written, whichever one they were made in.
+  const patching = (write) => (patches, ...rest) => (
+    write((now, head) => patchLayers(now, patches, displayBasisRef.current, head), ...rest)
+  );
+  const patchLayersLive = patching(applyLayers);
+  const commitPatch = patching(commitLayers);
+  const coalescePatch = patching(commitLayersCoalesced);
+  const addShownLayers = (shown) => commitLayers((now) => addLayers(now, shown, displayBasisRef.current));
 
   const baseView = baseViewFor(view, outputView);
 
@@ -1322,7 +1327,7 @@ export default function EditorOverlay({
                   imageRect={screenOutputRect || screenImageRect}
                   overlayRect={screenOutputView?.contentRect || screenImageRect}
                   onSelectionChange={setSelectedIds}
-                  onLayersChange={applyLayersDisplay}
+                  onPatch={patchLayersLive}
                   onLayersCommit={commitCurrent}
                   isLocked={(layer) => isFrameLayer(layer) !== (tool === "frame")}
                   tool={tool}
@@ -1410,8 +1415,10 @@ export default function EditorOverlay({
               <TextPanel
                 layers={displayLayers}
                 selectedIds={selectedIds}
-                onLayersChange={commitLayersDisplay}
-                onLayersCoalesced={commitLayersCoalescedDisplay}
+                onPatch={commitPatch}
+                onPatchCoalesced={coalescePatch}
+                onAdd={addShownLayers}
+                onOrder={(ids) => commitLayers((now) => orderLayers(now, ids))}
                 onSelectionChange={setSelectedIds}
                 onReset={layerReset}
                 onUndo={handleUndo}
