@@ -20,8 +20,8 @@ import {
 } from "./lut/lutPool";
 import { lutThumbFrame, lutThumbGeometryKey } from "./lut/lutThumb";
 
-// A crop or an angle still moving under the open tool (the wheel) has the
-// thumbnails made again once it has been still this long.
+// A crop or an angle still moving under the open tool (an undo or redo, held down)
+// has the thumbnails made again once it has been still this long.
 const THUMB_SETTLE_MS = 200;
 // A LUT the arrow keys only pass has its preview made, but not its copy of the
 // sharp raster: that one is made once the preview has been there this long, and

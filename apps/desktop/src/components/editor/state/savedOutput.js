@@ -8,7 +8,7 @@ import { d4FromLegacy } from "../../../../shared/editGeometry.mjs";
 import { canvasActive } from "../imageMath";
 
 // A crop moved by less than this, in fractions of the photo, is the same one:
-// the box is kept in screen pixels, and laid out again with the window.
+// turned there and back, its centre and size can come out rounded differently.
 const CROP_TOLERANCE = 1e-5;
 const FULL_CROP = { x: 0, y: 0, width: 1, height: 1 };
 

@@ -272,9 +272,7 @@ const frameLayer = (layer, extra = {}) => ({ ...layer, id: `frame-${layer.id}`, 
 const FRAME_LAYERS = [frameLayer(LAYERS.text, { presetKey: "model" }), frameLayer(LAYERS["brand logo"], { zPosition: 0.6 }), frameLayer(LAYERS["text bound to the photo"])];
 const SCRIM_LAYER = createOverlayLayer({ edge: "bottom", from: "rgba(0,0,0,0)", to: "rgba(0,0,0,0.5)", height: 0.3, fromPreset: true });
 
-// cropRect and the zoom are screen pixels, which stay out: the crop is handed
-// over as a fraction of the photo.
-const editorState = (patch = {}) => ({ ...BASE_STATE, cropRect: { x: 10, y: 20, width: 300, height: 200 }, imageZoom: 1.4, imageOffsetX: 3, ...patch });
+const editorState = (patch = {}) => ({ ...BASE_STATE, ...patch });
 const canvas = (patch) => ({ ...BASE_STATE.canvas, ...patch });
 
 function roundTrip({ state = editorState(), layers = [], depth = null, crop = null, s1 = S1 } = {}) {
@@ -283,9 +281,8 @@ function roundTrip({ state = editorState(), layers = [], depth = null, crop = nu
   return { doc, back: legacyFromDoc(doc, { s1, blobs }) };
 }
 
-// Equal in the history's eyes, what a document does not hold (cropRect, the
-// zoom) taken from the state.
-const sameState = (back, state) => stateEquals({ ...state, ...back }, state);
+// Equal in the history's eyes: a document holds all of the state.
+const sameState = (back, state) => stateEquals(back, state);
 
 describe("a whole edit as a document, and back", () => {
   it.each(TURNS)("every turn, angle and crop: $quarterTurns, mirrored $flipX and $flipY", (turn) => {
@@ -298,6 +295,7 @@ describe("a whole edit as a document, and back", () => {
       expect(back.state.freeAngle, at).toBe(freeAngle);
       expect(back.state.aspectKey, at).toBe("2.35:1");
       near(back.normalizedCrop, crop, 1e-9, at);
+      expect(back.state.crop, at).toEqual(doc.artboards[0].children[0].geometry.crop);
       near(back.layers, layers, 1e-9, at);
       // A crop the angle leaves room for is sound; one that is not fails on that alone.
       expect(validateDoc(doc, { transition: true }).filter((p) => p.code !== "crop-fits"), at).toEqual([]);
@@ -337,8 +335,20 @@ describe("a whole edit as a document, and back", () => {
     near(roundTrip({ ...edit, s1: { w: 2400, h: 1600 } }).doc, roundTrip(edit).doc, 1e-9);
   });
 
-  it("wants the crop, not the box on screen", () => {
-    expect(() => docFromLegacy({ editorState: editorState(), layers: [] }, { s1: S1, blobs: blobStore(), frame: "legacy" })).toThrow(/normalizedCrop/);
+  it("takes the state's own crop when it is given no other, to the bit and back", () => {
+    const given = (state, options) => docFromLegacy({ editorState: state, layers: [] }, { s1: S1, blobs: blobStore(), frame: "legacy", ...options });
+    const cropOf = (doc) => doc.artboards[0].children[0].geometry.crop;
+    for (const crop of [{ cx: 0.1 + 0.2, cy: 0.45, w: 1 / 3, h: 0.7 }, { cx: 0.5, cy: 0.5, w: 1, h: 1 }]) {
+      const doc = given(editorState({ crop }));
+      expect(cropOf(doc)).toEqual(crop);
+      const { state, normalizedCrop } = legacyFromDoc(doc, { s1: S1, blobs: blobStore() });
+      expect(state.crop).toEqual(crop);
+      expect(state.crop).not.toBe(cropOf(doc)); // the document's own stays with it
+      expect(cropOf(given({ ...editorState(), ...state }))).toEqual(crop);
+      // The same box by its corner goes before it, and so does none.
+      if (normalizedCrop) near(cropOf(given(editorState(), { normalizedCrop })), crop, 1e-15);
+      expect(cropOf(given(editorState({ crop }), { normalizedCrop: null }))).toEqual({ cx: 0.5, cy: 0.5, w: 1, h: 1 });
+    }
     // All of the photo, given or not.
     expect(roundTrip({ crop: null }).doc).toEqual(roundTrip({ crop: { x: 0, y: 0, width: 1, height: 1 } }).doc);
     expect(roundTrip({ crop: { x: 0, y: 0, width: 1, height: 1 } }).back.normalizedCrop).toBe(null);

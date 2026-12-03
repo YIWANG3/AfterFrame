@@ -230,21 +230,6 @@ describe("when it is drawn again", () => {
     expect(canvas.width).toBe(1200);
   });
 
-  it("not while it is held: the photo and the layout are of two moments then", async () => {
-    const other = { ...view(), contentRect: { ...view().contentRect, y: 80 } };
-    await show({ ...other, plain: plainOf("of the old stage"), hold: true });
-    expect(composed).toHaveLength(1);
-    expect(handle.current.drawn().settled).toBe(false);
-    await show({ ...view(1.1), plain: plainOf("photo"), hold: false });
-    expect(composed).toHaveLength(1); // it has that
-    await wait(150);
-    expect(composed).toHaveLength(2); // at its new size
-    await show({ ...other, plain: plainOf("another"), hold: true });
-    await show({ hold: false });
-    expect(composed).toHaveLength(3);
-    expect(last().photo.of).toBe("another");
-  });
-
   it("a zoom stretches it, and it is drawn once, at the new size, when that has been still for 150 ms", async () => {
     for (const scale of [1.1, 1.2, 1.3]) {
       await wait(100);

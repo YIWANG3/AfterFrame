@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
-  clampImagePlacement, fitViewTransformToStage, getBasePlacement, getImageRect, getNormalizedCrop, getOutputView,
-  getStageBounds, IDENTITY_VIEW_TRANSFORM, transformOutputView,
+  fitViewTransformToStage, getBasePlacement, getImageRect, getStageBounds, IDENTITY_VIEW_TRANSFORM,
+  transformOutputView,
 } from "../imageMath";
+import { editOf, panCrop, screenCrop, wheelZoom } from "./cropGestures";
+import { BASE_STATE } from "./editorStateModel";
 import {
-  baseViewFor, clampViewPan, fitTransformFor, isWindowView, movesView, panViewBy, screenViewFor,
-  shownTransformFor, showsFrame, viewAfterStep, viewKind, zoomViewBy,
+  baseViewFor, clampViewPan, fitTransformFor, isWindowView, maxScaleFor, movesView, panViewBy, placeEdit, screenViewFor,
+  shownTransformFor, showsFrame, viewAfterStep, viewKind, zoomFor, zoomViewBy,
 } from "./editorView";
 
 const NO_PAD = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -18,34 +20,26 @@ const transformedPreview = { width: 1600, height: 1000 };
 const placement = getBasePlacement(viewportSize, transformedPreview);
 const geometry = { transformedPreview, viewportSize, placement };
 
-// The photo cropped to `box` (fractions of it), as the crop tool leaves it.
-function cropped(box, canvas = PLAIN) {
-  const whole = getImageRect({ imageZoom: 1, imageOffsetX: 0, imageOffsetY: 0 }, transformedPreview, placement);
-  const width = box.width * whole.width;
-  const height = box.height * whole.height;
-  return {
-    canvas, imageZoom: 1,
-    imageOffsetX: (0.5 - box.x - box.width / 2) * whole.width,
-    imageOffsetY: (0.5 - box.y - box.height / 2) * whole.height,
-    cropRect: { x: placement.centerX - width / 2, y: placement.centerY - height / 2, width, height },
-  };
-}
-function outputOf(state) {
-  const imageRect = getImageRect(state, transformedPreview, placement);
-  const crop = getNormalizedCrop(state, imageRect);
-  return { crop, view: getOutputView(state, transformedPreview, crop, imageRect) };
-}
+// The photo cropped to `box` (fractions of it).
+const cropped = ({ x, y, width, height }, canvas = PLAIN) => ({
+  ...BASE_STATE, canvas, crop: { cx: x + width / 2, cy: y + height / 2, w: width, h: height },
+});
+const outputOf = (state, zoom = 1) => placeEdit(state, zoom, transformedPreview, placement).outputView;
 const LEFT_HALF = { x: 0, y: 0, width: 0.5, height: 1 };
 const WHOLE = { x: 0, y: 0, width: 1, height: 1 };
-// The crop tool's wheel: box and photo larger together, about the box's middle.
-function wheeled(state, factor) {
-  const { x, y, width, height } = state.cropRect;
-  return clampImagePlacement({
-    ...state, imageZoom: state.imageZoom * factor,
-    imageOffsetX: state.imageOffsetX * factor, imageOffsetY: state.imageOffsetY * factor,
-    cropRect: { x: x - (width * (factor - 1)) / 2, y: y - (height * (factor - 1)) / 2, width: width * factor, height: height * factor },
-  }, transformedPreview, placement);
-}
+
+describe("the edit on the stage", () => {
+  // The ratio is of the crop and its margins, not of the photo's.
+  it("in a canvas of a ratio has margins that make the crop's output that ratio", () => {
+    for (const [aspect, ratio] of [["1:1", 1], ["9:16", 9 / 16], ["4:5", 4 / 5]]) {
+      for (const box of [WHOLE, LEFT_HALF, { x: 0.2, y: 0.1, width: 0.7, height: 0.2 }]) {
+        const { rect, contentRect } = outputOf(cropped(box, { ...FRAMED, aspect }));
+        expect(contentRect.width / contentRect.height).toBeCloseTo((box.width * 1600) / (box.height * 1000), 9);
+        expect(rect.width / rect.height, aspect).toBeCloseTo(ratio, 2);
+      }
+    }
+  });
+});
 
 describe("what each tool shows", () => {
   it("crop, split, sticker and AI show the whole photo", () => {
@@ -82,7 +76,7 @@ describe("what each tool shows", () => {
 
   it("the output has the margins around it, and the camera", () => {
     for (const canvas of [FRAMED, camera("screen"), camera("stack")]) {
-      const { view } = outputOf(cropped(LEFT_HALF, canvas));
+      const view = outputOf(cropped(LEFT_HALF, canvas));
       expect(baseViewFor("artboard", view)).toBe(view);
       expect(view.rect.height).toBeGreaterThan(view.contentRect.height);
     }
@@ -90,7 +84,7 @@ describe("what each tool shows", () => {
   });
 
   it("Sticker and AI show the whole photo, moved with the view; in Crop and Split it is where it is", () => {
-    const { view } = outputOf(cropped(LEFT_HALF, FRAMED));
+    const view = outputOf(cropped(LEFT_HALF, FRAMED));
     const transform = { scale: 1, x: 60, y: -40 };
     const base = baseViewFor("browse", view);
     expect(base).toEqual({ ...view, rect: view.photoRect });
@@ -107,10 +101,34 @@ describe("what each tool shows", () => {
   });
 });
 
+describe("the crop tool's zoom, in each tool", () => {
+  const state = { ...cropped({ x: 0.2, y: 0.1, width: 0.4, height: 0.6 }, FRAMED), freeAngle: 3 };
+
+  it("the output goes by none of it, the whole photo by all", () => {
+    expect(["workspace", "split", "browse", "artboard"].map((kind) => zoomFor(kind, 2.2))).toEqual([2.2, 2.2, 2.2, 1]);
+  });
+
+  it("box, photo and margins are as large as it says", () => {
+    const [one, two] = [1, 2].map((zoom) => placeEdit(state, zoom, transformedPreview, placement));
+    for (const view of [one, two]) {
+      expect(view.outputView.contentRect).toBe(view.cropRect);
+      expect(view.outputView.photoRect).toBe(view.imageRect);
+      expect(view.cropRect.x + view.cropRect.width / 2).toBeCloseTo(placement.centerX, 9);
+      expect(view.cropRect.y + view.cropRect.height / 2).toBeCloseTo(placement.centerY, 9);
+      const px = screenCrop(editOf(state, { zoom: view === one ? 1 : 2 }), transformedPreview, placement);
+      expect(view.imageRect).toEqual(getImageRect(px, transformedPreview, placement));
+    }
+    for (const side of ["width", "height"]) {
+      for (const rect of ["cropRect", "imageRect"]) expect(two[rect][side]).toBeCloseTo(2 * one[rect][side], 9);
+      expect(two.outputView.rect[side]).toBeCloseTo(2 * one.outputView.rect[side], 9);
+    }
+  });
+});
+
 describe("fitting the view to the stage", () => {
   const stage = getStageBounds(viewportSize);
   const shownAt = (kind, state) => {
-    const view = baseViewFor(kind, outputOf(state).view);
+    const view = baseViewFor(kind, outputOf(state));
     return transformOutputView(view, fitTransformFor(kind, state, geometry));
   };
   const fills = (rect) => Math.max(rect.width / stage.width, rect.height / stage.height);
@@ -142,17 +160,10 @@ describe("fitting the view to the stage", () => {
 });
 
 describe("the view after an undo or a redo", () => {
-  const stage = getStageBounds(viewportSize);
   const fitFor = (state) => fitTransformFor("artboard", state, geometry);
-  // How much of the stage the output fills, and how far its middle is off the stage's.
-  function shown(state, transform) {
-    const { rect } = transformOutputView(outputOf(state).view, transform);
-    return [
-      Math.max(rect.width / stage.width, rect.height / stage.height),
-      rect.x + rect.width / 2 - placement.centerX, rect.y + rect.height / 2 - placement.centerY,
-    ].map((v) => Math.round(v * 1e6) / 1e6 + 0);
-  }
   const step = (view, before, after) => viewAfterStep(view, before, after, fitFor);
+  // Where the output is on screen, the crop tool zoomed in this far.
+  const shown = (state, transform, cropZoom) => transformOutputView(outputOf(state, zoomFor("artboard", cropZoom)), transform);
   const TIGHT = { x: 0.6, y: 0.1, width: 0.3, height: 0.2 };
 
   it("fits another shape, however the view was", () => {
@@ -161,36 +172,23 @@ describe("the view after an undo or a redo", () => {
     expect(step(fitFor(cropped(WHOLE, FRAMED)), cropped(WHOLE, FRAMED), to)).toBe(IDENTITY_VIEW_TRANSFORM);
   });
 
-  it("past a zoom made in the crop tool, before the view was fitted: fitted again, both ways", () => {
+  // Whatever zoom the history brings back with the crop: the output goes by none.
+  it("past a pan, a mirror, an angle: the output is where it was, fitted or zoomed, and the crop tool zoomed or not", () => {
     for (const canvas of [PLAIN, FRAMED]) {
-      for (const [box, factor] of [[TIGHT, 2.5], [TIGHT, 0.5], [WHOLE, 0.4], [WHOLE, 2.5]]) {
-        const before = cropped(box, canvas);
-        const after = wheeled(before, factor);
-        // Left alone, it would be drawn `factor` times too small or too large.
-        expect(shown(before, fitFor(after))[0]).toBeCloseTo(0.94 / factor, 5);
-        const undone = step(fitFor(after), after, before);
-        expect(shown(before, undone)).toEqual([0.94, 0, 0]);
-        expect(shown(after, step(undone, before, after))).toEqual([0.94, 0, 0]);
+      const before = cropped(TIGHT, canvas);
+      const { crop } = panCrop(editOf(before, { zoom: 1 }), 90, -40, transformedPreview, placement);
+      const others = [{ ...before, crop }, { ...before, flipX: true, crop: { ...before.crop, cx: 1 - before.crop.cx } }, { ...before, freeAngle: 4 }];
+      for (const after of others) {
+        for (const view of [fitFor(before), { scale: 3, x: 40, y: -90 }]) {
+          const undone = step(view, after, before);
+          expect(undone).toBe(view);
+          expect(step(undone, before, after)).toBe(view);
+          const [was, is] = [shown(after, view, 2.2), shown(before, undone, 1)];
+          expect(is.rect).toEqual(was.rect);
+          expect(is.contentRect).toEqual(was.contentRect);
+        }
       }
     }
-  });
-
-  it("keeps the pan of a view that was fitted", () => {
-    const before = cropped(TIGHT, FRAMED);
-    const after = wheeled(before, 2.5);
-    const fit = fitFor(after);
-    const undone = step({ ...fit, x: fit.x + 40, y: fit.y - 25 }, after, before);
-    expect(shown(before, undone)).toEqual([0.94, 40, -25]);
-    expect(shown(after, step(undone, before, after))).toEqual([0.94, 40, -25]);
-  });
-
-  it("past a zoom made in the view itself: the view stays, and shows what it did before the zoom", () => {
-    const before = cropped(TIGHT);
-    const after = wheeled(before, 2.5);
-    const view = fitFor(before);
-    expect(shown(after, view)[0]).toBeCloseTo(0.94 * 2.5, 5);
-    expect(step(view, after, before)).toBe(view);
-    expect(shown(before, view)).toEqual([0.94, 0, 0]);
   });
 
   it("past a step that moves nothing: the view stays as it is, zoomed or not", () => {
@@ -255,12 +253,14 @@ describe("panning the view", () => {
 describe("a panned view, once the wheel has made the picture smaller", () => {
   const KINDS = ["artboard", "browse"];
   const start = cropped({ x: 0.3, y: 0.2, width: 0.4, height: 0.5 }, FRAMED);
-  const baseOf = (kind, state) => baseViewFor(kind, outputOf(state).view);
-  const onStage = (kind, state, transform) => transformOutputView(baseOf(kind, state), transform).rect;
-  const shown = (kind, state, transform) => shownTransformFor(kind, transform, baseOf(kind, state), viewportSize);
-  const flick = (kind, dx, dy) => panViewBy(
-    fitTransformFor(kind, start, geometry), dx, dy, { rect: baseOf(kind, start).rect, viewport: viewportSize },
-  );
+  const baseOf = (kind) => baseViewFor(kind, outputOf(start));
+  const onStage = (kind, transform) => transformOutputView(baseOf(kind), transform).rect;
+  const shown = (kind, transform) => shownTransformFor(kind, transform, baseOf(kind), viewportSize);
+  const fit = (kind) => fitTransformFor(kind, start, geometry);
+  const flick = (kind, dx, dy) => panViewBy(fit(kind), dx, dy, { rect: baseOf(kind).rect, viewport: viewportSize });
+  const zoomed = (kind, transform, factor) => zoomViewBy(transform, factor, {
+    rect: baseOf(kind).rect, placement, maxScale: maxScaleFor(kind, fit(kind).scale, 1),
+  });
   // How much of it the panel and the edges of the stage leave in sight, each way.
   const inSight = ({ x, y, width, height }) => [
     Math.min(x + width, viewportSize.width - PANEL) - Math.max(x, 0), Math.min(y + height, viewportSize.height) - Math.max(y, 0),
@@ -270,81 +270,90 @@ describe("a panned view, once the wheel has made the picture smaller", () => {
     for (const kind of KINDS) {
       for (const [dx, dy] of [[5000, 0], [-5000, 0], [0, 5000], [0, -5000], [-5000, 5000]]) {
         const view = flick(kind, dx, dy);
-        expect(shown(kind, start, view)).toEqual(view);
-        let state = start;
+        expect(shown(kind, view)).toEqual(view);
+        let t = view;
         for (let i = 0; i < 6; i++) {
-          state = wheeled(state, 1 / 1.35);
-          for (const px of inSight(onStage(kind, state, shown(kind, state, view)))) {
-            expect(px, `${kind} ${dx}, ${dy}: ${i + 1} out`).toBeGreaterThan(80 - 1e-6);
-          }
+          t = zoomed(kind, t, 1 / 1.35);
+          const picture = onStage(kind, shown(kind, t));
+          inSight(picture).forEach((px, axis) => {
+            const all = [picture.width, picture.height][axis];
+            expect(px, `${kind} ${dx}, ${dy}: ${i + 1} out`).toBeGreaterThan(Math.min(80, all) - 1e-6);
+          });
         }
         // As it is, the picture has gone.
-        expect(Math.min(...inSight(onStage(kind, state, view)))).toBeLessThan(0);
+        expect(Math.min(...inSight(onStage(kind, t)))).toBeLessThan(0);
+        for (let i = 0; i < 6; i++) t = zoomed(kind, t, 1.35);
+        for (const key of ["scale", "x", "y"]) expect(t[key]).toBeCloseTo(view[key], 8);
       }
     }
   });
 
-  it("is panned and zoomed from where it is shown", () => {
+  it("is panned from where it is shown", () => {
     for (const kind of KINDS) {
-      const small = wheeled(start, 0.25);
-      const picture = { rect: baseOf(kind, small).rect, viewport: viewportSize };
+      const picture = { rect: baseOf(kind).rect, viewport: viewportSize };
       for (const dx of [5000, -5000]) {
-        const view = flick(kind, dx, 0);
-        const from = onStage(kind, small, shown(kind, small, view));
-        const back = onStage(kind, small, panViewBy(view, -Math.sign(dx) * 30, 20, picture));
+        const view = zoomed(kind, flick(kind, dx, 0), 0.25);
+        const from = onStage(kind, shown(kind, view));
+        const back = onStage(kind, panViewBy(view, -Math.sign(dx) * 30, 20, picture));
         expect(back.x - from.x).toBeCloseTo(-Math.sign(dx) * 30, 6);
         expect(back.y - from.y).toBeCloseTo(20, 6);
-        const zoom = { ...picture, placement, fitScale: 1 };
-        expect(zoomViewBy(view, 0.9, zoom)).toEqual(zoomViewBy(shown(kind, small, view), 0.9, zoom));
       }
     }
   });
 
   it("in Crop and Split it is the view it is: they do not go by it", () => {
     const view = { scale: 1, x: 9999, y: 0 };
-    for (const kind of ["workspace", "split"]) expect(shown(kind, start, view)).toBe(view);
+    for (const kind of ["workspace", "split"]) expect(shown(kind, view)).toBe(view);
     for (const kind of KINDS) expect(shownTransformFor(kind, view, null, viewportSize)).toBe(view);
   });
 });
 
 describe("zooming the view", () => {
   const rect = { x: 100, y: 50, width: 400, height: 300 };
-  const stage = { rect, viewport: viewportSize, placement, fitScale: 2 };
+  const stage = { rect, placement, maxScale: 40 };
   const zoomed = (transform, factor, over) => zoomViewBy(transform, factor, { ...stage, ...over });
-  // Where a point of the picture is on screen.
-  const at = (t, x, y) => ({ x: x * t.scale + t.x, y: y * t.scale + t.y });
+  const closeTo = (is, was) => {
+    for (const key of ["scale", "x", "y"]) expect(is[key], key).toBeCloseTo(was[key], 9);
+  };
 
-  it("is about the middle of the stage, wherever the picture is", () => {
-    const from = { scale: 2, x: 60, y: -40 };
-    const middle = { x: (placement.centerX - from.x) / from.scale, y: (placement.centerY - from.y) / from.scale };
-    for (const factor of [0.8, 1.35]) {
-      const to = zoomed(from, factor);
-      expect(to.scale).toBeCloseTo(2 * factor, 12);
-      const point = at(to, middle.x, middle.y);
-      expect(point.x).toBeCloseTo(placement.centerX, 9);
-      expect(point.y).toBeCloseTo(placement.centerY, 9);
+  it("is about the middle of what the crop keeps, wherever the view has it", () => {
+    for (const from of [{ scale: 2, x: 60, y: -40 }, { scale: 0.3, x: -900, y: 4000 }]) {
+      const middle = (t) => [placement.centerX * t.scale + t.x, placement.centerY * t.scale + t.y];
+      for (const factor of [0.8, 1.35, 0.001, 1000]) {
+        const to = zoomed(from, factor);
+        middle(to).forEach((v, i) => expect(v).toBeCloseTo(middle(from)[i], 8));
+      }
+      expect(zoomed(from, 0.8).scale).toBeCloseTo(from.scale * 0.8, 12);
     }
   });
 
-  it("as far as it goes, it is about that point too", () => {
-    // Far from the middle of the stage, and 80 px of it in sight all along.
-    for (const [from, factor, limit] of [[{ scale: 0.2, x: 280, y: 290 }, 0.5, 0.16], [{ scale: 35, x: -8000, y: -6000 }, 1.35, 40]]) {
-      const middle = { x: (placement.centerX - from.x) / from.scale, y: (placement.centerY - from.y) / from.scale };
-      const to = zoomed(from, factor);
-      expect(to.scale).toBeCloseTo(limit, 9);
-      const point = at(to, middle.x, middle.y);
-      expect(point.x).toBeCloseTo(placement.centerX, 6);
-      expect(point.y).toBeCloseTo(placement.centerY, 6);
+  it("and back is the view it was", () => {
+    for (const from of [{ scale: 2, x: 60, y: -40 }, { scale: 1.3, x: 5000, y: 5000 }]) {
+      for (const factor of [0.7, 1.35]) closeTo(zoomed(zoomed(from, factor), 1 / factor), from);
+    }
+  });
+
+  // What the wheel did when it zoomed the crop box and the photo under the view.
+  it("moves the picture on screen as a zoom of the crop tool's under the same view did", () => {
+    const state = cropped({ x: 0.3, y: 0.2, width: 0.3, height: 0.5 }, FRAMED);
+    for (const transform of [{ scale: 1.6, x: 40, y: -90 }, fitTransformFor("artboard", state, geometry)]) {
+      for (const factor of [0.6, 1 / 1.35, 1.35, 4]) {
+        const was = transformOutputView(outputOf(state, factor), transform);
+        const is = transformOutputView(outputOf(state), zoomed(transform, factor, { rect: outputOf(state).rect }));
+        for (const name of ["rect", "contentRect", "photoRect"]) {
+          for (const side of ["x", "y", "width", "height"]) expect(is[name][side]).toBeCloseTo(was[name][side], 8);
+        }
+      }
     }
   });
 
   it("a picture in the middle stays there", () => {
-    const from = fitTransformFor("artboard", cropped({ x: 0.6, y: 0.1, width: 0.1, height: 0.1 }), geometry);
-    const { rect: box } = outputOf(cropped({ x: 0.6, y: 0.1, width: 0.1, height: 0.1 })).view;
-    const to = zoomed(from, 0.5, { rect: box, fitScale: from.scale });
-    const point = at(to, box.x + box.width / 2, box.y + box.height / 2);
-    expect(point.x).toBeCloseTo(placement.centerX, 6);
-    expect(point.y).toBeCloseTo(placement.centerY, 6);
+    const state = cropped({ x: 0.6, y: 0.1, width: 0.1, height: 0.1 });
+    const from = fitTransformFor("artboard", state, geometry);
+    const { rect: box } = outputOf(state);
+    const to = zoomed(from, 0.5, { rect: box, maxScale: maxScaleFor("artboard", from.scale, 1) });
+    expect((box.x + box.width / 2) * to.scale + to.x).toBeCloseTo(placement.centerX, 6);
+    expect((box.y + box.height / 2) * to.scale + to.y).toBeCloseTo(placement.centerY, 6);
   });
 
   it("out, until the picture's short side is 48 px", () => {
@@ -363,27 +372,39 @@ describe("zooming the view", () => {
     expect(zoomed(fitted, 1.2, { rect: thin }).scale).toBeCloseTo(1.2, 12);
   });
 
-  it("in, as far from the fit as the crop tool goes from the whole photo", () => {
+  it("in, as far as it is given", () => {
     let t = { scale: 2, x: 0, y: 0 };
     for (let i = 0; i < 40; i++) t = zoomed(t, 1.35);
     expect(t.scale).toBe(40);
     expect(zoomed(t, 1.35)).toBe(t);
-    // One already past it (the crop was zoomed since) is not made smaller.
+    // One already past it (another crop was fitted since) is not made smaller.
     const past = { scale: 90, x: 0, y: 0 };
     expect(zoomed(past, 1.1)).toBe(past);
     expect(zoomed(past, 0.9).scale).toBeCloseTo(81, 9);
-  });
-
-  it("keeps 80 px of it in the stage, as panning does", () => {
-    const from = clampViewPan({ scale: 1, x: 5000, y: 0 }, rect, viewportSize);
-    const to = zoomed(from, 1.35);
-    expect(to).toEqual(clampViewPan(to, rect, viewportSize));
-    expect(rect.x * to.scale + to.x).toBeLessThanOrEqual(viewportSize.width - PANEL - 80 + 1e-9);
   });
 
   it("there is nothing to zoom before there is a picture or a stage", () => {
     const t = { scale: 2, x: 1, y: 1 };
     expect(zoomed(t, 1.35, { rect: null })).toBe(t);
     expect(zoomed(t, 1.35, { placement: null })).toBe(t);
+  });
+
+  it("goes as far as 20 times the picture as it is fitted, the crop tool's zoom taken in", () => {
+    const state = cropped({ x: 0.3, y: 0.2, width: 0.2, height: 0.2 });
+    const fitScale = fitTransformFor("artboard", state, geometry).scale;
+    expect(fitScale).toBeGreaterThan(2);
+    expect(maxScaleFor("artboard", fitScale, 3)).toBe(20 * fitScale);
+    // The whole photo, which is as large as the crop tool has it: 20 times at most.
+    for (const cropZoom of [1, 2.5, 20]) {
+      expect(zoomFor("browse", cropZoom) * maxScaleFor("browse", 1, cropZoom)).toBeCloseTo(20, 12);
+    }
+  });
+
+  it("the smallest is what the wheel leaves of the box in the crop tool", () => {
+    const state = cropped({ x: 0.3, y: 0.2, width: 0.2, height: 0.3 });
+    const zoom = wheelZoom(editOf(state, { zoom: 1 }), 1e-6, transformedPreview, placement);
+    const { rect: box } = outputOf(state);
+    const { scale } = zoomed(IDENTITY_VIEW_TRANSFORM, 1e-6, { rect: box });
+    expect(scale).toBeCloseTo(zoom, 12);
   });
 });

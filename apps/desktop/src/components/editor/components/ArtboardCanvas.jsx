@@ -45,13 +45,12 @@ function useDevicePixelRatio() {
 // `rect` and `contentRect` are the artboard and the photo on screen, `contentDims` the
 // size the margins are laid out on (getContentDims); `bg`, `photoStyle` and `mockup`
 // are the canvas's settings (`mockup` with its camera settled); `plain` is
-// usePlainPreview's. While `hold` is on, the rest is not yet of one moment (useCropTool's
-// cropPlaced), and nothing is drawn. `ref` gets { canvas, drawn() }, what is on the
-// canvas, for the test api:
+// usePlainPreview's. `ref` gets { canvas, drawn() }, what is on the canvas, for the
+// test api:
 //   drawn()  { key, tier, lutId, width, height, content, settled }, null before
 //            anything is: the plain preview drawn, the canvas's size, the photo's rect
 //            on it, and whether it is as large and shows what was last asked of it
-export default function ArtboardCanvas({ rect, contentRect, contentDims, bg, photoStyle, mockup, plain, hold = false, ref }) {
+export default function ArtboardCanvas({ rect, contentRect, contentDims, bg, photoStyle, mockup, plain, ref }) {
   const canvasRef = useRef(null);
   const asset = mockupById(mockup?.id);
   const image = useMockupImage(asset?.id);
@@ -92,9 +91,9 @@ export default function ArtboardCanvas({ rect, contentRect, contentDims, bg, pho
   });
   useLayoutEffect(() => {
     const drawn = drawnRef.current;
-    if (hold || (drawn?.keys.content === keys.content && drawn.image === image)) return;
+    if (drawn?.keys.content === keys.content && drawn.image === image) return;
     latest.current.draw();
-  }, [keys.content, image, hold]);
+  }, [keys.content, image]);
   useLayoutEffect(() => {
     const timer = setTimeout(() => {
       if (drawnRef.current?.keys.size !== latest.current.keys.size) latest.current.draw();

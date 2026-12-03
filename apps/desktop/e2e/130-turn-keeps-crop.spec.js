@@ -1,7 +1,7 @@
 // Turning or mirroring a cropped photo keeps the crop: the box goes with the
 // part of the photo under it. It used to be put back to a centred one, as
 // large as the photo, with the zoom and the pan. The geometry on its own is in
-// state/transformCrop.test.js; here the buttons, the history and the saved
+// state/cropTurns.test.js; here the buttons, the history and the saved
 // file are in it.
 
 const fs = require("node:fs");
@@ -271,7 +271,8 @@ test("a straightened, zoomed crop is kept by a mirror, a turn and a resized wind
   const [u, v] = (await saveAs("straightened")).photoAt(0.5, 0.5);
   expect(Math.max(Math.abs(u - (b.x + b.width / 2)), Math.abs(v - (b.y + b.height / 2)))).toBeLessThan(0.025);
 
-  // A wheel zoom right before the turn is a step of its own.
+  // A wheel zoom right before the turn is no step; the turn keeps it, and its undo
+  // comes back to it.
   const at = await viewport().boundingBox();
   const c = flipped.cropRectRendered;
   await ctx.window.mouse.move(at.x + c.x + c.width / 2, at.y + c.y + c.height / 2);
@@ -281,7 +282,7 @@ test("a straightened, zoomed crop is kept by a mirror, a turn and a resized wind
   await button("90° R").click();
   await expect.poll(async () => (await state()).quarterTurns).toBe(1);
   const turned = await rendered();
-  expect(turned.historyIndex).toBe(flipped.historyIndex + 2);
+  expect(turned.historyIndex).toBe(flipped.historyIndex + 1);
   // A turn drops the angle, and nothing else.
   expect(turned.freeAngle).toBe(0);
   expect(turned.imageZoom).toBeCloseTo(zoomed.imageZoom, 6);
@@ -315,8 +316,7 @@ test("a straightened, zoomed crop is kept by a mirror, a turn and a resized wind
     await expect.poll(async () => Math.abs((await state()).imageRect.height - turned.imageRect.height)).toBeGreaterThan(10);
     await expect.poll(() => offBy(kept)).toBeLessThan(1e-6);
     await ctx.window.evaluate(() => window.__afterframeTest.undo());
-    // Straightened, it is held 2 screen pixels clear of the photo's edges.
-    await expect.poll(() => offBy(box(zoomed))).toBeLessThan(0.01);
+    await expect.poll(() => offBy(box(zoomed))).toBeLessThan(1e-6);
   } finally {
     await ctx.app.evaluate(({ BrowserWindow }, was) => {
       const win = BrowserWindow.getAllWindows()[0];
@@ -338,4 +338,37 @@ test("with a layer on the photo a turn puts the crop back to a centred one", asy
   expectBox(box(turned), { x: 0, y: 0, width: 1, height: 1 }, "turned, with a layer");
   await ctx.window.evaluate(() => window.__afterframeTest.undo());
   expectBox(box(await rendered()), box(before), "undone");
+});
+
+// The centred box of a straightened photo is made to fit it in the same step: nothing is
+// put right after it, as a render or a resized window later.
+test("with a layer on a straightened photo a mirror leaves the crop inside the photo, in one step", async () => {
+  await cropOffCentre();
+  const ruler = await ctx.window.getByTestId("angle-ruler").boundingBox();
+  const zero = { x: ruler.x + ruler.width / 2, y: ruler.y + ruler.height / 2 };
+  await drag(zero, { x: zero.x + 80, y: zero.y }); // about 12°
+  await expect.poll(async () => (await state()).freeAngle).toBeGreaterThan(11);
+  await ctx.window.evaluate(() => window.__afterframeTest.addTextLayer("Layer"));
+  await expect.poll(async () => (await state()).layers.length).toBe(1);
+  await ctx.window.getByTestId("tool-crop").click();
+  await expect.poll(async () => (await state()).tool).toBe("crop");
+  await rendered();
+  const before = await state();
+
+  await button("Flip H").click();
+  await expect.poll(async () => (await state()).flipX).toBe(true);
+  const at = await state();
+  expect([at.freeAngle, at.historyIndex]).toEqual([before.freeAngle, before.historyIndex + 1]);
+  const { crop } = at;
+  expect(crop.cx).toBeCloseTo(0.5, 9);
+  expect(crop.cy).toBeCloseTo(0.5, 9);
+  const rad = (at.freeAngle * Math.PI) / 180;
+  // The box turned against the photo, in the photo's pixels.
+  expect(crop.w * W * Math.cos(rad) + crop.h * H * Math.sin(rad)).toBeLessThan(W + 1e-6);
+  expect(crop.w * W * Math.sin(rad) + crop.h * H * Math.cos(rad)).toBeLessThan(H + 1e-6);
+
+  await rendered();
+  await ctx.window.waitForTimeout(300);
+  const later = await state();
+  expect([later.crop, later.historyIndex, later.historyLength]).toEqual([crop, at.historyIndex, at.historyLength]);
 });

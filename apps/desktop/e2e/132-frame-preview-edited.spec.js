@@ -871,7 +871,9 @@ for (const tool of ["text", "frame"]) {
     expect(after.key).toBe(before.key);
     expect(after.width).toBeGreaterThan(before.width);
     expect(Math.max(after.width, after.height)).toBeLessThanOrEqual(4096);
-    await expect.poll(async () => (await state()).historyLength).toBe(historyLength + 1);
+    // The view's zoom, no step, then or later.
+    await ctx.window.waitForTimeout(300);
+    expect((await state()).historyLength).toBe(historyLength);
   });
 }
 

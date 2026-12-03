@@ -6,9 +6,8 @@ import { affine, geometryFromLegacy, makeFrames, rasterize } from "../../../../s
 
 const THUMB_EDGE = 280; // px, long edge: a ~140 px cell (two columns) at 2× density
 
-// The crop and the angle to 1e-4. Two keys that differ are two pictures; a notch
-// of the wheel over a straightened photo moves its crop by more than that, a
-// rounding error by less.
+// The crop and the angle to 1e-4. Two keys that differ are two pictures; a drag of
+// the crop moves it by more than that, a rounding error by less.
 export function lutThumbGeometryKey({ freeAngle = 0, normalizedCrop = null }) {
   const box = normalizedCrop || { x: 0, y: 0, width: 1, height: 1 };
   return [freeAngle, box.x, box.y, box.width, box.height].map((v) => Math.round(v * 1e4) + 0).join();

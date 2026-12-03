@@ -57,7 +57,7 @@ function regionIsFor(split, preview) {
 }
 
 export function useSplitTool({
-  active, transformedPreview, placement, sourceDims, normalizedCrop,
+  active, previewSource, transformedPreview, placement, sourceDims, normalizedCrop,
   editorState, editorStateRef, pointFromClient,
   apply, record, commitCurrent,
 }) {
@@ -200,6 +200,7 @@ export function useSplitTool({
       mode: "split-resize",
       handle,
       pointerId: event.pointerId,
+      source: previewSource,
       startPoint: pointFromClient(event.clientX, event.clientY),
       startState: cloneState(editorStateRef.current),
       startRect: rectPx,
@@ -215,6 +216,7 @@ export function useSplitTool({
     pointerStateRef.current = {
       mode: "split-move",
       pointerId: event.pointerId,
+      source: previewSource,
       startPoint: pointFromClient(event.clientX, event.clientY),
       startState: cloneState(editorStateRef.current),
       startRect: rectPx,
@@ -226,6 +228,14 @@ export function useSplitTool({
   function handlePointerMove(event) {
     const drag = pointerStateRef.current;
     if (!drag || drag.pointerId !== event.pointerId || !bounds) return;
+    // Another rendition of the photo came in the middle of it. The region is the default
+    // one again, made for that, and the crop has been carried over to it, which the state
+    // the drag began in has in fractions of the one before: it is over.
+    if (drag.source?.width !== previewSource?.width || drag.source?.height !== previewSource?.height) {
+      pointerStateRef.current = null;
+      setActiveInteraction(null);
+      return;
+    }
     const point = pointFromClient(event.clientX, event.clientY);
     const angle = drag.startState.freeAngle || 0;
     // Where it was pressed, the region is as it was: not fitted, which moves the
