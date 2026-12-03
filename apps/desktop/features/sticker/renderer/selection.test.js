@@ -148,6 +148,23 @@ describe("clampDrag", () => {
     }
   });
 
+  it("stops one pixel inside a straightened photo, and leaves room in one a pixel or two across", () => {
+    const inS2 = (frames) => dragQuad(frames).map(frames.P("W", "S2"));
+    for (const way of ways.filter(({ freeAngle }) => freeAngle)) {
+      const frames = framesOf(way);
+      const { w, h } = frames.s2;
+      const expected = [[1, 1], [w - 1, 1], [w - 1, h - 1], [1, h - 1]];
+      inS2(frames).flat().forEach((value, i) => expect(value).toBeCloseTo(expected.flat()[i], 9));
+    }
+    for (const s1 of [{ w: 2200, h: 2 }, { w: 2, h: 2200 }, { w: 2200, h: 1 }]) {
+      const frames = framesOf({ freeAngle: 2.5 }, s1);
+      const [[left, top], , [right, bottom]] = inS2(frames);
+      // The right way round, and the photo's own middle still in it.
+      expect(right - left).toBeGreaterThanOrEqual(s1.w / 2 - 1e-9);
+      expect(bottom - top).toBeGreaterThanOrEqual(s1.h / 2 - 1e-9);
+    }
+  });
+
   it("leaves a drag inside the photo alone", () => {
     const frames = framesOf({ freeAngle: 20 });
     const [x, y] = frames.P("S2n", "W")([0.5, 0.5]);
@@ -241,6 +258,30 @@ describe("what the overlay shows", () => {
     expect(litRect(frames, { region, drag: press, cropped: true })).toMatchObject({ outlined: false });
     expect(litRect(frames, { region, drag: press, cropped: false })).toBeNull();
     expect(litRect(frames, { region, drag: { ...press, current: [500, 600] }, cropped: false })).toBeNull(); // no height yet
+  });
+
+  it("takes it for a drag from a thousandth of the photo on, both ways", () => {
+    for (const quarterTurns of [0, 1]) {
+      const frames = framesOf({ quarterTurns });
+      const drawn = (u, v) => {
+        const drag = { start: [400, 600], current: [400 + u * frames.s2.w, 600 + v * frames.s2.h] };
+        return litRect(frames, { region, drag })?.outlined ?? false;
+      };
+      expect(drawn(0.0011, 0.0011)).toBe(true);
+      expect(drawn(0.0009, 0.2)).toBe(false);
+      expect(drawn(0.2, 0.0009)).toBe(false);
+    }
+  });
+
+  it("draws an outline around the drag and the selection, none around the crop box", () => {
+    const frames = framesOf(turned);
+    const drag = { start: [400, 900], current: [700, 600] };
+    expect(overlayLayout(frames, IMAGE, { drag, cropped: true }).outlined).toBe(true);
+    expect(overlayLayout(frames, IMAGE, { region, cropped: true }).outlined).toBe(true);
+    const crop = overlayLayout(frames, IMAGE, { cropped: true });
+    expect(crop.lit).not.toBeNull();
+    expect(crop.dim.length).toBeGreaterThan(0);
+    expect(crop.outlined).toBe(false);
   });
 
   it("lights the crop box exactly where the crop tool has it on screen", () => {

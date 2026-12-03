@@ -159,6 +159,21 @@ describe("detecting subjects", () => {
     expect(toasts).toMatchObject([{ title: "noSubjectTitle" }]);
     expect(detectButton()).toBeTruthy();
   });
+
+  it("removes the folder of a detection that found nothing before the next one starts", async () => {
+    const NEXT = "/tmp/afterframe-sticker-2";
+    api.stickerDetect = vi.fn(async () => ({ ...FOUND, instances: [] }));
+    await show();
+    await detect();
+    expect(api.stickerCleanupScratch).not.toHaveBeenCalled();
+    api.stickerDetect.mockImplementation(async () => ({ ...FOUND, scratchDir: NEXT, instances: [] }));
+    await detect();
+    expect(api.stickerDetect).toHaveBeenCalledTimes(2);
+    expect(api.stickerCleanupScratch.mock.calls).toEqual([[FOUND.scratchDir]]);
+    expect(api.stickerCleanupScratch.mock.invocationCallOrder[0]).toBeLessThan(api.stickerDetect.mock.invocationCallOrder[1]);
+    await hide();
+    expect(api.stickerCleanupScratch.mock.calls).toEqual([[FOUND.scratchDir], [NEXT]]); // each once
+  });
 });
 
 describe("leaving the panel during a detection", () => {

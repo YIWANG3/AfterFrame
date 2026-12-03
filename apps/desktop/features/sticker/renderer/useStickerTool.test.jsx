@@ -193,6 +193,9 @@ describe("what detection is given", () => {
     expect(tool).toMatchObject({ ready: false, cropped: false, frames: null, region: null });
     await show({ ...CAT, source: null, previewSource: null });
     expect(tool).toMatchObject({ ready: false, frames: null });
+    // Decoded, and how it is held not known yet.
+    await show({ ...CAT, geometry: null });
+    expect(tool).toMatchObject({ ready: false, cropped: false, frames: null, region: null });
     await show(CAT);
     expect(tool.ready).toBe(true);
   });

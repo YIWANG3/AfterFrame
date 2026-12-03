@@ -106,13 +106,23 @@ test("detect refuses off macOS, no picture, one that is too small, and a missing
   await assert.rejects(detect({ pngBytes: pngHead(64, 64) }, { platform: "win32" }), /requires macOS/);
   const jpeg = await sharp({ create: { width: 64, height: 64, channels: 3, background: "#c0392b" } }).jpeg().toBuffer();
   const missing = [undefined, null, {}, { pngBytes: null }, { pngBytes: "iVBORw0KGgo" }, { pngBytes: new ArrayBuffer(0) }, { pngBytes: pngHead(64, 64).subarray(0, 23) }, { pngBytes: jpeg }];
+  // Not bytes; and a PNG but for its signature, or but for its first chunk.
+  missing.push({ pngBytes: [...pngHead(64, 64)] });
+  const unsigned = pngHead(64, 64);
+  unsigned[0] = 0x88;
+  const headless = pngHead(64, 64);
+  headless.write("IDAT", 12, "latin1");
+  missing.push({ pngBytes: unsigned }, { pngBytes: headless });
   for (const options of missing) await assert.rejects(detect(options), /No picture to cut out from/);
-  // The file's path is not taken in place of its picture.
-  await assert.rejects(detect({ sourcePath: __filename }), /No picture to cut out from/);
+  // The path of a file that would do is not taken in place of its picture.
+  const file = path.join(temp, "photo.png");
+  fs.writeFileSync(file, await png(64, 64));
+  await assert.rejects(detect({ sourcePath: file }), /No picture to cut out from/);
   for (const [width, height] of [[20, 40], [40, 20], [31, 4000], [0, 0]]) {
     await assert.rejects(detect({ pngBytes: pngHead(width, height) }), /Selection is too small/);
   }
-  await assert.rejects(detect({ pngBytes: pngHead(64, 64) }, { nativeBin: path.join(temp, "no-such-bin") }), /Sticker tool missing/);
+  // As small as one may be, so it is the tool that is missing.
+  await assert.rejects(detect({ pngBytes: pngHead(32, 32) }, { nativeBin: path.join(temp, "no-such-bin") }), /Sticker tool missing/);
   assert.ok(!fs.existsSync(ran), "the tool was not run");
   assert.deepEqual(scratchIn(temp), []);
 });
@@ -184,10 +194,13 @@ test("detect reads no more of the picture than its size: the pixels are the tool
   const temp = tempDir("af-stickers-temp-");
   const kept = tempDir("af-stickers-kept-");
   const { call } = registered({ nativeBin: nativeBinWith(recordingTool(kept)), temp });
-  const pngBytes = pngHead(64, 64, Buffer.from("not a pixel of this can be decoded"));
-  await assert.rejects(sharp(pngBytes).raw().toBuffer(), "an image library refuses it");
-  const { instances } = await call("workspace:sticker-detect", { pngBytes });
-  assert.equal(instances.length, 1);
+  for (const edge of [64, 32]) {
+    const pngBytes = pngHead(edge, edge, Buffer.from("not a pixel of this can be decoded"));
+    await assert.rejects(sharp(pngBytes).raw().toBuffer(), "an image library refuses it");
+    const { instances } = await call("workspace:sticker-detect", { pngBytes });
+    assert.equal(instances.length, 1);
+    assert.ok(fs.readFileSync(path.join(kept, "input")).equals(pngBytes), "the tool has it all the same");
+  }
 });
 
 test("a detection that fails removes its scratch folder: it never reaches the renderer to clean up", shellTool, async () => {
