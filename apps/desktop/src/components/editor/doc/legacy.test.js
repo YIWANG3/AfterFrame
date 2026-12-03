@@ -3,9 +3,9 @@ import { BIND_EXIF_FIELDS, BIND_TOKENS, DEFAULT_FEATHER, docEquals, normalizeDoc
 import { d4FromLegacy, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { tokenSourceOf } from "../frameUserTemplates";
+import { layersEqual } from "../layerStack";
 import { formatExif, resolveTokens } from "../render/frameRender";
 import { BASE_STATE, stateEquals } from "../state/editorStateModel";
-import { layersEqual } from "../state/useEditorHistory";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { docFromLegacy, legacyFromDoc } from "./legacy";
 import { attachedFromLegacy, legacyFromAttached, rebaseAttached } from "./legacyLayers";

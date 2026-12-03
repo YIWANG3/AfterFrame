@@ -6,9 +6,10 @@ import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { legacyHistory } from "../doc/legacyHistory.reference";
+import { layersEqual } from "../layerStack";
 import { createDefaultLayer, createStickerLayer } from "../textState";
 import { BASE_STATE, stateEquals } from "./editorStateModel";
-import { layersEqual, sameView, useEditorHistory } from "./useEditorHistory";
+import { sameView, useEditorHistory } from "./useEditorHistory";
 import { useEditorView } from "./useEditorView";
 
 // Just enough of a document for a component that draws nothing.

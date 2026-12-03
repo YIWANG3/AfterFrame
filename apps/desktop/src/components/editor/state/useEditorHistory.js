@@ -17,21 +17,7 @@ import { useRef, useState } from "react";
 import { d4FromLegacy } from "../../../../shared/editGeometry.mjs";
 import { BASE_STATE, cloneState, cropEquals, stateEquals } from "./editorStateModel";
 import { dropEditedSources } from "../frameUserTemplates";
-import { cloneLayers } from "../layerStack";
-
-// Value equality for a layer array. Reference-equal short-circuits (the common
-// case when only the transform changed); otherwise a per-layer compare. Runs
-// at commit time (not per drag frame) and in the e2e backdoor's wait before a
-// save (editorTestApi.js), so the stringify fallback is fine.
-export function layersEqual(a, b) {
-  if (a === b) return true;
-  if (!a || !b || a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] === b[i]) continue;
-    if (JSON.stringify(a[i]) !== JSON.stringify(b[i])) return false;
-  }
-  return true;
-}
+import { cloneLayers, layersEqual } from "../layerStack";
 
 // Whether the crop tool's zoom is of both: the same orientation, angle and box, be
 // the ratio's name, the margins or the LUT what they may. Asked on every pointer

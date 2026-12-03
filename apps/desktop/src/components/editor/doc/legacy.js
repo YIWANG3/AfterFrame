@@ -63,7 +63,7 @@ export function docFromLegacy({ editorState, layers, depth = null }, { normalize
     source,
     photo: {
       geometry,
-      adjustments: state.lut ? [lutFromLegacy(state.lut)] : [],
+      adjustments: adjustmentsFromLegacy(state.lut),
       masks: depth || behind ? [depthMaskFromLegacy(depth)] : [],
       style: state.canvas.photo,
       children: attached,
@@ -154,9 +154,7 @@ export function legacyFromDoc(doc, { s1, blobs, layout = null }) {
   const photo = board.children.find((node) => node.id === board.driver);
   const frames = makeFrames(photo.geometry, { s1 });
   const { normalizedCrop, ...turns } = legacyFromGeometry(photo.geometry);
-  const lut = photo.adjustments.find((item) => item.kind === "lut" && item.enabled && item.lut);
   const depthMask = photo.masks.find((mask) => mask.id === DEPTH_MASK_ID);
-  const { aspect } = board.size;
   const { layers, mockup, scrim } = board.legacyFrame
     ? layersOfTransition(board, photo, frames, blobs)
     : layersOfArtboard(doc, photo, frames, layout, blobs);
@@ -164,16 +162,9 @@ export function legacyFromDoc(doc, { s1, blobs, layout = null }) {
     state: {
       ...turns,
       crop: { ...photo.geometry.crop },
-      canvas: {
-        pad: { ...board.size.pad },
-        bg: fillToLegacy(board.fill),
-        scrim,
-        aspect: aspect && typeof aspect === "object" ? `${aspect.w}:${aspect.h}` : aspect,
-        photo: photo.style,
-        mockup,
-      },
+      canvas: canvasToLegacy(board, photo, { mockup, scrim }),
       split: slicesToLegacy(board.slices),
-      lut: lut ? { id: lut.lut.id, name: lut.lut.name, strength: lut.strength } : null,
+      lut: lutToLegacy(photo.adjustments),
     },
     normalizedCrop: isWhole(photo.geometry.crop) ? null : normalizedCrop,
     layers,
@@ -221,7 +212,7 @@ function layersOfArtboard(doc, photo, frames, layout, blobs) {
 // Every layer by an id of its own: one that has none a document can have, or that
 // of a layer before it or of something else in the document (what starts with
 // `prefix` is), is named by its place in the array.
-function withOwnIds(layers, reserved, prefix = null) {
+export function withOwnIds(layers, reserved, prefix = null) {
   const given = new Set(layers.map((layer) => layer.id));
   const taken = new Set(reserved);
   return layers.map((layer, i) => {
@@ -239,11 +230,30 @@ function withOwnIds(layers, reserved, prefix = null) {
 const isWhole = ({ cx, cy, w, h }) => cx === 0.5 && cy === 0.5 && w === 1 && h === 1;
 
 // The file's hash is only worked out for a recipe that is saved.
-function lutFromLegacy({ id, name, strength }) {
-  return { id: LUT_ID, kind: "lut", v: 1, enabled: true, mask: null, strength, lut: { id, name, hash: null, input: "display" } };
+export function adjustmentsFromLegacy(lut) {
+  if (!lut) return [];
+  const { id, name, strength } = lut;
+  return [{ id: LUT_ID, kind: "lut", v: 1, enabled: true, mask: null, strength, lut: { id, name, hash: null, input: "display" } }];
 }
 
-function depthMaskFromLegacy(depth) {
+export function lutToLegacy(adjustments) {
+  const lut = adjustments.find((item) => item.kind === "lut" && item.enabled && item.lut);
+  return lut ? { id: lut.lut.id, name: lut.lut.name, strength: lut.strength } : null;
+}
+
+// `mockup` and `scrim` are the frame's, wherever that form of a document has them.
+export function canvasToLegacy({ size: { pad, aspect }, fill }, { style }, { mockup, scrim }) {
+  return {
+    pad: { ...pad },
+    bg: fillToLegacy(fill),
+    scrim,
+    aspect: aspect && typeof aspect === "object" ? `${aspect.w}:${aspect.h}` : aspect,
+    photo: style,
+    mockup,
+  };
+}
+
+export function depthMaskFromLegacy(depth) {
   return {
     id: DEPTH_MASK_ID,
     kind: "depth",
@@ -256,7 +266,7 @@ function depthMaskFromLegacy(depth) {
 // The background. What a kind does not use stays on it: going back to a gradient
 // finds the one the user had (BorderControls). { color } alone is the solid
 // colour a template gave; it comes back written out.
-function fillFromLegacy(bg) {
+export function fillFromLegacy(bg) {
   if (!bg) return null;
   const { mode, ...rest } = bg;
   if (mode === "palette" || mode === "blur") return { ...rest, kind: "derived", from: PHOTO_ID, mode };
@@ -271,7 +281,7 @@ function fillToLegacy(fill) {
 
 // The split's region is of the turned photo, made for a preview of `basis`
 // pixels, until slices are cut from the artboard (`legacy` says so).
-function slicesFromLegacy({ aspectKey, custom, count, rect, basis, auto }) {
+export function slicesFromLegacy({ aspectKey, custom, count, rect, basis, auto }) {
   return {
     kind: "row",
     aspectKey,
@@ -284,7 +294,7 @@ function slicesFromLegacy({ aspectKey, custom, count, rect, basis, auto }) {
   };
 }
 
-function slicesToLegacy(slices) {
+export function slicesToLegacy(slices) {
   if (!slices) return cloneState(BASE_STATE).split;
   const { aspectKey, custom, count, region, basis, auto } = slices;
   return {
