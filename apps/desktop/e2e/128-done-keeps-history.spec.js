@@ -750,13 +750,19 @@ async function expectRoi(gradedId = null) {
   return roi();
 }
 
-// In the crop tool: zoomed all the way in, so a twentieth of the photo's width and
-// height is in the box.
-async function cropTight() {
+// In the crop tool: the photo zoomed all the way in, by the slider. It alone gets
+// larger, so less of it is in the box (a wheel zooms the box with it, and what is
+// cropped stays the same).
+async function zoomAllIn() {
   await ctx.window.getByRole("slider", { name: /image scale/i }).focus();
   await ctx.window.keyboard.press("End");
   await expect.poll(async () => (await state()).imageZoom).toBeGreaterThan(19.9);
-  const s = await rendered();
+  return rendered();
+}
+
+// Likewise from the whole photo, so a twentieth of its width and height is in the box.
+async function cropTight() {
+  const s = await zoomAllIn();
   expect(cropWidth(s)).toBeCloseTo(0.05, 4);
   return s;
 }
@@ -822,7 +828,7 @@ async function holdingTheView(gesture) {
 test("no sharp picture is made while the pointer holds the view", async () => {
   await open(photos.detail);
   await cropTo(0.5);
-  await wheelIn();
+  expect(cropWidth(await zoomAllIn())).toBeLessThan(0.03);
   await pickTool("text");
   await expectFitted();
   const tight = await expectRoi();

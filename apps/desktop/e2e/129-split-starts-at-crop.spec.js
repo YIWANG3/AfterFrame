@@ -55,6 +55,8 @@ async function clearToasts() {
 // The editor just opened on the photo, in the crop tool.
 async function open(photo) {
   if (await ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen())) await closeEditor(ctx.window);
+  // The panel ratio is remembered: without the one another test picked.
+  await ctx.window.evaluate(() => localStorage.removeItem("afterframe.pref.split.aspect"));
   await openEditorOn(ctx.window, photo);
   await expect.poll(async () => (await state()).tool).toBe("crop");
   await expect.poll(async () => (await state()).stageBounds.width).toBeGreaterThan(200);
