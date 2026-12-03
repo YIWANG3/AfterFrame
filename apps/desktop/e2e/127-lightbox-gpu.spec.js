@@ -146,7 +146,11 @@ for (const [name, what] of [
     await expectOnGpu();
     // Shown small both sharpen differently; the colours and the layout are what count.
     expect(await differenceFromImg(name)).toBeLessThan(5);
+    // Past 1:1, not at it: there the GPU layer puts the photo on whole pixels
+    // (one of its pixels per screen pixel) and an <img> keeps its fraction of
+    // one, so on a 1x display every <img> pixel is a mix of its neighbours.
     await viewport().dblclick({ position: { x: 500, y: 350 } });
+    await viewport().dispatchEvent("wheel", { deltaY: -100, clientX: 500, clientY: 350 });
     expect(await differenceFromImg(name)).toBeLessThan(4);
   });
 }
