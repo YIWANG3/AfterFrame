@@ -46,7 +46,6 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   vi.unstubAllGlobals();
-  vi.useRealTimers();
 });
 
 // The photo at full size, whose preview is `preview`.
@@ -198,7 +197,6 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
   });
 
   it("leaves the depth's softness, of every step and of a drag of it that goes on", () => {
-    vi.useFakeTimers();
     open(EMBEDDED, [SQUARE]);
     act(() => result.setDepthFeather(0.3));
     act(() => result.record(TURNED));
@@ -211,7 +209,7 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
       expect([result.depthFeather, result.depthFeatherRef.current, at()]).toEqual([0.2, 0.2, [3, 4]]);
     }
     act(() => result.setDepthFeather(0.1));
-    act(() => vi.advanceTimersByTime(350));
+    act(() => result.flushLayerCommit()); // let go of
     expect([read(), at()]).toEqual([[DEFAULT_FEATHER, DEFAULT_FEATHER, 0.3, 0.3, 0.1], [4, 5]]);
     act(() => result.undo());
     expect(result.depthFeather).toBe(0.3);

@@ -175,6 +175,11 @@ describe("what goes into the file", () => {
       editor.commitLayers(BEHIND);
       editor.commitLayers([]);
     }],
+    ["a layer behind the subject and a softness, all of it cleared", () => {
+      editor.commitLayers(BEHIND);
+      editor.setDepthFeather(0.3);
+      editor.clearLayers();
+    }],
     ["a layer undone", () => {
       editor.commitLayers(BEHIND);
       editor.undo();

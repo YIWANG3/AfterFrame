@@ -349,7 +349,6 @@ describe("the depth's softness", () => {
     }
   });
 
-  // The text panel's Reset.
   it("is not among the layers that are all taken away, nor undone with them", () => {
     h.commitLayers([behind(), text("b")]);
     h.setFeather(0.3);
@@ -359,6 +358,30 @@ describe("the depth's softness", () => {
     expect([h.feather, h.layers.length]).toEqual([0.3, 2]);
     h.undo();
     expect([h.feather, h.layers.length]).toEqual([DEFAULT_FEATHER, 2]);
+  });
+
+  // The panels' Reset.
+  it("goes back to the default with the layers that are cleared, in one step", () => {
+    h.commitLayers([behind(), framed(text("f"))]);
+    h.setFeather(0.3); // no step yet
+    h.clearLayers();
+    expect([h.feather, h.layers, masksOf(h.live), h.index, h.steps.length]).toEqual([DEFAULT_FEATHER, [], [], 3, 4]);
+    expect(h.isEdited(h.live)).toBe(false);
+    h.undo();
+    expect([h.feather, h.layers.length]).toEqual([0.3, 2]);
+    h.redo();
+    expect([h.feather, h.layers.length]).toEqual([DEFAULT_FEATHER, 0]);
+    expect(h.problems).toEqual([]);
+  });
+
+  it("by itself is cleared too, and where there is nothing to clear it is no step", () => {
+    h.setFeather(0.3);
+    h.clearLayers();
+    expect([h.feather, h.index]).toEqual([DEFAULT_FEATHER, 2]);
+    h.clearLayers();
+    expect(h.index).toBe(2);
+    h.undo();
+    expect(h.feather).toBe(0.3);
   });
 
   it("is a step of its own before and after what else there is", () => {
@@ -499,6 +522,11 @@ describe("the mark that says the photo is edited", () => {
     ["a layer put in and taken out", () => {
       h.commitLayers([text("a", { zPosition: 0.4 }), framed(text("f"))]);
       h.commitLayers([]);
+    }],
+    ["layers and a softness that are cleared", () => {
+      h.commitLayers([text("a", { zPosition: 0.4 }), framed(text("f"))]);
+      h.setFeather(0.3);
+      h.clearLayers();
     }],
     ["the softness there and back", () => {
       h.setFeather(0.3);

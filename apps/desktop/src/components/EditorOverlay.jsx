@@ -147,7 +147,7 @@ export default function EditorOverlay({
     history, historyIndex, historyRef, historyIndexRef, baseSnapshotRef,
     end: endEdit, seed: seedEdit, setPhoto: setEditedPhoto, getProblems: getDocumentProblems,
     mapHistory, apply: applyState, applyLayers, record: recordState, commitCurrent,
-    commitLayers, commitLayersCoalesced, flushLayerCommit,
+    commitLayers, commitLayersCoalesced, clearLayers, flushLayerCommit,
     undo: rawHandleUndo, redo: rawHandleRedo,
   } = useEditDocument(editorView);
   const [spacePressed, setSpacePressed] = useState(false);
@@ -289,10 +289,12 @@ export default function EditorOverlay({
     return quarterTurns % 2 ? { width: height, height: width } : { width, height };
   }, [sourceImage, quarterTurns]);
 
-  // Soft reset (panel "Reset"): clear layers as an undoable step.
+  // Soft reset (panel "Reset"): clear layers as an undoable step. The depth goes with
+  // them, and its slider, so the softness does too: Edited would be lit by something the
+  // panel has no control for.
   function layerReset() {
     dropFrameChanges();
-    commitLayers([]);
+    clearLayers();
     setSelectedIds(new Set());
     clearSceneDepth();
   }
@@ -1422,6 +1424,7 @@ export default function EditorOverlay({
                 onClearDepth={handleClearDepth}
                 depthFeather={depthFeather}
                 onDepthFeatherChange={setDepthFeather}
+                onDepthFeatherCommit={flushLayerCommit}
                 depthMapVisible={depthMapVisible}
                 onToggleDepthMap={setDepthMapVisible}
                 depthModel={depthModel}

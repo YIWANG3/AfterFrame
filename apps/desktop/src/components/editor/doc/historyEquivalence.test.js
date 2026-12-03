@@ -291,6 +291,7 @@ function operations(chance, { model, history, view, photo }) {
       for (const value of [0.11, 0.25, feather]) soften(value);
       commit();
     },
+    cleared: () => both((h) => h.clearLayers()),
     // While it waits, layers go behind the subject or come in front again.
     softenedInARun() {
       soften();
@@ -401,7 +402,7 @@ const SAME_LAYERS = new Set([
   "geometry", "ruler", "rulerBack", "pan", "zoomingDrag", "state", "liveState", "wheel", "commit", "reset", "unsaid", "splitMade", "splitDragged", "staleState",
   "carried", "burst", "softened", "softenedAndBack",
 ]);
-const SAME_STATE = new Set(["softened", "softenedAndBack", "drag", "dragBack", "waited", "layers", "coalesced", "twoRuns", "staleLayers", "staleLive", "clearedAndBack", "behindAndBack"]);
+const SAME_STATE = new Set(["softened", "softenedAndBack", "cleared", "drag", "dragBack", "waited", "layers", "coalesced", "twoRuns", "staleLayers", "staleLive", "clearedAndBack", "behindAndBack"]);
 
 // ── The two beside each other ────────────────────────────────────────────────
 

@@ -11,7 +11,7 @@
 // no step, but a crop that an undo brings back at the zoom of another one would be a
 // box larger than the window.
 
-import { docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
+import { DEFAULT_FEATHER, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
 import { dropEditedSources } from "../frameUserTemplates";
 import { BASE_STATE, cropEquals } from "../state/editorStateModel";
 import { blobKeysOf, createBlobStore } from "./blobStore";
@@ -254,9 +254,16 @@ export function createEditHistory(cropView) {
       applyLayers(layers);
       push();
     },
+    /** The panels' Reset: no layers, and the softness a photo begins with, as one step. */
+    clearLayers() {
+      flushLayerCommit();
+      applyLayers([]);
+      setLive(patchFeather(live.doc, DEFAULT_FEATHER));
+      push();
+    },
     /** `signature`: the layer, and what of it. */
     commitLayersCoalesced: (layers, signature) => coalesce(signature, () => applyLayers(layers)),
-    /** How softly what is behind the subject goes behind it: a drag of it is one step. */
+    /** How softly what is behind the subject goes behind it. */
     setFeather: (feather) => coalesce("feather", () => {
       stashView();
       setLive(patchFeather(live.doc, feather));

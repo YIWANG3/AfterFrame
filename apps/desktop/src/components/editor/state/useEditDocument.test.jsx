@@ -168,9 +168,10 @@ function operations(chance, model) {
     undo: () => both((h) => h.undo()),
     redo: () => both((h) => h.redo()),
     flush: () => both((h) => h.flushLayerCommit()),
+    cleared: () => both((h) => h.clearLayers()),
     wait() {
       act(() => vi.advanceTimersByTime(351));
-      model.flushLayerCommit();
+      if (model.pending !== "feather") model.flushLayerCommit();
     },
     burst() {
       for (let i = 0; i < 6; i += 1) ops.record();
@@ -202,7 +203,7 @@ function operations(chance, model) {
 
 const USUAL = [
   "record", "record", "commitLayers", "commitLayers", "coalesced", "coalesced", "softened", "live", "liveLayers", "recordStale",
-  "dragged", "zoomed", "commitCurrent", "undo", "undo", "redo", "wait", "flush", "burst",
+  "dragged", "zoomed", "commitCurrent", "undo", "undo", "redo", "wait", "flush", "burst", "cleared",
 ];
 
 function expectSame(model, at) {
@@ -545,6 +546,7 @@ for (const strict of [false, true]) {
 
   describe(`the depth's softness${strict ? " (StrictMode)" : ""}`, () => {
     const softened = (feather) => (h) => h.setDepthFeather(feather);
+    const letGo = (h) => h.flushLayerCommit();
     beforeEach(() => {
       mount(strict);
       open();
@@ -561,13 +563,13 @@ for (const strict of [false, true]) {
       expect(rendered).toBe(before);
     });
 
-    it("is one step of a drag, when nothing more has come for a while", () => {
+    it("is one step of a drag, however long it rests before it is let go of", () => {
       for (const feather of [0.1, 0.2, 0.3]) {
         run(softened(feather));
-        wait(349);
+        wait(1000);
         expect([at(), editor.depthFeather]).toEqual([[0, 1], feather]);
       }
-      wait(1);
+      run(letGo);
       expect([at(), editor.history.length, editor.historyIndex]).toEqual([[1, 2], 2, 1]);
       run((h) => h.undo());
       expect([editor.depthFeather, editor.depthFeatherRef.current]).toEqual([DEFAULT_FEATHER, DEFAULT_FEATHER]);
@@ -576,9 +578,42 @@ for (const strict of [false, true]) {
     });
 
     it("there and back is none", () => {
-      for (const feather of [0.1, 0.3, DEFAULT_FEATHER]) run(softened(feather));
-      wait(350);
+      for (const feather of [0.1, 0.3, DEFAULT_FEATHER]) {
+        run(softened(feather));
+        wait(1000);
+      }
+      run(letGo);
       expect([at(), editor.depthFeather]).toEqual([[0, 1], DEFAULT_FEATHER]);
+    });
+
+    it("let go of where nothing was dragged is no step, and what was undone is still there", () => {
+      run(softened(0.3));
+      run(letGo);
+      run((h) => h.undo());
+      run(letGo);
+      expect(at()).toEqual([0, 2]);
+    });
+
+    // However it ended, the timer of a run of a layer's has not come to its end yet.
+    it.each([
+      ["that goes on", () => {}],
+      ["that is a step already", (h) => h.commitCurrent()],
+      ["of the photo before", (h) => {
+        h.end();
+        h.seed(BASE_STATE, photo(OTHER_SHAPE, "/b.jpg"));
+      }],
+    ])("is not ended by the timer of a run of a layer's %s", (_what, end) => {
+      run(movedTo(0.1));
+      run(end);
+      wait(100);
+      run(softened(0.2));
+      const [index] = at();
+      wait(1000);
+      run(softened(0.3));
+      wait(1000);
+      expect(at()).toEqual([index, index + 1]);
+      run(letGo);
+      expect([at(), editor.history.map(readOf).map(({ feather }) => feather).slice(-2)]).toEqual([[index + 1, index + 2], [DEFAULT_FEATHER, 0.3]]);
     });
 
     it("is a step of its own between a run of a layer's and another", () => {
@@ -609,14 +644,23 @@ for (const strict of [false, true]) {
       run((h) => h.setPhoto(photo(OTHER_SHAPE)));
       expect([at(), editor.depthFeather]).toEqual([[0, 1], 0.2]);
       run(softened(0.3));
-      wait(350);
+      run(letGo);
       expect([at(), editor.depthFeather]).toEqual([[1, 2], 0.3]);
+    });
+
+    it("goes with the layers that are cleared, and is rendered", () => {
+      run((h) => h.commitLayers(TEXT));
+      run(softened(0.3));
+      run((h) => h.clearLayers());
+      expect([at(), editor.layers, editor.depthFeather, editor.edited]).toEqual([[3, 4], [], DEFAULT_FEATHER, false]);
+      run((h) => h.undo());
+      expect([editor.layers, editor.depthFeather, editor.edited]).toEqual([TEXT, 0.3, true]);
     });
 
     it("is no other photo's", () => {
       run(softened(0.2));
-      wait(350);
-      run(softened(0.3)); // still waits when the photo is closed
+      run(letGo);
+      run(softened(0.3)); // not let go of when the photo is closed
       run((h) => h.end());
       expect(editor.depthFeather).toBe(DEFAULT_FEATHER);
       run((h) => h.seed(BASE_STATE, photo(OTHER_SHAPE, "/b.jpg")));

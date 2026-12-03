@@ -72,6 +72,7 @@ export default function TextPanel({
   onClearDepth,
   depthFeather = 0.08,
   onDepthFeatherChange,
+  onDepthFeatherCommit,
   depthMapVisible = false,
   onToggleDepthMap,
   depthModel = null,
@@ -454,6 +455,7 @@ export default function TextPanel({
                 max={30}
                 value={Math.round(depthFeather * 100)}
                 onChange={(v) => onDepthFeatherChange?.(v / 100)}
+                onCommit={onDepthFeatherCommit}
                 suffix="%"
               />
               {editTarget && (

@@ -74,6 +74,13 @@ export function legacyHistory() {
     h.applyLayers(layers);
     push();
   };
+  // The panels' Reset.
+  h.clearLayers = () => {
+    h.flushLayerCommit();
+    h.applyLayers([]);
+    h.feather = DEFAULT_FEATHER;
+    push();
+  };
   h.commitLayersCoalesced = (layers, signature) => {
     if (h.pending !== signature) h.flushLayerCommit();
     h.applyLayers(layers);

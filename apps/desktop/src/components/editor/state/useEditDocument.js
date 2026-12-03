@@ -11,15 +11,15 @@ import { useRef, useState } from "react";
 import { featherOf } from "../doc/commands";
 import { createEditHistory } from "../doc/editHistory";
 
-// A run of same-kind edits (a slider scrub, a typing burst) is one step once nothing
-// more has come for this long.
-const COMMIT_MS = 350;
+// A run of same-kind layer edits (a slider scrub, a typing burst) is one step once
+// nothing more has come for this long.
+const LAYER_COMMIT_MS = 350;
 
 function createSession({ cropViewRef, setCropView }) {
   const edits = createEditHistory({ get: () => cropViewRef.current, set: setCropView });
   return {
     edits,
-    commitTimer: null,
+    layerCommitTimer: null,
     refs: {
       editRef: { get current() { return edits.live; } },
       editorStateRef: { get current() { return edits.state; } },
@@ -46,13 +46,6 @@ export function useEditDocument(view) {
     setHistory(edits.steps);
     setHistoryIndex(edits.index);
   };
-  const coalescing = (write) => rendering((...args) => {
-    const session = sessionRef.current;
-    write(...args);
-    // Nothing else has to clear it: what ends the run earlier leaves it nothing to flush.
-    clearTimeout(session.commitTimer);
-    session.commitTimer = setTimeout(rendering(edits.flushLayerCommit), COMMIT_MS);
-  });
 
   return {
     edit,
@@ -68,8 +61,21 @@ export function useEditDocument(view) {
     applyLayers: rendering(edits.applyLayers),
     record: rendering(edits.record),
     commitLayers: rendering(edits.commitLayers),
-    commitLayersCoalesced: coalescing(edits.commitLayersCoalesced),
-    setDepthFeather: coalescing(edits.setFeather),
+    commitLayersCoalesced: rendering((layers, signature) => {
+      const session = sessionRef.current;
+      edits.commitLayersCoalesced(layers, signature);
+      // Nothing but a softness has to clear it: what else ends the run leaves it nothing
+      // to flush.
+      clearTimeout(session.layerCommitTimer);
+      session.layerCommitTimer = setTimeout(rendering(edits.flushLayerCommit), LAYER_COMMIT_MS);
+    }),
+    clearLayers: rendering(edits.clearLayers),
+    /** A drag of it is one step however long it rests, so no timer ends it: the slider's
+     *  release does (flushLayerCommit), or the next thing that is done. */
+    setDepthFeather: rendering((feather) => {
+      clearTimeout(sessionRef.current.layerCommitTimer);
+      edits.setFeather(feather);
+    }),
     flushLayerCommit: rendering(edits.flushLayerCommit),
     commitCurrent: rendering(edits.commitCurrent),
     undo: rendering(edits.undo),
