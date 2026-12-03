@@ -893,7 +893,10 @@ function equal(x, y, member = null) {
   if (Object.is(x, y) || x === y) return true;
   if (Array.isArray(x) || Array.isArray(y)) return Array.isArray(x) && Array.isArray(y) && equalItems(x, y, equal);
   if (!isObject(x) || !isObject(y)) return false;
-  return [...new Set([...Object.keys(x), ...Object.keys(y)])].every((key) => member?.(key, x[key], y[key]) ?? equal(x[key], y[key]));
+  const same = (key) => member?.(key, x[key], y[key]) ?? equal(x[key], y[key]);
+  for (const key of Object.keys(x)) if (!same(key)) return false;
+  for (const key of Object.keys(y)) if (!Object.hasOwn(x, key) && !same(key)) return false;
+  return true;
 }
 
 function equalItems(x, y, same) {

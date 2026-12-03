@@ -774,7 +774,7 @@ test("not equal: anything else, to the last bit", () => {
 
 test("a part of a document is compared whole", () => {
   assert.ok(valueEquals({ a: [1, { b: 2, c: undefined }], n: NaN }, { n: NaN, a: [1, { b: 2 }] }));
-  for (const [a, b] of [[1, 1.0000000000000002], [null, undefined], [null, {}], [{}, []], [[1], [1, 2]], [{ a: 1 }, { a: 1, b: null }], ["1", 1], [[0, 1], { 0: 0, 1: 1, length: 2 }]]) {
+  for (const [a, b] of [[1, 1.0000000000000002], [null, undefined], [null, {}], [{}, []], [[1], [1, 2]], [{ a: 1 }, { a: 1, b: null }], [{}, { constructor: 1 }], ["1", 1], [[0, 1], { 0: 0, 1: 1, length: 2 }]]) {
     assert.equal(valueEquals(a, b), false, JSON.stringify([a, b]));
     assert.equal(valueEquals(b, a), false, JSON.stringify([b, a]));
   }
