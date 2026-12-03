@@ -368,6 +368,15 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
       return callJson(argv);
     },
 
+    // A photo the editor wrote over its own file. `asWas`: a copy of the file
+    // before that. `patient`: a process of its own that waits for a busy
+    // catalog, where the resident sidecar would keep everyone else waiting.
+    refreshOverwritten(imagePath, { asWas = null, patient = false } = {}) {
+      const argv = ["refresh-overwritten", "--path", String(imagePath)];
+      if (asWas) argv.push("--as-was", String(asWas));
+      return patient ? callJsonOneShot([...argv, "--patient"], 120_000) : callJson(argv);
+    },
+
     registerRoots(rootType, paths) {
       const argv = ["register-roots", "--root-type", String(rootType)];
       for (const p of paths) argv.push("--path", String(p));

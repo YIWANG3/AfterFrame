@@ -303,11 +303,13 @@ function EditStyleModal({ title, draft, onChange, onSave, onClose }) {
 
 /* ── Provider instance modal: create new / edit existing ── */
 
+// `inputPath` is what is sent: the photo's file, or the copy of it as it was
+// while the editor overwrites that file. `sourcePath` goes on naming the photo.
 // `targetCollectionId` is the folder the result should join (the editor was
 // opened from it and its box is ticked). The job adds it there, not the panel:
 // a repaint can finish after the editor is closed.
 export default function AiRepaintPanel({
-  sourcePath, outputBasePath, onCompareChange, compareState, onRepaintComplete,
+  sourcePath, inputPath, outputBasePath, onCompareChange, compareState, onRepaintComplete,
   folder, addToFolder, onAddToFolderChange, targetCollectionId,
 }) {
   const { t } = useTranslation("repaint");
@@ -704,7 +706,7 @@ export default function AiRepaintPanel({
       const task = await api.startAiRepaint({
         provider: activeProviderId,
         providerType: inst?.type || "nanobanana",
-        sourcePath,
+        sourcePath: inputPath || sourcePath,
         // RAW sources are edited from the preview, but the repaint output should
         // land next to the original file, not in the catalog previews dir.
         outputBasePath: outputBasePath || sourcePath,

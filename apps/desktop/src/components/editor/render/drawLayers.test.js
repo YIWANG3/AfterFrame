@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { loadLayerFonts } from "./drawLayers";
+import { layerDrawer, loadLayerFonts } from "./drawLayers";
 import { createDefaultLayer, createOverlayLayer } from "../textState";
 
 // document.fonts stand-in: records each load(font, text) and answers with `answer`.
@@ -70,5 +70,30 @@ describe("loadLayerFonts", () => {
 
   it("does nothing without a document", async () => {
     await expect(loadLayerFonts([createDefaultLayer({ text: "a" })])).resolves.toBeUndefined();
+  });
+});
+
+// The sticker's layer is deleted while a save waits for the copy, or the fonts:
+// with it the picture goes from the cache, and the save has that layer still.
+describe("layerDrawer", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("draws the stickers there were when it was made", () => {
+    const drawn = [];
+    const context = () => new Proxy({}, {
+      get: (target, key) => target[key] ?? ((...args) => { if (key === "drawImage") drawn.push(args[0]); }),
+      set: (target, key, value) => { target[key] = value; return true; },
+    });
+    class Canvas {
+      getContext() { return (this.context ??= context()); }
+    }
+    vi.stubGlobal("OffscreenCanvas", Canvas);
+    vi.stubGlobal("document", { createElement: () => new Canvas() });
+    const picture = { complete: true, naturalWidth: 10, naturalHeight: 10 };
+    const cache = new Map([["data:recoloured", picture]]);
+    const draw = layerDrawer(cache);
+    cache.delete("data:recoloured");
+    draw(context(), 100, 100, [{ id: "s", type: "sticker", stickerPath: "data:recoloured", x: 0.5, y: 0.5 }]);
+    expect(drawn).toContain(picture);
   });
 });

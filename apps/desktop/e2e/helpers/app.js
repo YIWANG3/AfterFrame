@@ -483,13 +483,13 @@ async function waitForEditor(window, { preview = false, timeout = 15_000, previe
 // gone once its Save button is.
 async function openEditorOn(window, item, tool) {
   await window.evaluate((it) => window.__afterframeTest.openEditor(it), item);
-  await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+  await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
   await waitForEditor(window, { preview: true });
   if (tool) await window.evaluate((t) => window.__afterframeTest.setTool(t), tool);
 }
 async function closeEditor(window) {
   await window.evaluate(() => window.__afterframeTest.closeEditor());
-  await expect(window.getByRole("button", { name: /^Save$/i })).toHaveCount(0);
+  await expect(window.getByRole("button", { name: /^Save As…$/ })).toHaveCount(0);
 }
 
 // The filter bar shows eight facets out of the box (src/components/filters/

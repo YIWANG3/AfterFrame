@@ -1,14 +1,21 @@
 import justifiedLayout from "justified-layout";
 import api from "../api";
+import { timesReplaced } from "./replacedFiles";
 
-export function localFileUrl(filePath) {
+// The media:// URL of a file on disk. A URL already shown is answered from
+// Chromium's memory, so one with new content needs another: `revision` is the
+// caller's word for which content this is (a catalog's modified_time), and a
+// file this session replaced has its own (replacedFiles.js). Both go into ?r=,
+// which the main process ignores.
+export function localFileUrl(filePath, revision = null) {
   if (!filePath) return "";
   // Already browser-servable (web build hands out blob:/data: URLs) — pass
   // through; media:// is the desktop-only privileged scheme.
-  if (/^(blob:|data:|https?:)/.test(filePath)) return filePath;
-  if (filePath.startsWith("media://")) return filePath;
-  const encoded = filePath.split("/").map((seg) => encodeURIComponent(seg)).join("/");
-  return `media://${encoded}`;
+  const url = /^(blob:|data:|https?:|media:\/\/)/.test(filePath)
+    ? filePath
+    : `media://${filePath.split("/").map((seg) => encodeURIComponent(seg)).join("/")}`;
+  const token = [revision, timesReplaced(filePath)].filter(Boolean).join("+");
+  return token ? `${url}?r=${encodeURIComponent(token)}` : url;
 }
 
 // Source URL for a sticker layer's `stickerPath`: a data: URL (e.g. a tinted

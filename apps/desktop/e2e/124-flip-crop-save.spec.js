@@ -54,7 +54,7 @@ test.afterAll(async () => {
 
 test("a mirrored photo cropped to its left half saves that half", async () => {
   await ctx.window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
-  await expect(ctx.window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+  await expect(ctx.window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
   await waitForEditor(ctx.window, { preview: true });
   await ctx.window.evaluate(() => window.__afterframeTest.setTool("crop"));
   await ctx.window.evaluate(() => window.__afterframeTest.setAspect("free"));

@@ -45,6 +45,7 @@ function createTaskStarters({
   onImportStarted = () => {},
   deferUntilImportsEnd = null,
   onJobResumed = () => {},
+  pinRepaintInput = () => {},
 }) {
   function formatJobStatus(job) {
     if (!job) {
@@ -313,6 +314,10 @@ function createTaskStarters({
     if (!sourcePath) {
       throw new Error("Missing source image");
     }
+    // The job may outlive the editor, whose copy of a photo it is overwriting
+    // would go with it (./heldOriginals.js). Before anything is awaited: the
+    // editor can close meanwhile.
+    pinRepaintInput(sourcePath);
     const model = String(options?.model || "");
     const isUpscale = model === "jimeng_i2i_seed3_tilesr_cvtob";
     if (!prompt.trim() && !isUpscale) {

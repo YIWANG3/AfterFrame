@@ -128,7 +128,7 @@ test("Canon's brand logo becomes mine, holding its end of the bar; Default bring
   await expect(camera().locator("[data-logo-picker]")).toBeVisible();
   await window.keyboard.press("Escape");
   await expect(camera().locator("[data-logo-picker]")).toHaveCount(0);
-  await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible();
+  await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible();
 
   await brandRow().locator('[data-change-camera-logo="brand"]').click();
   await expect(camera().locator("[data-logo-picker] [data-picker-import]")).toBeVisible();

@@ -28,7 +28,7 @@ test.describe("Depth-mask layer stacking", () => {
       .png().toFile(depthPath);
     ({ app, window, userDataDir } = await launchApp({ testName: "depth-stack" }));
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), await ensureFixture());
-    await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible();
+    await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible();
     await waitForEditor(window, { preview: true });
     await window.evaluate(() => window.__afterframeTest.setTool("text"));
     textLayer = await window.evaluate(() => window.__afterframeTest.addTextLayer("MMMM"));
@@ -120,7 +120,7 @@ test.describe("Glow sizes", () => {
     await sharp({ create: { width: W, height: H, channels: 3, background: "#000000" } }).jpeg({ quality: 95 }).toFile(FIX);
     ({ app, window, userDataDir } = await launchApp({ testName: "glow-sizes" }));
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), FIX);
-    await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+    await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });
     await window.evaluate(() => window.__afterframeTest.setTool("text"));
   });
@@ -221,7 +221,7 @@ test.describe("Golden: text layers", () => {
     const fixturePath = await ensureFixture();
     ({ app, window, userDataDir } = await launchApp({ testName: "golden-layers" }));
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
-    await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+    await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window);
     await window.evaluate(() => window.__afterframeTest.setTool("text"));
   });
@@ -274,7 +274,7 @@ test.describe("Overlay layers", () => {
     const fixturePath = await ensureFixture();
     ({ app, window, userDataDir } = await launchApp({ testName: "overlay-layers" }));
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
-    await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+    await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });
     await window.evaluate(() => window.__afterframeTest.setTool("text"));
   });
@@ -339,7 +339,7 @@ test.describe("Overlay coverage + multi-stop gradient", () => {
     const fixturePath = await ensureFixture();
     ({ app, window, userDataDir } = await launchApp({ testName: "overlay-coverage" }));
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
-    await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+    await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });
     await window.evaluate(() => window.__afterframeTest.setTool("text"));
   });
@@ -468,7 +468,7 @@ test.describe("Unified undo/redo (transform + layers, one timeline)", () => {
     const fixturePath = await ensureFixture();
     ({ app, window, userDataDir } = await launchApp({ testName: "unified-undo" }));
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
-    await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+    await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });
     await window.evaluate(() => window.__afterframeTest.setTool("text"));
   });

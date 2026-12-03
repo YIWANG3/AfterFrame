@@ -41,6 +41,14 @@ export function drawLayersOnCanvas(ctx, canvasWidth, canvasHeight, layersToRende
   }
 }
 
+/** drawLayersOnCanvas for a save that may be drawn later: with the stickers'
+ *  pictures as they are now. One leaves the cache with the last layer that
+ *  shows it (useStickerImageCache), and the save may still have that layer. */
+export function layerDrawer(stickerImageCache) {
+  const pictures = new Map(stickerImageCache);
+  return (ctx, width, height, layers) => drawLayersOnCanvas(ctx, width, height, layers, pictures);
+}
+
 function drawStickerLayer(ctx, scale, px, py, canvasWidth, layer, stickerImageCache) {
   const img = stickerImageCache?.get(layer.stickerPath);
   if (!img || !img.complete || img.naturalWidth === 0) return;

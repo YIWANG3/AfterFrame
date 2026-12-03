@@ -1,7 +1,7 @@
 // Export pipeline — turns the editor's current state into a saved file on disk.
-// Pure function: every dependency is passed in. Used by both `handleQuickSave`
-// and `handleExport` in EditorOverlay. The photo is renderContent's and what is
-// around it composeArtboard's, which draws the editor's preview of it too.
+// Pure function: every dependency is passed in. Used by Save As and Overwrite
+// (useEditorSave). The photo is renderContent's and what is around it
+// composeArtboard's, which draws the editor's preview of it too.
 
 import api from "../../../api";
 import {
@@ -19,6 +19,7 @@ import { loadMockupImage } from "../mockups";
 import { mockupOutputScale } from "./mockupLayout";
 import { loadLayerFonts } from "./drawLayers";
 import { scaledSizes } from "../layerSizeFields";
+import { OverwriteRefused } from "../overwriteRefused";
 import { geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 
 // Catalog registration is a nice-to-have — if it fails (no catalog loaded,
@@ -33,14 +34,27 @@ async function registerSaved(savePath, originPath) {
   }
 }
 
+// Is the file still the one the editor loaded? `version` is of that one
+// (useEditorImage), null where it isn't known.
+async function isAsLoaded(path, version) {
+  if (!version || !api.has("fileVersion")) return true;
+  return (await api.fileVersion(path).catch(() => null)) === version;
+}
+
 /**
  * Save the current editor composition to `savePath`. Tries native sharp first
  * (no overlay layers), falls back to canvas-based composition when text/sticker
  * layers exist.
  *
+ * With `overwriteId` (useHeldOriginal's copy, which `sourcePath` is the path of)
+ * the photo at `savePath` is overwritten instead: the same rendering, written in
+ * its place by the main process, which brings its catalog record up to date too.
+ * With `restoreOriginal` as well, what is written is the copy itself.
+ *
  * @param {object} ctx - all the editor state needed to render
- * @returns {Promise<{assetId: string|null}>} the catalog asset the file was
- *   registered as (null when registration was skipped); throws on failure
+ * @returns {Promise<{assetId: string|null, catalog?: object|null}>} the catalog
+ *   asset the file is (null when registration was skipped), and for an overwrite
+ *   what came of its record (null: not up to date yet); throws on failure
  */
 // The e2e backdoor's saveAs (editorTestApi) asks for the steps of its next
 // save to be logged. Twice on CI a save hung with not one of its own timers
@@ -54,6 +68,8 @@ export async function saveEditedImage(ctx) {
   const {
     savePath,
     sourcePath,
+    // Of the file at `sourcePath`, when that is what the editor loaded.
+    sourceVersion = null,
     originPath = sourcePath,
     sourceImage,
     transformedPreview,
@@ -76,6 +92,10 @@ export async function saveEditedImage(ctx) {
     isLayerRenderable,
     // The LUT step (docs/lut-plan.md): async (canvas) => graded canvas, or null.
     gradeContent = null,
+    overwriteId = null,
+    restoreOriginal = false,
+    // Why a picture smaller than the photo is not written over it.
+    downsampledLabel = "The photo is too large to be drawn at its full size",
   } = ctx;
 
   const log = nextSaveTrace;
@@ -87,21 +107,28 @@ export async function saveEditedImage(ctx) {
   const padActive = canvasActive({ pad: canvasPad, aspect: canvasAspect, mockup: canvasMockup });
   const mockupAsset = canvasMockupAsset({ mockup: canvasMockup });
 
+  const overwrite = async (edit) => {
+    const { refused, catalog } = await api.overwriteOriginal(overwriteId, edit);
+    if (refused) throw new OverwriteRefused(refused);
+    return { assetId: catalog?.asset_id ?? null, catalog };
+  };
+  if (overwriteId && restoreOriginal) return await overwrite({ original: true });
+
   // Native sharp fast-path: full source resolution, no canvas overhead. Only
   // valid when there are zero overlay layers AND no canvas margin/scrim (sharp
   // can't do the padded-canvas composite) AND no LUT (sharp has no 3D LUT).
-  if (api.has("processAndSave") && sourcePath && layers.length === 0 && !padActive && !canvasScrim && !gradeContent) {
+  // Nor when another program wrote the file meanwhile: the edit is of the
+  // picture on screen.
+  if (
+    api.has("processAndSave") && sourcePath && layers.length === 0 && !padActive && !canvasScrim && !gradeContent
+    && await isAsLoaded(sourcePath, sourceVersion)
+  ) {
+    const transform = { quarterTurns, freeAngle, flipX, flipY, crop: normalizedCrop };
+    // No canvas where that fails: the canvas has less of the photo (its colours
+    // in sRGB, the metadata the catalog knows), and it has no other copy.
+    if (overwriteId) return await overwrite({ transform });
     try {
-      await api.processAndSave({
-        sourcePath,
-        savePath,
-        quarterTurns,
-        freeAngle,
-        flipX,
-        flipY,
-        crop: normalizedCrop,
-        quality: 92,
-      });
+      await api.processAndSave({ sourcePath, savePath, ...transform, quality: 92 });
       return { assetId: await registerSaved(savePath, originPath) };
     } catch (nativeError) {
       console.error("[saveImage] Native sharp save failed, falling back to canvas:", nativeError);
@@ -113,6 +140,9 @@ export async function saveEditedImage(ctx) {
   if (!sourceImage || !transformedPreview) {
     throw new Error("Image not loaded");
   }
+  // useEditorImage: not the photo's own size. A copy of it may be smaller, the
+  // photo itself is not made so.
+  if (overwriteId && sourceImage.downsampled) throw new Error(downsampledLabel);
   // Text in its own font, not the fallback a canvas draws while the font
   // loads: nothing on screen may have loaded it (loadLayerFonts).
   await loadLayerFonts(layers.filter(isLayerRenderable));
@@ -279,6 +309,11 @@ export async function saveEditedImage(ctx) {
   trace("encoded");
   releaseCanvasImage(content);
   releaseCanvasImage(outputCanvas);
+  if (overwriteId) {
+    const saved = await overwrite({ bytes });
+    trace("written");
+    return saved;
+  }
   await api.saveImage(savePath, bytes, sourcePath);
   trace("written");
 

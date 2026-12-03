@@ -15,6 +15,11 @@ function gcd(a, b) {
 
 function formatExifDateTime(value) {
   if (!value) return null;
+  // A time without an offset is what the camera's clock showed, in its own
+  // digits. Through Date it would be this computer's time, and an hour that
+  // its clocks skip in spring would come back as the next one.
+  const clock = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2}:\d{2})(\.\d+)?$/.exec(value);
+  if (clock) return `${clock[1]}:${clock[2]}:${clock[3]} ${clock[4]}`;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return null;
   const pad = (part) => String(part).padStart(2, "0");

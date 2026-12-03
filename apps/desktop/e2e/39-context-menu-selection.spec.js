@@ -91,7 +91,7 @@ test("Edit… from the menu opens the editor", async () => {
   await cards().nth(0).click({ button: "right" });
   await ctx.window.getByText("Edit…", { exact: true }).click();
   await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(true);
-  await expect(ctx.window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+  await expect(ctx.window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
   await ctx.window.keyboard.press("Escape");
   await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(false);
 });

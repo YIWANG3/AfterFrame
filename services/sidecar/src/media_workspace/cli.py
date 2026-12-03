@@ -88,7 +88,7 @@ from .job_runner import (
 from .metadata import extract_image_candidate, iso_mtime
 from .preview_service import PreviewService
 from .scanner import enrich_raw_assets, scan_raw_directory
-from .watched import changed_media, refresh_paths, scan_new_media
+from .watched import changed_media, refresh_overwritten, refresh_paths, scan_new_media
 
 # run-import-job, run-preview-job, … : the detached background job runners.
 JOB_RUNNER_COMMAND = re.compile(r"^run-[a-z-]+-job$")
@@ -236,6 +236,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     refresh_assets = subparsers.add_parser("refresh-assets", parents=[common])
     refresh_assets.add_argument("--path", type=Path, action="append", dest="paths", required=True)
+
+    refresh_overwritten_parser = subparsers.add_parser("refresh-overwritten", parents=[common])
+    refresh_overwritten_parser.add_argument("--path", type=Path, required=True)
+    refresh_overwritten_parser.add_argument("--as-was", type=Path)
+    refresh_overwritten_parser.add_argument("--patient", action="store_true")
 
     browse = subparsers.add_parser("browse-images", parents=[common])
     browse.add_argument("--status", choices=["all", "matched", "unmatched", "rated", "recent", "lookalikes", "missing"], required=True)
@@ -1014,7 +1019,7 @@ def main(argv: list[str] | None = None) -> int:
     catalog = ensure_catalog(args.catalog)
     fresh_db = not catalog.db_path.exists()
     connection = connect(catalog.db_path)
-    if JOB_RUNNER_COMMAND.match(args.command or ""):
+    if JOB_RUNNER_COMMAND.match(args.command or "") or getattr(args, "patient", False):
         # A background job waits its turn for the catalog instead of failing
         # the whole import after 5 s, as the app's own quick commands do so
         # the UI never hangs on one. "Locked" comes before anything is
@@ -1691,6 +1696,11 @@ def _cmd_generate_previews(args, connection, catalog, parser):
 
 def _cmd_refresh_assets(args, connection, catalog, parser):
     print(json.dumps(refresh_paths(connection, catalog, list(args.paths)), indent=2))
+    return 0
+
+
+def _cmd_refresh_overwritten(args, connection, catalog, parser):
+    print(json.dumps(refresh_overwritten(connection, catalog, args.path, as_was=args.as_was), indent=2))
     return 0
 
 
@@ -2395,6 +2405,7 @@ COMMAND_HANDLERS = {
     "list-lookalikes": _cmd_list_lookalikes,
     "generate-previews": _cmd_generate_previews,
     "refresh-assets": _cmd_refresh_assets,
+    "refresh-overwritten": _cmd_refresh_overwritten,
     "facet-values": _cmd_facet_values,
     "search-facet": _cmd_search_facet,
     "camera-makes": _cmd_camera_makes,

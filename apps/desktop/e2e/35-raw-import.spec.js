@@ -363,13 +363,13 @@ test("an export saved from the editor on a RAW names that RAW as its source and 
       "This RAW can't be decoded at full size here, so edits and saves use its 256×144 preview instead of 1024×576.",
     )).toBeVisible();
   }
-  await expect(ctx.window.getByRole("button", { name: /^Save$/ })).toBeVisible({ timeout: 30_000 });
+  await expect(ctx.window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 30_000 });
   await waitForEditor(ctx.window, { preview: true, previewTimeout: 60_000 });
 
   await ctx.app.evaluate(({ dialog }, filePath) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath });
   }, out);
-  await ctx.window.getByRole("button", { name: /^Save$/ }).click();
+  await ctx.window.getByRole("button", { name: /^Save As…$/ }).click();
   await expect(ctx.window.getByText("Saved", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
   expect(fs.existsSync(out)).toBe(true);
   // Untouched, so the RAW's own size: this RAW's HD preview is a full-size
@@ -410,7 +410,7 @@ test("editing a RAW whose embedded preview is smaller than the RAW saves the RAW
   await ctx.window.locator(`[data-gallery-item='true'][data-asset-id="${raw.asset_id}"]`).click();
   await expect(ctx.window.getByTestId("inspector-asset-title")).toHaveText("gfx-like.dng");
   await ctx.window.keyboard.press("e");
-  await expect(ctx.window.getByRole("button", { name: /^Save$/ })).toBeVisible({ timeout: 30_000 });
+  await expect(ctx.window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 30_000 });
   await waitForEditor(ctx.window, { preview: true, previewTimeout: 90_000 });
   // The HD preview is the embedded 2000 px JPEG; the editor did not stop there.
   const hd = (await tool("get_asset", { asset_id: raw.asset_id })).image_preview_hd_path;
@@ -420,7 +420,7 @@ test("editing a RAW whose embedded preview is smaller than the RAW saves the RAW
   await ctx.app.evaluate(({ dialog }, filePath) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath });
   }, out);
-  await ctx.window.getByRole("button", { name: /^Save$/ }).click();
+  await ctx.window.getByRole("button", { name: /^Save As…$/ }).click();
   await expect.poll(() => fs.existsSync(out), { timeout: 30_000 }).toBe(true);
   await expect.poll(async () => (await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), out))?.raw_path, { timeout: 15_000 })
     .toBe(raw.image_path);

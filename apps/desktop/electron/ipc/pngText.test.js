@@ -2,9 +2,12 @@
 // and a file cut short is never taken for a whole one.
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const zlib = require("node:zlib");
 const sharp = require("sharp");
-const { isCompletePng, pngSize, readPngText, withPngText } = require("./pngText");
+const { isAnimatedPng, isCompletePng, pngSize, readPngText, withPngText } = require("./pngText");
 
 // Pixels of no pattern, so the file is more than a header.
 const pixels = Buffer.from(Array.from({ length: 24 * 16 * 3 }, (_, i) => (i * i * 31) % 251));
@@ -79,3 +82,23 @@ function chunk(type, data = Buffer.alloc(0)) {
   crc.writeUInt32BE(zlib.crc32(body));
   return Buffer.concat([length, body, crc]);
 }
+
+test("an animated PNG is told by what comes before its picture, whatever its notes say", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "af-apng-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const isAnimated = async (bytes) => {
+    const file = path.join(dir, "a.png");
+    fs.writeFileSync(file, bytes);
+    return isAnimatedPng(file);
+  };
+  const still = await png();
+  const afterHeader = 8 + 25; // the signature and IHDR
+  const withChunk = (at, extra) => Buffer.concat([still.subarray(0, at), extra, still.subarray(at)]);
+  const acTL = chunk("acTL", Buffer.from([0, 0, 0, 2, 0, 0, 0, 0]));
+  assert.equal(await isAnimated(still), false);
+  assert.equal(await isAnimated(withPngText(still, "Comment", "acTL")), false);
+  assert.equal(await isAnimated(withChunk(afterHeader, acTL)), true);
+  assert.equal(await isAnimated(withChunk(still.length - 12, acTL)), false, "after the picture it is nothing");
+  assert.equal(await isAnimated(withPngText(withChunk(afterHeader, acTL), "Comment", "a note")), true);
+  for (const size of [0, 8, 20, afterHeader + 4]) assert.equal(await isAnimated(still.subarray(0, size)), false);
+});

@@ -27,6 +27,7 @@ const browseIpc = require("./ipc/browse");
 const assetsIpc = require("./ipc/assets");
 const renditionInfoIpc = require("./ipc/renditionInfo");
 const saveFileIpc = require("./ipc/saveFile");
+const overwriteIpc = require("./ipc/overwrite");
 const annotationIpc = require("./ipc/annotation");
 const peopleIpc = require("./ipc/people");
 const frameLogosIpc = require("./ipc/frameLogos");
@@ -52,6 +53,8 @@ const { createCatalogState } = require("./catalog");
 const { createSampleCatalog } = require("./sampleCatalog");
 const { IPC_METHODS } = require("../shared/ipcChannels.mjs");
 const { createImageMetadataWriter } = require("./imageMetadata");
+const { createHeldOriginals } = require("./heldOriginals");
+const { removeUnfinished } = require("./atomicReplace");
 const { createTaskStarters } = require("./tasks");
 const { createImportPipeline } = require("./pipeline");
 const { createTokenStore } = require("./tokens");
@@ -215,8 +218,13 @@ const sidecarCommands = createSidecarCommands(sidecarTransport.callJsonAsync, si
 // Image write-back with the original's EXIF/XMP, and the background-task
 // starters — see ./imageMetadata.js and ./tasks.js. Both reach the ipc/mcp
 // modules through the host built below.
-const { writeImageWithSourceMetadata } = createImageMetadataWriter({
+const { writeImageWithSourceMetadata, encodeImageWithSourceMetadata } = createImageMetadataWriter({
   readSourceMetadata: (sourcePath) => sidecarCommands.readImageMetadata(sourcePath),
+});
+// The files the editor is overwriting, as they were — see ./heldOriginals.js.
+const heldOriginals = createHeldOriginals({
+  dir: path.join(app.getPath("userData"), "edit-originals"),
+  isAllowed: media.isAllowedMediaPathLoaded,
 });
 // The apis registered modules hand to the ones after them — see ./host.js.
 const services = createServices();
@@ -233,6 +241,7 @@ const tasks = createTaskStarters({
   onImportStarted: () => services.pipeline?.importStarted(),
   deferUntilImportsEnd: (type, options) => services.pipeline?.deferUntilImportsEnd(type, options),
   onJobResumed: (jobId) => services.pipeline?.jobResumed(jobId),
+  pinRepaintInput: heldOriginals.pin,
 });
 const { startImportTask } = tasks;
 
@@ -339,7 +348,7 @@ const host = createHost({
   catalog, commands: sidecarCommands, launchSidecarJob, registerRoots,
   tasks, tokens, media, mediaHttp, transcodeToJpeg,
   getMainWindow, appShell, locale, agentBridge,
-  dialogs, writeImageWithSourceMetadata,
+  dialogs, writeImageWithSourceMetadata, encodeImageWithSourceMetadata, heldOriginals,
   services,
 });
 
@@ -406,6 +415,7 @@ ipcMain.handle("app:mcp-status", () => services.mcp?.getStatus() ?? { status: "s
 agentClientsIpc.register(host);
 
 services.set("saveFile", saveFileIpc.register(host));
+overwriteIpc.register(host);
 frameLogosIpc.register(host);
 frameTemplatesIpc.register(host);
 // The feature modules (features/<id>/manifest.mjs `electron`): the LUT
@@ -468,6 +478,9 @@ app.whenReady().then(async () => {
       .catch((err) => console.warn("[models] could not remove compiled models left in the temp folder:", err?.message || err));
   }
 
+  // Copies of overwritten originals that a crash left.
+  void heldOriginals.removeLeftovers();
+
   const catalogPreparation = sample.prepareCatalogPath().finally(() => {
     // A paused task remains paused; only queued durable people tasks are
     // resumed after an app restart. The runner uses its cursor and model path
@@ -520,5 +533,7 @@ app.on("window-all-closed", () => {
 });
 
 app.on("will-quit", () => {
+  removeUnfinished();
+  heldOriginals.releaseAll();
   stopResidentSidecar();
 });

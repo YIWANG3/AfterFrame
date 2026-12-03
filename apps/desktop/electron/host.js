@@ -28,8 +28,9 @@ const HOST_KEYS = [
   "tasks", "tokens", "media", "mediaHttp", "transcodeToJpeg",
   // Window, menu, language, agent bridge (./appShell.js, ./locale.js, ./agentBridge.js)
   "getMainWindow", "appShell", "locale", "agentBridge",
-  // Native dialogs (./ipc/dialogs.js createDialogs) and image write-back (./imageMetadata.js)
-  "dialogs", "writeImageWithSourceMetadata",
+  // Native dialogs (./ipc/dialogs.js createDialogs), image write-back (./imageMetadata.js)
+  // and the originals an overwrite keeps meanwhile (./heldOriginals.js)
+  "dialogs", "writeImageWithSourceMetadata", "encodeImageWithSourceMetadata", "heldOriginals",
   // What registered modules return for the ones registered after them
   "services",
 ];

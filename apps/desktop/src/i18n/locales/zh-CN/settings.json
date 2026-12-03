@@ -485,7 +485,9 @@
         "run": "运行导入流程"
       },
       "editor": {
-        "save": "保存"
+        "save": "覆盖",
+        "save_web": "保存",
+        "saveAs": "另存为…"
       }
     },
     "fixed": {

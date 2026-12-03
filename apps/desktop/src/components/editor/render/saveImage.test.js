@@ -4,9 +4,11 @@ import { SoftCanvas } from "../../../testing/softCanvas";
 
 const api = vi.hoisted(() => ({
   has: vi.fn(() => true),
+  fileVersion: vi.fn(),
   processAndSave: vi.fn(async () => {}),
   quickRegister: vi.fn(async () => ({ asset_id: "saved" })),
   saveImage: vi.fn(async () => {}),
+  overwriteOriginal: vi.fn(async () => ({ path: "/photos/photo.jpg", catalog: { asset_id: "photo" } })),
 }));
 vi.mock("../../../api", () => ({ default: api }));
 vi.mock("./drawLayers", () => ({ loadLayerFonts: async () => {} }));
@@ -15,6 +17,7 @@ const encodeCanvas = vi.hoisted(() => vi.fn());
 vi.mock("./encodeCanvas", () => ({ encodeCanvas }));
 
 const { saveEditedImage } = await import("./saveImage");
+const { OverwriteRefused } = await import("../overwriteRefused");
 
 // A cropped photo, nothing on it. No picture to draw: a save that is not the
 // native one says so.
@@ -56,10 +59,83 @@ describe("an edit that is only geometry", () => {
     });
   }
 
+  // Cut out of it, the edit would be of another picture than the one on screen.
+  it("nor out of a file that another program wrote after the editor loaded it", async () => {
+    const loaded = edit({ sourceVersion: "as loaded" });
+    api.fileVersion.mockResolvedValueOnce("as loaded");
+    await saveEditedImage(loaded);
+    expect(api.fileVersion.mock.calls).toEqual([["/photos/photo.jpg"]]);
+    expect(api.processAndSave).toHaveBeenCalledTimes(1);
+    api.fileVersion.mockResolvedValueOnce("another");
+    await expect(saveEditedImage(loaded)).rejects.toThrow("Image not loaded");
+    api.fileVersion.mockRejectedValueOnce(new Error("gone"));
+    await expect(saveEditedImage(loaded)).rejects.toThrow("Image not loaded");
+    expect(api.processAndSave).toHaveBeenCalledTimes(1);
+    // An edit that doesn't say which version it is of (an agent's) isn't asked about.
+    await saveEditedImage(edit());
+    expect(api.fileVersion).toHaveBeenCalledTimes(3);
+    expect(api.processAndSave).toHaveBeenCalledTimes(2);
+  });
+
   it("nor where there is no main process to do it (the web)", async () => {
     api.has.mockReturnValue(false);
     await expect(saveEditedImage(edit())).rejects.toThrow("Image not loaded");
     expect(api.processAndSave).not.toHaveBeenCalled();
+  });
+});
+
+// Over the photo itself, from the copy of it the editor holds.
+describe("an overwrite", () => {
+  const over = (patch) => edit({
+    savePath: "/photos/photo.jpg", sourcePath: "/held/1/photo.jpg", overwriteId: "1", downsampledLabel: "too large", ...patch,
+  });
+  const picture = (patch) => ({ naturalWidth: 90, naturalHeight: 60, width: 90, height: 60, ...patch });
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("of only geometry is cut by the main process, which knows the copy", async () => {
+    expect(await saveEditedImage(over())).toEqual({ assetId: "photo", catalog: { asset_id: "photo" } });
+    expect(api.overwriteOriginal.mock.calls).toEqual([
+      ["1", { transform: { quarterTurns: 1, freeAngle: 0, flipX: true, flipY: false, crop: CROP } }],
+    ]);
+    expect(api.processAndSave).not.toHaveBeenCalled();
+    expect(api.saveImage).not.toHaveBeenCalled();
+    // The photo's own record is brought up to date, no version is added.
+    expect(api.quickRegister).not.toHaveBeenCalled();
+  });
+
+  it("of a photo the catalog doesn't have, or couldn't take in, is saved all the same", async () => {
+    api.overwriteOriginal.mockResolvedValueOnce({ path: "/photos/photo.jpg", catalog: null });
+    expect(await saveEditedImage(over())).toEqual({ assetId: null, catalog: null });
+    api.overwriteOriginal.mockResolvedValueOnce({ path: "/photos/photo.jpg", catalog: { status: "not_in_catalog", asset_id: null } });
+    expect((await saveEditedImage(over())).assetId).toBe(null);
+  });
+
+  // A canvas has less of the photo than the file does, and after this the file
+  // has no more than that.
+  it("that fails in the main process is not drawn on a canvas instead", async () => {
+    api.overwriteOriginal.mockRejectedValueOnce(new Error("sharp"));
+    await expect(saveEditedImage(over())).rejects.toThrow("sharp");
+    expect(api.overwriteOriginal).toHaveBeenCalledTimes(1);
+  });
+
+  it("with nothing left of the edit is the copy itself, not another encoding of it", async () => {
+    const saved = await saveEditedImage(over({ quarterTurns: 0, flipX: false, normalizedCrop: null, restoreOriginal: true }));
+    expect(saved).toEqual({ assetId: "photo", catalog: { asset_id: "photo" } });
+    expect(api.overwriteOriginal.mock.calls).toEqual([["1", { original: true }]]);
+  });
+
+  it("the main process refuses says why", async () => {
+    api.overwriteOriginal.mockResolvedValueOnce({ refused: "changed" });
+    const error = await saveEditedImage(over()).catch((err) => err);
+    expect(error).toBeInstanceOf(OverwriteRefused);
+    expect(error.reason).toBe("changed");
+  });
+
+  it("does not make the photo smaller: a picture shown at less than its size is not written over it", async () => {
+    const patch = { sourceImage: picture({ downsampled: true }), transformedPreview: {}, layers: [{ id: "t", type: "text" }] };
+    await expect(saveEditedImage(over(patch))).rejects.toThrow("too large");
+    expect(api.overwriteOriginal).not.toHaveBeenCalled();
   });
 });
 
@@ -189,6 +265,15 @@ describe("a layer behind part of the photo", () => {
     await save({ quarterTurns: 1, gradeContent });
     const { seen } = check({ quarterTurns: 1, s1: { w: 90, h: 60 }, normalizedCrop: WHOLE }, { x: 0, y: 0, width: 60, height: 90 }, "LUT");
     expect(Math.min(...seen)).toBeGreaterThan(100);
+  });
+
+  it("is drawn the same over the photo itself, and no other file is written", async () => {
+    expect(await save({ quarterTurns: 1, overwriteId: "1" })).toMatchObject({ assetId: "photo" });
+    const { seen } = check({ quarterTurns: 1, s1: { w: 90, h: 60 }, normalizedCrop: WHOLE }, { x: 0, y: 0, width: 60, height: 90 }, "overwrite");
+    expect(Math.min(...seen)).toBeGreaterThan(100);
+    expect(api.overwriteOriginal.mock.calls).toEqual([["1", { bytes: new Uint8Array() }]]);
+    expect(api.saveImage).not.toHaveBeenCalled();
+    expect(api.quickRegister).not.toHaveBeenCalled();
   });
 
   it("takes one canvas of the output's size, and gives it back", async () => {

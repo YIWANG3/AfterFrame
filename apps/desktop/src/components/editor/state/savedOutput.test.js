@@ -1,0 +1,84 @@
+import { describe, expect, it } from "vitest";
+import { UNEDITED, outputOf, sameOutput } from "./savedOutput";
+
+const CAMERA = { id: "sony-a7-iv", fit: "fill", rotation: "auto", layout: "screen" };
+const PAD = { top: 0, right: 0, bottom: 0.1, left: 0 };
+const NO_PAD = { top: 0, right: 0, bottom: 0, left: 0 };
+const text = (patch) => ({ id: "t1", type: "text", text: "hi", x: 0.5, y: 0.5, style: { size: 40 }, ...patch });
+
+// What buildSaveArgs gives for a photo as it was opened.
+const opened = {
+  quarterTurns: 0, freeAngle: 0, flipX: false, flipY: false, normalizedCrop: { x: 0, y: 0, width: 1, height: 1 },
+  canvasPad: NO_PAD, canvasBg: { mode: "solid", color: "#ffffff" }, canvasScrim: null, canvasAspect: null,
+  canvasPhoto: null, canvasMockup: null, layers: [], isLayerRenderable: () => true,
+  depthField: null, depthFeather: 0.3, lut: null,
+};
+const field = () => ({ canvas: {}, fw: 4, fh: 4 });
+const isUnedited = (patch) => sameOutput(outputOf({ ...opened, ...patch }), UNEDITED);
+
+describe("what a save puts in the file", () => {
+  it("is the photo's own picture before anything is edited", () => {
+    expect(isUnedited({})).toBe(true);
+    expect(isUnedited({ normalizedCrop: null })).toBe(true);
+  });
+
+  for (const [name, patch] of [
+    ["a turn", { quarterTurns: 1 }],
+    ["a mirror", { flipX: true }],
+    ["an angle", { freeAngle: 0.1 }],
+    ["a crop", { normalizedCrop: { x: 0, y: 0, width: 0.99, height: 1 } }],
+    ["a crop of a thousandth", { normalizedCrop: { x: 0, y: 0, width: 0.999, height: 1 } }],
+    ["a margin", { canvasPad: PAD }],
+    ["a camera, its margins its own", { canvasMockup: CAMERA }],
+    ["a canvas ratio", { canvasAspect: "1:1" }],
+    ["a scrim", { canvasScrim: { strength: 0.4 } }],
+    ["a layer", { layers: [text()] }],
+    ["a LUT", { lut: { id: "warm", strength: 1 } }],
+    ["a faint LUT", { lut: { id: "warm", strength: 0.01 } }],
+  ]) {
+    it(`is another with ${name}`, () => expect(isUnedited(patch)).toBe(false));
+  }
+
+  for (const [name, patch] of [
+    ["four quarter turns", { quarterTurns: 4 }],
+    ["a half turn and both mirrors", { quarterTurns: 2, flipX: true, flipY: true }],
+    ["a crop laid out again", { normalizedCrop: { x: 1e-7, y: 0, width: 1 - 2e-7, height: 1 } }],
+    ["a background with no margin", { canvasBg: { mode: "blur", color: "#000000" } }],
+    ["a LUT at zero", { lut: { id: "warm", strength: 0 } }],
+    ["a layer that is not drawn", { layers: [text()], isLayerRenderable: () => false }],
+    ["a depth map nothing uses", { depthField: field(), layers: [] }],
+  ]) {
+    it(`is the same with ${name}`, () => expect(isUnedited(patch)).toBe(true));
+  }
+
+  const same = (a, b) => sameOutput(outputOf({ ...opened, ...a }), outputOf({ ...opened, ...b }));
+
+  it("goes by the layers' values, in their order", () => {
+    expect(same({ layers: [text()] }, { layers: [text()] })).toBe(true);
+    expect(same({ layers: [text({ rotation: undefined })] }, { layers: [text()] })).toBe(true);
+    expect(same({ layers: [text()] }, { layers: [text({ style: { size: 41 } })] })).toBe(false);
+    expect(same({ layers: [text({ id: "a" }), text({ id: "b" })] }, { layers: [text({ id: "b" }), text({ id: "a" })] })).toBe(false);
+  });
+
+  it("counts the background and the photo's corners once there is a margin", () => {
+    expect(same({ canvasPad: PAD }, { canvasPad: PAD, canvasBg: { mode: "solid", color: "#000000" } })).toBe(false);
+    expect(same({ canvasPad: PAD, canvasPhoto: { radius: 0.02 } }, { canvasPad: PAD, canvasPhoto: { radius: 0.04 } })).toBe(false);
+    expect(same({ canvasPhoto: { radius: 0.02 } }, { canvasPhoto: { radius: 0.04 } })).toBe(true);
+  });
+
+  it("counts the LUT's strength, and how the camera shows it", () => {
+    expect(same({ lut: { id: "warm", strength: 1 } }, { lut: { id: "warm", strength: 0.5 } })).toBe(false);
+    expect(same({ lut: { id: "warm", strength: 1 } }, { lut: { id: "warm", strength: 1 } })).toBe(true);
+    expect(same({ canvasMockup: CAMERA }, { canvasMockup: { ...CAMERA, layout: "stack" } })).toBe(false);
+  });
+
+  it("counts the depth map and its softness for a layer behind something", () => {
+    const layers = [text({ zPosition: 0.5 })];
+    const depthField = field();
+    expect(same({ layers, depthField }, { layers, depthField })).toBe(true);
+    expect(same({ layers, depthField }, { layers })).toBe(false);
+    expect(same({ layers, depthField }, { layers, depthField: field() })).toBe(false);
+    expect(same({ layers, depthField }, { layers, depthField, depthFeather: 0.6 })).toBe(false);
+    expect(same({ depthField }, { depthField, depthFeather: 0.6 })).toBe(true);
+  });
+});

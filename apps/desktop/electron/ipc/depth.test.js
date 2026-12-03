@@ -234,6 +234,18 @@ test("a map of a photo of another shape than the one on screen is refused, and n
   }
 });
 
+// An overwrite that turns nothing and crops nothing: the same shape, so only
+// the key tells the photo the tool read from the one it was asked about.
+test("a map of a photo that was replaced while it was made is refused, and not kept", async (t) => {
+  let replaced = false;
+  const at = setup(t, { rendition: () => (replaced ? { ...PHOTO, renditionKey: "r2" } : PHOTO) });
+  at.gate = new Promise((resolve) => { setImmediate(() => { replaced = true; resolve(); }); });
+  assert.match(await failure(at.compute()), /photo changed/);
+  assert.deepEqual(at.files(), []);
+  at.gate = null;
+  assert.equal((await at.compute()).renditionKey, "r2", "and the next one is of the new photo");
+});
+
 test("a run that fails, or writes no whole map, leaves nothing behind", async (t) => {
   const at = setup(t);
   const whole = await png(518, 392);
@@ -310,13 +322,15 @@ test("a map left half made by a quit is removed when the app starts again", (t) 
 
 test("requests for one map while it is made share one run", async (t) => {
   const at = setup(t);
+  const other = path.join(at.dir, "other.jpg");
+  write(other, "other photo");
+  at.rendition = ({ path: file }) => (file === other ? { ...PHOTO, renditionKey: "r2" } : PHOTO);
   let open;
   at.gate = new Promise((resolve) => { open = resolve; });
   const asked = [at.compute(), at.compute(), at.compute({ force: true })];
   // Another picture is another run, and a look in the cache waits for none.
   assert.equal((await at.compute({ checkOnly: true })).outputPath, null);
-  at.rendition = { ...PHOTO, renditionKey: "r2" };
-  asked.push(at.compute());
+  asked.push(at.compute({ sourcePath: other }));
   await at.compute({ checkOnly: true });
   assert.equal(at.runs.length, 2);
   open();

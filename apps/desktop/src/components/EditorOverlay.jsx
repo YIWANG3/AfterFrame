@@ -14,7 +14,7 @@ import { useFrameTool } from "./editor/state/useFrameTool";
 import { useFramePlacement } from "./editor/state/useFramePlacement";
 import { useEditorTestApi } from "./editor/editorTestApi";
 import { getSourceDimensions, buildTransformedCanvas } from "./editor/render/canvasHelpers";
-import { drawLayersOnCanvas } from "./editor/render/drawLayers";
+import { layerDrawer } from "./editor/render/drawLayers";
 import { bgUsesPhoto, photoRadiusPx } from "./editor/render/frameBackdrop";
 import { depthMaskForView, depthPlacement, drawDepthField } from "./editor/render/depthProjection";
 import { paintRoi, roiRectInS2n } from "./editor/render/roiRaster";
@@ -51,6 +51,7 @@ import { useSettledPalette } from "./editor/state/useSettledPalette";
 import { useTurns } from "./editor/state/useTurns";
 import { useEditorViewport } from "./editor/state/useEditorViewport";
 import { useEditorSave } from "./editor/state/useEditorSave";
+import { useHeldOriginal } from "./editor/state/useHeldOriginal";
 import { useCropTool } from "./editor/state/useCropTool";
 import { initialSplitState, useSplitTool } from "./editor/state/useSplitTool";
 import { canExportSplit, useSplitExport, resolveSplitOutputDir } from "./editor/state/useSplitExport";
@@ -132,7 +133,6 @@ export default function EditorOverlay({
   const editorRootRef = useRef(null);
   const panelRef = useRef(null);
   const depthOverlayCanvasRef = useRef(null);
-  const quickSavePathRef = useRef(null);
   // The edit (cropGestures.editOf) the image scale slider began on, once it has moved
   // the photo in this gesture: its release records a step only then. The slider reports
   // a release on every key up and click, Cmd and Shift included, and recording the live
@@ -187,7 +187,7 @@ export default function EditorOverlay({
   // edits aren't laid out on a 512px image; fall back to the HD, then the
   // thumbnail, if they fail.
   // The save target still derives from the original path (saveBasePath) →
-  // edits land next to the source file as <stem>_edited.jpg, not in the
+  // a copy is offered next to the source file as <stem>_edited.jpg, not in the
   // catalog previews dir.
   const isRaw = item?.asset_type === "raw";
   const onDemandHd = useOnDemandHdPreview({ current: item, enabled: open, catalogKey });
@@ -232,8 +232,13 @@ export default function EditorOverlay({
     ? (lutSource.sourceOverride || rawEditSource || rawHdPath || item?.image_preview_path || item?.preview_path)
     : item?.image_path) || item?.image_preview_path || item?.raw_preview_path || null;
   const saveBasePath = item?.image_path || sourcePath;
+  // Once the photo is overwritten its pixels are read from the copy held of it
+  // as it was. sourcePath goes on saying which picture is open: that one is in
+  // memory, and changing it would load it again and drop the edit.
+  const original = useHeldOriginal(toolOwner);
+  const pixelPath = original.copyPath || sourcePath;
   // Image load lives in its own hook.
-  const { sourceImage, previewSource, loadState, loadError, sourceImageRef } = useEditorImage({
+  const { sourceImage, previewSource, loadState, loadError, sourceImageRef, sourceVersion } = useEditorImage({
     open,
     sourcePath,
     waiting: awaitingSource,
@@ -256,7 +261,7 @@ export default function EditorOverlay({
     clear: clearSceneDepth,
     clearAll: handleClearDepth,
     adoptField: adoptDepthField,
-  } = useSceneDepth({ open, itemKey, sourcePath, rendition, photoChangedLabel: t("text.depth.photoChanged") });
+  } = useSceneDepth({ open, itemKey, sourcePath: pixelPath, rendition, photoChangedLabel: t("text.depth.photoChanged") });
 
   // Decoded sticker images for the layer renderer — the editor core's: layers
   // carry stickers whether or not the sticker feature is present.
@@ -302,13 +307,6 @@ export default function EditorOverlay({
   function layerResetHard() {
     applyLayers([]);
     setSelectedIds(new Set());
-  }
-
-
-  // Thin wrapper around the pure layer renderer that supplies the sticker
-  // image cache from our closure.
-  function drawTextLayersOnCanvas(ctx, canvasWidth, canvasHeight, layersToRender) {
-    drawLayersOnCanvas(ctx, canvasWidth, canvasHeight, layersToRender, stickerImageCache);
   }
 
   function currentLayerHead() {
@@ -466,7 +464,6 @@ export default function EditorOverlay({
     const splitDir = splitDirPref;
     if (splitDir) void dirExists(splitDir).then((found) => { if (active && found) setSplitDirSeen(splitDir); });
     baseSnapshotRef.current = null;
-    quickSavePathRef.current = null;
     flushLayerCommit(); // drop any pending layer scrub before wiping history
     zoomSliderFromRef.current = null; // a slider drag cut off by closing does not carry over
     bgLiveRef.current = false;
@@ -729,7 +726,7 @@ export default function EditorOverlay({
   // save after a transform runs against the latest state.
   const buildSaveArgs = (savePath) => ({
     savePath,
-    sourcePath,
+    sourcePath: pixelPath,
     // What the result is a version of. For a RAW that is the RAW, not the
     // preview the pixels came from — or the export comes out unlinked.
     originPath: saveBasePath,
@@ -750,15 +747,20 @@ export default function EditorOverlay({
     layers,
     depthField,
     depthFeather,
-    drawLayersToCtx: drawTextLayersOnCanvas,
+    drawLayersToCtx: layerDrawer(stickerImageCache),
     isLayerRenderable: (layer) => isTextLayer(layer) || isStickerLayer(layer) || isOverlayLayer(layer),
+    lut: editorState.lut,
     gradeContent: lutTool.grader(),
   });
-  const { saving, executeSaveRef, handleExport, handleQuickSave } = useEditorSave({
+  const {
+    saving, executeSaveRef, offersOverwrite, canOverwrite, hasChanges, handleSaveAs, handleOverwrite, handleSave,
+  } = useEditorSave({
+    item,
     saveBasePath,
+    sourceVersion,
+    original,
     buildSaveArgs,
-    canSave: () => !!normalizedCrop,
-    quickSavePathRef,
+    canSave: () => loadState === "ready" && !!normalizedCrop,
     onSaveComplete,
     pushToast,
     t,
@@ -772,7 +774,7 @@ export default function EditorOverlay({
   );
   const splitBlockedReason = splitBlockedBy(layers, editorState.canvas);
   const splitExport = useSplitExport({
-    saveBasePath, sourcePath, sourceImageRef, editorStateRef,
+    saveBasePath, sourcePath: pixelPath, original, sourceImageRef, editorStateRef,
     getGrader: lutTool.grader,
     getCount: () => splitToolRef.current.count,
     getBlockedReason: () => splitBlockedBy(currentLayerHead(), editorStateRef.current.canvas),
@@ -1044,10 +1046,13 @@ export default function EditorOverlay({
       else handleUndo();
       return;
     }
-    // Save (⌘S unless rebound in Settings → Keyboard Shortcuts).
-    if (matchShortcut(event, ["editor"])?.id === "editor.save") {
+    // Overwrite and Save As (⌘S and ⇧⌘S unless rebound in Settings → Keyboard
+    // Shortcuts).
+    const saveKey = matchShortcut(event, ["editor"])?.id;
+    if (saveKey === "editor.save" || (saveKey === "editor.saveAs" && offersOverwrite)) {
       event.preventDefault();
-      void handleQuickSave();
+      void (saveKey === "editor.save" ? handleSave : handleSaveAs)();
+      return;
     }
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "c" && layerTool && selectedIds.size > 0) {
       event.preventDefault();
@@ -1148,8 +1153,12 @@ export default function EditorOverlay({
         edited={edited}
         dimsLabel={dimsLabel}
         saving={saving}
-        exportDisabled={saving || loadState !== "ready"}
-        onExport={handleExport}
+        ready={loadState === "ready"}
+        offersOverwrite={offersOverwrite}
+        canOverwrite={canOverwrite}
+        hasChanges={hasChanges}
+        onSaveAs={handleSaveAs}
+        onOverwrite={handleOverwrite}
         folder={fileSaveFolder}
         addToFolder={folderJoin.addToFolder}
         onAddToFolderChange={folderJoin.setAddToFolder}
@@ -1559,6 +1568,7 @@ export default function EditorOverlay({
             <div className={tool === "ai" ? "flex max-h-[calc(100vh-10rem)] flex-col" : "hidden"}>
               <AiRepaintPanel
                 sourcePath={sourcePath}
+                inputPath={pixelPath}
                 outputBasePath={saveBasePath}
                 onCompareChange={setCompareState}
                 compareState={compareState}
@@ -1591,7 +1601,7 @@ export default function EditorOverlay({
 
       {compareState?.afterPath && sourcePath ? (
         <BeforeAfterCompare
-          beforePath={sourcePath}
+          beforePath={pixelPath}
           afterPath={compareState.afterPath}
           layout={compareState.layout}
           onClose={() => setCompareState(null)}

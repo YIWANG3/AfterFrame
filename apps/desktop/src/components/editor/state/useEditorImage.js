@@ -7,8 +7,10 @@
 // `sourceImageRef` mirrors `sourceImage` synchronously — pointer/save code reads
 // the latest source without waiting for a React re-render. Only a load sets it.
 
+import api from "../../../api";
 import { useEffect, useRef, useState } from "react";
 import { localFileUrl } from "../../../utils/format";
+import { whenOverwritten } from "../../../utils/replacedFiles";
 import { buildPreviewSource, releaseCanvasImage } from "../render/canvasHelpers";
 
 // Editing happens on a preview capped at this long edge (perf); the untouched
@@ -28,6 +30,7 @@ export function useEditorImage({
 }) {
   const sourceImageRef = useRef(null);
   const [sourceImage, setSourceImage] = useState(null);
+  const [sourceVersion, setSourceVersion] = useState(null);
   const [previewSource, setPreviewSource] = useState(null);
   const [loadState, setLoadState] = useState("idle");
   const [loadError, setLoadError] = useState(null);
@@ -53,7 +56,14 @@ export function useEditorImage({
 
     async function load() {
       try {
-        const url = localFileUrl(sourcePath);
+        // Which version of the file the picture is of, for an overwrite to go
+        // by: asked for first, so that a file written from here on is another.
+        // The version is in the URL, or Chromium answers with the picture it
+        // loaded of an earlier one.
+        await whenOverwritten(sourcePath);
+        const version = api.has("fileVersion") ? await api.fileVersion(sourcePath).catch(() => null) : null;
+        if (!active) return;
+        const url = localFileUrl(sourcePath, version);
         let image;
         let alreadyDownsampled = false;
 
@@ -123,6 +133,7 @@ export function useEditorImage({
         if (!active) return;
         sourceImageRef.current = image;
         setSourceImage(image);
+        setSourceVersion(version);
         setPreviewSource(alreadyDownsampled ? image : buildPreviewSource(image));
         setLoadState("ready");
       } catch (error) {
@@ -144,5 +155,5 @@ export function useEditorImage({
     sourceImageRef.current = null;
   }, []);
 
-  return { sourceImage, previewSource, loadState, loadError, sourceImageRef };
+  return { sourceImage, previewSource, loadState, loadError, sourceImageRef, sourceVersion };
 }

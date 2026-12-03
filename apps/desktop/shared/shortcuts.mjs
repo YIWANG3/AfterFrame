@@ -89,7 +89,9 @@ export const SHORTCUT_ACTIONS = [
     defaults: { darwin: ["Mod+Ctrl+KeyF"], other: ["F11"] },
   },
 
+  // Overwrite, or Save As for a photo that can't be overwritten (useEditorSave).
   { id: "editor.save", group: "editor", scope: "editor", defaults: ["Mod+KeyS"] },
+  { id: "editor.saveAs", group: "editor", scope: "editor", defaults: ["Mod+Shift+KeyS"], desktop: true, yields: true },
 ];
 
 const ACTION_BY_ID = new Map(SHORTCUT_ACTIONS.map((action) => [action.id, action]));

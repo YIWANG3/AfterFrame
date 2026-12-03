@@ -20,7 +20,7 @@ test.describe("Editor functional", () => {
     // Open editor on the fixture image
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
     // Wait for editor chrome to appear (Save button is a stable marker)
-    await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+    await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
   });
   test.afterAll(async () => {
     await closeApp(app, userDataDir);

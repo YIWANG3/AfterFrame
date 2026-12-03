@@ -156,7 +156,7 @@ function register({
   }
 
   // Runs the tool and puts the map it makes into the cache, under `depthKey`.
-  async function makeDepthMap({ rendition, modelPath, modelKey, depthKey }) {
+  async function makeDepthMap({ sourcePath, rendition, modelPath, modelKey, depthKey }) {
     if (!fs.existsSync(depthToolPath)) {
       throw new Error(`Depth tool missing at ${depthToolPath}`);
     }
@@ -181,6 +181,10 @@ function register({
       if (!sameShape({ w: srcW, h: srcH }, s1)) {
         throw new Error(`compute-depth read a ${srcW}x${srcH} photo where the editor shows ${s1.w}x${s1.h}.`);
       }
+      // The tool loads the model before it reads the photo: one replaced
+      // meanwhile (Overwrite) can have the same shape, and another depth.
+      const now = await services.renditionInfo({ path: sourcePath });
+      if (now?.renditionKey !== rendition.renditionKey) throw new Error("The photo changed while its depth was worked out.");
       const png = fs.readFileSync(partial);
       if (!isCompletePng(png)) throw new Error("compute-depth wrote no whole depth map.");
       const { renditionKey } = rendition;
@@ -240,7 +244,7 @@ function register({
     if (checkOnly) {
       return { outputPath: null, cached: false, width: null, height: null, srcW: null, srcH: null, ...keys };
     }
-    const made = await makeOnce({ rendition, modelPath, modelKey, depthKey });
+    const made = await makeOnce({ sourcePath, rendition, modelPath, modelKey, depthKey });
     return { outputPath, cached: false, ...made, ...keys };
   });
 

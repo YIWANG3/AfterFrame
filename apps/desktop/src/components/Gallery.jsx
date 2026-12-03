@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import api from "../api";
 import { LoaderCircle, Images } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { staleSourceRepairs, thumbnailNeeds } from "./galleryRepair";
+import { addRepair, dropHealthyRepairs, staleSourceRepairs, thumbnailNeeds } from "./galleryRepair";
 import GalleryCard from "./GalleryCard";
 import ContextMenu from "./GalleryContextMenu";
 import { CAPTION_HEIGHT, buildGalleryGridLayout, buildJustifiedGalleryLayout, buildTileLayout, buildWaterfallLayout } from "./galleryLayout";
@@ -110,7 +110,7 @@ export default function Gallery({
     const st = previewRegenRef.current;
     st.timer = null;
     if (!st.pending.size) return;
-    const batch = new Map(st.pending); // asset_id -> source path
+    const batch = new Map(st.pending); // asset_id -> why
     st.pending.clear();
     const repaired = await onRefreshFromDisk?.([...batch.keys()], { silent: true });
     if (!repaired) return;
@@ -124,13 +124,12 @@ export default function Gallery({
   const queueAssetRepair = useCallback((item, reason = "preview-error") => {
     const st = previewRegenRef.current;
     const id = item?.asset_id;
-    const src = item?.image_path || item?.preview_path;
-    if (!id || !src) return;
+    if (!id || !(item.image_path || item.preview_path)) return;
     const budgetKey = `${reason}:${id}`;
     const attempts = st.attempts.get(budgetKey) || 0;
     if (attempts >= 2) return;
     st.attempts.set(budgetKey, attempts + 1);
-    st.pending.set(id, src);
+    addRepair(st.pending, id, reason);
     if (st.timer) clearTimeout(st.timer);
     st.timer = setTimeout(flushPreviewRegen, 400); // batch a page's failures
   }, [flushPreviewRegen]);
@@ -152,6 +151,7 @@ export default function Gallery({
     // Healthy again: return the budget, or a second bout of staleness later
     // in the session (an external edit, a partial re-export) is refused.
     for (const id of healthyIds) st.attempts.delete(`stale-source:${id}`);
+    dropHealthyRepairs(st.pending, healthyIds);
   }, [items, queueAssetRepair]);
 
   // Thumbnails that are missing, not broken (an import cancelled before its

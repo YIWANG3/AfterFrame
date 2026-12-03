@@ -56,7 +56,7 @@ test.describe("Seamless split", () => {
       { timeout: 10_000 },
     ).toBeTruthy();
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
-    await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+    await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });
     await window.getByTestId("tool-split").click();
     await expect.poll(async () => (await splitState(window)).rect, { timeout: 10_000 }).toBeTruthy();

@@ -49,7 +49,7 @@ const PEOPLE_WRITES = [
 
 const uniquePaths = (paths) => [...new Set((paths || []).map(String).filter(Boolean))];
 
-function register({ ipcMain, commands, catalog: { state: getCatalogState } }) {
+function register({ ipcMain, commands, catalog: { state: getCatalogState }, heldOriginals = null }) {
   const guarded = (fallback, fn) => withCatalog(getCatalogState, fallback, fn);
 
   sidecarQueries(ipcMain, { commands, getCatalogState }, SIDECAR_QUERIES);
@@ -100,10 +100,15 @@ function register({ ipcMain, commands, catalog: { state: getCatalogState } }) {
   }));
 
   ipcMain.handle("workspace:refresh-assets", guarded(catalogRequired(), async (_event, paths) => {
-    const list = uniquePaths(paths);
-    if (!list.length) return { requested: 0, refreshed: 0, deferred: 0, failed: 0 };
+    const all = uniquePaths(paths);
+    // A photo the editor has just overwritten is taken in by that overwrite
+    // (./overwrite.js): read here it would be matched anew, as another file.
+    const list = all.filter((file) => !heldOriginals?.isTakingIn(file));
+    const later = all.length - list.length;
+    if (!list.length) return { requested: later, refreshed: 0, deferred: later, failed: 0 };
     try {
-      return await commands.refreshAssets(list);
+      const result = await commands.refreshAssets(list);
+      return later ? { ...result, requested: all.length, deferred: Number(result?.deferred || 0) + later } : result;
     } catch (err) {
       console.warn("[workspace:refresh-assets] sidecar error:", err.message);
       throw err;

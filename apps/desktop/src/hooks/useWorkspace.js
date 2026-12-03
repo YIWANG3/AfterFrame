@@ -12,7 +12,7 @@ import { adoptLegacyPref, bool, intIn, oneOf, readPref, writePref } from "../uti
 import { isEmptyValue,
   DEFAULT_SCOPE, LIBRARY_SORTS, appendPage, folderBase, chooseSelectionAfterReload, detailIsStale, editScopeFromRules, filterItemsByQuery, facetScopeOf, hasRefinement, isNarrowedScope, rulesDirty,
   rulesFromScope, scopeFromRules, scopeKeyOf, rejectedFilters, sortOutsideFolder,
-  scopeShowsMissingOnly, shouldResetScopeForReveal,
+  scopeShowsMissingOnly, shouldResetScopeForReveal, stillInCatalog,
 } from "./workspaceLogic";
 
 const PAGE_SIZE = 180;
@@ -38,7 +38,8 @@ adoptLegacyPref("afterframe-theme", "theme");
 adoptLegacyPref("afterframe-sidebar-width", "sidebarWidth", Number);
 adoptLegacyPref("afterframe-inspector-width", "inspectorWidth", Number);
 
-export default function useWorkspace({ pushToast, onShowMissing } = {}) {
+// editorOpenRef: is a photo being edited? Read by a refresh when it lands.
+export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef = null } = {}) {
   const { t } = useTranslation("app");
   const [theme, setTheme] = usePref("theme", "dark", oneOf(THEMES));
   const [sidebarWidth, setSidebarWidth] = usePref("sidebarWidth", 240, intIn(...SIDEBAR_WIDTH_RANGE));
@@ -427,9 +428,16 @@ export default function useWorkspace({ pushToast, onShowMissing } = {}) {
         const activeSelectedId = selectedAssetIdRef.current;
         // The pin (relatedSelectionRef) is cleared by the next ordinary gallery
         // selection through setSelectedAssetId above.
-        const nextSelectedId = chooseSelectionAfterReload({
-          payload, activeSelectedId, relatedPinned: relatedSelectionRef.current, preserveView,
+        const choose = (inEditor) => chooseSelectionAfterReload({
+          payload, activeSelectedId, relatedPinned: relatedSelectionRef.current, preserveView, inEditor,
         });
+        let nextSelectedId = choose(false);
+        if (activeSelectedId && !nextSelectedId && editorOpenRef?.current) {
+          // Out of this view, or out of the catalog?
+          const inCatalog = await stillInCatalog(activeSelectedId, api.getAssetDetailById);
+          if (browserRequestIdRef.current !== requestId || selectedAssetIdRef.current !== activeSelectedId) return;
+          nextSelectedId = choose(inCatalog);
+        }
         if (nextSelectedId !== activeSelectedId) {
           setSelectedAssetId(nextSelectedId);
           await loadDetail(nextSelectedId || null);
@@ -997,6 +1005,7 @@ export default function useWorkspace({ pushToast, onShowMissing } = {}) {
     filteredItems,
     detail,
     reloadDetail: () => loadDetail(selectedAssetId),
+    refreshShownDetail,
     selectedAssetId,
     setSelectedAssetId,
     revealAsset,

@@ -32,6 +32,9 @@ import {
 
 const MAX_KEYS = 3;
 
+// An action's name; the web has its own for some (`<id>_web`).
+const actionName = (t, id) => t(`shortcuts.actions.${id}`, { context: api.capabilities.web ? "web" : undefined });
+
 // Listens for the next key combination while focused. Modifiers held alone
 // show as they are pressed; Escape alone cancels; anything else is the answer.
 function KeyRecorder({ onRecord, onCancel }) {
@@ -81,7 +84,7 @@ function KeyRecorder({ onRecord, onCancel }) {
 function ActionRow({ action, recording, onStartRecording, onRecorded, onCancelRecording, notice, onResolve, onDismiss }) {
   const { t } = useTranslation("settings");
   const keys = bindingsFor(action.id);
-  const label = t(`shortcuts.actions.${action.id}`);
+  const label = actionName(t, action.id);
   const recordingIndex = recording?.id === action.id ? recording.index : undefined;
   return (
     <div className="border-b border-border/50 py-2 last:border-b-0" data-shortcut-row={action.id}>
@@ -147,7 +150,7 @@ function ActionRow({ action, recording, onStartRecording, onRecorded, onCancelRe
             {notice.kind === "conflict"
               ? t("shortcuts.conflict", {
                 keys: formatKeys(notice.binding),
-                actions: notice.conflicts.map((id) => t(`shortcuts.actions.${id}`)).join(t("shortcuts.listSeparator")),
+                actions: notice.conflicts.map((id) => actionName(t, id)).join(t("shortcuts.listSeparator")),
               })
               : t(`shortcuts.problem.${notice.kind}`, { keys: formatKeys(notice.binding) })}
           </span>

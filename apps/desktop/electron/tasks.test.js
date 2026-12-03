@@ -3,9 +3,10 @@
 // tasks.js so the two surfaces cannot drift (review 2026-10-14 §D).
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const path = require("node:path");
 const { createTaskStarters } = require("./tasks");
 
-function starters({ settings = {}, commands = {}, resumePeopleIndexJob } = {}) {
+function starters({ settings = {}, commands = {}, resumePeopleIndexJob, ...rest } = {}) {
   return createTaskStarters({
     app: { getPath: () => "/tmp" },
     readAppSettings: () => settings,
@@ -14,6 +15,7 @@ function starters({ settings = {}, commands = {}, resumePeopleIndexJob } = {}) {
     addAllowedMediaDir: () => {},
     providerCredentials: async () => ({ apiKey: null, baseUrl: null }),
     resumePeopleIndexJob,
+    ...rest,
   });
 }
 
@@ -64,4 +66,25 @@ test("activeRepaintProvider: the active provider (else the first) with the model
     { provider: providers[0], model: "" },
   );
   assert.equal(starters({ settings: {} }).activeRepaintProvider(), null);
+});
+
+test("a repaint keeps the copy it reads, and its result goes beside the original", async () => {
+  const pinned = [];
+  const created = [];
+  const tasks = starters({
+    commands: {
+      latestJob: async () => null,
+      createJob: async (type, payload) => { created.push(payload); return { job_id: "r1", status: "queued", payload }; },
+    },
+    providerCredentials: async () => ({ apiKey: "test", baseUrl: null }),
+    pinRepaintInput: (file) => pinned.push(file),
+  });
+  const copy = path.resolve("userData", "edit-originals", "1", "1", "photo.jpg");
+  const original = path.resolve("photos", "photo.jpg");
+  const started = tasks.startAiRepaintTask({ sourcePath: copy, outputBasePath: original, prompt: "brighter" });
+  // Already: the editor may close while the job is being set up.
+  assert.deepEqual(pinned, [copy]);
+  await started;
+  assert.deepEqual(pinned, [copy]);
+  assert.equal(path.dirname(created[0].output_path), path.dirname(original));
 });

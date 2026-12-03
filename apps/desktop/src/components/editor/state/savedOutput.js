@@ -1,0 +1,64 @@
+// What a save of the edit puts in the file, so that Overwrite can tell whether
+// the file already holds it. Not the editor's state: a photo turned twice and
+// mirrored both ways is the photo as it was, and the split region, the crop's
+// ratio or a margin's colour without a margin change nothing in the file.
+// `outputOf` takes what saveEditedImage is called with, and the LUT.
+
+import { d4FromLegacy } from "../../../../shared/editGeometry.mjs";
+import { canvasActive } from "../imageMath";
+
+// A crop moved by less than this, in fractions of the photo, is the same one:
+// turned there and back, its centre and size can come out rounded differently.
+const CROP_TOLERANCE = 1e-5;
+const FULL_CROP = { x: 0, y: 0, width: 1, height: 1 };
+
+function sameCrop(a, b) {
+  return ["x", "y", "width", "height"].every((key) => Math.abs(a[key] - b[key]) <= CROP_TOLERANCE);
+}
+
+// A depth field is a picture: which one it is counts.
+const fieldIds = new WeakMap();
+let fields = 0;
+function fieldId(field) {
+  if (!fieldIds.has(field)) fieldIds.set(field, (fields += 1));
+  return fieldIds.get(field);
+}
+
+export function outputOf({
+  quarterTurns = 0, flipX = false, flipY = false, freeAngle = 0, normalizedCrop = null,
+  canvasPad = null, canvasBg = null, canvasScrim = null, canvasAspect = null, canvasPhoto = null, canvasMockup = null,
+  layers = [], isLayerRenderable = () => true, depthField = null, depthFeather = null, lut = null,
+} = {}) {
+  const framed = canvasActive({ pad: canvasPad, aspect: canvasAspect, mockup: canvasMockup });
+  const drawn = layers.filter(isLayerRenderable);
+  const behind = depthField && drawn.some((layer) => layer.zPosition != null && layer.zPosition < 1);
+  return {
+    turn: d4FromLegacy({ quarterTurns, flipX, flipY }),
+    freeAngle,
+    crop: normalizedCrop || FULL_CROP,
+    frame: framed ? { pad: canvasPad, bg: canvasBg, aspect: canvasAspect, photo: canvasPhoto, mockup: canvasMockup } : null,
+    scrim: canvasScrim,
+    lut: lut && lut.strength > 0 ? { id: lut.id, strength: lut.strength } : null,
+    layers: drawn,
+    depth: behind ? { field: fieldId(depthField), feather: depthFeather } : null,
+  };
+}
+
+/** The photo as it was opened. */
+export const UNEDITED = outputOf();
+
+// By value. A sticker's picture can be a data URL of megabytes: the same string
+// is compared at once, where stringifying it on every frame of a drag is not.
+function sameValue(a, b) {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || !a || !b) return (a ?? null) === (b ?? null);
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  return [...keys].every((key) => sameValue(a[key], b[key]));
+}
+
+export function sameOutput(a, b) {
+  const { crop: cropA, ...restA } = a;
+  const { crop: cropB, ...restB } = b;
+  return sameCrop(cropA, cropB) && sameValue(restA, restB);
+}

@@ -52,7 +52,7 @@ test.describe("Demo (slow walkthrough)", () => {
 
   test("04 — press E to open the editor", async () => {
     await window.keyboard.press("e");
-    await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+    await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await window.waitForTimeout(BEAT);
   });
 

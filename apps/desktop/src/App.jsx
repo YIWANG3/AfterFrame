@@ -102,7 +102,8 @@ export default function App() {
   // The Verify Files toast's View button opens the Missing Originals view,
   // which App owns (openDiscoverTarget, defined further down).
   const showMissingRef = useRef(null);
-  const workspace = useWorkspace({ pushToast, onShowMissing: () => showMissingRef.current?.() });
+  const editorOpenRef = useRef(false);
+  const workspace = useWorkspace({ pushToast, onShowMissing: () => showMissingRef.current?.(), editorOpenRef });
   // Fresh-closure handle for the test backdoor, whose effect must NOT depend on
   // `workspace` (a new object each render) — re-running would clobber the
   // methods EditorOverlay merges into window.__afterframeTest.
@@ -133,6 +134,7 @@ export default function App() {
   const [thumbSize, setThumbSize] = usePref("gallery.thumbSize", 180, intIn(120, 300));
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [editorItem, setEditorItem] = useState(null);
+  editorOpenRef.current = !!editorItem;
   // The folder the editor was opened from (null in any other view): what it
   // saves can join that folder, so it is taken at open time, like the collage's.
   const [editorSourceId, setEditorSourceId] = useState(null);
@@ -1278,6 +1280,15 @@ export default function App() {
     }
   }, [workspace.selectedAssetId]);
 
+  // An overwrite can take the photo being edited out of the view. The editor
+  // keeps it; a lightbox behind the editor would show another photo than the
+  // one its keys act on.
+  useEffect(() => {
+    if (!editorItem || featureView || !workspace.selectedAssetId || selectedIndex >= 0) return;
+    setLightboxOpen(false);
+    setProofMode(false);
+  }, [editorItem, featureView, workspace.selectedAssetId, selectedIndex]);
+
   // A library shortcut's action (src/shortcuts has the keys, which the user
   // can rebind). Returns false when it had nothing to act on, so the key is
   // left to whatever else wants it.
@@ -1994,6 +2005,9 @@ export default function App() {
           // preserveView keeps the user's selection and scroll depth; without it
           // the refresh only refetches page 1 and selection jumps to the first asset.
           await workspace.refreshAll?.({ preserveView: true });
+          // Overwritten: a photo the Inspector shows may not be in the grid
+          // (a version of one), which is all the refresh compares it with.
+          if (savePath && savePath === workspace.detail?.image_path) workspace.refreshShownDetail?.();
           if (savePath) {
             pushToast({
               key: "saved",
