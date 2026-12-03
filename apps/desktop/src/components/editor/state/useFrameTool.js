@@ -11,11 +11,12 @@ import { brandIdForExif, builtInBrandMarks, builtInModelMarks, cameraNamesFor, m
 import { labelledExif, loadLogoRegistry, prepareLogoNeed, setBrandLogo, subscribeBrandLogos } from "../render/brandLogos";
 import { renderFrame, collectLogoNeeds, geometry, buildFrameLayers, drawFrameBase, onPhotoPixels } from "../render/frameRender";
 import { effectiveCanvasPad, resolveCanvasPad } from "../imageMath";
-import { createDefaultLayer, createOverlayLayer, createStickerLayer, measureTextWidthDOM } from "../textState";
+import { measureTextWidthDOM } from "../textState";
 import {
-  USER_TEMPLATE_PREFIX, isUserTemplate, layersFromTemplate, logoElementOf, logoRefOf, outputGeometry,
-  renderUserTemplate, resolveSource, templateFromLayers, tokenSourceOf,
+  USER_TEMPLATE_PREFIX, isUserTemplate, layersFromTemplate, logoElementOf, outputGeometry,
+  renderUserTemplate, resolveSource, templateFromLayers,
 } from "../frameUserTemplates";
+import { builtinCanvas, builtinPresetLayers, userPresetLayers } from "./presetLayers";
 import { localFileUrl } from "../../../utils/format";
 import { nextTask } from "../../../utils/nextTask";
 import { inMemoryCopy } from "../render/inMemoryCopy";
@@ -396,7 +397,10 @@ export function useFrameTool({ active, item, transformedPreview, normalizedCrop 
     // A camera mockup: the photo's own camera (or the one asked for), its
     // picture loaded for the preview.
     const tpl = await prepareMockup(asGiven, labelledExif(exif, lg), base.width, base.height);
-    if (isUserTemplate(tpl)) return placeLayers({ ...(await userTemplateLayers(tpl, lg, base, currentProfile)), presetId: tpl.id });
+    const presetId = tpl.id;
+    if (isUserTemplate(tpl)) {
+      return { ...placeLayers({ ...(await userTemplateLayers(tpl, lg, base, currentProfile)), presetId }), presetId };
+    }
     await ensureLogos(lg, tpl, base.height || 1200);
     const g = geometry(base, tpl, ADJUST);
     const isOverlay = onPhotoPixels(tpl);
@@ -419,85 +423,11 @@ export function useFrameTool({ active, item, transformedPreview, normalizedCrop 
       registry: lg.registry, logoImages: logoCacheRef.current,
       logoColor: null, isOverlay,
     });
-    // Convert layout-ref-based template pad → the editor's short-edge basis so
-    // the same pixel margin lands whatever the editor uses (g.wref is the
-    // renderer's layout reference; see frameRender.layoutRef).
-    const tp = tpl.canvas?.pad || {};
-    const short = Math.min(base.width, base.height);
-    const k = g.wref / short;
-    const pad = {
-      top: (tp.top || 0) * k, right: (tp.right || 0) * k,
-      bottom: (tp.bottom || 0) * k, left: (tp.left || 0) * k,
-    };
-    // The margins the layers were laid out in: the template's own, widened
-    // when it has a canvas ratio.
-    const layoutPad = {
-      top: g.padPx.top / short, right: g.padPx.right / short,
-      bottom: g.padPx.bottom / short, left: g.padPx.left / short,
-    };
-    // A flat colour, or one of the editor's own backgrounds (the photo's
-    // colours, the photo blurred) as the editor stores it.
-    const bg = tpl.canvas?.bg?.mode ? { ...tpl.canvas.bg } : { color: tpl.canvas?.bg?.color || "#ffffff" };
-    // Most built-ins say nothing about the ratio or the photo's corners and
-    // shadow (undefined: the editor keeps its own); a few set them.
-    const aspect = tpl.canvas && "aspect" in tpl.canvas ? tpl.canvas.aspect ?? null : undefined;
-    const photo = tpl.canvas && "photo" in tpl.canvas ? (tpl.canvas.photo ? { ...tpl.canvas.photo } : null) : undefined;
-    const scrim = tpl.canvas?.scrim ? { ...tpl.canvas.scrim } : null;
-    // A preset with no camera takes the camera away.
-    const mockup = tpl.canvas?.mockup ? { ...tpl.canvas.mockup } : null;
-    // Convert generated elements to real editable layers. TextCanvas centers
-    // layers at x/y (ignores align), so anchor everything at the element's
-    // VISUAL center (box.cx/cy). Logos become sticker layers whose stickerPath
-    // is the tinted logo's data URL (prepareLogo returns an Image already backed
-    // by a data URL) so they load in TextCanvas + the save path.
-    const stickerImages = new Map();
-    const layers = built.map((l) => {
-      const { ei, box, ...rest } = l;
-      const cx = box?.cx ?? l.x;
-      const cy = box?.cy ?? l.y;
-      if (l.type === "text") {
-        // box.cx was derived from a canvas measureText width. In the editor the
-        // text is a DOM element, and canvas vs DOM widths can differ (e.g. a web
-        // font that canvas measures as a fallback) —
-        // which shifts a left/right-anchored line by an amount proportional to
-        // its width, breaking the shared edge (the wider EXIF row drifts more
-        // than the model row). Re-derive the visual center from a DOM measure,
-        // which is by construction identical to how the line is rendered. The
-        // true edge anchor is recovered as `cx − dir·box.w/2` (both terms share
-        // the same measurement, so its error cancels); center-anchored text is
-        // width-independent and left as-is.
-        const dir = l.align === "left" ? 1 : l.align === "right" ? -1 : 0;
-        let x = cx;
-        if (dir !== 0 && box) {
-          const anchorX = cx - dir * (box.w / 2);
-          const fontPxRender = ((l.fontSize || 0) * g.outW) / 1920; // px basis box.w was measured at
-          const domWFrac = measureTextWidthDOM(l.text, {
-            fontPx: fontPxRender, weight: l.fontWeight, italic: l.italic, family: l.fontFamily, tracking: l.tracking,
-          }) / g.outW;
-          x = anchorX + dir * (domWFrac / 2);
-        }
-        // Where the words came from ({camera_model}, an EXIF row), so "save as
-        // template" can resolve them again for another photo.
-        const tokenSource = tokenSourceOf(tpl.elements[l.ei]);
-        return { ...createDefaultLayer({}), ...rest, x, y: cy, align: "center", fromPreset: true, ...(tokenSource ? { tokenSource } : {}) };
-      }
-      if (l.type === "sticker") {
-        const img = logoCacheRef.current.get(l.stickerPath);
-        if (!img?.src) return null;
-        stickerImages.set(img.src, img);
-        return createStickerLayer(
-          { stickerPath: img.src, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight, sourceLabel: brandLabel(lg) },
-          {
-            x: cx, y: cy, scale: l.scale, rotation: l.rotation ?? 0, opacity: l.opacity ?? 100, fromPreset: true,
-            // Which mark this is, not its pixels: a saved template finds the
-            // matching logo for the next photo's camera.
-            logoRef: logoRefOf(tpl.elements[l.ei]),
-          },
-        );
-      }
-      return null;
-    }).filter(Boolean);
-    return placeLayers({ pad, layoutPad, bg, aspect, photo, scrim, mockup, stickerImages, layers, presetId: tpl.id });
+    const { layers, stickerImages } = builtinPresetLayers({
+      built, tpl, g, measure: measureTextWidthDOM, images: logoCacheRef.current, label: brandLabel(lg),
+    });
+    const canvas = builtinCanvas(tpl, g, Math.min(base.width, base.height));
+    return { ...placeLayers({ ...canvas, stickerImages, layers, presetId }), presetId };
   }
 
   // A user template's layers on this photo, as generatePresetLayers returns
@@ -515,22 +445,14 @@ export function useFrameTool({ active, item, transformedPreview, normalizedCrop 
     const layoutPad = resolveCanvasPad({ pad, aspect, mockup }, base.width, base.height);
     const stickerImages = new Map();
     const geom = outputGeometry({ fullW: base.width, fullH: base.height, pad: layoutPad });
-    const layers = layersFromTemplate(tpl, {
+    const layers = userPresetLayers(layersFromTemplate(tpl, {
       geom, exif: labelledExif(exif, lg), profile: currentProfile, measure: measureTextWidthDOM,
       logoFor: (ref) => {
         const img = logoFor(lg, ref, personal);
         if (img?.src) stickerImages.set(img.src, img);
         return img;
       },
-    }).map((l) => {
-      if (l.type === "overlay") return createOverlayLayer({ ...l, fromPreset: true });
-      if (l.type === "sticker") {
-        const { stickerPath, naturalWidth, naturalHeight, sourceLabel, ...rest } = l;
-        const label = l.logoRef && !isPersonalLogoRef(l.logoRef) ? brandLabel(lg) : sourceLabel;
-        return createStickerLayer({ stickerPath, naturalWidth, naturalHeight, sourceLabel: label }, { ...rest, fromPreset: true });
-      }
-      return { ...createDefaultLayer({}), ...l, fromPreset: true };
-    });
+    }), { label: brandLabel(lg) });
     return { pad, layoutPad, bg, aspect, photo, scrim: null, mockup, stickerImages, layers };
   }
 
