@@ -1,25 +1,25 @@
 // Export pipeline — turns the editor's current state into a saved file on disk.
 // Pure function: every dependency is passed in. Used by both `handleQuickSave`
-// and `handleExport` in EditorOverlay.
+// and `handleExport` in EditorOverlay. The photo is renderContent's and what is
+// around it composeArtboard's, which draws the editor's preview of it too.
 
 import api from "../../../api";
 import {
-  getSourceDimensions,
-  buildTransformedCanvas, cutRotatedCrop,
-  buildDepthAlphaMask,
   drawScrim,
   inferMimeType,
   releaseCanvasImage,
   decodeWithin,
 } from "./canvasHelpers";
+import { applyDepthOcclusion, buildDepthOcclusion, depthMatrixForOutput, depthPlacement } from "./depthProjection";
 import { encodeCanvas } from "./encodeCanvas";
 import { canvasActive, canvasMockupAsset, getOutputDimensions, resolveCanvasPad } from "../imageMath";
-import { clipToPhoto, drawCanvasBackground, drawPhotoShadow } from "./frameBackdrop";
+import { renderContent } from "./renderContent";
+import { composeArtboard } from "./composeArtboard";
 import { loadMockupImage } from "../mockups";
 import { mockupOutputScale } from "./mockupLayout";
-import { drawMockup, mockupHidesPhoto } from "./mockupRender";
 import { loadLayerFonts } from "./drawLayers";
 import { scaledSizes } from "../layerSizeFields";
+import { geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 
 // Catalog registration is a nice-to-have — if it fails (no catalog loaded,
 // sidecar down) we still consider the save successful.
@@ -69,10 +69,10 @@ export async function saveEditedImage(ctx) {
     canvasPhoto = null,
     canvasMockup = null,
     layers,
-    depthFieldCanvas,
+    // The photo's depth field ({ canvas, fw, fh }) or null, and its softness.
+    depthField,
     depthFeather,
     drawLayersToCtx,
-    nativeSaveSourcePath,
     isLayerRenderable,
     // The LUT step (docs/lut-plan.md): async (canvas) => graded canvas, or null.
     gradeContent = null,
@@ -90,10 +90,10 @@ export async function saveEditedImage(ctx) {
   // Native sharp fast-path: full source resolution, no canvas overhead. Only
   // valid when there are zero overlay layers AND no canvas margin/scrim (sharp
   // can't do the padded-canvas composite) AND no LUT (sharp has no 3D LUT).
-  if (api.has("processAndSave") && nativeSaveSourcePath && layers.length === 0 && !padActive && !canvasScrim && !gradeContent) {
+  if (api.has("processAndSave") && sourcePath && layers.length === 0 && !padActive && !canvasScrim && !gradeContent) {
     try {
       await api.processAndSave({
-        sourcePath: nativeSaveSourcePath,
+        sourcePath,
         savePath,
         quarterTurns,
         freeAngle,
@@ -118,53 +118,19 @@ export async function saveEditedImage(ctx) {
   await loadLayerFonts(layers.filter(isLayerRenderable));
   trace("fonts loaded");
 
-  const { width: sourceWidth, height: sourceHeight } = getSourceDimensions(sourceImage);
   // The editor shows a preview, so by the time of a save the browser has
   // usually dropped the full-size photo's decoded pixels, and the first draw
   // below would decode them again on the main thread: 140 to 160 ms for 45 MP
   // on the first save after opening. decode() does it off the main thread.
   if (typeof HTMLImageElement !== "undefined" && sourceImage instanceof HTMLImageElement) {
-    await decodeWithin(sourceImage);
+    await decodeWithin(sourceImage, "saveImage");
   }
   trace("decoded");
-  // Quarter turns + flips only: that is the basis the preview, the crop rect and
-  // the layers are expressed in. The free angle is applied when the crop is cut
-  // (photo turns under the axis-aligned crop box, about the box's centre).
-  // With no turn, no flip and no free angle the crop is a plain 1:1 copy of
-  // photo pixels, so it is cut straight from the photo, without a full-size
-  // copy of it first: the same bytes come out. A free angle resamples, and
-  // Chromium resamples a picture a little differently from a canvas copy of
-  // it, so a straightened photo still goes through the copy.
-  const direct = ((quarterTurns % 4) + 4) % 4 === 0 && !flipX && !flipY && !freeAngle;
-  const transformedFull = direct
-    ? null
-    : buildTransformedCanvas(sourceImage, sourceWidth, sourceHeight, quarterTurns * 90, flipX, flipY);
-  const basis = transformedFull || sourceImage;
-
-  const fullW = transformedFull ? transformedFull.width : sourceWidth;
-  const fullH = transformedFull ? transformedFull.height : sourceHeight;
-
-  // The photo region cut out of the basis — the crop when one is
-  // active, else the whole photo. Rounded exactly like the preview basis
-  // (getOutputDimensions/getContentDims) so both pipelines share pixels.
-  const contentSrc = normalizedCrop
-    ? {
-        x: Math.round(normalizedCrop.x * fullW),
-        y: Math.round(normalizedCrop.y * fullH),
-        width: Math.max(1, Math.round(normalizedCrop.width * fullW)),
-        height: Math.max(1, Math.round(normalizedCrop.height * fullH)),
-      }
-    : { x: 0, y: 0, width: fullW, height: fullH };
-  let content = cutRotatedCrop(basis, contentSrc, freeAngle);
-  // The turned copy was only there to cut from.
-  releaseCanvasImage(transformedFull);
-  trace("cut");
-  // The LUT grades the photo only: margins, washes and layers go on after.
-  if (gradeContent) {
-    const graded = await gradeContent(content);
-    releaseCanvasImage(content);
-    content = graded;
-  }
+  // The photo region the output shows (the crop when one is active, else the
+  // whole photo), graded, and where it was cut out of the turned photo.
+  const { canvas: content, rect: contentSrc, fullW, fullH } = await renderContent({
+    sourceImage, quarterTurns, flipX, flipY, freeAngle, normalizedCrop, gradeContent, trace,
+  });
 
   // Two output shapes:
   //  • pad active → output = cropped photo + margins (bg-filled)
@@ -198,30 +164,12 @@ export async function saveEditedImage(ctx) {
     outCtx = outputCanvas.getContext("2d");
     outCtx.imageSmoothingEnabled = true;
     outCtx.imageSmoothingQuality = "high";
-    const outShort = short * outScale;
-    drawCanvasBackground(outCtx, canvasBg, {
-      W: compW, H: compH, source: content, contentRect, short: outShort, photoStyle: canvasPhoto,
-      userPadPx: {
-        top: userPad.top * outShort, right: userPad.right * outShort,
-        bottom: userPad.bottom * outShort, left: userPad.left * outShort,
-      },
+    const image = mockupAsset ? await loadMockupImage(canvasMockup.id) : null;
+    composeArtboard(outCtx, {
+      W: compW, H: compH, contentRect, short: short * outScale, photo: content,
+      bg: canvasBg, photoStyle: canvasPhoto,
+      mockup: mockupAsset && { asset: mockupAsset, spec: canvasMockup, image },
     });
-    if (mockupAsset) {
-      const image = await loadMockupImage(canvasMockup.id);
-      drawMockup(outCtx, { asset: mockupAsset, spec: canvasMockup, contentRect, photo: content, image });
-    }
-    // On a camera's "screen" the photo plays back on its display instead.
-    if (!mockupAsset || !mockupHidesPhoto(canvasMockup)) {
-      drawPhotoShadow(outCtx, contentRect, canvasPhoto, outShort);
-      outCtx.save();
-      clipToPhoto(outCtx, contentRect, canvasPhoto, outShort);
-      outCtx.drawImage(
-        content,
-        0, 0, content.width, content.height,
-        contentRect.x, contentRect.y, contentRect.width, contentRect.height,
-      );
-      outCtx.restore();
-    }
     // Composed: nothing below reads the photo again.
     releaseCanvasImage(content);
   } else if (!gradeContent) {
@@ -284,43 +232,32 @@ export async function saveEditedImage(ctx) {
   // Overlay presets darken the photo edge so on-photo text stays legible.
   drawScrim(outCtx, canvasScrim, contentRect);
 
-  // Depth mask on the OUTPUT canvas: the field maps onto the photo content
-  // sub-rect; everything outside the photo (the margins) stays fully visible.
-  const buildOutputDepthMask = (zPosition) => {
-    const alpha = buildDepthAlphaMask(depthFieldCanvas, zPosition, depthFeather);
-    const mask = document.createElement("canvas");
-    mask.width = compW;
-    mask.height = compH;
-    const mCtx = mask.getContext("2d");
-    mCtx.fillStyle = "#ffffff";
-    mCtx.fillRect(0, 0, compW, compH);
-    mCtx.clearRect(contentRect.x, contentRect.y, contentRect.width, contentRect.height);
-    mCtx.imageSmoothingEnabled = true;
-    mCtx.imageSmoothingQuality = "high";
-    const kx = alpha.width / fullW;
-    const ky = alpha.height / fullH;
-    // The depth field belongs to the photo pixels, so it turns with them.
-    const alphaCut = cutRotatedCrop(
-      alpha,
-      { x: contentSrc.x * kx, y: contentSrc.y * ky, width: contentSrc.width * kx, height: contentSrc.height * ky },
-      freeAngle,
-    );
-    mCtx.drawImage(
-      alphaCut,
-      0, 0, alphaCut.width, alphaCut.height,
-      contentRect.x, contentRect.y, contentRect.width, contentRect.height,
-    );
-    releaseCanvasImage(alphaCut);
-    releaseCanvasImage(alpha);
-    return mask;
+  // Takes from a layer, alone on `ctx`, what of it is behind the photo's nearer
+  // parts. The depth goes with the photo's own pixels: turned, mirrored,
+  // straightened and cut as they are. The margins are always in front. The
+  // geometry is worked out for the first layer that needs it: an agent's edit
+  // has no depth, nor always whole quarter turns.
+  let depthGeometry = null;
+  const hideBehindPhoto = (ctx, zPosition) => {
+    if (!depthGeometry) {
+      const s1 = quarterTurns % 2 ? { w: fullH, h: fullW } : { w: fullW, h: fullH };
+      const frames = makeFrames(geometryFromLegacy({ quarterTurns, flipX, flipY, freeAngle, normalizedCrop }), { s1 });
+      depthGeometry = {
+        placement: depthPlacement(depthField, frames.s1),
+        matrix: depthMatrixForOutput({ frames, contentRect }),
+        clip: padActive ? contentRect : null,
+      };
+    }
+    const { placement, matrix, clip } = depthGeometry;
+    applyDepthOcclusion(ctx, buildDepthOcclusion(depthField, zPosition, depthFeather), placement, matrix, clip);
   };
 
-  // Composite layers in stack order. Each renderable layer is drawn to a temp
-  // canvas, optionally masked by the depth field, then blitted to the output.
+  // Composite layers in stack order. One that goes behind something is drawn to
+  // a canvas of its own first, and what the photo hides of it taken away there.
   for (const layer of layers) {
     if (!isLayerRenderable(layer)) continue;
     const mappedLayer = mapLayer(layer);
-    const useDepth = depthFieldCanvas && layer.zPosition != null && layer.zPosition < 1;
+    const useDepth = depthField && layer.zPosition != null && layer.zPosition < 1;
     if (!useDepth) {
       drawLayersToCtx(outCtx, compW, compH, [mappedLayer]);
       continue;
@@ -328,13 +265,10 @@ export async function saveEditedImage(ctx) {
     const tmp = document.createElement("canvas");
     tmp.width = compW;
     tmp.height = compH;
-    drawLayersToCtx(tmp.getContext("2d"), compW, compH, [mappedLayer]);
-    const mask = buildOutputDepthMask(layer.zPosition);
-    const t = tmp.getContext("2d");
-    t.globalCompositeOperation = "destination-in";
-    t.drawImage(mask, 0, 0);
+    const tmpCtx = tmp.getContext("2d");
+    drawLayersToCtx(tmpCtx, compW, compH, [mappedLayer]);
+    hideBehindPhoto(tmpCtx, layer.zPosition);
     outCtx.drawImage(tmp, 0, 0);
-    releaseCanvasImage(mask);
     releaseCanvasImage(tmp);
   }
 

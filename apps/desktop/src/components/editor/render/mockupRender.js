@@ -1,8 +1,8 @@
 // Draw a camera mockup: the display black, the photo played back on it, the
 // glass's reflection when asked for, then the camera on top (its picture has
-// the display punched out). The background goes down first, by the caller.
-// One function for the editor's preview, the export, the template thumbnails
-// and the agent's apply_frame, so they can't drift apart.
+// the display punched out). The background goes down first, by the caller:
+// composeArtboard, for the editor's preview, the export, the template
+// thumbnails and the agent's apply_frame.
 
 import { mockupLayout, mockupOutputScale } from "./mockupLayout";
 export { mockupHidesPhoto } from "./mockupLayout";

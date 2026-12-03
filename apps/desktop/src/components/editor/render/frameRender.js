@@ -12,11 +12,12 @@ import { drawLayersOnCanvas } from "./drawLayers";
 import { IN_MEMORY, drawScrim } from "./canvasHelpers";
 import { FRAME_FONTS } from "../frameTemplates";
 import { brandIdForExif, logoHeightFor, pickVariant } from "./frameLogos";
-import { bgUsesPhoto, clipToPhoto, drawCanvasBackground, drawPhotoShadow } from "./frameBackdrop";
+import { bgUsesPhoto } from "./frameBackdrop";
+import { composeArtboard } from "./composeArtboard";
 import { resolveCanvasPad } from "../imageMath";
 import { mockupById, mockupImageIfLoaded } from "../mockups";
 import { mockupBodyPad, mockupHidesPhoto, mockupLayout } from "./mockupLayout";
-import { drawMockup, photoForMockup, withMockupFor } from "./mockupRender";
+import { photoForMockup, withMockupFor } from "./mockupRender";
 import { textForFont } from "./frameGlyphs";
 import {
   formatAperture, formatShutterSpeed, formatFocalLength, formatISO,
@@ -291,20 +292,15 @@ export function onPhotoPixels(template) {
 export function drawFrameBase(ctx, template, photo, g) {
   const short = Math.min(g.photoW, g.href);
   const rect = { x: g.padPx.left, y: g.padPx.top, width: g.photoW, height: g.href };
-  const photoStyle = template.canvas?.photo;
-  drawCanvasBackground(ctx, template.canvas?.bg, { W: g.outW, H: g.outH, source: photo, short });
   const mockup = template.canvas?.mockup;
   const asset = mockup ? mockupById(mockup.id) : null;
-  if (asset) {
-    drawMockup(ctx, { asset, spec: mockup, contentRect: rect, photo, image: mockupImageIfLoaded(mockup.id) });
-    // On "screen" the photo plays back on the camera's display instead.
-    if (mockupHidesPhoto(mockup)) return;
-  }
-  drawPhotoShadow(ctx, rect, photoStyle, short);
-  ctx.save();
-  clipToPhoto(ctx, rect, photoStyle, short);
-  ctx.drawImage(photo, rect.x, rect.y, rect.width, rect.height);
-  ctx.restore();
+  composeArtboard(ctx, {
+    W: g.outW, H: g.outH, contentRect: rect, short, photo,
+    bg: template.canvas?.bg, photoStyle: template.canvas?.photo,
+    mockup: asset && { asset, spec: mockup, image: mockupImageIfLoaded(mockup.id) },
+  });
+  // On a camera's "screen" the photo is on its display: no scrim.
+  if (asset && mockupHidesPhoto(mockup)) return;
   // Optional edge scrim — keeps on-photo (overlay) text legible regardless of
   // how bright the photo is at the edge.
   drawScrim(ctx, template.canvas?.scrim, rect);
@@ -332,6 +328,8 @@ function sampleLuminance(ctx, cx, cy, w, h) {
 // renderFrame so the same "template → layers" conversion can feed both the
 // baked export and (later) the editable layer stack. Takes `ctx` because
 // overlay (on-photo) text picks its color from the luminance already drawn.
+// doc/resolveInstance.js lays a template out the same way for the document; a
+// change here is one there too (doc/layout.test.js holds the two together).
 export function buildFrameLayers(ctx, { template, exif, profile, geom, adjust, factor, registry, logoImages, logoColor, isOverlay }) {
   const g = geom;
   const adj = adjust;

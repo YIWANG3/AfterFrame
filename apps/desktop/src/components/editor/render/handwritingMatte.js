@@ -4,8 +4,8 @@
 // texture survives as real translucency — the reason we generate black-on-white
 // instead of green-screen or provider-side transparency.
 //
-// Structure follows buildDepthAlphaMask (per-pixel ImageData transform) and
-// frameLogos.prepareLogo (source-in recolor).
+// A per-pixel ImageData transform; the recolor is frameLogos.prepareLogo's
+// (source-in).
 
 import { angledLinearGradient } from "./canvasHelpers";
 

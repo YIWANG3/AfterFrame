@@ -74,19 +74,32 @@ function turnHeifClockwise(file) {
   return file;
 }
 
+// Gives a photo without an EXIF orientation one in its XMP (tiff:Orientation).
+// Returns the file.
+function writeXmpOrientation(file, orientation) {
+  const [command, ...script] = EXIFTOOL;
+  execFileSync(command, [...script, `-XMP-tiff:Orientation#=${orientation}`, "-q", "-overwrite_original", file]);
+  return file;
+}
+
 // A minimal DNG whose embedded preview is smaller than its raw image: the
 // shape of a Fuji GFX or Hasselblad file (a 4000 px JPEG inside an 11648 px
 // RAW), at a size a test can afford. Uncompressed 16-bit RGGB data, a JPEG
 // preview in IFD0, the raw image in a SubIFD; LibRaw, Image I/O and ExifTool
 // all read it. The pixels are a smooth colour field, so no renderer turns it
-// black and every size difference shows.
-async function writeSyntheticDng(file, { width = 2048, height = 1152, previewWidth = 2000, previewHeight = 1125 } = {}) {
-  const preview = await sharp({
-    create: { width: previewWidth, height: previewHeight, channels: 3, background: { r: 200, g: 120, b: 60 } },
-  }).jpeg({ quality: 90 }).toBuffer();
+// black and every size difference shows. The preview is one colour, or the photo
+// in `previewOf` (a file's path). `black`: a box of the raw image to find it by,
+// { x, y, width, height }.
+async function writeSyntheticDng(file, { width = 2048, height = 1152, previewWidth = 2000, previewHeight = 1125, previewOf = null, black = null } = {}) {
+  const picture = previewOf
+    ? sharp(previewOf).resize(previewWidth, previewHeight, { fit: "fill" })
+    : sharp({ create: { width: previewWidth, height: previewHeight, channels: 3, background: { r: 200, g: 120, b: 60 } } });
+  const preview = await picture.jpeg({ quality: 90 }).toBuffer();
   const raw = Buffer.alloc(width * height * 2);
+  const isBlack = (x, y) => black && x >= black.x && x < black.x + black.width && y >= black.y && y < black.y + black.height;
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {
+      if (isBlack(x, y)) continue;
       const red = (y % 2 === 0) && (x % 2 === 0);
       const blue = (y % 2 === 1) && (x % 2 === 1);
       const level = red ? 30000 + (x * 20000) / width : blue ? 12000 + (y * 20000) / height : 22000;
@@ -217,4 +230,4 @@ async function writeUnknownCameraArw(file, { width = 2400, height = 1600, orient
   return file;
 }
 
-module.exports = { TINY_JPEG, makeImportDir, writeUniqueJpeg, tagPhotos, turnHeifClockwise, writeSyntheticDng, writeUnknownCameraArw };
+module.exports = { TINY_JPEG, makeImportDir, writeUniqueJpeg, tagPhotos, turnHeifClockwise, writeXmpOrientation, writeSyntheticDng, writeUnknownCameraArw };

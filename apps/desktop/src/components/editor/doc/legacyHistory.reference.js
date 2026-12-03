@@ -1,0 +1,97 @@
+// The editor's history as one plain object, for tests to go by: no React, no refs
+// beside the state, no timer. useEditorHistory is held to it
+// (state/useEditorHistory.test.jsx), and what takes its place is to be too, so it
+// stays until layers follow a turn (D3 of docs/edit-document.md, section 11).
+
+import { d4FromLegacy } from "../../../../shared/editGeometry.mjs";
+import { dropEditedSources } from "../frameUserTemplates";
+import { cloneLayers } from "../layerStack";
+import { cloneState, cropEquals, stateEquals } from "../state/editorStateModel";
+import { layersEqual } from "../state/useEditorHistory";
+
+const MAX = 80;
+
+// What the crop tool's zoom is of: the orientation, the angle and the box. Not the
+// ratio's name, the margins or the LUT.
+function sameView(a, b) {
+  const [from, to] = [d4FromLegacy(a), d4FromLegacy(b)];
+  return from.q === to.q && from.flop === to.flop && a.freeAngle === b.freeAngle && cropEquals(a.crop, b.crop);
+}
+
+export function legacyHistory() {
+  const h = { state: null, layers: [], zoom: 1, entries: [], index: -1, base: null, pending: null };
+  const head = () => h.entries[h.index];
+  // A zoom that went with the head's geometry is kept with it.
+  const stash = () => {
+    if (head() && sameView(head().state, h.state)) head().zoom = h.zoom;
+  };
+  const push = () => {
+    if (head() && stateEquals(head().state, h.state) && layersEqual(head().layers, h.layers)) return;
+    h.entries = [...h.entries.slice(0, h.index + 1), { state: cloneState(h.state), layers: cloneLayers(h.layers), zoom: h.zoom }].slice(-MAX);
+    h.index = h.entries.length - 1;
+  };
+  h.flushLayerCommit = () => {
+    if (h.pending === null) return;
+    h.pending = null;
+    push();
+  };
+  h.apply = (state, { zoom = h.zoom, stash: stashes = true } = {}) => {
+    if (stashes) stash();
+    h.state = cloneState(state);
+    h.zoom = zoom;
+  };
+  h.applyLayers = (layers) => {
+    stash();
+    h.layers = cloneLayers(dropEditedSources(layers, h.layers));
+  };
+  h.record = (state, view) => {
+    h.flushLayerCommit();
+    h.apply(state, view);
+    push();
+  };
+  h.commitLayers = (layers) => {
+    h.flushLayerCommit();
+    h.applyLayers(layers);
+    push();
+  };
+  h.commitLayersCoalesced = (layers, signature) => {
+    if (h.pending !== signature) h.flushLayerCommit();
+    h.applyLayers(layers);
+    h.pending = signature;
+  };
+  h.commitCurrent = () => {
+    h.flushLayerCommit();
+    push();
+  };
+  // The crop tool's wheel and pinch: no step, nothing of the edit.
+  h.setZoom = (zoom) => {
+    h.zoom = zoom;
+  };
+  const step = (by) => {
+    h.flushLayerCommit();
+    const entry = h.entries[h.index + by];
+    if (!entry) return;
+    stash();
+    if (!sameView(entry.state, h.state)) h.zoom = entry.zoom;
+    h.index += by;
+    h.state = cloneState(entry.state);
+    h.layers = cloneLayers(entry.layers);
+  };
+  h.undo = () => step(-1);
+  h.redo = () => step(1);
+  h.mapHistory = (map) => {
+    h.entries = h.entries.map((entry) => ({ ...entry, state: map(entry.state) }));
+    if (h.base) h.base = map(h.base);
+  };
+  // Another photo: all of it is gone (EditorOverlay's reset, then its seed).
+  h.open = (base) => {
+    h.flushLayerCommit();
+    h.entries = [];
+    h.index = -1;
+    h.apply(base, { zoom: 1 });
+    h.applyLayers([]);
+    h.base = cloneState(base);
+    h.record(base);
+  };
+  return h;
+}

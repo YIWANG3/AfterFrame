@@ -11,10 +11,10 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, waitForEditor, onMacOS14 } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, onMacOS14 } = require("./helpers/app");
 
 let ctx;
-let subjectPath;
+let dir;
 const libraryDir = () => path.join(ctx.userDataDir, "stickers");
 const manifest = () => {
   const file = path.join(libraryDir(), "library.json");
@@ -29,20 +29,22 @@ test.beforeAll(async () => {
   // missing build fails here rather than skipping.
   test.skip(!onMacOS14(), "sticker extraction needs macOS 14+");
   const sharp = require("sharp");
-  subjectPath = path.join(os.tmpdir(), `af-sticker-lib-${Date.now()}.png`);
+  // A folder of its own: what is registered lets the app read all of its folder.
+  dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "af-sticker-lib-")));
+  const subjectPath = path.join(dir, "subject.png");
   await sharp(Buffer.from(
     `<svg width="600" height="600"><rect width="600" height="600" fill="#f4f4f4"/><circle cx="300" cy="300" r="150" fill="#c0392b"/></svg>`,
   )).png().toFile(subjectPath);
   ctx = await launchApp({ testName: "sticker-library" });
-  await ctx.window.evaluate((p) => window.__afterframeTest.openEditor(p), subjectPath);
-  await expect(ctx.window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
-  await waitForEditor(ctx.window);
-  await ctx.window.evaluate(() => window.__afterframeTest.setTool("sticker"));
+  // In the catalog, so that the editor may show it: what it shows is what is
+  // detected in.
+  await ctx.window.evaluate((p) => window.mediaWorkspace.quickRegister(p, null), subjectPath);
+  await openEditorOn(ctx.window, subjectPath, "sticker");
 });
 
 test.afterAll(async () => {
   if (ctx) await closeApp(ctx.app, ctx.userDataDir);
-  if (subjectPath) fs.rmSync(subjectPath, { force: true });
+  if (dir) fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test("Save sticker writes the PNG, its thumbnail and the manifest; the panel lists it", async () => {

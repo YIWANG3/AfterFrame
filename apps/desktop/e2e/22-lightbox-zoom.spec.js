@@ -85,4 +85,52 @@ test.describe("Lightbox progressive zoom", () => {
     await clickLightboxControl(window, window.getByTitle(/reset to fit/i));
     await expect.poll(scale).toBeCloseTo(fitted, 5);
   });
+
+  // The original has to be rastered again at the new scale, which on a large
+  // photo held the picture still for half a second after a double-click. Every
+  // way to zoom moves the preview first and puts the original over it after.
+  test("a double-click and the zoom buttons move the preview first, then show the original", async () => {
+    const viewport = window.locator("[data-lightbox-viewport='true']");
+    const preview = viewport.locator("[data-lightbox-layer='preview']");
+    const detail = viewport.locator("[data-lightbox-layer='detail']");
+    const scale = () => preview.evaluate((image) => Number(/scale\(([^)]+)\)/.exec(image.style.transform)?.[1] || 0));
+    const bothAgree = () => viewport.evaluate((el) => {
+      const [p, d] = ["preview", "detail"].map((name) => el.querySelector(`[data-lightbox-layer='${name}']`));
+      return d.style.visibility === "visible" && d.style.transform === p.style.transform;
+    });
+
+    // What the detail layer showed each time the preview's scale changed.
+    const zoom = async (act) => {
+      await expect.poll(bothAgree, { timeout: 5_000 }).toBe(true);
+      const before = await scale();
+      await viewport.evaluate((el) => {
+        const [p, d] = ["preview", "detail"].map((name) => el.querySelector(`[data-lightbox-layer='${name}']`));
+        const scaleOf = (image) => /scale\(([^)]+)\)/.exec(image.style.transform)?.[1];
+        let last = scaleOf(p);
+        window.__detailDuringZoom = [];
+        window.__zoomObserver?.disconnect();
+        window.__zoomObserver = new MutationObserver(() => {
+          if (scaleOf(p) === last) return;
+          last = scaleOf(p);
+          window.__detailDuringZoom.push(d.style.visibility);
+        });
+        window.__zoomObserver.observe(p, { attributes: true, attributeFilter: ["style"] });
+      });
+      await act();
+      await expect.poll(scale).not.toBe(before);
+      expect(await window.evaluate(() => window.__detailDuringZoom)).toEqual(["hidden"]);
+      await expect.poll(bothAgree, { timeout: 5_000 }).toBe(true);
+      return (await scale()) / before;
+    };
+
+    const box = await viewport.boundingBox();
+    const doubleClick = () => window.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
+    const zoomIn = window.locator("[data-lightbox-control='bottom'] button:has(.lucide-plus)");
+    const zoomOut = window.locator("[data-lightbox-control='bottom'] button:has(.lucide-minus)");
+
+    expect(await zoom(doubleClick)).toBeGreaterThan(1);
+    expect(await zoom(doubleClick)).toBeLessThan(1);
+    expect(await zoom(() => clickLightboxControl(window, zoomIn))).toBeCloseTo(1.35, 2);
+    expect(await zoom(() => clickLightboxControl(window, zoomOut))).toBeCloseTo(1 / 1.35, 2);
+  });
 });

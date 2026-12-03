@@ -1,16 +1,21 @@
 // Unified undo/redo history for the editor. ONE timeline holds combined
-// snapshots of BOTH the transform state (crop/rotate/flip/zoom/canvas) AND the
+// snapshots of BOTH the transform state (crop/rotate/flip/canvas) AND the
 // text/sticker layer stack, so a single undo/redo reverses the user's last
 // action regardless of which it touched. Cmd+Z and every panel Undo button drive
 // the same stack — no more split transform-vs-layer histories on different keys.
 //
+// An entry also has the crop tool's zoom its crop was seen at. The zoom is no edit
+// (useEditorView), so one alone makes no step; but a crop brought back by an undo at
+// the zoom of another one would be a box larger than the window.
+//
 // Refs mirror the live values so pointer handlers can read/commit synchronously
-// without waiting for a React re-render. `baseSnapshotRef` holds the initial
-// centered-crop snapshot used by "Reset". Callers destructure with their prior
+// without waiting for a React re-render. `baseSnapshotRef` holds what the
+// photo was opened with, for "Reset". Callers destructure with their prior
 // names (apply/record/commitCurrent/undo/redo + the layer variants).
 
 import { useRef, useState } from "react";
-import { BASE_STATE, cloneState, stateEquals } from "./editorStateModel";
+import { d4FromLegacy } from "../../../../shared/editGeometry.mjs";
+import { BASE_STATE, cloneState, cropEquals, stateEquals } from "./editorStateModel";
 import { dropEditedSources } from "../frameUserTemplates";
 import { cloneLayers } from "../layerStack";
 
@@ -28,10 +33,19 @@ export function layersEqual(a, b) {
   return true;
 }
 
-export function useEditorHistory() {
+// Whether the crop tool's zoom is of both: the same orientation, angle and box, be
+// the ratio's name, the margins or the LUT what they may. Asked on every pointer
+// move, so it compares these and nothing as long as the layers.
+export function sameView(a, b) {
+  if (a.freeAngle !== b.freeAngle || !cropEquals(a.crop, b.crop)) return false;
+  const [from, to] = [d4FromLegacy(a), d4FromLegacy(b)];
+  return from.q === to.q && from.flop === to.flop;
+}
+
+export function useEditorHistory({ cropViewRef, setCropView }) {
   const editorStateRef = useRef(cloneState(BASE_STATE));
   const layersRef = useRef([]);
-  const historyRef = useRef([]); // [{ state, layers }]
+  const historyRef = useRef([]); // [{ state, layers, cropView }]
   const historyIndexRef = useRef(-1);
   const baseSnapshotRef = useRef(null);
   // Coalescing a run of same-kind layer edits (a slider scrub, a typing burst)
@@ -53,21 +67,39 @@ export function useEditorHistory() {
     setHistoryIndex(nextIndex);
   }
 
-  // A layout change is not an edit and must not consume an undo step. Keep
-  // both past and future entries, plus Reset's baseline, in the new stage.
-  function rebaseHistory(mapState) {
+  // A change that is not an edit must not consume an undo step: it is made to the
+  // past and future entries, and to Reset's baseline. The live state is the
+  // caller's to apply.
+  function mapHistory(mapState) {
     syncHistory(historyRef.current.map((entry) => ({
       ...entry, state: mapState(entry.state),
     })), historyIndexRef.current);
     if (baseSnapshotRef.current) baseSnapshotRef.current = mapState(baseSnapshotRef.current);
   }
 
-  // Live transform update — no history entry (used per-frame during drags).
-  function apply(nextState) {
+  // Zoomed since the current entry's crop was made, and still on it: that is the
+  // zoom to come back to. Written into the entry, as it is no step of its own and
+  // the redo steps stay.
+  function stashView() {
+    const head = historyRef.current[historyIndexRef.current];
+    if (head && sameView(head.state, editorStateRef.current)) head.cropView = cropViewRef.current;
+  }
+
+  function setState(nextState, cropView) {
     const snapshot = cloneState(nextState);
     editorStateRef.current = snapshot;
     setEditorState(snapshot);
+    if (cropView.zoom !== cropViewRef.current.zoom) setCropView(cropView);
     return snapshot;
+  }
+
+  // Live transform update — no history entry (used per-frame during drags). `zoom`
+  // is the crop tool's, for what changes it along with the crop. `stash`: false for a
+  // drag that has gone on. One can change the zoom and not the crop on its way, and the
+  // entry it began on is to keep the zoom it began at.
+  function apply(nextState, { zoom = cropViewRef.current.zoom, stash = true } = {}) {
+    if (stash) stashView();
+    return setState(nextState, { zoom });
   }
 
   function setLayersSnapshot(nextLayers) {
@@ -82,6 +114,7 @@ export function useEditorHistory() {
   // words, not the token (so a saved template does too). Undo/redo restore
   // snapshots as they were and bypass this.
   function applyLayers(nextLayers) {
+    stashView();
     return setLayersSnapshot(dropEditedSources(nextLayers, layersRef.current));
   }
 
@@ -98,7 +131,7 @@ export function useEditorHistory() {
   const MAX_HISTORY = 80;
 
   function pushEntry(state, layersValue) {
-    const entry = { state: cloneState(state), layers: cloneLayers(layersValue) };
+    const entry = { state: cloneState(state), layers: cloneLayers(layersValue), cropView: cropViewRef.current };
     const nextHistory = historyRef.current.slice(0, historyIndexRef.current + 1);
     nextHistory.push(entry);
     if (nextHistory.length > MAX_HISTORY) nextHistory.splice(0, nextHistory.length - MAX_HISTORY);
@@ -121,9 +154,9 @@ export function useEditorHistory() {
   }
 
   // Commit a transform change (keeps the current layers alongside it).
-  function record(nextState) {
+  function record(nextState, view) {
     flushLayerCommit();
-    const snapshot = apply(nextState);
+    const snapshot = apply(nextState, view);
     if (equalsHead(snapshot, layersRef.current)) return snapshot;
     pushEntry(snapshot, layersRef.current);
     return snapshot;
@@ -163,37 +196,30 @@ export function useEditorHistory() {
     pushCurrentIfChanged();
   }
 
-  function restore(index) {
+  // One entry back or on. The zoom only moves with the crop: zoomed in, a letter
+  // typed and undone, it stays zoomed in.
+  function step(by) {
+    flushLayerCommit();
+    const index = historyIndexRef.current + by;
     const entry = historyRef.current[index];
     if (!entry) return;
-    apply(entry.state);
+    stashView();
+    const cropView = sameView(entry.state, editorStateRef.current) ? cropViewRef.current : entry.cropView;
+    historyIndexRef.current = index;
+    setHistoryIndex(index);
+    setState(entry.state, cropView);
     setLayersSnapshot(entry.layers);
   }
 
-  function undo() {
-    flushLayerCommit();
-    if (historyIndexRef.current <= 0) return;
-    const nextIndex = historyIndexRef.current - 1;
-    historyIndexRef.current = nextIndex;
-    setHistoryIndex(nextIndex);
-    restore(nextIndex);
-  }
-
-  function redo() {
-    flushLayerCommit();
-    if (historyIndexRef.current >= historyRef.current.length - 1) return;
-    const nextIndex = historyIndexRef.current + 1;
-    historyIndexRef.current = nextIndex;
-    setHistoryIndex(nextIndex);
-    restore(nextIndex);
-  }
+  const undo = () => step(-1);
+  const redo = () => step(1);
 
   return {
     editorState, editorStateRef,
     layers, layersRef,
     history, historyIndex, historyRef, historyIndexRef,
     baseSnapshotRef,
-    syncHistory, rebaseHistory, apply, applyLayers,
+    syncHistory, mapHistory, apply, applyLayers,
     record, commitLayers, commitLayersCoalesced, flushLayerCommit, commitCurrent,
     undo, redo,
   };

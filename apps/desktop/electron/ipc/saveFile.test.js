@@ -341,7 +341,7 @@ test("a straightened save cuts the whole of a box longer than the photo", async 
   t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
   const W = 3000;
   const H = 1000;
-  const crop = { x: 0.274353, y: -0.084856, width: 0.077981, height: 1.169712 };
+  const crop = { x: 0.273338, y: -0.087488, width: 0.078332, height: 1.174976 };
   // Where a pixel is from shows in its colour, a level every two pixels: red
   // goes up and down across the photo, green down it.
   const wave = (v, period) => 28 + Math.abs(((v / period) % 1) * 2 - 1) * (period / 4);
@@ -361,7 +361,7 @@ test("a straightened save cuts the whole of a box longer than the photo", async 
   for (const freeAngle of [45, -45]) {
     const savePath = path.join(dir, `out${freeAngle}.png`);
     const result = await processAndSave({ sourcePath, savePath, freeAngle, crop });
-    assert.deepEqual([result.width, result.height], [234, 1170], `${freeAngle}°`);
+    assert.deepEqual([result.width, result.height], [235, 1175], `${freeAngle}°`);
 
     const { data, info } = await sharp(savePath).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
     const rad = (freeAngle * Math.PI) / 180;

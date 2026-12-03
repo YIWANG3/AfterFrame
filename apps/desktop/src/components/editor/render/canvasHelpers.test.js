@@ -5,7 +5,8 @@ import {
   gradientColorAt, gradientStops, gradientToCss, gradientWithStops,
   normalizeScrim, parseCssColor, scrimCoverageRect, scrimToCss,
 } from "./canvasHelpers";
-import { clampImagePlacement, getBasePlacement, getImageRect, getNormalizedCrop } from "../imageMath";
+import { getNormalizedCrop } from "../imageMath";
+import { panCrop, straighten, zoomCrop } from "../state/cropGestures";
 import { createOverlayLayer } from "../textState";
 import { geometryFromLegacy, makeFrames, rasterize } from "../../../../shared/editGeometry.mjs";
 
@@ -114,8 +115,8 @@ describe("overlay / scrim model", () => {
 // it up for good.
 describe("decodeWithin", () => {
   it("resolves true once the image has decoded, false when the decode fails", async () => {
-    await expect(decodeWithin({ decode: () => Promise.resolve() })).resolves.toBe(true);
-    await expect(decodeWithin({ decode: () => Promise.reject(new Error("broken")) })).resolves.toBe(false);
+    await expect(decodeWithin({ decode: () => Promise.resolve() }, "test")).resolves.toBe(true);
+    await expect(decodeWithin({ decode: () => Promise.reject(new Error("broken")) }, "test")).resolves.toBe(false);
   });
 
   it("stops waiting for a decode that does not end, and says so", async () => {
@@ -123,12 +124,12 @@ describe("decodeWithin", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       let settled = null;
-      decodeWithin({ decode: () => new Promise(() => {}) }).then((decoded) => { settled = decoded; });
+      decodeWithin({ decode: () => new Promise(() => {}) }, "test").then((decoded) => { settled = decoded; });
       await vi.advanceTimersByTimeAsync(DECODE_DEADLINE_MS - 1);
       expect(settled).toBe(null);
       await vi.advanceTimersByTimeAsync(1);
       expect(settled).toBe(false);
-      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/had not decoded/));
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^\[test\] the photo had not decoded/));
     } finally {
       warn.mockRestore();
       vi.useRealTimers();
@@ -248,14 +249,10 @@ describe("the photo's turns and straightening on a canvas", () => {
   // longer than the photo is high: the cut is that long, not the photo's height.
   it("cutRotatedCrop cuts the whole of a straightened photo's narrow crop", () => {
     const photo = { width: 3000, height: 1000 };
-    const placement = getBasePlacement({ width: 1440, height: 900 }, photo);
-    const full = getImageRect({ imageZoom: 1, imageOffsetX: 0, imageOffsetY: 0 }, photo, placement);
-    const cropRect = { x: placement.centerX - full.height / 10, y: full.y, width: full.height / 5, height: full.height };
+    const upright = { crop: { cx: 0.5, cy: 0.5, w: 0.2 / 3, h: 1 }, zoom: 1, angle: 0 };
     for (const freeAngle of [45, -45]) {
-      const state = clampImagePlacement(
-        { cropRect, freeAngle, imageZoom: 0, imageOffsetX: 150, imageOffsetY: 0 }, photo, placement,
-      );
-      const box = getNormalizedCrop(state, getImageRect(state, photo, placement));
+      const { crop } = panCrop(zoomCrop(straighten(upright, freeAngle, photo), 0, photo), 560, 0, photo, { fitScale: 1 });
+      const box = getNormalizedCrop({ crop, freeAngle });
       const rect = {
         x: Math.round(box.x * photo.width),
         y: Math.round(box.y * photo.height),
@@ -263,14 +260,15 @@ describe("the photo's turns and straightening on a canvas", () => {
         height: Math.round(box.height * photo.height),
       };
       const canvas = cutRotatedCrop(source, rect, freeAngle);
-      expect([canvas.width, canvas.height], `${freeAngle}°`).toEqual([234, 1170]);
+      expect([canvas.width, canvas.height], `${freeAngle}°`).toEqual([235, 1175]);
       const [draw] = canvas.draws;
-      expect(draw.args.slice(0, 2)).toEqual([-940, -500]); // the box's centre on the canvas's
+      const [centerX, centerY] = [rect.x + rect.width / 2, rect.y + rect.height / 2];
+      expect(draw.args.slice(0, 2)).toEqual([-centerX, -centerY]); // the box's centre on the canvas's
       // Both ends of the cut come from the photo: no corner is past its edge.
       const [a, b, c, d, e, f] = draw.matrix;
-      for (const [x, y] of [[0, 0], [234, 0], [0, 1170], [234, 1170]]) {
-        const photoX = a * (x - e) + b * (y - f) + 940; // the matrix is a turn: its transpose undoes it
-        const photoY = c * (x - e) + d * (y - f) + 500;
+      for (const [x, y] of [[0, 0], [235, 0], [0, 1175], [235, 1175]]) {
+        const photoX = a * (x - e) + b * (y - f) + centerX; // the matrix is a turn: its transpose undoes it
+        const photoY = c * (x - e) + d * (y - f) + centerY;
         expect(photoX >= 0 && photoX <= photo.width && photoY >= 0 && photoY <= photo.height, `${photoX}, ${photoY}`).toBe(true);
       }
     }

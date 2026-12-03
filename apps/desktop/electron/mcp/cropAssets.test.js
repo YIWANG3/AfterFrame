@@ -17,6 +17,9 @@ const saveFile = require("../ipc/saveFile");
 const {
   cropFits, d4FromExif, d4Invert, d4ToSharp, geometryFromLegacy, makeFrames, rasterize, sharpLattice,
 } = require("../../shared/editGeometry.mjs");
+const {
+  createArtboard, createDoc, createImageLayer, stableHash, validateDoc,
+} = require("../../shared/editDocument.mjs");
 
 const { processAndSave } = saveFile.register({
   ipcMain: { handle() {} },
@@ -374,4 +377,19 @@ test("a ratio goes to the sidecar; a rect or an angle does not mix with it; an a
   assert.match((await crop({ asset_ids: ["a"], free_angle: 0, quarter_turns: 0 })).error, /Pass ratio, or rect/);
   assert.equal(calls.derived.length, 1);
   assert.deepEqual(calls.saves, []);
+});
+
+// Nothing in the main process reads documents yet. A crop will be one of only a
+// geometry (docs/edit-document.md, 9.5), so the module has to load here too.
+test("a crop as a document: the module loads in the main process, over the geometry already loaded", () => {
+  const geometry = geometryFromLegacy({ quarterTurns: 1, normalizedCrop: { x: 0.1, y: 0.2, width: 0.5, height: 0.4 } });
+  const doc = createDoc({
+    sources: { s1: { assetId: "a", path: "/a.jpg", rendition: "original", fingerprint: null, s1Aspect: 1.5, orientation: 1 } },
+    artboards: [createArtboard({
+      id: "artboard", driver: "photo",
+      children: [createImageLayer({ id: "photo", source: { kind: "source", sid: "s1" }, geometry })],
+    })],
+  });
+  assert.deepEqual(validateDoc(doc, { forWrite: true }), []);
+  assert.equal(stableHash, require("../../shared/editGeometry.mjs").stableHash);
 });

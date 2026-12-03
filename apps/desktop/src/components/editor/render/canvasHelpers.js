@@ -122,9 +122,9 @@ export function angledLinearGradient(ctx, g, W, H, opts) {
   return grad;
 }
 
-// Canvas background (the border area) → a CSS value. Solid color or a linear
-// gradient (same angle convention as text gradients: 0deg = up). Shared by
-// the live preview and the border-controls swatch so they can't diverge.
+// Canvas background (the border area) → a CSS value, for the border controls'
+// swatch. Solid color or a linear gradient (same angle convention as text
+// gradients: 0deg = up).
 export function bgToCss(bg) {
   if (bg?.mode === "gradient" && bg.gradient) {
     return gradientToCss(bg.gradient, { fromDefault: "#ffffff", toDefault: "#000000" });
@@ -276,58 +276,6 @@ export function buildPreviewSource(image) {
   return canvas;
 }
 
-// Field-resolution alpha mask off the depth field.
-// White (alpha 255) where the depth field is < zPosition (text shows through);
-// transparent where depth is > zPosition (text is hidden behind nearer pixels).
-// `depthCanvas` is the 518×392 grayscale depth field (R=G=B=depth, 0=far, 255=near).
-export function buildDepthAlphaMask(depthCanvas, zPosition, feather) {
-  const dW = depthCanvas.width;
-  const dH = depthCanvas.height;
-  const data = depthCanvas.getContext("2d").getImageData(0, 0, dW, dH).data;
-  const z = Math.max(0, Math.min(1, zPosition));
-  const f = Math.max(0, Math.min(0.5, feather));
-  // Clamp the feather window to [0,1] so the ramp doesn't extend past the
-  // valid depth range — otherwise pixels at depth 0 (or 1) land in the middle
-  // of the ramp and get partial alpha. Must match TextCanvas.getMaskUrl.
-  const lo = Math.max(0, z - f / 2);
-  const hi = Math.min(1, z + f / 2);
-  const small = document.createElement("canvas");
-  small.width = dW;
-  small.height = dH;
-  const sCtx = small.getContext("2d");
-  const out = sCtx.createImageData(dW, dH);
-  for (let i = 0; i < dW * dH; i++) {
-    const d = data[i * 4] / 255;
-    let alpha;
-    if (d <= lo) alpha = 1;
-    else if (d >= hi) alpha = 0;
-    else alpha = 1 - (d - lo) / (hi - lo);
-    const p = i * 4;
-    out.data[p] = 255;
-    out.data[p + 1] = 255;
-    out.data[p + 2] = 255;
-    out.data[p + 3] = Math.round(alpha * 255);
-  }
-  sCtx.putImageData(out, 0, 0);
-  return small;
-}
-
-// Full-output depth mask: the photo's depth field is stretched over the given
-// canvas size. Valid when the output IS the photo (pad=0, no crop) — padded /
-// cropped outputs must map the field onto the photo sub-rect instead (see
-// saveImage's composed mask).
-export function buildDepthMaskCanvas(depthCanvas, outW, outH, zPosition, feather) {
-  const small = buildDepthAlphaMask(depthCanvas, zPosition, feather);
-  const big = document.createElement("canvas");
-  big.width = outW;
-  big.height = outH;
-  const bCtx = big.getContext("2d");
-  bCtx.imageSmoothingEnabled = true;
-  bCtx.imageSmoothingQuality = "high";
-  bCtx.drawImage(small, 0, 0, outW, outH);
-  return big;
-}
-
 // The photo with the user's flips and quarter turns: S1 → S2 in
 // shared/editGeometry.mjs. The matrix is whole numbers, so every pixel is
 // copied, none resampled.
@@ -415,12 +363,13 @@ export function encodeQuality(mimeType) {
 // only moves work off the main thread, and the draw decodes the photo itself
 // if it has to. Resolves true once decoded, false when the decode failed or
 // is still going. On CI a save twice waited until the test gave up, stuck
-// before it wrote anything (2026-11-30, 12-01): a save must end.
+// before it wrote anything (2026-11-30, 12-01): a save must end. `label` says
+// in the log whose draw it is ahead of.
 export const DECODE_DEADLINE_MS = 3000;
-export function decodeWithin(image, ms = DECODE_DEADLINE_MS) {
+export function decodeWithin(image, label, ms = DECODE_DEADLINE_MS) {
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
-      console.warn(`[saveImage] the photo had not decoded after ${ms} ms; drawing it anyway`);
+      console.warn(`[${label}] the photo had not decoded after ${ms} ms; drawing it anyway`);
       resolve(false);
     }, ms);
     image.decode().then(() => true, () => false).then((decoded) => {

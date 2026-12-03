@@ -268,14 +268,14 @@ async function main() {
       await window.evaluate(() => window.__afterframeTest.setTool("crop"));
       await window.evaluate(() => window.__afterframeTest.setAspect("4:3"));
       await pause(500);
-      await window.keyboard.press("Enter");
+      await window.keyboard.press("Enter"); // Done
       await pause(2500);
-      const applied = await tab();
+      const finished = await tab();
       await closeEd(window);
       await gc();
       const closed = await tab();
       const jsHeap = await window.evaluate(() => Math.round(performance.memory.usedJSHeapSize / 1048576));
-      console.log("close", fmt({ baseMB: base, openedMB: opened, afterApplyMB: applied, afterCloseGcMB: closed, jsHeapMB: jsHeap }));
+      console.log("close", fmt({ baseMB: base, openedMB: opened, afterDoneMB: finished, afterCloseGcMB: closed, jsHeapMB: jsHeap }));
     }
   } finally {
     await closeApp(app, ctx.userDataDir);

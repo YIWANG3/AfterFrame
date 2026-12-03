@@ -1,8 +1,8 @@
 // Pure math for placing the source image inside the editor viewport:
-// where the image rect lives, how to fit it to the stage, how to clamp
-// pan/zoom so the crop frame stays fully covered.
+// where the image rect lives, how to fit it to the stage, and where the
+// layers and the margins go around what the crop keeps of it.
 
-import { clamp } from "../../utils/math";
+import { clamp, steady } from "../../utils/math";
 import { mockupById } from "./mockups";
 import { mockupBodyPad } from "./render/mockupLayout";
 import { scaledSizes } from "./layerSizeFields";
@@ -36,6 +36,18 @@ export function aspectRatioOf(aspect) {
   return w > 0 && h > 0 ? w / h : null;
 }
 
+export function padEquals(a, b) {
+  const pa = { top: 0, right: 0, bottom: 0, left: 0, ...(a || {}) };
+  const pb = { top: 0, right: 0, bottom: 0, left: 0, ...(b || {}) };
+  return pa.top === pb.top && pa.right === pb.right && pa.bottom === pb.bottom && pa.left === pb.left;
+}
+
+// Margins and ratio: what changes the framed canvas's shape (and so the fit).
+export function canvasShapeEquals(a, b) {
+  const m = (c) => (c?.mockup ? `${c.mockup.id}|${c.mockup.fit}|${c.mockup.rotation}|${c.mockup.layout}` : null);
+  return padEquals(a?.pad, b?.pad) && (a?.aspect ?? null) === (b?.aspect ?? null) && m(a) === m(b);
+}
+
 // The camera of canvas.mockup, when there is one to draw.
 export function canvasMockupAsset(canvas) {
   return canvas?.mockup ? mockupById(canvas.mockup.id) : null;
@@ -62,6 +74,11 @@ export function resolveCanvasPad(canvas, contentW, contentH) {
   }
   const ratio = aspectRatioOf(canvas?.aspect);
   if (!ratio || !(contentW > 0) || !(contentH > 0)) return p;
+  // Content within a pixel of the ratio each way has it: the difference is the
+  // rounding of a crop to whole pixels (a square crop of a 6000×4000 photo is
+  // 4001×4000), and half a pixel of margin would be a pale line along two edges
+  // of the file. Inside margins no edge of the photo is the output's.
+  if (!hasPad(p) && Math.abs(contentW - ratio * contentH) <= 1 + ratio) return p;
   const s = Math.min(contentW, contentH);
   const W = contentW + (p.left + p.right) * s;
   const H = contentH + (p.top + p.bottom) * s;
@@ -84,41 +101,45 @@ export function effectiveCanvasPad(canvas, transformedPreview, crop) {
   return resolveCanvasPad(canvas, c.width, c.height);
 }
 
-// The crop rect as fractions of the photo. Derived from the PAD-FREE geometry
-// (cropRect / zoom / offsets all live in crop space), so it stays stable when a
-// canvas margin is added or removed. Without an angle the box lies inside the
-// photo and the clamp takes off float noise. With one, what lies inside is the
-// turned box (cropExtentForAngle); the upright one may reach past the photo,
-// and clamped, a long crop would be saved short, or moved.
-export function getNormalizedCrop(state, imageRect) {
-  const cropRect = state?.cropRect;
-  if (!cropRect || !imageRect) return null;
-  const x = (cropRect.x - imageRect.x) / imageRect.width;
-  const y = (cropRect.y - imageRect.y) / imageRect.height;
-  const width = cropRect.width / imageRect.width;
-  const height = cropRect.height / imageRect.height;
-  if (state.freeAngle) return { x, y, width, height };
-  return { x: clamp(x, 0, 1), y: clamp(y, 0, 1), width: clamp(width, 0, 1), height: clamp(height, 0, 1) };
+// The crop box by its corner, as fractions of the photo: what is drawn and saved
+// of it. Without an angle the box lies inside the photo and the clamp takes off
+// float noise. With one, what lies inside is the turned box (cropGestures.js); the
+// upright one may reach past the photo, and clamped, a long crop would be saved
+// short, or moved.
+export function getNormalizedCrop({ crop, freeAngle }) {
+  const x = crop.cx - crop.w / 2;
+  const y = crop.cy - crop.h / 2;
+  if (freeAngle) return { x, y, width: crop.w, height: crop.h };
+  return { x: clamp(x, 0, 1), y: clamp(y, 0, 1), width: clamp(crop.w, 0, 1), height: clamp(crop.h, 0, 1) };
+}
+
+// Is the output of two states of the same shape? By how much of the photo the crop
+// takes, not by where on it: the output is always fitted to the middle of the stage.
+// To half a percent: a fit that is off by that is not seen, and not worth the place the
+// view was moved to (3:2 picked on a 3:2 camera's photo is off by less).
+export function outputShapeEquals(a, b) {
+  if (!canvasShapeEquals(a.canvas, b.canvas)) return false;
+  if (Math.abs(a.quarterTurns % 2) !== Math.abs(b.quarterTurns % 2)) return false;
+  return ["w", "h"].every((side) => Math.abs(a.crop[side] - b.crop[side]) <= 0.005 * Math.max(a.crop[side], b.crop[side]));
 }
 
 // The CONTENT the border wraps: the crop sub-rect when a crop is active, else
-// the full photo. Rounded the same way the save path rounds its export rect so
-// preview fractions and saved pixels share one basis.
-function getContentDims(transformedPreview, crop) {
+// the full photo. Rounded the same way the save path rounds its export rect
+// (renderContent.contentRect) so preview fractions and saved pixels share one basis,
+// and the same for a crop that is (steady), as the cut the preview shows is.
+export function getContentDims(transformedPreview, crop) {
   const w = transformedPreview.width;
   const h = transformedPreview.height;
   if (!crop) return { width: w, height: h };
   return {
-    width: Math.max(1, Math.round(crop.width * w)),
-    height: Math.max(1, Math.round(crop.height * h)),
+    width: Math.max(1, Math.round(steady(crop.width * w))),
+    height: Math.max(1, Math.round(steady(crop.height * h))),
   };
 }
 
 // Output canvas = the content (cropped photo) expanded by `pad` margins
-// (fractions of the content's SHORT edge). Zero / null pad returns the photo's
-// dimensions verbatim — the pad=0 identity the unified-canvas refactor rests on.
+// (fractions of the content's SHORT edge). No margins: the content itself.
 export function getOutputDimensions(transformedPreview, pad, crop) {
-  if (!hasPad(pad)) return { width: transformedPreview.width, height: transformedPreview.height };
   const p = { top: 0, right: 0, bottom: 0, left: 0, ...(pad || {}) };
   const c = getContentDims(transformedPreview, crop);
   const short = Math.min(c.width, c.height);
@@ -128,50 +149,26 @@ export function getOutputDimensions(transformedPreview, pad, crop) {
   };
 }
 
-export function getBasePlacement(viewportSize, transformedPreview, pad, crop) {
+// Where the WHOLE photo is fitted into the stage: the crop tool's workspace,
+// which neither the crop nor the margins move.
+export function getBasePlacement(viewportSize, transformedPreview) {
   if (!transformedPreview) return null;
   const stage = getStageBounds(viewportSize);
-  const out = getOutputDimensions(transformedPreview, pad, crop);
   const fitScale = Math.min(
-    stage.width / out.width,
-    stage.height / out.height,
+    stage.width / transformedPreview.width,
+    stage.height / transformedPreview.height,
   ) * 0.94;
   const centerX = CANVAS_SIDE_PADDING + stage.width / 2 - 26;
   const centerY = viewportSize.height / 2 - 30;
   return { fitScale, centerX, centerY };
 }
 
-// The composed OUTPUT view for the text tool: where the output canvas (content
-// + margins), the content window (crop region) and the full photo land on
-// screen. In pad mode the content window is the live cropRect, while photoRect
-// is the live imageRect; therefore wheel zoom/pan remains visible inside the
-// framed output.
-export function getOutputView(state, transformedPreview, crop, imageRect) {
-  if (!state || !transformedPreview || !imageRect) return null;
-  if (!canvasActive(state.canvas)) {
-    // Output = photo (identity). The content window is still the crop region —
-    // pad-less consumers (the scrim) hug the area that actually gets saved.
-    const contentRect = crop && (crop.x || crop.y || crop.width !== 1 || crop.height !== 1)
-      ? {
-          x: imageRect.x + crop.x * imageRect.width,
-          y: imageRect.y + crop.y * imageRect.height,
-          width: crop.width * imageRect.width,
-          height: crop.height * imageRect.height,
-        }
-      : imageRect;
-    return { rect: imageRect, contentRect, photoRect: imageRect };
-  }
-  const contentRect = state.cropRect || (
-    crop
-      ? {
-          x: imageRect.x + crop.x * imageRect.width,
-          y: imageRect.y + crop.y * imageRect.height,
-          width: crop.width * imageRect.width,
-          height: crop.height * imageRect.height,
-        }
-      : imageRect
-  );
-  const pad = effectiveCanvasPad(state.canvas, transformedPreview, crop);
+// The composed OUTPUT view: where the output canvas (content + margins), the
+// content window (the crop box, `cropRect`) and the full photo (`imageRect`) land
+// on the stage. `crop` is the box by its corner (getNormalizedCrop). Without margins
+// the output is the content window.
+export function getOutputView(canvas, transformedPreview, crop, { cropRect: contentRect, imageRect }) {
+  const pad = effectiveCanvasPad(canvas, transformedPreview, crop);
   const short = Math.min(contentRect.width, contentRect.height);
   const rect = {
     x: contentRect.x - (pad.left || 0) * short,
@@ -203,20 +200,22 @@ export function transformOutputView(outputView, transform) {
   };
 }
 
-// Fit and center the composed output canvas in the editor stage. This is a
-// SCREEN-ONLY transform: it deliberately does not mutate crop/image geometry,
-// so dragging or fitting the canvas cannot affect save/export semantics.
+// Fit and center the composed output canvas in the editor stage: a small crop
+// is shown as large as a whole photo, and a whole photo where its placement puts
+// it (the identity, to the bit). This is a SCREEN-ONLY transform: it deliberately
+// does not mutate crop/image geometry, so dragging or fitting the canvas cannot
+// affect save/export semantics.
 export function fitViewTransformToStage(outputRect, viewportSize, placement) {
   if (!outputRect || !viewportSize || !placement) return IDENTITY_VIEW_TRANSFORM;
   const stage = getStageBounds(viewportSize);
   const maxW = stage.width * 0.94;
   const maxH = stage.height * 0.94;
-  const scale = Math.min(1, maxW / outputRect.width, maxH / outputRect.height);
-  return {
-    scale,
-    x: placement.centerX - (outputRect.x + outputRect.width / 2) * scale,
-    y: placement.centerY - (outputRect.y + outputRect.height / 2) * scale,
-  };
+  const scale = Math.min(maxW / outputRect.width, maxH / outputRect.height);
+  const x = placement.centerX - (outputRect.x + outputRect.width / 2) * scale;
+  const y = placement.centerY - (outputRect.y + outputRect.height / 2) * scale;
+  // Rounding: not a transform.
+  if (Math.abs(scale - 1) < 1e-9 && Math.abs(x) < 1e-6 && Math.abs(y) < 1e-6) return IDENTITY_VIEW_TRANSFORM;
+  return { scale, x, y };
 }
 
 // The photo turns under the axis-aligned crop box about the box's centre, so
@@ -242,21 +241,12 @@ export function cropExtentForAngle(cropRect, freeAngle = 0) {
   };
 }
 
-export function getMinZoomForCrop(cropRect, transformedPreview, placement, freeAngle = 0) {
-  if (!cropRect || !transformedPreview || !placement) return 0;
-  const extent = cropExtentForAngle(cropRect, freeAngle);
-  return Math.max(
-    extent.width / (transformedPreview.width * placement.fitScale),
-    extent.height / (transformedPreview.height * placement.fitScale),
-  );
-}
-
-// A text/sticker layer's stored x/y is a fraction of whatever the CURRENT
-// output basis is: the full photo when pad=0, or the composed output (cropped
-// content + margins) when pad>0. When the pad changes, that basis moves — so a
-// layer pinned at "photo center" would visually jump. These two converters go
-// through a stable full-photo-fraction space so we can re-express a layer's
-// position in the new basis while keeping it fixed relative to the photo.
+// A text/sticker layer's shown x/y is a fraction of the CURRENT output basis:
+// the cropped content plus its margins, if any. When the crop or the pad changes,
+// that basis moves — so a layer pinned at "photo center" would visually jump.
+// These two converters go through a stable full-photo-fraction space so we can
+// re-express a layer's position in the new basis while keeping it fixed relative
+// to the photo.
 function contentGeom(transformedPreview, crop, pad) {
   const p = { top: 0, right: 0, bottom: 0, left: 0, ...(pad || {}) };
   const fullW = transformedPreview.width;
@@ -273,25 +263,22 @@ function contentGeom(transformedPreview, crop, pad) {
 
 // Layer output-fraction → full-photo fraction.
 function layerFractionToPhoto(fx, fy, transformedPreview, crop, pad) {
-  if (!hasPad(pad)) return { px: fx, py: fy }; // pad=0 basis IS the full photo
   const g = contentGeom(transformedPreview, crop, pad);
   return { px: (g.cropX + fx * g.outW - g.ox) / g.fullW, py: (g.cropY + fy * g.outH - g.oy) / g.fullH };
 }
 
 // Full-photo fraction → layer output-fraction.
 function photoToLayerFraction(px, py, transformedPreview, crop, pad) {
-  if (!hasPad(pad)) return { fx: px, fy: py };
   const g = contentGeom(transformedPreview, crop, pad);
   return { fx: (px * g.fullW - g.cropX + g.ox) / g.outW, fy: (py * g.fullH - g.cropY + g.oy) / g.outH };
 }
 
 // The pixel width a layer's size fields are relative to. Font size, stroke,
 // shadow and glow (rendered at width/1920, layerSizeFields) and sticker scale
-// (a width fraction) are all expressed against the CURRENT output basis: the full photo when pad=0, or the
-// composed output (cropped content + margins) when pad>0. So when the basis
-// changes, sizes must be rescaled by oldBasisW/newBasisW to stay visually fixed.
+// (a width fraction) are all expressed against the CURRENT output basis: the
+// cropped content plus its margins, if any. So when the basis changes, sizes
+// must be rescaled by oldBasisW/newBasisW to stay visually fixed.
 function basisWidth(transformedPreview, crop, pad) {
-  if (!hasPad(pad)) return transformedPreview.width;
   return contentGeom(transformedPreview, crop, pad).outW;
 }
 
@@ -312,8 +299,8 @@ function sameBasis(transformedPreview, from, to) {
 // Re-express each layer from one output basis into another, keeping it visually
 // fixed relative to the (cropped) photo. `from`/`to` are { crop, pad } — position
 // goes through full-photo-fraction space and size fields are rescaled by the
-// basis-width ratio. Handles pad changes AND crop changes (both move the basis
-// once a margin is active). Returns the same array when the basis is unchanged.
+// basis-width ratio. Handles pad changes AND crop changes (both move the basis).
+// Returns the same array when the basis is unchanged.
 function convertLayersBasis(layers, transformedPreview, from, to) {
   if (!transformedPreview || !layers?.length) return layers;
   if (sameBasis(transformedPreview, from, to)) return layers;
@@ -331,15 +318,22 @@ function convertLayersBasis(layers, transformedPreview, from, to) {
 }
 
 // Layers are STORED in a basis-independent coordinate system: positions as
-// full-photo fractions, sizes as full-photo-relative values (i.e. the pad=0,
-// no-crop basis). Nothing in storage moves when the pad or crop changes, so
+// full-photo fractions, sizes as full-photo-relative values (i.e. the basis of
+// the whole photo without margins). Nothing in storage moves when the pad or crop changes, so
 // undo/redo just restore data and rendering derives the on-screen coordinates
 // fresh — no imperative remap, no drift. These two converters are that
 // derivation boundary; STORAGE ⇄ the current output/display basis.
 const STORAGE_BASIS = { crop: null, pad: null };
 
-// STORAGE (full-photo) → the live display basis (composed output when pad>0,
-// full photo when pad=0). For TextCanvas / TextPanel.
+// How many times its stored size a layer's size is in the display basis (the
+// panels' numbers): 2 in a crop half as wide as the photo.
+export function displayScale(transformedPreview, crop, pad) {
+  if (!transformedPreview) return 1;
+  return basisWidth(transformedPreview, STORAGE_BASIS.crop, STORAGE_BASIS.pad) / basisWidth(transformedPreview, crop, pad);
+}
+
+// STORAGE (full-photo) → the live display basis (the output: the crop, plus the
+// margins). For TextCanvas / TextPanel.
 export function layersToDisplay(layers, transformedPreview, crop, pad) {
   return convertLayersBasis(layers, transformedPreview, STORAGE_BASIS, { crop, pad });
 }
@@ -371,58 +365,16 @@ export function foldDisplayEdits(next, shown, stored, convert) {
   });
 }
 
-// Re-express layers when the current (crop, pad) output is BAKED into a fresh
-// full-photo source (the crop tool's Apply): the cropped content becomes the new
-// whole photo and the margins are discarded. Positions are pulled from the old
-// output basis into the crop sub-rect (→ new pad=0 photo fractions) and sizes are
-// rescaled from the old basis width to the new full-photo (== content) width.
-export function bakeLayersIntoCrop(layers, transformedPreview, crop, pad) {
-  if (!transformedPreview || !layers?.length) return layers;
-  const oldW = basisWidth(transformedPreview, crop, pad || {});
-  const newW = crop ? crop.width * transformedPreview.width : transformedPreview.width;
-  const k = newW > 0 ? oldW / newW : 1;
-  return layers.map((l) => {
-    if (l.type === "overlay") return { ...l };
-    const p = layerFractionToPhoto(l.x, l.y, transformedPreview, crop, pad || {});
-    const x = crop ? (p.px - crop.x) / crop.width : p.px;
-    const y = crop ? (p.py - crop.y) / crop.height : p.py;
-    return { ...rescaleLayerSize(l, k), x, y };
-  });
-}
-
-// The photo rect in CROP SPACE (pad-free): the basis for the crop overlay,
-// pan/zoom clamping and normalized-crop derivation. Canvas margins never move
-// this rect — the composed border view is getOutputView's job.
-export function getImageRect(state, transformedPreview, placement) {
-  if (!state || !transformedPreview || !placement) return null;
-  const zoom = state.imageZoom;
-  const s = placement.fitScale * zoom;
+// The photo rect on the stage, zoomed and panned (cropGestures.screenCrop). Canvas
+// margins never move this rect: the composed view is getOutputView's job.
+export function getImageRect({ imageZoom, imageOffsetX, imageOffsetY }, transformedPreview, placement) {
+  const s = placement.fitScale * imageZoom;
   const width = transformedPreview.width * s;
   const height = transformedPreview.height * s;
   return {
-    x: placement.centerX - width / 2 + state.imageOffsetX,
-    y: placement.centerY - height / 2 + state.imageOffsetY,
+    x: placement.centerX - width / 2 + imageOffsetX,
+    y: placement.centerY - height / 2 + imageOffsetY,
     width,
     height,
-  };
-}
-
-export function clampImagePlacement(state, transformedPreview, placement) {
-  if (!state.cropRect || !transformedPreview || !placement) return state;
-  const minZoom = getMinZoomForCrop(state.cropRect, transformedPreview, placement, state.freeAngle);
-  const imageZoom = clamp(state.imageZoom, minZoom, MAX_IMAGE_ZOOM);
-  const width = transformedPreview.width * placement.fitScale * imageZoom;
-  const height = transformedPreview.height * placement.fitScale * imageZoom;
-  // Clamp the photo's offset against the rotated box's extent, not the box.
-  const box = cropExtentForAngle(state.cropRect, state.freeAngle);
-  const minOffsetX = box.x + box.width - (placement.centerX + width / 2);
-  const maxOffsetX = box.x - (placement.centerX - width / 2);
-  const minOffsetY = box.y + box.height - (placement.centerY + height / 2);
-  const maxOffsetY = box.y - (placement.centerY - height / 2);
-  return {
-    ...state,
-    imageZoom,
-    imageOffsetX: clamp(state.imageOffsetX, minOffsetX, maxOffsetX),
-    imageOffsetY: clamp(state.imageOffsetY, minOffsetY, maxOffsetY),
   };
 }

@@ -10,12 +10,15 @@
 
 import { useEffect, useRef } from "react";
 import { nextTask } from "../../utils/nextTask";
+import { d4Dims, d4FromLegacy } from "../../../shared/editGeometry.mjs";
 import { getSourceDimensions } from "./render/canvasHelpers";
-import { getStageBounds } from "./imageMath";
+import { getBasePlacement, getStageBounds } from "./imageMath";
+import { editOf, screenCrop } from "./state/cropGestures";
 import { resolveSplitOutputDir } from "./state/useSplitExport";
 import { stateEquals } from "./state/editorStateModel";
 import { layersEqual } from "./state/useEditorHistory";
 import { lastEncode } from "./render/encodeCanvas";
+import { roiRectInS2n } from "./render/roiRaster";
 import { traceNextSave } from "./render/saveImage";
 
 // An edit lands in editorStateRef / layersRef at once and in the rendered
@@ -24,14 +27,16 @@ import { traceNextSave } from "./render/saveImage";
 // waits for a task of its own, and a spec that polled getState() (the refs)
 // could save a frame early: an undone rotation still rotated, a 1:1 crop
 // uncropped (18-editor-transform on CI, 2026-11-24 and 11-27). Wait until the
-// rendered transform and layer state equal the refs, on two checks in a row
-// so a commit made by an effect of that render is waited for too. A new
+// rendered transform and layer state, and the crop tool's zoom, equal the refs,
+// on two checks in a row so a commit made by an effect of that render is waited
+// for too. A new
 // sticker's decode is not waited for; a text layer's font is, by the save
 // itself (loadLayerFonts).
 async function renderCaughtUp(latest, caller, timeoutMs = 5000) {
   const caughtUp = () => {
     const h = latest();
-    return stateEquals(h.editorState, h.editorStateRef.current) && layersEqual(h.layers, h.layersRef.current);
+    return stateEquals(h.editorState, h.editorStateRef.current) && layersEqual(h.layers, h.layersRef.current)
+      && h.cropView === h.cropViewRef.current;
   };
   const deadline = performance.now() + timeoutMs;
   for (let inARow = 0; inARow < 2;) {
@@ -43,9 +48,49 @@ async function renderCaughtUp(latest, caller, timeoutMs = 5000) {
   }
 }
 
+// A canvas on the page that is seen: shown, not hidden, with a size.
+function isSeen(canvas) {
+  if (!canvas?.isConnected || !canvas.width) return false;
+  const { display, visibility } = getComputedStyle(canvas);
+  const { width, height } = canvas.getBoundingClientRect();
+  return display !== "none" && visibility === "visible" && width > 0 && height > 0;
+}
+
+// The pixel at fractions of a canvas, [r, g, b, a]. Copied to a canvas of its own
+// to be read: reading one over and over would have it moved off the GPU.
+function pixelAt(canvas, fx, fy) {
+  const at = (f, size) => Math.min(size - 1, Math.max(0, Math.floor(f * size)));
+  const sample = document.createElement("canvas");
+  sample.width = 1;
+  sample.height = 1;
+  const context = sample.getContext("2d");
+  context.drawImage(canvas, at(fx, canvas.width), at(fy, canvas.height), 1, 1, 0, 0, 1, 1);
+  return [...context.getImageData(0, 0, 1, 1).data];
+}
+
+// What the artboard has drawn, if it is there (in a frame) and seen:
+// ArtboardCanvas's drawn(), else null.
+function seenArtboard(artboard) {
+  return artboard && isSeen(artboard.canvas) ? artboard.drawn() : null;
+}
+
+// The crop as it is now (of the refs, which an edit is in at once) in the stage's
+// pixels, the photo turned as it is now: { cropRect, imageZoom, imageOffsetX,
+// imageOffsetY }. No box before the photo is opened and the stage measured.
+function cropOnStage({ editorStateRef, cropViewRef, baseSnapshotRef, previewSource, viewportSize }) {
+  const state = editorStateRef.current;
+  const { zoom } = cropViewRef.current;
+  if (!baseSnapshotRef.current || !previewSource || !viewportSize.width || !viewportSize.height) {
+    return { cropRect: null, imageZoom: zoom, imageOffsetX: 0, imageOffsetY: 0 };
+  }
+  const { w: width, h: height } = d4Dims(d4FromLegacy(state), previewSource.width, previewSource.height);
+  const preview = { width, height };
+  return screenCrop(editOf(state, cropViewRef.current), preview, getBasePlacement(viewportSize, preview));
+}
+
 // `latest()` is the handles bag of the latest render, for a method that
 // awaits: its own `h` is the one of the render it was called in.
-function buildEditorTestApi(h, latest) {
+export function buildEditorTestApi(h, latest) {
   return {
     // The save runs the latest executeSave (executeSaveRef) once the render
     // has caught up with the edits before it (renderCaughtUp).
@@ -65,7 +110,7 @@ function buildEditorTestApi(h, latest) {
     },
     // Preview decoded. 18-editor-transform polls this while it deliberately
     // holds back viewport measurements, so it must not imply a measured stage.
-    getPreviewReady: () => h.previewReady,
+    getPreviewReady: () => !!h.previewSource,
     // Ready to EDIT: preview decoded AND the initial snapshot is in history.
     // waitForEditor({ preview: true }) waits for this — on a slow runner the
     // viewport measures late, the base snapshot lands after the test's first
@@ -73,7 +118,7 @@ function buildEditorTestApi(h, latest) {
     // 2026-09-17). And reset for this photo: a reopened editor still holds
     // the last session's preview and snapshot until its picture is decided
     // (a RAW's HD, seconds on an Intel Mac), and an edit made then is wiped.
-    getEditReady: () => h.resetItemRef.current === h.itemKey && h.previewReady && !!h.baseSnapshotRef.current,
+    getEditReady: () => h.resetItemRef.current === h.itemKey && !!h.previewSource && !!h.baseSnapshotRef.current,
     sampleSourcePixel: (fx = 0.5, fy = 0.5) => {
       const source = h.sourceImageRef.current;
       const { width, height } = getSourceDimensions(source);
@@ -87,17 +132,28 @@ function buildEditorTestApi(h, latest) {
       return [...sample.getContext("2d").getImageData(0, 0, 1, 1).data];
     },
     addTextLayer: (text) => h.addTextLayer(text),
-    // The Text panel's Apply (layers baked into the picture), on any tool:
-    // on Crop no layer is shown, so nothing has loaded their fonts.
-    applyText: () => h.applyText(),
     setTestLayers: (next) => h.commitLayers(next),
-    loadTestDepth: (path) => h.loadDepthFromPath(path),
+    // A depth field (a file's path or a data URL) as the photo's, as if it had been
+    // worked out.
+    loadTestDepth: (path) => h.adoptDepthField(path),
+    // The mask a layer is shown through, going by the page, and the size it is:
+    // { url, width, height }, null without one.
+    getLayerMask: async (id) => {
+      const wrapper = document.querySelector(`[data-editor-layer-wrapper="${CSS.escape(id)}"]`);
+      const url = wrapper && /^url\("(.+)"\)$/.exec(getComputedStyle(wrapper).maskImage)?.[1];
+      if (!url) return null;
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      return { url, width: image.naturalWidth, height: image.naturalHeight };
+    },
     getLayerCount: () => h.layers.length,
     getTool: () => h.tool,
     setTool: (t) => h.setTool(t),
     // Characterization backdoor for the refactor safety-net (Phase 0).
     getState: () => {
       const s = h.editorStateRef.current;
+      const { cropRect, imageZoom, imageOffsetX, imageOffsetY } = cropOnStage(h);
       return {
         tool: h.tool,
         aspectKey: s.aspectKey,
@@ -105,15 +161,16 @@ function buildEditorTestApi(h, latest) {
         freeAngle: s.freeAngle,
         flipX: s.flipX,
         flipY: s.flipY,
-        imageZoom: s.imageZoom,
-        imageOffsetX: s.imageOffsetX,
-        imageOffsetY: s.imageOffsetY,
-        hasCrop: !!s.cropRect,
-        cropRect: s.cropRect,
+        crop: { ...s.crop },
+        // The crop tool's view of it (the zoom) and where that puts the box.
+        imageZoom, imageOffsetX, imageOffsetY, cropRect,
+        hasCrop: !!cropRect,
         // The crop as of the latest committed render — what buildSaveArgs
-        // (and therefore a backdoor save) actually exports. `s.cropRect`
-        // above is the ref, updated synchronously by record(); polling it can
-        // pass a frame before the render that the save path reads.
+        // (and therefore a backdoor save) actually exports — where it is on the
+        // stage before the view transform. `cropRect` above is of the ref, updated
+        // synchronously by record(); polling it can pass a frame before the render
+        // that the save path reads. And it is the crop tool's: in Text, Frame and
+        // LUT this one, and imageRect, are at zoom 1.
         cropRectRendered: h.cropRect,
         // `layers` is the STORED (full-photo) basis; `displayLayers` is the
         // derived current-basis position shown on screen.
@@ -125,6 +182,7 @@ function buildEditorTestApi(h, latest) {
           strokeEnabled: !!l.strokeEnabled, strokeWidth: l.strokeWidth, shadow: !!l.shadow, shadowX: l.shadowX, bgMode: l.bgMode,
           shadowY: l.shadowY, shadowBlur: l.shadowBlur, glow: !!l.glow, glowBlur: l.glowBlur,
           bgRadius: l.bgRadius, fromPreset: !!l.fromPreset,
+          presetId: l.presetId ?? null, presetKey: l.presetKey ?? null,
           // Data URLs are megabytes — expose only the kind, not the payload.
           stickerPathKind: typeof l.stickerPath === "string"
             ? (l.stickerPath.startsWith("data:") ? "data" : "path")
@@ -151,14 +209,18 @@ function buildEditorTestApi(h, latest) {
         canvasPhoto: s.canvas?.photo ?? null,
         canvasMockup: s.canvas?.mockup ?? null,
         imageRect: h.imageRect,
+        // On screen, unlike imageRect and cropRect: what the tool shows (the whole
+        // photo in Sticker and AI, the output in the others).
         outputRect: h.screenOutputRect,
         outputContentRect: h.screenOutputView?.contentRect || null,
-        viewTransform: h.viewTransform,
+        viewTransform: h.viewTransform, // as it is shown
         placement: h.placement,
         stageBounds: getStageBounds(h.viewportSize),
       };
     },
     setAspect: (key) => h.commitAspect(key),
+    // The crop tool's zoom, which is no edit.
+    setView: ({ zoom }) => h.setCropView({ zoom }),
     setPad: (pad) => {
       h.applyCanvasPad({ top: 0, right: 0, bottom: 0, left: 0, ...pad }, { record: true });
     },
@@ -173,22 +235,65 @@ function buildEditorTestApi(h, latest) {
     undo: () => h.undo(),
     redo: () => h.redo(),
     // For a spec that needs what a render does between two backdoor calls:
-    // after an undo, the crop tool re-fits a turned photo only once the undone
-    // flip is rendered, so an undo and a redo with no render between leave the
-    // live zoom where the redone step put it (40-crop-mouse, Windows CI).
+    // getState()'s cropRectRendered and imageRect are the last render's
+    // (130-turn-keeps-crop).
     waitForRender: () => renderCaughtUp(latest, "waitForRender"),
     // Canvas saves encoded so far, and how the last one was: { count, path:
     // "worker" | "main" } (encodeCanvas).
     getLastEncode: () => lastEncode(),
     // LUT tool (docs/lut-plan.md): getLutState, refreshLuts — the hook's own.
     ...h.lutTool.testApi,
-    // The preview as drawn (graded at the current strength), 0..1 coords.
+    // Sticker tool: getStickerSelection, the part of the photo selected for
+    // detection ({ cx, cy, w, h } of the photo as it is turned), or null.
+    ...h.stickerTool.testApi,
+    // The preview as drawn (graded at the current strength), 0..1 coords. Null in
+    // a frame, where the artboard is drawn instead (sampleVisiblePixel).
     sampleDisplayPixel: (fx = 0.5, fy = 0.5) => {
       const canvas = h.imageCanvasRef.current;
       if (!canvas?.width) return null;
       const x = Math.min(canvas.width - 1, Math.max(0, Math.round(fx * (canvas.width - 1))));
       const y = Math.min(canvas.height - 1, Math.max(0, Math.round(fy * (canvas.height - 1))));
       return [...canvas.getContext("2d").getImageData(x, y, 1, 1).data];
+    },
+    // The sharp raster (useRoiRaster): whether it is what is seen, going by the
+    // page, and the LUT it is drawn graded by then. It is over the preview, or, in a
+    // frame, what the photo on the artboard is cut out of.
+    getRoi: () => {
+      const artboard = seenArtboard(h.artboardRef.current);
+      const shown = h.artboardRef.current ? artboard?.tier === "roi" : isSeen(h.roiCanvasRef.current);
+      const gradedId = artboard ? artboard.lutId : h.roiPaintedRef.current?.gradedId;
+      return {
+        shown,
+        gradedId: shown ? gradedId ?? null : null,
+        key: h.roi?.key ?? null,
+        box: h.roi?.box ?? null,
+        scale: h.roi?.scale ?? null,
+      };
+    },
+    // The artboard, as it is drawn (ArtboardCanvas): { key, tier, lutId, width,
+    // height, content, settled }. Null without a frame, and before it is drawn.
+    getArtboard: () => seenArtboard(h.artboardRef.current),
+    // The photo's pixel that is seen at a point of the content, 0..1 across what
+    // the crop keeps: the raster's if it is seen, else the preview's. In a frame the
+    // artboard's there, which on a camera's "screen" can be the camera. Null when
+    // none is, and in the tools that show the whole photo.
+    sampleVisiblePixel: (fx = 0.5, fy = 0.5) => {
+      if (h.artboardRef.current) {
+        const artboard = seenArtboard(h.artboardRef.current);
+        if (!artboard) return null;
+        const { content, width, height } = artboard;
+        return pixelAt(
+          h.artboardRef.current.canvas,
+          (content.x + fx * content.width) / width, (content.y + fy * content.height) / height,
+        );
+      }
+      if (!h.frames) return null;
+      const [u, v] = h.frames.P("S3n", "S2n")([fx, fy]);
+      if (h.roi && isSeen(h.roiCanvasRef.current)) {
+        const rect = roiRectInS2n(h.frames, h.roi.box);
+        return pixelAt(h.roiCanvasRef.current, (u - rect.x) / rect.w, (v - rect.y) / rect.h);
+      }
+      return isSeen(h.imageCanvasRef.current) ? pixelAt(h.imageCanvasRef.current, u, v) : null;
     },
     // Split tool (read through refs so the values are always current).
     getSplitState: () => {

@@ -160,6 +160,7 @@ function register({ ipcMain, media, transcodeToJpeg, getUserDataPath }) {
   // { renditionKey, orientation, W0, H0, decodedPath }, or null when there is
   // no picture to describe: not on disk, not allowed, or not decodable.
   ipcMain.handle("workspace:rendition-info", (_event, options) => renditionInfo(options || {}));
+  return renditionInfo;
 }
 
 module.exports = {

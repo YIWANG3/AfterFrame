@@ -61,7 +61,9 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   if (ctx) await closeApp(ctx.app, ctx.userDataDir);
-  if (importDir) fs.rmSync(importDir, { recursive: true, force: true });
+  // On Windows a file the app had open (the AVCHD clip) can stay locked for a
+  // moment after it has quit.
+  if (importDir) fs.rmSync(importDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
 test("every added format imports as its kind, with a rendered preview", async () => {

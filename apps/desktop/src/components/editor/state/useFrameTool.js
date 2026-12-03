@@ -10,19 +10,21 @@ import { FRAME_TEMPLATES, FRAME_FONTS } from "../frameTemplates";
 import { brandIdForExif, builtInBrandMarks, builtInModelMarks, cameraNamesFor, mineFor, modelKeyFor, normalizeMake } from "../render/frameLogos";
 import { labelledExif, loadLogoRegistry, prepareLogoNeed, setBrandLogo, subscribeBrandLogos } from "../render/brandLogos";
 import { renderFrame, collectLogoNeeds, geometry, buildFrameLayers, drawFrameBase, onPhotoPixels } from "../render/frameRender";
-import { effectiveCanvasPad, layersFromDisplay, resolveCanvasPad } from "../imageMath";
-import { createDefaultLayer, createOverlayLayer, createStickerLayer, measureTextWidthDOM } from "../textState";
+import { effectiveCanvasPad, getContentDims, resolveCanvasPad } from "../imageMath";
+import { measureTextWidthDOM } from "../textState";
 import {
-  USER_TEMPLATE_PREFIX, isUserTemplate, layersFromTemplate, logoElementOf, logoRefOf, outputGeometry,
-  renderUserTemplate, resolveSource, templateFromLayers, tokenSourceOf,
+  USER_TEMPLATE_PREFIX, isUserTemplate, layersFromTemplate, logoElementOf, outputGeometry,
+  renderUserTemplate, resolveSource, templateFromLayers,
 } from "../frameUserTemplates";
+import { builtinCanvas, builtinPresetLayers, userPresetLayers } from "./presetLayers";
 import { localFileUrl } from "../../../utils/format";
 import { nextTask } from "../../../utils/nextTask";
 import { inMemoryCopy } from "../render/inMemoryCopy";
+import { releaseCanvasImage } from "../render/canvasHelpers";
 import { ensurePersonalLogos, isPersonalLogoRef, personalLogoKey } from "../render/personalLogos";
 import { prepareMockup } from "../render/mockupRender";
 import { mockupMatchFor, pickMockupId } from "../mockups";
-import { scaledSizes } from "../layerSizeFields";
+import { placeOnPhoto } from "./placeOnPhoto";
 
 // The choices a registry was read with (or a profile holds): logos per brand
 // and model, and the user's camera names.
@@ -80,26 +82,23 @@ export function exifFromItem(src) {
   };
 }
 
-// Crop (fractions) + rotate/flip are already baked into `transformedPreview`;
-// this slices out the cropped region as the base photo the frame wraps — the
-// SAME content basis the composed preview (getOutputView) and the save path
-// use, so preset pad/layer fractions line up with both.
-function buildBaseCanvas(transformedPreview, crop) {
-  const fullW = transformedPreview.width || transformedPreview.naturalWidth;
-  const fullH = transformedPreview.height || transformedPreview.naturalHeight;
-  const r = crop
-    ? {
-        x: Math.round(crop.x * fullW), y: Math.round(crop.y * fullH),
-        w: Math.max(1, Math.round(crop.width * fullW)), h: Math.max(1, Math.round(crop.height * fullH)),
-      }
-    : { x: 0, y: 0, w: fullW, h: fullH };
-  const c = document.createElement("canvas");
-  c.width = r.w; c.height = r.h;
-  c.getContext("2d").drawImage(transformedPreview, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
-  return c;
+// The thumbnails' photo: the content, a few times smaller than it is.
+const THUMB_WIDTH = 260;
+function thumbPhoto(content) {
+  const canvas = document.createElement("canvas");
+  canvas.width = THUMB_WIDTH;
+  canvas.height = Math.max(1, Math.round((content.height * THUMB_WIDTH) / content.width));
+  const ctx = canvas.getContext("2d");
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(content, 0, 0, canvas.width, canvas.height);
+  return canvas;
 }
 
-export function useFrameTool({ active, item, transformedPreview, normalizedCrop }) {
+// `plain` is the content as it is seen (usePlainPreview): what a template frames, and
+// what its text is coloured by. `whenGraded` waits until that is under the LUT chosen
+// (useLutTool).
+export function useFrameTool({ active, item, transformedPreview, normalizedCrop, freeAngle = 0, plain, whenGraded }) {
+  const { layoutKey, ready: plainReady, layoutPlain } = plain;
   // Start from the browse item, then upgrade to full detail (complete EXIF) —
   // once per asset, not per tool activation.
   const [exif, setExif] = useState(() => exifFromItem(item));
@@ -121,13 +120,6 @@ export function useFrameTool({ active, item, transformedPreview, normalizedCrop 
   const logoCacheRef = useRef(new Map());
   const thumbsKeyRef = useRef(null);
 
-  // Quantize the crop so sub-pixel zoom/pan jitter (ULP drift on every wheel
-  // tick) doesn't invalidate the thumbnail cache and trigger a full-res rebuild
-  // (review F9). Only a meaningful crop change (~1e-4) rotates the key.
-  const cropKey = normalizedCrop
-    ? [normalizedCrop.x, normalizedCrop.y, normalizedCrop.width, normalizedCrop.height]
-        .map((v) => v.toFixed(4)).join(",")
-    : "full";
   const exifKey = JSON.stringify(exif);
 
   // The watermark profile ({author}) and the user's own templates. Read on
@@ -308,29 +300,27 @@ export function useFrameTool({ active, item, transformedPreview, normalizedCrop 
   }
 
   // Small framed previews of every template, so the panel shows what each looks
-  // like (logo included) instead of a bare name list. Cached by content — a
-  // tool re-entry with the same photo/crop/EXIF reuses the existing map.
+  // like (logo included) instead of a bare name list. Cached by content: a
+  // tool re-entry with the same photo, edit and EXIF reuses the existing map.
+  // Not while the LUT chosen is being graded: they'd be of the photo without it,
+  // and made again in a moment.
   useEffect(() => {
-    if (!active || !transformedPreview || !logos) return;
-    const key = `${cropKey}|${exifKey}`;
+    if (!active || !plainReady || !logos) return;
+    const key = `${layoutKey}|${exifKey}`;
     const prev = thumbsKeyRef.current;
-    if (prev && prev.tp === transformedPreview && prev.key === key && prev.logos === logos
+    if (prev && prev.key === key && prev.logos === logos
       && prev.userTemplates === userTemplates && prev.profile === profile) return;
     let alive = true;
-    // Debounce: during a wheel pan/zoom the crop changes every tick; without
-    // this the full-res buildBaseCanvas + per-template renderFrame + JPEG encode
-    // ran on each one. Coalesce to the last settled crop (review F9).
+    // Debounce: an undo or redo, or the LUT, can change the photo again at once;
+    // without this a full-size cut + per-template renderFrame + JPEG encode
+    // ran on each change. Coalesce to the last settled one (review F9).
     const timer = setTimeout(() => {
     (async () => {
       await ensureFrameFontsLoaded(); // measure against Outfit, not a fallback
       if (!alive) return;
-      const base = buildBaseCanvas(transformedPreview, normalizedCrop);
-      const tw = 260;
-      const th = Math.max(1, Math.round((base.height * tw) / base.width));
-      const scaled = document.createElement("canvas");
-      scaled.width = tw;
-      scaled.height = th;
-      scaled.getContext("2d").drawImage(base, 0, 0, tw, th);
+      const content = layoutPlain(transformedPreview, normalizedCrop, freeAngle);
+      const scaled = thumbPhoto(content);
+      releaseCanvasImage(content);
       // Every thumbnail is read back, and one drawn on the GPU waits for it
       // here, on the main thread, each time: on a slow GPU (the macOS CI
       // machine's) for up to a minute, in which nothing else ran, a save
@@ -368,17 +358,17 @@ export function useFrameTool({ active, item, transformedPreview, normalizedCrop 
         next.set(tpl.id, framed.toDataURL("image/jpeg", 0.82));
       }
       if (alive) {
-        thumbsKeyRef.current = { tp: transformedPreview, key, logos, userTemplates, profile };
+        thumbsKeyRef.current = { key, logos, userTemplates, profile };
         setThumbs(next);
         setCellAspect(repAspect);
       }
     })();
     }, 200);
     return () => { alive = false; clearTimeout(timer); };
-  }, [active, transformedPreview, logos, cropKey, exifKey, userTemplates, profile]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [active, plainReady, layoutKey, logos, exifKey, userTemplates, profile]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A frame preset becomes editable LAYERS + canvas margins/background/scrim.
-  // Everything is computed on the CROPPED base, matching the composed output
+  // Everything is computed on the CROPPED photo, matching the composed output
   // basis (content + margins) that TextCanvas positions against and saveImage
   // renders.
   async function generatePresetLayers(asGiven) {
@@ -392,26 +382,33 @@ export function useFrameTool({ active, item, transformedPreview, normalizedCrop 
       lg = await loadLogos();
     }
     await ensureFrameFontsLoaded(); // box.cx is measured below — needs Outfit, not a fallback
-    const base = buildBaseCanvas(transformedPreview, normalizedCrop);
+    const size = getContentDims(transformedPreview, normalizedCrop);
     // A camera mockup: the photo's own camera (or the one asked for), its
     // picture loaded for the preview.
-    const tpl = await prepareMockup(asGiven, labelledExif(exif, lg), base.width, base.height);
-    if (isUserTemplate(tpl)) return placeLayers({ ...(await userTemplateLayers(tpl, lg, base, currentProfile)), presetId: tpl.id });
-    await ensureLogos(lg, tpl, base.height || 1200);
-    const g = geometry(base, tpl, ADJUST);
+    const tpl = await prepareMockup(asGiven, labelledExif(exif, lg), size.width, size.height);
+    const presetId = tpl.id;
+    if (isUserTemplate(tpl)) {
+      return { ...placeLayers({ ...(await userTemplateLayers(tpl, lg, size, currentProfile)), presetId }), presetId };
+    }
+    await ensureLogos(lg, tpl, size.height || 1200);
+    const g = geometry(size, tpl, ADJUST);
     const isOverlay = onPhotoPixels(tpl);
 
     // Presets with text over photo pixels pick its color by the luminance
     // behind it — draw the composed background (bg + photo + scrim) once so
     // buildFrameLayers can sample it, restoring the baked pipeline's adaptive
-    // contrast.
+    // contrast. The photo as it is seen, under its LUT: waited for last, so
+    // that nothing changes between its being cut and its being sampled.
     let sampleCtx = null;
     if (isOverlay) {
+      await whenGraded();
+      const base = layoutPlain(transformedPreview, normalizedCrop, freeAngle);
       const sample = document.createElement("canvas");
       sample.width = g.outW;
       sample.height = g.outH;
       sampleCtx = sample.getContext("2d", { willReadFrequently: true });
       drawFrameBase(sampleCtx, tpl, base, g);
+      releaseCanvasImage(base);
     }
 
     const built = buildFrameLayers(sampleCtx, {
@@ -419,91 +416,17 @@ export function useFrameTool({ active, item, transformedPreview, normalizedCrop 
       registry: lg.registry, logoImages: logoCacheRef.current,
       logoColor: null, isOverlay,
     });
-    // Convert layout-ref-based template pad → the editor's short-edge basis so
-    // the same pixel margin lands whatever the editor uses (g.wref is the
-    // renderer's layout reference; see frameRender.layoutRef).
-    const tp = tpl.canvas?.pad || {};
-    const short = Math.min(base.width, base.height);
-    const k = g.wref / short;
-    const pad = {
-      top: (tp.top || 0) * k, right: (tp.right || 0) * k,
-      bottom: (tp.bottom || 0) * k, left: (tp.left || 0) * k,
-    };
-    // The margins the layers were laid out in: the template's own, widened
-    // when it has a canvas ratio.
-    const layoutPad = {
-      top: g.padPx.top / short, right: g.padPx.right / short,
-      bottom: g.padPx.bottom / short, left: g.padPx.left / short,
-    };
-    // A flat colour, or one of the editor's own backgrounds (the photo's
-    // colours, the photo blurred) as the editor stores it.
-    const bg = tpl.canvas?.bg?.mode ? { ...tpl.canvas.bg } : { color: tpl.canvas?.bg?.color || "#ffffff" };
-    // Most built-ins say nothing about the ratio or the photo's corners and
-    // shadow (undefined: the editor keeps its own); a few set them.
-    const aspect = tpl.canvas && "aspect" in tpl.canvas ? tpl.canvas.aspect ?? null : undefined;
-    const photo = tpl.canvas && "photo" in tpl.canvas ? (tpl.canvas.photo ? { ...tpl.canvas.photo } : null) : undefined;
-    const scrim = tpl.canvas?.scrim ? { ...tpl.canvas.scrim } : null;
-    // A preset with no camera takes the camera away.
-    const mockup = tpl.canvas?.mockup ? { ...tpl.canvas.mockup } : null;
-    // Convert generated elements to real editable layers. TextCanvas centers
-    // layers at x/y (ignores align), so anchor everything at the element's
-    // VISUAL center (box.cx/cy). Logos become sticker layers whose stickerPath
-    // is the tinted logo's data URL (prepareLogo returns an Image already backed
-    // by a data URL) so they load in TextCanvas + the save path.
-    const stickerImages = new Map();
-    const layers = built.map((l) => {
-      const { ei, box, ...rest } = l;
-      const cx = box?.cx ?? l.x;
-      const cy = box?.cy ?? l.y;
-      if (l.type === "text") {
-        // box.cx was derived from a canvas measureText width. In the editor the
-        // text is a DOM element, and canvas vs DOM widths can differ (e.g. a web
-        // font that canvas measures as a fallback) —
-        // which shifts a left/right-anchored line by an amount proportional to
-        // its width, breaking the shared edge (the wider EXIF row drifts more
-        // than the model row). Re-derive the visual center from a DOM measure,
-        // which is by construction identical to how the line is rendered. The
-        // true edge anchor is recovered as `cx − dir·box.w/2` (both terms share
-        // the same measurement, so its error cancels); center-anchored text is
-        // width-independent and left as-is.
-        const dir = l.align === "left" ? 1 : l.align === "right" ? -1 : 0;
-        let x = cx;
-        if (dir !== 0 && box) {
-          const anchorX = cx - dir * (box.w / 2);
-          const fontPxRender = ((l.fontSize || 0) * g.outW) / 1920; // px basis box.w was measured at
-          const domWFrac = measureTextWidthDOM(l.text, {
-            fontPx: fontPxRender, weight: l.fontWeight, italic: l.italic, family: l.fontFamily, tracking: l.tracking,
-          }) / g.outW;
-          x = anchorX + dir * (domWFrac / 2);
-        }
-        // Where the words came from ({camera_model}, an EXIF row), so "save as
-        // template" can resolve them again for another photo.
-        const tokenSource = tokenSourceOf(tpl.elements[l.ei]);
-        return { ...createDefaultLayer({}), ...rest, x, y: cy, align: "center", fromPreset: true, ...(tokenSource ? { tokenSource } : {}) };
-      }
-      if (l.type === "sticker") {
-        const img = logoCacheRef.current.get(l.stickerPath);
-        if (!img?.src) return null;
-        stickerImages.set(img.src, img);
-        return createStickerLayer(
-          { stickerPath: img.src, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight, sourceLabel: brandLabel(lg) },
-          {
-            x: cx, y: cy, scale: l.scale, rotation: l.rotation ?? 0, opacity: l.opacity ?? 100, fromPreset: true,
-            // Which mark this is, not its pixels: a saved template finds the
-            // matching logo for the next photo's camera.
-            logoRef: logoRefOf(tpl.elements[l.ei]),
-          },
-        );
-      }
-      return null;
-    }).filter(Boolean);
-    return placeLayers({ pad, layoutPad, bg, aspect, photo, scrim, mockup, stickerImages, layers, presetId: tpl.id });
+    const { layers, stickerImages } = builtinPresetLayers({
+      built, tpl, g, measure: measureTextWidthDOM, images: logoCacheRef.current, label: brandLabel(lg),
+    });
+    const canvas = builtinCanvas(tpl, g, Math.min(size.width, size.height));
+    return { ...placeLayers({ ...canvas, stickerImages, layers, presetId }), presetId };
   }
 
   // A user template's layers on this photo, as generatePresetLayers returns
   // them before placing: margins, background, and layers in the output basis.
-  async function userTemplateLayers(tpl, lg, base, currentProfile) {
-    await ensureLogos(lg, userLogoTemplate(tpl), base.height || 1200);
+  async function userTemplateLayers(tpl, lg, size, currentProfile) {
+    await ensureLogos(lg, userLogoTemplate(tpl), size.height || 1200);
     const personal = await personalLogosOf(tpl);
     const pad = { top: 0, right: 0, bottom: 0, left: 0, ...(tpl.canvas?.pad || {}) };
     const bg = tpl.canvas?.bg || { color: "#ffffff" };
@@ -512,25 +435,17 @@ export function useFrameTool({ active, item, transformedPreview, normalizedCrop 
     const aspect = tpl.canvas && "aspect" in tpl.canvas ? tpl.canvas.aspect ?? null : undefined;
     const photo = tpl.canvas && "photo" in tpl.canvas ? tpl.canvas.photo ?? null : undefined;
     const mockup = tpl.canvas?.mockup ? { ...tpl.canvas.mockup } : null;
-    const layoutPad = resolveCanvasPad({ pad, aspect, mockup }, base.width, base.height);
+    const layoutPad = resolveCanvasPad({ pad, aspect, mockup }, size.width, size.height);
     const stickerImages = new Map();
-    const geom = outputGeometry({ fullW: base.width, fullH: base.height, pad: layoutPad });
-    const layers = layersFromTemplate(tpl, {
+    const geom = outputGeometry({ fullW: size.width, fullH: size.height, pad: layoutPad });
+    const layers = userPresetLayers(layersFromTemplate(tpl, {
       geom, exif: labelledExif(exif, lg), profile: currentProfile, measure: measureTextWidthDOM,
       logoFor: (ref) => {
         const img = logoFor(lg, ref, personal);
         if (img?.src) stickerImages.set(img.src, img);
         return img;
       },
-    }).map((l) => {
-      if (l.type === "overlay") return createOverlayLayer({ ...l, fromPreset: true });
-      if (l.type === "sticker") {
-        const { stickerPath, naturalWidth, naturalHeight, sourceLabel, ...rest } = l;
-        const label = l.logoRef && !isPersonalLogoRef(l.logoRef) ? brandLabel(lg) : sourceLabel;
-        return createStickerLayer({ stickerPath, naturalWidth, naturalHeight, sourceLabel: label }, { ...rest, fromPreset: true });
-      }
-      return { ...createDefaultLayer({}), ...l, fromPreset: true };
-    });
+    }), { label: brandLabel(lg) });
     return { pad, layoutPad, bg, aspect, photo, scrim: null, mockup, stickerImages, layers };
   }
 
@@ -539,25 +454,12 @@ export function useFrameTool({ active, item, transformedPreview, normalizedCrop 
   // `presetId`: the template, kept on each layer so the frame can be laid out
   // again when the canvas changes shape (EditorOverlay.relayoutCanvas).
   function placeLayers({ pad, layoutPad, bg, aspect, photo, scrim, mockup = null, stickerImages, layers, presetId = null }) {
-    const lp = layoutPad || pad;
-    // Layers are STORED in full-photo coords. The elements above were computed on
-    // the cropped base:
-    //  • pad=0 → they're in CONTENT (crop) fractions; map content → full photo.
-    //  • pad>0 → they're in composed-output fractions; layersFromDisplay converts
-    //    those → full photo (and is an identity no-op for pad=0).
-    const padZero = !(lp.top || lp.right || lp.bottom || lp.left);
-    const c = normalizedCrop;
-    if (padZero && c && (c.x || c.y || c.width !== 1 || c.height !== 1)) {
-      for (const l of layers) {
-        l.x = c.x + l.x * c.width;
-        l.y = c.y + l.y * c.height;
-        // Width-fraction / 1920-ref props: content basis → full-photo basis.
-        Object.assign(l, scaledSizes(l, c.width));
-      }
-    }
+    // Layers are STORED in full-photo coords; the elements above were computed on
+    // the cropped base plus the margins (placeOnPhoto).
+    const placed = placeOnPhoto(layers, transformedPreview, normalizedCrop, layoutPad || pad);
     return {
       pad, bg, aspect, photo, scrim, mockup, stickerImages,
-      layers: layersFromDisplay(layers, transformedPreview, normalizedCrop, lp).map((l) => (presetId ? { ...l, presetId } : l)),
+      layers: placed.map((l) => (presetId ? { ...l, presetId } : l)),
     };
   }
 

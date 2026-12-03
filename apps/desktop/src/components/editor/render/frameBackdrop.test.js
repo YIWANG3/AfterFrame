@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  bgBlurPx, bgUsesPhoto, colorDelta, dominantColor, paletteFromPixels,
-  photoRadiusPx, photoShadow, photoStyleCss, textBgRadius, vividHex,
+  averageBlocks, bgBlurPx, bgUsesPhoto, colorDelta, dominantColor, drawCanvasBackground, mixedPalette, paletteFromPixels,
+  photoPalette, photoRadiusPx, photoShadow, textBgRadius, vividHex,
 } from "./frameBackdrop";
 import { aspectRatioOf, canvasActive, resolveCanvasPad } from "../imageMath";
+import { recorder } from "./testing/recordingContext";
 
 // An N×N RGBA buffer: the top half one colour, the bottom half another.
 function split(size, top, bottom) {
@@ -100,6 +101,230 @@ describe("photo colours", () => {
   });
 });
 
+// Pixels do not exist here (no canvas in vitest): this one shrinks the way
+// Chromium does. "low", the default, reads the four pixels around one point,
+// so a big photo's noise comes through whole; the others average what each
+// pixel covers.
+function shrink(source, r, size, quality) {
+  const data = new Uint8ClampedArray(size * size * 4);
+  const { width: W, height: H } = source;
+  const kx = r.width / size, ky = r.height / size;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const box = quality === "low"
+        ? [r.x + (x + 0.5) * kx - 1, r.y + (y + 0.5) * ky - 1, 2, 2]
+        : [r.x + x * kx, r.y + y * ky, Math.max(1, kx), Math.max(1, ky)];
+      const [x0, y0] = [Math.max(0, Math.round(box[0])), Math.max(0, Math.round(box[1]))];
+      const [x1, y1] = [Math.min(W, Math.round(box[0] + box[2])), Math.min(H, Math.round(box[1] + box[3]))];
+      const sum = [0, 0, 0, 0];
+      for (let v = y0; v < y1; v++) {
+        for (let u = x0; u < x1; u++) for (let c = 0; c < 4; c++) sum[c] += source.data[(v * W + u) * 4 + c];
+      }
+      for (let c = 0; c < 4; c++) data[(y * size + x) * 4 + c] = sum[c] / ((x1 - x0) * (y1 - y0));
+    }
+  }
+  return data;
+}
+
+function stubCanvas() {
+  const reads = [];
+  vi.stubGlobal("document", {
+    createElement: () => {
+      const canvas = { width: 0, height: 0 };
+      let pixels;
+      const ctx = {
+        imageSmoothingQuality: "low",
+        drawImage(source, x, y, width, height) {
+          reads.push(source);
+          pixels = shrink(source, { x, y, width, height }, canvas.width, ctx.imageSmoothingQuality);
+        },
+        getImageData: () => ({ data: pixels }),
+      };
+      canvas.getContext = () => ctx;
+      return canvas;
+    },
+  });
+  return reads;
+}
+
+// A grey photo, a little blue at the top and a little brown below, under heavy
+// noise; the same numbers every run.
+function noisyPhoto(width, height) {
+  const data = new Uint8ClampedArray(width * height * 4);
+  let seed = 7;
+  const noise = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return (seed / 2 ** 32 - 0.5) * 160; };
+  for (let i = 0; i < width * height; i++) {
+    const c = i < (width * height) / 2 ? [110, 120, 150] : [150, 125, 105];
+    for (let j = 0; j < 3; j++) data[i * 4 + j] = c[j] + noise();
+    data[i * 4 + 3] = 255;
+  }
+  return { width, height, data };
+}
+
+// A photo shrunk k times, each pixel the average of k×k: the editor's preview.
+function smaller(photo, k) {
+  const width = photo.width / k, height = photo.height / k;
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      for (let c = 0; c < 4; c++) {
+        let sum = 0;
+        for (let v = 0; v < k; v++) for (let u = 0; u < k; u++) sum += photo.data[((y * k + v) * photo.width + x * k + u) * 4 + c];
+        data[(y * width + x) * 4 + c] = sum / (k * k);
+      }
+    }
+  }
+  return { width, height, data };
+}
+
+// A part of a picture, as fractions of it.
+function cropped(photo, crop) {
+  const [x0, y0, width, height] = [crop.x * photo.width, crop.y * photo.height, crop.width * photo.width, crop.height * photo.height];
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    const from = ((y0 + y) * photo.width + x0) * 4;
+    data.set(photo.data.subarray(from, from + width * 4), y * width * 4);
+  }
+  return { width, height, data };
+}
+
+describe("photo colours at any size of the photo", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("averages an RGBA buffer in blocks", () => {
+    // 4×4 in 2×2 blocks: each block's four pixels differ, and so do the blocks.
+    const data = new Uint8ClampedArray(4 * 4 * 4).map((_, i) => i);
+    const block = (i) => (data[i] + data[i + 4] + data[i + 16] + data[i + 20]) / 4;
+    expect([...averageBlocks(data, 2, 2)]).toEqual([0, 8, 32, 40].flatMap((i) => [0, 1, 2, 3].map((c) => block(i + c))));
+  });
+
+  it("are the same for a noisy photo and its preview, whole and cropped", () => {
+    stubCanvas();
+    const photo = noisyPhoto(2400, 1600);
+    const preview = smaller(photo, 4);
+    for (const crop of [{ x: 0, y: 0, width: 1, height: 1 }, { x: 0.25, y: 0.125, width: 0.5, height: 0.75 }]) {
+      const exported = photoPalette(cropped(photo, crop)), shown = photoPalette(cropped(preview, crop));
+      expect(colorDelta(rgbOf(exported.top), rgbOf(shown.top))).toBeLessThan(1);
+      expect(colorDelta(rgbOf(exported.bottom), rgbOf(shown.bottom))).toBeLessThan(1);
+    }
+  });
+});
+
+describe("photoPalette", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const photo = () => noisyPhoto(840, 560);
+
+  it("judges the picture it is given, and reads each once", () => {
+    const reads = stubCanvas();
+    const source = photo();
+    // Its top: bluer than the whole of it.
+    const top = cropped(source, { x: 0, y: 0, width: 1, height: 200 / 560 });
+    expect(photoPalette(top)).not.toEqual(photoPalette(source));
+    expect(photoPalette(source)).toBe(photoPalette(source));
+    expect(photoPalette(top)).toBe(photoPalette(top));
+    expect(reads).toHaveLength(2);
+  });
+
+  it("is grey without a photo", () => {
+    expect(photoPalette(null)).toEqual({ top: "#888888", bottom: "#444444" });
+  });
+
+  it("is what the background takes, of the photo it is given", () => {
+    stubCanvas();
+    const source = photo();
+    const stops = [];
+    const ctx = { createLinearGradient: () => ({ addColorStop: (_, colour) => stops.push(colour) }), fillRect() {} };
+    drawCanvasBackground(ctx, { mode: "palette" }, { W: 10, H: 10, source, short: 10 });
+    const css = (hex) => `rgba(${rgbOf(hex).join(",")},1)`;
+    const palette = photoPalette(source);
+    expect(stops).toEqual([css(palette.top), css(palette.bottom)]);
+  });
+});
+
+// Each pixel of a picture made anew.
+function remade(photo, pixel) {
+  const data = new Uint8ClampedArray(photo.data.length);
+  for (let i = 0; i < data.length; i += 4) data.set([...pixel(photo.data, i), 255], i);
+  return { width: photo.width, height: photo.height, data };
+}
+
+describe("photo colours under a LUT", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // Blue above, brown below, and a LUT that swaps red and blue and lifts green.
+  const photo = () => noisyPhoto(840, 560);
+  const underLut = (base) => remade(base, (d, i) => [d[i + 2], Math.min(255, d[i + 1] + 30), d[i]]);
+
+  it("are the photo's at no strength and the graded photo's at full strength", () => {
+    stubCanvas();
+    const base = photo(), graded = underLut(base);
+    expect(mixedPalette(base, graded, 0)).toEqual(photoPalette(base));
+    expect(mixedPalette(base, graded, 1)).toEqual(photoPalette(graded));
+    expect(photoPalette(base)).not.toEqual(photoPalette(graded));
+  });
+
+  it("are the colours of the two mixed pixel by pixel in between", () => {
+    stubCanvas();
+    const base = photo(), graded = underLut(base);
+    for (const strength of [0.15, 0.35, 0.8, 0.93]) {
+      const mixed = remade(base, (d, i) => [0, 1, 2].map((c) => d[i + c] * (1 - strength) + graded.data[i + c] * strength));
+      const [got, expected] = [mixedPalette(base, graded, strength), photoPalette(mixed)];
+      for (const end of ["top", "bottom"]) {
+        rgbOf(got[end]).forEach((v, c) => expect(Math.abs(v - rgbOf(expected[end])[c]), `${strength} ${end}`).toBeLessThanOrEqual(1));
+      }
+    }
+  });
+
+  it("are the photo's without a LUT, and grey without a photo", () => {
+    stubCanvas();
+    const base = photo();
+    expect(mixedPalette(base, null, 0.5)).toEqual(photoPalette(base));
+    expect(mixedPalette(null, null, 1)).toEqual({ top: "#888888", bottom: "#444444" });
+  });
+
+  it("read each picture once, whatever the strength", () => {
+    const reads = stubCanvas();
+    const base = photo(), graded = underLut(base);
+    for (const strength of [0, 0.2, 0.4, 0.6, 0.8, 1]) mixedPalette(base, graded, strength);
+    expect(reads).toEqual([base, graded]);
+  });
+
+  it("are grey for a picture that can't be read, and not asked for again", () => {
+    const reads = stubCanvas();
+    const unreadable = { width: 10, height: 10, get data() { throw new Error("tainted"); } };
+    for (let i = 0; i < 2; i++) expect(mixedPalette(unreadable, null, 1)).toEqual({ top: "#888888", bottom: "#444444" });
+    expect(photoPalette(unreadable)).toEqual({ top: "#888888", bottom: "#444444" });
+    expect(reads).toHaveLength(2); // once for each of the two functions
+  });
+});
+
+describe("the photo-colour background", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("takes the colours it is given and leaves the photo alone", () => {
+    const untouchable = new Proxy({}, { get: (_, key) => { throw new Error(`read ${String(key)}`); } });
+    const r = recorder();
+    vi.stubGlobal("document", r.document);
+    const ctx = document.createElement("canvas").getContext("2d");
+    const palette = { top: "#112233", bottom: "#ddaa44" };
+    const bg = { mode: "palette", angle: 0 };
+    drawCanvasBackground(ctx, bg, { W: 300, H: 200, source: untouchable, short: 100, palette });
+    expect(r.log.slice(1)).toEqual([
+      ["c0.ctx", "createLinearGradient", "g0", 150, 200, 150, 0],
+      ["g0", "addColorStop", 0, "rgba(17,34,51,1)"],
+      ["g0", "addColorStop", 1, "rgba(221,170,68,1)"],
+      ["c0.ctx", "fillStyle", "g0"],
+      ["c0.ctx", "fillRect", 0, 0, 300, 200],
+    ]);
+    // The same without a photo at all; without the colours, it takes the photo's.
+    const before = r.log.length;
+    drawCanvasBackground(ctx, bg, { W: 300, H: 200, short: 100, palette });
+    expect(r.log.length - before).toBe(5);
+    expect(() => drawCanvasBackground(ctx, bg, { W: 300, H: 200, source: untouchable, short: 100 })).toThrow("read ");
+  });
+});
+
 describe("canvas ratio", () => {
   it("reads w:h ratios and nothing else", () => {
     expect(aspectRatioOf("9:16")).toBeCloseTo(0.5625);
@@ -146,13 +371,14 @@ describe("the photo's corners and shadow", () => {
     expect(photoRadiusPx(null, 1000)).toBe(0);
   });
 
-  it("has no shadow at zero and the same numbers for canvas and CSS", () => {
+  it("has no shadow at zero, and one that scales with the short edge", () => {
     expect(photoShadow({ shadow: 0 }, 1000)).toBeNull();
+    expect(photoShadow(null, 1000)).toBeNull();
     const sh = photoShadow({ shadow: 100 }, 1000);
+    expect(sh.color).toBe("rgba(0,0,0,0.650)");
     expect(sh.blur).toBeCloseTo(90);
-    const css = photoStyleCss({ radius: 10, shadow: 100 }, 1000);
-    expect(parseFloat(css.borderRadius)).toBeCloseTo(10);
-    expect(css.boxShadow).toBe(`0 ${sh.offsetY}px ${sh.blur}px ${sh.color}`);
+    expect(sh.offsetY).toBeCloseTo(25);
+    expect(photoShadow({ shadow: 100 }, 500)).toEqual({ color: sh.color, blur: sh.blur / 2, offsetY: sh.offsetY / 2 });
   });
 });
 

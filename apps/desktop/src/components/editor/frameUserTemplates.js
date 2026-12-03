@@ -18,10 +18,10 @@
 import { formatExif, resolveTokens } from "./render/frameRender";
 import { IN_MEMORY } from "./render/canvasHelpers";
 import { drawLayersOnCanvas } from "./render/drawLayers";
-import { clipToPhoto, drawCanvasBackground, drawPhotoShadow } from "./render/frameBackdrop";
+import { composeArtboard } from "./render/composeArtboard";
 import { resolveCanvasPad } from "./imageMath";
 import { mockupById, mockupImageIfLoaded } from "./mockups";
-import { drawMockup, mockupHidesPhoto, photoForMockup, withMockupFor } from "./render/mockupRender";
+import { photoForMockup, withMockupFor } from "./render/mockupRender";
 import { textForFont } from "./render/frameGlyphs";
 import { layerSize, sizeFieldsOf } from "./layerSizeFields";
 
@@ -94,7 +94,7 @@ export function dropEditedSources(next, prev) {
   return changed ? out : next;
 }
 
-function extent(w, h, rotation) {
+export function extent(w, h, rotation) {
   const r = ((rotation || 0) * Math.PI) / 180;
   const c = Math.abs(Math.cos(r));
   const s = Math.abs(Math.sin(r));
@@ -102,13 +102,13 @@ function extent(w, h, rotation) {
 }
 
 // Which edge a span sits nearest, and how far from it in short edges.
-function pinAxis(center, half, length, short, [start, end]) {
+export function pinAxis(center, half, length, short, [start, end]) {
   if (Math.abs(center - length / 2) <= CENTERED * length) return { edge: "center", d: (center - length / 2) / short };
   const fromStart = center - half;
   const fromEnd = length - (center + half);
   return fromStart <= fromEnd ? { edge: start, d: fromStart / short } : { edge: end, d: fromEnd / short };
 }
-function placeAxis(pin, half, length, short) {
+export function placeAxis(pin, half, length, short) {
   if (!pin || pin.edge === "center") return length / 2 + (pin?.d || 0) * short;
   if (pin.edge === "left" || pin.edge === "top") return pin.d * short + half;
   return length - pin.d * short - half;
@@ -135,7 +135,7 @@ function sizesFromShorts(saved, g) {
   return sizes;
 }
 
-function textBox(layer, fontPx, measure) {
+export function textBox(layer, fontPx, measure) {
   const text = String(layer.text ?? "");
   const lines = Math.max(1, text.split("\n").length);
   const w = measure(text, {
@@ -161,7 +161,9 @@ export function templateFromLayers({ id, name, layers, geom, pad, bg, aspect = n
   const saved = [];
   let skipped = 0;
   for (const layer of layers || []) {
-    const { id: _id, x, y, fromPreset: _preset, presetId: _presetId, ...rest } = layer;
+    // Where a layer came from is of this photo, not of the template it makes
+    // (whose own layers are keyed when it is applied, layersFromTemplate).
+    const { id: _id, x, y, fromPreset: _preset, presetId: _presetId, presetKey: _presetKey, ...rest } = layer;
     if (layer.type === "overlay") {
       saved.push(rest);
       continue;
@@ -216,7 +218,10 @@ export function templateFromLayers({ id, name, layers, geom, pad, bg, aspect = n
 /**
  * A user template on a photo → layers in the OUTPUT basis (positions as output
  * fractions, sizes relative to the output width): what generatePresetLayers
- * builds before it stores them.
+ * builds before it stores them. Each carries its saved layer's place in the
+ * template ("l0", "l1", …) as its presetKey, as a built-in's carry their
+ * element's key: one that resolves to nothing is left out, the others keep
+ * theirs.
  * @param {object} tpl  a user template
  * @param {object} args
  * @param {object} args.geom     outputGeometry() of the photo with the template's pad
@@ -229,9 +234,10 @@ export function templateFromLayers({ id, name, layers, geom, pad, bg, aspect = n
 export function layersFromTemplate(tpl, { geom, exif, profile, measure, logoFor }) {
   const g = geom;
   const layers = [];
-  for (const saved of tpl?.layers || []) {
+  for (const [index, saved] of (tpl?.layers || []).entries()) {
+    const presetKey = `l${index}`;
     if (saved.type === "overlay") {
-      layers.push({ ...saved });
+      layers.push({ ...saved, presetKey });
       continue;
     }
     const { pin, heightS, sizeS, ...style } = saved;
@@ -245,6 +251,7 @@ export function layersFromTemplate(tpl, { geom, exif, profile, measure, logoFor 
       const { ew, eh } = extent(widthPx, heightPx, saved.rotation);
       layers.push({
         ...style,
+        presetKey,
         ...sizesFromShorts(saved, g),
         ...(image ? { stickerPath: image.src, naturalWidth, naturalHeight } : {}),
         x: placeAxis(pin?.h, ew / 2, g.outW, g.short) / g.outW,
@@ -256,7 +263,7 @@ export function layersFromTemplate(tpl, { geom, exif, profile, measure, logoFor 
     // A camera name's α in a font without one: its own a (frameGlyphs).
     const text = saved.tokenSource ? textForFont(resolveSource(saved.tokenSource, exif, profile), style.fontFamily) : saved.text;
     if (!text) continue; // a token this photo has no value for: hidden, as built-ins do
-    const layer = { ...style, ...sizesFromShorts(saved, g), text };
+    const layer = { ...style, presetKey, ...sizesFromShorts(saved, g), text };
     const { w, h } = textBox(layer, (sizeS?.fontSize ?? 0) * g.short, measure);
     const { ew, eh } = extent(w, h, saved.rotation);
     layer.x = placeAxis(pin?.h, ew / 2, g.outW, g.short) / g.outW;
@@ -305,26 +312,14 @@ export function renderUserTemplate({ photo: given, template: asGiven, exif, prof
   const ctx = canvas.getContext("2d", inMemory ? IN_MEMORY : undefined);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
-  const userPad = { top: 0, right: 0, bottom: 0, left: 0, ...(template.canvas?.pad || {}) };
-  const photoStyle = template.canvas?.photo || null;
-  const contentRect = { x: g.left, y: g.top, width: g.contentW, height: g.contentH };
-  drawCanvasBackground(ctx, template.canvas?.bg, {
-    W: canvas.width, H: canvas.height, source: photo, contentRect, short: g.short, photoStyle,
-    userPadPx: {
-      top: userPad.top * g.short, right: userPad.right * g.short,
-      bottom: userPad.bottom * g.short, left: userPad.left * g.short,
-    },
-  });
   const mockup = template.canvas?.mockup;
   const asset = mockup ? mockupById(mockup.id) : null;
-  if (asset) drawMockup(ctx, { asset, spec: mockup, contentRect, photo, image: mockupImageIfLoaded(mockup.id) });
-  if (!asset || !mockupHidesPhoto(mockup)) {
-    drawPhotoShadow(ctx, contentRect, photoStyle, g.short);
-    ctx.save();
-    clipToPhoto(ctx, contentRect, photoStyle, g.short);
-    ctx.drawImage(photo, g.left, g.top, g.contentW, g.contentH);
-    ctx.restore();
-  }
+  composeArtboard(ctx, {
+    W: canvas.width, H: canvas.height,
+    contentRect: { x: g.left, y: g.top, width: g.contentW, height: g.contentH }, short: g.short, photo,
+    bg: template.canvas?.bg, photoStyle: template.canvas?.photo || null,
+    mockup: asset && { asset, spec: mockup, image: mockupImageIfLoaded(mockup.id) },
+  });
   const images = new Map(stickerImages);
   const layers = layersFromTemplate(template, {
     geom: g, exif, profile, measure,

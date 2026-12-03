@@ -58,7 +58,6 @@ export default function TextPanel({
   onLayersChange,
   onLayersCoalesced,
   onSelectionChange,
-  onApply,
   onReset,
   onUndo,
   onRedo,
@@ -113,13 +112,18 @@ export default function TextPanel({
   canvasPhoto,
   onCanvasPhoto,
   onCanvasPhotoCommit,
+  // The colours the photo lends a background, as the swatch shows them, and a
+  // function that gives them as they are at that moment.
   bgPalette,
+  bgPaletteNow,
   // The camera the photo plays back on (null: none), the quarter turn it has
   // on this photo, and a change to it.
   canvasMockup = null,
   mockupRotation = 0,
   mockupMissing = null,
   onCanvasMockup,
+  // What the sizes on this panel are shown against (imageMath.displayScale).
+  styleBasis = 1,
 }) {
   const { t } = useTranslation("editor");
   const frameMode = mode === "frame";
@@ -167,17 +171,18 @@ export default function TextPanel({
   // rather than the built-in default (utils/prefs.js). Selecting a layer
   // alone changes nothing, and frame text, with a look of its own, is left
   // out. Undo/redo of a style counts: what is on screen is what was chosen.
+  // Another crop or margin does not: the same look, in other numbers.
   const styleSource = !frameMode && currentIsText && !isFrameLayer(current) ? current : null;
   const styleSourceId = styleSource?.id ?? null;
   const styleJson = styleSource ? JSON.stringify(pickTextStyle(styleSource)) : null;
   const lastStyleRef = useRef(null);
   useEffect(() => {
     const prev = lastStyleRef.current;
-    lastStyleRef.current = styleSourceId ? { id: styleSourceId, json: styleJson } : null;
-    if (styleSourceId && prev?.id === styleSourceId && prev.json !== styleJson) {
+    lastStyleRef.current = styleSourceId ? { id: styleSourceId, json: styleJson, basis: styleBasis } : null;
+    if (styleSourceId && prev?.id === styleSourceId && prev.basis === styleBasis && prev.json !== styleJson) {
       writePref(TEXT_STYLE_PREF, JSON.parse(styleJson));
     }
-  }, [styleSourceId, styleJson]);
+  }, [styleSourceId, styleJson, styleBasis]);
   // A remembered system font may have been uninstalled since: list what is
   // installed now, so "+ Text" can tell.
   useEffect(() => {
@@ -197,7 +202,7 @@ export default function TextPanel({
   const [tokenMissing, setTokenMissing] = useState(null);
   const addFrameInfo = async (key) => {
     const added = await onAddFrameInfo?.(key, TOKEN_SOURCES[key]);
-    setTokenMissing(added ? null : key);
+    setTokenMissing(added === false ? key : null);
   };
 
   // The layer source whose picker is open (features/index.js `layerSources`), or null.
@@ -336,7 +341,7 @@ export default function TextPanel({
                 aspect={canvasAspect} onAspect={onCanvasAspect}
                 // On a camera's display the photo has the display's corners.
                 photo={canvasPhoto} onPhoto={canvasMockup && mockupHidesPhoto(canvasMockup) ? undefined : onCanvasPhoto} onPhotoCommit={onCanvasPhotoCommit}
-                palette={bgPalette}
+                palette={bgPalette} paletteNow={bgPaletteNow}
               />
             </Section>
             <Section label={t("frame.add")}>
@@ -727,13 +732,6 @@ export default function TextPanel({
         <FooterButton icon={RotateCcw} label={t("text.reset")} onClick={onReset} />
         <FooterButton icon={Undo2} onClick={onUndo} disabled={!canUndo} />
         <FooterButton icon={Redo2} onClick={onRedo} disabled={!canRedo} />
-        <button
-          type="button"
-          className="ml-auto flex h-[30px] items-center gap-1.5 rounded-md bg-[rgb(var(--accent-color))] px-4 text-[11px] font-semibold text-accentInk transition-all hover:brightness-110"
-          onClick={onApply}
-        >
-          {t("overlay.apply")}
-        </button>
       </div>
     </>
   );

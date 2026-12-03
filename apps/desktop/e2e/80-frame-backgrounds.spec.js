@@ -19,6 +19,10 @@ const BLUE = [40, 90, 200], ORANGE = [210, 120, 30];
 const FIX = path.join(__dirname, "fixtures", "frame-backgrounds-1600.jpg");
 // One blue all over: photo colours must still make a gradient of it.
 const FIX_FLAT = path.join(__dirname, "fixtures", "frame-backgrounds-flat.jpg");
+// A big grey photo, a little blue at the top and a little brown below, under
+// heavy noise: its colours must not depend on the size they are read at.
+const FIX_NOISY = path.join(__dirname, "fixtures", "frame-backgrounds-noisy.jpg");
+const NOISY_W = 4400, NOISY_H = 2800; // the preview is 2200 wide
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-frame-bg-"));
 const SHOTS = path.join(__dirname, "..", "test-results", "frame-backgrounds");
 
@@ -34,6 +38,15 @@ async function makeFixture() {
   await sharp(raw, { raw: { width: SRC_W, height: SRC_H, channels: 3 } }).jpeg({ quality: 95 }).toFile(FIX);
   await sharp({ create: { width: 1200, height: 800, channels: 3, background: { r: BLUE[0], g: BLUE[1], b: BLUE[2] } } })
     .jpeg({ quality: 95 }).toFile(FIX_FLAT);
+  const noisy = Buffer.alloc(NOISY_W * NOISY_H * 3);
+  let seed = 7; // the same noise every run
+  for (let i = 0; i < noisy.length; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const c = i < noisy.length / 2 ? [110, 120, 150] : [150, 125, 105];
+    noisy[i] = c[i % 3] + (seed / 2 ** 32 - 0.5) * 160;
+  }
+  await sharp(noisy, { raw: { width: NOISY_W, height: NOISY_H, channels: 3 } })
+    .jpeg({ quality: 90, chromaSubsampling: "4:4:4" }).toFile(FIX_NOISY);
 }
 
 async function readPixels(file) {
@@ -62,7 +75,7 @@ test.describe("Frame backgrounds made from the photo", () => {
   test.afterAll(async () => {
     await closeApp(app, userDataDir);
     fs.rmSync(tmp, { recursive: true, force: true });
-    try { fs.rmSync(FIX, { force: true }); fs.rmSync(FIX_FLAT, { force: true }); } catch { /* ignore */ }
+    try { for (const f of [FIX, FIX_FLAT, FIX_NOISY]) fs.rmSync(f, { force: true }); } catch { /* ignore */ }
   });
 
   const state = () => window.evaluate(() => window.__afterframeTest.getState());
@@ -218,6 +231,34 @@ test.describe("Frame backgrounds made from the photo", () => {
     expect(top[2]).toBeGreaterThan(top[0] + 40);
     expect(bottom[2]).toBeGreaterThan(bottom[0] + 40);
     expect(lum(top) - lum(bottom)).toBeGreaterThan(25);
+  });
+
+  test("photo colours on a big noisy photo: the preview shows the colours the file gets", async () => {
+    await window.evaluate(() => window.__afterframeTest.closeEditor());
+    await window.evaluate((p) => window.__afterframeTest.openEditor(p), FIX_NOISY);
+    await waitForEditor(window, { preview: true });
+    await window.evaluate(() => window.__afterframeTest.setTool("frame"));
+    await window.locator('[data-bg-mode="palette"]').click();
+    await expect.poll(async () => (await state()).canvasBg?.mode).toBe("palette");
+    const preview = window.locator('canvas[data-frame-background="palette"]');
+    await expect(preview).toBeVisible();
+    // The middle of a row, 1% in from the top and from the bottom.
+    const shown = await preview.evaluate((canvas) => {
+      const c = document.createElement("canvas");
+      c.width = canvas.width;
+      c.height = canvas.height;
+      const x = c.getContext("2d", { willReadFrequently: true });
+      x.drawImage(canvas, 0, 0);
+      return [0.01, 0.99].map((t) => [...x.getImageData(Math.round(c.width / 2), Math.round(c.height * t), 1, 1).data].slice(0, 3));
+    });
+
+    const { info, at } = await readPixels(await saveTo("noisy-palette.jpg"));
+    expect(info.width).toBe(NOISY_W + Math.round(2 * 0.08 * NOISY_H));
+    [0.01, 0.99].forEach((t, i) => {
+      const saved = at(info.width / 2, info.height * t);
+      saved.forEach((v, c) => expect(Math.abs(v - shown[i][c]), `${shown[i]} in the preview, ${saved} in the file`).toBeLessThan(8));
+    });
+    await clearToasts(); // one more save than before: not over the next test's controls
   });
 
   test("a ratio picked before the blur still gets the blur its margin", async () => {

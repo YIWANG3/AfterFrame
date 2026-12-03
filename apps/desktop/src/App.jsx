@@ -451,7 +451,7 @@ export default function App() {
   // routes through onMenuAction). The native menu items send IPC actions so
   // ⌘A / Delete / Copy can be resolved against the live React selection.
 
-  // Assets the Edit menu acts on: the multi-selection, else the primary one.
+  // The multi-selection, else the primary one.
   const targetAssetIds = () => {
     if (selectedIds.length) return selectedIds;
     if (workspace.selectedAssetId) return [workspace.selectedAssetId];
@@ -465,15 +465,16 @@ export default function App() {
     return true;
   };
 
-  // What ⌘C / Edit › Copy copies: in the lightbox the photo on screen, else
-  // the selection. (A RAW pair is one item; a merged RAW+JPG pair copies
-  // both files.)
-  const copyTargetIds = () => (lightboxOpen && workspace.selectedAssetId ? [workspace.selectedAssetId] : targetAssetIds());
+  // What copying and removing (⌘C, ⌫, Edit › Copy and Delete) act on: in the
+  // lightbox the photo on screen, not the others selected behind it; else the
+  // selection. (A RAW pair is one item; a merged RAW+JPG pair copies both
+  // files.)
+  const shownTargetIds = () => (lightboxOpen && workspace.selectedAssetId ? [workspace.selectedAssetId] : targetAssetIds());
 
-  // What the Trash shortcut and Edit › Move to Trash act on: as Copy does, and
+  // What the Trash shortcut and Edit › Move to Trash act on: the same, and
   // only photos of the grid, whose files are known (the Inspector can show one
   // that isn't in it: a version the search leaves out).
-  const trashTargetIds = () => (api.can("fileSystem") ? copyTargetIds().filter((id) => itemById.has(id)) : []);
+  const trashTargetIds = () => (api.can("fileSystem") ? shownTargetIds().filter((id) => itemById.has(id)) : []);
 
   // The photos as files on the clipboard — what Finder's Copy does: ⌘V in
   // Finder makes copies, WeChat / Notes get the file. Files the catalog knows
@@ -521,7 +522,7 @@ export default function App() {
       selectAllAssets();
     } else if (action === "edit:delete") {
       if (editable || editorItem || viewMode !== "assets") return;
-      void deleteAssets(targetAssetIds());
+      void deleteAssets(shownTargetIds());
     } else if (action === "edit:trash") {
       if (editable || viewMode !== "assets") return;
       // Not from under the editor, a dialog or anything else open over the photos.
@@ -552,7 +553,7 @@ export default function App() {
       const text = pageSelection();
       if (text) { void api.copyText(text); return; }
       if (viewMode !== "assets") return;
-      void copyAssets(copyTargetIds());
+      void copyAssets(shownTargetIds());
     } else if (action === "edit:copy-path") {
       void copyAssetField(targetAssetIds(), "path");
     } else if (action === "edit:copy-name") {
@@ -1313,7 +1314,7 @@ export default function App() {
         revealSelected();
         return true;
       case "photo.delete": {
-        const ids = targetAssetIds();
+        const ids = shownTargetIds();
         if (!ids.length) return false;
         void deleteAssets(ids);
         return true;
@@ -1427,7 +1428,7 @@ export default function App() {
     // fire a second time; with nothing to copy the key is left to the menu,
     // which copies selected text. The web build has no file clipboard.
     if (isBinding(event, "Mod+KeyC")) {
-      const ids = copyTargetIds();
+      const ids = shownTargetIds();
       if (!ids.length || !api.can("fileSystem")) return;
       event.preventDefault();
       void copyAssets(ids);

@@ -7,16 +7,16 @@
 // Frozen on purpose: HOST_KEYS below is the whole surface a module can rely
 // on, and the public plugin API will be a subset of it. The one mutable part
 // is `services`, where the modules that return an api (watcher, annotation,
-// people, saveFile, mcp) hang it for the modules registered after them — see
-// createServices. A module needing something not listed here adds it to
-// HOST_KEYS and to main.js, not to the object it was handed.
+// people, renditionInfo, saveFile, mcp) hang it for the modules registered
+// after them — see createServices. A module needing something not listed here
+// adds it to HOST_KEYS and to main.js, not to the object it was handed.
 
 // Grouped as main.js builds them. Primitives and functions are flat (the
 // modules destructure them by name, as they always did); objects that one
 // factory already returns (catalog, tasks, tokens, media, …) stay whole.
 const HOST_KEYS = [
   // Electron
-  "app", "ipcMain", "dialog", "shell", "BrowserWindow", "nativeImage", "clipboard", "sharp",
+  "app", "ipcMain", "dialog", "shell", "BrowserWindow", "nativeImage", "clipboard", "sharedTexture", "sharp",
   // Environment
   "platform", "isPackaged", "rootDir", "resourcesPath", "nativeBin", "sidecarSrc", "getUserDataPath", "t",
   // Settings files (./settingsStore.js)
@@ -37,7 +37,7 @@ const HOST_KEYS = [
 // The apis a register() returns that others consume, in registration order.
 // Each is null until its module registered; a consumer registered earlier
 // (createTaskStarters needing people) reads it lazily at call time.
-const SERVICE_NAMES = ["watcher", "annotation", "people", "pipeline", "saveFile", "mcp"];
+const SERVICE_NAMES = ["watcher", "annotation", "people", "pipeline", "renditionInfo", "saveFile", "mcp"];
 
 function createServices(names = SERVICE_NAMES) {
   const services = {
