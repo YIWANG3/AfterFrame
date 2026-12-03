@@ -22,9 +22,9 @@ const MIN_SELECTION = 0.02;
 // A selection ({ cx, cy, w, h }, selection.js) is of one picture held one way:
 // another photo, the same one loaded again (a RAW's other render, the editor
 // reopened) and a turn, a mirror or another angle each end it and the drag
-// under way. The crop box and the wheel do not: what is in the selection stays
-// the same. It is compared while rendering, so that no frame shows the old box
-// on the new picture. An undo does not bring it back.
+// under way. The crop box does not: what is in the selection stays the same. It is
+// compared while rendering, so that no frame shows the old box on the new picture.
+// An undo does not bring it back.
 export function useStickerTool({ itemKey = null, source = null, previewSource = null, geometry = null }) {
   const turned = useMemo(() => geometry && selectionKey(geometry), [geometry]);
   const [held, setHeld] = useState({ itemKey, source, turned, region: null, drag: null });

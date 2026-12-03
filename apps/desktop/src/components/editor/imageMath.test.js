@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { createCenteredCrop } from "./cropMath";
 import {
-  aspectRatioOf, CANVAS_ASPECTS, canvasShapeEquals, clampImagePlacement, displayScale, fitViewTransformToStage,
-  foldDisplayEdits, getBasePlacement, getContentDims, getImageRect, getNormalizedCrop, getOutputDimensions, getOutputView,
-  getStageBounds, IDENTITY_VIEW_TRANSFORM, layersFromDisplay, layersToDisplay, outputShapeEquals, padEquals,
-  resolveCanvasPad, transformOutputView,
+  aspectRatioOf, CANVAS_ASPECTS, canvasShapeEquals, displayScale, fitViewTransformToStage, foldDisplayEdits,
+  getBasePlacement, getContentDims, getNormalizedCrop, getOutputDimensions, getStageBounds, IDENTITY_VIEW_TRANSFORM,
+  layersFromDisplay, layersToDisplay, outputShapeEquals, padEquals, resolveCanvasPad, transformOutputView,
 } from "./imageMath";
 import { LAYER_SIZE_FIELDS } from "./layerSizeFields";
 import { contentRect } from "./render/renderContent";
+import { aspectCrop, panCrop, straighten, zoomCrop } from "./state/cropGestures";
+import { BASE_STATE } from "./state/editorStateModel";
+import { placeEdit } from "./state/editorView";
 
 // 2000×1000, cropped to 1200×600: the composed output with these margins is
 // 1200 + 0.4 × 600 = 1440 px wide, so a stored size is 2000 / 1440 as big there.
@@ -218,20 +220,16 @@ describe("folding an edit made on the shown layers into the stored ones", () => 
 describe("the crop box as fractions of the photo", () => {
   const photo = { width: 3000, height: 1000 };
   const placement = getBasePlacement({ width: 1440, height: 900 }, photo);
-  const full = getImageRect({ imageZoom: 1, imageOffsetX: 0, imageOffsetY: 0 }, photo, placement);
 
   // What the crop tool makes of a box `width` × `height` (shares of the photo's
   // height), the photo turned by `freeAngle`, pushed by (dx, dy) screen pixels
   // and its scale slider at the minimum, or at `zoom`.
-  function boxOf({ width, height, freeAngle, dx = 0, dy = 0, zoom = 0 }) {
-    const w = width * full.height;
-    const h = height * full.height;
-    const cropRect = { x: placement.centerX - w / 2, y: placement.centerY - h / 2, width: w, height: h };
-    const state = clampImagePlacement(
-      { cropRect, freeAngle, imageZoom: zoom, imageOffsetX: dx, imageOffsetY: dy }, photo, placement,
-    );
-    const imageRect = getImageRect(state, photo, placement);
-    return { state, imageRect, box: getNormalizedCrop(state, imageRect) };
+  function boxOf({ width, height, freeAngle, dx = 0, dy = 0, zoom = 0 }, of = photo) {
+    const short = Math.min(of.width, of.height);
+    const upright = { crop: { cx: 0.5, cy: 0.5, w: (width * short) / of.width, h: (height * short) / of.height }, zoom: 1, angle: 0 };
+    const { crop } = panCrop(zoomCrop(straighten(upright, freeAngle, of), zoom, of), dx, dy, of, placement);
+    const state = { crop, freeAngle };
+    return { ...placeEdit(state, 1, of, placement), box: getNormalizedCrop(state) };
   }
 
   function expectBox(box, expected) {
@@ -239,23 +237,16 @@ describe("the crop box as fractions of the photo", () => {
   }
 
   it("a straightened photo's narrow box keeps its whole length", () => {
-    // Full height × 1:5 at 45°: 234 × 1170 pixels of a photo 1000 high.
+    // Full height × 1:5 at 45°: 235 × 1175 pixels of a photo 1000 high.
     // electron/ipc/saveFile.test.js saves this very box.
     const { box } = boxOf({ width: 0.2, height: 1, freeAngle: 45, dx: 150 });
-    expectBox(box, { x: 0.274353, y: -0.084856, width: 0.077981, height: 1.169712 });
+    expectBox(box, { x: 0.273338, y: -0.087488, width: 0.078332, height: 1.174976 });
     expect(box.y + box.height / 2).toBeCloseTo(0.5, 9); // as much past the top as past the bottom
   });
 
   it("the same for a flat box on an upright photo, whichever way it is turned", () => {
-    const upright = { width: 1000, height: 3000 };
-    const at = getBasePlacement({ width: 1440, height: 900 }, upright);
-    const rect = getImageRect({ imageZoom: 1, imageOffsetX: 0, imageOffsetY: 0 }, upright, at);
-    const cropRect = { x: rect.x, y: at.centerY - rect.width / 10, width: rect.width, height: rect.width / 5 };
     for (const freeAngle of [45, -45]) {
-      const state = clampImagePlacement(
-        { cropRect, freeAngle, imageZoom: 0, imageOffsetX: 0, imageOffsetY: 0 }, upright, at,
-      );
-      const box = getNormalizedCrop(state, getImageRect(state, upright, at));
+      const { box } = boxOf({ width: 1, height: 0.2, freeAngle }, { width: 1000, height: 3000 });
       expect(box.width, `${freeAngle}°`).toBeGreaterThan(1.1);
       expect(box.x, `${freeAngle}°`).toBeCloseTo((1 - box.width) / 2, 9);
     }
@@ -264,40 +255,32 @@ describe("the crop box as fractions of the photo", () => {
   it("a straightened box past one edge of the photo stays where it is", () => {
     // Shorter than the photo, the photo pushed down until the turned box
     // touches its top: the upright box starts above it.
-    const { box, state, imageRect } = boxOf({ width: 0.1, height: 0.8, freeAngle: 45, dy: 400, zoom: 1 });
+    const { box, cropRect, imageRect } = boxOf({ width: 0.1, height: 0.8, freeAngle: 45, dy: 400, zoom: 1 });
     expect(box.y).toBeLessThan(-0.05);
     expect(box.height).toBeCloseTo(0.8, 9);
-    expect(imageRect.y + box.y * imageRect.height).toBeCloseTo(state.cropRect.y, 9);
+    expect(imageRect.y + box.y * imageRect.height).toBeCloseTo(cropRect.y, 9);
   });
 
   it("the same for a panorama's whole crop, panned to its left end", () => {
     // No handle touched: the box is the photo's own shape, and long enough to
     // start before the photo does.
-    const { box, state, imageRect } = boxOf({ width: 3, height: 1, freeAngle: 45, dx: 1e4 });
+    const { box, cropRect, imageRect } = boxOf({ width: 3, height: 1, freeAngle: 45, dx: 1e4 });
     expect(box.x).toBeLessThan(-0.009);
     expect(box.width).toBeLessThan(1);
-    expect(imageRect.x + box.x * imageRect.width).toBeCloseTo(state.cropRect.x, 9);
+    expect(imageRect.x + box.x * imageRect.width).toBeCloseTo(cropRect.x, 9);
   });
 
   it("keeps a box reaching past the photo (a free angle) unclamped, as the crop is cut", () => {
-    const imageRect = { x: 100, y: 100, width: 100, height: 100 };
-    const cropRect = { x: 80, y: 90, width: 140, height: 120 };
-    expect(getNormalizedCrop({ cropRect, freeAngle: 10 }, imageRect)).toEqual({ x: -0.2, y: -0.1, width: 1.4, height: 1.2 });
-    expect(getNormalizedCrop({ cropRect, freeAngle: -0.1 }, imageRect)).toEqual({ x: -0.2, y: -0.1, width: 1.4, height: 1.2 });
+    const crop = { cx: 0.5, cy: 0.5, w: 1.5, h: 1.25 };
+    for (const freeAngle of [10, -0.1]) {
+      expect(getNormalizedCrop({ crop, freeAngle })).toEqual({ x: -0.25, y: -0.125, width: 1.5, height: 1.25 });
+    }
   });
 
   it("without an angle the box stays inside the photo", () => {
-    const imageRect = { x: 100, y: 100, width: 100, height: 100 };
-    const cropRect = { x: 80, y: 90, width: 140, height: 120 };
-    expect(getNormalizedCrop({ cropRect, freeAngle: 0 }, imageRect)).toEqual({ x: 0, y: 0, width: 1, height: 1 });
-    expect(getNormalizedCrop({ cropRect }, imageRect)).toEqual({ x: 0, y: 0, width: 1, height: 1 });
-    expect(getNormalizedCrop({ cropRect: { x: 120, y: 110, width: 50, height: 40 } }, imageRect))
-      .toEqual({ x: 0.2, y: 0.1, width: 0.5, height: 0.4 });
-  });
-
-  it("no crop box, no fractions", () => {
-    expect(getNormalizedCrop({ cropRect: null, freeAngle: 5 }, { x: 0, y: 0, width: 1, height: 1 })).toBe(null);
-    expect(getNormalizedCrop({ cropRect: { x: 0, y: 0, width: 1, height: 1 }, freeAngle: 5 }, null)).toBe(null);
+    expect(getNormalizedCrop({ crop: { cx: 0.5, cy: 0.5, w: 1.5, h: 1.25 }, freeAngle: 0 })).toEqual({ x: 0, y: 0, width: 1, height: 1 });
+    expect(getNormalizedCrop({ crop: { cx: 0.375, cy: 0.5, w: 0.25, h: 0.5 }, freeAngle: 0 }))
+      .toEqual({ x: 0.25, y: 0.25, width: 0.25, height: 0.5 });
   });
 });
 
@@ -310,25 +293,15 @@ describe("the output", () => {
 
   function opened(preview, viewport, box = { x: 0, y: 0, width: 1, height: 1 }, canvas = NO_CANVAS) {
     const placement = getBasePlacement(viewport, preview);
-    const whole = getImageRect({ imageZoom: 1, imageOffsetX: 0, imageOffsetY: 0 }, preview, placement);
-    const width = box.width * whole.width;
-    const height = box.height * whole.height;
-    // As the crop tool leaves it: the box in the middle, the photo moved under it.
-    const state = {
-      canvas, imageZoom: 1,
-      imageOffsetX: (0.5 - box.x - box.width / 2) * whole.width,
-      imageOffsetY: (0.5 - box.y - box.height / 2) * whole.height,
-      cropRect: { x: placement.centerX - width / 2, y: placement.centerY - height / 2, width, height },
-    };
-    const imageRect = getImageRect(state, preview, placement);
-    const crop = getNormalizedCrop(state, imageRect);
-    return { state, placement, imageRect, crop, view: getOutputView(state, preview, crop, imageRect) };
+    const crop = { cx: box.x + box.width / 2, cy: box.y + box.height / 2, w: box.width, h: box.height };
+    const { outputView: view, ...on } = placeEdit({ crop, freeAngle: 0, canvas }, 1, preview, placement);
+    return { ...on, placement, view };
   }
 
   it("without margins is the crop box, on the photo", () => {
-    const { state, imageRect, view } = opened(photo, VIEWPORTS[0], { x: 0, y: 0, width: 0.5, height: 1 });
-    expect(view.rect).toEqual(state.cropRect);
-    expect(view.contentRect).toEqual(state.cropRect);
+    const { cropRect, imageRect, view } = opened(photo, VIEWPORTS[0], { x: 0, y: 0, width: 0.5, height: 1 });
+    expect(view.rect).toEqual(cropRect);
+    expect(view.contentRect).toEqual(cropRect);
     expect(view.photoRect).toEqual(imageRect);
     expect(view.photoRect.width).toBeCloseTo(2 * view.rect.width, 9);
     expect(view.photoRect.x).toBeCloseTo(view.rect.x, 9);
@@ -443,31 +416,31 @@ describe("the output", () => {
 // state/editorView.js).
 describe("outputs of one shape", () => {
   const base = {
-    quarterTurns: 0, imageZoom: 1, cropRect: { x: 10, y: 10, width: 600, height: 400 },
+    quarterTurns: 0, crop: { cx: 0.4, cy: 0.5, w: 0.6, h: 0.4 },
     canvas: { pad: { top: 0, right: 0, bottom: 0, left: 0 }, aspect: null, mockup: null },
   };
-  const box = (width, height) => ({ ...base.cropRect, width, height });
   const same = (patch) => outputShapeEquals(base, { ...base, ...patch });
+  const box = (w, h) => same({ crop: { ...base.crop, w, h } });
 
-  it("where the box is, and how far the crop tool is zoomed in, do not count", () => {
+  it("where the box is, its angle and what is done to the photo do not count", () => {
     expect(same({})).toBe(true);
-    expect(same({ imageOffsetX: 120, imageOffsetY: -40, flipX: true, lut: { id: "a" } })).toBe(true);
-    expect(same({ cropRect: { ...base.cropRect, x: 300 } })).toBe(true);
-    expect(same({ imageZoom: 2.5, cropRect: box(1500, 1000) })).toBe(true);
+    expect(same({ flipX: true, freeAngle: 4, lut: { id: "a" } })).toBe(true);
+    expect(same({ crop: { ...base.crop, cx: 0.7, cy: 0.3 } })).toBe(true);
   });
 
   it("a smaller crop, or another ratio, does", () => {
-    expect(same({ cropRect: box(300, 400) })).toBe(false);
-    expect(same({ cropRect: box(600, 300) })).toBe(false);
-    expect(same({ cropRect: box(400, 400) })).toBe(false);
-    expect(same({ imageZoom: 2 })).toBe(false); // the same box over half the photo
-    expect(same({ cropRect: null })).toBe(false);
-    expect(outputShapeEquals({ ...base, cropRect: null }, { ...base, cropRect: null })).toBe(true);
+    for (const [w, h] of [[0.3, 0.4], [0.6, 0.3], [0.4, 0.4], [0.3, 0.2]]) expect(box(w, h)).toBe(false);
   });
 
-  it("what a notch of the wheel does to a straightened photo's crop does not", () => {
-    expect(same({ cropRect: box(600 * 1.0027, 400 * 1.0027) })).toBe(true);
-    expect(same({ cropRect: box(600 * 1.006, 400 * 1.006) })).toBe(false);
+  it("one that is off by less than half a percent does not", () => {
+    expect(box(0.6 * 1.0027, 0.4 * 1.0027)).toBe(true);
+    expect(box(0.6 * 1.006, 0.4 * 1.006)).toBe(false);
+    // A preview of 2200×1467, as a camera's 3:2 comes out: 3:2 is 1466.67 of it high.
+    const photo = { width: 2200, height: 1467 };
+    const whole = { ...base, crop: BASE_STATE.crop };
+    const { crop } = aspectCrop({ crop: whole.crop, zoom: 1, angle: 0 }, "3:2", photo);
+    expect(crop).not.toEqual(whole.crop);
+    expect(outputShapeEquals(whole, { ...whole, crop })).toBe(true);
   });
 
   it("a turn onto its side does, half a turn does not", () => {

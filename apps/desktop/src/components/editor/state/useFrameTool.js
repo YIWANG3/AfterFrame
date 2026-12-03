@@ -311,9 +311,9 @@ export function useFrameTool({ active, item, transformedPreview, normalizedCrop,
     if (prev && prev.key === key && prev.logos === logos
       && prev.userTemplates === userTemplates && prev.profile === profile) return;
     let alive = true;
-    // Debounce: the wheel changes a straightened photo's crop with every tick;
+    // Debounce: an undo or redo, or the LUT, can change the photo again at once;
     // without this a full-size cut + per-template renderFrame + JPEG encode
-    // ran on each one. Coalesce to the last settled crop (review F9).
+    // ran on each change. Coalesce to the last settled one (review F9).
     const timer = setTimeout(() => {
     (async () => {
       await ensureFrameFontsLoaded(); // measure against Outfit, not a fallback

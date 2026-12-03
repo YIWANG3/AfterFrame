@@ -47,13 +47,12 @@ async function stable(page, read) {
 }
 
 // Zooms by each gesture from a reset view and returns the factors.
-async function zoomFactors(page, { point, read, reset, settled = async () => {} }) {
+async function zoomFactors(page, { point, read, reset }) {
   const factors = {};
   for (const [key, events] of Object.entries({ notch: NOTCH, trackpad: TRACKPAD, pinch: PINCH })) {
     await reset();
     const before = await stable(page, read);
     await feed(page, await point(), events);
-    await settled();
     await expect.poll(read).not.toBe(before);
     factors[key] = (await stable(page, read)) / before;
   }
@@ -161,7 +160,7 @@ test("editor: the workspace zooms by the same rule", async () => {
     await waitForEditor(w, { preview: true });
     await w.evaluate(() => window.__afterframeTest.setTool("crop"));
     const viewport = w.locator("[data-editor-viewport='true']");
-    const base = (await state()).imageZoom;
+    const { imageZoom: base, crop, historyLength } = await state();
     const factors = await zoomFactors(w, {
       point: async () => {
         const b = await viewport.boundingBox();
@@ -169,21 +168,20 @@ test("editor: the workspace zooms by the same rule", async () => {
         return { x: b.x + r.x + r.width / 2, y: b.y + r.y + r.height / 2 };
       },
       read: async () => (await state()).imageZoom,
-      // A gesture becomes a history entry 160 ms after its last event. A slow
-      // machine can pause that long mid-gesture and make it two, so undo until
-      // the zoom is back.
-      settled: () => w.waitForTimeout(300),
+      // The zoom is the view's: no undo takes it back.
       reset: async () => {
-        for (let i = 0; i < 5 && Math.abs((await state()).imageZoom - base) >= 1e-9; i += 1) {
-          await w.evaluate(() => window.__afterframeTest.undo());
-          await w.waitForTimeout(50);
-        }
-        expect((await state()).imageZoom).toBeCloseTo(base, 9);
+        await w.evaluate((zoom) => window.__afterframeTest.setView({ zoom }), base);
+        await w.evaluate(() => window.__afterframeTest.waitForRender());
+        expect((await state()).imageZoom).toBe(base);
       },
     });
     expect(factors.notch).toBeCloseTo(EXPECTED.notch, 3);
     expect(factors.trackpad).toBeCloseTo(EXPECTED.trackpad, 3);
     expect(factors.pinch).toBeCloseTo(EXPECTED.pinch, 3);
+    // Not an edit, nor a step: a pan by the wheel is one 160 ms after its last event.
+    await w.waitForTimeout(300);
+    const after = await state();
+    expect([after.crop, after.historyLength]).toEqual([crop, historyLength]);
   } finally {
     await closeApp(ctx.app, ctx.userDataDir);
   }

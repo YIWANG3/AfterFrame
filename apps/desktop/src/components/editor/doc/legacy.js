@@ -37,7 +37,8 @@ const SCRIM_ID = "scrim";
  *   layers: v1, the whole array
  *   depth: null | { feather, modelKey }, of the depth the photo has
  * @param {object} options
- *   normalizedCrop: imageMath.getNormalizedCrop of the state; null is all of it
+ *   normalizedCrop: the crop's corner and size (imageMath.getNormalizedCrop), or
+ *     null for all of the photo; without it the crop is the state's own
  *   s1: the photo's size { w, h }, of the full-size source: the preview's is
  *     rounded, and its shape would be the document's
  *   source: what else of the document's source is known
@@ -145,8 +146,8 @@ function finalParts(layers, { canvas, frames, docOf, blobs, env, layoutShort = I
  *   layout: resolveArtboard's. Without it only the transition's form can be read,
  *     at once: no template to lay out, no text to measure
  * @returns {{ state, normalizedCrop, layers, depth: { feather } }}
- *   state: BASE_STATE but for cropRect, the zoom and the offsets, which are
- *   screen pixels
+ *   state: all of BASE_STATE. normalizedCrop is its crop by the corner, null when
+ *   it is all of the photo
  */
 export function legacyFromDoc(doc, { s1, blobs, layout = null }) {
   const [board] = doc.artboards;
@@ -162,6 +163,7 @@ export function legacyFromDoc(doc, { s1, blobs, layout = null }) {
   return {
     state: {
       ...turns,
+      crop: { ...photo.geometry.crop },
       canvas: {
         pad: { ...board.size.pad },
         bg: fillToLegacy(board.fill),

@@ -154,10 +154,8 @@ test.describe("Golden: crop + transform", () => {
       }, [originalSize[0], targetHeight]);
       await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize()[1])).toBe(targetHeight);
       await expect.poll(async () => (await state(window)).imageRect.width).not.toBe(before.width);
-      // The photo rect and the full-photo crop move in separate renders
-      // after a resize; a save between them exports the crop measured
-      // against the old rect (CI once got 507 px of 512). Wait until the
-      // rendered crop hugs the new rect again.
+      // The photo and the crop are put in the new window in one render (in two,
+      // a save between them once gave 507 px of 512 on CI): the crop hugs it.
       await expect.poll(async () => {
         const s = await state(window);
         const r = s.imageRect;
@@ -168,8 +166,8 @@ test.describe("Golden: crop + transform", () => {
       await save(window, out("rot-resize.jpg"));
       const resized = await sharp(out("rot-resize.jpg")).metadata();
       expect([resized.width, resized.height]).toEqual([srcH, srcW]);
-      // History must use the NEW viewport too, not the stage pixels captured
-      // before resize (including a late initial ResizeObserver measurement).
+      // The steps too are the same in every window (and whenever the first
+      // ResizeObserver measurement came).
       await window.evaluate(() => window.__afterframeTest.undo());
       await expect.poll(async () => (await state(window)).quarterTurns).toBe(0);
       await save(window, out("resize-undo.jpg"));

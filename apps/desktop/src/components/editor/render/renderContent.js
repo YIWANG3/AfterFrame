@@ -21,7 +21,7 @@ const cropIn = (crop, W, H) => (crop
 
 /** The crop in the pixels of a W×H photo, or the whole photo without one. Rounded
  *  like the preview basis (getOutputDimensions/getContentDims), so both pipelines
- *  share pixels; but not from steady lengths, which only a zoom on screen needs. */
+ *  share pixels; but not from steady lengths, which only what is on screen needs. */
 export function contentRect(crop, W, H) {
   return wholePixels(cropIn(crop, W, H));
 }
@@ -30,8 +30,8 @@ export function contentRect(crop, W, H) {
  *  getContentDims gives (and contentRect, but for a length within a thousandth of half
  *  a pixel), and moved back by the pixel that rounding can put it past the right or the
  *  bottom edge, where the cut would end in a transparent line. With an angle it stays:
- *  the upright box of a straightened photo may reach past it. The same cut all through
- *  a zoom (steady), as a cut that is another is made anew. */
+ *  the upright box of a straightened photo may reach past it. The same cut of a crop
+ *  that is the same but for a rounding (steady), as a cut that is another is made anew. */
 export function previewCutRect(rect, W, H, freeAngle = 0) {
   const r = wholePixels({ x: steady(rect.x), y: steady(rect.y), width: steady(rect.width), height: steady(rect.height) });
   if (freeAngle) return r;

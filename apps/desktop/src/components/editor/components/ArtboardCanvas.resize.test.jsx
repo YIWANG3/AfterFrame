@@ -1,20 +1,18 @@
-// The window made another size in a frame: the artboard with the editor's own hooks
-// around it, the crop's remap into the new stage among them.
+// The window made another size in a frame: the artboard as the editor places it.
 
-import { act, StrictMode, useEffect, useMemo, useState } from "react";
+import { act, StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const composed = vi.hoisted(() => []);
 vi.mock("../render/composeArtboard", () => ({ composeArtboard: (ctx, options) => composed.push(options) }));
-vi.mock("../state/useViewportWheel", () => ({ useViewportWheel: () => ({ flushCommit() {}, cancelCommit() {} }) }));
 
-import { getBasePlacement, getContentDims, getImageRect, getNormalizedCrop, getOutputView, transformOutputView } from "../imageMath";
+import { getContentDims, transformOutputView } from "../imageMath";
 import { recorder } from "../render/testing/recordingContext";
 import { BASE_STATE } from "../state/editorStateModel";
 import { fitTransformFor } from "../state/editorView";
-import { useCropTool } from "../state/useCropTool";
-import { useEditorHistory } from "../state/useEditorHistory";
+import { useArtboardFit } from "../state/useArtboardFit";
+import { useEditorViewport } from "../state/useEditorViewport";
 import { usePlainPreview } from "../state/usePlainPreview";
 import ArtboardCanvas from "./ArtboardCanvas";
 
@@ -43,39 +41,39 @@ function stubDocument() {
 }
 
 const PAD = { top: 0.055, right: 0.055, bottom: 0.15, left: 0.055 };
-let editor;
-function Editor({ size, base }) {
-  const history = useEditorHistory();
-  const { editorState, editorStateRef, apply, record, rebaseHistory, layersRef, commitCurrent } = history;
-  const placement = useMemo(() => getBasePlacement(size, base), [size, base]);
-  const imageRect = getImageRect(editorState, base, placement);
-  const crop = getNormalizedCrop(editorState, imageRect);
-  const { cropPlaced } = useCropTool({
-    open: true, previewSource: base, transformedPreview: base, viewportSize: size, placement, imageRect, viewportRef: { current: null },
-    editorState, editorStateRef, pointFromClient: (x, y) => ({ x, y }), apply, record, commitCurrent, rebaseHistory, layersRef,
+let resized; // the stage's ResizeObserver
+function Editor({ size, base, state }) {
+  const { viewportRef, viewportSize, placement, normalizedCrop: crop, outputView } = useEditorViewport({
+    open: true, transformedPreview: base, editorState: state, kind: "artboard", cropZoom: 1,
   });
+  useEffect(() => resized([{ contentRect: size }]), [size]);
   const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
-  const fit = () => setView(fitTransformFor("artboard", editorStateRef.current, { transformedPreview: base, viewportSize: size, placement }));
-  useEffect(fit, [size]); // eslint-disable-line react-hooks/exhaustive-deps
+  useArtboardFit({
+    kind: "artboard", hasPicture: true, viewportSize, rotation: 0, editorState: state, editorStateRef: { current: state },
+    fit: (next) => setView(fitTransformFor("artboard", next, { transformedPreview: base, viewportSize, placement })),
+  });
   const plain = usePlainPreview({ open: true, base, gradeCurrent: true, crop, freeAngle: 0 });
-  editor = { apply, fit, placement };
-  if (!editorState.cropRect) return null;
-  const { rect, contentRect } = transformOutputView(getOutputView(editorState, base, crop, imageRect), view);
+  const shown = outputView && transformOutputView(outputView, view);
   return (
-    <ArtboardCanvas
-      rect={rect} contentRect={contentRect} contentDims={getContentDims(base, crop)} bg={{ color: "#fff" }} photoStyle={null}
-      mockup={null} plain={plain} hold={!cropPlaced} ref={null}
-    />
+    <div ref={viewportRef}>
+      {shown && (
+        <ArtboardCanvas
+          rect={shown.rect} contentRect={shown.contentRect} contentDims={getContentDims(base, crop)} bg={{ color: "#fff" }}
+          photoStyle={null} mockup={null} plain={plain} ref={null}
+        />
+      )}
+    </div>
   );
 }
 
 let root;
 let size;
 let base;
+let state;
 let strict;
 const show = (next) => {
   size = next;
-  const stage = <Editor size={size} base={base} />;
+  const stage = <Editor size={size} base={base} state={state} />;
   return act(async () => root.render(strict ? <StrictMode>{stage}</StrictMode> : stage));
 };
 const wait = (ms) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
@@ -85,6 +83,11 @@ beforeEach(() => {
   vi.useFakeTimers();
   composed.length = 0;
   root = createRoot(stubDocument());
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(run) { resized = run; }
+    observe() {}
+    disconnect() {}
+  });
   base = r.picture("base", 2200, 1467);
 });
 afterEach(async () => {
@@ -101,13 +104,11 @@ describe.each([["plain", false], ["StrictMode", true]])("a window dragged larger
     ["a part of it, smaller", [0.2, 0.2, 0.6, 0.6], -6],
   ])("draws the artboard once, at its new size, when it is still: %s", async (name, [x, y, width, height], by) => {
     strict = isStrict;
-    await show({ width: 1440, height: 900 });
-    const whole = getImageRect(BASE_STATE, base, editor.placement);
-    await act(async () => editor.apply({
+    state = {
       ...BASE_STATE, canvas: { ...BASE_STATE.canvas, pad: PAD },
-      cropRect: { x: whole.x + x * whole.width, y: whole.y + y * whole.height, width: width * whole.width, height: height * whole.height },
-    }));
-    await act(async () => editor.fit());
+      crop: { cx: x + width / 2, cy: y + height / 2, w: width, h: height },
+    };
+    await show({ width: 1440, height: 900 });
     await wait(1000);
     const [drawings, cutsMade] = [composed.length, cuts().length];
     expect(drawings).toBeGreaterThan(0);
