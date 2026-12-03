@@ -4,14 +4,15 @@
 
 import { env } from "node:process";
 import { describe, expect, it } from "vitest";
-import { deepFreeze, validateDoc, valueEquals } from "../../../../shared/editDocument.mjs";
+import { DEFAULT_FEATHER, deepFreeze, validateDoc, valueEquals } from "../../../../shared/editDocument.mjs";
 import { BASE_STATE, withGeometryOf } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { blobKeysOf } from "./blobStore";
-import { photoOf } from "./commands";
+import { featherOf, photoOf } from "./commands";
 import { createEditHistory } from "./editHistory";
 import { legacyFromDoc } from "./legacy";
 import { legacyHistory } from "./legacyHistory.reference";
+import { isBehindSubject } from "./legacyLayers";
 
 const S1 = { w: 6048, h: 4024 };
 // Other renditions of it: of its shape, nearly, and not at all.
@@ -166,6 +167,7 @@ function operations(chance, { model, history, view, photo }) {
   const commitLayers = (given) => both((h) => h.commitLayers(given));
   const copies = (given) => given.map((layer) => ({ ...layer }));
   const firstMoved = (given, by) => given.map((layer, i) => (i === 0 && layer.type !== "overlay" ? { ...layer, x: layer.x + by * 0.01 } : layer));
+  const soften = (feather = pick([DEFAULT_FEATHER, DEFAULT_FEATHER, 0, 0.2, 0.3])) => both((h) => h.setFeather(feather));
   const anyState = () => pick([states.margins, states.canvasAspect, ...states.slots]);
   // Another rendition's crop, of every step and of the baseline.
   const carry = (state) => ({ ...state, crop: { ...state.crop, cy: 0.5 + (state.crop.cy - 0.5) * 0.9, h: state.crop.h * 0.9 } });
@@ -186,6 +188,7 @@ function operations(chance, { model, history, view, photo }) {
       const signature = pick(["a", "b"]);
       both((h) => h.commitLayersCoalesced(given, signature));
     },
+    softened: () => soften(),
     waited: () => both((h) => h.flushLayerCommit()),
     drag() {
       const from = model.layers;
@@ -282,6 +285,19 @@ function operations(chance, { model, history, view, photo }) {
       applyLayers(from.map((layer) => (layer.type === "overlay" ? layer : { ...layer, zPosition: 0.2 })));
       applyLayers(copies(from));
       commit();
+    },
+    softenedAndBack() {
+      const { feather } = model;
+      for (const value of [0.11, 0.25, feather]) soften(value);
+      commit();
+    },
+    cleared: () => both((h) => h.clearLayers()),
+    // While it waits, layers go behind the subject or come in front again.
+    softenedInARun() {
+      soften();
+      if (random() < 0.5) applyLayers(edits.putBehind(model.layers));
+      if (random() < 0.5) soften();
+      if (random() < 0.3) carryAll();
     },
     // Layers there and back while the photo is, too.
     movedAndBackAtAnAngle() {
@@ -384,9 +400,9 @@ function operations(chance, { model, history, view, photo }) {
 // What leaves today's tools the same array of layers, and the same state.
 const SAME_LAYERS = new Set([
   "geometry", "ruler", "rulerBack", "pan", "zoomingDrag", "state", "liveState", "wheel", "commit", "reset", "unsaid", "splitMade", "splitDragged", "staleState",
-  "carried", "burst",
+  "carried", "burst", "softened", "softenedAndBack",
 ]);
-const SAME_STATE = new Set(["drag", "dragBack", "waited", "layers", "coalesced", "twoRuns", "staleLayers", "staleLive", "clearedAndBack", "behindAndBack"]);
+const SAME_STATE = new Set(["softened", "softenedAndBack", "cleared", "drag", "dragBack", "waited", "layers", "coalesced", "twoRuns", "staleLayers", "staleLive", "clearedAndBack", "behindAndBack"]);
 
 // ── The two beside each other ────────────────────────────────────────────────
 
@@ -411,6 +427,7 @@ function expectSame({ model, history, view, photo }, report, fail) {
   same("position", [history.index, history.steps.length], [model.index, model.entries.length]);
   same("layers", layers, model.layers);
   same("state", state, model.state);
+  same("softness", history.feather, model.feather);
   same("zoom", view.zoom, model.zoom);
   if (history.layers !== layers || history.state !== state) fail("read twice, it is another object");
 
@@ -421,6 +438,8 @@ function expectSame({ model, history, view, photo }, report, fail) {
   // As the whole conversion has it, the numbers of layers to their last digits.
   const whole = legacyFromDoc(live.doc, { s1: photo.s1, blobs: history.blobs });
   for (const slot of ["canvas", "split", "lut"]) same(`converted ${slot}`, whole.state[slot], state[slot]);
+  const needsMask = layers.some(isBehindSubject) || model.feather !== DEFAULT_FEATHER;
+  same("mask", photoOf(live.doc).masks, needsMask ? [{ id: "depth", kind: "depth", v: 1, feather: model.feather, model: null }] : []);
   layers.forEach((layer, i) => {
     for (const key of Object.keys(layer)) {
       if (typeof layer[key] === "number") report.furthest = Math.max(report.furthest, Math.abs(layer[key] - whole.layers[i][key]));
@@ -440,8 +459,12 @@ function expectSameSteps({ model, history }, fail) {
     if (found) fail(`${what}${found}`);
   };
   history.steps.forEach((step, i) => {
-    const { state, layers, zoom } = model.entries[i];
-    same(`step ${i}`, { state: history.stateOf(step), layers: history.layersOf(step), zoom: step.cropView.zoom }, { state, layers, zoom });
+    const { state, layers, feather, zoom } = model.entries[i];
+    same(
+      `step ${i}`,
+      { state: history.stateOf(step), layers: history.layersOf(step), feather: featherOf(step.doc), zoom: step.cropView.zoom },
+      { state, layers, feather, zoom },
+    );
   });
   same("baseline", history.stateOf(history.baseline), model.base);
 }

@@ -480,12 +480,13 @@ describe.each([["", false], [" in StrictMode", true]])("useSceneDepth%s", (_, st
     expect(host.result.error).toBe(null);
   });
 
-  it("keeps the softness and whether the map is shown from one photo to the next", async () => {
+  // How softly layers go behind something is each photo's own: it is in the document.
+  it("keeps whether the map is shown from one photo to the next", async () => {
     const host = await opened();
-    host.result.setFeather(0.2);
     host.result.setMapVisible(true);
     host.render(B);
-    expect(host.result).toMatchObject({ feather: 0.2, mapVisible: true });
+    expect(host.result.mapVisible).toBe(true);
+    expect(host.result).not.toHaveProperty("feather");
   });
 
   it("a picked model works on the photo there is when its dialog closes", async () => {

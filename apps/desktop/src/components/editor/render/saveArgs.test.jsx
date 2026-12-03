@@ -22,13 +22,16 @@ function stubDocument() {
 
 // As EditorOverlay has it.
 function Host() {
-  const { editorState, editorStateRef, layers, layersRef, ...edits } = useEditDocument(useEditorView());
+  const {
+    editorState, editorStateRef, layers, layersRef, depthFeather, depthFeatherRef, ...edits
+  } = useEditDocument(useEditorView());
   editor = {
     ...edits,
-    shown: savedEdit({ state: editorState, layers }),
+    shown: savedEdit({ state: editorState, layers, depthFeather }),
     buildSaveArgs: (savePath) => saveArgs({
-      savePath, sourcePath: "/held/1/a.jpg", depthField: FIELD, depthFeather: 0.2,
-      state: editorStateRef.current, layers: layersRef.current, stickerImageCache, grader,
+      savePath, sourcePath: "/held/1/a.jpg", depthField: FIELD,
+      state: editorStateRef.current, layers: layersRef.current, depthFeather: depthFeatherRef.current,
+      stickerImageCache, grader,
     }),
   };
   return null;
@@ -78,8 +81,9 @@ describe("a save asked for in the tick of an edit", () => {
     act(() => {
       editor.record(EDIT);
       editor.commitLayers(LAYERS);
+      editor.setDepthFeather(0.2);
       args = editor.buildSaveArgs("/out/a.jpg");
-      expect(editor.shown).toMatchObject({ quarterTurns: 0, layers: [], lut: null }); // not rendered yet
+      expect(editor.shown).toMatchObject({ quarterTurns: 0, layers: [], lut: null, depthFeather: 0.08 }); // not rendered yet
     });
     return args;
   }
@@ -105,7 +109,7 @@ describe("a save asked for in the tick of an edit", () => {
   });
 
   it("is of what is rendered next", () => {
-    const { savePath, sourcePath, loadLayerPictures, drawLayersToCtx, gradeContent, depthField, depthFeather, ...edit } = editAndAsk();
+    const { savePath, sourcePath, loadLayerPictures, drawLayersToCtx, gradeContent, depthField, ...edit } = editAndAsk();
     expect(editor.shown).toEqual(edit);
     expect(editor.shown.layers).toBe(edit.layers);
   });
@@ -137,5 +141,67 @@ describe("what goes into the file", () => {
     expect(sameOutput(outputOf(editor.shown), UNEDITED)).toBe(true);
     act(() => editor.commitLayers(LAYERS));
     expect(sameOutput(outputOf(editor.shown), UNEDITED)).toBe(false);
+  });
+
+  // What Overwrite, by what goes into the file, and the header's mark, by the edit, say of
+  // a photo nothing was written of yet.
+  const turned = (...turns) => () => turns.forEach((turn) => editor.record({ ...BASE_STATE, ...turn }));
+  const canvasWith = (patch) => () => editor.record({ ...BASE_STATE, canvas: { ...BASE_STATE.canvas, ...patch } });
+  const splitWith = (patch) => () => editor.record({ ...BASE_STATE, split: { ...BASE_STATE.split, ...patch } });
+  const BEHIND = [{ ...LAYERS[0], zPosition: 0.5 }];
+  const both = [
+    ["a text", () => editor.commitLayers([LAYERS[0]])],
+    ["a sticker", () => editor.commitLayers([LAYERS[1]])],
+    ["a wash", () => editor.commitLayers([LAYERS[2]])],
+    ["a layer that is being dragged in", () => editor.applyLayers([LAYERS[0]])],
+    ["the softness of a layer behind the subject", () => {
+      editor.commitLayers(BEHIND);
+      editor.setDepthFeather(0.3);
+    }],
+    ["a margin", canvasWith({ pad: { top: 0.1, right: 0, bottom: 0, left: 0 } })],
+    ["the canvas's ratio", canvasWith({ aspect: "4:5" })],
+    ["a camera around it", canvasWith({ mockup: { id: "sony-a7-iv", fit: "fill", rotation: "auto", layout: "screen" } })],
+    ["an old frame's scrim", canvasWith({ scrim: EDIT.canvas.scrim })],
+    ["a LUT", () => editor.record({ ...BASE_STATE, lut: LUT })],
+    ["a crop", () => editor.record({ ...BASE_STATE, crop: EDIT.crop })],
+    ["an angle", () => editor.record({ ...BASE_STATE, freeAngle: 7, crop: EDIT.crop })],
+    ["a quarter turn", turned({ quarterTurns: 1 })],
+    ["a half turn", turned({ quarterTurns: 2 })],
+    ["a mirror", turned({ flipX: true })],
+  ];
+  const neither = [
+    ["nothing", () => {}],
+    ["a layer put in and taken out", () => {
+      editor.commitLayers(BEHIND);
+      editor.commitLayers([]);
+    }],
+    ["a layer behind the subject and a softness, all of it cleared", () => {
+      editor.commitLayers(BEHIND);
+      editor.setDepthFeather(0.3);
+      editor.clearLayers();
+    }],
+    ["a layer undone", () => {
+      editor.commitLayers(BEHIND);
+      editor.undo();
+    }],
+    ["four quarter turns", turned({ quarterTurns: 1 }, { quarterTurns: 2 }, { quarterTurns: 3 }, { quarterTurns: 0 })],
+    ["both mirrors and a half turn", turned({ flipX: true }, { flipX: true, flipY: true }, { flipX: true, flipY: true, quarterTurns: 2 })],
+    ["the split tool's own region", splitWith({ rect: { x: 0, y: 0, width: 0.5, height: 1 }, auto: true })],
+  ];
+  const markOnly = [
+    ["the softness, with nothing behind the subject", () => editor.setDepthFeather(0.3)],
+    ["the crop's ratio, with the crop it was", () => editor.record({ ...BASE_STATE, aspectKey: "1:1" })],
+    ["a LUT of no strength", () => editor.record({ ...BASE_STATE, lut: { ...LUT, strength: 0 } })],
+    ["a background without a margin", canvasWith({ bg: { mode: "solid", color: "#ffffff" } })],
+    ["the photo's corners without a margin", canvasWith({ photo: { radius: 12, shadow: 0 } })],
+    ["the split tool's panels", splitWith({ count: 2 })],
+  ];
+  it.each([
+    ...both.map((row) => ["both on", ...row, [true, true]]),
+    ...neither.map((row) => ["both off", ...row, [false, false]]),
+    ...markOnly.map((row) => ["the mark on alone", ...row, [true, false]]),
+  ])("%s: %s", (_says, _what, edit, says) => {
+    act(edit);
+    expect([editor.edited, !sameOutput(outputOf({ ...editor.shown, depthField: FIELD }), UNEDITED)]).toEqual(says);
   });
 });

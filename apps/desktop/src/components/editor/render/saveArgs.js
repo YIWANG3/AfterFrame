@@ -10,7 +10,7 @@ const isLayerRenderable = (layer) => isTextLayer(layer) || isStickerLayer(layer)
 
 /** What of an edit goes into the file, by the names saveEditedImage and outputOf
  *  (savedOutput.js) have for it. */
-export function savedEdit({ state, layers }) {
+export function savedEdit({ state, layers, depthFeather }) {
   const { quarterTurns, freeAngle, flipX, flipY, canvas, lut } = state;
   return {
     quarterTurns,
@@ -26,6 +26,7 @@ export function savedEdit({ state, layers }) {
     canvasMockup: canvas.mockup,
     layers,
     isLayerRenderable,
+    depthFeather,
     lut,
   };
 }
@@ -35,15 +36,16 @@ export function savedEdit({ state, layers }) {
  * @param {object} of
  * @param {object} of.state  the editor's state (editorStateModel.js)
  * @param {Array} of.layers
+ * @param {number} of.depthFeather
  * @param {Map} of.stickerImageCache  useStickerImageCache's
  * @param {Function} of.grader  (lut) => the step that grades a picture, or null
  *   The rest is of the photo, and passed on: where it is read and written, its
  *   picture, its depth.
  */
-export function saveArgs({ state, layers, stickerImageCache, grader, ...photo }) {
+export function saveArgs({ state, layers, depthFeather, stickerImageCache, grader, ...photo }) {
   return {
     ...photo,
-    ...savedEdit({ state, layers }),
+    ...savedEdit({ state, layers, depthFeather }),
     ...layerDrawer(stickerImageCache),
     gradeContent: grader(state.lut),
   };

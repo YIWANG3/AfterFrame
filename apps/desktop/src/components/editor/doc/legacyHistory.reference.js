@@ -3,7 +3,11 @@
 // taken its place is held to it (historyEquivalence.test.js,
 // state/useEditDocument.test.jsx), so it stays until layers follow a turn (D3 of
 // docs/edit-document.md, section 11).
+//
+// The softness of the depth was in none of its steps. It is here as it is an edit now,
+// the way an edit of a layer goes into them.
 
+import { DEFAULT_FEATHER } from "../../../../shared/editDocument.mjs";
 import { d4FromLegacy } from "../../../../shared/editGeometry.mjs";
 import { dropEditedSources } from "../frameUserTemplates";
 import { cloneState, cropEquals, stateEquals } from "../state/editorStateModel";
@@ -34,15 +38,16 @@ function sameView(a, b) {
 }
 
 export function legacyHistory() {
-  const h = { state: null, layers: [], zoom: 1, entries: [], index: -1, base: null, pending: null };
+  const h = { state: null, layers: [], feather: DEFAULT_FEATHER, zoom: 1, entries: [], index: -1, base: null, pending: null };
   const head = () => h.entries[h.index];
   // A zoom that went with the head's geometry is kept with it.
   const stash = () => {
     if (head() && sameView(head().state, h.state)) head().zoom = h.zoom;
   };
   const push = () => {
-    if (head() && stateEquals(head().state, h.state) && layersEqual(head().layers, h.layers)) return;
-    h.entries = [...h.entries.slice(0, h.index + 1), { state: cloneState(h.state), layers: cloneLayers(h.layers), zoom: h.zoom }].slice(-MAX);
+    if (head() && stateEquals(head().state, h.state) && layersEqual(head().layers, h.layers) && head().feather === h.feather) return;
+    const entry = { state: cloneState(h.state), layers: cloneLayers(h.layers), feather: h.feather, zoom: h.zoom };
+    h.entries = [...h.entries.slice(0, h.index + 1), entry].slice(-MAX);
     h.index = h.entries.length - 1;
   };
   h.flushLayerCommit = () => {
@@ -69,10 +74,23 @@ export function legacyHistory() {
     h.applyLayers(layers);
     push();
   };
+  // The panels' Reset.
+  h.clearLayers = () => {
+    h.flushLayerCommit();
+    h.applyLayers([]);
+    h.feather = DEFAULT_FEATHER;
+    push();
+  };
   h.commitLayersCoalesced = (layers, signature) => {
     if (h.pending !== signature) h.flushLayerCommit();
     h.applyLayers(layers);
     h.pending = signature;
+  };
+  h.setFeather = (feather) => {
+    if (h.pending !== "feather") h.flushLayerCommit();
+    stash();
+    h.feather = feather;
+    h.pending = "feather";
   };
   h.commitCurrent = () => {
     h.flushLayerCommit();
@@ -91,6 +109,7 @@ export function legacyHistory() {
     h.index += by;
     h.state = cloneState(entry.state);
     h.layers = cloneLayers(entry.layers);
+    h.feather = entry.feather;
   };
   h.undo = () => step(-1);
   h.redo = () => step(1);
@@ -105,6 +124,7 @@ export function legacyHistory() {
     h.index = -1;
     h.apply(base, { zoom: 1 });
     h.applyLayers([]);
+    h.feather = DEFAULT_FEATHER;
     h.base = cloneState(base);
     h.record(base);
   };

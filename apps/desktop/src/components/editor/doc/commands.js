@@ -10,7 +10,9 @@
 // has the frame's layers among them. legacyFromDoc reads the second and docEquals
 // sees both, so a command that changes one changes the other with it.
 
-import { findNode, isSoundId, slotTargets, valueEquals, walkNodes } from "../../../../shared/editDocument.mjs";
+import { DEFAULT_FEATHER, findNode, isSoundId, slotTargets, valueEquals, walkNodes } from "../../../../shared/editDocument.mjs";
+import { depthMaskFromLegacy } from "./legacy";
+import { DEPTH_MASK_ID, isBehindSubject } from "./legacyLayers";
 
 export const boardOf = (doc) => doc.artboards[0];
 
@@ -99,6 +101,30 @@ export function setGeometry(doc, geometry, rebase = (node) => node) {
   if (valueEquals(before, geometry)) return doc;
   const moved = sameItems(children, children.map((node) => rebase(node)));
   return editNode(doc, id, (photo) => ({ ...photo, geometry, children: moved }));
+}
+
+// ── The depth mask ───────────────────────────────────────────────────────────
+
+const depthMaskOf = (doc) => photoOf(doc).masks.find(({ id }) => id === DEPTH_MASK_ID);
+
+/** How softly what is behind the subject goes behind it: the depth mask's say. */
+export const featherOf = (doc) => depthMaskOf(doc)?.feather ?? DEFAULT_FEATHER;
+
+const hasLayerBehind = (doc) => photoOf(doc).children.some(({ occlusion }) => occlusion?.mask === DEPTH_MASK_ID)
+  || !!boardOf(doc).legacyFrame?.layers.some(isBehindSubject);
+
+/** Sets that softness, and nothing else of the mask. There is a depth mask while a
+ *  layer is behind the subject, and for a softness that is not the default: either
+ *  there and back, the edit is what it was. */
+export function patchFeather(doc, feather) {
+  const { masks } = photoOf(doc);
+  const mask = depthMaskOf(doc);
+  if (feather === DEFAULT_FEATHER && !hasLayerBehind(doc)) {
+    return mask ? patchPhoto(doc, { masks: masks.filter((item) => item !== mask) }) : doc;
+  }
+  if (!mask) return patchPhoto(doc, { masks: [...masks, depthMaskFromLegacy({ feather })] });
+  if (mask.feather === feather) return doc;
+  return patchPhoto(doc, { masks: masks.map((item) => (item === mask ? { ...mask, feather } : item)) });
 }
 
 // ── Today's order ────────────────────────────────────────────────────────────

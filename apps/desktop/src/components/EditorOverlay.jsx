@@ -41,7 +41,7 @@ import { Panel as LutPanel, useTool as useLutTool, useLutSource } from "../../fe
 // through the tool table (manifest `editorTool.overlay`).
 import { Panel as StickerPanel, useTool as useStickerTool } from "../../features/sticker/renderer/index.js";
 import { editorToolFeatures } from "../../features/index.js";
-import { BASE_STATE, stateEquals, withGeometryOf } from "./editor/state/editorStateModel";
+import { BASE_STATE, withGeometryOf } from "./editor/state/editorStateModel";
 import { useEditDocument } from "./editor/state/useEditDocument";
 import { useEditorView } from "./editor/state/useEditorView";
 import { useEditorImage } from "./editor/state/useEditorImage";
@@ -108,8 +108,8 @@ async function dirExists(dir) {
   return !!found?.includes(dir);
 }
 
-// What a photo is opened with: all of it. An edit that differs from it is Edited, and
-// the crop panel's Reset goes back to its geometry.
+// What a photo is opened with: all of it, and nothing on it. An edit that differs from
+// it is Edited, and the crop panel's Reset goes back to its geometry.
 const createInitialSnapshot = () => ({ ...BASE_STATE, split: initialSplitState() });
 
 export default function EditorOverlay({
@@ -137,16 +137,17 @@ export default function EditorOverlay({
   // How the edit is looked at, which is no part of it.
   const editorView = useEditorView();
   const { cropView, cropViewRef, setCropView, artboardView, setArtboardView, stepWithView } = editorView;
-  // Unified undo/redo: ONE timeline over both the transform state AND the layer
-  // stack, so Cmd+Z and every panel Undo button reverse the same last action.
+  // Unified undo/redo: ONE timeline over the transform state, the layer stack and the
+  // depth's softness, so Cmd+Z and every panel Undo button reverse the same last action.
   const {
-    edit, editRef,
+    edit, editRef, edited: editIsEdited,
     editorState, editorStateRef,
     layers, layersRef,
+    depthFeather, depthFeatherRef, setDepthFeather,
     history, historyIndex, historyRef, historyIndexRef, baseSnapshotRef,
     end: endEdit, seed: seedEdit, setPhoto: setEditedPhoto, getProblems: getDocumentProblems,
     mapHistory, apply: applyState, applyLayers, record: recordState, commitCurrent,
-    commitLayers, commitLayersCoalesced, flushLayerCommit,
+    commitLayers, commitLayersCoalesced, clearLayers, flushLayerCommit,
     undo: rawHandleUndo, redo: rawHandleRedo,
   } = useEditDocument(editorView);
   const [spacePressed, setSpacePressed] = useState(false);
@@ -250,8 +251,6 @@ export default function EditorOverlay({
     generating: depthGenerating,
     error: depthError,
     setError: setDepthError,
-    feather: depthFeather,
-    setFeather: setDepthFeather,
     mapVisible: depthMapVisible,
     setMapVisible: setDepthMapVisible,
     compute: handleComputeDepth,
@@ -290,10 +289,12 @@ export default function EditorOverlay({
     return quarterTurns % 2 ? { width: height, height: width } : { width, height };
   }, [sourceImage, quarterTurns]);
 
-  // Soft reset (panel "Reset"): clear layers as an undoable step.
+  // Soft reset (panel "Reset"): clear layers as an undoable step. The depth goes with
+  // them, and its slider, so the softness does too: Edited would be lit by something the
+  // panel has no control for.
   function layerReset() {
     dropFrameChanges();
-    commitLayers([]);
+    clearLayers();
     setSelectedIds(new Set());
     clearSceneDepth();
   }
@@ -728,9 +729,9 @@ export default function EditorOverlay({
     sourceImage,
     transformedPreview,
     depthField,
-    depthFeather,
     state: editorStateRef.current,
     layers: layersRef.current,
+    depthFeather: depthFeatherRef.current,
     stickerImageCache,
     grader: lutTool.grader,
   });
@@ -741,7 +742,7 @@ export default function EditorOverlay({
     saveBasePath,
     sourceVersion,
     original,
-    shownEdit: { ...savedEdit({ state: editorState, layers }), depthField, depthFeather },
+    shownEdit: { ...savedEdit({ state: editorState, layers, depthFeather }), depthField },
     buildSaveArgs,
     canSave: () => loadState === "ready" && !!normalizedCrop,
     onSaveComplete,
@@ -1090,7 +1091,9 @@ export default function EditorOverlay({
 
   if (!open) return null;
 
-  const edited = !stateEquals(editorState, baseSnapshotRef.current || BASE_STATE);
+  // Until this photo's edit begins (a RAW waits seconds for its picture) it is still the
+  // one of the photo before.
+  const edited = editIsEdited && resetItemRef.current === itemKey;
   const dimsLabel = (() => {
     if (!sourceImage || !imageRect) return null;
     // Scale between screen and source pixels: quarter turns only — the free
@@ -1421,6 +1424,7 @@ export default function EditorOverlay({
                 onClearDepth={handleClearDepth}
                 depthFeather={depthFeather}
                 onDepthFeatherChange={setDepthFeather}
+                onDepthFeatherCommit={flushLayerCommit}
                 depthMapVisible={depthMapVisible}
                 onToggleDepthMap={setDepthMapVisible}
                 depthModel={depthModel}

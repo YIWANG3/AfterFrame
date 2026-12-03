@@ -10,17 +10,18 @@
 // Written back to what the history's current entry has, the `head`, a part is the
 // head's own again, so that there and back is no step.
 
-import { DEFAULT_FEATHER, valueEquals } from "../../../../shared/editDocument.mjs";
+import { valueEquals } from "../../../../shared/editDocument.mjs";
 import { d4FromLegacy, geometryFromLegacy, legacyFromGeometry, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { isFrameLayer } from "../layerStack";
 import { bgEquals, cloneState, cropEquals, lutEquals, mockupEquals, padEquals, photoStyleEquals, scrimEquals } from "../state/editorStateModel";
 import {
-  addAttached, boardOf, orderOf, patchBoard, patchPhoto, photoOf, removeNode, reorderChildren, sameItems, setGeometry as putGeometry, setNodeFields,
+  addAttached, boardOf, featherOf, orderOf, patchBoard, patchFeather, patchPhoto, photoOf, removeNode, reorderChildren, sameItems,
+  setGeometry as putGeometry, setNodeFields,
 } from "./commands";
 import {
-  adjustmentsFromLegacy, canvasToLegacy, depthMaskFromLegacy, fillFromLegacy, lutToLegacy, slicesFromLegacy, slicesToLegacy, withOwnIds,
+  adjustmentsFromLegacy, canvasToLegacy, fillFromLegacy, lutToLegacy, slicesFromLegacy, slicesToLegacy, withOwnIds,
 } from "./legacy";
-import { DEPTH_MASK_ID, attachedFromLegacy, isBehindSubject, legacyFromAttached, rebaseAttached } from "./legacyLayers";
+import { attachedFromLegacy, legacyFromAttached, rebaseAttached } from "./legacyLayers";
 
 const NONE = {};
 
@@ -100,16 +101,6 @@ function withFrameLayers(doc, given, head) {
     known.map((byId) => byId.get(layer.id)).find((own) => own && valueEquals(own, layer)) ?? layer
   )));
   return layers === legacyFrame.layers ? doc : patchBoard(doc, { legacyFrame: { ...legacyFrame, layers } });
-}
-
-// There is a depth mask while a layer is behind the subject, and for a softness that
-// is not the default: put behind and in front again, the edit is what it was.
-function withDepthMask(doc, behind) {
-  const { masks } = photoOf(doc);
-  const mask = masks.find(({ id }) => id === DEPTH_MASK_ID);
-  const needed = behind || (!!mask && mask.feather !== DEFAULT_FEATHER);
-  if (needed === !!mask) return doc;
-  return patchPhoto(doc, { masks: needed ? [...masks, depthMaskFromLegacy(null)] : masks.filter((item) => item !== mask) });
 }
 
 /**
@@ -322,7 +313,8 @@ export function createTransition({ s1, blobs }) {
       if (now !== node) remember(now, basis, settled(legacyFromAttached(now, basis.frames, { blobs }), layer));
     }
     out = reorderChildren(out, photo.id, ids, named.map(({ id }) => id));
-    return out === doc ? doc : withDepthMask(out, named.some(isBehindSubject));
+    // The depth mask comes and goes with the layers behind the subject.
+    return out === doc ? doc : patchFeather(out, featherOf(out));
   }
 
   return { layers, state, setGeometry, writeLayers, writeState };
