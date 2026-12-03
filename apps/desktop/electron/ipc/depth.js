@@ -1,6 +1,13 @@
 // Scene depth (Depth Anything V2) — IPC handlers for on-device depth inference.
-// Output PNGs are cached per (source file fingerprint + active model) so the
+// Output PNGs are cached per (the picture on screen + active model) so the
 // renderer rarely re-runs the depth tool on the same image.
+//
+// A depth map is of the upright photo, as the editor shows it (S1,
+// shared/editGeometry.mjs). The tool is given the file the editor decodes
+// (./renditionInfo.js decodedPath: a HEIC's JPEG render, the JPEG a RAW is
+// edited as) and the orientation the editor turns it by. It says what it read,
+// and a map of a photo of another shape than the one on screen never gets into
+// the cache.
 
 const path = require("path");
 const fs = require("fs");
@@ -9,45 +16,99 @@ const { spawn } = require("child_process");
 const { spawnSafely } = require("../spawnSafely");
 const { createCompiledModelCache } = require("./compiledModelCache");
 const { modelFiles } = require("./modelFiles");
+const { isCompletePng, pngSize, readPngText, withPngText } = require("./pngText");
 const { pruneToBudget, touch } = require("../media/cacheBudget");
+const { d4Dims, d4FromExif } = require("../../shared/editGeometry.mjs");
 
 // Depth maps kept, the most recently used first (review 2026-11-27): one is a
 // model-resolution PNG of about 50 KB, so this is some five thousand photos.
 const DEPTH_CACHE_BUDGET_BYTES = 256 * 1024 ** 2;
 
-// A PNG's pixel size from its header: the 8-byte signature, then the IHDR
-// chunk whose width and height are big-endian at bytes 16–23. Null for
-// anything that is not a PNG (or cannot be read). A cache hit used to answer
-// the bundled model's 518×392 whatever file was there, so a model with
-// another output size reported the right size on the first run only.
-const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-function pngSize(file) {
-  let fd;
-  try {
-    fd = fs.openSync(file, "r");
-    const header = Buffer.alloc(24);
-    if (fs.readSync(fd, header, 0, 24, 0) < 24) return null;
-    if (!header.subarray(0, 8).equals(PNG_SIGNATURE) || header.toString("latin1", 12, 16) !== "IHDR") return null;
-    return { width: header.readUInt32BE(16), height: header.readUInt32BE(20) };
-  } catch {
-    return null;
-  } finally {
-    if (fd !== undefined) fs.closeSync(fd);
+// Part of every key. Raise the first when a photo's depth map comes out
+// different (how the tool reads the photo, what it writes), the second when
+// scripts/bundled-models.mjs pins another bundled model. 1 was everything
+// before the pipeline had a version: keyed by the original's path, size and
+// mtime, with nothing in the file to say what it is of.
+const DEPTH_PIPELINE_VERSION = 2;
+const DEPTH_MODEL_VERSION = 1;
+
+// The note every cached map carries (PNG tEXt): what it is a depth map of.
+// In the PNG rather than in a file beside it, which the cache's trimming
+// (.png only) would never delete.
+const DEPTH_NOTE = "AfterFrame-Depth";
+
+const sha1 = (text) => crypto.createHash("sha1").update(text).digest("hex");
+
+// The bundled model by its name and version: its path and mtime change with
+// every app update, which must not drop the cache. A custom one by where it
+// really is and what its files are (review 2026-12-01 F29). Worked out for
+// every photo opened.
+function modelKeyOf(modelPath, bundledModelPath) {
+  if (modelPath === bundledModelPath) return `bundled:${path.basename(modelPath)}:${DEPTH_MODEL_VERSION}`;
+  const real = fs.realpathSync(modelPath);
+  return `custom:${sha1(JSON.stringify([real, modelFiles(real)]))}`;
+}
+
+function depthKeyOf({ renditionKey, modelKey }) {
+  return sha1([DEPTH_PIPELINE_VERSION, renditionKey, modelKey].join("|"));
+}
+
+const isCount = (value) => Number.isInteger(value) && value > 0;
+
+// What compute-depth says it made: { space, width, height, srcW, srcH }, srcW
+// and srcH being the upright photo it read. Found by its prefix, not its place:
+// the frameworks under Core ML print to stdout too (#215). Null when it is not
+// there, which is a compute-depth from before it said so.
+function parseToolLine(stdout) {
+  for (const [, json] of stdout.matchAll(/AFDEPTH (\{[^\n]*\})/g)) {
+    try {
+      const said = JSON.parse(json);
+      if (said.space === "S1" && [said.width, said.height, said.srcW, said.srcH].every(isCount)) return said;
+    } catch { /* not the line */ }
+  }
+  return null;
+}
+
+// A map before it is renamed into the cache. A tool running when the app quits
+// goes on and writes one that nobody renames, and that the cache's trimming
+// (no names starting with a dot) leaves where it is. Only an old one is
+// removed: macOS runs two AfterFrames, and the other may be about to rename it.
+const PARTIAL_NAME = /^\.[0-9a-f]{40}\.\d+\.tmp$/;
+const PARTIAL_STALE_MS = 10 * 60_000;
+const partialName = (depthKey) => `.${depthKey}.${process.pid}.tmp`;
+
+function removeStalePartials(dir) {
+  let names;
+  try { names = fs.readdirSync(dir); } catch { return; }
+  for (const name of names) {
+    if (!PARTIAL_NAME.test(name)) continue;
+    const file = path.join(dir, name);
+    try {
+      if (Date.now() - fs.statSync(file).mtimeMs > PARTIAL_STALE_MS) fs.rmSync(file, { force: true });
+    } catch { /* gone while we looked */ }
   }
 }
 
-// The cache key of a custom model: where it really is and what its files are
-// (review 2026-12-01 F29). "custom:" keeps it apart from the bundled model's
-// key, which is a file name. Worked out for every photo opened.
-function customModelKey(modelPath) {
-  const real = fs.realpathSync(modelPath);
-  const digest = crypto.createHash("sha1").update(JSON.stringify([real, modelFiles(real)])).digest("hex");
-  return `custom:${digest}`;
+// Two sizes of one picture: the same proportions, give or take rounding.
+const sameShape = (a, b) => Math.abs((a.w * b.h) / (a.h * b.w) - 1) <= 0.005;
+
+// A cached map and its note, or null: not there, cut short, or without a note
+// that says it is what we are looking for.
+function readDepthMap(file, { renditionKey, modelKey }) {
+  try {
+    const png = fs.readFileSync(file);
+    const note = JSON.parse(readPngText(png, DEPTH_NOTE));
+    const ours = note?.v === DEPTH_PIPELINE_VERSION && note.space === "S1" && isCount(note.srcW) && isCount(note.srcH)
+      && note.renditionKey === renditionKey && note.modelKey === modelKey;
+    return ours ? { ...pngSize(png), srcW: note.srcW, srcH: note.srcH } : null;
+  } catch {
+    return null;
+  }
 }
 
 function register({
-  app, ipcMain, dialog, isPackaged, readAppSettings, updateAppSettings,
-  cacheBudgetBytes = DEPTH_CACHE_BUDGET_BYTES,
+  app, ipcMain, dialog, isPackaged, readAppSettings, updateAppSettings, services,
+  platform = process.platform, spawnTool = spawn, cacheBudgetBytes = DEPTH_CACHE_BUDGET_BYTES,
 }) {
   // Precompiled by scripts/build-native.sh (it once ran as a `swift` script,
   // which needs Xcode or the Command Line Tools on the user's Mac).
@@ -66,88 +127,121 @@ function register({
     return bundledDepthModelPath;
   }
 
-  // Per-image cache so the same source isn't re-inferred. Key includes size +
-  // mtime + active model so editing the file or swapping models invalidates
-  // automatically. The bundled model is its file name alone: its path and
-  // mtime change with every app update, which must not drop the cache.
+  // Per-image cache so the same source isn't re-inferred. The key has the
+  // picture on screen (its file, and how it is turned or made) and the active
+  // model, so editing the file or swapping models invalidates automatically.
   const depthCacheDir = path.join(app.getPath("userData"), "depth-cache");
   try { fs.mkdirSync(depthCacheDir, { recursive: true }); } catch (_) {}
+  removeStalePartials(depthCacheDir);
+  const depthMapPath = (depthKey) => path.join(depthCacheDir, `${depthKey}.png`);
 
   const compiledModels = createCompiledModelCache({
     dir: path.join(app.getPath("userData"), "depth-models"),
     appVersion: app.getVersion(),
   });
 
-  function depthCachePath(sourcePath, modelPath) {
-    try {
-      const real = fs.realpathSync(sourcePath);
-      const stat = fs.statSync(real);
-      const modelKey = modelPath === bundledDepthModelPath ? path.basename(modelPath) : customModelKey(modelPath);
-      const key = crypto
-        .createHash("sha1")
-        .update(`${real}|${stat.size}|${Math.floor(stat.mtimeMs)}|${modelKey}`)
-        .digest("hex");
-      return path.join(depthCacheDir, `${key}.png`);
-    } catch {
-      return null;
-    }
-  }
-
-  ipcMain.handle("workspace:compute-depth", async (_event, options) => {
-    if (process.platform !== "darwin") {
-      throw new Error("Depth field generation requires macOS.");
-    }
-    const sourcePath = String(options?.sourcePath || "");
-    if (!sourcePath) throw new Error("Missing source path");
-    if (!fs.existsSync(sourcePath)) throw new Error(`Source not found: ${sourcePath}`);
-
-    const modelPath = resolveDepthModelPath();
-    const outputPath = depthCachePath(sourcePath, modelPath);
-    if (!outputPath) throw new Error("Could not derive cache path for source");
-
-    const force = !!options?.force;
-    const checkOnly = !!options?.checkOnly;
-
-    if (!force && fs.existsSync(outputPath)) {
-      touch(outputPath);
-      const size = pngSize(outputPath);
-      return { outputPath, cached: true, width: size?.width ?? null, height: size?.height ?? null };
-    }
-    if (checkOnly) return null;
-
-    if (!fs.existsSync(depthToolPath)) {
-      throw new Error(`Depth tool missing at ${depthToolPath}`);
-    }
-    const args = [sourcePath, outputPath, modelPath];
-    const compiledModelPath = compiledModels.pathFor(modelPath);
-    if (compiledModelPath) {
-      if (!fs.existsSync(compiledModelPath)) compiledModels.pruneExcept(compiledModelPath);
-      args.push("--compiled-model", compiledModelPath);
-    }
-
-    return await new Promise((resolve, reject) => {
-      const child = spawnSafely(spawn, depthToolPath, args);
+  function runTool(args) {
+    return new Promise((resolve, reject) => {
+      const child = spawnSafely(spawnTool, depthToolPath, args);
       let stdout = "";
       let stderr = "";
       child.stdout.on("data", (chunk) => { stdout += chunk.toString(); });
       child.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
       child.on("error", (err) => reject(err));
       child.on("close", (code) => {
-        if (code !== 0) {
-          reject(new Error(stderr.trim() || `Depth inference failed (exit ${code}).`));
-          return;
-        }
-        pruneToBudget(depthCacheDir, cacheBudgetBytes, { keep: [outputPath], include: (name) => name.endsWith(".png") });
-        const lines = stdout.trim().split("\n");
-        const sizeMatch = (lines[1] || "").match(/(\d+)x(\d+)/);
-        resolve({
-          outputPath,
-          cached: false,
-          width: sizeMatch ? Number(sizeMatch[1]) : null,
-          height: sizeMatch ? Number(sizeMatch[2]) : null,
-        });
+        if (code === 0) resolve(stdout);
+        else reject(new Error(stderr.trim() || `Depth inference failed (exit ${code}).`));
       });
     });
+  }
+
+  // Runs the tool and puts the map it makes into the cache, under `depthKey`.
+  async function makeDepthMap({ rendition, modelPath, modelKey, depthKey }) {
+    if (!fs.existsSync(depthToolPath)) {
+      throw new Error(`Depth tool missing at ${depthToolPath}`);
+    }
+    // Written under another name and renamed in once it is whole: a map cut
+    // short by a quit or a crash would be found by its name for good.
+    const outputPath = depthMapPath(depthKey);
+    const partial = path.join(depthCacheDir, partialName(depthKey));
+    const args = [rendition.decodedPath, partial, modelPath, "--orientation", String(rendition.orientation)];
+    const compiledModelPath = compiledModels.pathFor(modelPath);
+    if (compiledModelPath) {
+      if (!fs.existsSync(compiledModelPath)) compiledModels.pruneExcept(compiledModelPath);
+      args.push("--compiled-model", compiledModelPath);
+    }
+    try {
+      const said = parseToolLine(await runTool(args));
+      if (!said) throw new Error("compute-depth is out of date: run npm run build:native.");
+      const { space, srcW, srcH } = said;
+      // The photo the tool read, against the one on screen: turned another way
+      // (an AVIF's container is read twice), or another file by now, its depth
+      // is not this picture's.
+      const s1 = d4Dims(d4FromExif(rendition.orientation), rendition.W0, rendition.H0);
+      if (!sameShape({ w: srcW, h: srcH }, s1)) {
+        throw new Error(`compute-depth read a ${srcW}x${srcH} photo where the editor shows ${s1.w}x${s1.h}.`);
+      }
+      const png = fs.readFileSync(partial);
+      if (!isCompletePng(png)) throw new Error("compute-depth wrote no whole depth map.");
+      const { renditionKey } = rendition;
+      const note = { v: DEPTH_PIPELINE_VERSION, space, srcW, srcH, renditionKey, modelKey };
+      fs.writeFileSync(partial, withPngText(png, DEPTH_NOTE, JSON.stringify(note)));
+      fs.renameSync(partial, outputPath);
+      pruneToBudget(depthCacheDir, cacheBudgetBytes, { keep: [outputPath], include: (name) => name.endsWith(".png") });
+      return { ...pngSize(png), srcW, srcH };
+    } finally {
+      fs.rmSync(partial, { force: true });
+    }
+  }
+
+  // One run of the tool per map: whoever asks for it meanwhile gets that one.
+  const making = new Map();
+  function makeOnce(job) {
+    let made = making.get(job.depthKey);
+    if (!made) {
+      made = makeDepthMap(job).finally(() => making.delete(job.depthKey));
+      making.set(job.depthKey, made);
+    }
+    return made;
+  }
+
+  // sourcePath: the file the editor shows. Answers
+  //   { outputPath, cached, width, height, space: "S1", srcW, srcH, renditionKey, modelKey, depthKey }
+  // width and height are the map's, srcW and srcH the upright photo's. With
+  // checkOnly nothing is computed: no cached map is outputPath null (the keys
+  // are still given), and no picture to make one of is null.
+  ipcMain.handle("workspace:compute-depth", async (_event, options) => {
+    if (platform !== "darwin") {
+      throw new Error("Depth field generation requires macOS.");
+    }
+    const sourcePath = String(options?.sourcePath || "");
+    if (!sourcePath) throw new Error("Missing source path");
+    if (!fs.existsSync(sourcePath)) throw new Error(`Source not found: ${sourcePath}`);
+    const force = !!options?.force;
+    const checkOnly = !!options?.checkOnly;
+
+    const rendition = await services.renditionInfo({ path: sourcePath });
+    if (!rendition) {
+      if (checkOnly) return null;
+      throw new Error(`Not a picture the editor can show: ${sourcePath}`);
+    }
+    const { renditionKey } = rendition;
+    const modelPath = resolveDepthModelPath();
+    const modelKey = modelKeyOf(modelPath, bundledDepthModelPath);
+    const depthKey = depthKeyOf({ renditionKey, modelKey });
+    const keys = { space: "S1", renditionKey, modelKey, depthKey };
+    const outputPath = depthMapPath(depthKey);
+
+    const cached = force ? null : readDepthMap(outputPath, keys);
+    if (cached) {
+      touch(outputPath);
+      return { outputPath, cached: true, ...cached, ...keys };
+    }
+    if (checkOnly) {
+      return { outputPath: null, cached: false, width: null, height: null, srcW: null, srcH: null, ...keys };
+    }
+    const made = await makeOnce({ rendition, modelPath, modelKey, depthKey });
+    return { outputPath, cached: false, ...made, ...keys };
   });
 
   ipcMain.handle("workspace:get-depth-model", () => {
@@ -196,7 +290,7 @@ function register({
     };
   });
 
-  return { depthCachePath, resolveDepthModelPath };
+  return { depthMapPath, resolveDepthModelPath };
 }
 
-module.exports = { register, pngSize };
+module.exports = { register, depthKeyOf, modelKeyOf, parseToolLine, DEPTH_PIPELINE_VERSION, DEPTH_MODEL_VERSION };

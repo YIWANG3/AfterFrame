@@ -34,17 +34,12 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const { BUNDLED_ARCFACE_R100: FACE } = require("../electron/peopleModel.js");
 const { BUNDLED_DINOV2_SMALL: PET } = require("../electron/petModel.js");
+const { parseToolLine } = require("../electron/ipc/depth.js");
+const { pngSize } = require("../electron/ipc/pngText.js");
 
 const DESKTOP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 export const MODELS_RELEASE = "https://github.com/YIWANG3/AfterFrame/releases/download/models";
-
-// A PNG's width and height from its IHDR chunk, or null.
-function pngSize(file) {
-  const header = fs.readFileSync(file).subarray(0, 24);
-  if (header.length < 24 || header.toString("latin1", 12, 16) !== "IHDR") return null;
-  return { width: header.readUInt32BE(16), height: header.readUInt32BE(20) };
-}
 
 export const MODELS = Object.freeze([
   // ArcFace R100 for people recognition, converted to Core ML from the ONNX
@@ -111,9 +106,15 @@ export const MODELS = Object.freeze([
       tool: "compute-depth",
       check(tool, model, scratch) {
         const output = path.join(scratch, "depth.png");
-        execFileSync(tool, [path.join(DESKTOP_DIR, "sample-photos", "sample-01.jpg"), output, model], { stdio: "pipe" });
-        const size = fs.existsSync(output) ? pngSize(output) : null;
+        const photo = path.join(DESKTOP_DIR, "sample-photos", "sample-01.jpg");
+        const stdout = execFileSync(tool, [photo, output, model], { encoding: "utf8", stdio: "pipe" });
+        const size = fs.existsSync(output) ? pngSize(fs.readFileSync(output)) : null;
         if (!size?.width || !size?.height) throw new Error("compute-depth self-test wrote no depth map");
+        // Of the upright photo, and saying so: one built before it did is out of date.
+        const said = parseToolLine(stdout);
+        if (said?.width !== size.width || said.height !== size.height) {
+          throw new Error(`compute-depth self-test: run npm run build:native, it did not say what it made: ${stdout.trim()}`);
+        }
       },
     },
   },
