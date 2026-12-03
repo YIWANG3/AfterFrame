@@ -121,7 +121,8 @@ html:not(.film-on) body { padding-bottom: 72px; }
 .film-glow::after { content: ""; position: absolute; inset: 0; opacity: .05; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 1.2 -.1'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E"); }
 [data-theme="light"] .film-glow::after { opacity: .035; }
 .film-head { position: absolute; left: 50%; top: max(36px, 6.5svh); width: min(680px, 100% - 48px); translate: -50% 0; text-align: center; }
-.film-logo { display: block; width: 60px; height: 60px; margin: 0 auto 18px; }
+.film-logo { gap: 13px; margin: 0 0 22px; font-size: 31px; line-height: 44px; vertical-align: top; }
+.film-logo img { width: 44px; height: 44px; }
 .film-head h1 { font-size: var(--t-display); }
 /* The last mark of a Chinese line is half blank: the same on the left centres it. */
 html[lang="zh-CN"] :is(.film-head h1, .film-end h2) { padding-left: .5em; }
@@ -183,7 +184,8 @@ html:not(.film-on) .film-end { opacity: 1; }
   .film-note { bottom: 42px; }
 }
 @media (max-width: 720px) {
-  .film-logo { width: 52px; height: 52px; margin-bottom: 14px; }
+  .film-logo { gap: 11px; margin-bottom: 16px; font-size: 26px; line-height: 38px; }
+  .film-logo img { width: 38px; height: 38px; }
   .film-head .actions { margin-top: 24px; }
   .film-head > p { font-size: var(--t-body); margin-top: 14px; }
   .film-end h2 { margin-bottom: 28px; }
@@ -836,7 +838,8 @@ html:not(.film-on) .film-end { opacity: 1; }
 }
 @media (max-height: 760px) {
   .film-head { top: 24px; }
-  .film-logo { width: 46px; height: 46px; margin-bottom: 10px; }
+  .film-logo { gap: 10px; margin-bottom: 12px; font-size: 24px; line-height: 34px; }
+  .film-logo img { width: 34px; height: 34px; }
 }
 @media (max-height: 560px) and (min-aspect-ratio: 1) { .film-head { top: 18px; } }
 .film-card__info { padding: 4px 16px 0; }

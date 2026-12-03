@@ -54,7 +54,8 @@ for (const file of ['guide.html', 'guide-zh.html']) {
       assert.ok(src?.startsWith('assets/'));
       const path = new URL(`docs/${src}`, root);
       await access(path);
-      if (!src.endsWith('.webp')) continue;
+      // The icon in the bar is no screenshot: it is small, and its name is beside it.
+      if (!src.endsWith('.webp') || src.startsWith('assets/brand/')) continue;
       const metadata = await sharp(fileURLToPath(path)).metadata();
       assert.equal(Number(tag.match(/width="(\d+)"/)?.[1]), metadata.width, src);
       assert.equal(Number(tag.match(/height="(\d+)"/)?.[1]), metadata.height, src);
