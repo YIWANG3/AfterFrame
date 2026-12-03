@@ -397,7 +397,10 @@ export function useFrameTool({ active, item, transformedPreview, normalizedCrop 
     // A camera mockup: the photo's own camera (or the one asked for), its
     // picture loaded for the preview.
     const tpl = await prepareMockup(asGiven, labelledExif(exif, lg), base.width, base.height);
-    if (isUserTemplate(tpl)) return placeLayers({ ...(await userTemplateLayers(tpl, lg, base, currentProfile)), presetId: tpl.id });
+    const presetId = tpl.id;
+    if (isUserTemplate(tpl)) {
+      return { ...placeLayers({ ...(await userTemplateLayers(tpl, lg, base, currentProfile)), presetId }), presetId };
+    }
     await ensureLogos(lg, tpl, base.height || 1200);
     const g = geometry(base, tpl, ADJUST);
     const isOverlay = onPhotoPixels(tpl);
@@ -423,9 +426,8 @@ export function useFrameTool({ active, item, transformedPreview, normalizedCrop 
     const { layers, stickerImages } = builtinPresetLayers({
       built, tpl, g, measure: measureTextWidthDOM, images: logoCacheRef.current, label: brandLabel(lg),
     });
-    return placeLayers({
-      ...builtinCanvas(tpl, g, Math.min(base.width, base.height)), stickerImages, layers, presetId: tpl.id,
-    });
+    const canvas = builtinCanvas(tpl, g, Math.min(base.width, base.height));
+    return { ...placeLayers({ ...canvas, stickerImages, layers, presetId }), presetId };
   }
 
   // A user template's layers on this photo, as generatePresetLayers returns

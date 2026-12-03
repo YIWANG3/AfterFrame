@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { builtinCanvas, builtinPresetLayers, userPresetLayers } from "./presetLayers";
 import { createDefaultLayer, createStickerLayer } from "../textState";
+import { FRAME_TEMPLATES } from "../frameTemplates";
+import { withMockupFor } from "../render/mockupRender";
 // What generatePresetLayers made of these, recorded from it before its layer
 // building was moved here: buildFrameLayers' output in, the layers just before
 // they are placed out (a layer as what it has besides its type's defaults).
@@ -70,6 +72,30 @@ describe("a built-in template's canvas and layers", () => {
     }
   });
 
+  it("a layer carries the key of the element it came from", () => {
+    const keysOf = (name) => {
+      const c = caseOf(name);
+      const { elements } = FRAME_TEMPLATES.find((t) => t.id === c.template.id);
+      return layersOf(c, { ...c.template, elements }).layers.map((l) => [l.presetKey, l.type]);
+    };
+    expect(keysOf("bar-full, landscape")).toEqual([["model", "text"], ["lens", "text"], ["logo", "sticker"], ["exif", "text"]]);
+    expect(keysOf("overlay-stack, landscape")).toEqual([["logo", "sticker"], ["model", "text"], ["exif", "text"]]);
+    // With the logo left out the row after it is still the row.
+    expect(keysOf("bar-full, a logo with no pixels")).toEqual([["model", "text"], ["lens", "text"], ["exif", "text"]]);
+    expect(keysOf("camera-screen, landscape")).toEqual([["model", "text"], ["exif", "text"]]);
+  });
+
+  it("and is the same one when a camera that isn't the photo's leaves the model out", () => {
+    const tpl = FRAME_TEMPLATES.find((t) => t.id === "camera-screen");
+    const ready = withMockupFor(tpl, { make: "Apple", camera_model: "iPhone 16 Pro" }, 2200, 1467);
+    expect(ready.elements.map((el) => el.key)).toEqual(["exif"]);
+    // buildFrameLayers counts the elements it was given.
+    const c = caseOf("camera-screen, landscape");
+    const built = [{ ...c.built[1], ei: 0 }];
+    const [row] = builtinPresetLayers({ built, tpl: ready, g: c.g, measure, images: c.images, label: null }).layers;
+    expect(row).toMatchObject({ presetKey: "exif", tokenSource: { exif: { fields: ["focal", "aperture", "shutter", "iso"] } } });
+  });
+
   it("the margins go to the photo's short edge; a ratio widens only what they are laid out in", () => {
     const c = caseOf("blur-story (9:16), landscape");
     const { pad, layoutPad, aspect, photo } = builtinCanvas(c.template, c.g, c.short);
@@ -96,6 +122,14 @@ describe("a user template's layers", () => {
   it("as recorded: a wash, texts, this camera's logo, a library sticker, a logo of mine", () => {
     const { given, label, layers } = recorded.user;
     expect(withoutId(userPresetLayers(given, { label }))).toEqual(close(whole(layers)));
+  });
+
+  it("keep the key of their place in the template, the wash too", () => {
+    const keyed = recorded.user.given.map((l, i) => ({ ...l, presetKey: `l${i}` }));
+    const layers = userPresetLayers(keyed, { label: "Sony" });
+    expect(layers.map((l) => [l.presetKey, l.type])).toEqual([
+      ["l0", "overlay"], ["l1", "text"], ["l2", "text"], ["l3", "sticker"], ["l4", "sticker"], ["l5", "sticker"],
+    ]);
   });
 
   it("a camera logo is named after this photo's camera, the other stickers as they were saved", () => {

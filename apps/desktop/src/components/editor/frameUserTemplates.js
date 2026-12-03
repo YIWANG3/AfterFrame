@@ -161,7 +161,9 @@ export function templateFromLayers({ id, name, layers, geom, pad, bg, aspect = n
   const saved = [];
   let skipped = 0;
   for (const layer of layers || []) {
-    const { id: _id, x, y, fromPreset: _preset, presetId: _presetId, ...rest } = layer;
+    // Where a layer came from is of this photo, not of the template it makes
+    // (whose own layers are keyed when it is applied, layersFromTemplate).
+    const { id: _id, x, y, fromPreset: _preset, presetId: _presetId, presetKey: _presetKey, ...rest } = layer;
     if (layer.type === "overlay") {
       saved.push(rest);
       continue;
@@ -216,7 +218,10 @@ export function templateFromLayers({ id, name, layers, geom, pad, bg, aspect = n
 /**
  * A user template on a photo → layers in the OUTPUT basis (positions as output
  * fractions, sizes relative to the output width): what generatePresetLayers
- * builds before it stores them.
+ * builds before it stores them. Each carries its saved layer's place in the
+ * template ("l0", "l1", …) as its presetKey, as a built-in's carry their
+ * element's key: one that resolves to nothing is left out, the others keep
+ * theirs.
  * @param {object} tpl  a user template
  * @param {object} args
  * @param {object} args.geom     outputGeometry() of the photo with the template's pad
@@ -229,9 +234,10 @@ export function templateFromLayers({ id, name, layers, geom, pad, bg, aspect = n
 export function layersFromTemplate(tpl, { geom, exif, profile, measure, logoFor }) {
   const g = geom;
   const layers = [];
-  for (const saved of tpl?.layers || []) {
+  for (const [index, saved] of (tpl?.layers || []).entries()) {
+    const presetKey = `l${index}`;
     if (saved.type === "overlay") {
-      layers.push({ ...saved });
+      layers.push({ ...saved, presetKey });
       continue;
     }
     const { pin, heightS, sizeS, ...style } = saved;
@@ -245,6 +251,7 @@ export function layersFromTemplate(tpl, { geom, exif, profile, measure, logoFor 
       const { ew, eh } = extent(widthPx, heightPx, saved.rotation);
       layers.push({
         ...style,
+        presetKey,
         ...sizesFromShorts(saved, g),
         ...(image ? { stickerPath: image.src, naturalWidth, naturalHeight } : {}),
         x: placeAxis(pin?.h, ew / 2, g.outW, g.short) / g.outW,
@@ -256,7 +263,7 @@ export function layersFromTemplate(tpl, { geom, exif, profile, measure, logoFor 
     // A camera name's α in a font without one: its own a (frameGlyphs).
     const text = saved.tokenSource ? textForFont(resolveSource(saved.tokenSource, exif, profile), style.fontFamily) : saved.text;
     if (!text) continue; // a token this photo has no value for: hidden, as built-ins do
-    const layer = { ...style, ...sizesFromShorts(saved, g), text };
+    const layer = { ...style, presetKey, ...sizesFromShorts(saved, g), text };
     const { w, h } = textBox(layer, (sizeS?.fontSize ?? 0) * g.short, measure);
     const { ew, eh } = extent(w, h, saved.rotation);
     layer.x = placeAxis(pin?.h, ew / 2, g.outW, g.short) / g.outW;

@@ -101,6 +101,29 @@ describe("user frame templates", () => {
     expect(layers.map((l) => l.text ?? l.type)).toEqual(["Tokyo"]);
   });
 
+  it("a layer carries its place in the template, whatever else the photo leaves out", () => {
+    const wash = { id: "o1", type: "overlay", mode: "solid", color: "#000000", opacity: 30, fromPreset: true };
+    const { template } = save([wash, model, logo, caption]);
+    const keys = (more) => layersFromTemplate(template, { geom: landscape, exif, profile: {}, measure, logoFor, ...more })
+      .map((l) => [l.presetKey, l.text ?? l.type]);
+    expect(keys()).toEqual([["l0", "overlay"], ["l1", "Canon EOS R5"], ["l2", "sticker"], ["l3", "Tokyo"]]);
+    expect(keys({ logoFor: () => null })).toEqual([["l0", "overlay"], ["l1", "Canon EOS R5"], ["l3", "Tokyo"]]);
+    expect(keys({ exif: {} })).toEqual([["l0", "overlay"], ["l2", "sticker"], ["l3", "Tokyo"]]);
+  });
+
+  it("stores nothing of the template its layers came from", () => {
+    const from = { presetId: "bar-id", fromPreset: true };
+    const wash = { id: "o1", type: "overlay", mode: "solid", color: "#000000", opacity: 30, ...from, presetKey: "scrim" };
+    const keyed = [wash, { ...model, ...from, presetKey: "model" }, { ...logo, ...from, presetKey: "logo" }, caption];
+    const { template } = save(keyed);
+    expect(JSON.stringify(template)).not.toMatch(/presetKey|presetId|fromPreset/);
+    // The file is the one it was before layers were keyed.
+    expect(template).toEqual(save(keyed.map(({ presetKey: _key, ...l }) => l)).template);
+    // One that has them all the same (edited by hand) is keyed by its place.
+    const odd = { ...template, layers: template.layers.map((l) => ({ ...l, presetKey: "scrim" })) };
+    expect(layersFromTemplate(odd, { geom: landscape, exif, profile: {}, measure, logoFor }).map((l) => l.presetKey)).toEqual(["l0", "l1", "l2", "l3"]);
+  });
+
   it("an EXIF row and {author} resolve from the photo and the profile", () => {
     expect(tokenSourceOf({ type: "exif", fields: ["aperture", "iso"], labeled: false })).toEqual({ exif: { fields: ["aperture", "iso"], labeled: false } });
     expect(tokenSourceOf({ type: "text", content: "Shanghai" })).toBeNull();

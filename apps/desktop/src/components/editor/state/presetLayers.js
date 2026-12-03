@@ -61,6 +61,9 @@ export function builtinPresetLayers({ built, tpl, g, measure, images, label }) {
     const { ei, box, ...rest } = l;
     const cx = box?.cx ?? l.x;
     const cy = box?.cy ?? l.y;
+    const el = tpl.elements[ei];
+    // Which of the template's elements this is (frameTemplates).
+    const presetKey = el.key;
     if (l.type === "text") {
       // box.cx was derived from a canvas measureText width. In the editor the
       // text is a DOM element, and canvas vs DOM widths can differ (e.g. a web
@@ -84,8 +87,8 @@ export function builtinPresetLayers({ built, tpl, g, measure, images, label }) {
       }
       // Where the words came from ({camera_model}, an EXIF row), so "save as
       // template" can resolve them again for another photo.
-      const tokenSource = tokenSourceOf(tpl.elements[ei]);
-      return { ...createDefaultLayer({}), ...rest, x, y: cy, align: "center", fromPreset: true, ...(tokenSource ? { tokenSource } : {}) };
+      const tokenSource = tokenSourceOf(el);
+      return { ...createDefaultLayer({}), ...rest, x, y: cy, align: "center", fromPreset: true, presetKey, ...(tokenSource ? { tokenSource } : {}) };
     }
     if (l.type === "sticker") {
       const img = images.get(l.stickerPath);
@@ -94,10 +97,10 @@ export function builtinPresetLayers({ built, tpl, g, measure, images, label }) {
       return createStickerLayer(
         { stickerPath: img.src, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight, sourceLabel: label },
         {
-          x: cx, y: cy, scale: l.scale, rotation: l.rotation ?? 0, opacity: l.opacity ?? 100, fromPreset: true,
+          x: cx, y: cy, scale: l.scale, rotation: l.rotation ?? 0, opacity: l.opacity ?? 100, fromPreset: true, presetKey,
           // Which mark this is, not its pixels: a saved template finds the
           // matching logo for the next photo's camera.
-          logoRef: logoRefOf(tpl.elements[ei]),
+          logoRef: logoRefOf(el),
         },
       );
     }
