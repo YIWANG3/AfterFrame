@@ -81,10 +81,50 @@ test("list backfills a missing thumbnail from the full PNG", async () => {
   assert.ok(fs.existsSync(listed.thumbPath));
 });
 
-test("detect refuses off macOS, a missing source, and a missing helper, before spawning anything", async () => {
-  await assert.rejects(registered({ platform: "win32" }).call("workspace:sticker-detect", { sourcePath: __filename }), /requires macOS/);
-  await assert.rejects(registered().call("workspace:sticker-detect", { sourcePath: "/no/such.jpg" }), /Source not found/);
-  await assert.rejects(registered().call("workspace:sticker-detect", { sourcePath: __filename }), /Sticker tool missing/);
+// Enough of a PNG to say its size (the signature and the IHDR chunk), then
+// nothing an image library could read.
+function pngHead(width, height, rest = Buffer.alloc(0)) {
+  const head = Buffer.alloc(33);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(head, 0);
+  head.writeUInt32BE(13, 8);
+  head.write("IHDR", 12, "latin1");
+  head.writeUInt32BE(width, 16);
+  head.writeUInt32BE(height, 20);
+  head.set([8, 6, 0, 0, 0], 24);
+  return Buffer.concat([head, rest]);
+}
+
+const scratchIn = (temp) => fs.readdirSync(temp).filter((name) => name.startsWith("afterframe-sticker-"));
+
+test("detect refuses off macOS, no picture, one that is too small, and a missing helper, before making a folder or spawning anything", async () => {
+  const temp = tempDir("af-stickers-temp-");
+  // A tool that says when it ran, for all but the last.
+  const ran = path.join(temp, "ran");
+  const nativeBin = nativeBinWith(`touch "${ran}"`);
+  const detect = (options, setup) => registered({ temp, nativeBin, ...setup }).call("workspace:sticker-detect", options);
+
+  await assert.rejects(detect({ pngBytes: pngHead(64, 64) }, { platform: "win32" }), /requires macOS/);
+  const jpeg = await sharp({ create: { width: 64, height: 64, channels: 3, background: "#c0392b" } }).jpeg().toBuffer();
+  const missing = [undefined, null, {}, { pngBytes: null }, { pngBytes: "iVBORw0KGgo" }, { pngBytes: new ArrayBuffer(0) }, { pngBytes: pngHead(64, 64).subarray(0, 23) }, { pngBytes: jpeg }];
+  // Not bytes; and a PNG but for its signature, or but for its first chunk.
+  missing.push({ pngBytes: [...pngHead(64, 64)] });
+  const unsigned = pngHead(64, 64);
+  unsigned[0] = 0x88;
+  const headless = pngHead(64, 64);
+  headless.write("IDAT", 12, "latin1");
+  missing.push({ pngBytes: unsigned }, { pngBytes: headless });
+  for (const options of missing) await assert.rejects(detect(options), /No picture to cut out from/);
+  // The path of a file that would do is not taken in place of its picture.
+  const file = path.join(temp, "photo.png");
+  fs.writeFileSync(file, await png(64, 64));
+  await assert.rejects(detect({ sourcePath: file }), /No picture to cut out from/);
+  for (const [width, height] of [[20, 40], [40, 20], [31, 4000], [0, 0]]) {
+    await assert.rejects(detect({ pngBytes: pngHead(width, height) }), /Selection is too small/);
+  }
+  // As small as one may be, so it is the tool that is missing.
+  await assert.rejects(detect({ pngBytes: pngHead(32, 32) }, { nativeBin: path.join(temp, "no-such-bin") }), /Sticker tool missing/);
+  assert.ok(!fs.existsSync(ran), "the tool was not run");
+  assert.deepEqual(scratchIn(temp), []);
 });
 
 test("cleanup-scratch removes only folders the feature made", async () => {
@@ -109,27 +149,83 @@ function nativeBinWith(script) {
   return dir;
 }
 
-const scratchIn = (temp) => fs.readdirSync(temp).filter((name) => name.startsWith("afterframe-sticker-"));
+const shellTool = { skip: process.platform === "win32" && "a shell-script tool" };
 
-test("a detection that fails removes its scratch folder: it never reaches the renderer to clean up", async () => {
+// A tool that keeps what it was given and finds one subject.
+const recordingTool = (kept) => [
+  `printf '%s' "$1" > "${kept}/input-path"`,
+  `cp "$1" "${kept}/input"`,
+  `printf '{"sourceWidth":64,"sourceHeight":48,"instances":[{"index":1,"filename":"instance_0.png","width":10,"height":12}]}' > "$2/manifest.json"`,
+].join("\n");
+
+test("detect hands the tool the very bytes it got, in the scratch folder, which the renderer may show", shellTool, async () => {
+  const temp = tempDir("af-stickers-temp-");
+  const kept = tempDir("af-stickers-kept-");
+  const bytes = await png(64, 48);
+  const { call, allowed } = registered({ nativeBin: nativeBinWith(recordingTool(kept)), temp });
+  // As a renderer's ArrayBuffer comes across, as a typed array does (one that
+  // starts further into its buffer, too), and as Node has it.
+  const shifted = new Uint8Array(bytes.length + 5);
+  shifted.set(bytes, 5);
+  const ways = [
+    bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length),
+    new Uint8Array(bytes),
+    shifted.subarray(5),
+    bytes,
+  ];
+  for (const pngBytes of ways) {
+    const result = await call("workspace:sticker-detect", { pngBytes });
+    const inputPath = fs.readFileSync(path.join(kept, "input-path"), "utf-8");
+    assert.equal(inputPath, path.join(result.scratchDir, "input.png"));
+    assert.ok(fs.readFileSync(path.join(kept, "input")).equals(bytes), "the tool's input is the bytes sent");
+    assert.equal(path.dirname(result.scratchDir), temp);
+    assert.equal(allowed.at(-1), result.scratchDir);
+    assert.deepEqual(result, {
+      scratchDir: result.scratchDir,
+      sourceWidth: 64,
+      sourceHeight: 48,
+      instances: [{ index: 1, filename: "instance_0.png", width: 10, height: 12, absolutePath: path.join(result.scratchDir, "instance_0.png") }],
+    });
+  }
+  assert.equal(scratchIn(temp).length, ways.length, "each detection has a folder of its own, kept for the renderer");
+});
+
+test("detect reads no more of the picture than its size: the pixels are the tool's to read", shellTool, async () => {
+  const temp = tempDir("af-stickers-temp-");
+  const kept = tempDir("af-stickers-kept-");
+  const { call } = registered({ nativeBin: nativeBinWith(recordingTool(kept)), temp });
+  for (const edge of [64, 32]) {
+    const pngBytes = pngHead(edge, edge, Buffer.from("not a pixel of this can be decoded"));
+    await assert.rejects(sharp(pngBytes).raw().toBuffer(), "an image library refuses it");
+    const { instances } = await call("workspace:sticker-detect", { pngBytes });
+    assert.equal(instances.length, 1);
+    assert.ok(fs.readFileSync(path.join(kept, "input")).equals(pngBytes), "the tool has it all the same");
+  }
+});
+
+test("a detection that fails removes its scratch folder: it never reaches the renderer to clean up", shellTool, async () => {
   // Review 2026-11-27: a failure after the folder was made left it behind.
   const temp = tempDir("af-stickers-temp-");
-  const source = path.join(temp, "photo.png");
-  fs.writeFileSync(source, await png(100, 100));
-  const { call } = registered({ nativeBin: nativeBinWith(), temp });
-  await assert.rejects(
-    call("workspace:sticker-detect", { sourcePath: source, region: { x: 0, y: 0, w: 0.1, h: 0.1 } }),
-    /Selection is too small/,
-  );
+  const { call, allowed } = registered({ nativeBin: nativeBinWith(), temp }); // runs, and writes no manifest
+  await assert.rejects(call("workspace:sticker-detect", { pngBytes: pngHead(64, 64) }), /no manifest/);
+  assert.equal(allowed.length, 1, "the folder had been made");
   assert.deepEqual(scratchIn(temp), []);
 });
 
-test("a sticker tool that fails leaves no scratch folder either", { skip: process.platform === "win32" && "a shell-script tool" }, async () => {
+test("a sticker tool that cannot be started leaves no scratch folder", async () => {
   const temp = tempDir("af-stickers-temp-");
-  const source = path.join(temp, "photo.png");
-  fs.writeFileSync(source, await png(100, 100));
+  const nativeBin = tempDir("af-stickers-bin-");
+  fs.mkdirSync(path.join(nativeBin, "extract-sticker")); // there, and not a program on any system
+  const { call, allowed } = registered({ nativeBin, temp });
+  await assert.rejects(call("workspace:sticker-detect", { pngBytes: pngHead(64, 64) }));
+  assert.equal(allowed.length, 1, "the folder had been made");
+  assert.deepEqual(scratchIn(temp), []);
+});
+
+test("a sticker tool that fails leaves no scratch folder either", shellTool, async () => {
+  const temp = tempDir("af-stickers-temp-");
   const { call } = registered({ nativeBin: nativeBinWith("echo 'no subject found' >&2\nexit 3"), temp });
-  await assert.rejects(call("workspace:sticker-detect", { sourcePath: source }), /no subject found/);
+  await assert.rejects(call("workspace:sticker-detect", { pngBytes: await png(100, 100) }), /no subject found/);
   assert.deepEqual(scratchIn(temp), []);
 });
 

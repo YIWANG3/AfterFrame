@@ -1,29 +1,68 @@
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
+import { makeFrames } from "../../../shared/editGeometry.mjs";
+import { photoRegionPng } from "../../../src/components/editor/render/renderPhotoRegion";
+import { isCropped, selectionKey } from "./selection";
 
-// The Sticker tool's state (EditorOverlay calls it like the core tools'
-// hooks): the marquee that limits detection to a rect of the image — the
-// committed region (normalized 0..1) plus the in-progress drag. Resets
-// whenever the editor opens a different image — old rects from previous
-// photos shouldn't carry over. The decoded sticker images the layer renderer
-// needs are the editor core's (useStickerImageCache): layers carry stickers
-// whether or not this feature is present.
-export function useStickerTool({ assetId }) {
-  const [region, setRegion] = useState(null);
-  const [drag, setDrag] = useState(null);
+// A selection smaller than this much of the photo, either way, is a click: it
+// clears.
+const MIN_SELECTION = 0.02;
 
-  useEffect(() => {
-    setRegion(null);
-    setDrag(null);
-  }, [assetId]);
+// The Sticker tool's state (EditorOverlay calls it like the core tools' hooks):
+// the selection that limits detection to a part of the photo, the drag that is
+// making one, and the picture detection looks at. The decoded sticker images
+// the layer renderer needs are the editor core's (useStickerImageCache): layers
+// carry stickers whether or not this feature is present.
+//
+//   itemKey        the photo
+//   source         it decoded, at its own size; null while it loads
+//   previewSource  its preview, the size the overlay draws in
+//   geometry       how it is turned, mirrored, straightened and cropped
+//                  (shared/editGeometry.mjs)
+//
+// A selection ({ cx, cy, w, h }, selection.js) is of one picture held one way:
+// another photo, the same one loaded again (a RAW's other render, the editor
+// reopened) and a turn, a mirror or another angle each end it and the drag
+// under way. The crop box and the wheel do not: what is in the selection stays
+// the same. It is compared while rendering, so that no frame shows the old box
+// on the new picture. An undo does not bring it back.
+export function useStickerTool({ itemKey = null, source = null, previewSource = null, geometry = null }) {
+  const turned = useMemo(() => geometry && selectionKey(geometry), [geometry]);
+  const [held, setHeld] = useState({ itemKey, source, turned, region: null, drag: null });
+  let now = held;
+  if (held.itemKey !== itemKey || held.source !== source || held.turned !== turned) {
+    now = { itemKey, source, turned, region: null, drag: null };
+    setHeld(now);
+  }
+  const { region, drag } = now;
 
-  function commit(rect) {
-    setDrag(null);
-    if (rect && rect.w > 0.02 && rect.h > 0.02) setRegion(rect);
-    else setRegion(null);
+  function setDrag(next) {
+    setHeld((was) => ({ ...was, drag: next }));
+  }
+  function commit(selection) {
+    const large = selection && selection.w > MIN_SELECTION && selection.h > MIN_SELECTION;
+    setHeld((was) => ({ ...was, drag: null, region: large ? selection : null }));
   }
   function clear() {
-    setRegion(null);
+    setHeld((was) => ({ ...was, region: null }));
   }
 
-  return { region, drag, setDrag, commit, clear };
+  // For the overlay: the spaces of the preview.
+  const frames = geometry && previewSource
+    ? makeFrames(geometry, { s1: { w: previewSource.width, h: previewSource.height } })
+    : null;
+
+  // The picture to detect in, drawn from the photo as it is now.
+  function renderInput() {
+    return photoRegionPng(source, { geometry, region });
+  }
+
+  return {
+    frames,
+    region, drag, setDrag, commit, clear,
+    cropped: !!geometry && isCropped(geometry),
+    ready: !!geometry && !!source,
+    renderInput,
+    // Test backdoor (editorTestApi.js spreads it into window.__afterframeTest).
+    testApi: { getStickerSelection: () => region },
+  };
 }

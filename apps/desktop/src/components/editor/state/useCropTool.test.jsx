@@ -1,8 +1,8 @@
 // The crop tool on its own: the turn and mirror as the history sees them, whose
-// geometry is transformCrop's (transformCrop.test.js), and what is left of a drag
-// that did not get to its end.
+// geometry is transformCrop's (transformCrop.test.js), what is left of a drag
+// that did not get to its end, and the crop on a stage of another size.
 
-import { act, StrictMode } from "react";
+import { act, StrictMode, useEffect, useMemo } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -11,7 +11,7 @@ vi.mock("./useViewportWheel", () => ({
   useViewportWheel: () => ({ flushCommit: () => calls.push("wheel"), cancelCommit: () => {} }),
 }));
 
-import { getBasePlacement, getImageRect } from "../imageMath";
+import { getBasePlacement, getImageRect, getNormalizedCrop } from "../imageMath";
 import { BASE_STATE } from "./editorStateModel";
 import { centreCrop, transformCrop } from "./transformCrop";
 import { useCropTool } from "./useCropTool";
@@ -197,3 +197,53 @@ for (const mode of ["plain", "StrictMode"]) {
     });
   });
 }
+
+// The same with a stage of `size`. The browser may paint between a commit and its
+// passive effects: what the edit is by the first of those is what can be seen.
+let seen; // the part of the photo the crop keeps on each stage
+function Stage({ size }) {
+  const { editorState, editorStateRef, apply, record, rebaseHistory, layersRef, commitCurrent } = useEditorHistory();
+  const placement = useMemo(() => getBasePlacement(size, transformed), [size]);
+  const keeps = (edit) => edit.cropRect && getNormalizedCrop(edit, getImageRect(edit, transformed, placement));
+  useEffect(() => { seen.push(keeps(editorStateRef.current)); }, [size]); // eslint-disable-line react-hooks/exhaustive-deps
+  useCropTool({
+    open: true, previewSource, transformedPreview: transformed, viewportSize: size, placement,
+    imageRect: getImageRect(editorState, transformed, placement), viewportRef: { current: null },
+    editorState, editorStateRef, pointFromClient: (x, y) => ({ x, y }), apply, record, rebaseHistory, layersRef, commitCurrent,
+  });
+  result = { record, editorState, editorStateRef, keeps };
+  return null;
+}
+
+describe("a stage of another size", () => {
+  const SIZES = [{ width: 1600, height: 900 }, { width: 1080, height: 720 }, { width: 1300, height: 860 }];
+  const whole = getImageRect(BASE_STATE, transformed, getBasePlacement(viewportSize, transformed));
+  const crops = {
+    "the whole photo": { cropRect: whole },
+    "a part of it": { cropRect: state.cropRect, imageZoom: 1.5, imageOffsetX: 60, imageOffsetY: 30 },
+    "a part of it, straightened": { cropRect: state.cropRect, imageZoom: 1.5, imageOffsetX: 60, imageOffsetY: 30, freeAngle: 8 },
+  };
+
+  for (const mode of ["plain", "StrictMode"]) {
+    for (const [name, crop] of Object.entries(crops)) {
+      it(`has ${name} in the crop before anything of it is seen (${mode})`, () => {
+        const show = (size) => act(() => {
+          const stage = <Stage size={size} />;
+          root.render(mode === "StrictMode" ? <StrictMode>{stage}</StrictMode> : stage);
+        });
+        seen = [];
+        show(viewportSize);
+        act(() => result.record({ ...BASE_STATE, ...crop }));
+        const kept = result.keeps(result.editorState);
+        for (const size of SIZES) {
+          seen = [];
+          show(size);
+          expect(seen).toHaveLength(1);
+          for (const now of [seen[0], result.keeps(result.editorState)]) {
+            for (const side of ["x", "y", "width", "height"]) expect(now[side], `${size.width}: ${side}`).toBeCloseTo(kept[side], 9);
+          }
+        }
+      });
+    }
+  }
+});

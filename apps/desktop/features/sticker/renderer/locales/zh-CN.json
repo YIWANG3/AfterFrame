@@ -16,6 +16,8 @@
   "clearSelection": "清除选区",
   "clear": "清除",
   "detectsFull": "默认检测整张图像。在画布上框选,可只检测选中的范围。",
+  "detectsCrop": "默认检测裁剪后的画面。在画布上框选,可只检测选中的范围。",
+  "tooSmall": "范围太小,请选大一点的区域。",
   "detectSubjects": "检测主体",
   "detecting": "正在检测…",
   "noSubjectTitle": "未检测到主体",
