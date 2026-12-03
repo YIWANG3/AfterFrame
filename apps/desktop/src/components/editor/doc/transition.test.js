@@ -279,13 +279,9 @@ describe("a write of some of a layer", () => {
   it("leaves what of its node today's layers do not have", () => {
     const { T, doc } = open({ layers: [text("t")] });
     const locked = setNodeFields(doc, "t", { locked: true });
-    const given = withLayer(T.layers(locked), "t", { x: 0.2 });
-    const made = new WeakMap();
-    T.writeLayers(open().doc, given, null, made);
-    for (const out of [T.writeLayers(locked, given), T.writeLayers(locked, given, null, made)]) {
-      expect(nodeOf(out, "t").locked).toBe(true);
-      expect(T.layers(out)[0].x).toBe(0.2);
-    }
+    const out = T.writeLayers(locked, withLayer(T.layers(locked), "t", { x: 0.2 }));
+    expect(nodeOf(out, "t").locked).toBe(true);
+    expect(T.layers(out)[0].x).toBe(0.2);
   });
 });
 
@@ -829,30 +825,5 @@ describe("the depth mask", () => {
     const behind = raw.writeLayers(withOther, withLayer(raw.layers(withOther), "a", { zPosition: 0.4 }));
     expect(idsOf(masksOf(behind))).toEqual(["brush", "depth"]);
     expect(masksOf(raw.writeLayers(behind, raw.layers(withOther)))).toEqual([other]);
-  });
-});
-
-// ── Many documents of the same layers ────────────────────────────────────────
-
-describe("the same layers written into several documents", () => {
-  it("are the same nodes where they can be", () => {
-    const { T, doc, blobs } = open();
-    const layers = [...ONE_OF_EACH, framed(text("f"))];
-    const other = T.writeState(doc, { ...T.state(doc), lut: LUT });
-    const angled = T.writeState(doc, { ...T.state(doc), ...GEOMETRIES.straightened });
-    const made = new WeakMap();
-    const first = T.writeLayers(doc, layers, null, made);
-    blobs.put.mockClear();
-    const second = T.writeLayers(other, layers, null, made);
-    for (const node of photoOf(first).children) expect(nodeOf(second, node.id)).toBe(node);
-    expect(blobs.put).not.toHaveBeenCalled();
-    expect(T.layers(second)).toEqual(T.layers(first));
-    // At an angle they say something else of the photo, but for a wash.
-    const third = T.writeLayers(angled, layers, null, made);
-    expect(T.layers(third)).toEqual(T.layers(first));
-    expect(nodeOf(third, "t").anchor).not.toEqual(nodeOf(first, "t").anchor);
-    expect(nodeOf(third, "w")).toBe(nodeOf(first, "w"));
-    // Without it nothing is shared.
-    expect(nodeOf(T.writeLayers(other, layers), "t")).not.toBe(nodeOf(first, "t"));
   });
 });

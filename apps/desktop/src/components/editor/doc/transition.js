@@ -287,13 +287,8 @@ export function createTransition({ s1, blobs }) {
     return { fields };
   }
 
-  /**
-   * The v1 layers are `given`.
-   * @param {WeakMap|null} made  v1 layer → its node: what was made for another document,
-   *   and will be for the next. For writing the same layers into many of them, which are
-   *   to share what they can
-   */
-  function writeLayers(doc, given, head = null, made = null) {
+  /** The v1 layers are `given`. */
+  function writeLayers(doc, given, head = null) {
     const photo = photoOf(doc);
     const basis = basisOf(photo.geometry);
     const named = withOwnIds(given, [photo.id]);
@@ -312,7 +307,6 @@ export function createTransition({ s1, blobs }) {
       const was = node && memoOf(node, basis).layer;
       if (was === layer) continue;
       const own = before.get(layer.id);
-      const ready = !node && made?.get(layer);
       // The head's, of a layer taken out and put back too.
       if (own && own !== node && valueEquals(memoOf(own, basis).layer, layer)) {
         out = putNode(out, own);
@@ -320,15 +314,10 @@ export function createTransition({ s1, blobs }) {
       }
       // A copy, as tools hand over the layers they leave alone.
       if (was && valueEquals(was, layer)) continue;
-      if (ready && seen.get(ready).key === keyOf(ready, basis)) {
-        out = putNode(out, ready);
-        continue;
-      }
       const { fields, whole } = node ? changesOf(was, layer, basis) : { whole: attachedFromLegacy(layer, basis.frames, { blobs }) };
       out = whole ? putNode(out, whole) : setNodeFields(out, layer.id, fields);
       const now = photoOf(out).children.find(({ id }) => id === layer.id);
       if (now !== node) remember(now, basis, settled(legacyFromAttached(now, basis.frames, { blobs }), layer));
-      made?.set(layer, now);
     }
     out = reorderChildren(out, photo.id, ids, named.map(({ id }) => id));
     return out === doc ? doc : withDepthMask(out, named.some(isBehindSubject));
