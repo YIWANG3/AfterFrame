@@ -7,7 +7,8 @@ trademarks. **None of it is owned by AfterFrame.**
 
 - AfterFrame is a **free, open-source, personal** project.
 - The pictures are included only so a photographer can show their own photo
-  played back on a camera's display (a "camera mockup" frame). Their presence
+  played back on a camera's display (a "camera mockup" frame). The project's
+  website shows one such frame as an example, with a notice. Their presence
   does **not** imply any affiliation with, sponsorship by, or endorsement from
   the camera makers or the retailers.
 - AfterFrame claims **no rights** over the photographs or the marks.

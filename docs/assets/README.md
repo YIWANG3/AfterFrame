@@ -52,6 +52,7 @@ UI 截图按界面语言归档：`cn/` 为简体中文，`en/` 为英文；各�
 
 - `brand/logo-backdrop-black.webp`、`brand/logo-backdrop-white.webp`：原版霓虹相框的 Blender 4096 × 4096 渲染，导出为 3200 × 3200 WebP。白底版在原版基础上加强彩色光晕，保留细亮边和原有颜色分布。
 - `brand/afterframe-wordmark.woff`：Nanum Myeongjo 的 “AfterFrame” 字标子集，使用独立字体名称 “AfterFrame Brand”；许可证见 `brand/OFL.txt`。
+- `film/*.woff2`：主页影片用的 Plus Jakarta Sans 和 Outfit；许可证见 `film/OFL.txt`。
 - 官网首页与使用指南随系统主题和手动主题切换深浅配图。浅色背景的光影单独调整强度，截图本身不加色彩滤镜；README 使用深色配图。
 
 ## 更新与验证
