@@ -41,7 +41,7 @@ function setup(t, { transcodeToJpeg, isAllowed = async () => true } = {}) {
   const userData = path.join(dir, "userData");
   fs.mkdirSync(userData);
   const handlers = new Map();
-  register({
+  const service = register({
     ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
     media: { isAllowedMediaPathLoaded: isAllowed },
     transcodeToJpeg: transcodeToJpeg || (async (file) => assert.fail(`transcoded ${file}`)),
@@ -57,11 +57,11 @@ function setup(t, { transcodeToJpeg, isAllowed = async () => true } = {}) {
     fs.writeFileSync(full, await content);
     return full;
   };
-  return { dir, userData, file, write, info: (options) => handlers.get("workspace:rendition-info")({}, options) };
+  return { dir, userData, file, write, service, info: (options) => handlers.get("workspace:rendition-info")({}, options) };
 }
 
 test("a JPEG tag 6 answers its stored raster and its own tag; the key is the file's identity and the tag", async (t) => {
-  const { write, info } = setup(t);
+  const { write, info, service } = setup(t);
   const photo = await write("IMG_0001.JPG", picture("jpeg", 6));
   const answer = await info({ path: photo });
   assert.deepEqual(answer, {
@@ -69,6 +69,7 @@ test("a JPEG tag 6 answers its stored raster and its own tag; the key is the fil
     orientation: 6, W0: 60, H0: 40, decodedPath: photo,
   });
   assert.deepEqual(await info({ path: photo }), answer, "the same on a second call");
+  assert.deepEqual(await service({ path: photo }), answer, "the same to the main process (host.services)");
 });
 
 test("the key follows the file: its mtime, its bytes, or its tag alone", async (t) => {

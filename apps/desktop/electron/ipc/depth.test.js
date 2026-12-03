@@ -1,68 +1,328 @@
-// A cached depth map answers with ITS size, read from the PNG header — not
-// the bundled model's 518×392 (review 2026-10-14 bug 4) — and is found by the
-// model that made it, not by that model's file name (review 2026-12-01 F29).
+// A depth map is found by the picture it is of and the model that made it
+// (review 2026-12-01 F29, N6), says in the file what it is of, and answers with
+// ITS size, not the bundled model's 518×392 (review 2026-10-14 bug 4). Nothing
+// that is not a whole map of the picture on screen gets into the cache, or out.
+//
+// compute-depth is stubbed, so these run on every platform; e2e/07-depth runs
+// the real one.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
+const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
-const { pngSize, register } = require("./depth");
+const { createRenditionInfo } = require("./renditionInfo");
+const { isCompletePng, readPngText, withPngText } = require("./pngText");
+const {
+  register, depthKeyOf, modelKeyOf, parseToolLine, DEPTH_PIPELINE_VERSION, DEPTH_MODEL_VERSION,
+} = require("./depth");
 
-const png = (file, width, height) => sharp({ create: { width, height, channels: 3, background: "#000" } }).png().toFile(file);
+const NOTE = "AfterFrame-Depth";
+const BUNDLED = "DepthAnythingV2SmallF16.mlpackage";
+const RESOURCES_PATH = process.resourcesPath;
+const sha1 = (text) => crypto.createHash("sha1").update(text).digest("hex");
+const png = (width, height) => sharp({ create: { width, height, channels: 3, background: "#777" } }).png().toBuffer();
+const line = (fields) => `AFDEPTH ${JSON.stringify({ space: "S1", width: 518, height: 392, srcW: 60, srcH: 40, ...fields })}`;
 
-test("pngSize reads width and height from the IHDR chunk, null for anything else", async (t) => {
+// What rendition-info answers for a plain 60×40 photo.
+const PHOTO = { renditionKey: "r1", orientation: 1, W0: 60, H0: 40 };
+
+// The handler over a throwaway userData, a photo in it and a stubbed tool.
+//   rendition  what rendition-info answers, or a function to answer with
+//   tool       what compute-depth does: { map, stdout, stderr, code }
+// Both can be changed on what this returns; `runs` is the tool's arguments,
+// one entry a run, and while `gate` is set a run waits for it.
+function setup(t, { rendition = PHOTO, tool = {}, isPackaged = true, ...options } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "af-depth-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  await png(path.join(dir, "d.png"), 7, 5);
-  assert.deepEqual(pngSize(path.join(dir, "d.png")), { width: 7, height: 5 });
-  await sharp({ create: { width: 7, height: 5, channels: 3, background: "#000" } }).jpeg().toFile(path.join(dir, "d.jpg"));
-  assert.equal(pngSize(path.join(dir, "d.jpg")), null);
-  fs.writeFileSync(path.join(dir, "short.png"), Buffer.from([0x89, 0x50]));
-  assert.equal(pngSize(path.join(dir, "short.png")), null);
-  assert.equal(pngSize(path.join(dir, "missing.png")), null);
-});
+  t.after(() => { process.resourcesPath = RESOURCES_PATH; });
+  process.resourcesPath = path.join(dir, "Resources");
+  write(path.join(process.resourcesPath, "native", "bin", "compute-depth"), "a stub");
 
-test("a cache hit reports the cached map's own size; checkOnly without a map is null", { skip: process.platform !== "darwin" && "compute-depth is macOS-only" }, async (t) => {
-  const userData = fs.mkdtempSync(path.join(os.tmpdir(), "af-depth-userdata-"));
-  t.after(() => fs.rmSync(userData, { recursive: true, force: true }));
+  const photo = path.join(dir, "photo.jpg");
+  write(photo, "photo");
+  const at = { dir, photo, rendition, tool, runs: [], gate: null, settings: {} };
+  at.cacheDir = path.join(dir, "userData", "depth-cache");
+  at.files = () => fs.readdirSync(at.cacheDir).sort();
+
   const handlers = new Map();
-  const { depthCachePath, resolveDepthModelPath } = register({
-    app: { getPath: () => userData, getVersion: () => "0.0.0" },
-    ipcMain: { handle: (c, fn) => handlers.set(c, fn) },
-    dialog: {},
-    isPackaged: false,
-    readAppSettings: () => ({}),
-    updateAppSettings: async () => {},
-  });
-  const source = path.join(userData, "photo.png");
-  await png(source, 3, 3);
-  const compute = handlers.get("workspace:compute-depth");
-  assert.equal(await compute({}, { sourcePath: source, checkOnly: true }), null, "nothing cached: no inference on a check");
-  // A map of a size the bundled model does not produce, where the handler looks for it.
-  const mapPath = depthCachePath(source, resolveDepthModelPath());
-  await png(mapPath, 640, 480);
-  assert.deepEqual(await compute({}, { sourcePath: source }), { outputPath: mapPath, cached: true, width: 640, height: 480 });
-  assert.deepEqual(await compute({}, { sourcePath: source, checkOnly: true }), { outputPath: mapPath, cached: true, width: 640, height: 480 });
-});
-
-// The key a photo's depth map is cached under, for a model path of our choice.
-function depthKeys(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "af-depth-keys-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const source = path.join(dir, "photo.jpg");
-  fs.writeFileSync(source, "photo");
-  const open = (isPackaged = false) => register({
+  const services = { renditionInfo: null };
+  Object.assign(at, register({
     app: { getPath: () => path.join(dir, "userData"), getVersion: () => "0.0.0" },
-    ipcMain: { handle: () => {} },
+    ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
     dialog: {},
     isPackaged,
-    readAppSettings: () => ({}),
+    readAppSettings: () => at.settings,
     updateAppSettings: async () => {},
+    services,
+    platform: "darwin",
+    spawnTool: (command, args) => {
+      at.runs.push(args);
+      const child = Object.assign(new EventEmitter(), {
+        stdin: {}, stdout: new EventEmitter(), stderr: new EventEmitter(), kill() {},
+      });
+      const { map, stdout = `${line()}\n`, stderr = "", code = 0 } = at.tool;
+      void (async () => {
+        await (at.gate ?? new Promise(setImmediate));
+        fs.writeFileSync(args[1], map ?? await png(518, 392));
+        child.stdout.emit("data", Buffer.from(stdout));
+        child.stderr.emit("data", Buffer.from(stderr));
+        child.emit("close", code);
+      })();
+      return child;
+    },
+    ...options,
+  }));
+  // Registered before depth in main.js, but read when a request comes.
+  services.renditionInfo = async (args) => (typeof at.rendition === "function" ? at.rendition(args) : at.rendition);
+  at.compute = (more) => handlers.get("workspace:compute-depth")({}, { sourcePath: photo, ...more });
+  // A map as the handler leaves one, for the picture and model in use.
+  at.cacheMap = async (width, height, { note, ...fields } = {}) => {
+    const keys = { renditionKey: at.rendition.renditionKey, modelKey: modelKeyOf(at.resolveDepthModelPath(), at.bundled) };
+    const file = at.depthMapPath(depthKeyOf(keys));
+    const text = note ?? JSON.stringify({ v: DEPTH_PIPELINE_VERSION, space: "S1", srcW: 60, srcH: 40, ...keys, ...fields });
+    fs.writeFileSync(file, withPngText(await png(width, height), NOTE, text));
+    return file;
+  };
+  at.bundled = path.join(process.resourcesPath, "native", BUNDLED);
+  return at;
+}
+
+const failure = (promise) => promise.then(() => assert.fail("it answered"), (error) => error.message);
+
+test("a map is made from the file the editor decodes, and kept under its key with a note", async (t) => {
+  const at = setup(t, { rendition: { ...PHOTO, decodedPath: "/render of the photo.jpg" } });
+  const first = await at.compute();
+  const modelKey = `bundled:${BUNDLED}:${DEPTH_MODEL_VERSION}`;
+  const depthKey = sha1(`2|r1|${modelKey}`);
+  const outputPath = path.join(at.cacheDir, `${depthKey}.png`);
+  const answer = {
+    outputPath, width: 518, height: 392, space: "S1", srcW: 60, srcH: 40, renditionKey: "r1", modelKey, depthKey,
+  };
+  assert.deepEqual(first, { ...answer, cached: false });
+
+  assert.equal(at.runs.length, 1);
+  const [input, output, model] = at.runs[0];
+  assert.equal(input, "/render of the photo.jpg");
+  assert.equal(model, at.bundled);
+  // Not under its own name until it is whole, and not a name that counts as an entry.
+  assert.equal(output, path.join(at.cacheDir, `.${depthKey}.${process.pid}.tmp`));
+  assert.deepEqual(at.files(), [`${depthKey}.png`]);
+
+  const kept = fs.readFileSync(outputPath);
+  assert.ok(isCompletePng(kept));
+  assert.deepEqual(JSON.parse(readPngText(kept, NOTE)), { v: 2, space: "S1", srcW: 60, srcH: 40, renditionKey: "r1", modelKey });
+  assert.deepEqual(await sharp(kept).raw().toBuffer(), await sharp(await png(518, 392)).raw().toBuffer());
+
+  assert.deepEqual(await at.compute(), { ...answer, cached: true });
+  assert.deepEqual(await at.compute({ checkOnly: true }), { ...answer, cached: true });
+  assert.equal(at.runs.length, 1, "from the cache");
+  assert.deepEqual(await at.compute({ force: true }), { ...answer, cached: false });
+  assert.equal(at.runs.length, 2, "asked to make it again");
+});
+
+test("a cache hit reports the cached map's own size; checkOnly without a map has the keys and no path", async (t) => {
+  const at = setup(t);
+  const modelKey = `bundled:${BUNDLED}:${DEPTH_MODEL_VERSION}`;
+  const keys = { space: "S1", renditionKey: "r1", modelKey, depthKey: sha1(`2|r1|${modelKey}`) };
+  assert.deepEqual(await at.compute({ checkOnly: true }), {
+    outputPath: null, cached: false, width: null, height: null, srcW: null, srcH: null, ...keys,
+  }, "nothing cached: no inference on a check");
+  // A map of a size the bundled model does not produce, where the handler looks for it.
+  const outputPath = await at.cacheMap(640, 480);
+  const answer = { outputPath, cached: true, width: 640, height: 480, srcW: 60, srcH: 40, ...keys };
+  const before = new Date(Date.now() - 3_600_000);
+  fs.utimesSync(outputPath, before, before);
+  assert.deepEqual(await at.compute(), answer);
+  assert.ok(fs.statSync(outputPath).mtimeMs > before.getTime(), "used now: the last to be trimmed");
+  assert.deepEqual(await at.compute({ checkOnly: true }), answer);
+  assert.deepEqual(at.runs, []);
+});
+
+test("a cached map that is cut short, or not one of ours, is made again", async (t) => {
+  const at = setup(t);
+  const file = await at.cacheMap(518, 392);
+  const whole = fs.readFileSync(file);
+  for (const [what, bytes] of [
+    ["cut short", whole.subarray(0, whole.length - 5)],
+    ["empty", Buffer.alloc(0)],
+    ["no note: from before maps had one", await png(518, 392)],
+    ["a note that is not JSON", withPngText(whole, NOTE, "{")],
+    ["a note of nothing", withPngText(whole, NOTE, "null")],
+  ]) {
+    fs.writeFileSync(file, bytes);
+    assert.equal((await at.compute({ checkOnly: true })).outputPath, null, what);
+  }
+  for (const [what, fields] of [
+    ["another pipeline version", { v: DEPTH_PIPELINE_VERSION - 1 }],
+    ["another space", { space: "S0" }],
+    ["no size of the photo", { srcW: undefined }],
+    ["another picture", { renditionKey: "r2" }],
+    ["another model", { modelKey: "custom:other" }],
+  ]) {
+    await at.cacheMap(518, 392, fields);
+    assert.equal((await at.compute({ checkOnly: true })).outputPath, null, what);
+  }
+  assert.deepEqual(at.runs, []);
+  fs.writeFileSync(file, whole.subarray(0, whole.length - 5));
+  const made = await at.compute();
+  assert.deepEqual([made.cached, made.outputPath], [false, file]);
+  assert.ok(isCompletePng(fs.readFileSync(file)));
+  assert.equal((await at.compute()).cached, true);
+});
+
+test("a photo shown another way up has a depth map of its own", async (t) => {
+  const at = setup(t);
+  at.rendition = createRenditionInfo({
+    transcodeToJpeg: async () => null, isAllowed: async () => true, rawEditCacheDir: path.join(at.dir, "raw-edit-cache"),
   });
-  const { depthCachePath } = open();
-  return { dir, source, open, keyOf: (modelPath) => depthCachePath(source, modelPath) };
+  const tagged = (orientation) => sharp({ create: { width: 60, height: 40, channels: 3, background: "#369" } })
+    .withMetadata({ orientation }).jpeg().toBuffer();
+  write(at.photo, await tagged(6));
+  const before = await at.compute({ checkOnly: true });
+  // The tag rewritten by something that keeps the file's size and time.
+  const size = fs.statSync(at.photo).size;
+  write(at.photo, await tagged(8));
+  assert.equal(fs.statSync(at.photo).size, size);
+  const after = await at.compute({ checkOnly: true });
+  assert.equal(after.modelKey, before.modelKey);
+  assert.notEqual(after.renditionKey, before.renditionKey);
+  assert.notEqual(after.depthKey, before.depthKey);
+});
+
+test("a map of a photo of another shape than the one on screen is refused, and not kept", async (t) => {
+  const at = setup(t);
+  // [on screen: the stored raster and its tag, what the tool says it read, is that the same]
+  for (const [rendition, srcW, srcH, same] of [
+    [{ W0: 6000, H0: 4000, orientation: 1 }, 6000, 4000, true],
+    [{ W0: 4000, H0: 6000, orientation: 6 }, 6000, 4000, true],
+    [{ W0: 4000, H0: 6000, orientation: 3 }, 4000, 6000, true],
+    [{ W0: 4000, H0: 6000, orientation: 6 }, 4000, 6000, false],
+    [{ W0: 4000, H0: 6000, orientation: 1 }, 6000, 4000, false],
+    // Cut differently: 0.4 % off is rounding, 0.6 % is not.
+    [{ W0: 1000, H0: 1000, orientation: 1 }, 1004, 1000, true],
+    [{ W0: 1000, H0: 1000, orientation: 1 }, 1006, 1000, false],
+    [{ W0: 1000, H0: 1000, orientation: 1 }, 1000, 1006, false],
+  ]) {
+    at.rendition = { renditionKey: JSON.stringify([rendition, srcW, srcH]), ...rendition };
+    at.tool = { stdout: `${line({ srcW, srcH })}\n` };
+    const before = at.files();
+    const what = `${JSON.stringify(rendition)} read as ${srcW}x${srcH}`;
+    if (same) {
+      const made = await at.compute();
+      assert.deepEqual([made.srcW, made.srcH], [srcW, srcH], what);
+    } else {
+      assert.match(await failure(at.compute()), /read a \d+x\d+ photo where the editor shows \d+x\d+/, what);
+      assert.deepEqual(at.files(), before, what);
+    }
+  }
+});
+
+test("a run that fails, or writes no whole map, leaves nothing behind", async (t) => {
+  const at = setup(t);
+  const whole = await png(518, 392);
+  for (const [tool, message] of [
+    [{ code: 69, stderr: "Inference failed: no\n" }, /^Inference failed: no$/],
+    [{ code: 1 }, /^Depth inference failed \(exit 1\)\.$/],
+    [{ map: whole.subarray(0, whole.length - 5) }, /no whole depth map/],
+    // What a compute-depth from before the third line prints.
+    [{ stdout: "/some/where.png\n518x392\n" }, /^compute-depth is out of date/],
+    [{ stdout: `${line({ space: "S0" })}\n` }, /^compute-depth is out of date/],
+  ]) {
+    at.tool = tool;
+    assert.match(await failure(at.compute()), message);
+    assert.deepEqual(at.files(), []);
+  }
+  // A map there already stays.
+  const file = await at.cacheMap(640, 480);
+  assert.match(await failure(at.compute({ force: true })), /out of date/);
+  assert.deepEqual(at.files(), [path.basename(file)]);
+  assert.equal((await at.compute()).width, 640);
+  at.tool = {};
+  assert.equal((await at.compute({ force: true })).width, 518, "and the next try is a new run");
+});
+
+test("requests for one map while it is made share one run", async (t) => {
+  const at = setup(t);
+  let open;
+  at.gate = new Promise((resolve) => { open = resolve; });
+  const asked = [at.compute(), at.compute(), at.compute({ force: true })];
+  // Another picture is another run, and a look in the cache waits for none.
+  assert.equal((await at.compute({ checkOnly: true })).outputPath, null);
+  at.rendition = { ...PHOTO, renditionKey: "r2" };
+  asked.push(at.compute());
+  await at.compute({ checkOnly: true });
+  assert.equal(at.runs.length, 2);
+  open();
+  const answers = await Promise.all(asked);
+  assert.deepEqual(answers.slice(1, 3), [answers[0], answers[0]]);
+  assert.notEqual(answers[3].outputPath, answers[0].outputPath);
+  assert.equal(at.runs.length, 2);
+  assert.equal(at.files().length, 2);
+  await at.compute({ force: true });
+  assert.equal(at.runs.length, 3, "done: a forced one runs again");
+});
+
+test("no picture the editor can show: nothing to find, and nothing is run", async (t) => {
+  const at = setup(t, { rendition: null });
+  assert.equal(await at.compute({ checkOnly: true }), null);
+  assert.match(await failure(at.compute()), /^Not a picture the editor can show: /);
+  assert.deepEqual(at.runs, []);
+  assert.match(await failure(at.compute({ sourcePath: path.join(at.dir, "gone.jpg") })), /^Source not found/);
+  assert.match(await failure(at.compute({ sourcePath: "" })), /^Missing source path/);
+  const windows = setup(t, { platform: "win32" });
+  assert.match(await failure(windows.compute()), /requires macOS/);
+});
+
+test("rendition-info is asked about the file the editor shows", async (t) => {
+  const asked = [];
+  const at = setup(t, { rendition: (args) => { asked.push(args); return PHOTO; } });
+  await at.compute({ checkOnly: true });
+  assert.deepEqual(asked, [{ path: at.photo }]);
+});
+
+test("the cache's trimming takes the oldest maps, never one being written", async (t) => {
+  const at = setup(t, { cacheBudgetBytes: 1 });
+  // Found by no one since the keys changed, and one another run is writing.
+  write(path.join(at.cacheDir, `${sha1("an old key")}.png`), "old map");
+  write(path.join(at.cacheDir, ".other.1.tmp"), "being written");
+  const { outputPath } = await at.compute();
+  assert.deepEqual(at.files(), [".other.1.tmp", path.basename(outputPath)].sort());
+});
+
+test("compute-depth's line is found among whatever else is printed", () => {
+  const said = { space: "S1", width: 518, height: 392, srcW: 60, srcH: 40 };
+  const usual = `/cache/.key.1.tmp\n518x392\n${line()}\n`;
+  for (const stdout of [
+    usual,
+    line(),
+    `MPSGraph: compiling {1}\nloc(unknown)\n${usual}MPSGraph: done {2}\n`,
+    `MPSGraph: no newline${line()}\n`,
+    `AFDEPTH {not json}\n${usual}`,
+    usual.replaceAll("\n", "\r\n"),
+  ]) assert.deepEqual(parseToolLine(stdout), said, stdout);
+  for (const stdout of [
+    "",
+    "/cache/.key.1.tmp\n518x392\n",
+    "AFDEPTH",
+    "AFDEPTH {}",
+    "AFDEPTH null",
+    line().replace("}", ""),
+    line({ space: "S0" }),
+    line({ srcW: 0 }),
+    line({ srcH: "40" }),
+    line({ width: undefined }),
+    line().replace("AFDEPTH ", ""),
+  ]) assert.equal(parseToolLine(stdout), null, stdout);
+});
+
+// The key of one photo's depth map, for a model path of our choice.
+function depthKeys(t) {
+  const at = setup(t, { isPackaged: false });
+  const bundled = at.resolveDepthModelPath();
+  return { dir: at.dir, bundled, keyOf: (modelPath) => depthKeyOf({ renditionKey: "r1", modelKey: modelKeyOf(modelPath, bundled) }) };
 }
 
 // Two writes in one test can land in the same millisecond, so every mtime is set.
@@ -96,8 +356,7 @@ test("two custom models of one name have their own keys", (t) => {
 });
 
 test("a custom model named like the bundled one has its own key", (t) => {
-  const { dir, open, keyOf } = depthKeys(t);
-  const bundled = open().resolveDepthModelPath();
+  const { dir, bundled, keyOf } = depthKeys(t);
   const custom = makePackage(path.join(dir, path.basename(bundled)));
   assert.notEqual(keyOf(custom), keyOf(bundled));
 });
@@ -141,28 +400,38 @@ test("a folder that is no model is not walked", (t) => {
   assert.equal(keyOf(folder), before);
 });
 
-test("the bundled model's key is its file name, whatever the app's path and the model's mtime", (t) => {
-  const { dir, source, open, keyOf } = depthKeys(t);
-  const { resourcesPath } = process;
-  t.after(() => { process.resourcesPath = resourcesPath; });
-  const keyIn = (appDir, at) => {
-    process.resourcesPath = path.join(dir, appDir, "Resources");
-    const { depthCachePath, resolveDepthModelPath } = open(true);
+test("the bundled model's key is its file name and version, whatever the app's path and the model's mtime", (t) => {
+  const at = setup(t);
+  const keyIn = (appDir, changed) => {
+    process.resourcesPath = path.join(at.dir, appDir, "Resources");
+    const { resolveDepthModelPath } = register({
+      app: { getPath: () => path.join(at.dir, "userData"), getVersion: () => "0.0.0" },
+      ipcMain: { handle: () => {} },
+      isPackaged: true,
+      readAppSettings: () => ({}),
+    });
     const model = resolveDepthModelPath();
     assert.ok(model.startsWith(process.resourcesPath));
     makePackage(model);
-    write(weightsOf(model), `weights of ${appDir}`, at);
-    return depthCachePath(source, model);
+    write(weightsOf(model), `weights of ${appDir}`, changed);
+    return depthKeyOf({ renditionKey: "r1", modelKey: modelKeyOf(model, model) });
   };
   const key = keyIn("AfterFrame.app", AT);
   assert.equal(keyIn("AfterFrame.app", LATER), key, "an update rewrites the model");
   assert.equal(keyIn("Moved.app", AT), key, "the app is somewhere else");
-  assert.equal(keyOf(open().resolveDepthModelPath()), key, "and so does a checkout, with or without the model file");
+  const checkout = depthKeys(t);
+  assert.equal(checkout.keyOf(checkout.bundled), key, "and so does a checkout, with or without the model file");
+  assert.equal(key, sha1(`2|r1|bundled:${BUNDLED}:1`));
+});
 
-  // The name every map cached before F29 has: those stay found.
-  const stat = fs.statSync(source);
-  const digest = crypto.createHash("sha1")
-    .update(`${fs.realpathSync(source)}|${stat.size}|${Math.floor(stat.mtimeMs)}|DepthAnythingV2SmallF16.mlpackage`)
-    .digest("hex");
-  assert.equal(path.basename(key), `${digest}.png`);
+// The bundled model's key is its name and a version, so a map made with the old
+// model would go on being shown: a new model in scripts/bundled-models.mjs needs
+// a new DEPTH_MODEL_VERSION, and a line here.
+const BUNDLED_MODELS = {
+  1: "a846ba9a5c2400b2d14f8ba84827015f0acfa602c7657aaf3b15a196de0dc174",
+};
+test("DEPTH_MODEL_VERSION goes up with the bundled model", async () => {
+  const { MODELS } = await import("../../scripts/bundled-models.mjs");
+  const { target, dirHash } = MODELS.find((model) => model.id === "depth");
+  assert.deepEqual([target, dirHash], [BUNDLED, BUNDLED_MODELS[DEPTH_MODEL_VERSION]]);
 });
