@@ -1,8 +1,8 @@
 // How softly a layer goes behind something near (the depth section's Soft) is part of the
 // photo's edit: one drag of the slider is one step, undo brings back what it did to the
-// mask, on screen and in the saved file, and another photo begins at the default. And
-// "Edited", beside the photo's name, goes by all that Undo takes back, layers and softness
-// included, but for turns and mirrors that end where they began.
+// mask, on screen and in the saved file, the panel's Reset puts it back, and another photo
+// begins at the default. And "Edited", beside the photo's name, goes by all that Undo takes
+// back, layers and softness included, but for turns and mirrors that end where they began.
 //
 // The depth is a test's own (loadTestDepth), so no model is needed: far on the left, near
 // on the right, with a red sticker half way in that covers all of a grey photo. It shows
@@ -65,12 +65,13 @@ async function step(edit) {
   return rendered();
 }
 
-// The slider dragged over these, with no pause that would make it two drags.
+// The slider dragged over these, and let go of.
 const dragSoft = (...values) => soft().evaluate((el, over) => {
   for (const value of over) {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, String(value));
     el.dispatchEvent(new Event("input", { bubbles: true }));
   }
+  el.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
 }, values);
 
 // Of a picture on its way from left to right, at half its height: how much of the
@@ -108,16 +109,32 @@ async function onScreen() {
   return ACROSS.map((u) => shown(u, 0.5));
 }
 
-async function save(name) {
-  const file = path.join(tmp, name);
-  await hook("saveAs", file);
-  await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);
-  // It says so, over the corner the next screenshot is of.
+// The screenshot can be of a frame before: it is taken once it shows this softness. Two of
+// them, 8 and 30 per cent, are 0.37 apart.
+async function onScreenAt(percent) {
+  let seen;
+  await expect.poll(async () => {
+    seen = await onScreen();
+    const [red, grey] = [seen[0][0], seen.at(-1)[0]];
+    return wrongBy(seen.map(([r]) => (r - grey) / (red - grey)), percent);
+  }, { message: `${percent} per cent, on screen`, timeout: 15_000 }).toBeLessThan(0.2);
+  return seen;
+}
+
+// They are over the corner the next screenshot is of.
+async function dismissToasts() {
   const toasts = window.getByTestId("toast-card");
   await expect.poll(async () => {
     if (await toasts.count()) await toasts.first().getByRole("button", { name: "Dismiss" }).click({ timeout: 1000 }).catch(() => {});
     return toasts.count();
   }, { timeout: 15_000 }).toBe(0);
+}
+
+async function save(name) {
+  const file = path.join(tmp, name);
+  await hook("saveAs", file);
+  await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);
+  await dismissToasts(); // that it is saved
   return pixelsOf(fs.readFileSync(file));
 }
 
@@ -176,14 +193,14 @@ test.describe("the softness", () => {
       return [historyIndex, historyLength];
     };
     expect(await at()).toEqual([1, 2]);
-    const before = { mask: await maskOf(), screen: await onScreen(), file: await save("before.png") };
+    const before = { mask: await maskOf(), screen: await onScreenAt(8), file: await save("before.png") };
     expect(wrongBy(through(before.mask), 8)).toBeLessThan(0.12);
 
     await step(() => dragSoft(12, 18, 25, 30));
     expect(await at()).toEqual([2, 3]);
     await expect(soft()).toHaveValue("30");
     await drawn();
-    const after = { mask: await maskOf(), screen: await onScreen(), file: await save("after.png") };
+    const after = { mask: await maskOf(), screen: await onScreenAt(30), file: await save("after.png") };
     expect(wrongBy(through(after.mask), 30)).toBeLessThan(0.12);
     // A part of the sticker on its way out, where all of it was or none.
     const redAt = (u) => [after, before].map(({ screen, file }) => [screen[ACROSS.indexOf(u)][0], file.at(u)[0]]);
@@ -211,6 +228,27 @@ test.describe("the softness", () => {
     await is(after, "done again");
   });
 
+  test("a drag that rests on its way and ends beside the slider is one step", async () => {
+    await openWithDepth();
+    await soft().scrollIntoViewIfNeeded();
+    const { x, y, width, height } = await soft().boundingBox();
+    const middle = y + height / 2;
+    const { historyLength } = await step(async () => {
+      await window.mouse.move(x + width / 2, middle);
+      await window.mouse.down();
+      await window.mouse.move(x + width * 0.75, middle, { steps: 5 });
+      await expect(edited()).toBeVisible();
+      await window.waitForTimeout(600); // longer than a run of a layer's edits is waited for
+      expect(await rendered()).toMatchObject({ historyIndex: 0, historyLength: 1 });
+      await window.mouse.move(x + width + 20, middle + 20, { steps: 5 });
+      await window.mouse.up();
+    });
+    expect(historyLength).toBe(2);
+    await expect(soft()).toHaveValue("30");
+    await hook("undo");
+    await expect(soft()).toHaveValue(DEFAULT);
+  });
+
   test("is an edit by itself, and dragged there and back it is none", async () => {
     await openWithDepth();
     await expect(edited()).toHaveCount(0);
@@ -225,13 +263,11 @@ test.describe("the softness", () => {
 
     // No step is cut off by it, as none is made.
     await dragSoft(20, 30, 8);
-    await window.waitForTimeout(600); // longer than a drag is waited for
     expect(await rendered()).toMatchObject({ historyIndex: 0, historyLength });
     await expect(edited()).toHaveCount(0);
 
     await putBehind();
     await step(() => dragSoft(20));
-    await expect(overwrite()).toBeEnabled();
     await step(() => hook("setTestLayers", []));
     await step(() => dragSoft(30, 8));
     await expect(edited()).toHaveCount(0);
@@ -252,6 +288,42 @@ test.describe("the softness", () => {
     await openWithDepth();
     await expect(soft()).toHaveValue(DEFAULT);
     await expect(edited()).toHaveCount(0);
+  });
+
+  // The depth goes too, and the slider with it: nothing is left to see of the softness.
+  test("goes with the layers at the panel's Reset, and comes back with them", async () => {
+    await openWithDepth();
+    await putBehind();
+    await step(() => dragSoft(30));
+    await expect(overwrite()).toBeEnabled();
+    const { layers } = await step(() => window.getByRole("button", { name: "Reset", exact: true }).click());
+    expect(layers).toEqual([]);
+    await expect(soft()).toHaveCount(0);
+    await expect(edited()).toHaveCount(0);
+    await expect(overwrite()).toBeDisabled();
+
+    await hook("undo");
+    await expect(edited()).toBeVisible();
+    await expect(overwrite()).toBeEnabled();
+    expect((await rendered()).layers.map(({ id }) => id)).toEqual([LAYER]);
+    // The depth is none of the edit's.
+    await hook("loadTestDepth", ramp);
+    await expect(soft()).toHaveValue("30");
+  });
+
+  // Last, as it changes the photo's file.
+  test("another one, of a layer the file has already, can be written over it again", async () => {
+    test.setTimeout(90_000);
+    await openWithDepth(photos.b);
+    await putBehind();
+    await overwrite().click();
+    await window.locator("[data-layer='confirm']").getByRole("button", { name: "Overwrite", exact: true }).click();
+    await expect(overwrite()).toBeDisabled({ timeout: 30_000 });
+    await step(() => dragSoft(30));
+    await expect(overwrite()).toBeEnabled();
+    await hook("undo");
+    await expect(overwrite()).toBeDisabled();
+    await dismissToasts();
   });
 });
 
@@ -295,5 +367,25 @@ test.describe("Edited", () => {
     await says(true);
     await hook("redo");
     await says(false);
+  });
+
+  // Last, as the picture never comes.
+  test("is not the photo before's while a RAW waits for its picture", async () => {
+    await open(photos.a, "text");
+    await step(() => hook("addTextLayer", "Hello"));
+    await says(true);
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler("workspace:raw-edit-source");
+      ipcMain.handle("workspace:raw-edit-source", () => new Promise(() => {}));
+    });
+    await hook("openEditor", {
+      asset_id: "held", asset_type: "raw", exists_on_disk: true,
+      image_path: path.join(tmp, "held.dng"), preview_hd_path: photos.b.image_path,
+    });
+    await expect(window.locator(".editor-header-title")).toContainText("held.dng");
+    await expect(edited()).toHaveCount(0);
+    // The edit there is, is the photo before's still.
+    expect(await hook("getLayerCount")).toBe(1);
+    expect(await hook("getEditReady")).toBe(false);
   });
 });
