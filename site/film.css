@@ -103,19 +103,17 @@ header.film-bar { inset: auto 0 0; width: auto; max-width: none; min-height: 0; 
 .film-cursor { position: absolute; left: -3px; top: -2px; opacity: 0; filter: drop-shadow(0 1px 2px rgb(0 0 0 / 40%)); pointer-events: none; }
 .film-cursor path { transition: scale .12s; transform-origin: 4px 3px; }
 .film-cursor.is-down path { scale: .84; }
-/* The logo's spectrum, all of it, round the stage. The scroll carries it round
-   (film.js); the lights are only ever moved, so it costs next to nothing. */
+/* The home page's colours, each where it is there. They stay put; the scroll
+   only makes them float a little (film.js). Moved and faded, never repainted. */
 .film-glow { position: absolute; inset: 0 0 auto; height: 100lvh; overflow: hidden; pointer-events: none; }
-.film-glow b, .film-glow i { position: absolute; left: 0; top: 0; width: 0; height: 0; }
-.film-glow b { left: 50%; top: 50%; will-change: transform; }
-.film-glow i { --w: max(58vw, 62lvh); --h: max(74lvh, 40vw); width: var(--w); height: var(--h); left: calc(var(--w) / -2); top: calc(var(--h) / -2); background: radial-gradient(closest-side, rgb(var(--c) / var(--a)), rgb(var(--c) / calc(var(--a) * .56)) 34%, rgb(var(--c) / calc(var(--a) * .16)) 68%, transparent); }
-.film-glow b:nth-child(1) { --c: 255 56 40; --a: .42; }
-.film-glow b:nth-child(2) { --c: 255 140 38; --a: .38; }
-.film-glow b:nth-child(3) { --c: 255 206 58; --a: .3; }
-.film-glow b:nth-child(4) { --c: 112 222 64; --a: .32; }
-.film-glow b:nth-child(5) { --c: 20 200 204; --a: .38; }
-.film-glow b:nth-child(6) { --c: 46 110 255; --a: .44; }
-.film-glow b:nth-child(7) { --c: 134 66 240; --a: .46; }
+.film-glow b, .film-glow i { position: absolute; width: 0; height: 0; }
+.film-glow b { will-change: transform, opacity; }
+.film-glow i { width: var(--w); height: var(--h); left: calc(var(--w) / -2); top: calc(var(--h) / -2); background: radial-gradient(closest-side, rgb(var(--c) / var(--a)), rgb(var(--c) / calc(var(--a) * .52)) 36%, rgb(var(--c) / calc(var(--a) * .14)) 70%, transparent); }
+.film-glow b:nth-child(1) { left: 94%; top: 3%; --w: 88vw; --h: 100lvh; --c: 255 58 30; --a: .42; }
+.film-glow b:nth-child(2) { left: 104%; top: 48%; --w: 78vw; --h: 90lvh; --c: 255 150 44; --a: .36; }
+.film-glow b:nth-child(3) { left: 84%; top: 102%; --w: 82vw; --h: 88lvh; --c: 120 220 70; --a: .3; }
+.film-glow b:nth-child(4) { left: 44%; top: 108%; --w: 84vw; --h: 88lvh; --c: 22 190 207; --a: .36; }
+.film-glow b:nth-child(5) { left: -1%; top: 74%; --w: 86vw; --h: 108lvh; --c: 98 61 226; --a: .42; }
 /* A little grain, or the dark ends of the light show their steps. */
 .film-glow::after { content: ""; position: absolute; inset: 0; opacity: .05; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 1.2 -.1'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E"); }
 [data-theme="light"] .film-glow::after { opacity: .035; }
