@@ -27,15 +27,8 @@ export default function FrameBackgroundCanvas({ rect, contentRect, bg, photoStyl
     const ctx = canvas.getContext("2d");
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    const content = { x: relX * dpr, y: relY * dpr, width: contentRect.width * dpr, height: contentRect.height * dpr };
-    const short = Math.min(content.width, content.height);
-    drawCanvasBackground(ctx, bg, {
-      W: canvas.width, H: canvas.height, source, srcRect, contentRect: content, short, photoStyle,
-      userPadPx: {
-        top: (userPad?.top || 0) * short, right: (userPad?.right || 0) * short,
-        bottom: (userPad?.bottom || 0) * short, left: (userPad?.left || 0) * short,
-      },
-    });
+    const short = Math.min(contentRect.width * dpr, contentRect.height * dpr);
+    drawCanvasBackground(ctx, bg, { W: canvas.width, H: canvas.height, source, srcRect, short });
   }, [key, source]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (

@@ -224,6 +224,19 @@ describe("composeArtboard", () => {
     });
   }
 
+  it("reads no colours from the photo when it is given them", () => {
+    const r = record();
+    const { ctx } = artboard(r);
+    composeArtboard(ctx, {
+      W: 900, H: 700, contentRect: { x: 0, y: 0, width: 601, height: 399 }, short: 399, photo: r.photo,
+      bg: BACKGROUNDS["the photo's colours"], palette: { top: "#112233", bottom: "#ddaa44" },
+    });
+    expect(r.log.filter(([, method]) => method === "drawImage" || method === "getImageData").map(([on, method]) => [on, method]))
+      .toEqual([["c0.ctx", "drawImage"]]); // the photo itself
+    expect(r.log.filter(([, method]) => method === "addColorStop").map(([, , , colour]) => colour))
+      .toEqual(["rgba(17,34,51,1)", "rgba(221,170,68,1)"]);
+  });
+
   it("draws a camera without its picture while that loads", () => {
     const r = record();
     const { ctx } = artboard(r);

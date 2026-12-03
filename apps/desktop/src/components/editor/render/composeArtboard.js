@@ -19,9 +19,10 @@ import { drawMockup, mockupHidesPhoto } from "./mockupRender";
  * @param {object} [o.bg]         canvas.bg
  * @param {object|null} [o.photoStyle]  canvas.photo
  * @param {object|null} [o.mockup]  { asset, spec, image }, as drawMockup takes them
+ * @param {object} [o.palette]    the photo's colours, as drawCanvasBackground takes them
  */
-export function composeArtboard(ctx, { W, H, contentRect, short, photo, bg, photoStyle, mockup = null }) {
-  drawCanvasBackground(ctx, bg, { W, H, source: photo, short });
+export function composeArtboard(ctx, { W, H, contentRect, short, photo, bg, photoStyle, mockup = null, palette }) {
+  drawCanvasBackground(ctx, bg, { W, H, source: photo, short, palette });
   if (mockup) {
     drawMockup(ctx, { asset: mockup.asset, spec: mockup.spec, contentRect, photo, image: mockup.image });
     // On a camera's "screen" the photo plays back on its display instead.

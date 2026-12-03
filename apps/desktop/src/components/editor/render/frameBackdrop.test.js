@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  averageBlocks, bgBlurPx, bgUsesPhoto, colorDelta, dominantColor, paletteFromPixels,
+  averageBlocks, bgBlurPx, bgUsesPhoto, colorDelta, dominantColor, drawCanvasBackground, mixedPalette, paletteFromPixels,
   photoPalette, photoRadiusPx, photoShadow, photoStyleCss, textBgRadius, vividHex,
 } from "./frameBackdrop";
 import { aspectRatioOf, canvasActive, resolveCanvasPad } from "../imageMath";
+import { recorder } from "./testing/recordingContext";
 
 // An N×N RGBA buffer: the top half one colour, the bottom half another.
 function split(size, top, bottom) {
@@ -126,6 +127,7 @@ function shrink(source, r, size, quality) {
 }
 
 function stubCanvas() {
+  const reads = [];
   vi.stubGlobal("document", {
     createElement: () => {
       const canvas = { width: 0, height: 0 };
@@ -133,6 +135,7 @@ function stubCanvas() {
       const ctx = {
         imageSmoothingQuality: "low",
         drawImage(source, x, y, width, height) {
+          reads.push(source);
           pixels = shrink(source, { x, y, width, height }, canvas.width, ctx.imageSmoothingQuality);
         },
         getImageData: () => ({ data: pixels }),
@@ -141,6 +144,7 @@ function stubCanvas() {
       return canvas;
     },
   });
+  return reads;
 }
 
 // A grey photo, a little blue at the top and a little brown below, under heavy
@@ -195,6 +199,89 @@ describe("photo colours at any size of the photo", () => {
       expect(colorDelta(rgbOf(exported.top), rgbOf(shown.top))).toBeLessThan(1);
       expect(colorDelta(rgbOf(exported.bottom), rgbOf(shown.bottom))).toBeLessThan(1);
     }
+  });
+});
+
+// Each pixel of a picture made anew.
+function remade(photo, pixel) {
+  const data = new Uint8ClampedArray(photo.data.length);
+  for (let i = 0; i < data.length; i += 4) data.set([...pixel(photo.data, i), 255], i);
+  return { width: photo.width, height: photo.height, data };
+}
+
+describe("photo colours under a LUT", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // Blue above, brown below, and a LUT that swaps red and blue and lifts green.
+  const photo = () => noisyPhoto(840, 560);
+  const underLut = (base) => remade(base, (d, i) => [d[i + 2], Math.min(255, d[i + 1] + 30), d[i]]);
+
+  it("are the photo's at no strength and the graded photo's at full strength", () => {
+    stubCanvas();
+    const base = photo(), graded = underLut(base);
+    expect(mixedPalette(base, graded, 0)).toEqual(photoPalette(base));
+    expect(mixedPalette(base, graded, 1)).toEqual(photoPalette(graded));
+    expect(photoPalette(base)).not.toEqual(photoPalette(graded));
+  });
+
+  it("are the colours of the two mixed pixel by pixel in between", () => {
+    stubCanvas();
+    const base = photo(), graded = underLut(base);
+    for (const strength of [0.15, 0.35, 0.8, 0.93]) {
+      const mixed = remade(base, (d, i) => [0, 1, 2].map((c) => d[i + c] * (1 - strength) + graded.data[i + c] * strength));
+      const [got, expected] = [mixedPalette(base, graded, strength), photoPalette(mixed)];
+      for (const end of ["top", "bottom"]) {
+        rgbOf(got[end]).forEach((v, c) => expect(Math.abs(v - rgbOf(expected[end])[c]), `${strength} ${end}`).toBeLessThanOrEqual(1));
+      }
+    }
+  });
+
+  it("are the photo's without a LUT, and grey without a photo", () => {
+    stubCanvas();
+    const base = photo();
+    expect(mixedPalette(base, null, 0.5)).toEqual(photoPalette(base));
+    expect(mixedPalette(null, null, 1)).toEqual({ top: "#888888", bottom: "#444444" });
+  });
+
+  it("read each picture once, whatever the strength", () => {
+    const reads = stubCanvas();
+    const base = photo(), graded = underLut(base);
+    for (const strength of [0, 0.2, 0.4, 0.6, 0.8, 1]) mixedPalette(base, graded, strength);
+    expect(reads).toEqual([base, graded]);
+  });
+
+  it("are grey for a picture that can't be read, and not asked for again", () => {
+    const reads = stubCanvas();
+    const unreadable = { width: 10, height: 10, get data() { throw new Error("tainted"); } };
+    for (let i = 0; i < 2; i++) expect(mixedPalette(unreadable, null, 1)).toEqual({ top: "#888888", bottom: "#444444" });
+    expect(photoPalette(unreadable)).toEqual({ top: "#888888", bottom: "#444444" });
+    expect(reads).toHaveLength(2); // once for each of the two functions
+  });
+});
+
+describe("the photo-colour background", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("takes the colours it is given and leaves the photo alone", () => {
+    const untouchable = new Proxy({}, { get: (_, key) => { throw new Error(`read ${String(key)}`); } });
+    const r = recorder();
+    vi.stubGlobal("document", r.document);
+    const ctx = document.createElement("canvas").getContext("2d");
+    const palette = { top: "#112233", bottom: "#ddaa44" };
+    const bg = { mode: "palette", angle: 0 };
+    drawCanvasBackground(ctx, bg, { W: 300, H: 200, source: untouchable, short: 100, palette });
+    expect(r.log.slice(1)).toEqual([
+      ["c0.ctx", "createLinearGradient", "g0", 150, 200, 150, 0],
+      ["g0", "addColorStop", 0, "rgba(17,34,51,1)"],
+      ["g0", "addColorStop", 1, "rgba(221,170,68,1)"],
+      ["c0.ctx", "fillStyle", "g0"],
+      ["c0.ctx", "fillRect", 0, 0, 300, 200],
+    ]);
+    // The same without a photo at all; without the colours, it takes the photo's.
+    const before = r.log.length;
+    drawCanvasBackground(ctx, bg, { W: 300, H: 200, short: 100, palette });
+    expect(r.log.length - before).toBe(5);
+    expect(() => drawCanvasBackground(ctx, bg, { W: 300, H: 200, source: untouchable, short: 100 })).toThrow("read ");
   });
 });
 
