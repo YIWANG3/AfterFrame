@@ -77,9 +77,9 @@ test.describe("Frame template thumbnails", () => {
     const log = await window.evaluate(() => window.__thumbLog);
     expect(log.reads).toEqual([]);
     // Nor is a canvas on the GPU drawn into one: the small photo they start
-    // from comes out of a worker. (The 28 px copy of the preview is the
+    // from comes out of a worker. (The 280 px copy of the preview is the
     // panel's photo-colour swatch, read when the panel opens.)
-    expect(log.copies.filter((c) => c.onto !== "28x28" || c.source !== "1600x1000")).toEqual([]);
+    expect(log.copies.filter((c) => c.onto !== "280x280" || c.source !== "1600x1000")).toEqual([]);
     expect(log.workers.filter((url) => /readPixelsWorker/.test(url)).length).toBeGreaterThan(0);
     expect(log.thumbs.length % count).toBe(0);
     // No two in one task.
