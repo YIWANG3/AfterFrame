@@ -107,11 +107,21 @@ export function attachedFromLegacy(layer, frames, { blobs, index } = {}) {
     : createTextLayer({ ...textFields(fields), ...attached });
 }
 
+/** The artboard, and where the photo's content is on it, for the two below. */
+export const boardOf = ({ size, photo: { box } }) => ({ ...size, left: box.x, top: box.y });
+
+/** Where the centre of a v1 layer is on the artboard. */
+export function centreOnBoard(layer, frames, { left, top }) {
+  const { s3 } = frames;
+  const [x, y] = contentPoint(layer, frames).map((px) => px / Math.min(s3.w, s3.h));
+  return { x: left + x, y: top + y };
+}
+
 /**
  * A v1 text or sticker on the artboard → a node pinned to the edges it is
  * nearest, as a saved template pins its layers. What is there is not behind a
  * subject: that is the photo's.
- * @param {object} board  { w, h, left, top } in R: the artboard, and the photo's content on it
+ * @param {object} board  { w, h, left, top } in R (boardOf)
  * @param {object} ctx
  *   measure: a text's width, as resolveArtboard's env has it
  *   blobs, index: as in attachedFromLegacy
@@ -123,9 +133,7 @@ export function placedFromLegacy(layer, frames, board, { measure, blobs, index }
   const node = isStickerLayer(layer) ? { ...pictureFields(fields, blobs), type: "image" } : { ...textFields(fields), type: "text" };
   const aspect = node.natural?.w && node.natural.h ? node.natural.w / node.natural.h : 1;
   const size = nodeSize({ ...node, ...sizes, width }, { measure, aspect });
-  const { s3 } = frames;
-  const [x, y] = contentPoint(layer, frames).map((px) => px / Math.min(s3.w, s3.h));
-  const place = pinsAt({ x: board.left + x, y: board.top + y }, size, layer.rotation, { x: 0, y: 0, w: board.w, h: board.h });
+  const place = pinsAt(centreOnBoard(layer, frames, board), size, layer.rotation, { x: 0, y: 0, w: board.w, h: board.h });
   return node.type === "image"
     ? createImageLayer({ ...node, ...sizes, place, height: size.h })
     : createTextLayer({ ...node, ...sizes, place });
@@ -170,9 +178,8 @@ export function legacyFromAttached({ anchor, occlusion, ...node }, frames, { blo
   return k === 1 ? layer : { ...layer, ...scaledSizes(layer, k) };
 }
 
-/** And one on the artboard: part of the frame. `layout`: resolveArtboard's, for
- *  where it is. */
-export function legacyFromPlaced({ place: _place, width: _width, height: _height, children: _children, ...node }, frames, layout, { blobs } = {}) {
+// And one on the artboard: part of the frame.
+function legacyFromPlaced({ place: _place, width: _width, height: _height, children: _children, ...node }, frames, layout, { blobs } = {}) {
   const { s3 } = frames;
   const { matrix } = layout.boxes[node.id];
   const { box } = layout.photo;
@@ -182,6 +189,18 @@ export function legacyFromPlaced({ place: _place, width: _width, height: _height
   const k = 1 / turnedWidthInR(frames);
   const [a, , , b] = matrix;
   return { ...layer, ...scaledSizes(layer, k), ...(node.type === "image" ? { scale: Math.hypot(a, b) * k } : null) };
+}
+
+/**
+ * And of any of them where a document is laid out: a stored node with the words it
+ * has on its photo, a template's with its logo's picture.
+ * @param {object} layout  resolveArtboard's
+ */
+export function legacyFromNode({ element: _element, src, ...node }, frames, layout, { blobs } = {}) {
+  const text = layout.texts[node.id];
+  const said = text === undefined ? node : { ...node, text };
+  const layer = node.place ? legacyFromPlaced(said, frames, layout, { blobs }) : legacyFromAttached(said, frames, { blobs });
+  return src ? { ...layer, stickerPath: src } : layer;
 }
 
 // ── The geometry changing under them ─────────────────────────────────────────

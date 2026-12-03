@@ -2,20 +2,33 @@
 // editorState and its array of layers ("v1" here). docs/edit-document.md, 3.13.
 // One layer is legacyLayers.js.
 //
-// For now in the transition's form only (`frame: "legacy"`): what is on the
-// photo is attached to it, what was dragged into a margin too (its anchor is off
-// the photo), and the frame's layers, its camera and an old scrim stay as they
-// are in `artboard.legacyFrame`, with the order of the whole array. The split
-// stays today's as well, a region of the turned photo.
+// A document of today's edit has one of two forms:
+// - the transition's (`frame: "legacy"`), for as long as the editor's frame is
+//   layers: what is on the photo is attached to it, what was dragged into a margin
+//   too (its anchor is off the photo), and the frame's layers, its camera and an
+//   old scrim stay as they are in `artboard.legacyFrame`, with the order of the
+//   whole array;
+// - the final one (`frame: "instance"`): the frame is a template instance, and
+//   what is off the photo is on the artboard. An artboard draws the photo, what
+//   the template has on it and what is attached to it, then what is on the
+//   artboard: the order of the array is kept in each of these.
+// In both, the split stays today's, a region of the turned photo.
 
-import { DEFAULT_FEATHER } from "../../../../shared/editDocument.mjs";
+import { DEFAULT_FEATHER, createInstance, createShapeLayer } from "../../../../shared/editDocument.mjs";
 import { geometryFromLegacy, legacyFromGeometry, makeFrames } from "../../../../shared/editGeometry.mjs";
-import { isFrameLayer } from "../layerStack";
+import { canvasActive, hasPad } from "../imageMath";
+import { isFrameLayer, isOverlayLayer } from "../layerStack";
+import { normalizeScrim } from "../render/canvasHelpers";
 import { BASE_STATE, cloneState } from "../state/editorStateModel";
-import { DEPTH_MASK_ID, attachedFromLegacy, isBehindSubject, legacyFromAttached } from "./legacyLayers";
+import { componentId } from "./components";
+import { resolveArtboard } from "./layout";
+import { changesOfFrame, componentOfFrame } from "./legacyFrame";
+import { DEPTH_MASK_ID, attachedFromLegacy, boardOf, isBehindSubject, isOnPhoto, legacyFromAttached, legacyFromNode, placedFromLegacy } from "./legacyLayers";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
 
 const LUT_ID = "lut";
+const FRAME_ID = "frame";
+const SCRIM_ID = "scrim";
 
 /**
  * Today's edit → a document.
@@ -29,89 +42,178 @@ const LUT_ID = "lut";
  *     rounded, and its shape would be the document's
  *   source: what else of the document's source is known
  *   blobs: as in attachedFromLegacy
- *   frame: "legacy"
+ *   frame: "legacy" | "instance"
+ *   and for an instance
+ *   env: resolveArtboard's; the photo's source is "s1"
+ *   layoutShort: the short edge, in px, of the preview the layers were laid out
+ *     on: a template's were at whole pixels of it
+ *   userTemplates: the user's, as they are now
  */
-export function docFromLegacy({ editorState, layers, depth = null }, { normalizedCrop, s1, source = null, blobs, frame }) {
-  if (frame !== "legacy") throw new RangeError(`No such form of a document: ${frame}`);
+export function docFromLegacy({ editorState, layers, depth = null }, { normalizedCrop, frame, ...options }) {
+  const formOf = { legacy: transitionParts, instance: finalParts }[frame];
+  if (!formOf) throw new RangeError(`No such form of a document: ${frame}`);
   const state = cloneState({ ...BASE_STATE, ...editorState });
   const geometry = geometryFromLegacy({ ...state, normalizedCrop });
-  const frames = makeFrames(geometry, { s1 });
-  const { canvas } = state;
-  const named = withOwnIds(layers || []);
-
-  return photoDoc({
+  const { s1, source = null } = options;
+  const docOf = ({ attached = [], behind = attached.some((node) => node.occlusion), size, components, ...artboard }) => photoDoc({
     s1,
     source,
     photo: {
       geometry,
       adjustments: state.lut ? [lutFromLegacy(state.lut)] : [],
-      masks: depth || named.some(isBehindSubject) ? [depthMaskFromLegacy(depth)] : [],
-      style: canvas.photo,
-      children: named.filter((layer) => !isFrameLayer(layer)).map((layer) => attachedFromLegacy(layer, frames, { blobs })),
+      masks: depth || behind ? [depthMaskFromLegacy(depth)] : [],
+      style: state.canvas.photo,
+      children: attached,
     },
-    size: { pad: canvas.pad, aspect: canvas.aspect },
-    artboard: {
-      fill: fillFromLegacy(canvas.bg),
-      slices: slicesFromLegacy(state.split),
-      legacyFrame: {
-        layers: named.filter(isFrameLayer),
-        order: named.map((layer) => layer.id),
-        mockup: canvas.mockup,
-        scrim: canvas.scrim,
-      },
-    },
+    size: { pad: state.canvas.pad, aspect: state.canvas.aspect, ...size },
+    artboard: { fill: fillFromLegacy(state.canvas.bg), slices: slicesFromLegacy(state.split), ...artboard },
+    components,
   });
+  return docOf(formOf(layers || [], { ...options, canvas: state.canvas, frames: makeFrames(geometry, { s1 }), docOf }));
+}
+
+function transitionParts(layers, { canvas, frames, blobs }) {
+  const named = withOwnIds(layers, [PHOTO_ID]);
+  return {
+    attached: named.filter((layer) => !isFrameLayer(layer)).map((layer) => attachedFromLegacy(layer, frames, { blobs })),
+    behind: named.some(isBehindSubject),
+    legacyFrame: {
+      layers: named.filter(isFrameLayer),
+      order: named.map((layer) => layer.id),
+      mockup: canvas.mockup,
+      scrim: canvas.scrim,
+    },
+  };
+}
+
+function finalParts(layers, { canvas, frames, docOf, blobs, env, layoutShort = Infinity, userTemplates = [] }) {
+  const named = withOwnIds(layers, [PHOTO_ID, FRAME_ID, SCRIM_ID]);
+  const component = componentOfFrame(named, canvas, userTemplates);
+  const cid = component && componentId(component.def);
+  const instanceWith = (changes) => component && createInstance({
+    id: FRAME_ID, component: cid, slots: { photo: PHOTO_ID }, params: canvas.mockup ? { mockup: canvas.mockup } : {}, ...changes,
+  });
+  const parts = {
+    size: { target: component && canvas.mockup ? FRAME_ID : PHOTO_ID },
+    components: component ? { [cid]: component } : {},
+    // Margins with no background of their own are white (composeArtboard).
+    ...(!canvas.bg && canvasActive(canvas) ? { fill: { kind: "solid", color: "#ffffff" } } : null),
+  };
+  const layoutWith = (overrides) => resolveArtboard(docOf({ ...parts, children: component ? [instanceWith({ overrides })] : [] }), env);
+
+  const { measure } = env;
+  const { own, ...changes } = component
+    ? changesOfFrame(named, component, { instance: FRAME_ID, layoutWith, frames, slack: Math.max(1e-4, 2 / layoutShort), measure, blobs })
+    : { own: new Set() };
+  const instance = instanceWith(changes);
+  const layout = layoutWith({});
+  const hasMargins = hasPad(layout.pad);
+  const isAttached = (layer) => isOverlayLayer(layer) || ((!isFrameLayer(layer) || isBehindSubject(layer)) && isOnPhoto(layer, frames, { hasMargins }));
+
+  // A camera is under everything else on the artboard; words and logos are where
+  // the first of them was.
+  const attached = canvas.scrim ? [createShapeLayer({ id: SCRIM_ID, ...normalizeScrim(canvas.scrim) })] : [];
+  const children = instance && canvas.mockup ? [instance] : [];
+  for (const layer of named) {
+    if (own.has(layer)) {
+      if (!isOverlayLayer(layer) && !children.includes(instance)) children.push(instance);
+    } else if (isAttached(layer)) {
+      attached.push(attachedFromLegacy(layer, frames, { blobs }));
+    } else {
+      const node = placedFromLegacy(layer, frames, boardOf(layout), { measure, blobs });
+      children.push(node.type === "text" && isFrameLayer(layer) ? { ...node, autoColor: true } : node);
+    }
+  }
+  if (instance && !children.includes(instance)) children.unshift(instance);
+  return { ...parts, attached, children };
 }
 
 /**
- * And back, at once: no template to lay out, no text to measure.
- * @param {object} doc  as docFromLegacy makes it
- * @param {object} options  s1, blobs: as in docFromLegacy
+ * And back.
+ * @param {object} doc  in the transition's form, or with one photo on its
+ *   artboard, what is attached to it, texts and pictures on the artboard, and
+ *   template instances
+ * @param {object} options
+ *   s1, blobs: as in docFromLegacy
+ *   layout: resolveArtboard's. Without it only the transition's form can be read,
+ *     at once: no template to lay out, no text to measure
  * @returns {{ state, normalizedCrop, layers, depth: { feather } }}
  *   state: BASE_STATE but for cropRect, the zoom and the offsets, which are
  *   screen pixels
  */
-export function legacyFromDoc(doc, { s1, blobs }) {
+export function legacyFromDoc(doc, { s1, blobs, layout = null }) {
   const [board] = doc.artboards;
   const photo = board.children.find((node) => node.id === board.driver);
-  // Nodes on the artboard are only where they are once it is laid out.
-  if (board.children.length !== 1) throw new RangeError("Only a document in the transition's form can be read back");
   const frames = makeFrames(photo.geometry, { s1 });
   const { normalizedCrop, ...turns } = legacyFromGeometry(photo.geometry);
-  const frame = board.legacyFrame || { layers: [], order: [], mockup: null, scrim: null };
-  const lut = photo.adjustments.find((item) => item.kind === "lut" && item.enabled);
+  const lut = photo.adjustments.find((item) => item.kind === "lut" && item.enabled && item.lut);
   const depthMask = photo.masks.find((mask) => mask.id === DEPTH_MASK_ID);
-
-  const byId = new Map([
-    ...photo.children.map((node) => [node.id, legacyFromAttached(node, frames, { blobs })]),
-    ...frame.layers.map((layer) => [layer.id, layer]),
-  ]);
-  const ids = new Set([...frame.order.filter((id) => byId.has(id)), ...byId.keys()]);
+  const { aspect } = board.size;
+  const { layers, mockup, scrim } = board.legacyFrame
+    ? layersOfTransition(board, photo, frames, blobs)
+    : layersOfArtboard(doc, photo, frames, layout, blobs);
   return {
     state: {
       ...turns,
       canvas: {
         pad: { ...board.size.pad },
         bg: fillToLegacy(board.fill),
-        scrim: frame.scrim,
-        aspect: board.size.aspect,
+        scrim,
+        aspect: aspect && typeof aspect === "object" ? `${aspect.w}:${aspect.h}` : aspect,
         photo: photo.style,
-        mockup: frame.mockup,
+        mockup,
       },
       split: slicesToLegacy(board.slices),
       lut: lut ? { id: lut.lut.id, name: lut.lut.name, strength: lut.strength } : null,
     },
     normalizedCrop: isWhole(photo.geometry.crop) ? null : normalizedCrop,
-    layers: [...ids].map((id) => byId.get(id)),
+    layers,
     depth: { feather: depthMask ? depthMask.feather : DEFAULT_FEATHER },
   };
 }
 
+function layersOfTransition({ children, legacyFrame: { layers, order, mockup, scrim } }, photo, frames, blobs) {
+  if (children.length > 1) throw new RangeError("The transition's form has nothing but the photo on its artboard");
+  const byId = new Map([
+    ...photo.children.map((node) => [node.id, legacyFromAttached(node, frames, { blobs })]),
+    ...layers.map((layer) => [layer.id, layer]),
+  ]);
+  const ids = new Set([...order.filter((id) => byId.has(id)), ...byId.keys()]);
+  return { layers: [...ids].map((id) => byId.get(id)), mockup, scrim };
+}
+
+// In the order they are drawn: what a template has on the photo, what is attached
+// to it, what is on the artboard. An old scrim is a wash like the others by now.
+function layersOfArtboard(doc, photo, frames, layout, blobs) {
+  const [board] = doc.artboards;
+  const onPhoto = [];
+  const onBoard = [];
+  let mockup = null;
+  const layerOf = (node) => legacyFromNode(node, frames, layout ?? { texts: {} }, { blobs });
+  for (const node of board.children) {
+    if (node === photo || !node.visible) continue;
+    if (!layout) throw new RangeError("What is on the artboard is only where it is once it is laid out");
+    if (node.type === "instance") {
+      mockup = node.params.mockup ?? mockup;
+      for (const part of layout.resolved[node.id]) {
+        const layer = { ...layerOf(part), fromPreset: true, presetId: doc.components[node.component].id, presetKey: part.element };
+        (part.place ? onBoard : onPhoto).push(layer);
+      }
+    } else if (node.place && (node.type === "text" || (node.type === "image" && node.source.kind !== "source"))) {
+      onBoard.push(layerOf(node));
+    } else {
+      throw new RangeError(`Today's editor has nothing like ${node.id}`);
+    }
+  }
+  const attached = photo.children.filter((node) => node.visible).map(layerOf);
+  return { layers: [...onPhoto, ...attached, ...onBoard], mockup, scrim: null };
+}
+
 // Every layer by an id of its own: one that has none, or that of a layer before
-// it or of the photo, is named by its place in the array.
-function withOwnIds(layers) {
+// it or of something else in the document, is named by its place in the array.
+function withOwnIds(layers, reserved) {
   const given = new Set(layers.map((layer) => layer.id));
-  const taken = new Set([PHOTO_ID]);
+  const taken = new Set(reserved);
   return layers.map((layer, i) => {
     let { id } = layer;
     if (id == null || taken.has(id)) {
@@ -177,7 +279,7 @@ function slicesToLegacy(slices) {
   const { aspectKey, custom, count, region, basis, auto } = slices;
   return {
     aspectKey,
-    custom: { width: custom.w, height: custom.h },
+    custom: custom ? { width: custom.w, height: custom.h } : { ...BASE_STATE.split.custom },
     count,
     rect: region ? { x: region.x, y: region.y, width: region.w, height: region.h } : null,
     basis,

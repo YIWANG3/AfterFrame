@@ -349,9 +349,9 @@ describe("a whole edit as a document, and back", () => {
     ]) near(roundTrip({ crop }).back.normalizedCrop, crop, 1e-12, JSON.stringify(crop));
   });
 
-  it("has the transition's form only, for now", () => {
+  it("has no other form, and nothing but the photo on its artboard", () => {
     const given = { normalizedCrop: null, s1: S1, blobs: blobStore() };
-    expect(() => docFromLegacy({ editorState: editorState(), layers: [] }, { ...given, frame: "instance" })).toThrow(RangeError);
+    expect(() => docFromLegacy({ editorState: editorState(), layers: [] }, { ...given, frame: "layers" })).toThrow(RangeError);
     const { doc } = roundTrip();
     doc.artboards[0].children.push({ id: "x", type: "text" });
     expect(() => legacyFromDoc(doc, given)).toThrow(RangeError);

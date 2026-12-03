@@ -3,6 +3,7 @@ import { validateDoc } from "../../../../shared/editDocument.mjs";
 import { d4FromLegacy, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { normalizeScrim } from "../render/canvasHelpers";
 import { docFromAgentRecipe } from "./agentRecipe";
+import { resolveArtboard } from "./layout";
 import { legacyFromDoc } from "./legacy";
 import { legacyFromAttached } from "./legacyLayers";
 
@@ -141,6 +142,33 @@ describe("the edit_asset shorthand as a document", () => {
     expect(centre(cat.place.v, height / 2, out.h)).toBeCloseTo(today(built[2]).y, 6);
     for (const field of ["shadowX", "shadowY", "shadowBlur", "glowBlur"]) {
       expect((cat[field] / 1920) * short, field).toBeCloseTo((built[2][field] / 1920) * 6000, 9);
+    }
+  });
+
+  it("laid out, every layer is today's again, what is on the artboard too", async () => {
+    const around = [
+      { type: "text", text: "under it", x: 0.2, y: 1.08, size: 0.04, rotation: -5, align: "left", glow: { radius: 12 } },
+      { type: "text", text: "beside it, longer", x: 0.98, y: 0.4, rotation: 90, opacity: 0.4 },
+      { type: "sticker", path: "/stickers/cat.png", x: 0.5, y: 1.1, scale: 0.08, rotation: 30 },
+    ];
+    for (const geometry of [{}, { crop: CROP }, { quarter_turns: 1, flip_x: true }, { quarter_turns: 3, crop: { x: 0.05, y: 0.2, w: 0.9, h: 0.5 }, free_angle: 4 }]) {
+      for (const pad of [MARGINS, {}]) {
+        const at = JSON.stringify({ geometry, pad });
+        const payload = { geometry, canvas: { pad }, layers: [...LAYERS, ...around] };
+        const doc = docOf(payload);
+        const { layers: built } = await todays(payload);
+        const { layers } = legacyFromDoc(doc, { s1: S1, layout: resolveArtboard(doc, { measure, pictureSize: () => ({ w: 900, h: 600 }) }) });
+        expect(layers, at).toHaveLength(built.length);
+        for (const layer of layers) {
+          const { fromPreset: _ofTheArtboard, ...back } = comparable(layer);
+          const today = comparable(built[Number(layer.id.split("-")[1])]);
+          expect(Object.keys(back).sort(), at).toEqual(Object.keys(today).sort());
+          for (const [key, value] of Object.entries(today)) {
+            if (typeof value === "number") expect(Math.abs(back[key] - value), `${key} ${at}`).toBeLessThan(1e-9);
+            else expect(back[key], `${key} ${at}`).toEqual(value);
+          }
+        }
+      }
     }
   });
 

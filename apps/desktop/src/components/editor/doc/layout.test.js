@@ -1,125 +1,44 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import logos from "../../../../frame-logos/logos.json";
 import fixture from "../../../../shared/fixtures/edit-document.json";
 import { createGroup, createImageLayer, createInstance, createTextLayer, normalizeDoc, validateDoc } from "../../../../shared/editDocument.mjs";
 import { affine, d4FromLegacy, d4SwapsAxes, geometryFromLegacy, makeFrames, rasterize } from "../../../../shared/editGeometry.mjs";
 import { FRAME_TEMPLATES } from "../frameTemplates";
-import { layersFromTemplate, outputGeometry, templateFromLayers } from "../frameUserTemplates";
+import { outputGeometry, templateFromLayers } from "../frameUserTemplates";
 import { resolveCanvasPad } from "../imageMath";
-import { layerSize, sizeFieldsOf } from "../layerSizeFields";
 import { mockupById } from "../mockups";
-import { buildLogoRegistry } from "../render/frameLogos";
-import { buildFrameLayers, collectLogoNeeds, geometry, onPhotoPixels } from "../render/frameRender";
 import { mockupBodyPad, mockupLayout, mockupOutputScale } from "../render/mockupLayout";
-import { withMockupFor } from "../render/mockupRender";
-import { placeOnPhoto } from "../state/placeOnPhoto";
-import { builtinCanvas, builtinPresetLayers, userPresetLayers } from "../state/presetLayers";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { componentFromBuiltin, componentFromUserTemplate, componentId } from "./components";
 import { layoutKey, needsResources, resolveArtboard, resolveInstance } from "./layout";
 import { legacyFromAttached } from "./legacyLayers";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
+import {
+  EXIF, LABEL, MOCKUP_CHOICES, SCREEN, SHAPES, differences, envOf, inR, logoOfNeed, measure, registry, s1Of, savedTemplate, stubbedDocument,
+  todaysBuiltin, todaysUser, withMockup,
+} from "./testing/todaysFrame";
 
-const registry = buildLogoRegistry(logos);
-
-// A text's width: the same for the canvas buildFrameLayers measures on and for
-// the DOM, 0.53 em a character and the tracking.
-const measure = (text, { fontPx, tracking }) => [...(text || " ")].length * (fontPx * 0.53 + (tracking || 0) * fontPx);
-beforeAll(() => {
-  const ctx = {
-    font: "", letterSpacing: "0px",
-    measureText(text) {
-      const fontPx = Number(/([\d.e+]+)px/.exec(this.font)[1]);
-      return { width: measure(text, { fontPx, tracking: parseFloat(this.letterSpacing) / fontPx }) };
-    },
-  };
-  vi.stubGlobal("document", { createElement: () => ({ getContext: () => ctx }) });
-});
+beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
 afterAll(() => vi.unstubAllGlobals());
-
-// ── Photos ───────────────────────────────────────────────────────────────────
-
-const EXIF = {
-  "Canon R5": { make: "Canon", camera_model: "Canon EOS R5", lens_model: "RF50mm F1.2 L USM", focal_length: 50, aperture: 1.2, shutter_speed: 0.002, iso: 100, capture_time: "2026-03-01T10:00:00" },
-  "Sony α7C II": { make: "SONY", camera_model: "ILCE-7CM2", camera_label: "α7C II", lens_model: "FE 35mm F1.8", focal_length: 35, aperture: 1.8, shutter_speed: 0.01, iso: 640, capture_time: "2026-05-02T20:30:00" },
-  "Ricoh GR": { make: "RICOH IMAGING COMPANY, LTD.", camera_model: "RICOH GR III", focal_length: 18.3, aperture: 2.8, shutter_speed: 0.004, iso: 200 },
-  "Luna Ultra": { make: "Arashi Vision", camera_model: "Insta360 Luna Ultra", lens_model: "Main", focal_length: 6, aperture: 1.8, iso: 50 },
-  iPhone: { make: "Apple", camera_model: "iPhone 15 Pro", lens_model: "iPhone 15 Pro back triple camera 6.765mm f/1.78", focal_length: 6.8, aperture: 1.8, shutter_speed: 0.008, iso: 80 },
-  none: {},
-};
-const PROFILE = { author: "Y. Wang" };
-const LABEL = "The camera's logo";
-
-const logoFake = (variant) => ({ naturalWidth: Math.round((variant.aspect || 1) * 400), naturalHeight: 400 });
-const logoOfNeed = (need) => ({ src: `data:logo,${need.key ?? `${need.id},${need.color}`}`, ...(need.variant ? logoFake(need.variant) : { naturalWidth: 300, naturalHeight: 100 }) });
-const envOf = (exif, more) => ({
-  exif: { s1: exif }, profile: PROFILE, registry, measure, logoImage: logoOfNeed, label: { s1: LABEL }, ...more,
-});
 
 // ── The document of a photo in a template ────────────────────────────────────
 
 const fillOf = (bg) => (bg?.mode ? { kind: "derived", from: PHOTO_ID, mode: bg.mode } : { kind: "solid", color: bg?.color ?? "#ffffff" });
 
 function framed({ s1, geometry: geom, component, canvas, instance = {}, photo = {}, children = [] }) {
-  const doc = photoDoc({
+  const cid = componentId(component.def);
+  return photoDoc({
     s1,
     photo: { geometry: geom, ...photo },
     artboard: {
       fill: fillOf(canvas.bg),
       children: [
-        createInstance({ id: "frame", component: componentId(component.def), slots: { photo: PHOTO_ID }, params: canvas.mockup ? { mockup: canvas.mockup } : {}, ...instance }),
+        createInstance({ id: "frame", component: cid, slots: { photo: PHOTO_ID }, params: canvas.mockup ? { mockup: canvas.mockup } : {}, ...instance }),
         ...children,
       ],
     },
     size: { pad: canvas.pad, aspect: canvas.aspect ?? null, target: canvas.mockup ? "frame" : PHOTO_ID },
+    components: { [cid]: component },
   });
-  return { ...doc, components: { [componentId(component.def)]: component } };
-}
-
-// ── What the editor makes of it today ────────────────────────────────────────
-
-const ADJUST = { text: 1, margin: 1 };
-
-// generatePresetLayers (state/useFrameTool.js), without loading anything. `view`:
-// the turned photo { width, height } and the crop on it.
-function todaysBuiltin(tpl, { view, base, exif, luminance, logoImage }) {
-  const ready = withMockupFor(tpl, exif, base.width, base.height);
-  const g = geometry(base, ready, ADJUST);
-  const isOverlay = onPhotoPixels(ready);
-  const images = new Map(collectLogoNeeds(ready, exif, registry, g, null).map((need) => [need.key, logoImage(need)]));
-  const samples = [];
-  const ctx = luminance == null ? null : {
-    canvas: { width: g.outW, height: g.outH },
-    getImageData(x, y, w, h) {
-      samples.push({ x, y, w, h });
-      return { data: new Uint8ClampedArray(64).fill(Math.round(luminance * 255)) };
-    },
-  };
-  const built = buildFrameLayers(ctx, {
-    template: ready, exif, profile: PROFILE, geom: g, adjust: ADJUST, factor: g.wref / g.outW, registry, logoImages: images, logoColor: null, isOverlay,
-  });
-  const { layers } = builtinPresetLayers({ built, tpl: ready, g, measure, images, label: LABEL });
-  const canvas = builtinCanvas(ready, g, Math.min(base.width, base.height));
-  const scrim = canvas.scrim ? [createOverlayLayer({ ...canvas.scrim, fromPreset: true, presetKey: "scrim" })] : [];
-  return { canvas, isOverlay, samples, layers: [...scrim, ...placeOnPhoto(layers, view, view.crop, canvas.layoutPad)] };
-}
-
-// ── Holding one against the other ────────────────────────────────────────────
-
-// A v1 layer of a frame on the photo `view`, in the artboard's lengths.
-function inR(layer, { view, pad }) {
-  const { id: _id, type, x, y, scale, fromPreset: _preset, presetId: _tpl, presetKey, zPosition: _z, sourceLabel, ...rest } = layer;
-  if (type === "overlay") return { type, element: presetKey, ...rest };
-  const crop = view.crop ?? { x: 0, y: 0, width: 1, height: 1 };
-  const short = Math.min(crop.width * view.width, crop.height * view.height);
-  const k = view.width / short;
-  return {
-    ...rest, type, element: presetKey,
-    x: (x - crop.x) * k + pad.left,
-    y: ((y - crop.y) * view.height) / short + pad.top,
-    ...Object.fromEntries(sizeFieldsOf(layer).map((field) => [field, layerSize(layer, field) * k])),
-    ...(type === "sticker" ? { width: scale * k, name: sourceLabel } : null),
-  };
 }
 
 // A resolved node the same way; one that is on the photo as the layer it would be.
@@ -147,26 +66,6 @@ function nodeInR(node, { layout, frames, view }) {
     stickerPath: src, naturalWidth: natural.w, naturalHeight: natural.h, logoRef: { ...source.logoRef, color: tint?.color ?? null },
   };
 }
-
-const TOLERANCE = 1e-6;
-const defined = (object) => Object.fromEntries(Object.entries(object).filter(([, value]) => value !== undefined));
-
-// Every difference between two values, as "path: a, not b".
-function differences(actual, expected, path = "") {
-  if (typeof actual === "number" && typeof expected === "number") {
-    return Math.abs(actual - expected) <= TOLERANCE * Math.max(1, Math.abs(expected)) ? [] : [`${path}: ${actual}, not ${expected}`];
-  }
-  if (actual && expected && typeof actual === "object" && typeof expected === "object") {
-    const [a, b] = Array.isArray(actual) ? [actual, expected] : [defined(actual), defined(expected)];
-    return [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((key) => differences(a[key], b[key], path ? `${path}.${key}` : key));
-  }
-  return Object.is(actual, expected) ? [] : [`${path}: ${JSON.stringify(actual)}, not ${JSON.stringify(expected)}`];
-}
-
-const SHAPES = { "3:2": [3, 2], "2:3": [2, 3], "1:1": [1, 1], "4:3": [4, 3], "16:9": [16, 9] };
-const SCREEN = { id: "auto", fit: "fill", rotation: "auto", layout: "screen", reflection: false };
-const MOCKUP_CHOICES = { own: (own) => own, none: () => null, screen: () => SCREEN, stack: () => ({ ...SCREEN, layout: "stack", fit: "contain" }) };
-const withMockup = (tpl, choice) => ({ ...tpl, canvas: { ...tpl.canvas, mockup: MOCKUP_CHOICES[choice](tpl.canvas.mockup ?? null) } });
 
 // Both ways of framing one photo, and every difference between them.
 function compare(tpl, { s1, state = {}, exif, luminance = null, base: given = null, logoImage = logoOfNeed, component = componentFromBuiltin(tpl) }) {
@@ -201,9 +100,6 @@ const differencesOf = (compared) => [
   ...differences(compared.ours, compared.theirs),
   ...(compared.luminance == null ? [] : differences(compared.sampled, compared.samplesToday, "sample")),
 ];
-
-const BIG = 1e5; // what the old way rounds to whole px is then nothing
-const s1Of = ([w, h], scale = 1000 * BIG) => ({ w: w * scale, h: h * scale });
 
 describe.each(FRAME_TEMPLATES.map((tpl) => [tpl.id, tpl]))("as the editor lays a template out today: %s", (_id, tpl) => {
   it("on every shape of photo, around every camera, with every kind of EXIF", () => {
@@ -824,24 +720,9 @@ describe("what the user changed of a template", () => {
 });
 
 describe("a user template's nodes", () => {
-  const PAD_OF = { top: 0.05, right: 0.05, bottom: 0.25, left: 0.05 };
-  const saved = (canvas = {}) => templateFromLayers({
-    id: "user:1", name: "Mine",
-    layers: [
-      createOverlayLayer({ overlayType: "gradient", sourceLabel: "Shade" }),
-      createDefaultLayer({ text: "Canon EOS R5", x: 0.1, y: 1.12, fontSize: 60, rotation: 10, align: "left", tokenSource: { content: "{camera_model}" }, fillColor: "#333333" }),
-      createDefaultLayer({ text: "typed α", x: 0.5, y: 1.12, fontSize: 24, glow: true, glowBlur: 11, strokeEnabled: true, strokeWidth: 2 }),
-      createDefaultLayer({ text: "Fujinon", x: 0.5, y: 1.2, fontSize: 24, tokenSource: { content: "{lens_model}" } }),
-      createStickerLayer({ stickerPath: "data:image/png;base64,AA", naturalWidth: 900, naturalHeight: 300, sourceLabel: "Canon" }, { x: 0.9, y: 1.12, scale: 0.1, rotation: 90, logoRef: { variant: "wordmark", kind: null, strict: false, color: "#141414" } }),
-      createStickerLayer({ stickerPath: "data:image/png;base64,AA", naturalWidth: 300, naturalHeight: 100, sourceLabel: "Me" }, { x: 0.7, y: 1.12, scale: 0.05, logoRef: { source: "personal", id: "me", color: "#ffffff" } }),
-      createStickerLayer({ stickerPath: "/s/0123456789012345678901234567890123456789.png", naturalWidth: 200, naturalHeight: 400, sourceLabel: "Cat" }, { x: 0.3, y: 0.2, scale: 0.15, rotation: -8, shadow: true }),
-    ],
-    geom: outputGeometry({ fullW: 6000, fullH: 4000, pad: PAD_OF }), pad: PAD_OF, bg: { color: "#ffffff" }, measure, ...canvas,
-  }).template;
-
   // A template from before it kept every size (the glow, a sticker's shadow).
   const old = () => {
-    const tpl = saved();
+    const tpl = savedTemplate();
     for (const layer of tpl.layers) {
       if (!layer.sizeS) continue;
       delete layer.sizeS.glowBlur;
@@ -851,22 +732,6 @@ describe("a user template's nodes", () => {
     delete tpl.layers[1].sizeS.shadowBlur;
     return tpl;
   };
-
-  // userTemplateLayers (state/useFrameTool.js), placed.
-  function todaysUser(asGiven, { view, exif }) {
-    const tpl = withMockupFor(asGiven, exif, view.width, view.height);
-    const layoutPad = resolveCanvasPad(tpl.canvas, view.width, view.height);
-    const geom = outputGeometry({ fullW: view.width, fullH: view.height, pad: layoutPad });
-    const layers = userPresetLayers(layersFromTemplate(tpl, {
-      geom, exif, profile: PROFILE, measure,
-      logoFor(ref) {
-        if (ref.source === "personal") return logoOfNeed(ref);
-        const [need] = collectLogoNeeds({ elements: [{ type: "logo", ...ref, color: ref.color ?? undefined }] }, exif, registry, { outH: 1600 });
-        return need ? logoOfNeed(need) : null;
-      },
-    }), { label: LABEL });
-    return { layoutPad, layers: placeOnPhoto(layers, view, null, layoutPad) };
-  }
 
   function bothWays(tpl, { s1, exif }) {
     const view = { width: s1.w, height: s1.h, crop: null };
@@ -888,7 +753,7 @@ describe("a user template's nodes", () => {
     return { differences: [...differences(layout.pad, today.layoutPad, "pad"), ...differences(ours, theirs)], count: theirs.length };
   }
 
-  it.each([["as it is saved now", saved()], ["as it was saved before", old()], ["with a ratio", saved({ aspect: "9:16" })], ["around a camera", saved({ mockup: SCREEN })]])("are where they are today: %s", (_name, tpl) => {
+  it.each([["as it is saved now", savedTemplate()], ["as it was saved before", old()], ["with a ratio", savedTemplate({ aspect: "9:16" })], ["around a camera", savedTemplate({ mockup: SCREEN })]])("are where they are today: %s", (_name, tpl) => {
     for (const s1 of [S1, { w: 3000, h: 4500 }, { w: 5000, h: 2100 }]) {
       for (const [camera, count] of [["Canon R5", 7], ["none", 4]]) {
         const compared = bothWays(tpl, { s1, exif: EXIF[camera] });
@@ -899,7 +764,7 @@ describe("a user template's nodes", () => {
   });
 
   it("keep their template's pins and their own pictures", () => {
-    const tpl = saved();
+    const tpl = savedTemplate();
     const doc = framed({ s1: { w: 3000, h: 4500 }, component: componentFromUserTemplate(tpl), canvas: tpl.canvas });
     const nodes = Object.fromEntries(resolveArtboard(doc, env).resolved.frame.map((node) => [node.element, node]));
     expect(Object.keys(nodes)).toEqual(["l0", "l1", "l2", "l3", "l4", "l5", "l6"]);
@@ -913,7 +778,7 @@ describe("a user template's nodes", () => {
   });
 
   it("are called by the camera, or by the logo they are", () => {
-    const tpl = saved();
+    const tpl = savedTemplate();
     const swap = { source: { kind: "personal-logo", key: "other" } };
     const doc = framed({ s1: S1, component: componentFromUserTemplate(tpl), canvas: tpl.canvas, instance: { overrides: { l4: swap, l5: { tint: { color: "#ff0000" } } } } });
     const names = (document) => Object.fromEntries(resolveArtboard(document, env).resolved.frame.filter((node) => node.src).map((node) => [node.element, node.name]));
@@ -922,7 +787,7 @@ describe("a user template's nodes", () => {
   });
 
   it("can be changed and hidden like a built-in's", () => {
-    const tpl = saved();
+    const tpl = savedTemplate();
     const doc = framed({ s1: S1, component: componentFromUserTemplate(tpl), canvas: tpl.canvas, instance: { overrides: { l2: { text: "now α", fontSize: 12 }, l0: { opacity: 20 } }, hidden: ["l1"] } });
     const nodes = Object.fromEntries(resolveArtboard(doc, env).resolved.frame.map((node) => [node.element, node]));
     expect(nodes.l1).toBeUndefined();

@@ -14,12 +14,14 @@ const SOURCE_ID = "s1";
  *   photo: what is set of the photo's layer: its geometry, what is attached …
  *   artboard: what is set of the artboard; its `children` go over the photo
  *   size: what is set of its size (pad, aspect)
+ *   components: the templates the document has
  */
-export function photoDoc({ s1, source = null, photo, artboard: { children = [], ...artboard } = {}, size = {} }) {
+export function photoDoc({ s1, source = null, photo, artboard: { children = [], ...artboard } = {}, size = {}, components = {} }) {
   return createDoc({
     sources: {
       [SOURCE_ID]: { assetId: null, path: null, rendition: "original", fingerprint: null, orientation: 1, ...source, s1Aspect: s1.w / s1.h },
     },
+    components,
     artboards: [createArtboard({
       id: ARTBOARD_ID,
       name: fileName(source?.path) || null,
