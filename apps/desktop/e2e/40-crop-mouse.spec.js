@@ -10,11 +10,13 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, waitForEditor } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor } = require("./helpers/app");
+const { captureElement } = require("./helpers/screenshot");
 const { ensureFixture } = require("./fixtures/make-fixture");
 
 let ctx;
 let fixturePath;
+let narrowDir; // the last test's photo and saves
 const state = () => ctx.window.evaluate(() => window.__afterframeTest.getState());
 const viewport = () => ctx.window.locator("[data-editor-viewport='true']");
 
@@ -66,6 +68,7 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   if (ctx) await closeApp(ctx.app, ctx.userDataDir);
+  if (narrowDir) fs.rmSync(narrowDir, { recursive: true, force: true });
 });
 
 test("dragging a corner handle shrinks the crop symmetrically and records one undo step", async () => {
@@ -335,7 +338,7 @@ test("Redo in the middle of a zoom slider drag keeps the drag", async () => {
   expect(after.historyLength).toBe(after.historyIndex + 1);
 });
 
-// Last: it closes and reopens the editor. A drag cut off by Esc (the editor
+// It closes and reopens the editor. A drag cut off by Esc (the editor
 // closes before the slider sees the mouse let go) leaves nothing behind for
 // the next photo. And a wheel zoom still waiting to be recorded (160 ms) when
 // the slider moves is recorded as its own step first, so the slider step
@@ -371,3 +374,167 @@ test("a slider drag cut off by closing leaves nothing behind, and a wheel zoom j
   await expect.poll(async () => (await state()).imageZoom).toBeCloseTo(wheeled.imageZoom, 3);
 });
 
+// Where a mark is in a picture (raw RGB): the middle of its pixels and how many
+// there are, looking only inside `within`, in the picture's pixels.
+function findMark({ data, info }, isMark, within = { left: 0, top: 0, right: info.width, bottom: info.height }) {
+  let x = 0;
+  let y = 0;
+  let count = 0;
+  for (let j = Math.max(0, Math.ceil(within.top)); j < Math.min(info.height, within.bottom); j++) {
+    for (let i = Math.max(0, Math.ceil(within.left)); i < Math.min(info.width, within.right); i++) {
+      const p = (j * info.width + i) * info.channels;
+      if (!isMark(data[p], data[p + 1], data[p + 2])) continue;
+      x += i + 0.5;
+      y += j + 0.5;
+      count++;
+    }
+  }
+  return { x: x / count, y: y / count, count };
+}
+
+// Last: it opens a photo of its own. The photo turns under the upright crop
+// box, so a narrow box can be longer than the photo is high (here by a sixth).
+// The save used to hold it to the photo's height: its two ends were missing
+// from the file, though the crop tool showed them.
+test("a straightened photo keeps the whole of a narrow crop when saved", async () => {
+  const sharp = require("sharp");
+  narrowDir = fs.mkdtempSync(path.join(os.tmpdir(), "af-crop-narrow-"));
+  // Grey, with a red and a blue disc on the line that stands upright at 45°,
+  // 525 px either side of the middle: past half the photo's height (500),
+  // inside half the box (about 585).
+  const W = 2000;
+  const H = 1000;
+  const reach = 525 * Math.SQRT1_2;
+  const marks = [
+    { name: "red", x: W / 2 - reach, y: H / 2 - reach, rgb: [230, 20, 20], is: (r, g, b) => r > 150 && g < 100 && b < 100 },
+    { name: "blue", x: W / 2 + reach, y: H / 2 + reach, rgb: [20, 20, 230], is: (r, g, b) => b > 150 && r < 100 && g < 100 },
+  ];
+  const pixels = Buffer.alloc(W * H * 3, 128);
+  for (const mark of marks) {
+    for (let y = Math.floor(mark.y - 20); y <= mark.y + 20; y++) {
+      for (let x = Math.floor(mark.x - 20); x <= mark.x + 20; x++) {
+        if (Math.hypot(x + 0.5 - mark.x, y + 0.5 - mark.y) <= 20) pixels.set(mark.rgb, (y * W + x) * 3);
+      }
+    }
+  }
+  const photo = path.join(narrowDir, "marked.jpg");
+  await sharp(pixels, { raw: { width: W, height: H, channels: 3 } }).jpeg({ quality: 95 }).toFile(photo);
+  // In the catalog, so the editor may read it (it opens by path).
+  await ctx.window.evaluate((p) => window.mediaWorkspace.quickRegister(p, null), photo);
+  await expect.poll(
+    () => ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p).then((d) => d?.asset_id || null), photo),
+    { timeout: 10_000 },
+  ).toBeTruthy();
+  await closeEditor(ctx.window);
+  await openEditorOn(ctx.window, photo, "crop");
+  await ctx.window.evaluate(() => window.__afterframeTest.setAspect("free"));
+  await expect.poll(async () => (await state()).aspectKey).toBe("free");
+  await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
+
+  // Full height × 1:5, by the right handle: the box's edge goes where the
+  // pointer is, and the box stays centred.
+  const whole = await geometry();
+  const middle = { x: whole.r.x + whole.r.width / 2, y: whole.r.y + whole.r.height / 2 };
+  await drag(whole.handle("e"), whole.page(middle.x + whole.r.height / 10, middle.y));
+  await expect.poll(async () => Math.abs((await state()).cropRectRendered.width - whole.r.height / 5)).toBeLessThan(2);
+  const narrow = await geometry();
+  expect(Math.abs(narrow.r.height - whole.r.height)).toBeLessThan(1);
+
+  // That left the photo's left end in the box: bring its middle there. Taken
+  // a quarter of the way down, clear of the handles.
+  const grab = narrow.page(middle.x, narrow.r.y + narrow.r.height / 4);
+  const photoMiddle = narrow.s.imageRect.x + narrow.s.imageRect.width / 2;
+  await drag(grab, { x: grab.x - (photoMiddle - middle.x), y: grab.y });
+  await expect.poll(async () => {
+    const { imageRect } = await state();
+    return Math.abs(imageRect.x + imageRect.width / 2 - middle.x);
+  }).toBeLessThan(2);
+
+  // The angle ruler past its end: 45°. Then the scale slider all the way
+  // down: the turned box just fits the photo, the upright one is longer.
+  const ruler = await ctx.window.getByTestId("angle-ruler").boundingBox();
+  const zero = { x: ruler.x + ruler.width / 2, y: ruler.y + ruler.height / 2 };
+  await drag(zero, { x: zero.x + ruler.width / 2 + 10, y: zero.y });
+  await expect.poll(async () => (await state()).freeAngle).toBe(45);
+  const slider = await ctx.window.getByRole("slider", { name: /image scale/i }).boundingBox();
+  const track = { x: slider.x + 4, y: slider.y + slider.height / 2 };
+  await drag(track, { x: track.x - 40, y: track.y });
+  await expect.poll(async () => {
+    const { cropRectRendered, imageRect } = await state();
+    return cropRectRendered.height / imageRect.height;
+  }).toBeGreaterThan(1.1);
+  await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
+
+  const { cropRectRendered: crop, imageRect, freeAngle } = await state();
+  const scale = W / imageRect.width; // photo pixels per screen pixel
+  const size = { width: crop.width * scale, height: crop.height * scale };
+  expect(size.height).toBeGreaterThan(H * 1.1);
+  // Where the crop tool's geometry puts a mark in the saved file.
+  const rad = (freeAngle * Math.PI) / 180;
+  const inFile = (mark) => {
+    const u = mark.x - (crop.x + crop.width / 2 - imageRect.x) * scale;
+    const v = mark.y - (crop.y + crop.height / 2 - imageRect.y) * scale;
+    return {
+      x: size.width / 2 + u * Math.cos(rad) - v * Math.sin(rad),
+      y: size.height / 2 + u * Math.sin(rad) + v * Math.cos(rad),
+    };
+  };
+
+  // And where the crop tool shows it, inside the box, once that is painted.
+  await ctx.window.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const shot = await sharp(await captureElement(ctx.app, ctx.window, viewport()))
+    .removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const kx = shot.info.width / whole.box.width;
+  const ky = shot.info.height / whole.box.height;
+  const boxInShot = {
+    left: crop.x * kx, top: crop.y * ky, right: (crop.x + crop.width) * kx, bottom: (crop.y + crop.height) * ky,
+  };
+  const shown = marks.map((mark) => {
+    const at = findMark(shot, mark.is, boxInShot);
+    expect(at.count, `${mark.name} in the crop tool`).toBeGreaterThan(20);
+    return { x: at.x / kx, y: at.y / ky };
+  });
+
+  async function expectWhole(file, label) {
+    const saved = await sharp(file).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    expect(Math.abs(saved.info.width - size.width), `${label}: width ${saved.info.width}`).toBeLessThanOrEqual(1);
+    expect(Math.abs(saved.info.height - size.height), `${label}: height ${saved.info.height}`).toBeLessThanOrEqual(1);
+    for (const [i, mark] of marks.entries()) {
+      const at = findMark(saved, mark.is);
+      expect(at.count, `${label}: ${mark.name}`).toBeGreaterThan(800); // a disc of 1257 px, blurred at its edge
+      const expected = inFile(mark);
+      expect(Math.hypot(at.x - expected.x, at.y - expected.y), `${label}: ${mark.name} at ${at.x}, ${at.y}`).toBeLessThan(3);
+      // The same spot on screen, to two screen pixels.
+      const off = Math.hypot(crop.x + at.x / scale - shown[i].x, crop.y + at.y / scale - shown[i].y);
+      expect(off, `${label}: ${mark.name} in the file and in the crop tool`).toBeLessThan(2);
+    }
+    // The box is inside the turned photo: its corners are grey, not empty.
+    for (const [left, top] of [[0, 0], [saved.info.width - 4, 0], [0, saved.info.height - 4], [saved.info.width - 4, saved.info.height - 4]]) {
+      const corner = await sharp(file).removeAlpha().extract({ left, top, width: 4, height: 4 }).raw().toBuffer();
+      const mean = corner.reduce((a, b) => a + b, 0) / corner.length;
+      expect(Math.abs(mean - 128), `${label}: corner at ${left}, ${top}`).toBeLessThan(12);
+    }
+  }
+
+  // No layers: the native path (sharp). The main process logs each save it
+  // makes, and a renderer that fell back to the canvas would not add one.
+  let mainLog = "";
+  ctx.app.process().stdout.on("data", (chunk) => { mainLog += chunk.toString(); });
+  const nativeFile = path.join(narrowDir, "native.jpg");
+  await ctx.window.evaluate((p) => window.__afterframeTest.saveAs(p), nativeFile);
+  await expect.poll(() => mainLog.includes(`→ ${nativeFile}`), { timeout: 20_000 }).toBe(true);
+  await expectWhole(nativeFile, "native");
+
+  // A small text layer, in the middle: the canvas path.
+  await ctx.window.evaluate(() => window.__afterframeTest.setTestLayers([{
+    id: "canvas-path", type: "text", text: "Hm", fontFamily: "Inter", fontSize: 24, fontWeight: 800, align: "center",
+    fillMode: "solid", fillColor: "#303030", fillOpacity: 100, bgMode: "none", strokeEnabled: false, strokeWidth: 0,
+    opacity: 100, rotation: 0, zPosition: 1, glow: false, shadow: false, x: 0.5, y: 0.5,
+  }]));
+  await expect.poll(async () => (await state()).layers.length).toBe(1);
+  const canvasFile = path.join(narrowDir, "canvas.jpg");
+  await ctx.window.evaluate((p) => window.__afterframeTest.saveAs(p), canvasFile);
+  await expect.poll(() => fs.existsSync(canvasFile), { timeout: 20_000 }).toBe(true);
+  expect(mainLog.includes(`→ ${canvasFile}`)).toBe(false);
+  await expectWhole(canvasFile, "canvas");
+});
