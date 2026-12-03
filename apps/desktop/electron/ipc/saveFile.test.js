@@ -332,6 +332,57 @@ test("a straightened save keeps the crop centred and has no empty corner", async
   }
 });
 
+// A narrow box on a straightened photo is longer than the photo is high: what
+// has to fit inside the photo is the box as the photo sees it, turned. This is
+// the box the editor makes of a 3:1 photo at 45° cropped full height × 1:5 (the
+// same numbers as in src/components/editor/imageMath.test.js).
+test("a straightened save cuts the whole of a box longer than the photo", async (t) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-straighten-narrow-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+  const W = 3000;
+  const H = 1000;
+  const crop = { x: 0.274353, y: -0.084856, width: 0.077981, height: 1.169712 };
+  // Where a pixel is from shows in its colour, a level every two pixels: red
+  // goes up and down across the photo, green down it.
+  const wave = (v, period) => 28 + Math.abs(((v / period) % 1) * 2 - 1) * (period / 4);
+  const red = (x) => wave(x, 800);
+  const green = (y) => wave(y, 600);
+  const pixels = Buffer.alloc(W * H * 3, 120);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const p = (y * W + x) * 3;
+      pixels[p] = Math.round(red(x + 0.5));
+      pixels[p + 1] = Math.round(green(y + 0.5));
+    }
+  }
+  const sourcePath = path.join(dir, "long.png");
+  await sharp(pixels, { raw: { width: W, height: H, channels: 3 } }).png().toFile(sourcePath);
+
+  for (const freeAngle of [45, -45]) {
+    const savePath = path.join(dir, `out${freeAngle}.png`);
+    const result = await processAndSave({ sourcePath, savePath, freeAngle, crop });
+    assert.deepEqual([result.width, result.height], [234, 1170], `${freeAngle}°`);
+
+    const { data, info } = await sharp(savePath).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const rad = (freeAngle * Math.PI) / 180;
+    for (const fy of [0.01, 0.04, 0.08, 0.27, 0.5, 0.73, 0.92, 0.96, 0.99]) {
+      for (const fx of [0.1, 0.5, 0.9]) {
+        const i = Math.round(fx * info.width);
+        const j = Math.round(fy * info.height);
+        // The photo turned under the box about the box's centre, undone.
+        const u = i + 0.5 - info.width / 2;
+        const v = j + 0.5 - info.height / 2;
+        const x = (crop.x + crop.width / 2) * W + u * Math.cos(rad) + v * Math.sin(rad);
+        const y = (crop.y + crop.height / 2) * H - u * Math.sin(rad) + v * Math.cos(rad);
+        const [r, g, , alpha] = data.subarray((j * info.width + i) * 4);
+        const label = `${freeAngle}° at (${i}, ${j}): ${r}, ${g} for the photo's (${x.toFixed(1)}, ${y.toFixed(1)})`;
+        assert.equal(alpha, 255, label);
+        assert.ok(Math.abs(r - red(x)) <= 2 && Math.abs(g - green(y)) <= 2, label);
+      }
+    }
+  }
+});
+
 // The save and folder dialogs speak the app's language: a caller may name its
 // own title or button (the collage's "Save Collage"), and the rest come from
 // the main-process dictionary (../i18n), not English literals.
