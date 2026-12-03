@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell, protocol, net, safeStorage, clipboard, nativeImage, nativeTheme, screen } = require("electron");
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell, protocol, net, safeStorage, clipboard, nativeImage, nativeTheme, screen, sharedTexture } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 
@@ -40,6 +40,7 @@ const systemFontsIpc = require("./ipc/systemFonts");
 const videoIpc = require("./ipc/video");
 const nativeDragIpc = require("./ipc/nativeDrag");
 const nativeVideoIpc = require("./ipc/nativeVideo");
+const largeImageIpc = require("./ipc/largeImage");
 const { importableRoots } = require("./importRoots");
 const { createAgentBridge } = require("./agentBridge");
 const watcherModule = require("./watcher");
@@ -331,7 +332,7 @@ const transcodeToJpeg = createTranscoder({
 // is frozen. Built once, here, after every part above exists; the modules
 // below destructure what they use.
 const host = createHost({
-  app, ipcMain, dialog, shell, BrowserWindow, nativeImage, clipboard, sharp,
+  app, ipcMain, dialog, shell, BrowserWindow, nativeImage, clipboard, sharedTexture, sharp,
   platform: process.platform, isPackaged, rootDir, resourcesPath: process.resourcesPath, nativeBin, sidecarSrc,
   getUserDataPath: () => app.getPath("userData"), t,
   getAppSettingsPath, readAppSettings, updateAppSettings, readCatalogSettings, updateCatalogSettings,
@@ -377,6 +378,8 @@ settingsTransferIpc.register(host);
 appSettingsIpc.register(host);
 // macOS plays originals with AVPlayer — see ./ipc/nativeVideo.js.
 nativeVideoIpc.register(host);
+// Large JPEGs straight to the GPU — see ./ipc/largeImage.js.
+largeImageIpc.register(host);
 // Playback proxy + keyframe filmstrip — see ./ipc/video.js.
 videoIpc.register(host);
 // Dev only: tells the renderer when electron/, shared/, features/ or the
