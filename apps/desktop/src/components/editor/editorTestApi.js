@@ -172,10 +172,10 @@ function buildEditorTestApi(h, latest) {
     selectLayers: (ids) => h.selectLayers(ids),
     undo: () => h.undo(),
     redo: () => h.redo(),
-    // For a spec that needs what a render does between two backdoor calls:
-    // after an undo, the crop tool re-fits a turned photo only once the undone
-    // flip is rendered, so an undo and a redo with no render between leave the
-    // live zoom where the redone step put it (40-crop-mouse, Windows CI).
+    // For a spec that needs what a render does between two backdoor calls: the
+    // crop tool clamps the live state in an effect after a new placement is
+    // rendered (40-crop-mouse's smaller window), and getState()'s
+    // cropRectRendered and imageRect are the last render's (127-turn-keeps-crop).
     waitForRender: () => renderCaughtUp(latest, "waitForRender"),
     // Canvas saves encoded so far, and how the last one was: { count, path:
     // "worker" | "main" } (encodeCanvas).

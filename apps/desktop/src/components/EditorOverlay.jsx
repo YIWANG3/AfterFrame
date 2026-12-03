@@ -416,7 +416,8 @@ export default function EditorOverlay({
   // The zoom slider's gesture so far, as a step of its own: at its release,
   // and before an undo or redo that comes while it is still going (Cmd+Z
   // with an arrow key held, or the mouse still down), which would otherwise
-  // drop it and undo the step before it as well.
+  // drop it and undo the step before it as well. Before a turn or mirror too,
+  // which would be one step with it.
   function flushZoomSlider() {
     if (!zoomSliderMovedRef.current) return;
     zoomSliderMovedRef.current = false;
@@ -683,7 +684,7 @@ export default function EditorOverlay({
   } = useCropTool({
     open: open && tool !== "split", previewSource, transformedPreview, viewportSize, placement, imageRect,
     viewportRef, editorState, editorStateRef, pointFromClient,
-    apply: applyState, record: recordState, commitCurrent, rebaseHistory,
+    apply: applyState, record: recordState, commitCurrent, rebaseHistory, layersRef,
   });
 
   // Seamless split tool — region interactions + aspect/count commits, recorded
@@ -1409,7 +1410,10 @@ export default function EditorOverlay({
                 quarterTurns={quarterTurns}
                 flipX={flipX}
                 flipY={flipY}
-                onCommitTransform={commitTransform}
+                onCommitTransform={(patch) => {
+                  flushZoomSlider(); // the turn keeps the zoom: an arrow key still held on the slider is its own step
+                  commitTransform(patch);
+                }}
                 imageZoom={imageZoom}
                 minZoom={getMinZoomForCrop(cropRect, transformedPreview, placement, freeAngle)}
                 // Live while the slider drags, one undo step when it is let
