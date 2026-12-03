@@ -12,7 +12,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, closeEditor, openEditorOn, lacks } = require("./helpers/app");
+const { launchApp, closeApp, closeEditor, openEditorOn, expectSoundDocument, lacks } = require("./helpers/app");
 const { captureComposed } = require("./helpers/screenshot");
 
 const W = 1600;
@@ -95,7 +95,10 @@ async function clearToasts() {
 
 // The editor just opened on the photo, in the crop tool.
 async function open(photo) {
-  if (await ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen())) await closeEditor(ctx.window);
+  if (await ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen())) {
+    await expectSoundDocument(ctx.window);
+    await closeEditor(ctx.window);
+  }
   await clearToasts();
   await openEditorOn(ctx.window, photo);
   await expect.poll(async () => (await state()).tool).toBe("crop");
@@ -266,6 +269,8 @@ test.beforeAll(async () => {
   ({ logo } = await ctx.window.evaluate((p) => window.mediaWorkspace.importPersonalLogo(p), svg));
   expect(logo.tintable).toBe(true);
 });
+
+test.afterEach(() => expectSoundDocument(ctx.window));
 
 test.afterAll(async () => {
   if (ctx) await closeApp(ctx.app, ctx.userDataDir);

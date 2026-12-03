@@ -38,16 +38,18 @@ beforeEach(() => {
   confirm.mockReset().mockResolvedValue(true);
 });
 
-// The editor around the hook: what is edited are its layers.
+// The editor around the hook: what is edited are its layers, `edit.layers` those
+// that nothing has rendered yet.
 function mount(patch = {}, strict = false) {
-  return effectHost(({ item, layers, ready, sourcePath }) => {
+  return effectHost(({ item, layers, edit = { layers }, ready, sourcePath }) => {
     const original = useHeldOriginal(item?.asset_id ?? null);
     const saveBasePath = item?.image_path ?? null;
     return {
       original,
       ...useEditorSave({
         item, saveBasePath, sourceVersion: "as loaded", original, onSaveComplete, pushToast, joinFolder,
-        buildSaveArgs: (savePath) => ({ savePath, sourcePath: original.copyPath || sourcePath || saveBasePath, layers }),
+        shownEdit: { layers },
+        buildSaveArgs: (savePath) => ({ savePath, sourcePath: original.copyPath || sourcePath || saveBasePath, layers: edit.layers }),
         canSave: () => ready,
         t: (key, values) => (values?.name ? `${key} ${values.name}` : key),
       }),
@@ -180,6 +182,27 @@ describe("Overwrite", () => {
     await pressed;
     expect(saveEditedImage.mock.calls[0][0].layers).toEqual([layer("two")]);
     expect(host.result.hasChanges).toBe(false);
+  });
+
+  // Finding F21.
+  it("goes by the edit there is, not by what is rendered of it", async () => {
+    const edit = { layers: [] };
+    const host = mount({ edit });
+    edit.layers = [layer("one")];
+    expect(host.result.hasChanges).toBe(false); // what is shown
+    await host.result.handleSave();
+    expect(saveEditedImage.mock.calls[0][0].layers).toEqual([layer("one")]);
+    host.render({ layers: [layer("one")] });
+    expect(host.result.hasChanges).toBe(false);
+    edit.layers = [layer("two")];
+    api.pickSavePath.mockResolvedValueOnce(photo.image_path);
+    await host.result.handleSaveAs();
+    expect(saveEditedImage.mock.calls[1][0]).toMatchObject({ overwriteId: "1", layers: [layer("two")] });
+    // Taken back in the same tick: there is nothing to write.
+    host.render({ layers: [layer("three")] });
+    expect(host.result.hasChanges).toBe(true);
+    await host.result.handleSave();
+    expect(saveEditedImage).toHaveBeenCalledTimes(2);
   });
 
   it("that is refused says why in words, and leaves the edit to be saved", async () => {

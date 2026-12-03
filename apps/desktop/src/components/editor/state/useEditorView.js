@@ -1,6 +1,6 @@
 // How the editor looks at the edit: none of it is saved, or makes the photo edited.
 //   cropView      { zoom } of the crop tool. The history keeps the zoom a crop was
-//                 made at beside it (useEditorHistory); a zoom alone is no step.
+//                 made at beside it (doc/editHistory.js); a zoom alone is no step.
 //   artboardView  the zoom and the pan of the composed output, as a transform of it
 //                 fitted to the window
 //
@@ -9,6 +9,7 @@
 
 import { useRef, useState } from "react";
 import { IDENTITY_VIEW_TRANSFORM } from "../imageMath";
+import { viewAfterStep } from "./editorView";
 
 const CROP_VIEW = { zoom: 1 };
 
@@ -22,5 +23,15 @@ export function useEditorView() {
     setCropViewState(next);
   }
 
-  return { cropView, cropViewRef, setCropView, artboardView, setArtboardView };
+  // `step`, an undo or redo of the state in `stateRef`, and the artboard's view after it.
+  // A step of nothing does not set the view, to itself: React can keep such an update for
+  // a later render, where a fit made while rendering (useArtboardFit) would be lost to it.
+  function stepWithView(step, stateRef, fitFor) {
+    const before = stateRef.current;
+    step();
+    const after = stateRef.current;
+    if (after !== before) setArtboardView((current) => viewAfterStep(current, before, after, fitFor));
+  }
+
+  return { cropView, cropViewRef, setCropView, artboardView, setArtboardView, stepWithView };
 }

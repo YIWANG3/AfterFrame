@@ -1,13 +1,15 @@
 // The crop over the same of the picture when another rendition of it is shown
 // (cropGestures.carryCrop, cropGestures.test.js): when it is carried, and what with it.
+// The document hears of the rendition in the same commit, as in the editor.
 
-import { act, StrictMode } from "react";
+import { act, StrictMode, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { carryCrop } from "./cropGestures";
+import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { BASE_STATE } from "./editorStateModel";
 import { useCarriedCrop } from "./useCarriedCrop";
-import { useEditorHistory } from "./useEditorHistory";
+import { useEditDocument } from "./useEditDocument";
 import { useEditorView } from "./useEditorView";
 
 // A RAW's embedded JPEG, its own render of another shape, and one of the same.
@@ -17,6 +19,12 @@ const LARGER = { width: 1100, height: 619 };
 const SQUARE = { ...BASE_STATE, aspectKey: "1:1", crop: { cx: 0.4, cy: 0.5, w: 1238 / 2200, h: 1 } };
 const TURNED = { ...SQUARE, quarterTurns: 1, crop: { cx: 0.5, cy: 0.4, w: 1, h: 1238 / 2200 } };
 const SMALL = { ...BASE_STATE, freeAngle: 5, crop: { cx: 0.3, cy: 0.6, w: 0.2, h: 0.3 } };
+const LAYERS = [
+  createDefaultLayer({ id: "t", text: "t", x: 0.3, y: 0.4, rotation: 10, glow: true }),
+  createStickerLayer({ stickerPath: "/l/cat.png", naturalWidth: 900, naturalHeight: 600, sourceLabel: "cat" }, { id: "s", x: 0.7, y: 0.2, scale: 0.2 }),
+  createOverlayLayer({ id: "o", sourceLabel: "w", edge: "left", coverage: 0.4 }),
+  { ...createDefaultLayer({ id: "f", text: "f", x: 0.5, y: 0.95 }), fromPreset: true, presetId: "p", presetKey: "k" },
+];
 
 // Just enough of a document for a component that draws nothing.
 function stubDocument() {
@@ -28,8 +36,9 @@ function stubDocument() {
   return { ...on, nodeType: 1, nodeName: "DIV", tagName: "DIV", namespaceURI: "http://www.w3.org/1999/xhtml", ownerDocument: document };
 }
 
-let root, result;
+let root, result, mapped;
 beforeEach(() => {
+  mapped = 0;
   root = createRoot(stubDocument());
 });
 afterEach(() => {
@@ -37,10 +46,23 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+// The photo at full size, whose preview is `preview`.
+const photoOf = (preview) => ({ s1: { w: preview.width * 3, h: preview.height * 3 }, source: { assetId: 1, path: "/a.dng" } });
+
 function Editor({ previewSource }) {
-  const history = useEditorHistory(useEditorView());
-  const { editorStateRef, apply, mapHistory } = history;
-  result = { ...history, carried: useCarriedCrop({ previewSource, editorStateRef, apply, mapHistory }) };
+  const edits = useEditDocument(useEditorView());
+  const { editorStateRef, apply, mapHistory, baseSnapshotRef, setPhoto } = edits;
+  const carried = useCarriedCrop({
+    previewSource, editorStateRef, apply,
+    mapHistory: (map) => {
+      mapped += 1;
+      mapHistory(map);
+    },
+  });
+  useLayoutEffect(() => {
+    if (baseSnapshotRef.current && previewSource) setPhoto(photoOf(previewSource));
+  }, [previewSource]); // eslint-disable-line react-hooks/exhaustive-deps
+  result = { ...edits, carried };
   return null;
 }
 
@@ -54,14 +76,20 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
     show(previewSource);
     act(() => {
       result.carried.end();
-      result.syncHistory([], -1);
-      result.baseSnapshotRef.current = { ...BASE_STATE };
-      result.record(BASE_STATE, { zoom: 1 });
+      result.end();
+      result.seed(BASE_STATE, photoOf(previewSource));
       result.carried.begin(previewSource);
     });
     for (const step of steps) act(() => result.record(step));
   }
-  const steps = () => result.history.map((entry) => entry.state);
+  const readOf = ({ doc, turns }) => {
+    const { transition } = result.editRef.current;
+    return { state: transition.state(doc, turns), layers: transition.layers(doc) };
+  };
+  const steps = () => result.history.map((entry) => readOf(entry).state);
+  // What the documents say of the photo's shape.
+  const shapes = () => [result.edit, ...result.history].flatMap(({ doc }) => Object.values(doc.sources).map((source) => source.s1Aspect));
+  const shapeOf = ({ width, height }) => width / height;
   const at = () => [result.historyIndex, result.history.length];
   const states = [BASE_STATE, SQUARE, TURNED, SMALL];
 
@@ -105,6 +133,7 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
     expect(result.editorStateRef.current).toBe(live);
     expect(result.baseSnapshotRef.current).toBe(baseline);
     steps().forEach((state, i) => expect(state).toBe(before[i]));
+    expect(new Set(shapes())).toEqual(new Set([shapeOf(LARGER)]));
   });
 
   // The preview is of the photo not turned: a turn makes no other one of it.
@@ -112,11 +141,11 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
     open(EMBEDDED, [SQUARE, TURNED]);
     show(RENDER);
     const before = steps();
+    expect(mapped).toBe(1);
     for (const go of ["undo", "redo", "undo"]) act(() => result[go]());
-    const { history } = result;
     show({ ...RENDER });
-    expect(result.history).toBe(history);
-    expect(steps()).toEqual(before);
+    expect(mapped).toBe(1);
+    steps().forEach((state, i) => expect(state).toBe(before[i]));
     expect(result.editorState).toEqual(before[1]);
   });
 
@@ -130,5 +159,49 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
     expect(steps()).toEqual([BASE_STATE, SMALL]);
     show(EMBEDDED);
     expect(steps()[1]).toEqual(carryCrop(SMALL, RENDER, EMBEDDED, true));
+  });
+
+  // Where a layer is in the document depends on the crop, the angle and the photo's
+  // shape, and all of them change here: the numbers the text tool has for it do not.
+  it("leaves the layers where they are on the canvas, of every step and of an edit that is none yet", () => {
+    open(EMBEDDED, [SQUARE]);
+    act(() => result.commitLayers(LAYERS));
+    act(() => result.record(SMALL));
+    act(() => result.record({ ...TURNED, freeAngle: 8 }));
+    act(() => result.undo());
+    const dragged = LAYERS.map((layer) => (layer.id === "t" ? { ...layer, x: 0.35 } : layer));
+    act(() => result.applyLayers(dragged));
+    const read = () => result.history.map((entry) => readOf(entry).layers);
+    const before = read();
+    expect(before).toEqual([[], [], LAYERS, LAYERS, LAYERS]);
+    let carried = SMALL;
+    let from = EMBEDDED;
+    for (const to of [RENDER, LARGER, RENDER, EMBEDDED]) {
+      show(null);
+      show(to);
+      carried = carryCrop(carried, from, to, from === EMBEDDED);
+      from = to;
+      expect(read()).toEqual(before);
+      expect([result.layers, result.layersRef.current]).toEqual([dragged, dragged]);
+      expect(result.editorState).toEqual(carried);
+      expect(new Set(shapes())).toEqual(new Set([shapeOf(to)]));
+      expect(result.edit).toBe(result.editRef.current);
+      expect(at()).toEqual([3, 5]);
+    }
+    act(() => result.commitCurrent());
+    expect([at(), readOf(result.history[4])]).toEqual([[4, 5], { state: result.editorState, layers: dragged }]);
+    act(() => result.undo());
+    expect(result.layers).toEqual(LAYERS);
+  });
+
+  it("is no step for a layer, either", () => {
+    open(EMBEDDED, [SMALL]);
+    act(() => result.commitLayers(LAYERS));
+    show(RENDER);
+    act(() => result.commitCurrent());
+    expect(at()).toEqual([2, 3]);
+    act(() => result.undo());
+    act(() => result.redo());
+    expect([at(), result.layers, result.editorState]).toEqual([[2, 3], LAYERS, carryCrop(SMALL, EMBEDDED, RENDER, true)]);
   });
 });

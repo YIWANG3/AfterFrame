@@ -11,7 +11,7 @@ import { BASE_STATE } from "./editorStateModel";
 import { fitTransformFor, placeEdit } from "./editorView";
 import { useArtboardFit } from "./useArtboardFit";
 import { useCarriedCrop } from "./useCarriedCrop";
-import { useEditorHistory } from "./useEditorHistory";
+import { useEditDocument } from "./useEditDocument";
 import { useEditorView } from "./useEditorView";
 import { useEditorViewport } from "./useEditorViewport";
 
@@ -56,8 +56,8 @@ async function rest() {
 
 function Editor({ source, kind }) {
   const view = useEditorView();
-  const history = useEditorHistory(view);
-  const { editorState, editorStateRef, apply, mapHistory } = history;
+  const edits = useEditDocument(view);
+  const { editorState, editorStateRef, apply, mapHistory } = edits;
   const { quarterTurns } = editorState;
   const transformedPreview = useMemo(() => source && turnedSize({ quarterTurns }, source), [source, quarterTurns]);
   const viewport = useEditorViewport({ open: true, transformedPreview, editorState, kind, cropZoom: view.cropView.zoom });
@@ -70,7 +70,7 @@ function Editor({ source, kind }) {
   useLayoutEffect(() => {
     commits.push({ turn, rect: outputView && transformOutputView(outputView, view.artboardView).rect });
   });
-  editor = { ...view, ...history, ...viewport, carried };
+  editor = { ...view, ...edits, ...viewport, carried };
   return <div ref={viewport.viewportRef} />;
 }
 const show = (source = EMBEDDED, kind = "artboard") => root.render(<Editor source={source} kind={kind} />);
@@ -120,6 +120,35 @@ describe("the artboard's view", () => {
     show(EMBEDDED, "artboard");
     await rest();
     expect(commits[0].rect).toEqual(fitted(CROPPED, EMBEDDED, LARGE));
+  });
+
+  // The undo in the press of a key, the tool picked later in no event at all, as once a
+  // template is there that was awaited.
+  it("of another tool is fitted after an undo and a redo of nothing too", async () => {
+    await open("workspace");
+    expect(editor.history).toHaveLength(1);
+    for (const step of [editor.undo, editor.redo]) {
+      window.event = { type: "keydown" };
+      editor.stepWithView(step, editor.editorStateRef, () => { throw new Error("nothing to fit"); });
+      window.event = undefined;
+      await rest();
+    }
+    show(EMBEDDED, "artboard");
+    await rest();
+    expect(commits.at(-1).rect).toEqual(fitted(CROPPED, EMBEDDED, LARGE));
+  });
+
+  it("is fitted to the crop an undo and a redo bring back", async () => {
+    await open("artboard");
+    const wide = { ...CROPPED, crop: { cx: 0.5, cy: 0.5, w: 0.9, h: 0.3 } };
+    editor.record(wide);
+    await rest();
+    for (const [step, state] of [["undo", CROPPED], ["redo", wide]]) {
+      const geometry = { transformedPreview: EMBEDDED, viewportSize: LARGE, placement: editor.placement };
+      editor.stepWithView(editor[step], editor.editorStateRef, (s) => fitTransformFor("artboard", s, geometry));
+      await rest();
+      expect(commits.at(-1).rect).toEqual(fitted(state, EMBEDDED, LARGE));
+    }
   });
 
   it("of a photo turned onto its side is fitted to that", async () => {

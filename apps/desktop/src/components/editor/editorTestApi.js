@@ -10,33 +10,30 @@
 
 import { useEffect, useRef } from "react";
 import { nextTask } from "../../utils/nextTask";
-import { d4Dims, d4FromLegacy } from "../../../shared/editGeometry.mjs";
+import { d4Dims, d4FromLegacy, makeFrames } from "../../../shared/editGeometry.mjs";
+import { photoOf } from "./doc/commands";
 import { getSourceDimensions } from "./render/canvasHelpers";
-import { layersEqual } from "./layerStack";
 import { getBasePlacement, getStageBounds } from "./imageMath";
 import { editOf, screenCrop } from "./state/cropGestures";
 import { resolveSplitOutputDir } from "./state/useSplitExport";
-import { stateEquals } from "./state/editorStateModel";
 import { lastEncode } from "./render/encodeCanvas";
 import { roiRectInS2n } from "./render/roiRaster";
 import { traceNextSave } from "./render/saveImage";
 
-// An edit lands in editorStateRef / layersRef at once and in the rendered
-// state a render later, and a save reads the rendered state (EditorOverlay's
-// buildSaveArgs). A backdoor call runs outside React's events, so that render
-// waits for a task of its own, and a spec that polled getState() (the refs)
-// could save a frame early: an undone rotation still rotated, a 1:1 crop
-// uncropped (18-editor-transform on CI, 2026-11-24 and 11-27). Wait until the
-// rendered transform and layer state, and the crop tool's zoom, equal the refs,
-// on two checks in a row so a commit made by an effect of that render is waited
-// for too. A new
-// sticker's decode is not waited for; a text layer's font is, by the save
-// itself (loadLayerFonts).
+// An edit lands in editRef at once and is rendered a render later. A backdoor call
+// runs outside React's events, so that render waits for a task of its own, and a spec
+// that polled getState() (the refs) could go on a frame early: a save, which read what
+// was rendered, had an undone rotation still rotated, a 1:1 crop uncropped
+// (18-editor-transform on CI, 2026-11-24 and 11-27). A save reads the edit itself now
+// (saveArgs.js), but the picture and its depth as they are rendered, and an effect of a
+// render can be what makes the edit (useSplitTool's region). Wait until the rendered
+// edit, and the crop tool's zoom, are the ones there are, on two checks in a row so a
+// commit made by an effect of that render is waited for too. A text layer's font and a
+// sticker's picture are waited for by the save itself.
 async function renderCaughtUp(latest, caller, timeoutMs = 5000) {
   const caughtUp = () => {
     const h = latest();
-    return stateEquals(h.editorState, h.editorStateRef.current) && layersEqual(h.layers, h.layersRef.current)
-      && h.cropView === h.cropViewRef.current;
+    return h.edit === h.editRef.current && h.cropView === h.cropViewRef.current;
   };
   const deadline = performance.now() + timeoutMs;
   for (let inARow = 0; inARow < 2;) {
@@ -165,12 +162,11 @@ export function buildEditorTestApi(h, latest) {
         // The crop tool's view of it (the zoom) and where that puts the box.
         imageZoom, imageOffsetX, imageOffsetY, cropRect,
         hasCrop: !!cropRect,
-        // The crop as of the latest committed render — what buildSaveArgs
-        // (and therefore a backdoor save) actually exports — where it is on the
-        // stage before the view transform. `cropRect` above is of the ref, updated
+        // The crop as of the latest committed render, where it is on the stage
+        // before the view transform. `cropRect` above is of the ref, updated
         // synchronously by record(); polling it can pass a frame before the render
-        // that the save path reads. And it is the crop tool's: in Text, Frame and
-        // LUT this one, and imageRect, are at zoom 1.
+        // that shows it. And it is the crop tool's: in Text, Frame and LUT this
+        // one, and imageRect, are at zoom 1.
         cropRectRendered: h.cropRect,
         // `layers` is the STORED (full-photo) basis; `displayLayers` is the
         // derived current-basis position shown on screen.
@@ -217,6 +213,31 @@ export function buildEditorTestApi(h, latest) {
         placement: h.placement,
         stageBounds: getStageBounds(h.viewportSize),
       };
+    },
+    // The document of the edit as it is now (shared/editDocument.mjs), a copy of it.
+    getDocument: () => structuredClone(h.editRef.current.doc),
+    // What is wrong with the documents that became steps since the photo was opened:
+    // [{ code, path }], none unless there is a bug.
+    getDocumentProblems: () => structuredClone(h.getDocumentProblems()),
+    // How the edit is looked at, which is no part of it. The crop tool's window looks at
+    // the middle of the crop, as a fraction of the photo as it is turned.
+    getView: () => {
+      const { cx, cy } = h.editorStateRef.current.crop;
+      return {
+        tool: h.tool,
+        selection: [...h.selectedIds],
+        viewport: { w: h.viewportSize.width, h: h.viewportSize.height },
+        cropView: { zoom: h.cropViewRef.current.zoom, center: { x: cx, y: cy } },
+        artboardView: { ...h.artboardView },
+      };
+    },
+    // The spaces of the photo as it is edited now (makeFrames), in the px of the
+    // "preview" or of the "full" picture. For in the page: M and P do not leave it.
+    getFrames: (rendition) => {
+      const source = rendition === "preview" ? h.previewSource : h.sourceImageRef.current;
+      if (!source) return null;
+      const { width, height } = getSourceDimensions(source);
+      return makeFrames(photoOf(h.editRef.current.doc).geometry, { s1: { w: width, h: height } });
     },
     setAspect: (key) => h.commitAspect(key),
     // The crop tool's zoom, which is no edit.

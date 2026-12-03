@@ -492,6 +492,13 @@ async function closeEditor(window) {
   await expect(window.getByRole("button", { name: /^Save As…$/ })).toHaveCount(0);
 }
 
+// Every step of the edit that is open is a sound document (validateDoc). What was
+// wrong with one is forgotten as the photo is closed, so a spec asks after each test,
+// and before it closes the editor in one. Nothing is asked of a closed editor.
+async function expectSoundDocument(window) {
+  expect(await window.evaluate(() => window.__afterframeTest?.getDocumentProblems?.() ?? [])).toEqual([]);
+}
+
 // The filter bar shows eight facets out of the box (src/components/filters/
 // barLayout.js); a spec using another one ticks it under Add filter first,
 // as a user would. Opens the bar if it is hidden.
@@ -507,6 +514,6 @@ async function showFacet(window, id) {
 
 module.exports = {
   showFacet,
-  launchApp, closeApp, collectCoverage, waitForEditor, openEditorOn, closeEditor, mcpCall, callTool, callToolOk, importAndWait, waitForMcp, lacks, onMacOS14,
+  launchApp, closeApp, collectCoverage, waitForEditor, openEditorOn, closeEditor, expectSoundDocument, mcpCall, callTool, callToolOk, importAndWait, waitForMcp, lacks, onMacOS14,
   byImagePath, galleryCards, importThroughToolbar,
 };

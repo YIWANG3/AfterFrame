@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { createTextLayer, deepFreeze, docEquals, validateDoc, valueEquals } from "../../../../shared/editDocument.mjs";
 import { geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
-import { cloneLayers } from "../layerStack";
 import { BASE_STATE, cloneState } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { createBlobStore } from "./blobStore";
 import { addAttached, boardOf, patchBoard, patchPhoto, photoOf, setNodeFields } from "./commands";
 import { docFromLegacy, legacyFromDoc } from "./legacy";
+import { cloneLayers } from "./legacyHistory.reference";
 import { PHOTO_ID } from "./photoDoc";
 import { createTransition } from "./transition";
 
@@ -722,7 +722,7 @@ describe("writing the state", () => {
     ["an old scrim without a gradient, written out", (s) => ({ ...s, canvas: { ...s.canvas, scrim: { ...scrim, gradient: null } } }), { scrim }],
     ["a camera's layout, written out", (s) => ({ ...s, canvas: { ...s.canvas, mockup: { ...s.canvas.mockup, layout: "screen", exposure: 0, radius: 0 } } })],
     ["a canvas without what it does not have", (s) => ({ ...s, canvas: { pad: s.canvas.pad, bg: s.canvas.bg, aspect: s.canvas.aspect, photo: s.canvas.photo, mockup: s.canvas.mockup } })],
-  ])("is as today's history has it: %s is no change", (_what, change, canvas = null) => {
+  ])("is as stateEquals has it: %s is no change", (_what, change, canvas = null) => {
     const { T, doc } = open({ state: { ...everything, canvas: { ...everything.canvas, ...canvas } } });
     expect(T.writeState(doc, change(T.state(doc)))).toBe(doc);
   });

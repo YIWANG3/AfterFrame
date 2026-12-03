@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { layerDrawer, loadLayerFonts } from "./drawLayers";
 import { createDefaultLayer, createOverlayLayer } from "../textState";
 
@@ -73,27 +73,52 @@ describe("loadLayerFonts", () => {
   });
 });
 
-// The sticker's layer is deleted while a save waits for the copy, or the fonts:
-// with it the picture goes from the cache, and the save has that layer still.
 describe("layerDrawer", () => {
-  afterEach(() => vi.unstubAllGlobals());
-
-  it("draws the stickers there were when it was made", () => {
-    const drawn = [];
-    const context = () => new Proxy({}, {
-      get: (target, key) => target[key] ?? ((...args) => { if (key === "drawImage") drawn.push(args[0]); }),
-      set: (target, key, value) => { target[key] = value; return true; },
-    });
+  let drawn;
+  beforeEach(() => {
+    drawn = [];
     class Canvas {
       getContext() { return (this.context ??= context()); }
     }
     vi.stubGlobal("OffscreenCanvas", Canvas);
     vi.stubGlobal("document", { createElement: () => new Canvas() });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  const context = () => new Proxy({}, {
+    get: (target, key) => target[key] ?? ((...args) => { if (key === "drawImage") drawn.push(args[0]); }),
+    set: (target, key, value) => { target[key] = value; return true; },
+  });
+  const LAYERS = [{ id: "s", type: "sticker", stickerPath: "data:recoloured", x: 0.5, y: 0.5 }];
+
+  // The sticker's layer is deleted while a save waits for the copy, or the fonts:
+  // with it the picture goes from the cache, and the save has that layer still.
+  it("draws the stickers there were when it was made", async () => {
     const picture = { complete: true, naturalWidth: 10, naturalHeight: 10 };
     const cache = new Map([["data:recoloured", picture]]);
-    const draw = layerDrawer(cache);
+    const { loadLayerPictures, drawLayersToCtx } = layerDrawer(cache);
     cache.delete("data:recoloured");
-    draw(context(), 100, 100, [{ id: "s", type: "sticker", stickerPath: "data:recoloured", x: 0.5, y: 0.5 }]);
+    await loadLayerPictures(LAYERS);
+    drawLayersToCtx(context(), 100, 100, LAYERS);
     expect(drawn).toContain(picture);
+  });
+
+  // It was added in the tick the save was asked for in: the cache has it, if at
+  // all, only once the layers are rendered.
+  it("loads one there was none of, for itself", async () => {
+    const pictures = [];
+    vi.stubGlobal("Image", class {
+      complete = false;
+      naturalWidth = 0;
+      constructor() { pictures.push(this); }
+      async decode() { Object.assign(this, { complete: true, naturalWidth: 10, naturalHeight: 10 }); }
+    });
+    const cache = new Map();
+    const { loadLayerPictures, drawLayersToCtx } = layerDrawer(cache);
+    await loadLayerPictures(LAYERS);
+    drawLayersToCtx(context(), 100, 100, LAYERS);
+    expect(pictures).toHaveLength(1);
+    expect(drawn).toContain(pictures[0]);
+    expect(cache.size).toBe(0);
   });
 });

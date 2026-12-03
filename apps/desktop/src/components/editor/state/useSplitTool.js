@@ -10,7 +10,7 @@
 // the crop or out of it.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { getImageRect } from "../imageMath";
+import { getImageRect, getNormalizedCrop } from "../imageMath";
 import {
   createDefaultSplitRect, denormalizeSplitRect, fitSplitRect, getSplitPanelAspect,
   moveSplitRect, normalizeSplitRect, reshapeSplitRect, resizeSplitRect, resolveSplitCount,
@@ -92,7 +92,8 @@ export function useSplitTool({
     [split.rect, bounds],
   );
   // Whether the region is the default one, or is about to be.
-  const isDefault = split.auto || !rectPx || !regionIsFor(split, transformedPreview);
+  const isDefaultRegion = (of) => of.auto || !of.rect || !bounds || !regionIsFor(of, transformedPreview);
+  const isDefault = isDefaultRegion(split);
 
   // How many panels of `aspect` go into the box: `requested`, or as many as fit.
   function countFor(box, aspect, requested) {
@@ -104,10 +105,48 @@ export function useSplitTool({
     );
   }
 
-  const count = isDefault || split.count != null
-    ? countFor(cropBox, panelAspect, split.count)
-    : splitCountOfRegion(rectPx, panelAspect);
+  // How many panels the region of a state is cut into.
+  function countOf(state) {
+    const of = state.split || BASE_STATE.split;
+    const aspect = getSplitPanelAspect(of.aspectKey, of.custom);
+    return isDefaultRegion(of) || of.count != null
+      ? countFor(splitCropBox(getNormalizedCrop(state), bounds), aspect, of.count)
+      : splitCountOfRegion(denormalizeSplitRect(of.rect, bounds), aspect);
+  }
+  const count = countOf(editorState);
   const regionAspect = panelAspect * count;
+
+  // Where the region of a state belongs: the default one in the middle of its crop,
+  // for its panels and its angle, a dragged one where it is but for what the angle
+  // pushed out of the photo. The very region it has if that is there already.
+  function regionOf(state) {
+    const of = state.split || BASE_STATE.split;
+    const angle = state.freeAngle || 0;
+    if (isDefaultRegion(of)) {
+      const aspect = getSplitPanelAspect(of.aspectKey, of.custom) * countOf(state);
+      const box = splitCropBox(getNormalizedCrop(state), bounds);
+      const rect = normalizeSplitRect(createDefaultSplitRect(box, aspect, angle, bounds), bounds, angle);
+      return sameRegion(of.rect, rect) ? of.rect : rect;
+    }
+    // Half a pixel is let be at an angle, where the fit keeps 2px clear of the
+    // edge. Without one it keeps none, and a panel would reach past the photo.
+    const px = denormalizeSplitRect(of.rect, bounds);
+    const fitted = fitSplitRect(px, bounds, angle);
+    if (nearlyEqualRect(px, fitted, angle ? 0.5 : 1e-6)) return of.rect;
+    // Once more: the 2px do not shrink with it, so one that had to shrink still sticks
+    // out by up to that.
+    return regionOf({ ...state, split: { ...of, rect: normalizeSplitRect(fitted, bounds, angle) } });
+  }
+
+  // What an export cuts, the region of a state and into how many panels: as they are
+  // once it is rendered, for it can be asked for in the tick of an edit. Not so a
+  // quarter turn, whose photo is there with the render only. There is no region before
+  // this tool has made one.
+  function panelsOf(state) {
+    const of = state.split || BASE_STATE.split;
+    const region = bounds && regionIsFor(of, transformedPreview) ? regionOf(state) : of.rect;
+    return { region, count: countOf(state) };
+  }
 
   // Seed the default region the first time the tool is used on this photo
   // basis, regenerate it after a quarter turn (basis changed) and for another
@@ -122,21 +161,10 @@ export function useSplitTool({
     if (!active || !bounds || !transformedPreview) return;
     const s = editorStateRef.current;
     const current = s.split || BASE_STATE.split;
-    const angle = s.freeAngle || 0;
-    if (current.auto || !regionIsFor(current, transformedPreview)) {
-      const basis = { width: transformedPreview.width, height: transformedPreview.height };
-      const rect = normalizeSplitRect(createDefaultSplitRect(cropBox, regionAspect, angle, bounds), bounds, angle);
-      if (regionIsFor(current, transformedPreview) && sameRegion(current.rect, rect)) return;
-      apply({ ...s, split: { ...current, rect, basis, auto: true } });
-      return;
-    }
-    // Half a pixel is let be at an angle, where the fit keeps 2px clear of the
-    // edge. Without one it keeps none, and a panel would reach past the photo.
-    const px = denormalizeSplitRect(current.rect, bounds);
-    const fitted = fitSplitRect(px, bounds, angle);
-    if (!nearlyEqualRect(px, fitted, angle ? 0.5 : 1e-6)) {
-      apply({ ...s, split: { ...current, rect: normalizeSplitRect(fitted, bounds, angle) } });
-    }
+    const rect = regionOf(s);
+    if (rect === current.rect && regionIsFor(current, transformedPreview)) return;
+    const basis = { width: transformedPreview.width, height: transformedPreview.height };
+    apply({ ...s, split: { ...current, rect, basis, auto: isDefaultRegion(current) } });
   }, [active, bounds, cropBox?.x, cropBox?.y, cropBox?.width, cropBox?.height, transformedPreview, regionAspect, freeAngle, split.rect]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The end of a drag does not get here once the editor is closed or another tool
@@ -251,9 +279,8 @@ export function useSplitTool({
     const nextPx = drag.mode === "split-move"
       ? moveSplitRect(drag.startRect, bounds, point.x - drag.startPoint.x, point.y - drag.startPoint.y, angle)
       : resizeSplitRect(drag.startRect, drag.handle, point, bounds, regionAspect, angle);
-    // Fitted once more: the 2px a turned region keeps clear do not shrink with
-    // it, so one that had to shrink still sticks out by up to that. The effect
-    // above would see to it only after the drag was recorded.
+    // Fitted once more, as in regionOf: the effect above would see to it only after
+    // the drag was recorded.
     const nextRect = normalizeSplitRect(fitSplitRect(nextPx, bounds, angle), bounds, angle);
     if (sameRegion(nextRect, editorStateRef.current.split?.rect)) return;
     drag.moved = true;
@@ -287,7 +314,7 @@ export function useSplitTool({
     aspectKey: split.aspectKey,
     custom: split.custom || BASE_STATE.split.custom,
     panelAspect,
-    count,
+    count, panelsOf,
     isAutoCount: split.count == null,
     activeInteraction,
     commitAspect, commitCount, resetRegion,

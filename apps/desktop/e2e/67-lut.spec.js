@@ -12,7 +12,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, closeEditor, importAndWait, mcpCall, openEditorOn, waitForEditor, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, closeEditor, expectSoundDocument, importAndWait, mcpCall, openEditorOn, waitForEditor, galleryCards } = require("./helpers/app");
 const { writeSyntheticDng } = require("./helpers/images");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -571,11 +571,16 @@ test.describe("LUT tool (macOS)", () => {
     const expectCrop = (crop, expected) => {
       for (const key of ["cx", "cy", "w", "h"]) expect(crop[key], key).toBeCloseTo(expected[key], 6);
     };
+    // The document is of the RAW itself, whichever picture of it is shown, in that one's shape.
+    const expectPhoto = async (aspect) => expect(Object.values((await call("getDocument")).sources)).toMatchObject([
+      { assetId: raw.asset_id, path: raw.image_path, s1Aspect: expect.closeTo(aspect, 2) },
+    ]);
     // The same of the picture, as fractions of the rendering.
     const carried = ({ cx, cy, w, h }) => ({ cx, cy: 0.5 + ((cy - 0.5) * jpegHeight) / height, w, h: (h * jpegHeight) / height });
 
     const whole = await rendered();
     expectCrop(whole.crop, { cx: 0.5, cy: 0.5, w: 1, h: 1 });
+    await expectPhoto(width / jpegHeight);
     await call("setAspect", "1:1");
     const square = await rendered();
     expectCrop(square.crop, { cx: 0.5, cy: 0.5, w: jpegHeight / width, h: 1 });
@@ -591,6 +596,7 @@ test.describe("LUT tool (macOS)", () => {
     const cropped = await rendered();
     expect(cropped.crop.h).toBeLessThan(0.6);
     expect(cropped.crop.cy).toBeLessThan(0.4);
+    await expectPhoto(width / jpegHeight);
 
     await ctx.window.getByTestId("tool-lut").click();
     await expect.poll(async () => (await lutState()).sourcePath, { timeout: 60_000 }).toMatch(/raw-edit-cache/);
@@ -601,6 +607,7 @@ test.describe("LUT tool (macOS)", () => {
     expectCrop(swapped.crop, carried(cropped.crop));
     expect(steps(swapped)).toEqual(steps(cropped));
     expect(swapped.aspectKey).toBe("1:1");
+    await expectPhoto(width / height);
 
     // The saved file is that part of the rendering, square: the black box is where it
     // is in the RAW.
@@ -629,20 +636,24 @@ test.describe("LUT tool (macOS)", () => {
     // Every step of the JPEG's is the rendering's now, and Reset's whole photo.
     await call("undo");
     expectCrop((await rendered()).crop, carried(square.crop));
+    await expectPhoto(width / height);
     await call("undo");
     const first = await rendered();
     expectCrop(first.crop, carried(whole.crop));
+    await expectPhoto(width / height);
     expect(first.historyIndex).toBe(whole.historyIndex);
     await call("redo");
     await call("redo");
     const redone = await rendered();
     expect(redone.crop).toEqual(swapped.crop);
     expect(steps(redone)).toEqual(steps(cropped));
+    await expectPhoto(width / height);
     await ctx.window.getByTestId("tool-crop").click();
     await ctx.window.getByRole("button", { name: "Reset", exact: true }).click();
     await expect.poll(async () => (await rendered()).crop.w).toBeCloseTo(1, 6);
     expectCrop((await rendered()).crop, carried(whole.crop));
     await expect(ctx.window.getByText("Edited", { exact: true })).toHaveCount(0);
+    await expectSoundDocument(ctx.window);
     await closeEditor(ctx.window);
   });
 

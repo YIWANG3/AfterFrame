@@ -369,7 +369,7 @@ export const DECODE_DEADLINE_MS = 3000;
 export function decodeWithin(image, label, ms = DECODE_DEADLINE_MS) {
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
-      console.warn(`[${label}] the photo had not decoded after ${ms} ms; drawing it anyway`);
+      console.warn(`[${label}] the picture had not decoded after ${ms} ms; not waiting for it any more`);
       resolve(false);
     }, ms);
     image.decode().then(() => true, () => false).then((decoded) => {

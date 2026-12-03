@@ -2,9 +2,11 @@
 // the photo itself. Both render with saveEditedImage.
 //
 // The caller passes `buildSaveArgs(savePath)`, a closure that assembles the
-// full saveEditedImage argument object from the editor's current state. It's
-// read through a ref so `executeSave`/`executeSaveRef` always run against the
-// latest state (the E2E backdoor calls executeSaveRef after transforms).
+// full saveEditedImage argument object (saveArgs.js) from the edit as it is at
+// that moment. It's read through a ref so `executeSave`/`executeSaveRef` always
+// run against the latest render (the E2E backdoor calls executeSaveRef after
+// transforms). `shownEdit` is what is rendered of it, for what is shown of the
+// saves; they go by the edit itself.
 // `joinFolder` puts a saved copy in the folder the editor was opened from,
 // when that box is ticked. `original` is useHeldOriginal's, `sourceVersion`
 // useEditorImage's.
@@ -34,7 +36,7 @@ const previewsOf = (record) => [
 const sameFile = (a, b) => a === b || (api.platform === "darwin" && a.normalize("NFC") === b.normalize("NFC"));
 
 export function useEditorSave({
-  item, saveBasePath, sourceVersion, original, buildSaveArgs, canSave,
+  item, saveBasePath, sourceVersion, original, shownEdit, buildSaveArgs, canSave,
   onSaveComplete, pushToast, t, joinFolder,
 }) {
   const [saving, setSaving] = useState(null); // "saveAs" | "overwrite"
@@ -50,7 +52,9 @@ export function useEditorSave({
   const offersOverwrite = api.has("overwriteOriginal");
   const canOverwrite = offersOverwrite && overwriteTarget(item) !== null;
   const { stay } = original;
-  const hasChanges = !sameOutput(outputOf(buildSaveArgs(null)), stay.written ?? UNEDITED);
+  // Does a save of this edit put anything in the file that it doesn't have?
+  const isNew = (edit) => !sameOutput(outputOf(edit), stay.written ?? UNEDITED);
+  const hasChanges = isNew(shownEdit);
 
   function say(title, message) {
     pushToast?.({ title, message, ttl: 20_000 });
@@ -92,6 +96,7 @@ export function useEditorSave({
   executeSaveRef.current = executeSave;
 
   async function overwrite() {
+    if (!isNew(buildArgsRef.current(saveBasePath))) return;
     if (!stay.written) {
       const agreed = await confirm({
         title: t("overlay.overwriteConfirmTitle", { name: fileName(saveBasePath) }),
@@ -140,11 +145,11 @@ export function useEditorSave({
     // be overwritten would come out as a JPEG under a TIFF's name.
     if (!(await isThePhoto(savePath))) await executeSave(savePath);
     else if (!canOverwrite) say(t("overlay.saveFailed"), t("overlay.overwriteUnsupported"));
-    else if (hasChanges) await overwrite();
+    else await overwrite();
   });
 
   const handleOverwrite = () => oneAtATime(async () => {
-    if (canOverwrite && hasChanges) await overwrite();
+    if (canOverwrite) await overwrite();
   });
 
   return {

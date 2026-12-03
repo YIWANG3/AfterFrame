@@ -13,7 +13,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, closeEditor, openEditorOn, lacks } = require("./helpers/app");
+const { launchApp, closeApp, closeEditor, openEditorOn, expectSoundDocument, lacks } = require("./helpers/app");
 const { captureComposed } = require("./helpers/screenshot");
 
 // Four flat columns, left to right.
@@ -74,7 +74,10 @@ async function clearToasts() {
 
 // The editor just opened on the photo, in the crop tool.
 async function open(item) {
-  if (await ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen())) await closeEditor(ctx.window);
+  if (await ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen())) {
+    await expectSoundDocument(ctx.window);
+    await closeEditor(ctx.window);
+  }
   await clearToasts();
   await openEditorOn(ctx.window, item);
   await expect.poll(async () => (await state()).tool).toBe("crop");
@@ -219,6 +222,8 @@ test.beforeAll(async () => {
     exif: { IFD0: { Make: "Canon", Model: "Canon EOS R6m2" }, IFD2: { FNumber: "28/10", ExposureTime: "1/250", ISOSpeedRatings: "400" } },
   });
 });
+
+test.afterEach(() => expectSoundDocument(ctx.window));
 
 test.afterAll(async () => {
   if (ctx) await closeApp(ctx.app, ctx.userDataDir);
@@ -432,6 +437,7 @@ for (const [what, grab, moved] of cropDrags) {
     await open(photos.columns);
     await cropTo(0.5);
     await holdCropDrag(grab, moved);
+    await expectSoundDocument(ctx.window);
     await ctx.window.keyboard.press("Escape");
     await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen())).toBe(false);
     await ctx.window.mouse.up();

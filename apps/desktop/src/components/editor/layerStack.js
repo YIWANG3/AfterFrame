@@ -8,24 +8,6 @@ const LAYER_TYPES = {
   OVERLAY: "overlay",
 };
 
-export function cloneLayers(layers) {
-  return (layers || []).map((l) => ({ ...l }));
-}
-
-// Value equality for a layer array. Reference-equal short-circuits (the common
-// case when only the transform changed); otherwise a per-layer compare. Runs
-// at commit time (not per drag frame) and in the e2e backdoor's wait before a
-// save (editorTestApi.js), so the stringify fallback is fine.
-export function layersEqual(a, b) {
-  if (a === b) return true;
-  if (!a || !b || a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] === b[i]) continue;
-    if (JSON.stringify(a[i]) !== JSON.stringify(b[i])) return false;
-  }
-  return true;
-}
-
 export function isTextLayer(layer) {
   return layer && (!layer.type || layer.type === LAYER_TYPES.TEXT);
 }

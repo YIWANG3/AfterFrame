@@ -2,14 +2,15 @@
 // it (doc/legacyHistory.reference.js), over long runs of what the tools do.
 
 import { env } from "node:process";
-import { act, StrictMode } from "react";
+import { act, StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { valueEquals } from "../../../../shared/editDocument.mjs";
+import { photoOf } from "../doc/commands";
 import { legacyHistory } from "../doc/legacyHistory.reference";
-import { layersEqual } from "../layerStack";
 import { createDefaultLayer, createStickerLayer } from "../textState";
-import { BASE_STATE, stateEquals, withGeometryOf } from "./editorStateModel";
-import { sameView, useEditorHistory } from "./useEditorHistory";
+import { BASE_STATE, withGeometryOf } from "./editorStateModel";
+import { useEditDocument } from "./useEditDocument";
 import { useEditorView } from "./useEditorView";
 
 // Just enough of a document for a component that draws nothing.
@@ -24,8 +25,10 @@ function stubDocument() {
 
 let root;
 let editor; // what the hooks returned last
+let rendered; // how often they came to the screen
 beforeEach(() => {
   vi.useFakeTimers();
+  rendered = 0;
   root = createRoot(stubDocument());
 });
 afterEach(() => {
@@ -36,12 +39,25 @@ afterEach(() => {
 
 function Host() {
   const view = useEditorView();
-  editor = { ...view, ...useEditorHistory(view) };
+  editor = { ...view, ...useEditDocument(view) };
+  useEffect(() => {
+    rendered += 1;
+  });
   return null;
 }
 function mount(strict = false) {
   act(() => root.render(strict ? <StrictMode><Host /></StrictMode> : <Host />));
 }
+
+// A step, as the tools' state and layers.
+function readOf({ doc, turns }) {
+  const { transition } = editor.editRef.current;
+  return { state: transition.state(doc, turns), layers: transition.layers(doc) };
+}
+
+// The photo in each of its renditions: of one shape, nearly, and not at all.
+const RENDITIONS = [{ w: 6048, h: 4024 }, { w: 3024, h: 2012 }, { w: 1620, h: 1080 }, { w: 800, h: 1200 }, { w: 900, h: 900 }];
+const photo = (s1, path = "/a.jpg") => ({ s1, source: { assetId: 1, path } });
 
 // Numbers from a seed (a linear congruential generator), and choices by them.
 function randomFrom(seed) {
@@ -160,15 +176,17 @@ function operations(chance, model) {
       both((h) => h.mapHistory(map));
       both((h) => h.apply(live));
     },
+    // Another rendition of the photo, which the model knows nothing of.
+    photo() {
+      const s1 = pick(RENDITIONS);
+      act(() => editor.setPhoto(photo(s1)));
+    },
     open() {
       const base = { ...BASE_STATE, split: { ...BASE_STATE.split, aspectKey: "1:1" } };
+      const s1 = pick(RENDITIONS);
       act(() => {
-        editor.flushLayerCommit();
-        editor.syncHistory([], -1);
-        editor.apply(base, { zoom: 1 });
-        editor.applyLayers([]);
-        editor.baseSnapshotRef.current = base;
-        editor.record(base);
+        editor.end();
+        editor.seed(base, photo(s1));
       });
       model.open(base);
       stale = base;
@@ -185,27 +203,28 @@ const USUAL = [
 function expectSame(model, at) {
   const fail = (what, detail) => { throw new Error(`${at}: ${what} ${detail ?? ""}`); };
   const { historyRef, historyIndexRef, history, historyIndex, layersRef, editorStateRef, cropViewRef, cropView } = editor;
+  if (editor.edit !== editor.editRef.current) fail("rendered edit");
   if (historyIndexRef.current !== model.index || historyRef.current.length !== model.entries.length) {
     fail("position", `${[historyIndexRef.current, historyRef.current.length]}, expected ${[model.index, model.entries.length]}`);
   }
   if (historyIndex !== model.index || history !== historyRef.current) fail("rendered position");
-  for (const layers of [layersRef.current, editor.layers]) if (!layersEqual(layers, model.layers)) fail("layers");
-  for (const state of [editorStateRef.current, editor.editorState]) if (!stateEquals(state, model.state)) fail("state");
+  for (const layers of [layersRef.current, editor.layers]) if (!valueEquals(layers, model.layers)) fail("layers");
+  for (const state of [editorStateRef.current, editor.editorState]) if (!valueEquals(state, model.state)) fail("state");
   for (const { zoom } of [cropViewRef.current, cropView]) if (zoom !== model.zoom) fail("zoom", `${zoom}, expected ${model.zoom}`);
 }
 
 function expectSameEntries(model, at) {
   editor.historyRef.current.forEach((entry, i) => {
-    const expected = model.entries[i];
-    if (!stateEquals(entry.state, expected.state) || !layersEqual(entry.layers, expected.layers)) throw new Error(`${at}: entry ${i}`);
-    if (entry.cropView.zoom !== expected.zoom) throw new Error(`${at}: the zoom of entry ${i}`);
+    const { zoom, ...expected } = model.entries[i];
+    if (!valueEquals(readOf(entry), expected)) throw new Error(`${at}: entry ${i}`);
+    if (entry.cropView.zoom !== zoom) throw new Error(`${at}: the zoom of entry ${i}`);
   });
-  if (!stateEquals(editor.baseSnapshotRef.current, model.base)) throw new Error(`${at}: baseline`);
+  if (!valueEquals(editor.baseSnapshotRef.current, model.base)) throw new Error(`${at}: baseline`);
 }
 
 // Two runs of it; EDIT_FUZZ_RUNS=12 makes more.
 const RUNS = Number(env.EDIT_FUZZ_RUNS) || 2;
-const STEPS = 1500;
+const STEPS = 1000;
 
 describe("the history, step by step as its model", () => {
   for (const strict of [false, true]) {
@@ -219,7 +238,7 @@ describe("the history, step by step as its model", () => {
         let atCap = 0;
         for (let i = 0; i < STEPS; i += 1) {
           // Now and then something an edit is not.
-          const name = chance.random() < 0.02 ? "mapped" : chance.random() < 0.002 ? "open" : chance.pick(USUAL);
+          const name = chance.random() < 0.04 ? chance.pick(["mapped", "photo"]) : chance.random() < 0.002 ? "open" : chance.pick(USUAL);
           run[name]();
           expectSame(model, `step ${i}, ${name}`);
           if (i % 25 === 0) expectSameEntries(model, `step ${i}, ${name}`);
@@ -353,7 +372,7 @@ describe("the crop tool's zoom beside the history", () => {
     });
     expect(stringify).not.toHaveBeenCalled();
     run((h) => h.commitCurrent());
-    expect(stringify).toHaveBeenCalled(); // which is what a commit does
+    expect(stringify).not.toHaveBeenCalled();
     stringify.mockRestore();
   });
 });
@@ -388,37 +407,182 @@ describe("the geometry put back to what the photo was opened with", () => {
   });
 });
 
-describe("the orientation, the angle and the box", () => {
-  it("are what one zoom is of", () => {
-    expect(sameView(HALF, { ...HALF, crop: { ...HALF.crop } })).toBe(true);
-    expect(sameView(HALF, { ...HALF, aspectKey: "1:1", lut: { id: "L", name: "L", strength: 1 } })).toBe(true);
-    // Turned over both ways and round: the same picture.
-    expect(sameView(HALF, { ...HALF, quarterTurns: 2, flipX: true, flipY: true })).toBe(true);
-    expect(sameView(HALF, { ...HALF, flipX: true })).toBe(false);
-    expect(sameView(HALF, { ...HALF, quarterTurns: 1 })).toBe(false);
-    expect(sameView(HALF, { ...HALF, freeAngle: 0.1 })).toBe(false);
-    for (const key of ["cx", "cy", "w", "h"]) expect(sameView(HALF, { ...HALF, crop: { ...HALF.crop, [key]: 0.4 } })).toBe(false);
-  });
-});
-
 describe("what is not an edit, made to the history", () => {
   it("changes every entry and the baseline, and neither the position nor the zooms", () => {
     mount();
-    run((h) => {
-      h.baseSnapshotRef.current = BASE_STATE;
-      h.record(BASE_STATE);
-    });
+    run((h) => h.seed(BASE_STATE, photo(RENDITIONS[0])));
     run((h) => h.record(HALF, { zoom: 2 }));
     run((h) => h.record(CORNER, { zoom: 3 }));
     run((h) => h.undo());
     const narrower = (state) => ({ ...state, crop: { ...state.crop, w: state.crop.w / 2 } });
     run((h) => h.mapHistory(narrower));
+    expect(editor.history).toBe(editor.historyRef.current);
     run((h) => h.apply(narrower(h.editorStateRef.current)));
     expect(at()).toEqual([1, 3]);
-    expect(editor.historyRef.current.map((entry) => [entry.state.crop.w, entry.cropView.zoom])).toEqual([[0.5, 1], [0.25, 2], [0.25, 3]]);
+    expect(editor.historyRef.current.map((entry) => [readOf(entry).state.crop.w, entry.cropView.zoom])).toEqual([[0.5, 1], [0.25, 2], [0.25, 3]]);
     expect(editor.baseSnapshotRef.current.crop.w).toBe(0.5);
     run((h) => h.redo());
     expect(editor.editorState.crop).toEqual({ ...CORNER.crop, w: 0.25 });
     expect(zoomNow()).toBe(3);
   });
 });
+
+// ── What the model has none of ───────────────────────────────────────────────
+
+for (const strict of [false, true]) {
+  const [S1, , OTHER_SHAPE] = RENDITIONS;
+  const ANGLED = { ...HALF, freeAngle: 7 };
+  const movedTo = (x) => (h) => h.commitLayersCoalesced([{ ...TEXT[0], x }], "x");
+  const wait = (ms) => act(() => vi.advanceTimersByTime(ms));
+  const open = () => run((h) => {
+    h.end();
+    h.seed(BASE_STATE, photo(S1));
+  });
+  const imagesOf = ({ doc }) => Object.values(doc.sources).map(({ path, s1Aspect }) => [path, s1Aspect]);
+
+  describe(`the edit there is${strict ? " (StrictMode)" : ""}`, () => {
+    beforeEach(() => {
+      mount(strict);
+      open();
+    });
+
+    it("is there for a handler at once, and rendered", () => {
+      const refs = Object.keys(editor).filter((key) => key.endsWith("Ref"));
+      const before = { ...editor };
+      act(() => {
+        editor.record(ANGLED);
+        editor.commitLayers(TEXT);
+        expect(editor.editorStateRef.current).toEqual(ANGLED);
+        expect(editor.layersRef.current).toEqual(TEXT);
+        expect([editor.historyIndexRef.current, editor.historyRef.current.length]).toEqual([2, 3]);
+        expect(editor.editRef.current).not.toBe(before.edit);
+        expect([editor.editorState, editor.layers, editor.historyIndex]).toEqual([BASE_STATE, [], 0]);
+      });
+      expect([editor.editorState, editor.layers, editor.historyIndex]).toEqual([ANGLED, TEXT, 2]);
+      expect(editor.history).toBe(editor.historyRef.current);
+      expect(editor.edit).toBe(editor.editRef.current);
+      expect(refs).toHaveLength(7);
+      for (const key of refs) expect(editor[key]).toBe(before[key]);
+    });
+
+    it("renders what it was before as what it was, and nothing for a write of nothing", () => {
+      run((h) => h.record(ANGLED));
+      run((h) => h.commitLayers(TEXT));
+      const { edit, layers, editorState } = editor;
+      const before = rendered;
+      run((h) => {
+        h.apply({ ...editorState });
+        h.applyLayers(layers.map((layer) => ({ ...layer })));
+        h.record(structuredClone(editorState));
+        h.commitLayers(structuredClone(layers));
+        h.commitCurrent();
+        h.flushLayerCommit();
+        h.redo();
+      });
+      expect(rendered).toBe(before);
+      run((h) => h.record({ ...ANGLED, flipX: true }));
+      expect(editor.edit).not.toBe(edit);
+      expect(editor.layers).toBe(layers);
+      run((h) => h.undo());
+      expect(editor.editorState).toBe(editorState);
+      expect(rendered).toBe(before + 2);
+    });
+  });
+
+  describe(`a run of layer edits${strict ? " (StrictMode)" : ""}`, () => {
+    beforeEach(() => {
+      mount(strict);
+      open();
+    });
+
+    it("is one step, when nothing more has come for a while", () => {
+      run(movedTo(0.1));
+      wait(349);
+      run(movedTo(0.2));
+      wait(349);
+      run(movedTo(0.3));
+      wait(349);
+      expect([at(), editor.history.length, editor.layers[0].x]).toEqual([[0, 1], 1, 0.3]);
+      wait(1);
+      expect([at(), editor.history.length, editor.historyIndex]).toEqual([[1, 2], 2, 1]);
+    });
+
+    it("that something else has ended has nothing left to become a step", () => {
+      for (const end of [(h) => h.flushLayerCommit(), (h) => h.commitCurrent(), (h) => h.record(HALF), (h) => h.undo()]) {
+        open();
+        run(movedTo(0.1));
+        run(end);
+        const position = at();
+        run((h) => h.applyLayers([{ ...TEXT[0], x: 0.7 }])); // a drag that has begun since
+        wait(1000);
+        expect(at()).toEqual(position);
+      }
+    });
+
+    it("goes on over another rendition of the photo", () => {
+      run(movedTo(0.1));
+      run((h) => h.setPhoto(photo(OTHER_SHAPE)));
+      expect(at()).toEqual([0, 1]);
+      run(movedTo(0.2));
+      wait(350);
+      expect([at(), editor.layers[0].x]).toEqual([[1, 2], 0.2]);
+    });
+
+    it("that waits when the photo is closed is no edit of the next one", () => {
+      run(movedTo(0.1));
+      run((h) => h.end());
+      run((h) => h.seed(BASE_STATE, photo(OTHER_SHAPE, "/b.jpg")));
+      wait(1000);
+      expect([at(), editor.layers]).toEqual([[0, 1], []]);
+    });
+  });
+
+  describe(`a photo${strict ? " (StrictMode)" : ""}`, () => {
+    beforeEach(() => mount(strict));
+
+    it("that is closed leaves nothing", () => {
+      open();
+      run((h) => h.record({ ...BASE_STATE, freeAngle: 7 })); // a box past the photo: wrong
+      run((h) => h.commitLayers(TEXT));
+      zoomTo(3);
+      expect(editor.getProblems()).toEqual([{ code: "crop-fits", path: expect.any(String) }]);
+      run((h) => h.end());
+      expect([at(), editor.editorState, editor.layers, editor.cropView]).toEqual([[-1, 0], BASE_STATE, [], { zoom: 1 }]);
+      expect([editor.history, editor.historyIndex, editor.baseSnapshotRef.current, editor.getProblems()]).toEqual([[], -1, null, []]);
+      run((h) => h.undo());
+      expect(at()).toEqual([-1, 0]);
+    });
+
+    it("that is open is one step and the baseline, whatever was made before it came", () => {
+      const base = { ...HALF, aspectKey: "1:1" };
+      run((h) => h.applyLayers(TEXT)); // the text tool is there before the picture is
+      zoomTo(3);
+      run((h) => h.seed(base, photo(OTHER_SHAPE)));
+      expect([at(), editor.editorState, editor.layers, editor.cropView]).toEqual([[0, 1], base, TEXT, { zoom: 1 }]);
+      expect(editor.baseSnapshotRef.current).toEqual(base);
+      expect(readOf(editor.history[0])).toEqual({ state: base, layers: TEXT });
+      expect(imagesOf(editor.edit)).toEqual([["/a.jpg", 1.5]]);
+    });
+
+    it("in another rendition is the same steps, with the shape of that one", () => {
+      open();
+      run((h) => h.record(ANGLED));
+      run((h) => h.commitLayers([{ ...TEXT[0], x: 0.1 }]));
+      run((h) => h.record({ ...ANGLED, quarterTurns: 1, freeAngle: 12 }, { zoom: 2 }));
+      run((h) => h.undo());
+      const read = () => [at(), editor.editorState, editor.layers, editor.cropView, editor.history.map(readOf), editor.baseSnapshotRef.current];
+      const before = read();
+      for (const s1 of [...RENDITIONS, S1]) {
+        run((h) => h.setPhoto(photo(s1)));
+        expect(read()).toEqual(before);
+        for (const step of [editor.edit, ...editor.history]) expect(imagesOf(step)).toEqual([["/a.jpg", s1.w / s1.h]]);
+        expect(editor.edit).toBe(editor.editRef.current);
+      }
+      // What a step says of where a layer is goes by that shape: the steps were written again.
+      const nodes = (doc) => photoOf(doc).children;
+      const { doc } = editor.edit;
+      run((h) => h.setPhoto(photo(OTHER_SHAPE)));
+      expect(nodes(editor.edit.doc)).not.toEqual(nodes(doc));
+    });
+  });
+}

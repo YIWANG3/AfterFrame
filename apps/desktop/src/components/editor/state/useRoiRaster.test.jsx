@@ -247,7 +247,7 @@ describe("making it", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     await show();
     await wait(150 + 3000);
-    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^\[roi\] the photo had not decoded/));
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^\[roi\] the picture had not decoded/));
     expect(result.roi).not.toBe(null);
     warn.mockRestore();
   });

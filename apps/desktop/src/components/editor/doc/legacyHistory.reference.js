@@ -1,14 +1,30 @@
-// The editor's history as one plain object, for tests to go by: no React, no refs
-// beside the state, no timer. useEditorHistory is held to it
-// (state/useEditorHistory.test.jsx), and what takes its place is to be too, so it
-// stays until layers follow a turn (D3 of docs/edit-document.md, section 11).
+// The editor's history of states and layers as one plain object, for tests to go by:
+// no React, no refs beside the state, no timer. The history of documents that has
+// taken its place is held to it (historyEquivalence.test.js,
+// state/useEditDocument.test.jsx), so it stays until layers follow a turn (D3 of
+// docs/edit-document.md, section 11).
 
 import { d4FromLegacy } from "../../../../shared/editGeometry.mjs";
 import { dropEditedSources } from "../frameUserTemplates";
-import { cloneLayers, layersEqual } from "../layerStack";
 import { cloneState, cropEquals, stateEquals } from "../state/editorStateModel";
 
 const MAX = 80;
+
+export function cloneLayers(layers) {
+  return (layers || []).map((l) => ({ ...l }));
+}
+
+// Value equality for a layer array, the order of a layer's keys included. The history
+// of documents goes by valueEquals (shared/editDocument.mjs).
+export function layersEqual(a, b) {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] === b[i]) continue;
+    if (JSON.stringify(a[i]) !== JSON.stringify(b[i])) return false;
+  }
+  return true;
+}
 
 // What the crop tool's zoom is of: the orientation, the angle and the box. Not the
 // ratio's name, the margins or the LUT.

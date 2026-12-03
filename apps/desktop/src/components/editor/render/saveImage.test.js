@@ -82,6 +82,13 @@ describe("an edit that is only geometry", () => {
     await expect(saveEditedImage(edit())).rejects.toThrow("Image not loaded");
     expect(api.processAndSave).not.toHaveBeenCalled();
   });
+
+  it("which has no pictures to wait for", async () => {
+    const loadLayerPictures = vi.fn();
+    await saveEditedImage(edit({ loadLayerPictures }));
+    expect(api.processAndSave).toHaveBeenCalledTimes(1);
+    expect(loadLayerPictures).not.toHaveBeenCalled();
+  });
 });
 
 // Over the photo itself, from the copy of it the editor holds.
@@ -285,6 +292,21 @@ describe("a layer behind part of the photo", () => {
     // And one a layer that does, an occlusion a position.
     expect(canvases.length).toBe(1 + 3 + 2);
     expect(canvases.filter((canvas) => canvas.width === S1.width)).toEqual([]);
+  });
+
+  it("is drawn once the pictures of what is drawn are there", async () => {
+    let there;
+    const loadLayerPictures = vi.fn(() => new Promise((resolve) => { there = resolve; }));
+    const seen = { id: "s", type: "sticker", x: 0.5, y: 0.5 };
+    paint.mockClear();
+    const saving = save({ layers: [seen, { id: "other", type: "image" }], isLayerRenderable: ({ type }) => type === "sticker", loadLayerPictures });
+    await new Promise((resolve) => { setTimeout(resolve); });
+    expect(loadLayerPictures.mock.calls).toEqual([[[seen]]]);
+    expect(canvases).toEqual([]);
+    there();
+    await saving;
+    expect(paint.mock.calls.map(([, , , [{ id }]]) => id)).toEqual(["s"]);
+    expect(file.at(80, 50)).toEqual([255, 0, 0, 255]);
   });
 
   it("is drawn whole on a photo without a depth field", async () => {

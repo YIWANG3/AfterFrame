@@ -3,10 +3,10 @@
 // on a slow machine too, and a conversion too many is seen at once.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cloneLayers } from "../layerStack";
 import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { createEditHistory } from "./editHistory";
+import { cloneLayers } from "./legacyHistory.reference";
 
 const { calls, counted } = vi.hoisted(() => {
   const all = {};
@@ -26,7 +26,6 @@ vi.mock("./legacy", counted.module({
   docFromLegacy: "docFromLegacy", legacyFromDoc: "legacyFromDoc", canvasToLegacy: "canvas", slicesToLegacy: "split", lutToLegacy: "lut",
 }));
 vi.mock("../../../../shared/editDocument.mjs", counted.module({ docEquals: "docEquals", validateDoc: "validateDoc", stableHash: "stableHash" }));
-vi.mock("../layerStack", counted.module({ layersEqual: "layersEqual" }));
 vi.mock("./blobStore", async (original) => {
   const real = await original();
   const createBlobStore = () => {

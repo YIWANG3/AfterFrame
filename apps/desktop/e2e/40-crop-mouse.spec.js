@@ -10,7 +10,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor, expectSoundDocument } = require("./helpers/app");
 const { captureElement } = require("./helpers/screenshot");
 const { ensureFixture } = require("./fixtures/make-fixture");
 
@@ -69,6 +69,8 @@ test.beforeAll(async () => {
   await ctx.window.evaluate(() => window.__afterframeTest.setAspect("free"));
   await expect.poll(async () => (await state()).aspectKey).toBe("free");
 });
+
+test.afterEach(() => expectSoundDocument(ctx.window));
 
 test.afterAll(async () => {
   if (ctx) await closeApp(ctx.app, ctx.userDataDir);
@@ -433,6 +435,7 @@ test("a slider drag cut off by closing leaves nothing behind; a wheel zoom befor
   await ctx.window.mouse.move(box.x + 4, box.y + box.height / 2);
   await ctx.window.mouse.down();
   await ctx.window.mouse.move(box.x + box.width * 0.3, box.y + box.height / 2, { steps: 5 });
+  await expectSoundDocument(ctx.window);
   await ctx.window.keyboard.press("Escape");
   await ctx.window.mouse.up();
   await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(false);
@@ -581,6 +584,7 @@ test("a straightened photo keeps the whole of a narrow crop when saved", async (
     () => ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p).then((d) => d?.asset_id || null), photo),
     { timeout: 10_000 },
   ).toBeTruthy();
+  await expectSoundDocument(ctx.window);
   await closeEditor(ctx.window);
   await openEditorOn(ctx.window, photo, "crop");
   await ctx.window.evaluate(() => window.__afterframeTest.setAspect("free"));
