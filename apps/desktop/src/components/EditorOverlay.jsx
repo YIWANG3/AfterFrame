@@ -41,7 +41,7 @@ import { Panel as LutPanel, useTool as useLutTool, useLutSource } from "../../fe
 // through the tool table (manifest `editorTool.overlay`).
 import { Panel as StickerPanel, useTool as useStickerTool } from "../../features/sticker/renderer/index.js";
 import { editorToolFeatures } from "../../features/index.js";
-import { BASE_STATE, cloneState, stateEquals } from "./editor/state/editorStateModel";
+import { BASE_STATE, cloneState, stateEquals, withGeometryOf } from "./editor/state/editorStateModel";
 import { useEditorHistory } from "./editor/state/useEditorHistory";
 import { useEditorView } from "./editor/state/useEditorView";
 import { useEditorImage } from "./editor/state/useEditorImage";
@@ -112,7 +112,8 @@ async function dirExists(dir) {
   return !!found?.includes(dir);
 }
 
-// What a photo is opened with, and Reset goes back to: all of it.
+// What a photo is opened with: all of it. An edit that differs from it is Edited, and
+// the crop panel's Reset goes back to its geometry.
 const createInitialSnapshot = () => ({ ...BASE_STATE, split: initialSplitState() });
 
 export default function EditorOverlay({
@@ -495,7 +496,7 @@ export default function EditorOverlay({
   const carriedCrop = useCarriedCrop({ previewSource, editorStateRef, apply: applyState, mapHistory });
 
   // Once there is a photo and a stage to put it on, what it opens with is recorded,
-  // the first step of the history and what Reset goes back to.
+  // the first step of the history and what Edited and Reset go by.
   useEffect(() => {
     if (!transformedPreview || !placement || baseSnapshotRef.current) return;
     const initial = createInitialSnapshot();
@@ -707,10 +708,20 @@ export default function EditorOverlay({
   // basis at render (displayLayers, below) — pad/crop changes need no imperative
   // layer remap, and undo/redo can't drift them.
 
+  // The crop panel's Reset, of what is set there. The margins, the split and the LUT are
+  // other tools' to clear.
   function handleReset() {
     if (!baseSnapshotRef.current) return;
-    // The crop panel's Reset is about the geometry; a chosen LUT stays.
-    recordState({ ...cloneState(baseSnapshotRef.current), lut: editorStateRef.current.lut }, { zoom: 1 });
+    // A wheel pan or the zoom slider still going is its own step first, or the undo of the
+    // reset would not bring it back.
+    flushWheelCommit?.();
+    flushZoomSlider();
+    const now = editorStateRef.current;
+    const next = withGeometryOf(now, baseSnapshotRef.current);
+    // With nothing to reset only the zoom goes back. recordState would compare with the
+    // current step, which can differ in what Reset leaves alone (a region Split made anew).
+    if (next === now) setCropView({ zoom: 1 });
+    else recordState(next, { zoom: 1 });
   }
 
   // Save / export pipeline. buildSaveArgs assembles the full saveEditedImage

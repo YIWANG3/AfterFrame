@@ -10,8 +10,9 @@
 //
 // Refs mirror the live values so pointer handlers can read/commit synchronously
 // without waiting for a React re-render. `baseSnapshotRef` holds what the
-// photo was opened with, for "Reset". Callers destructure with their prior
-// names (apply/record/commitCurrent/undo/redo + the layer variants).
+// photo was opened with, for "Edited" and the crop panel's "Reset". Callers
+// destructure with their prior names (apply/record/commitCurrent/undo/redo +
+// the layer variants).
 
 import { useRef, useState } from "react";
 import { d4FromLegacy } from "../../../../shared/editGeometry.mjs";

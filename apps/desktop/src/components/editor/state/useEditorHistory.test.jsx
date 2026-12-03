@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { legacyHistory } from "../doc/legacyHistory.reference";
 import { layersEqual } from "../layerStack";
 import { createDefaultLayer, createStickerLayer } from "../textState";
-import { BASE_STATE, stateEquals } from "./editorStateModel";
+import { BASE_STATE, stateEquals, withGeometryOf } from "./editorStateModel";
 import { sameView, useEditorHistory } from "./useEditorHistory";
 import { useEditorView } from "./useEditorView";
 
@@ -355,6 +355,36 @@ describe("the crop tool's zoom beside the history", () => {
     run((h) => h.commitCurrent());
     expect(stringify).toHaveBeenCalled(); // which is what a commit does
     stringify.mockRestore();
+  });
+});
+
+describe("the geometry put back to what the photo was opened with", () => {
+  const pad = { ...BASE_STATE.canvas.pad, top: 0.1 };
+  const EDITED = {
+    ...CORNER, aspectKey: "1:1", freeAngle: 12, quarterTurns: 1, flipX: true,
+    canvas: { ...BASE_STATE.canvas, pad, aspect: "9:16" },
+    split: { ...BASE_STATE.split, aspectKey: "1:1", rect: { x: 0, y: 0, width: 0.5, height: 1 }, auto: false },
+    lut: { id: "L", name: "L", strength: 0.5 },
+  };
+
+  it("is one step, which takes nothing else and whose undo brings all of it back", () => {
+    mount();
+    run((h) => h.record(BASE_STATE));
+    run((h) => h.commitLayers(TEXT));
+    run((h) => h.record(EDITED));
+    zoomTo(3);
+    const reset = { ...BASE_STATE, canvas: EDITED.canvas, split: EDITED.split, lut: EDITED.lut };
+    run((h) => h.record(withGeometryOf(h.editorStateRef.current, BASE_STATE), { zoom: 1 }));
+    expect([at(), zoomNow()]).toEqual([[3, 4], 1]);
+    expect(editor.editorState).toEqual(reset);
+    expect(editor.layers).toEqual(TEXT);
+    run((h) => h.undo());
+    expect([at(), zoomNow()]).toEqual([[2, 4], 3]);
+    expect(editor.editorState).toEqual(EDITED);
+    expect(editor.layers).toEqual(TEXT);
+    run((h) => h.redo());
+    expect([at(), zoomNow()]).toEqual([[3, 4], 1]);
+    expect(editor.editorState).toEqual(reset);
   });
 });
 

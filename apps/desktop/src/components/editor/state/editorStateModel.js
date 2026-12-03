@@ -182,3 +182,11 @@ export function stateEquals(a, b) {
     lutEquals(a.lut, b.lut)
   );
 }
+
+// The state with the geometry of another: the ratio, the angle, the turns, the mirrors and
+// the crop. All else is the same objects, and it is the state itself where none of that
+// is different.
+export function withGeometryOf(state, { aspectKey, freeAngle, quarterTurns, flipX, flipY, crop }) {
+  const next = { ...state, aspectKey, freeAngle, quarterTurns, flipX, flipY, crop };
+  return stateEquals(state, next) ? state : next;
+}
