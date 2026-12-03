@@ -195,7 +195,7 @@ function buildEditorTestApi(h, latest) {
     // For a spec that needs what a render does between two backdoor calls: the
     // crop tool clamps the live state in an effect after a new placement is
     // rendered (40-crop-mouse's smaller window), and getState()'s
-    // cropRectRendered and imageRect are the last render's (127-turn-keeps-crop).
+    // cropRectRendered and imageRect are the last render's (130-turn-keeps-crop).
     waitForRender: () => renderCaughtUp(latest, "waitForRender"),
     // Canvas saves encoded so far, and how the last one was: { count, path:
     // "worker" | "main" } (encodeCanvas).

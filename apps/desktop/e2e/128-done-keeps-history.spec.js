@@ -550,7 +550,10 @@ test("no panel has an Apply; Done takes the keyboard's focus on to the tool it g
   await open(photos.columns);
   const apply = ctx.window.getByRole("button", { name: /^Apply$/ });
   const doneButton = ctx.window.getByTestId("crop-done");
-  for (const tool of ["text", "frame", "crop"]) {
+  // Every tool this build has, with Frame right before Crop: Done goes back to it.
+  for (const tool of [
+    "text", ...(lacks("lut") ? [] : ["lut"]), "split", ...(lacks("stickerExtract") ? [] : ["sticker"]), "ai", "frame", "crop",
+  ]) {
     await pickTool(tool);
     await expect(apply).toHaveCount(0);
     await expect(doneButton).toHaveCount(tool === "crop" ? 1 : 0);

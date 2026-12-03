@@ -232,7 +232,7 @@ test("a zoom slider drag is one undo step, and Undo goes back to before it", asy
 // live state there cut off the redo steps: a smaller window raises the zoom of
 // a straightened photo held at its smallest without recording it, so the live
 // state differs from the step it is on. (A flip no longer does that: it keeps
-// the crop and the zoom, 127-turn-keeps-crop.)
+// the crop and the zoom, 130-turn-keeps-crop.)
 test("a key released on the focused zoom slider keeps the redo steps", async () => {
   const slider = ctx.window.getByRole("slider", { name: /image scale/i });
   // Turned by the angle ruler test when the spec runs in order. Run on its
