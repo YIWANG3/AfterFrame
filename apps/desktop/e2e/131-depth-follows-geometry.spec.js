@@ -18,12 +18,6 @@ const sharp = require("sharp");
 const { launchApp, closeApp, closeEditor, openEditorOn, lacks } = require("./helpers/app");
 const { captureComposed } = require("./helpers/screenshot");
 
-// A draft: it needs the editor's masks drawn by render/depthProjection.js,
-// __afterframeTest.getLayerMask(id), which gives { url, width, height } of the
-// mask-image a layer's wrapper has (null: none), and data-depth-map on the debug
-// map's canvas. Take the next line out with them.
-test.fixme(true, "the editor does not put the depth field on the turned photo yet");
-
 const W = 1600, H = 1000;
 const FIELD = 64;
 // Must live in e2e/fixtures/: the app's media:// allowlist covers it.
@@ -67,11 +61,20 @@ const hook = (name, ...args) => window.evaluate(([n, a]) => window.__afterframeT
 const state = () => hook("getState");
 const setTool = (tool) => hook("setTool", tool);
 
-// Wide enough to cover any margin around the photo, its corners included.
+// Wide enough to cover the photo, whichever way up.
 const sticker = (over = {}) => ({
   id: LAYER, type: "sticker", stickerPath: red, naturalWidth: 64, naturalHeight: 64,
-  scale: 8, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 0.5, ...over,
+  scale: 1.7, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 0.5, ...over,
 });
+
+// How wide it has to be to cover the margins around the whole photo too, their
+// corners included: no wider, as a save draws it on a canvas of its own size.
+async function coveringScale() {
+  await drawn();
+  const { outputRect: o, outputContentRect: c } = await state();
+  const [x, y] = [c.x + c.width / 2, c.y + c.height / 2];
+  return (2.05 * Math.max(x - o.x, o.x + o.width - x, y - o.y, o.y + o.height - y)) / c.width;
+}
 
 // Whatever was changed last, drawn.
 async function drawn() {
@@ -183,11 +186,13 @@ async function maskOf(id = LAYER) {
 async function save(name) {
   const file = path.join(tmp, `${name.replace(/[^a-z0-9]+/gi, "-")}.png`);
   await hook("saveAs", file);
-  // Its toast is over the corner the next screenshot is of.
+  await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);
+  // Its toast is over the corner the next screenshot is of. It may go by itself.
   const toasts = window.getByTestId("toast-card");
-  for (let n = await toasts.count(); n > 0; n = await toasts.count()) {
-    await toasts.first().getByRole("button", { name: "Dismiss" }).click();
-  }
+  await expect.poll(async () => {
+    if (await toasts.count()) await toasts.first().getByRole("button", { name: "Dismiss" }).click({ timeout: 1000 }).catch(() => {});
+    return toasts.count();
+  }, { timeout: 15_000 }).toBe(0);
   return pixelsOf(file);
 }
 
@@ -210,7 +215,7 @@ async function check(name) {
   await expect.poll(async () => {
     const shown = await captureComposed(app, window);
     return wrongAt(inOutput, (fx, fy) => isRed(shown(fx, fy)));
-  }, { message: `${name}: on screen` }).toEqual([]);
+  }, { message: `${name}: on screen`, timeout: 15_000 }).toEqual([]);
   const file = await save(name);
   expect(wrongAt(inOutput, (fx, fy) => isRed(file.at(fx, fy))), `${name}: in the file`).toEqual([]);
   return { s, mask, file };
@@ -292,53 +297,61 @@ for (const degrees of [12, -30]) {
 
 test("text is hidden the same way as a sticker", async () => {
   await fresh({ layers: [] });
-  const base = await hook("addTextLayer", "MMMM");
-  await show({
-    ...base, id: LAYER, type: "text", text: "MMMMMMMM", x: 0.5, y: 0.5, zPosition: 0.5, fontSize: 420, fontFamily: "Plus Jakarta Sans",
-    fontWeight: 800, align: "center", rotation: 0, fillMode: "solid", fillColor: "#ff0000", fillOpacity: 100, opacity: 100,
-  });
-  await inCrop(() => turn(1));
-  const s = await state();
-  const reds = async (at) => {
-    const points = gridOf(showsIn(s.outputContentRect, s));
-    return {
-      hidden: points.filter((p) => !p.shows && isRed(at(p.fx, p.fy))).length,
-      showing: points.filter((p) => p.shows && isRed(at(p.fx, p.fy))).length,
-    };
+  // Across the photo's middle, where far and near meet once it is turned.
+  const text = {
+    id: LAYER, type: "text", text: "MMMMMMMM", x: 0.5, y: 0.5, fontSize: 1500, fontFamily: "Plus Jakarta Sans", fontWeight: 800,
+    align: "center", rotation: 0, fillMode: "solid", fillColor: "#ff0000", fillOpacity: 100, opacity: 100,
+    bgMode: "none", strokeEnabled: false, strokeWidth: 0, shadow: false, glow: false,
   };
-  await expect.poll(async () => (await reds(await captureComposed(app, window))).showing).toBeGreaterThan(0);
-  expect((await reds(await captureComposed(app, window))).hidden).toBe(0);
-  const inFile = await reds((await save("text")).at);
-  expect(inFile.hidden).toBe(0);
-  expect(inFile.showing).toBeGreaterThan(0);
+  await inCrop(() => turn(1));
+  await show({ ...text, zPosition: 1 });
+  const s = await state();
+  const reds = (at) => {
+    const red = gridOf(showsIn(s.outputContentRect, s)).filter((p) => isRed(at(p.fx, p.fy)));
+    return { hidden: red.filter((p) => !p.shows).length, showing: red.filter((p) => p.shows).length };
+  };
+  const inFront = reds((await save("text in front")).at);
+  expect(inFront.hidden).toBeGreaterThan(3);
+  expect(inFront.showing).toBeGreaterThan(3);
+
+  await show({ ...text, zPosition: 0.5 });
+  await expect.poll(async () => {
+    const { hidden, showing } = reds(await captureComposed(app, window));
+    return hidden === 0 && showing > 3;
+  }, { timeout: 15_000 }).toBe(true);
+  const behind = reds((await save("text")).at);
+  expect(behind.hidden).toBe(0);
+  expect(behind.showing).toBeGreaterThan(3);
 });
 
 test("the mask goes along when the view is moved, and is not made again", async () => {
-  await fresh();
+  // The frame's, which the Text tool lets the pointer through, or the drag would
+  // move the sticker.
+  await fresh({ layers: [sticker({ fromPreset: true })] });
   await inCrop(() => straighten(12));
   const { mask: before } = await check("before moving the view");
   const wrapper = window.locator(`[data-editor-layer-wrapper='${LAYER}']`);
   const from = await wrapper.boundingBox();
   const stage = await window.locator("[data-editor-viewport='true']").boundingBox();
   const middle = { x: stage.x + stage.width * 0.4, y: stage.y + stage.height / 2 };
+  const movedBy = async () => {
+    const box = await wrapper.boundingBox();
+    return [Math.round(box.x - from.x), Math.round(box.y - from.y)];
+  };
 
-  // Space and a drag.
+  // By hand, not so far that the panel is over any of it.
   await window.mouse.move(middle.x, middle.y);
-  await window.keyboard.down("Space");
   await window.mouse.down();
-  await window.mouse.move(middle.x + 50, middle.y + 30, { steps: 6 });
+  await window.mouse.move(middle.x + 20, middle.y + 12, { steps: 6 });
   await window.mouse.up();
-  await window.keyboard.up("Space");
-  await drawn();
-  const moved = await wrapper.boundingBox();
-  expect([moved.x, moved.y]).not.toEqual([from.x, from.y]);
+  await expect.poll(movedBy).toEqual([20, 12]);
   expect((await maskOf()).url).toBe(before.url);
   await check("moved by hand");
 
-  // A sideways scroll.
-  await window.mouse.wheel(60, 0);
-  await drawn();
-  expect((await wrapper.boundingBox()).x).not.toBe(moved.x);
+  // A sideways scroll. The pointer went to the save's toast.
+  await window.mouse.move(middle.x, middle.y);
+  await window.mouse.wheel(40, 0);
+  await expect.poll(movedBy).toEqual([-20, 12]);
   expect((await maskOf()).url).toBe(before.url);
   await check("scrolled sideways");
 });
@@ -387,11 +400,12 @@ for (const [name, frame] of FRAMES) {
     await fresh({ layers: [] });
     await inCrop(() => turn(1));
     await frame();
-    // Without depth, for what is around the photo: the sticker over all of it.
-    await show(sticker({ zPosition: 1 }));
+    const scale = await coveringScale();
+    // In front, for what is around the photo: the sticker over all of it. The
+    // template's own text and logo go, so that red is all there is.
+    await show(sticker({ scale, zPosition: 1 }));
     const uncovered = await save(`${name} in front`);
-    // The template's own text and logo go, so that red is all there is.
-    await show(sticker());
+    await show(sticker({ scale }));
     const { s, file } = await check(name);
 
     expect(file.info).toMatchObject({ width: uncovered.info.width, height: uncovered.info.height });
@@ -446,7 +460,8 @@ test("the frame's own text is never hidden", async () => {
   expect(inFront.data.some((v, i) => i % 4 === 0 && isRed([v, inFront.data[i + 1], inFront.data[i + 2]]))).toBe(true);
   await show({ ...bar, zPosition: 0.5 });
   const halfWay = await save("bar half way in");
-  expect(halfWay.data.equals(inFront.data)).toBe(true);
+  // Drawn on a canvas of its own first: the letters' edges are rounded once more.
+  expect(halfWay.data.some((v, i) => Math.abs(v - inFront.data[i]) > 4)).toBe(false);
 });
 
 test("undo and redo take the mask along", async () => {
@@ -513,7 +528,7 @@ test.describe("with the depth section (macOS)", () => {
   test("the soft edge is as wide on a turned photo, and goes the photo's way", async () => {
     await fresh({ depth: ramp });
     for (const [soft, turns] of [[8, 0], [30, 0], [30, 1]]) {
-      const slider = window.getByRole("slider", { name: "Soft" });
+      const slider = window.getByRole("slider", { name: "Soft", exact: true });
       await slider.evaluate((el, value) => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, String(value));
         el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -552,7 +567,9 @@ test.describe("with the depth section (macOS)", () => {
     await expect.poll(async () => {
       const shown = await captureComposed(app, window);
       return wrongAt(points, (fx, fy) => shown(fx, fy)[0] < 128);
-    }).toEqual([]);
+    }, { timeout: 15_000 }).toEqual([]);
+    await window.getByText(/Show depth map/i).click();
+    await expect(window.locator("[data-depth-map]")).toHaveCount(0);
   });
 
   // The main process's answers, as the spec has them: `answers` is
