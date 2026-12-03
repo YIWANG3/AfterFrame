@@ -6,7 +6,9 @@ import {
 import { composeArtboard } from "./composeArtboard";
 import { renderContent } from "./renderContent";
 import { mockupHidesPhoto, mockupOutputScale } from "./mockupLayout";
-import { drawMockup } from "./mockupRender";
+import { drawMockup, photoForMockup, withMockupFor } from "./mockupRender";
+import { drawFrameBase, geometry, renderFrame } from "./frameRender";
+import { outputGeometry, renderUserTemplate } from "../frameUserTemplates";
 import { canvasMockupAsset, getOutputDimensions, resolveCanvasPad } from "../imageMath";
 import { recorder } from "./testing/recordingContext";
 
@@ -115,6 +117,54 @@ async function savedWithMargins({
   saved.encode(outputCanvas);
   releaseCanvasImage(content);
   releaseCanvasImage(outputCanvas);
+}
+
+// frameRender.js, the canvas of a built-in template.
+function frameBaseAsDrawn(ctx, template, photo, g) {
+  const short = Math.min(g.photoW, g.href);
+  const rect = { x: g.padPx.left, y: g.padPx.top, width: g.photoW, height: g.href };
+  const photoStyle = template.canvas?.photo;
+  backgroundAsDrawn(ctx, template.canvas?.bg, { W: g.outW, H: g.outH, source: photo, short });
+  const mockup = template.canvas?.mockup;
+  const asset = mockup ? mockupById(mockup.id) : null;
+  if (asset) {
+    drawMockup(ctx, { asset, spec: mockup, contentRect: rect, photo, image: camera.image });
+    if (mockupHidesPhoto(mockup)) return;
+  }
+  drawPhotoShadow(ctx, rect, photoStyle, short);
+  ctx.save();
+  clipToPhoto(ctx, rect, photoStyle, short);
+  ctx.drawImage(photo, rect.x, rect.y, rect.width, rect.height);
+  ctx.restore();
+  drawScrim(ctx, template.canvas?.scrim, rect);
+}
+
+// frameUserTemplates.js, a user template without its layers.
+function userTemplateAsDrawn({ photo: given, template: asGiven, exif, inMemory }) {
+  const template = withMockupFor(asGiven, exif, given.naturalWidth || given.width, given.naturalHeight || given.height);
+  const photo = photoForMockup(template, given);
+  const fullW = photo.naturalWidth || photo.width;
+  const fullH = photo.naturalHeight || photo.height;
+  const g = outputGeometry({ fullW, fullH, pad: resolveCanvasPad(template.canvas, fullW, fullH) });
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(g.outW);
+  canvas.height = Math.round(g.outH);
+  const ctx = canvas.getContext("2d", inMemory ? IN_MEMORY : undefined);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  const photoStyle = template.canvas?.photo || null;
+  const contentRect = { x: g.left, y: g.top, width: g.contentW, height: g.contentH };
+  backgroundAsDrawn(ctx, template.canvas?.bg, { W: canvas.width, H: canvas.height, source: photo, short: g.short });
+  const mockup = template.canvas?.mockup;
+  const asset = mockup ? mockupById(mockup.id) : null;
+  if (asset) drawMockup(ctx, { asset, spec: mockup, contentRect, photo, image: camera.image });
+  if (!asset || !mockupHidesPhoto(mockup)) {
+    drawPhotoShadow(ctx, contentRect, photoStyle, g.short);
+    ctx.save();
+    clipToPhoto(ctx, contentRect, photoStyle, g.short);
+    ctx.drawImage(photo, g.left, g.top, g.contentW, g.contentH);
+    ctx.restore();
+  }
 }
 
 // ── What there is to draw ───────────────────────────────────────────────────
@@ -231,6 +281,71 @@ describe("a save with margins", () => {
         }
         expect(logs[0]).toEqual(logs[1]);
         expect(logs[0].some(([what]) => what === "encoded")).toBe(true);
+      }
+    });
+  }
+});
+
+// Both drew the photo with drawImage(photo, x, y, w, h): the whole of it, as
+// composeArtboard draws it. The logs are compared with that call in full.
+const PAD = { top: 0.07, right: 0.05, bottom: 0.13, left: 0.061 };
+const SCRIM = { edge: "top", from: "rgba(0,0,0,0)", to: "rgba(10,20,30,0.7)", height: 0.3 };
+
+describe("a built-in template", () => {
+  for (const { name, bg, mockup, photoStyle } of EVERY) {
+    it(`makes the calls it made: ${name}`, () => {
+      const template = { family: "bar", canvas: { pad: PAD, bg, mockup, photo: photoStyle, scrim: SCRIM }, elements: [] };
+      const logs = [drawFrameBase, frameBaseAsDrawn].map((draw) => {
+        const r = record();
+        draw(artboard(r).ctx, template, r.photo, geometry(r.photo, template, { text: 1, margin: 1 }));
+        return r.inFull();
+      });
+      expect(logs[0]).toEqual(logs[1]);
+      // No scrim on a camera's screen: the display is all there is of the photo.
+      expect(logs[0].filter(([, key]) => key === "globalAlpha")).toHaveLength(mockup === screen ? 0 : 1);
+    });
+  }
+
+  it("is drawn on its canvas whole, a big photo brought down to the camera first", () => {
+    const template = { family: "bar", canvas: { pad: PAD, bg: BACKGROUNDS["a colour"], mockup: stack, photo: null }, elements: [] };
+    const registry = { byId: new Map() };
+    const logs = [true, false].map((now) => {
+      const r = record([6000, 4000]);
+      if (now) {
+        renderFrame({ photo: r.photo, template, registry });
+      } else {
+        const photo = photoForMockup(withMockupFor(template, {}, 6000, 4000), r.photo);
+        expect(photo).not.toBe(r.photo);
+        const g = geometry(photo, template, { text: 1, margin: 1 });
+        const canvas = document.createElement("canvas");
+        canvas.width = g.outW;
+        canvas.height = g.outH;
+        const ctx = canvas.getContext("2d", undefined);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        frameBaseAsDrawn(ctx, template, photo, g);
+      }
+      return r.inFull();
+    });
+    expect(logs[0]).toEqual(logs[1]);
+  });
+});
+
+describe("a user template", () => {
+  for (const { name, bg, mockup, photoStyle } of EVERY) {
+    it(`makes the calls it made: ${name}`, () => {
+      for (const inMemory of [false, true]) {
+        for (const aspect of [null, "4:5"]) {
+          for (const size of [[601, 399], [6000, 4000]]) {
+            const template = { kind: "layers", canvas: { pad: PAD, bg, mockup, photo: photoStyle, aspect }, layers: [] };
+            const logs = [renderUserTemplate, userTemplateAsDrawn].map((draw) => {
+              const r = record(size);
+              draw({ photo: r.photo, template, exif: {}, profile: {}, measure: () => 100, inMemory });
+              return r.inFull();
+            });
+            expect(logs[0], `${size} ${aspect} ${inMemory}`).toEqual(logs[1]);
+          }
+        }
       }
     });
   }
