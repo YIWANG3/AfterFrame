@@ -37,7 +37,10 @@ export const SHORTCUT_GROUPS = ["cull", "organize", "browse", "lightbox", "app",
 //   advance — holding Shift as well also moves to the next photo (Lightroom)
 //   menu    — a native menu item carries the keys as its accelerator; such a
 //             binding needs a modifier, or the menu would eat typed letters
-//   desktop — only exists where there is a native menu (not the web build)
+//   desktop — only exists where there is a native menu or files on disk (not
+//             the web build)
+//   yields  — came after people had set keys of their own: its defaults give
+//             way to a key the user gave another action (defaultTaken)
 export const SHORTCUT_ACTIONS = [
   { id: "flag.pick", group: "cull", scope: "library", defaults: ["KeyP"], advance: true },
   { id: "flag.reject", group: "cull", scope: "library", defaults: ["KeyX"], advance: true },
@@ -52,6 +55,8 @@ export const SHORTCUT_ACTIONS = [
   { id: "photo.compare", group: "organize", scope: "gallery", defaults: ["KeyC"] },
   { id: "photo.reveal", group: "organize", scope: "library", defaults: ["Mod+Enter"] },
   { id: "photo.delete", group: "organize", scope: "library", defaults: ["Backspace", "Delete"] },
+  // The files too, to the Trash. Not Finder's ⌘⌫: that deletes rejected photos.
+  { id: "photo.trash", group: "organize", scope: "library", defaults: ["Shift+Backspace", "Shift+Delete"], desktop: true, yields: true },
   { id: "photo.deleteRejected", group: "organize", scope: "library", defaults: ["Mod+Backspace"] },
   // Lightroom's target collection: the folder last made or last added to.
   { id: "folder.addToTarget", group: "organize", scope: "library", defaults: ["KeyB"], advance: true },
@@ -316,7 +321,17 @@ export function sanitizeOverrides(raw, platform) {
 
 export function bindingsFor(id, overrides, platform) {
   if (overrides && Object.prototype.hasOwnProperty.call(overrides, id)) return overrides[id];
-  return defaultBindings(id, platform);
+  const defaults = defaultBindings(id, platform);
+  const action = shortcutAction(id);
+  return action?.yields ? defaults.filter((binding) => !defaultTaken(binding, action, overrides)) : defaults;
+}
+
+// Whether the user gave `binding`, a default key of `action`, to another
+// action, Shift on an "advance" action's key included.
+function defaultTaken(binding, action, overrides) {
+  return SHORTCUT_ACTIONS.some((other) => other.id !== action.id
+    && scopesOverlap(other.scope, action.scope)
+    && (overrides?.[other.id] || []).some((key) => key === binding || (other.advance && shiftedBinding(key) === binding)));
 }
 
 // The other actions already answering to `binding` in a scope that can be
