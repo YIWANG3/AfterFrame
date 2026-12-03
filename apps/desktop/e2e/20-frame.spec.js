@@ -3,14 +3,15 @@
 // the two things most likely to regress: (1) the save runs at ORIGINAL
 // resolution (not the 2200px preview cap), (2) the preset margin expands the
 // canvas and is filled with the template background. Uses a >2200px fixture so
-// the full-res vs preview distinction is observable.
+// the full-res vs preview distinction is observable. And that each layer says
+// which element of its template it is.
 
 const { test, expect } = require("@playwright/test");
 const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
 const sharp = require("sharp");
-const { launchApp, closeApp, waitForEditor } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor } = require("./helpers/app");
 
 const SRC_W = 3000, SRC_H = 2000; // deliberately > PREVIEW_MAX_EDGE (2200)
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-unified-frame-"));
@@ -77,5 +78,23 @@ test.describe("Frame preset save (unified canvas)", () => {
     expect(data[idx]).toBeGreaterThan(230);
     expect(data[idx + 1]).toBeGreaterThan(230);
     expect(data[idx + 2]).toBeGreaterThan(230);
+  });
+
+  // A photo with EXIF: the template's text and logo need a camera and a lens.
+  test("a preset's layers, its scrim too, carry the element of the template they are", async () => {
+    await closeEditor(window);
+    const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 })
+      .then((rows) => rows.find((r) => r.stem === "0Y1A6707-9"))); // Canon EOS R6 Mark II
+    await openEditorOn(window, row, "frame");
+    const elements = () => window.evaluate(() => window.__afterframeTest.getState().layers
+      .filter((l) => l.fromPreset).map((l) => [l.type, l.presetId, l.presetKey]));
+    await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
+    await expect.poll(elements).toEqual([
+      ["text", "bar-id", "model"], ["text", "bar-id", "lens"], ["sticker", "bar-id", "logo"],
+    ]);
+    await window.evaluate(() => window.__afterframeTest.applyFramePreset("overlay-exif"));
+    await expect.poll(elements).toEqual([
+      ["overlay", "overlay-exif", "scrim"], ["sticker", "overlay-exif", "logo"], ["text", "overlay-exif", "exif"],
+    ]);
   });
 });
