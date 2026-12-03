@@ -10,7 +10,7 @@
 // the crop or out of it.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { getImageRect } from "../imageMath";
+import { getImageRect, getNormalizedCrop } from "../imageMath";
 import {
   createDefaultSplitRect, denormalizeSplitRect, fitSplitRect, getSplitPanelAspect,
   moveSplitRect, normalizeSplitRect, reshapeSplitRect, resizeSplitRect, resolveSplitCount,
@@ -92,7 +92,8 @@ export function useSplitTool({
     [split.rect, bounds],
   );
   // Whether the region is the default one, or is about to be.
-  const isDefault = split.auto || !rectPx || !regionIsFor(split, transformedPreview);
+  const isDefaultRegion = (of) => of.auto || !of.rect || !bounds || !regionIsFor(of, transformedPreview);
+  const isDefault = isDefaultRegion(split);
 
   // How many panels of `aspect` go into the box: `requested`, or as many as fit.
   function countFor(box, aspect, requested) {
@@ -104,9 +105,15 @@ export function useSplitTool({
     );
   }
 
-  const count = isDefault || split.count != null
-    ? countFor(cropBox, panelAspect, split.count)
-    : splitCountOfRegion(rectPx, panelAspect);
+  // How many panels the region of a state is cut into.
+  function countOf(state) {
+    const of = state.split || BASE_STATE.split;
+    const aspect = getSplitPanelAspect(of.aspectKey, of.custom);
+    return isDefaultRegion(of) || of.count != null
+      ? countFor(splitCropBox(getNormalizedCrop(state), bounds), aspect, of.count)
+      : splitCountOfRegion(denormalizeSplitRect(of.rect, bounds), aspect);
+  }
+  const count = countOf(editorState);
   const regionAspect = panelAspect * count;
 
   // Seed the default region the first time the tool is used on this photo
@@ -287,7 +294,7 @@ export function useSplitTool({
     aspectKey: split.aspectKey,
     custom: split.custom || BASE_STATE.split.custom,
     panelAspect,
-    count,
+    count, countOf,
     isAutoCount: split.count == null,
     activeInteraction,
     commitAspect, commitCount, resetRegion,

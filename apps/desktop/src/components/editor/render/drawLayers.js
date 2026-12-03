@@ -1,12 +1,14 @@
 // Layer renderer — turns layer state (text + sticker) into pixels on a canvas
 // context. Pure: takes everything it needs as args, no React, no globals
-// (loadLayerFonts, which a caller awaits before drawing, reads document.fonts).
+// (loadLayerFonts, which a caller awaits before drawing, reads document.fonts,
+// and layerDrawer's loadLayerPictures loads pictures).
 // Used by the saves and the frame renders.
 
 import { drawScrim, hexToRgba, scratchCanvas } from "./canvasHelpers";
 import { textBgRadius } from "./frameBackdrop";
 import { getBgPadding, applyTextCase } from "../textState";
 import { drawWithShadows, stickerShadows, textShadows } from "./layerShadows";
+import { loadStickers } from "./stickerPictures";
 
 /**
  * Draw a list of text + sticker layers onto a canvas context.
@@ -43,10 +45,15 @@ export function drawLayersOnCanvas(ctx, canvasWidth, canvasHeight, layersToRende
 
 /** drawLayersOnCanvas for a save that may be drawn later: with the stickers'
  *  pictures as they are now. One leaves the cache with the last layer that
- *  shows it (useStickerImageCache), and the save may still have that layer. */
+ *  shows it (useStickerImageCache), and the save may still have that layer. One
+ *  that was just added, or whose layer an undo brought back, may not be in the
+ *  cache yet, or not loaded: what is drawn is waited for (loadLayerPictures). */
 export function layerDrawer(stickerImageCache) {
   const pictures = new Map(stickerImageCache);
-  return (ctx, width, height, layers) => drawLayersOnCanvas(ctx, width, height, layers, pictures);
+  return {
+    loadLayerPictures: (layers) => loadStickers(layers, pictures),
+    drawLayersToCtx: (ctx, width, height, layers) => drawLayersOnCanvas(ctx, width, height, layers, pictures),
+  };
 }
 
 function drawStickerLayer(ctx, scale, px, py, canvasWidth, layer, stickerImageCache) {

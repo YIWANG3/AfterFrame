@@ -20,15 +20,16 @@ import { lastEncode } from "./render/encodeCanvas";
 import { roiRectInS2n } from "./render/roiRaster";
 import { traceNextSave } from "./render/saveImage";
 
-// An edit lands in editRef at once and is rendered a render later, and a save
-// reads what is rendered (EditorOverlay's buildSaveArgs). A backdoor call runs
-// outside React's events, so that render waits for a task of its own, and a spec
-// that polled getState() (the refs) could save a frame early: an undone rotation
-// still rotated, a 1:1 crop uncropped (18-editor-transform on CI, 2026-11-24 and
-// 11-27). Wait until the rendered edit, and the crop tool's zoom, are the ones
-// there are, on two checks in a row so a commit made by an effect of that render
-// is waited for too. A new sticker's decode is not waited for; a text layer's
-// font is, by the save itself (loadLayerFonts).
+// An edit lands in editRef at once and is rendered a render later. A backdoor call
+// runs outside React's events, so that render waits for a task of its own, and a spec
+// that polled getState() (the refs) could go on a frame early: a save, which read what
+// was rendered, had an undone rotation still rotated, a 1:1 crop uncropped
+// (18-editor-transform on CI, 2026-11-24 and 11-27). A save reads the edit itself now
+// (saveArgs.js), but the picture and its depth as they are rendered, and an effect of a
+// render can be what makes the edit (useSplitTool's region). Wait until the rendered
+// edit, and the crop tool's zoom, are the ones there are, on two checks in a row so a
+// commit made by an effect of that render is waited for too. A text layer's font and a
+// sticker's picture are waited for by the save itself.
 async function renderCaughtUp(latest, caller, timeoutMs = 5000) {
   const caughtUp = () => {
     const h = latest();
@@ -161,12 +162,11 @@ export function buildEditorTestApi(h, latest) {
         // The crop tool's view of it (the zoom) and where that puts the box.
         imageZoom, imageOffsetX, imageOffsetY, cropRect,
         hasCrop: !!cropRect,
-        // The crop as of the latest committed render — what buildSaveArgs
-        // (and therefore a backdoor save) actually exports — where it is on the
-        // stage before the view transform. `cropRect` above is of the ref, updated
+        // The crop as of the latest committed render, where it is on the stage
+        // before the view transform. `cropRect` above is of the ref, updated
         // synchronously by record(); polling it can pass a frame before the render
-        // that the save path reads. And it is the crop tool's: in Text, Frame and
-        // LUT this one, and imageRect, are at zoom 1.
+        // that shows it. And it is the crop tool's: in Text, Frame and LUT this
+        // one, and imageRect, are at zoom 1.
         cropRectRendered: h.cropRect,
         // `layers` is the STORED (full-photo) basis; `displayLayers` is the
         // derived current-basis position shown on screen.

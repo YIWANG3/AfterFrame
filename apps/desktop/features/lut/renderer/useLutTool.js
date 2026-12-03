@@ -321,16 +321,14 @@ export function useLutTool({
   }, [roi, roiWanted, roiGrading]);
 
   // ── save ────────────────────────────────────────────────────────────────
-  // The chosen LUT as a full-resolution step for the save and split paths:
-  // the photo (cropped, not yet framed) in, the graded copy out. Read at
-  // save time (the history ref, not the rendered state): null when there is
-  // nothing to grade.
-  const grader = useCallback(() => {
-    const chosen = editorStateRef.current.lut;
-    return chosen && chosen.strength > 0
+  // The LUT of what is saved as a full-resolution step for the save and split
+  // paths: the photo (cropped, not yet framed) in, the graded copy out. Null
+  // when there is nothing to grade.
+  const grader = useCallback((chosen) => (
+    chosen && chosen.strength > 0
       ? (canvas) => gradeCanvas(canvas, chosen.id, chosen.strength, { parallel: fullSizeParallelism(), save: true })
-      : null;
-  }, [editorStateRef]);
+      : null
+  ), []);
 
   // ── thumbnails ──────────────────────────────────────────────────────────
   // The photo as the crop leaves it, ungraded, small (lutThumb.js); each LUT

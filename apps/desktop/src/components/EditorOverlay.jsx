@@ -14,7 +14,7 @@ import { useFrameTool } from "./editor/state/useFrameTool";
 import { useFramePlacement } from "./editor/state/useFramePlacement";
 import { useEditorTestApi } from "./editor/editorTestApi";
 import { getSourceDimensions, buildTransformedCanvas } from "./editor/render/canvasHelpers";
-import { layerDrawer } from "./editor/render/drawLayers";
+import { savedEdit, saveArgs } from "./editor/render/saveArgs";
 import { bgUsesPhoto, photoRadiusPx } from "./editor/render/frameBackdrop";
 import { depthMaskForView, depthPlacement, drawDepthField } from "./editor/render/depthProjection";
 import { paintRoi, roiRectInS2n } from "./editor/render/roiRaster";
@@ -94,11 +94,6 @@ import {
   IDENTITY_VIEW_TRANSFORM,
   padEquals,
 } from "./editor/imageMath";
-import {
-  isTextLayer,
-  isStickerLayer,
-  isOverlayLayer,
-} from "./editor/layerStack";
 
 const SPLIT_DIR_PREF = "split.outputDir";
 const SPLIT_SUBFOLDER_PREF = "split.subfolder";
@@ -283,7 +278,6 @@ export default function EditorOverlay({
     flipY,
   } = editorState;
   const discreteRotationDeg = quarterTurns * 90;
-  const rotationDeg = discreteRotationDeg + freeAngle;
   const showCropUi = tool === "crop";
   // What the tool shows of the edit (editorView.js). Text, Frame and LUT show what
   // is saved, the cropped content in its margins (LUT without the layers); every
@@ -725,9 +719,10 @@ export default function EditorOverlay({
   }
 
   // Save / export pipeline. buildSaveArgs assembles the full saveEditedImage
-  // context from current state; the hook reads it through a ref so a backdoor
-  // save after a transform runs against the latest state.
-  const buildSaveArgs = (savePath) => ({
+  // context: the edit as it is when a save asks for it, of the refs, and the photo
+  // and its depth as they are rendered. The hook reads it through a ref, for the
+  // latter of the latest render.
+  const buildSaveArgs = (savePath) => saveArgs({
     savePath,
     sourcePath: pixelPath,
     // What the result is a version of. For a RAW that is the RAW, not the
@@ -735,25 +730,12 @@ export default function EditorOverlay({
     originPath: saveBasePath,
     sourceImage,
     transformedPreview,
-    rotationDeg,
-    quarterTurns,
-    freeAngle,
-    flipX,
-    flipY,
-    normalizedCrop,
-    canvasPad: editorState.canvas?.pad,
-    canvasBg: editorState.canvas?.bg,
-    canvasScrim: editorState.canvas?.scrim,
-    canvasAspect: editorState.canvas?.aspect ?? null,
-    canvasPhoto: editorState.canvas?.photo ?? null,
-    canvasMockup: editorState.canvas?.mockup ?? null,
-    layers,
     depthField,
     depthFeather,
-    drawLayersToCtx: layerDrawer(stickerImageCache),
-    isLayerRenderable: (layer) => isTextLayer(layer) || isStickerLayer(layer) || isOverlayLayer(layer),
-    lut: editorState.lut,
-    gradeContent: lutTool.grader(),
+    state: editorStateRef.current,
+    layers: layersRef.current,
+    stickerImageCache,
+    grader: lutTool.grader,
   });
   const {
     saving, executeSaveRef, offersOverwrite, canOverwrite, hasChanges, handleSaveAs, handleOverwrite, handleSave,
@@ -762,6 +744,7 @@ export default function EditorOverlay({
     saveBasePath,
     sourceVersion,
     original,
+    shownEdit: { ...savedEdit({ state: editorState, layers }), depthField, depthFeather },
     buildSaveArgs,
     canSave: () => loadState === "ready" && !!normalizedCrop,
     onSaveComplete,
@@ -779,7 +762,7 @@ export default function EditorOverlay({
   const splitExport = useSplitExport({
     saveBasePath, sourcePath: pixelPath, original, sourceImageRef, editorStateRef,
     getGrader: lutTool.grader,
-    getCount: () => splitToolRef.current.count,
+    getCount: (state) => splitToolRef.current.countOf(state),
     getBlockedReason: () => splitBlockedBy(currentLayerHead(), editorStateRef.current.canvas),
     pushToast, t,
     // No path: App refreshes the gallery; the split hook raises its own toast.

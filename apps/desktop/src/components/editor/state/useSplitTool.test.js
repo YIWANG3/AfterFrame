@@ -116,6 +116,15 @@ function openEditor(photo = PHOTO, viewport = VIEWPORT) {
     get regionPx() { return now.split.rectPx; },
     get count() { return now.split.count; },
     get held() { return now.split.activeInteraction; },
+    // The panels there were, and those of the edit in the same tick as `write`.
+    countsAt(write) {
+      let counts;
+      run((e) => {
+        write(e);
+        counts = [e.split.count, e.split.countOf(e.editorStateRef.current)];
+      });
+      return counts;
+    },
     get steps() { return now.history.length; },
     get step() { return now.historyIndex; },
     get canRedo() { return now.historyIndex < now.history.length - 1; },
@@ -174,6 +183,29 @@ function straightened(photo, freeAngle, { crop = WHOLE.crop, zoom = 1, dx = 0, d
 
 let editor;
 beforeEach(() => { editor = openEditor(); });
+
+// What an export takes before the panels are rendered (useSplitExport).
+describe("the panels of the edit", () => {
+  it("are those of the next render", () => {
+    editor.selectTool("split");
+    for (const [write, before, after] of [
+      [(e) => e.split.commitCount(2), 3, 2],
+      [(e) => e.split.commitCount(null), 2, 3],
+      [(e) => e.split.commitAspect("1:1"), 3, 2],
+      [(e) => e.split.commitAspect("3:4"), 2, 3],
+      [(e) => e.record({ ...e.editorStateRef.current, ...LEFT_HALF }), 3, 2],
+      [(e) => e.undo(), 2, 3],
+      // A dragged region's own: 1500 px of a photo 1000 high, two of 3:4.
+      [(e) => {
+        const { split } = e.editorStateRef.current;
+        e.record({ ...e.editorStateRef.current, split: { ...split, auto: false, rect: { x: 0, y: 0, width: 1500 / 2600, height: 1 } } });
+      }, 3, 2],
+    ]) {
+      expect(editor.countsAt(write)).toEqual([before, after]);
+      expect(editor.count).toBe(after);
+    }
+  });
+});
 
 describe("undo in the split tool", () => {
   it("of a crop keeps a region, and the crop can be redone", () => {

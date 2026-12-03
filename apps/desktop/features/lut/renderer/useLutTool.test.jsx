@@ -563,11 +563,16 @@ describe("the sharp raster's grade", () => {
 
 describe("the save's grade", () => {
   it("goes on if the editor closes, over every worker", async () => {
-    const editorStateRef = { current: { lut: { id: "a", name: "A", strength: 0.5 } } };
-    await show({ editorStateRef });
+    await show();
     const canvas = photo(1);
-    tool.grader()(canvas);
+    tool.grader({ id: "a", name: "A", strength: 0.5 })(canvas);
     expect(pool.gradeCanvas).toHaveBeenCalledWith(canvas, "a", 0.5, { parallel: 3, save: true });
+  });
+
+  it("is none without a LUT, or with one that shows nothing", async () => {
+    await show();
+    expect(tool.grader(null)).toBe(null);
+    expect(tool.grader({ id: "a", name: "A", strength: 0 })).toBe(null);
   });
 });
 

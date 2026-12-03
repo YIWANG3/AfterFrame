@@ -77,13 +77,11 @@ export function useSplitExport({
   const [progress, setProgress] = useState(null);
   const exportingRef = useRef(false);
 
-  async function exportCanvasPanels({ region, count, savePaths, grade }) {
-    const source = sourceImageRef.current;
+  async function exportCanvasPanels({ state: s, source, count, savePaths, grade }) {
     if (!source) throw new Error("Image not loaded");
-    const s = editorStateRef.current;
     const { width: sw, height: sh } = getSourceDimensions(source);
     const transformed = buildTransformedCanvas(source, sw, sh, s.quarterTurns * 90, s.flipX, s.flipY);
-    const regionPx = regionToPixels(region, transformed.width, transformed.height);
+    const regionPx = regionToPixels(s.split.rect, transformed.width, transformed.height);
     let cut = cutRotatedCrop(transformed, regionPx, s.freeAngle || 0);
     releaseCanvasImage(transformed);
     // A LUT grades the region once, before it is sliced.
@@ -117,9 +115,12 @@ export function useSplitExport({
 
   // Resolves to the saved panel descriptors, or null when nothing was exported.
   async function runExport({ outputDir, subfolder = true } = {}) {
+    // All of the edit that is exported, and the picture, at once: both go on while
+    // the main process cuts the panels.
     const s = editorStateRef.current;
+    const source = sourceImageRef.current;
     const region = s.split?.rect;
-    const count = getCount();
+    const count = getCount(s);
     const blockedReason = getBlockedReason();
     if (!canExportSplit({ blockedReason, region, count, exporting: exportingRef.current })) return null;
     if (!saveBasePath) return null;
@@ -129,7 +130,7 @@ export function useSplitExport({
     setProgress({ done: 0, total: count });
     try {
       let results = null;
-      const grade = getGrader?.() || null; // sharp has no 3D LUT: canvas path
+      const grade = getGrader?.(s.lut) || null; // sharp has no 3D LUT: canvas path
       if (sourcePath && !grade && api.has("processAndSavePanels")) {
         // sharp cannot read every original the editor opens (a HEIC: no
         // HEVC decoder). Then the canvas path cuts the panels from the
@@ -147,11 +148,11 @@ export function useSplitExport({
           });
           setProgress({ done: count, total: count });
         } catch (nativeError) {
-          if (!canvasFallbackAllowed(sourcePath, sourceImageRef.current)) throw nativeError;
+          if (!canvasFallbackAllowed(sourcePath, source)) throw nativeError;
           console.warn("[split] sharp cannot read the original, cutting the panels on the canvas:", nativeError?.message || nativeError);
         }
       }
-      if (!results) results = await exportCanvasPanels({ region, count, savePaths, grade });
+      if (!results) results = await exportCanvasPanels({ state: s, source, count, savePaths, grade });
       // Catalog registration is best-effort, like the single-image save.
       const assetIds = [];
       for (const panel of results) {

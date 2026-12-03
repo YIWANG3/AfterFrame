@@ -129,7 +129,7 @@ describe("decodeWithin", () => {
       expect(settled).toBe(null);
       await vi.advanceTimersByTimeAsync(1);
       expect(settled).toBe(false);
-      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^\[test\] the photo had not decoded/));
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^\[test\] the picture had not decoded/));
     } finally {
       warn.mockRestore();
       vi.useRealTimers();

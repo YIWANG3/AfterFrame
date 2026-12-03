@@ -1,0 +1,141 @@
+// What a save is given of the edit, on the editor's own hook and React.
+
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BASE_STATE } from "../state/editorStateModel";
+import { UNEDITED, outputOf, sameOutput } from "../state/savedOutput";
+import { useEditDocument } from "../state/useEditDocument";
+import { useEditorView } from "../state/useEditorView";
+import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
+import { saveArgs, savedEdit } from "./saveArgs";
+
+// Just enough of a document for a component that draws nothing.
+function stubDocument() {
+  const on = { addEventListener: () => {}, removeEventListener: () => {} };
+  const document = { ...on, nodeType: 9 };
+  vi.stubGlobal("document", document);
+  vi.stubGlobal("window", { ...on, document, HTMLIFrameElement: class {} });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  return { ...on, nodeType: 1, nodeName: "DIV", tagName: "DIV", namespaceURI: "http://www.w3.org/1999/xhtml", ownerDocument: document };
+}
+
+// As EditorOverlay has it.
+function Host() {
+  const { editorState, editorStateRef, layers, layersRef, ...edits } = useEditDocument(useEditorView());
+  editor = {
+    ...edits,
+    shown: savedEdit({ state: editorState, layers }),
+    buildSaveArgs: (savePath) => saveArgs({
+      savePath, sourcePath: "/held/1/a.jpg", depthField: FIELD, depthFeather: 0.2,
+      state: editorStateRef.current, layers: layersRef.current, stickerImageCache, grader,
+    }),
+  };
+  return null;
+}
+
+const FIELD = { fw: 4, fh: 4 };
+const LUT = { id: "L", name: "Look", strength: 0.5 };
+const EDIT = {
+  ...BASE_STATE,
+  quarterTurns: 1, flipX: true, freeAngle: 7, crop: { cx: 0.4, cy: 0.55, w: 0.5, h: 0.4 },
+  canvas: {
+    pad: { top: 0.1, right: 0, bottom: 0.2, left: 0 },
+    bg: { mode: "blur", blur: 40 },
+    scrim: { position: "bottom", opacity: 0.5 },
+    aspect: "4:5",
+    photo: { radius: 12, shadow: 30 },
+    mockup: { id: "r5m2", fit: "contain", rotation: 0, reflection: 0, exposure: 0, radius: 0 },
+  },
+  lut: LUT,
+};
+const LAYERS = [
+  { ...createDefaultLayer({ text: "t", x: 0.3, y: 0.4 }), id: "t" },
+  { ...createStickerLayer({ stickerPath: "data:s", naturalWidth: 9, naturalHeight: 6 }, { x: 0.5, y: 0.5, scale: 0.1 }), id: "s" },
+  { ...createOverlayLayer({ mode: "solid", color: "#000000" }), id: "o" },
+];
+
+let root, editor, stickerImageCache, grader;
+beforeEach(() => {
+  stickerImageCache = new Map();
+  grader = vi.fn((lut) => lut && (async () => lut.id));
+  root = createRoot(stubDocument());
+  act(() => root.render(<Host />));
+  act(() => {
+    editor.end();
+    editor.seed(BASE_STATE, { s1: { w: 6048, h: 4024 }, source: { assetId: 1, path: "/a.jpg" } });
+  });
+});
+afterEach(() => {
+  act(() => root.unmount());
+  vi.unstubAllGlobals();
+});
+
+// Finding F21: a save took what had been rendered.
+describe("a save asked for in the tick of an edit", () => {
+  function editAndAsk() {
+    let args;
+    act(() => {
+      editor.record(EDIT);
+      editor.commitLayers(LAYERS);
+      args = editor.buildSaveArgs("/out/a.jpg");
+      expect(editor.shown).toMatchObject({ quarterTurns: 0, layers: [], lut: null }); // not rendered yet
+    });
+    return args;
+  }
+
+  it("is given all of it, and what it is told of the photo", () => {
+    const {
+      normalizedCrop, layers, isLayerRenderable, loadLayerPictures, drawLayersToCtx, gradeContent, ...rest
+    } = editAndAsk();
+    expect(rest).toEqual({
+      savePath: "/out/a.jpg", sourcePath: "/held/1/a.jpg", depthField: FIELD, depthFeather: 0.2,
+      quarterTurns: 1, flipX: true, flipY: false, freeAngle: 7,
+      canvasPad: EDIT.canvas.pad, canvasBg: EDIT.canvas.bg, canvasScrim: EDIT.canvas.scrim,
+      canvasAspect: "4:5", canvasPhoto: EDIT.canvas.photo, canvasMockup: EDIT.canvas.mockup,
+      lut: LUT,
+    });
+    for (const [side, value] of Object.entries({ x: 0.15, y: 0.35, width: 0.5, height: 0.4 })) expect(normalizedCrop[side]).toBeCloseTo(value, 12);
+    expect(layers).toEqual(LAYERS.map((layer) => expect.objectContaining(layer)));
+    expect(layers.map(isLayerRenderable)).toEqual([true, true, true]);
+    expect(isLayerRenderable({ type: "image" })).toBe(false);
+    expect([loadLayerPictures, drawLayersToCtx].map((draw) => typeof draw)).toEqual(["function", "function"]);
+    expect(grader.mock.calls).toEqual([[LUT]]);
+    expect(gradeContent).toBe(grader.mock.results[0].value);
+  });
+
+  it("is of what is rendered next", () => {
+    const { savePath, sourcePath, loadLayerPictures, drawLayersToCtx, gradeContent, depthField, depthFeather, ...edit } = editAndAsk();
+    expect(editor.shown).toEqual(edit);
+    expect(editor.shown.layers).toBe(edit.layers);
+  });
+
+  it("is not changed by what is edited after it", () => {
+    const { layers, normalizedCrop, canvasPad, lut, ...args } = editAndAsk();
+    const before = structuredClone({ layers, normalizedCrop, canvasPad, lut });
+    act(() => {
+      editor.record({ ...BASE_STATE, lut: { ...LUT, strength: 1 } });
+      editor.commitLayers([]);
+      editor.undo();
+      editor.end();
+    });
+    expect({ layers, normalizedCrop, canvasPad, lut }).toEqual(before);
+    expect(args).toMatchObject({ quarterTurns: 1, flipX: true, freeAngle: 7 });
+  });
+
+  it("has the stickers' pictures there were, when the editor has let go of them", async () => {
+    stickerImageCache.set("data:s", { complete: true });
+    const args = editAndAsk();
+    stickerImageCache.clear();
+    // With no Image here to load one by.
+    await expect(args.loadLayerPictures(args.layers)).resolves.toBeUndefined();
+  });
+});
+
+describe("what goes into the file", () => {
+  it("is nothing but the photo, unedited", () => {
+    expect(sameOutput(outputOf(editor.shown), UNEDITED)).toBe(true);
+    act(() => editor.commitLayers(LAYERS));
+    expect(sameOutput(outputOf(editor.shown), UNEDITED)).toBe(false);
+  });
+});

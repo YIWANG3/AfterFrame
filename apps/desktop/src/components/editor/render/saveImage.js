@@ -88,7 +88,9 @@ export async function saveEditedImage(ctx) {
     // The photo's depth field ({ canvas, fw, fh }) or null, and its softness.
     depthField,
     depthFeather,
+    // Draws layers, once loadLayerPictures(layers) has settled where there is one.
     drawLayersToCtx,
+    loadLayerPictures = null,
     isLayerRenderable,
     // The LUT step (docs/lut-plan.md): async (canvas) => graded canvas, or null.
     gradeContent = null,
@@ -144,8 +146,10 @@ export async function saveEditedImage(ctx) {
   // photo itself is not made so.
   if (overwriteId && sourceImage.downsampled) throw new Error(downsampledLabel);
   // Text in its own font, not the fallback a canvas draws while the font
-  // loads: nothing on screen may have loaded it (loadLayerFonts).
-  await loadLayerFonts(layers.filter(isLayerRenderable));
+  // loads: nothing on screen may have loaded it (loadLayerFonts). A sticker
+  // whose picture is still loading is not drawn at all.
+  const drawn = layers.filter(isLayerRenderable);
+  await Promise.all([loadLayerFonts(drawn), loadLayerPictures?.(drawn)]);
   trace("fonts loaded");
 
   // The editor shows a preview, so by the time of a save the browser has
@@ -284,8 +288,7 @@ export async function saveEditedImage(ctx) {
 
   // Composite layers in stack order. One that goes behind something is drawn to
   // a canvas of its own first, and what the photo hides of it taken away there.
-  for (const layer of layers) {
-    if (!isLayerRenderable(layer)) continue;
+  for (const layer of drawn) {
     const mappedLayer = mapLayer(layer);
     const useDepth = depthField && layer.zPosition != null && layer.zPosition < 1;
     if (!useDepth) {
