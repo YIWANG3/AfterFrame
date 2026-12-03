@@ -297,7 +297,7 @@ describe("planRoi: the key", () => {
     }
   });
 
-  it("stays while the crop drifts by a few pixels, as a straightened one does under the wheel", () => {
+  it("stays while the crop drifts by a few pixels, as it does in a drag", () => {
     const keys = new Set();
     for (let k = 0; k < 8; k += 1) keys.add(key({ angle: 12.5, crop: { ...CROPS.wide, w: 0.5 + (k * 4) / S1.w } }));
     expect(keys.size).toBeLessThanOrEqual(3);
@@ -425,7 +425,7 @@ describe("roiRectInS2n", () => {
 });
 
 // When a raster there is already does, and no other is made: it stays the picture
-// while the crop drifts, and nothing is made with every notch of the wheel.
+// while the crop drifts, and nothing is made with every move of a drag.
 describe("roiContentRect", () => {
   // The crop as the editor has it: its top left corner, fractions of the turned photo.
   const normalized = ({ cx, cy, w, h }) => ({ x: cx - w / 2, y: cy - h / 2, width: w, height: h });
@@ -552,7 +552,7 @@ describe("roiCovers and roiServes", () => {
     expect(roiServes(at({ crop: CROPS.tight }).roi, roi)).toBe(true);
   });
 
-  it("one raster lasts a straightened crop through many notches of the wheel", () => {
+  it("one raster lasts a straightened crop through many small changes of it", () => {
     const crops = Array.from({ length: 12 }, (_, k) => ({ angle: 12.5, crop: { ...CROPS.wide, w: 0.5 + (k * 12) / S1.w, h: 0.4 + (k * 8) / S1.h } }));
     const first = at(crops[0]).roi;
     expect(new Set(crops.map((patch) => at(patch).roi.key)).size).toBeGreaterThan(3);

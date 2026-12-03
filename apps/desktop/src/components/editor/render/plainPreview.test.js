@@ -105,7 +105,7 @@ describe("planPlain", () => {
     expect(planPlain({ ...was }).key).toBe(key);
   });
 
-  it("and not with a rounding error in the crop, which the wheel puts there", () => {
+  it("and not with a rounding error in the crop, which a turn or a drag puts there", () => {
     const { frames, roi } = sharp();
     for (const raster of [{}, { roi, frames }]) {
       const was = { base: base(), crop: CROP, ...raster };

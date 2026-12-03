@@ -13,7 +13,7 @@
 import { affine, stableHash } from "../../../shared/editGeometry.mjs";
 
 // What a selection depends on. Not the crop box nor its ratio: those move it on
-// screen but not what is in it, and the wheel changes them.
+// screen but not what is in it.
 export function selectionKey({ orient, angle }) {
   return stableHash({ orient, angle });
 }
