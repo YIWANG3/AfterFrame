@@ -1,6 +1,7 @@
 // The sharp raster of what the crop keeps (render/roiRaster.js), for the tools that
-// show the crop through a window: when there is one to make, and which one is the
-// picture's. EditorOverlay lays it over the preview, useLutTool grades it.
+// show what is saved, in a frame or without: when there is one to make, and which
+// one is the picture's. EditorOverlay lays it over the preview; in a frame the photo
+// is drawn from it (usePlainPreview). useLutTool grades it.
 //
 // Nothing is made while the crop or the view is moving, nor while the pointer holds
 // either (`busy`): one is made once they have been still for a moment, and is not
@@ -15,12 +16,12 @@ import { createRoiStore, planRoi, renderRoi, roiCovers, roiServes } from "../ren
 
 const SETTLE_MS = 150;
 
-// `active`: the photo is shown through the crop's window. `source` is the decoded
-// photo, `previewSource` the preview made of it; the rest is the edit, and
-// `viewTransform` only says that the view moves.
+// `active`: the tool shows what is saved. `source` is the decoded photo,
+// `previewSource` the preview made of it; the rest is the edit, and `viewTransform`
+// only says that the view moves.
 //
 // → { roi, frames }
-//   roi     what to lay over the preview, the same object for as long as it is the
+//   roi     what stands in for the preview, the same object for as long as it is the
 //           same pixels: { source, store, key, box, scale, size, canvas }, or null.
 //           The store is for the copies made of it (graded by a LUT: useLutTool,
 //           which also pins what is in use); it ends with the photo, and releases

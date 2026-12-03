@@ -32,7 +32,7 @@ const PHOTO_BGS = ["palette", "blur"];
 
 export default function BorderControls({
   templates = [], thumbs, cellAspect, onApplyPreset, onClearPreset, pad, onPad, onPadCommit, bg, onBg,
-  aspect = null, onAspect, photo = null, onPhoto, onPhotoCommit, palette = null,
+  aspect = null, onAspect, photo = null, onPhoto, onPhotoCommit, palette = null, paletteNow,
   onSaveTemplate, onRenameTemplate, onDuplicateTemplate, onDeleteTemplate, part = "templates",
 }) {
   const { t } = useTranslation("editor");
@@ -53,8 +53,7 @@ export default function BorderControls({
   const photoBg = bgUsesPhoto(bg) ? bg.mode : null;
   const bgColor = bg?.color || "#ffffff";
   const grad = bg?.gradient || DEFAULT_GRAD;
-  // Same renderer as the live canvas background, so the swatch preview (incl.
-  // gradient opacity) can't diverge from what the border actually shows.
+  // The swatch's CSS; the artboard draws the background on its canvas (composeArtboard).
   const swatchBg = bgToCss(photoBg ? { color: bgColor } : (bg || { color: bgColor }));
   const photoStyle = { radius: 0, shadow: 0, ...(photo || {}) };
   const setPhoto = (patch) => onPhoto?.({ ...photoStyle, ...patch });
@@ -250,11 +249,11 @@ export default function BorderControls({
               availableModes={["solid", "gradient"]}
               mode={photoBg ? "solid" : bgMode}
               // From the photo-colour background, "gradient" starts as an
-              // editable copy of it.
-              onModeChange={(m) => onBg({
-                ...bg, mode: m,
-                gradient: photoBg === "palette" && palette ? paletteGradient(palette) : bg?.gradient || DEFAULT_GRAD,
-              })}
+              // editable copy of it, as it is now.
+              onModeChange={(m) => {
+                const colors = photoBg === "palette" ? paletteNow?.() : null;
+                onBg({ ...bg, mode: m, gradient: colors ? paletteGradient(colors) : bg?.gradient || DEFAULT_GRAD });
+              }}
               gradient={grad}
               onGradientChange={(patch) => onBg({ ...bg, mode: "gradient", gradient: { ...grad, ...patch } })}
               multiStop

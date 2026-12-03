@@ -1,8 +1,8 @@
 // The frame's canvas beyond a flat colour: a gradient taken from the photo's
 // own colours (the Instagram-story look) and the photo blurred to fill the
-// canvas. Also the photo's own rounded corners and drop shadow. One module
-// for the live preview, the export and template thumbnails, so they can't
-// drift apart.
+// canvas. Also the photo's own rounded corners and drop shadow. All of it is
+// drawn through composeArtboard, on screen, in the file and in the template
+// thumbnails, so they can't drift apart.
 //
 // Sizes: blur, corner radius and shadow are fractions of the CONTENT's short
 // edge (the cropped photo), like the margins, so a preview at screen size and
@@ -204,9 +204,10 @@ const wholeOf = (source) => ({
   x: 0, y: 0, width: source.naturalWidth || source.width, height: source.naturalHeight || source.height,
 });
 
-/** The pixels `source`, cut to `r`, is judged by: PALETTE_SAMPLE square of RGBA
- *  averages; null when they can't be read. */
-function paletteSample(source, r) {
+/** The pixels `source` is judged by: PALETTE_SAMPLE square of RGBA averages; null
+ *  when they can't be read. */
+function paletteSample(source) {
+  const r = wholeOf(source);
   const c = document.createElement("canvas");
   const edge = PALETTE_SAMPLE * PALETTE_BLOCK;
   c.width = edge;
@@ -223,22 +224,17 @@ function paletteSample(source, r) {
 
 const paletteFromSample = (sample) => (sample ? paletteFromPixels(sample, PALETTE_SAMPLE) : NO_PALETTE);
 
-/** The two colours the photo-colour gradient runs between, for `source`
- *  (an image or canvas) cut to `srcRect` (source pixels; whole source when
- *  omitted). Cached per source + rect. */
-export function photoPalette(source, srcRect) {
+/** The two colours the photo-colour gradient runs between, for `source` (an image
+ *  or canvas, cut to the content). Cached per source. */
+export function photoPalette(source) {
   if (!source) return NO_PALETTE;
-  const r = srcRect || wholeOf(source);
-  const key = `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)},${Math.round(r.height)}`;
-  let byRect = paletteCache.get(source);
-  if (!byRect) { byRect = new Map(); paletteCache.set(source, byRect); }
-  if (!byRect.has(key)) byRect.set(key, paletteFromSample(paletteSample(source, r)));
-  return byRect.get(key);
+  if (!paletteCache.has(source)) paletteCache.set(source, paletteFromSample(paletteSample(source)));
+  return paletteCache.get(source);
 }
 
 const cutSamples = new WeakMap();
 function sampleOfCut(cut) {
-  if (!cutSamples.has(cut)) cutSamples.set(cut, paletteSample(cut, wholeOf(cut)));
+  if (!cutSamples.has(cut)) cutSamples.set(cut, paletteSample(cut));
   return cutSamples.get(cut);
 }
 
@@ -265,10 +261,10 @@ export function bgBlurPx(bg, short) {
   return ((bg?.blur ?? DEFAULT_BG_BLUR) / 100) * BLUR_FRACTION_AT_100 * short;
 }
 
-/** Cover W×H with `source` (cut to srcRect) blurred by blurPx. Blurs a small
- *  copy and scales it up, so a big export costs about what the preview does;
- *  the copy carries a margin so the blur never pulls in a transparent edge. */
-export function drawBlurredCover(ctx, source, srcRect, W, H, blurPx, { brightness = 1, saturate = 1 } = {}) {
+/** Cover W×H with `source` blurred by blurPx. Blurs a small copy and scales
+ *  it up, so a big export costs about what the preview does; the copy carries
+ *  a margin so the blur never pulls in a transparent edge. */
+export function drawBlurredCover(ctx, source, W, H, blurPx, { brightness = 1, saturate = 1 } = {}) {
   if (!source) return;
   const radius = Math.max(0, blurPx);
   const k = radius > 10 ? 10 / radius : 1;
@@ -278,7 +274,7 @@ export function drawBlurredCover(ctx, source, srcRect, W, H, blurPx, { brightnes
   const big = scratchCanvas(ctx, sw + 2 * m, sh + 2 * m);
   const bx = big.getContext("2d");
   bx.imageSmoothingQuality = "high";
-  const r = srcRect || { x: 0, y: 0, width: source.naturalWidth || source.width, height: source.naturalHeight || source.height };
+  const r = wholeOf(source);
   const s = Math.max(big.width / r.width, big.height / r.height);
   bx.drawImage(source, r.x, r.y, r.width, r.height,
     (big.width - r.width * s) / 2, (big.height - r.height * s) / 2, r.width * s, r.height * s);
@@ -312,8 +308,7 @@ export function photoRadiusPx(photoStyle, short) {
   return ((photoStyle?.radius || 0) / 100) * RADIUS_FRACTION_AT_100 * short;
 }
 
-/** Canvas shadow for the photo; null when there is none. CSS box-shadow uses
- *  the same numbers (blur radius = canvas shadowBlur). */
+/** Canvas shadow for the photo; null when there is none. */
 export function photoShadow(photoStyle, short) {
   const k = (photoStyle?.shadow || 0) / 100;
   if (k <= 0) return null;
@@ -326,16 +321,6 @@ export function photoShadow(photoStyle, short) {
 
 export function photoStyleActive(photoStyle) {
   return !!(photoStyle && (photoStyle.radius > 0 || photoStyle.shadow > 0));
-}
-
-/** The CSS a preview element showing the photo at `short` screen pixels needs. */
-export function photoStyleCss(photoStyle, short) {
-  const sh = photoShadow(photoStyle, short);
-  const r = photoRadiusPx(photoStyle, short);
-  return {
-    borderRadius: r ? `${r}px` : undefined,
-    boxShadow: sh ? `0 ${sh.offsetY}px ${sh.blur}px ${sh.color}` : undefined,
-  };
 }
 
 /** Draw the photo's shadow (under where the photo goes). */
@@ -368,16 +353,16 @@ export function clipToPhoto(ctx, rect, photoStyle, short) {
  * @param {object} g
  * @param {number} g.W
  * @param {number} g.H
- * @param {CanvasImageSource} [g.source]   the photo (for photo-based modes)
- * @param {object} [g.srcRect]             the content's rect in `source`
+ * @param {CanvasImageSource} [g.source]   the photo (for photo-based modes),
+ *   cut to the content
  * @param {number} g.short                 the content's short edge, ctx px
  * @param {object} [g.palette]             the photo's colours ({ top, bottom }),
  *   when the caller has them; sampled from `source` otherwise
  */
-export function drawCanvasBackground(ctx, bg, { W, H, source, srcRect, short, palette }) {
+export function drawCanvasBackground(ctx, bg, { W, H, source, short, palette }) {
   const mode = bg?.mode;
   if (mode === "palette" && (palette || source)) {
-    const p = palette || photoPalette(source, srcRect);
+    const p = palette || photoPalette(source);
     ctx.fillStyle = angledLinearGradient(ctx, paletteGradient(p, bg.angle ?? 180), W, H);
     ctx.fillRect(0, 0, W, H);
     return;
@@ -385,7 +370,7 @@ export function drawCanvasBackground(ctx, bg, { W, H, source, srcRect, short, pa
   if (mode === "blur" && source) {
     ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, W, H);
-    drawBlurredCover(ctx, source, srcRect, W, H, bgBlurPx(bg, short), { brightness: 0.94 });
+    drawBlurredCover(ctx, source, W, H, bgBlurPx(bg, short), { brightness: 0.94 });
     return;
   }
   ctx.fillStyle = bg?.mode === "gradient" && bg.gradient

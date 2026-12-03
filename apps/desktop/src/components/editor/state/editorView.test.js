@@ -4,7 +4,7 @@ import {
   getStageBounds, IDENTITY_VIEW_TRANSFORM, transformOutputView,
 } from "../imageMath";
 import {
-  baseViewFor, clampViewPan, depthMaskGeometry, fitTransformFor, isWindowView, movesView, panViewBy, screenViewFor,
+  baseViewFor, clampViewPan, fitTransformFor, isWindowView, movesView, panViewBy, screenViewFor,
   shownTransformFor, showsFrame, viewAfterStep, viewKind, zoomViewBy,
 } from "./editorView";
 
@@ -48,60 +48,45 @@ function wheeled(state, factor) {
 }
 
 describe("what each tool shows", () => {
-  const CANVASES = [null, undefined, PLAIN, FRAMED, camera("screen"), camera("stack")];
-
-  it("crop, split, sticker and AI show the whole photo, whatever the frame", () => {
-    for (const canvas of CANVASES) {
-      expect(viewKind("crop", canvas)).toBe("workspace");
-      expect(viewKind("split", canvas)).toBe("split");
-      expect(viewKind("sticker", canvas)).toBe("browse");
-      expect(viewKind("ai", canvas)).toBe("browse");
-    }
+  it("crop, split, sticker and AI show the whole photo", () => {
+    expect(["crop", "split", "sticker", "ai"].map(viewKind)).toEqual(["workspace", "split", "browse", "browse"]);
   });
 
-  it("text and frame show the output, whatever the frame", () => {
-    for (const canvas of CANVASES) {
-      expect(viewKind("text", canvas)).toBe("artboard");
-      expect(viewKind("frame", canvas)).toBe("artboard");
-    }
+  it("text, frame and LUT show the output", () => {
+    for (const tool of ["text", "frame", "lut"]) expect(viewKind(tool)).toBe("artboard");
   });
 
-  it("LUT shows the output too, but the photo alone when a camera's display stands in for it", () => {
-    for (const canvas of [null, PLAIN, FRAMED, camera("stack")]) expect(viewKind("lut", canvas)).toBe("artboard");
-    expect(viewKind("lut", camera("screen"))).toBe("content");
-    // "screen" is the layout of a camera that has none.
-    expect(viewKind("lut", camera(undefined))).toBe("content");
-    // A camera there is no picture of is not drawn, so the photo is.
-    expect(viewKind("lut", { pad: NO_PAD, mockup: { id: "no-such-camera", layout: "screen" } })).toBe("artboard");
-  });
-
-  it("the output and the photo alone are shown through a window", () => {
-    expect(["workspace", "split", "browse", "artboard", "content"].filter(isWindowView)).toEqual(["artboard", "content"]);
+  it("the output is shown through a window", () => {
+    expect(["workspace", "split", "browse", "artboard"].filter(isWindowView)).toEqual(["artboard"]);
   });
 
   it("the view is moved by hand in every tool but Crop, which moves the photo, and Split", () => {
-    const moved = ["crop", "split", "text", "frame", "lut", "sticker", "ai"].filter((tool) => movesView(viewKind(tool, FRAMED)));
+    const moved = ["crop", "split", "text", "frame", "lut", "sticker", "ai"].filter((tool) => movesView(viewKind(tool)));
     expect(moved).toEqual(["text", "frame", "lut", "sticker", "ai"]);
-    expect(movesView(viewKind("lut", camera("screen")))).toBe(true);
   });
 
   it("the frame is drawn around the output only, and only when there is one", () => {
     const styled = { ...PLAIN, bg: { mode: "blur", blur: 40 }, photo: { radius: 15, shadow: 45 } };
-    for (const canvas of [FRAMED, { ...PLAIN, aspect: "1:1" }, camera("stack"), { ...FRAMED, ...styled, pad: FRAMED.pad }]) {
-      expect(showsFrame("artboard", canvas)).toBe(true);
-      for (const kind of ["workspace", "split", "browse", "content"]) expect(showsFrame(kind, canvas)).toBe(false);
+    // A camera's display that stands in for the photo is a frame as any other, in the LUT tool too.
+    const FRAMES = [
+      FRAMED, { ...PLAIN, aspect: "1:1" }, camera("stack"), camera("screen"), camera(undefined), { ...FRAMED, ...styled, pad: FRAMED.pad },
+    ];
+    for (const canvas of FRAMES) {
+      for (const tool of ["text", "frame", "lut"]) expect(showsFrame(viewKind(tool), canvas)).toBe(true);
+      for (const kind of ["workspace", "split", "browse"]) expect(showsFrame(kind, canvas)).toBe(false);
     }
     // A background and a photo style left from when there were margins are not
     // saved without them.
     for (const canvas of [null, undefined, PLAIN, styled]) expect(showsFrame("artboard", canvas)).toBe(false);
   });
 
-  it("the photo alone has no margins around it", () => {
-    const { view } = outputOf(cropped(LEFT_HALF, FRAMED));
-    expect(baseViewFor("artboard", view)).toBe(view);
-    expect(baseViewFor("content", view)).toEqual({ ...view, rect: view.contentRect });
-    expect(baseViewFor("content", view).rect.height).toBeLessThan(view.rect.height);
-    expect(baseViewFor("content", null)).toBe(null);
+  it("the output has the margins around it, and the camera", () => {
+    for (const canvas of [FRAMED, camera("screen"), camera("stack")]) {
+      const { view } = outputOf(cropped(LEFT_HALF, canvas));
+      expect(baseViewFor("artboard", view)).toBe(view);
+      expect(view.rect.height).toBeGreaterThan(view.contentRect.height);
+    }
+    expect(baseViewFor("artboard", null)).toBe(null);
   });
 
   it("Sticker and AI show the whole photo, moved with the view; in Crop and Split it is where it is", () => {
@@ -114,10 +99,7 @@ describe("what each tool shows", () => {
     for (const [rect, from] of [["rect", view.photoRect], ["photoRect", view.photoRect], ["contentRect", view.contentRect]]) {
       expect(onScreen[rect]).toEqual({ ...from, x: from.x + 60, y: from.y - 40 });
     }
-    for (const kind of ["artboard", "content"]) {
-      const shown = baseViewFor(kind, view);
-      expect(screenViewFor(kind, shown, transform)).toEqual(transformOutputView(shown, transform));
-    }
+    expect(screenViewFor("artboard", view, transform)).toEqual(transformOutputView(view, transform));
     for (const kind of ["workspace", "split"]) {
       expect(screenViewFor(kind, baseViewFor(kind, view), transform)).toBe(view);
     }
@@ -140,19 +122,16 @@ describe("fitting the view to the stage", () => {
     expect(fitTransformFor("artboard", cropped(WHOLE), geometry)).toBe(IDENTITY_VIEW_TRANSFORM);
   });
 
-  it("the output fills the stage: a small crop, one with margins, the photo alone in its frame", () => {
-    for (const [kind, state] of [
-      ["artboard", cropped({ x: 0.7, y: 0.1, width: 0.1, height: 0.2 })],
-      ["artboard", cropped({ x: 0.1, y: 0.1, width: 0.3, height: 0.3 }, FRAMED)],
-      ["content", cropped({ x: 0.1, y: 0.1, width: 0.3, height: 0.3 }, camera("screen"))],
+  it("the output fills the stage: a small crop, one with margins, one on a camera's display", () => {
+    const small = { x: 0.1, y: 0.1, width: 0.3, height: 0.3 };
+    for (const state of [
+      cropped({ x: 0.7, y: 0.1, width: 0.1, height: 0.2 }), cropped(small, FRAMED), cropped(small, camera("screen")),
     ]) {
-      const { rect } = shownAt(kind, state);
+      const { rect } = shownAt("artboard", state);
       expect(fills(rect)).toBeCloseTo(0.94, 9);
       expect(rect.x + rect.width / 2).toBeCloseTo(placement.centerX, 6);
       expect(rect.y + rect.height / 2).toBeCloseTo(placement.centerY, 6);
     }
-    const framed = shownAt("content", cropped(LEFT_HALF, camera("screen")));
-    expect(framed.rect).toEqual(framed.contentRect);
   });
 
   it("there is nothing to fit before the photo is in and the stage measured", () => {
@@ -274,7 +253,7 @@ describe("panning the view", () => {
 });
 
 describe("a panned view, once the wheel has made the picture smaller", () => {
-  const KINDS = ["artboard", "content", "browse"];
+  const KINDS = ["artboard", "browse"];
   const start = cropped({ x: 0.3, y: 0.2, width: 0.4, height: 0.5 }, FRAMED);
   const baseOf = (kind, state) => baseViewFor(kind, outputOf(state).view);
   const onStage = (kind, state, transform) => transformOutputView(baseOf(kind, state), transform).rect;
@@ -406,38 +385,5 @@ describe("zooming the view", () => {
     const t = { scale: 2, x: 1, y: 1 };
     expect(zoomed(t, 1.35, { rect: null })).toBe(t);
     expect(zoomed(t, 1.35, { placement: null })).toBe(t);
-  });
-});
-
-describe("the depth field on the output", () => {
-  const fieldOf = (state, transform = IDENTITY_VIEW_TRANSFORM) => {
-    const { crop, view } = outputOf(state);
-    return depthMaskGeometry(transformOutputView(view, transform), crop);
-  };
-  const close = (got, expected) => {
-    for (const [key, value] of Object.entries(expected)) expect(got[key], key).toBeCloseTo(value, 9);
-  };
-
-  it("covers a whole photo edge to edge: no geometry", () => {
-    expect(fieldOf(cropped(WHOLE))).toBe(null);
-    expect(depthMaskGeometry(null, null)).toBe(null);
-  });
-
-  it("is cut to the crop", () => {
-    close(fieldOf(cropped(LEFT_HALF)), { sx: 0, sy: 0, sw: 0.5, sh: 1, dx: 0, dy: 0, dw: 1, dh: 1 });
-    close(fieldOf(cropped({ x: 0.2, y: 0.1, width: 0.4, height: 0.5 })), { sx: 0.2, sy: 0.1, sw: 0.4, sh: 0.5, dx: 0, dy: 0, dw: 1, dh: 1 });
-  });
-
-  it("stays on the photo inside margins, crop or not", () => {
-    const canvas = { pad: { top: 0.1, right: 0.2, bottom: 0.3, left: 0.2 } };
-    // 1600×1000 in margins of 200, 100, 300 and 200 px.
-    close(fieldOf(cropped(WHOLE, canvas)), { sx: 0, sy: 0, sw: 1, sh: 1, dx: 0.1, dy: 100 / 1400, dw: 0.8, dh: 1000 / 1400 });
-    // 800×1000: the short edge is 800.
-    close(fieldOf(cropped(LEFT_HALF, canvas)), { sx: 0, sy: 0, sw: 0.5, sh: 1, dx: 160 / 1120, dy: 80 / 1320, dw: 800 / 1120, dh: 1000 / 1320 });
-  });
-
-  it("is the same however the view is panned and scaled", () => {
-    const state = cropped(LEFT_HALF, FRAMED);
-    close(fieldOf(state, { scale: 1.7, x: 33, y: -12 }), fieldOf(state));
   });
 });

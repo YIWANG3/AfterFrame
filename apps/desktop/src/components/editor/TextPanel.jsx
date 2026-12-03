@@ -112,7 +112,10 @@ export default function TextPanel({
   canvasPhoto,
   onCanvasPhoto,
   onCanvasPhotoCommit,
+  // The colours the photo lends a background, as the swatch shows them, and a
+  // function that gives them as they are at that moment.
   bgPalette,
+  bgPaletteNow,
   // The camera the photo plays back on (null: none), the quarter turn it has
   // on this photo, and a change to it.
   canvasMockup = null,
@@ -199,7 +202,7 @@ export default function TextPanel({
   const [tokenMissing, setTokenMissing] = useState(null);
   const addFrameInfo = async (key) => {
     const added = await onAddFrameInfo?.(key, TOKEN_SOURCES[key]);
-    setTokenMissing(added ? null : key);
+    setTokenMissing(added === false ? key : null);
   };
 
   // The layer source whose picker is open (features/index.js `layerSources`), or null.
@@ -338,7 +341,7 @@ export default function TextPanel({
                 aspect={canvasAspect} onAspect={onCanvasAspect}
                 // On a camera's display the photo has the display's corners.
                 photo={canvasPhoto} onPhoto={canvasMockup && mockupHidesPhoto(canvasMockup) ? undefined : onCanvasPhoto} onPhotoCommit={onCanvasPhotoCommit}
-                palette={bgPalette}
+                palette={bgPalette} paletteNow={bgPaletteNow}
               />
             </Section>
             <Section label={t("frame.add")}>

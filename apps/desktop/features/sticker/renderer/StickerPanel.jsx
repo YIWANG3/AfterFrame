@@ -17,8 +17,12 @@ import { fields, hexColor, intIn } from "../../../src/utils/prefs";
 //
 // This component intentionally does NOT add layers to the editor canvas —
 // consumption happens in the Text tool's layer system.
+//
+// What is segmented is a picture of what is on screen: `renderInput` (the
+// tool's hook, useStickerTool) draws the selection, or without one the photo as
+// cropped, and `ready` says the photo is there to draw.
 
-export default function StickerPanel({ sourcePath, sourceLabel, pushToast, region, onClearRegion }) {
+export default function StickerPanel({ sourcePath, sourceLabel, pushToast, region, onClearRegion, renderInput, cropped, ready }) {
   const { t } = useTranslation("sticker");
   const [stickers, setStickers] = useState([]);
   const [highlightId, setHighlightId] = useState(null);
@@ -58,6 +62,9 @@ export default function StickerPanel({ sourcePath, sourceLabel, pushToast, regio
           pushToast={pushToast}
           region={region}
           onClearRegion={onClearRegion}
+          renderInput={renderInput}
+          cropped={cropped}
+          ready={ready}
         />
         <Library
           stickers={stickers}
@@ -201,7 +208,7 @@ const checkOutline = (value) => {
   return outline ? { ...DEFAULT_OUTLINE, ...outline } : undefined;
 };
 
-function CreateNew({ sourcePath, sourceLabel, onSaved, pushToast, region, onClearRegion }) {
+function CreateNew({ sourcePath, sourceLabel, onSaved, pushToast, region, onClearRegion, renderInput, cropped, ready }) {
   const { t } = useTranslation("sticker");
   const [phase, setPhase] = useState("idle"); // idle | detecting | preview | saving
   const [, setScratchDir] = useState(null);
@@ -226,6 +233,14 @@ function CreateNew({ sourcePath, sourceLabel, onSaved, pushToast, region, onClea
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [instances.length, activeIdx]);
 
+  // Still on screen? Both steps of a detection take a while, and what comes
+  // back after the panel went is nobody's.
+  const aliveRef = useRef(false);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => { aliveRef.current = false; };
+  }, []);
+
   // Cleanup any pending scratch dir when unmounting or starting over.
   useEffect(() => {
     return () => {
@@ -237,7 +252,7 @@ function CreateNew({ sourcePath, sourceLabel, onSaved, pushToast, region, onClea
   }, []);
 
   async function handleDetect() {
-    if (!sourcePath) return;
+    if (!ready) return;
     setError(null);
     setPhase("detecting");
     try {
@@ -246,7 +261,18 @@ function CreateNew({ sourcePath, sourceLabel, onSaved, pushToast, region, onClea
         await api.stickerCleanupScratch(previousScratchRef.current);
         previousScratchRef.current = null;
       }
-      const result = await api.stickerDetect({ sourcePath, region });
+      const input = await renderInput();
+      if (!aliveRef.current) return;
+      if (input.tooSmall) {
+        setError(t("tooSmall"));
+        setPhase("idle");
+        return;
+      }
+      const result = await api.stickerDetect({ pngBytes: input.pngBytes });
+      if (!aliveRef.current) {
+        if (result.scratchDir) api.stickerCleanupScratch(result.scratchDir);
+        return;
+      }
       previousScratchRef.current = result.scratchDir;
       setScratchDir(result.scratchDir);
       setInstances(result.instances || []);
@@ -323,7 +349,7 @@ function CreateNew({ sourcePath, sourceLabel, onSaved, pushToast, region, onClea
             <button
               type="button"
               onClick={handleDetect}
-              disabled={!sourcePath}
+              disabled={!ready}
               className="flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-border/60 bg-app text-[11px] text-text transition-colors hover:border-[rgb(var(--accent-color))] hover:bg-hover disabled:opacity-50"
             >
               <Sparkles className="h-3.5 w-3.5" /> {t("detectSubjects")}
@@ -335,7 +361,7 @@ function CreateNew({ sourcePath, sourceLabel, onSaved, pushToast, region, onClea
             </div>
           )}
 
-          {/* Plain caption, no box: full-image by default, or the marquee the user drew on the canvas. */}
+          {/* Plain caption, no box: the photo as cropped by default, or the marquee the user drew on the canvas. */}
           {region ? (
             <div className="mt-2 flex items-center gap-1.5 px-0.5 text-[10px] text-muted2">
               <span className="h-1.5 w-1.5 rounded-full bg-[rgb(var(--accent-color))]" />
@@ -346,7 +372,7 @@ function CreateNew({ sourcePath, sourceLabel, onSaved, pushToast, region, onClea
               </button>
             </div>
           ) : (
-            <div className="mt-2 px-0.5 text-[10px] leading-4 text-muted3">{t("detectsFull")}</div>
+            <div className="mt-2 px-0.5 text-[10px] leading-4 text-muted3">{t(cropped ? "detectsCrop" : "detectsFull")}</div>
           )}
         </div>
 

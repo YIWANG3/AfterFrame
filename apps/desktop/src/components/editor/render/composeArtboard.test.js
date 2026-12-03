@@ -52,7 +52,7 @@ function backgroundAsDrawn(ctx, bg, { W, H, source, short }) {
   if (mode === "blur" && source) {
     ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, W, H);
-    drawBlurredCover(ctx, source, undefined, W, H, bgBlurPx(bg, short), { brightness: 0.94 });
+    drawBlurredCover(ctx, source, W, H, bgBlurPx(bg, short), { brightness: 0.94 });
     return;
   }
   ctx.fillStyle = bg?.mode === "gradient" && bg.gradient
@@ -304,7 +304,7 @@ describe("a save with margins", () => {
           if (now) {
             await saveEditedImage({
               ...state, savePath: "/out/photo.png", sourcePath: "/in/photo.jpg", transformedPreview: r.photo,
-              layers: [], depthFieldCanvas: null, isLayerRenderable: () => true,
+              layers: [], depthField: null, isLayerRenderable: () => true,
             });
           } else {
             await savedWithMargins(state);
@@ -325,7 +325,7 @@ describe("a save with margins", () => {
     await saveEditedImage({
       sourceImage: r.photo, ...still, ...none, canvasPad: pad, canvasBg: BACKGROUNDS["a colour"],
       savePath: "/out/photo.png", sourcePath: "/in/photo.jpg", transformedPreview: r.photo,
-      layers: [], depthFieldCanvas: null, isLayerRenderable: () => true,
+      layers: [], depthField: null, isLayerRenderable: () => true,
     });
     expect(steps).toEqual(["start", "fonts loaded", "decoded", "cut", "composed", "encoded", "written"]);
   });

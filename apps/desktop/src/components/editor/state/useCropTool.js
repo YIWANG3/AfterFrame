@@ -6,7 +6,7 @@
 // the pointer/commit handlers the crop UI wires up. It owns `activeInteraction`
 // (drives cursor), `pointerStateRef` (in-flight drag), and `angleDragStartRef`.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   getAspectRatio, createCenteredCrop, symmetricResize, MIN_FREE_ANGLE, MAX_FREE_ANGLE,
 } from "../cropMath";
@@ -28,6 +28,10 @@ export function useCropTool({
   const angleDragStartRef = useRef(null);
   const [activeInteraction, setActiveInteraction] = useState(null);
   const cropRect = editorState.cropRect;
+  // The stage the crop is in stage pixels of (the remap below). By value: what makes
+  // the placement may make it anew with nothing changed.
+  const stage = placement ? [placement.fitScale, placement.centerX, placement.centerY].join() : null;
+  const [placedIn, setPlacedIn] = useState(stage);
 
   function commitAspect(nextAspectKey) {
     if (!transformedPreview || !imageRect || !editorStateRef.current.cropRect) return;
@@ -217,8 +221,12 @@ export function useCropTool({
   // change is different: commitTransform (or undo/redo) already supplies the
   // crop in that preview's coordinate space. Remapping it again crops away
   // part of the image on a quarter turn.
+  // Before the paint: the old stage's crop would be seen on the new one as
+  // another crop. But not before what is drawn by it is, in layout effects that come
+  // before this one: that goes by cropPlaced.
   const prevGeometryRef = useRef({ placement, preview: transformedPreview, viewport: viewportSize });
-  useEffect(() => {
+  useLayoutEffect(() => {
+    setPlacedIn(stage);
     const { placement: prev, preview: prevPreview, viewport: prevViewport } = prevGeometryRef.current;
     prevGeometryRef.current = { placement, preview: transformedPreview, viewport: viewportSize };
     if (!transformedPreview || !placement || !editorStateRef.current.cropRect) return;
@@ -274,6 +282,9 @@ export function useCropTool({
 
   return {
     activeInteraction,
+    // Whether the crop is in the pixels of the stage it is rendered on: not in the one
+    // render in which the stage has changed and the crop has not been put into it.
+    cropPlaced: placedIn === stage,
     commitAspect, commitTransform,
     beginCropResize, beginRotate, beginImagePan,
     handlePointerMove, handlePointerEnd,

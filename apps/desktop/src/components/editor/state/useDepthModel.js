@@ -1,11 +1,10 @@
 import api from "../../../api";
 import { useEffect, useState } from "react";
 
-// Depth model picker state. The Sticker tool lets the user swap the CoreML
-// model used by Depth Anything V2 — this hook loads the active selection on
-// mount and exposes pick/reset callbacks that re-run depth inference on the
-// current source so the new model's output replaces the cached one.
-export function useDepthModel({ sourcePath, onComputeDepth, onError }) {
+// Depth model picker state: the CoreML model the depth is worked out with, which
+// the user can swap for one of their own. Loads the active selection on mount;
+// after a pick or a reset the photo's depth is worked out again by that model.
+export function useDepthModel({ onComputeDepth, onError }) {
   const [depthModel, setDepthModel] = useState(null);
 
   useEffect(() => {
@@ -19,7 +18,7 @@ export function useDepthModel({ sourcePath, onComputeDepth, onError }) {
       const next = await api.pickDepthModel();
       if (next) {
         setDepthModel(next);
-        if (sourcePath) await onComputeDepth?.({ force: true });
+        await onComputeDepth?.({ force: true });
       }
     } catch (err) {
       onError?.(err instanceof Error ? err.message : String(err));
@@ -31,7 +30,7 @@ export function useDepthModel({ sourcePath, onComputeDepth, onError }) {
     try {
       const next = await api.resetDepthModel();
       setDepthModel(next);
-      if (sourcePath) await onComputeDepth?.({ force: true });
+      await onComputeDepth?.({ force: true });
     } catch (err) {
       onError?.(err instanceof Error ? err.message : String(err));
     }

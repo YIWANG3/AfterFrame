@@ -740,7 +740,8 @@ const twoFrames = () => ctx.window.evaluate(() => new Promise((done) => {
   requestAnimationFrame(() => requestAnimationFrame(() => done()));
 }));
 
-// The raster over the preview is what is seen, graded by this LUT or by none.
+// The raster is what is seen, graded by this LUT or by none: over the preview, or on
+// the artboard, in a frame.
 async function expectRoi(gradedId = null) {
   await expect.poll(async () => {
     const { shown, gradedId: by } = await roi();
@@ -843,10 +844,16 @@ test("no sharp picture is made while the pointer holds the view", async () => {
   expect(box.w).toBeGreaterThan(tight.box.w);
 });
 
+// The artboard is drawn as it is asked for, at the size it has on screen.
+async function expectArtboard() {
+  await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getArtboard()?.settled)).toBe(true);
+}
+
 // What the crop keeps of the photo, on screen and in the file.
-async function expectShownAsSaved(name) {
+async function expectShownAsSaved(name, { framed = false } = {}) {
   await expectFitted();
   await expectRoi();
+  if (framed) await expectArtboard();
   const { outputRect: out, outputContentRect: content } = await state();
   const within = (at) => (fx, fy) => at(
     (content.x - out.x + fx * content.width) / out.width, (content.y - out.y + fy * content.height) / out.height,
@@ -903,7 +910,7 @@ for (const [name, steps] of [
     await pickTool("frame");
     await ctx.window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
     await expect.poll(async () => (await state()).canvasPad?.bottom).toBeGreaterThan(0.05);
-    await expectShownAsSaved(`${name}, framed`);
+    await expectShownAsSaved(`${name}, framed`, { framed: true });
 
     // Turned back, and on again, while it is on screen: the same pixels, put another
     // way round.
@@ -1145,7 +1152,7 @@ test.describe("the Sticker tool", () => {
 
   // The box drawn for the detection, on screen, and what the panel says of it.
   const marquee = () => viewport().locator('div[style*="dashed"]');
-  const unlimited = () => ctx.window.getByText("Detects the whole image. Drag a box on the canvas to limit it.");
+  const unlimited = () => ctx.window.getByText("Detects the cropped photo. Drag a box on the canvas to limit it.");
   async function expectMarquee(from, dx, dy) {
     await expect(ctx.window.getByText("Only inside the selection")).toBeVisible();
     const box = await marquee().boundingBox();
@@ -1302,13 +1309,22 @@ test("without margins the photo's corners and shadow are not shown, as they are 
   await cropTo(0.5);
   await pickTool("frame");
   await blurBackground();
-  // The window the photo's canvas turns in.
+  // The artboard has them: the photo is as grey as it is, what is beside its corner
+  // is not, and there is a shadow under it.
+  const { outputRect: out, outputContentRect: content } = await expectFitted();
+  await expectArtboard();
+  const shown = await captureComposed(ctx.app, ctx.window);
+  const onScreen = (x, y) => shown((x - out.x) / out.width, (y - out.y) / out.height);
+  const left = content.x, bottom = content.y + content.height, across = content.x + content.width / 2;
+  expect(isGrey(onScreen(across, bottom - 3), GREY), `the photo: ${onScreen(across, bottom - 3)}`).toBe(true);
+  expect(onScreen(left + 1, bottom - 1)[0], "beside the photo's corner").toBeLessThan(GREY - 12);
+  expect(onScreen(across, bottom + 3)[0], "the shadow").toBeLessThan(onScreen(out.x + 3, out.y + 3)[0] - 12);
+  // Where there is no frame: the window the photo's canvas turns in.
   const photoWindow = () => ctx.window.evaluate(() => {
     const photo = document.querySelector("[data-editor-viewport] canvas:not([data-frame-background])");
     const { borderTopLeftRadius, boxShadow } = getComputedStyle(photo.parentElement.parentElement);
     return { corners: borderTopLeftRadius !== "0px", shadow: boxShadow !== "none" };
   });
-  expect(await photoWindow()).toEqual({ corners: true, shadow: true });
 
   await ctx.window.evaluate(() => window.__afterframeTest.setPad({}));
   await expect.poll(async () => (await state()).canvasPad).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
@@ -1318,6 +1334,10 @@ test("without margins the photo's corners and shadow are not shown, as they are 
   await expect(ctx.window.locator("[data-frame-background]")).toHaveCount(0);
   await expect(ctx.window.locator("[data-frame-photo]")).toHaveCount(0);
   expect(await photoWindow()).toEqual({ corners: false, shadow: false });
+  const bare = await captureComposed(ctx.app, ctx.window);
+  for (const [fx, fy] of [[0.003, 0.003], [0.003, 0.997], [0.997, 0.997], [0.5, 0.997]]) {
+    expect(isGrey(bare(fx, fy), GREY), `${fx}, ${fy}: ${bare(fx, fy)}`).toBe(true);
+  }
   const { at } = await save("no-margins.jpg");
   expect(isGrey(at(0, 0), GREY), `${at(0, 0)}`).toBe(true);
 });
@@ -1706,28 +1726,39 @@ test.describe("the LUT tool", () => {
     expect([back.historyIndex, back.historyLength]).toEqual([inLut.historyIndex, inLut.historyLength]);
   });
 
-  test("in a camera's display it shows the cropped photo alone, graded", async () => {
+  test("with a camera it shows the camera, the photo on its display graded", async () => {
     await open(photos.columns);
     await cropTo(0.5);
     await pickTool("frame");
     await ctx.window.evaluate(() => window.__afterframeTest.applyFramePreset("camera-screen"));
     await expect.poll(async () => (await state()).canvasMockup?.layout).toBe("screen");
-    await expect(ctx.window.locator("[data-frame-mockup]")).toHaveCount(1);
+    const camera = ctx.window.locator('[data-frame-mockup][data-mockup-ready="true"]');
+    await expect(camera).toHaveCount(1);
     const framed = await expectFitted();
     expect(framed.outputRect.width).toBeGreaterThan(framed.outputContentRect.width + 20);
 
     await pickLutTool();
     const s = await expectFitted();
-    expect(s.outputRect).toEqual(s.outputContentRect);
-    await expect(ctx.window.locator("[data-frame-mockup]")).toHaveCount(0);
-    await shows(0.75, 0.5, 90, "the photo");
+    expect(s.outputRect).toEqual(framed.outputRect);
+    expect(s.outputContentRect).toEqual(framed.outputContentRect);
+    await expect(camera).toBeVisible();
+    await expect(ctx.window.locator("[data-editor-layer-wrapper]")).toHaveCount(0);
+    // A little right of the display's middle, where the crop's two columns meet.
+    const { outputRect: out, outputContentRect: content } = s;
+    const onDisplay = [(content.x + 0.6 * content.width - out.x) / out.width, (content.y + 0.5 * content.height - out.y) / out.height];
+    const margin = async () => (await captureComposed(ctx.app, ctx.window))(0.01, 0.01);
+    const before = await margin();
+    expect(Math.min(...before)).toBeGreaterThan(220);
+    await shows(...onDisplay, 90, "the photo");
     await gradeHalf();
-    await shows(0.75, 0.5, 45, "the graded photo");
+    await shows(...onDisplay, 45, "the graded photo");
     await ctx.window.getByTestId("lut-strength").fill("50");
-    await shows(0.75, 0.5, 67, "the photo at half strength");
+    await shows(...onDisplay, 67, "the photo at half strength");
+    expect(await margin()).toEqual(before);
 
     await pickTool("frame");
-    await expect(ctx.window.locator("[data-frame-mockup]")).toHaveCount(1);
+    await expect(camera).toBeVisible();
     await expectFitted();
+    await shows(...onDisplay, 67, "in the Frame tool too");
   });
 });

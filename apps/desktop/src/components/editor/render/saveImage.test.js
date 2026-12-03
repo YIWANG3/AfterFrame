@@ -1,11 +1,18 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { photoPoint } from "../../../testing/photoPoint";
+import { SoftCanvas } from "../../../testing/softCanvas";
 
 const api = vi.hoisted(() => ({
   has: vi.fn(() => true),
   processAndSave: vi.fn(async () => {}),
   quickRegister: vi.fn(async () => ({ asset_id: "saved" })),
+  saveImage: vi.fn(async () => {}),
 }));
 vi.mock("../../../api", () => ({ default: api }));
+vi.mock("./drawLayers", () => ({ loadLayerFonts: async () => {} }));
+// The "file" of a save: a copy of the output's pixels, which are let go after.
+const encodeCanvas = vi.hoisted(() => vi.fn());
+vi.mock("./encodeCanvas", () => ({ encodeCanvas }));
 
 const { saveEditedImage } = await import("./saveImage");
 
@@ -53,5 +60,152 @@ describe("an edit that is only geometry", () => {
     api.has.mockReturnValue(false);
     await expect(saveEditedImage(edit())).rejects.toThrow("Image not loaded");
     expect(api.processAndSave).not.toHaveBeenCalled();
+  });
+});
+
+// The whole save, on canvases with real pixels: where a red layer over
+// everything shows on a blue photo, the red is the mask.
+describe("a layer behind part of the photo", () => {
+  const S1 = { width: 90, height: 60 };
+  // Four depths, one to a quarter of the photo, and the red (of 255) each
+  // leaves of a layer at 0.5 whose ramp goes from 0.25 to 0.75.
+  const DEPTHS = [10, 100, 160, 250];
+  const RED = [255, 183, 63, 0];
+  const quarter = (u, v) => (v < 0.5 ? 0 : 2) + (u < 0.5 ? 0 : 1);
+
+  const canvases = [];
+  let file = null;
+
+  function blue() {
+    const photo = new SoftCanvas(S1.width, S1.height);
+    const ctx = photo.getContext("2d");
+    ctx.fillStyle = "#0000ff";
+    ctx.fillRect(0, 0, S1.width, S1.height);
+    return photo;
+  }
+
+  // Not the photo's shape, as the model's is not.
+  function field() {
+    const [fw, fh] = [52, 40];
+    const canvas = new SoftCanvas(fw, fh);
+    for (let i = 0; i < fw * fh; i += 1) {
+      const depth = DEPTHS[quarter((i % fw + 0.5) / fw, (Math.floor(i / fw) + 0.5) / fh)];
+      canvas.pixels.set([depth, depth, depth, 255], i * 4);
+    }
+    return { canvas, fw, fh };
+  }
+
+  const paint = vi.fn((ctx, width, height) => {
+    ctx.fillStyle = "#ff0000";
+    ctx.fillRect(0, 0, width, height);
+  });
+
+  const WHOLE = { x: 0, y: 0, width: 1, height: 1 };
+  const save = (patch = {}) => saveEditedImage({
+    savePath: "/out/photo_edited.png", sourcePath: "/photos/photo.jpg", sourceImage: blue(), transformedPreview: {},
+    quarterTurns: 0, freeAngle: 0, flipX: false, flipY: false, normalizedCrop: null,
+    canvasPad: null, canvasBg: { mode: "solid", color: "#ffffff" }, canvasScrim: null,
+    layers: [{ id: "behind", type: "sticker", x: 0.5, y: 0.5, zPosition: 0.5 }],
+    depthField: field(), depthFeather: 0.5,
+    drawLayersToCtx: paint, isLayerRenderable: () => true, ...patch,
+  });
+
+  beforeEach(() => {
+    canvases.length = 0;
+    encodeCanvas.mockImplementation(async (canvas) => {
+      file = new SoftCanvas(canvas.width, canvas.height);
+      file.pixels.set(canvas.pixels);
+      return new Uint8Array();
+    });
+    vi.stubGlobal("document", {
+      createElement: () => {
+        const canvas = new SoftCanvas();
+        canvases.push(canvas);
+        return canvas;
+      },
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  // Every px of the file against the photo point under its middle; blends where
+  // two quarters or two edges meet are left out. How many of each were looked at.
+  function check(state, contentRect, label) {
+    const seen = [0, 0, 0, 0];
+    let margins = 0;
+    for (let y = 0; y < file.height; y += 1) {
+      for (let x = 0; x < file.width; x += 1) {
+        const [inX, inY] = [x + 0.5 - contentRect.x, y + 0.5 - contentRect.y];
+        const edge = Math.min(inX, contentRect.width - inX, inY, contentRect.height - inY);
+        const [red, green, blueness] = file.at(x, y);
+        if (edge < -1) {
+          if (red !== 255 || green || blueness) throw new Error(`${label}: ${file.at(x, y)} in the margin at ${x},${y}`);
+          margins += 1;
+        }
+        if (edge < 1) continue;
+        const [u, v] = photoPoint(inX, inY, state);
+        if (Math.min(u, v, 1 - u, 1 - v) < 0.04 || Math.abs(u - 0.5) < 0.04 || Math.abs(v - 0.5) < 0.04) continue;
+        const q = quarter(u, v);
+        if (Math.abs(red - RED[q]) > 2) throw new Error(`${label}: ${red} at ${x},${y}, not ${RED[q]}`);
+        if (Math.abs(red + blueness - 255) > 2) throw new Error(`${label}: ${file.at(x, y)} at ${x},${y}, not the photo under it`);
+        seen[q] += 1;
+      }
+    }
+    return { seen, margins };
+  }
+
+  for (const [name, pad] of [["no margins", null], ["margins", { top: 0.1, right: 0.04, bottom: 0.31, left: 0.13 }]]) {
+    it(`goes behind the photo's own near parts however it is turned, mirrored, straightened and cut: ${name}`, async () => {
+      let cases = 0;
+      for (const quarterTurns of [0, 1, 2, 3]) {
+        for (const [flipX, flipY] of [[false, false], [true, false], [false, true], [true, true]]) {
+          for (const freeAngle of [0, 14]) {
+            for (const normalizedCrop of [null, { x: 0.3, y: 0.2, width: 0.5, height: 0.6 }]) {
+              const geometry = { quarterTurns, flipX, flipY, freeAngle, normalizedCrop };
+              await save({ ...geometry, canvasPad: pad });
+              const [w, h] = quarterTurns % 2 ? [S1.height, S1.width] : [S1.width, S1.height];
+              const crop = normalizedCrop || WHOLE;
+              const content = { width: w * crop.width, height: h * crop.height };
+              const short = Math.min(content.width, content.height);
+              const contentRect = { x: (pad?.left ?? 0) * short, y: (pad?.top ?? 0) * short, ...content };
+              const label = JSON.stringify({ ...geometry, pad });
+              const { seen, margins } = check({ ...geometry, s1: { w: S1.width, h: S1.height }, normalizedCrop: crop }, contentRect, label);
+              if (seen.some((n) => n < 20)) throw new Error(`${label}: too few px to tell, ${seen}`);
+              expect(margins > 100).toBe(!!pad);
+              cases += 1;
+            }
+          }
+        }
+      }
+      expect(cases).toBe(4 * 4 * 2 * 2);
+    });
+  }
+
+  it("is drawn the same on a photo with a LUT", async () => {
+    const gradeContent = async (canvas) => {
+      const graded = new SoftCanvas(canvas.width, canvas.height);
+      graded.pixels.set(canvas.pixels);
+      return graded;
+    };
+    await save({ quarterTurns: 1, gradeContent });
+    const { seen } = check({ quarterTurns: 1, s1: { w: 90, h: 60 }, normalizedCrop: WHOLE }, { x: 0, y: 0, width: 60, height: 90 }, "LUT");
+    expect(Math.min(...seen)).toBeGreaterThan(100);
+  });
+
+  it("takes one canvas of the output's size, and gives it back", async () => {
+    const layer = { id: "t", type: "text", x: 0.5, y: 0.5 };
+    await save({ layers: [layer, { ...layer, zPosition: 1 }, { ...layer, zPosition: null }] });
+    expect(canvases.length).toBe(1); // the photo's cut: nothing here goes behind anything
+    canvases.length = 0;
+    await save({ layers: [layer, { ...layer, zPosition: 0.5 }, { ...layer, zPosition: 0.5 }, { ...layer, zPosition: 0.2 }] });
+    // And one a layer that does, an occlusion a position.
+    expect(canvases.length).toBe(1 + 3 + 2);
+    expect(canvases.filter((canvas) => canvas.width === S1.width)).toEqual([]);
+  });
+
+  it("is drawn whole on a photo without a depth field", async () => {
+    await save({ depthField: null });
+    expect(file.at(80, 50)).toEqual([255, 0, 0, 255]);
+    await save();
+    expect(file.at(80, 50)).toEqual([0, 0, 255, 255]);
   });
 });
