@@ -1,0 +1,513 @@
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  applyDepthOcclusion, buildDepthOcclusion, depthMaskForView, depthMatrixForOutput, depthPlacement,
+  drawDepthField, projectDepthMask,
+} from "./depthProjection";
+import { buildDepthAlphaMask } from "./canvasHelpers";
+import { mockupById } from "../mockups";
+import { mockupOutputScale } from "./mockupLayout";
+import { resolveCanvasPad } from "../imageMath";
+import { SoftCanvas } from "../../../testing/softCanvas";
+import { affine, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
+
+beforeAll(() => {
+  vi.stubGlobal("document", { createElement: () => new SoftCanvas() });
+  return () => vi.unstubAllGlobals();
+});
+
+// Where a point of the content (px, from its top-left) is on the photo, as
+// fractions of it: what the matrices have to agree with, and so worked out by
+// hand from the editor's state, not from them. The crop box is undone first
+// (the photo turned under it by freeAngle about the box's middle), then the
+// quarter turns clockwise, then the flips, which are the photo's own axes.
+function photoPoint(x, y, { s1, quarterTurns = 0, flipX = false, flipY = false, freeAngle = 0, normalizedCrop: crop }) {
+  const sideways = quarterTurns % 2 === 1;
+  const W2 = sideways ? s1.h : s1.w;
+  const H2 = sideways ? s1.w : s1.h;
+  const back = (-freeAngle * Math.PI) / 180;
+  const dx = x - (crop.width * W2) / 2;
+  const dy = y - (crop.height * H2) / 2;
+  let u = (crop.x + crop.width / 2) * W2 + dx * Math.cos(back) - dy * Math.sin(back) - W2 / 2;
+  let v = (crop.y + crop.height / 2) * H2 + dx * Math.sin(back) + dy * Math.cos(back) - H2 / 2;
+  for (let i = 0; i < quarterTurns; i += 1) [u, v] = [v, -u];
+  if (flipX) u = -u;
+  if (flipY) v = -v;
+  return [u / s1.w + 0.5, v / s1.h + 0.5];
+}
+
+const ORIENTS = [0, 1, 2, 3].flatMap((quarterTurns) => [false, true].flatMap((flipX) => (
+  [false, true].map((flipY) => ({ quarterTurns, flipX, flipY }))
+)));
+// Each of the eight ways a photo can lie, once (a flipY is a flipX and a half turn).
+const EIGHT = ORIENTS.filter((orient) => !orient.flipY);
+const ANGLES = [0, 12.5, -30];
+// The first reaches past the photo when it is straightened.
+const CROPS = [
+  { x: 0, y: 0, width: 1, height: 1 },
+  { x: 0.3, y: 0.25, width: 0.4, height: 0.5 },
+  { x: 0.41, y: 0.6, width: 0.2, height: 0.17 },
+];
+
+// Where a save puts the content (saveImage): the margins' fractions are of its
+// short edge, the output around a camera is drawn smaller for a big photo.
+const FRAMINGS = {
+  "no margins": {},
+  margins: { pad: { top: 0.1, right: 0.07, bottom: 0.31, left: 0.02 } },
+  ratio: { aspect: "9:16", pad: { top: 0.05, right: 0, bottom: 0, left: 0 } },
+  "camera, on its screen": { mockup: { id: "sony-a7-iv", fit: "contain", rotation: "auto", layout: "screen" } },
+  "camera, stacked": { mockup: { id: "sony-a7-iv", fit: "fill", rotation: "auto", layout: "stack" }, pad: { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 } },
+};
+
+function framed(framing, frames) {
+  const { w, h } = frames.s3;
+  const pad = resolveCanvasPad(framing, w, h);
+  const k = framing.mockup ? mockupOutputScale(mockupById(framing.mockup.id), framing.mockup, w, h) : 1;
+  const short = Math.min(w, h) * k;
+  return {
+    k,
+    contentRect: { x: pad.left * short, y: pad.top * short, width: w * k, height: h * k },
+    width: w * k + (pad.left + pad.right) * short,
+    height: h * k + (pad.top + pad.bottom) * short,
+  };
+}
+
+function framesOf(state) {
+  return makeFrames(geometryFromLegacy(state), { s1: state.s1 });
+}
+
+// A field of `fw` × `fh` whose depth (0..255) at the photo's (u, v) is depthAt.
+function makeField(fw, fh, depthAt) {
+  const canvas = new SoftCanvas(fw, fh);
+  for (let y = 0; y < fh; y += 1) {
+    for (let x = 0; x < fw; x += 1) {
+      const depth = depthAt((x + 0.5) / fw, (y + 0.5) / fh);
+      canvas.pixels.set([depth, depth, depth, 255], (y * fw + x) * 4);
+    }
+  }
+  return { canvas, fw, fh };
+}
+
+const FIELD_SIZES = [[518, 392], [64, 64]]; // the model's, and the specs' test field
+
+describe("the matrices", () => {
+  it("put the output's every point on the photo where the editor's state says: turns, mirrors, angle, crop, margins", () => {
+    let checked = 0;
+    const scales = new Set();
+    for (const s1 of [{ w: 1600, h: 1000 }, { w: 3000, h: 4000 }, { w: 6007, h: 4001 }]) {
+      for (const orient of ORIENTS) {
+        for (const freeAngle of ANGLES) {
+          for (const normalizedCrop of CROPS) {
+            const state = { s1, ...orient, freeAngle, normalizedCrop };
+            const frames = framesOf(state);
+            for (const [name, framing] of Object.entries(FRAMINGS)) {
+              const { k, contentRect } = framed(framing, frames);
+              scales.add(k);
+              const toPhoto = affine.invert(depthMatrixForOutput({ frames, contentRect }));
+              for (const [fx, fy] of [[0.1, 0.2], [0.9, 0.4], [0.5, 0.5], [0.25, 0.95]]) {
+                const point = [contentRect.x + fx * contentRect.width, contentRect.y + fy * contentRect.height];
+                const [x, y] = affine.apply(toPhoto, point);
+                const [u, v] = photoPoint((fx * contentRect.width) / k, (fy * contentRect.height) / k, state);
+                const off = Math.max(Math.abs(x / s1.w - u), Math.abs(y / s1.h - v));
+                if (off > 1e-9) throw new Error(`${JSON.stringify(state)} ${name}: off by ${off}`);
+                checked += 1;
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(checked).toBe(3 * 16 * 3 * 3 * 5 * 4);
+    expect([...scales].some((k) => k < 0.9)).toBe(true); // a camera did bring the output down
+  });
+
+  it("put a field's middle of a px on the photo's own, whatever the field's shape, and one px further in for the repeated edge", () => {
+    for (const [fw, fh] of FIELD_SIZES) {
+      const s1 = { w: 6007, h: 4001 };
+      const m = depthPlacement({ fw, fh }, s1);
+      const [x, y] = affine.apply(m, [1 + 10.5, 1 + 3.5]);
+      expect(x).toBeCloseTo((10.5 / fw) * s1.w, 8);
+      expect(y).toBeCloseTo((3.5 / fh) * s1.h, 8);
+    }
+  });
+});
+
+describe("buildDepthOcclusion", () => {
+  it("hides exactly what buildDepthAlphaMask takes away, at every depth, position and feather", () => {
+    const field = makeField(16, 16, (u, v) => Math.floor(v * 16) * 16 + Math.floor(u * 16)); // 0..255
+    for (const z of [-0.5, 0, 0.02, 0.3, 0.5, 0.77, 0.98, 1, 4]) {
+      for (const feather of [-1, 0, 0.08, 0.3, 0.5, 2]) {
+        const before = buildDepthAlphaMask(field.canvas, z, feather);
+        const now = buildDepthOcclusion({ ...field }, z, feather);
+        for (let depth = 0; depth < 256; depth += 1) {
+          const [x, y] = [depth % 16, Math.floor(depth / 16)];
+          expect(now.at(x + 1, y + 1)[3], `depth ${depth}, z ${z}, feather ${feather}`).toBe(255 - before.at(x, y)[3]);
+        }
+      }
+    }
+  });
+
+  it("repeats the field's outermost px once around it, and keeps its pixels in memory", () => {
+    const field = makeField(5, 3, (u, v) => (Math.floor(v * 3) * 5 + Math.floor(u * 5)) * 16);
+    const occlusion = buildDepthOcclusion(field, 0.4, 0.5);
+    expect([occlusion.width, occlusion.height]).toEqual([7, 5]);
+    for (let y = 0; y < 5; y += 1) {
+      for (let x = 0; x < 7; x += 1) {
+        const inner = [Math.min(Math.max(x, 1), 5), Math.min(Math.max(y, 1), 3)];
+        expect(occlusion.at(x, y)).toEqual(occlusion.at(...inner));
+      }
+    }
+    expect(new Set([1, 2, 3].map((y) => occlusion.at(3, y)[3])).size).toBe(3);
+    expect(occlusion.options).toEqual({ willReadFrequently: true });
+  });
+
+  it("makes a position's once, and only the last few of a field are kept", () => {
+    const field = makeField(4, 4, () => 100);
+    const first = buildDepthOcclusion(field, 0.5, 0.08);
+    expect(buildDepthOcclusion(field, 0.5, 0.08)).toBe(first);
+    expect(buildDepthOcclusion(field, 0.5, 0.09)).not.toBe(first);
+    expect(buildDepthOcclusion(field, 0.51, 0.08)).not.toBe(first);
+    expect(buildDepthOcclusion({ ...field }, 0.5, 0.08)).not.toBe(first); // another field
+    // In use all along, so never the one to go.
+    for (let i = 0; i < 40; i += 1) {
+      buildDepthOcclusion(field, i / 100, 0.2);
+      expect(buildDepthOcclusion(field, 0.5, 0.08)).toBe(first);
+    }
+    const second = buildDepthOcclusion(field, 0.1, 0.1);
+    for (let i = 0; i < 40; i += 1) buildDepthOcclusion(field, i / 100, 0.3);
+    expect(buildDepthOcclusion(field, 0.1, 0.1)).not.toBe(second);
+  });
+});
+
+// Four depths, and the alpha each leaves of a layer at 0.5 with a feather of
+// 0.5 (the ramp goes from 0.25 to 0.75): [top-left, top-right, bottom-left,
+// bottom-right] of the photo.
+const QUADRANTS = [10, 100, 160, 250];
+const LEFT_OF = [255, 183, 63, 0];
+const Z = 0.5;
+const FEATHER = 0.5;
+const quadrant = (u, v) => (v < 0.5 ? 0 : 2) + (u < 0.5 ? 0 : 1);
+
+// Every px of `mask` (alpha) against the photo point under its middle. px near
+// where two quadrants, or the content and what is around it, meet are blends:
+// skipped, as are those at the photo's edge and past it where it is turned
+// inside the box. Returns how many px of each quadrant were looked at.
+function checkQuadrants(mask, contentRect, state, label) {
+  const seen = [0, 0, 0, 0];
+  const frames = framesOf(state);
+  const kx = frames.s3.w / contentRect.width;
+  const ky = frames.s3.h / contentRect.height;
+  // Field px are 1/64 of the photo at most, mask px are about as big.
+  const blend = 0.03;
+  for (let y = 0; y < mask.height; y += 1) {
+    for (let x = 0; x < mask.width; x += 1) {
+      const alpha = mask.at(x, y)[3];
+      const inX = x + 0.5 - contentRect.x;
+      const inY = y + 0.5 - contentRect.y;
+      const edge = Math.min(inX, contentRect.width - inX, inY, contentRect.height - inY);
+      if (edge < -1) {
+        if (alpha !== 255) throw new Error(`${label}: ${alpha} at ${x},${y}, off the photo`);
+        continue;
+      }
+      if (edge < 1) continue;
+      const [u, v] = photoPoint(inX * kx, inY * ky, state);
+      const past = state.freeAngle ? blend : 0; // a straightened photo's whole box is more than the photo
+      if (Math.min(u, v, 1 - u, 1 - v) < past || Math.abs(u - 0.5) < blend || Math.abs(v - 0.5) < blend) continue;
+      const q = quadrant(u, v);
+      if (Math.abs(alpha - LEFT_OF[q]) > 2) throw new Error(`${label}: ${alpha} at ${x},${y}, not ${LEFT_OF[q]}`);
+      seen[q] += 1;
+    }
+  }
+  return seen;
+}
+
+describe("the mask's pixels", () => {
+  const fields = FIELD_SIZES.map(([fw, fh]) => makeField(fw, fh, (u, v) => QUADRANTS[quadrant(u, v)]));
+  const shapes = { landscape: { w: 1600, h: 1000 }, portrait: { w: 900, h: 1400 } };
+
+  for (const [shape, s1] of Object.entries(shapes)) {
+    for (const field of fields) {
+      it(`show a layer where the photo under it is far, ${shape}, a ${field.fw} × ${field.fh} field: turns, mirrors, angles, crops, margins`, () => {
+        const occlusion = buildDepthOcclusion(field, Z, FEATHER);
+        const placement = depthPlacement(field, s1);
+        let cases = 0;
+        for (const orient of EIGHT) {
+          for (const freeAngle of ANGLES) {
+            for (const normalizedCrop of [CROPS[0], CROPS[1]]) {
+              for (const name of ["no margins", "margins", "camera, stacked"]) {
+                const state = { s1, ...orient, freeAngle, normalizedCrop };
+                const frames = framesOf(state);
+                const full = framed(FRAMINGS[name], frames);
+                // Small enough to be quick; a fraction of a px is what it comes to.
+                const k = 72 / Math.max(full.width, full.height);
+                const contentRect = Object.fromEntries(Object.entries(full.contentRect).map(([side, n]) => [side, n * k]));
+                const size = { width: Math.round(full.width * k), height: Math.round(full.height * k) };
+                const mask = projectDepthMask(
+                  occlusion, placement, depthMatrixForOutput({ frames, contentRect }), size,
+                  name === "no margins" ? null : contentRect,
+                );
+                const label = `${JSON.stringify(state)} ${name}`;
+                const seen = checkQuadrants(mask, contentRect, state, label);
+                if (seen.some((n) => n < 12)) throw new Error(`${label}: too few px to tell, ${seen}`);
+                cases += 1;
+              }
+            }
+          }
+        }
+        expect(cases).toBe(8 * 3 * 2 * 3);
+      });
+    }
+  }
+
+  // An edge along a diagonal of the photo, straightened: a field that is not
+  // the photo's shape used to shear it (review F3).
+  it("keep a straightened edge straight: the same direction for every field shape", () => {
+    const s1 = { w: 1600, h: 1000 };
+    const state = { s1, freeAngle: 12, normalizedCrop: { x: 0.2, y: 0.2, width: 0.6, height: 0.6 } };
+    const frames = framesOf(state);
+    const size = { width: 192, height: 120 };
+    const contentRect = { x: 0, y: 0, ...size };
+    for (const [fw, fh] of FIELD_SIZES) {
+      const field = makeField(fw, fh, (u) => (u < 0.5 ? 0 : 255));
+      const mask = projectDepthMask(
+        buildDepthOcclusion(field, 0.5, 0), depthPlacement(field, s1), depthMatrixForOutput({ frames, contentRect }), size,
+      );
+      // How far along a row the layer shows, the pixel it ends in included.
+      const end = (y) => Array.from({ length: size.width }, (_, x) => mask.at(x, y)[3] / 255).reduce((a, b) => a + b, 0);
+      const lean = Math.atan((end(10) - end(110)) / 100) * (180 / Math.PI);
+      expect(Math.abs(lean - 12), `${fw} × ${fh}: ${lean}°`).toBeLessThan(0.3);
+    }
+  });
+
+  it("leave everything that is not the content as it was, to the bit, and no seam along its edge", () => {
+    const s1 = { w: 1600, h: 1000 };
+    const near = makeField(64, 64, () => 255);
+    const far = makeField(64, 64, () => 0);
+    for (const freeAngle of ANGLES) {
+      for (const normalizedCrop of CROPS) {
+        const frames = framesOf({ s1, freeAngle, normalizedCrop });
+        const size = { width: 90, height: 70 };
+        // Its edges are not on whole px.
+        const contentRect = { x: 11.3, y: 9.6, width: 61.45, height: (61.45 * frames.s3.h) / frames.s3.w };
+        const matrix = depthMatrixForOutput({ frames, contentRect });
+        const pastThePhoto = freeAngle !== 0 && normalizedCrop === CROPS[0]; // in its corners
+        for (const field of [near, far]) {
+          const layer = new SoftCanvas(size.width, size.height);
+          const ctx = layer.getContext("2d");
+          ctx.setTransform(2, 0, 0, 2, 5, 5); // whatever the layer was drawn with
+          for (let i = 0; i < layer.pixels.length; i += 4) layer.pixels.set([200, 30, 10, (i / 4) % 256], i);
+          const before = layer.pixels.slice();
+          applyDepthOcclusion(ctx, buildDepthOcclusion(field, 0.5, 0.08), depthPlacement(field, s1), matrix, contentRect);
+          for (let y = 0; y < size.height; y += 1) {
+            for (let x = 0; x < size.width; x += 1) {
+              const i = (y * size.width + x) * 4;
+              const was = before.subarray(i, i + 4);
+              const now = layer.pixels.subarray(i, i + 4);
+              const cover = (from, length, n) => Math.max(0, Math.min(n + 1, from + length) - Math.max(n, from));
+              const share = cover(contentRect.x, contentRect.width, x) * cover(contentRect.y, contentRect.height, y);
+              let ok;
+              if (field === far || share === 0) ok = now.every((n, c) => n === was[c]);
+              else if (pastThePhoto) continue;
+              else if (share === 1) ok = now[3] === 0;
+              else ok = Math.abs(now[3] - was[3] * (1 - share)) < 45; // the edge's 4 × 4 samples
+              if (!ok) throw new Error(`${x},${y} (${freeAngle}°, ${share} of it content): ${now} from ${was}`);
+            }
+          }
+          // The context is the caller's again.
+          expect(ctx.globalCompositeOperation).toBe("source-over");
+          expect(ctx.matrix).toEqual([2, 0, 0, 2, 5, 5]);
+          expect(ctx.clips).toEqual([]);
+        }
+      }
+    }
+  });
+
+  it("hide nothing past the photo's edge, where a crop reaches over it", () => {
+    const s1 = { w: 100, h: 100 };
+    const state = { s1, normalizedCrop: { x: -0.5, y: 0, width: 1.5, height: 1 } };
+    const field = makeField(8, 8, () => 255);
+    const mask = projectDepthMask(
+      buildDepthOcclusion(field, 0.5, 0), depthPlacement(field, s1),
+      depthMatrixForOutput({ frames: framesOf(state), contentRect: { x: 0, y: 0, width: 150, height: 100 } }),
+      { width: 150, height: 100 },
+    );
+    // The repeated edge is one field px (12.5) wide.
+    for (const x of [0, 20, 36]) expect(mask.at(x, 50)).toEqual([255, 255, 255, 255]);
+    for (const x of [51, 100, 149]) expect(mask.at(x, 50)[3]).toBe(0);
+  });
+
+  it("are read without waiting for the GPU", () => {
+    const field = makeField(8, 8, () => 0);
+    const mask = projectDepthMask(buildDepthOcclusion(field, 0.5, 0), affine.identity(), affine.identity(), { width: 5, height: 5 });
+    expect(mask.options).toEqual({ willReadFrequently: true });
+  });
+});
+
+describe("depthMaskForView", () => {
+  const s1 = { w: 1600, h: 1000 };
+  const field = { fw: 518, fh: 392 };
+  const base = { s1, quarterTurns: 0, freeAngle: 0, normalizedCrop: { x: 0, y: 0, width: 1, height: 1 } };
+  // The content on screen, `scale` screen px per photo px, with margins around.
+  function viewOf(state, { scale = 0.5, x = 40, y = 25, pad = null } = {}) {
+    const { s3 } = framesOf(state);
+    const contentRect = { x, y, width: s3.w * scale, height: s3.h * scale };
+    const p = pad || { top: 0, right: 0, bottom: 0, left: 0 };
+    return {
+      contentRect,
+      rect: {
+        x: x - p.left * scale, y: y - p.top * scale,
+        width: contentRect.width + (p.left + p.right) * scale,
+        height: contentRect.height + (p.top + p.bottom) * scale,
+      },
+    };
+  }
+  const maskOf = (state, view = viewOf(state)) => depthMaskForView({ frames: framesOf(state), view, field });
+  const margins = { top: 100, right: 60, bottom: 300, left: 60 };
+
+  it("has as many px as show all of the field, 1024 at most, and is the view's shape", () => {
+    const whole = maskOf(base);
+    expect([whole.width, whole.height]).toEqual([1024, 640]);
+    expect(whole.clip).toBe(null);
+    // A tenth of the photo holds 52 of the field's px across: twice that.
+    const tight = maskOf({ ...base, normalizedCrop: { x: 0.4, y: 0.4, width: 0.1, height: 0.1 } });
+    expect([tight.width, tight.height]).toEqual([125, 78]); // 392 across 1000 px is the denser way
+    const framed_ = maskOf(base, viewOf(base, { pad: margins }));
+    expect([framed_.width, framed_.height]).toEqual([1024, 833]); // 1720 × 1400
+  });
+
+  it("puts the photo where the view shows it, in the mask's px", () => {
+    for (const orient of ORIENTS) {
+      for (const freeAngle of ANGLES) {
+        for (const normalizedCrop of CROPS) {
+          for (const pad of [null, margins]) {
+            const state = { s1, ...orient, freeAngle, normalizedCrop };
+            const view = viewOf(state, { scale: 0.37, pad });
+            const mask = maskOf(state, view);
+            const back = affine.invert(mask.matrix);
+            for (const [fx, fy] of [[0.1, 0.2], [0.8, 0.3], [0.45, 0.95]]) {
+              // The same point of the view, as a fraction of its rect.
+              const shown = [view.contentRect.x + fx * view.contentRect.width, view.contentRect.y + fy * view.contentRect.height];
+              const onMask = [
+                ((shown[0] - view.rect.x) / view.rect.width) * mask.width,
+                ((shown[1] - view.rect.y) / view.rect.height) * mask.height,
+              ];
+              const [x, y] = affine.apply(back, onMask);
+              const [u, v] = photoPoint((fx * view.contentRect.width) / 0.37, (fy * view.contentRect.height) / 0.37, state);
+              expect(x / s1.w).toBeCloseTo(u, 9);
+              expect(y / s1.h).toBeCloseTo(v, 9);
+            }
+            if (!pad) expect(mask.clip).toBe(null);
+            else {
+              expect(mask.clip.x / mask.width).toBeCloseTo((view.contentRect.x - view.rect.x) / view.rect.width, 9);
+              expect(mask.clip.y / mask.height).toBeCloseTo((view.contentRect.y - view.rect.y) / view.rect.height, 9);
+              expect(mask.clip.width / mask.width).toBeCloseTo(view.contentRect.width / view.rect.width, 9);
+              expect(mask.clip.height / mask.height).toBeCloseTo(view.contentRect.height / view.rect.height, 9);
+            }
+            expect(mask.placement).toEqual(depthPlacement(field, s1));
+          }
+        }
+      }
+    }
+  });
+
+  // Today's view without margins: the whole turned photo, the crop a part of it.
+  it("takes a view that is more than the content", () => {
+    const state = { ...base, normalizedCrop: { x: 0.25, y: 0.1, width: 0.5, height: 0.8 } };
+    const view = {
+      rect: { x: 10, y: 20, width: 800, height: 500 },
+      contentRect: { x: 10 + 200, y: 20 + 50, width: 400, height: 400 },
+    };
+    const mask = maskOf(state, view);
+    // Nothing is turned, so the photo is the whole rect.
+    expect(affine.apply(mask.matrix, [0, 0]).map((n) => Math.abs(n) < 1e-9)).toEqual([true, true]);
+    const [x, y] = affine.apply(mask.matrix, [s1.w, s1.h]);
+    expect([x, y].map((n) => Math.round(n * 1e6) / 1e6)).toEqual([mask.width, mask.height]);
+    expect(mask.clip.width).toBeCloseTo(mask.width / 2, 9);
+  });
+
+  it("has a key that stays while the view is moved, zoomed or resized, and changes with the geometry", () => {
+    const state = { ...base, freeAngle: 12, quarterTurns: 1, normalizedCrop: { x: 0.2, y: 0.25, width: 0.55, height: 0.5 } };
+    const keys = new Set();
+    for (const pad of [null, margins]) {
+      const key = maskOf(state, viewOf(state, { pad })).key;
+      expect(key).not.toMatch(/NaN|undefined/);
+      keys.add(key);
+      for (const [scale, x, y] of [[0.5, -900.123, 33.3], [0.317, 40, 25], [1.7, 12.001, -5], [0.1234567, 1 / 3, 2 / 7]]) {
+        expect(maskOf(state, viewOf(state, { scale, x, y, pad })).key).toBe(key);
+      }
+      // Drawn again from a smaller picture of the same photo.
+      const small = { ...state, s1: { w: 800, h: 500 } };
+      expect(depthMaskForView({ frames: framesOf(small), view: viewOf(small, { scale: 1, pad: pad && Object.fromEntries(Object.entries(pad).map(([side, n]) => [side, n / 2])) }), field }).key).toBe(key);
+    }
+    for (const change of [
+      { freeAngle: 12.1 }, { quarterTurns: 3 }, { flipX: true }, { flipY: true }, { quarterTurns: 0 },
+      { normalizedCrop: { ...state.normalizedCrop, x: 0.201 } },
+    ]) keys.add(maskOf({ ...state, ...change }).key);
+    keys.add(maskOf(state, viewOf(state, { pad: { ...margins, left: 61 } })).key);
+    keys.add(depthMaskForView({ frames: framesOf(state), view: viewOf(state), field, maxEdge: 300 }).key);
+    expect(keys.size).toBe(2 + 6 + 1 + 1);
+  });
+
+  it("keeps its size where half a px is left over, zoomed to any size", () => {
+    const state = { ...base, s1: { w: 2048, h: 1281 } }; // 1024 × 640.5
+    const keys = new Set();
+    for (let i = 1; i <= 500; i += 1) keys.add(maskOf(state, viewOf(state, { scale: i / 701, x: i / 3, y: i / 7 })).key);
+    expect(keys.size).toBe(1);
+  });
+
+  it("tells a margin from the photo it took the place of", () => {
+    const cropped = { ...base, normalizedCrop: { x: 0, y: 0, width: 0.75, height: 1 } };
+    const bordered = maskOf(cropped, viewOf(cropped, { pad: { top: 0, right: 400, bottom: 0, left: 0 } }));
+    const whole = maskOf(base);
+    expect([bordered.width, bordered.height]).toEqual([whole.width, whole.height]);
+    bordered.matrix.forEach((n, i) => expect(n).toBeCloseTo(whole.matrix[i], 9));
+    expect(bordered.key).not.toBe(whole.key);
+  });
+
+  it("tells two crops of a big photo apart that are half a mask px from each other", () => {
+    const big = { ...base, s1: { w: 11648, h: 8736 }, normalizedCrop: { x: 0.1, y: 0.1, width: 0.5, height: 0.5 } };
+    const moved = { ...big, normalizedCrop: { ...big.normalizedCrop, x: 0.1 + 0.25 / 1024 } };
+    expect(maskOf(big).key).not.toBe(maskOf(moved).key);
+  });
+
+  it("makes what the save makes: the same mask at the mask's size", () => {
+    const quads = makeField(64, 64, (u, v) => QUADRANTS[quadrant(u, v)]);
+    const state = { ...base, quarterTurns: 1, flipX: true, freeAngle: 12.5, normalizedCrop: { x: 0.25, y: 0.3, width: 0.5, height: 0.4 } };
+    const view = viewOf(state, { pad: margins });
+    const mask = depthMaskForView({ frames: framesOf(state), view, field: quads, maxEdge: 110 });
+    const occlusion = buildDepthOcclusion(quads, Z, FEATHER);
+    const shown = projectDepthMask(occlusion, mask.placement, mask.matrix, mask, mask.clip);
+    expect(checkQuadrants(shown, mask.clip, state, "preview").every((n) => n >= 20)).toBe(true);
+    const saved = projectDepthMask(
+      occlusion, depthPlacement(quads, s1), depthMatrixForOutput({ frames: framesOf(state), contentRect: mask.clip }), mask, mask.clip,
+    );
+    expect(saved.pixels).toEqual(shown.pixels);
+  });
+});
+
+describe("drawDepthField", () => {
+  it("draws the field where the masks have it: on the turned photo, the debug map's basis", () => {
+    const s1 = { w: 1600, h: 1000 };
+    for (const [fw, fh] of FIELD_SIZES) {
+      const field = makeField(fw, fh, (u, v) => QUADRANTS[quadrant(u, v)]);
+      for (const orient of ORIENTS) {
+        // The crop and the angle are not in it: the map is in the box that turns.
+        const state = { s1, ...orient, freeAngle: 12, normalizedCrop: CROPS[1] };
+        const frames = framesOf(state);
+        const k = 0.06;
+        const map = new SoftCanvas(frames.s2.w * k, frames.s2.h * k);
+        const ctx = map.getContext("2d");
+        drawDepthField(ctx, field, depthPlacement(field, s1), affine.mul(affine.scale(k), frames.M("S1", "S2")));
+        for (let y = 1; y < map.height - 1; y += 1) {
+          for (let x = 1; x < map.width - 1; x += 1) {
+            const [u, v] = photoPoint((x + 0.5) / k, (y + 0.5) / k, { s1, ...orient, normalizedCrop: CROPS[0] });
+            if (Math.abs(u - 0.5) < 0.03 || Math.abs(v - 0.5) < 0.03) continue;
+            const depth = QUADRANTS[quadrant(u, v)];
+            const at = map.at(x, y);
+            if (Math.abs(at[0] - depth) > 1 || at[3] !== 255) throw new Error(`${JSON.stringify(orient)} ${x},${y}: ${at}, not ${depth}`);
+          }
+        }
+        expect(ctx.matrix).toEqual([1, 0, 0, 1, 0, 0]);
+      }
+    }
+  });
+});
