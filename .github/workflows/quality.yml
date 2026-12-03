@@ -13,17 +13,15 @@ concurrency:
 
 jobs:
   probe:
-    name: probe ${{ matrix.n }}
+    name: probe ${{ matrix.mode }}
     runs-on: macos-15
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        n: [1, 3] # 1: the fix (#439); 3: without it, encoding on the main thread as before #384
+        mode: [worker, noanim, main] # all with #439's thumbnails; noanim: and no CSS animation; main: and the main-thread encode
     steps:
       - uses: actions/checkout@v4
-      - if: matrix.n == 3
-        run: git fetch -q --depth=1 origin 6cfee31c91c43c09e6834016d06dd18d67fb02e4 && git checkout FETCH_HEAD -- apps/desktop/src || (git fetch -q --unshallow origin && git checkout 6cfee31c91c43c09e6834016d06dd18d67fb02e4 -- apps/desktop/src)
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -54,7 +52,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - run: npm run build:native --prefix apps/desktop
-      - run: npm run build --prefix apps/desktop
+      - run: cd apps/desktop && npx vite build --minify false
       - name: Loop
         working-directory: apps/desktop
         run: |
@@ -63,7 +61,7 @@ jobs:
           end=$((SECONDS + 2700)); i=0; hung=0
           while [ $SECONDS -lt $end ]; do
             i=$((i + 1))
-            PROBE_MAIN=${{ matrix.n == 3 && 1 || 0 }} PROBE_RUN=$i PROBE_DIR="$P" npx playwright test e2e/20-frame.spec.js e2e/55-personal-logos.spec.js --timeout=250000 -g "ORIGINAL resolution|import; one colour|clicked in the Border" > run.log 2>&1 || true
+            PROBE_MODE=${{ matrix.mode }} PROBE_RUN=$i PROBE_DIR="$P" npx playwright test e2e/20-frame.spec.js e2e/55-personal-logos.spec.js --timeout=250000 -g "ORIGINAL resolution|import; one colour|clicked in the Border" > run.log 2>&1 || true
             grep -E "PROBE|[0-9]+ (passed|failed)" run.log | sed "s/^/[$i] /"
             if grep -q "PROBE HANG" run.log; then hung=$((hung + 1)); cp run.log "$P/run-$i.log"; mkdir -p "$P/app-logs-$i"; cp e2e/.artifacts/app-logs/* "$P/app-logs-$i/" || true; [ $hung -ge 12 ] && break; fi
           done
@@ -84,7 +82,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: probe-${{ matrix.n }}
+          name: probe-${{ matrix.mode }}
           path: ${{ runner.temp }}/probe/
           include-hidden-files: true
           retention-days: 7
