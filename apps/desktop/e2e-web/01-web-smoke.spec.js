@@ -132,15 +132,15 @@ test("videos are rejected with a toast instead of silently dropped", async ({ pa
 
 test("sample library uses hosted previews without database storage", async ({ page }) => {
   await page.getByRole("button", { name: "Browse Sample Library" }).click();
-  await expect(card(page, "sample-01")).toBeVisible({ timeout: 60000 });
+  await expect(card(page, "_81A1372")).toBeVisible({ timeout: 60000 });
   await expect(page.getByRole("button", { name: "New Catalog", exact: true })).toHaveCount(0);
-  await expect.poll(() => card(page, "sample-01").evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
-  expect(await card(page, "sample-01").getAttribute("src")).toMatch(/^http/);
+  await expect.poll(() => card(page, "_81A1372").evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
+  expect(await card(page, "_81A1372").getAttribute("src")).toMatch(/^http/);
   expect(await page.evaluate(() => indexedDB.databases())).toEqual([]);
   await page.reload();
   await expect(page.getByRole("button", { name: "Browse Sample Library" })).toBeVisible();
   await page.getByRole("button", { name: "Browse Sample Library" }).click();
-  await expect(card(page, "sample-01")).toBeVisible();
+  await expect(card(page, "_81A1372")).toBeVisible();
 });
 
 
