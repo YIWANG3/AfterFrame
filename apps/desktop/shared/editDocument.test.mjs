@@ -371,6 +371,14 @@ test("today's split may reach past the photo, in the transition only", () => {
     // One of the artboard's may not, in the transition either.
     for (const patch of [{}, { legacy: false }, { auto: true }]) assert.deepEqual(problems(region, inTransition, patch), [off], JSON.stringify([region, patch]));
   }
+  // As far as a photo straightened by 45 degrees has it, and a margin more.
+  for (const [x, w] of [[-0.2071, 1.4142], [-0.5, 0.2], [1.3, 0.2], [-0.5, 2]]) {
+    for (const region of [{ x, w, y: 0, h: 1 }, { x: 0, w: 1, y: x, h: w }]) assert.deepEqual(problems(region, inTransition), [], JSON.stringify(region));
+  }
+  // Not as far as one in pixels.
+  const FAR = [{ x: 310, y: 205, w: 1600, h: 900 }, { x: 0, y: 0, w: 40, h: 1 }, { x: 0, y: 0, w: 1, h: 40 }, { x: 5, y: 0, w: 0.5, h: 1 }, { x: 0, y: 5, w: 1, h: 0.5 },
+    { x: -2, y: 0, w: 2, h: 1 }, { x: 0, y: -2, w: 1, h: 2 }, { x: -1e9, y: 0, w: 1e9, h: 1 }, { x: -0.51, y: 0, w: 1, h: 1 }, { x: 0, y: -0.51, w: 1, h: 1 }, { x: 0.6, y: 0, w: 0.91, h: 1 }, { x: 0, y: 0.6, w: 1, h: 0.91 }];
+  for (const region of FAR) assert.deepEqual(problems(region, inTransition), [off], JSON.stringify(region));
   // It still is four numbers, and has something in it.
   for (const bad of [0, -1, NaN, Infinity, "1", null, undefined]) {
     for (const side of ["w", "h"]) assert.deepEqual(problems({ ...PAST[0], [side]: bad }, inTransition), [off], `${side} ${bad}`);

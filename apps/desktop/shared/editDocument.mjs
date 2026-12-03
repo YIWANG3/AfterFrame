@@ -421,6 +421,11 @@ function hasUnknownToken(bind) {
 // of a layer at the very edge of a crop can be that far off it.
 const ANCHOR_SLACK = 1e-3;
 const REGION_SLACK = 1e-9;
+// How far past the photo today's split region may reach. It is the region turned, by
+// 45° at most, that lies inside (splitMath.normalizeSplitRect), so the upright one
+// reaches (√2 − 1) / 2 of the photo past an edge, 0.21, and little more on one of a
+// few pixels. Half is past that, and far from a region in pixels.
+const LEGACY_REGION_SLACK = 0.5;
 
 // As big as anything the layout reads may be, and as small as what it divides by:
 // past that its own numbers would be infinite, or nothing.
@@ -442,7 +447,7 @@ const isRatio = (value) => isPair(value)
  * @param {object} options
  *   transition: allow what is only in memory while the editor moves over to
  *     documents (section 3.13): `legacyFrame`, anchors off the photo, slices
- *     that are still today's split, whose region may reach past the photo.
+ *     that are still today's split, whose region may reach some way past the photo.
  *   forWrite: also refuse what this app does not draw, the registered kinds
  *     included (the codes are normalizeDoc's reasons), and numbers JSON has no
  *     word for.
@@ -671,8 +676,8 @@ function isLegacyFrame(frame) {
   return frame === null || (isPlain(frame) && Array.isArray(frame.order) && Array.isArray(frame.layers) && frame.layers.every(isPlain));
 }
 
-// The photos these instances' slots hold, by id.
-function slotTargets(instances) {
+/** The photos these instances' slots hold, by id. */
+export function slotTargets(instances) {
   return new Set(instances.flatMap((node) => [...slotsOf(node)].map(([, id]) => id)));
 }
 
@@ -713,13 +718,10 @@ function checkSlices(slices, path, { transition, add }) {
     if (!slices.auto && !slices.legacy) add(`${path}.region`, "slices-region");
     return;
   }
-  // Today's region is upright, and on a straightened photo it is the region turned
-  // that lies inside (splitMath.normalizeSplitRect): the upright one may reach past
-  // the edges. The turned one is not checked either, as the split tool fits a
-  // region to another angle only when it is next opened.
-  const anywhere = transition && slices.legacy;
-  const inside = (start, length) => isNumber(start) && isPositive(length)
-    && (anywhere || (start >= -REGION_SLACK && start + length <= 1 + REGION_SLACK));
+  // Whether today's region lies inside once it is turned is not checked: the split
+  // tool fits a region to another angle only when it is next opened.
+  const slack = transition && slices.legacy ? LEGACY_REGION_SLACK : REGION_SLACK;
+  const inside = (start, length) => isNumber(start) && isPositive(length) && start >= -slack && start + length <= 1 + slack;
   if (!inside(region.x, region.w) || !inside(region.y, region.h)) add(`${path}.region`, "slices-region");
 }
 

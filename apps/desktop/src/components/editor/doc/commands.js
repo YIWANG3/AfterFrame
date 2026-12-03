@@ -10,14 +10,16 @@
 // has the frame's layers among them. legacyFromDoc reads the second and docEquals
 // sees both, so a command that changes one changes the other with it.
 
-import { findNode, isSoundId, valueEquals } from "../../../../shared/editDocument.mjs";
+import { findNode, isSoundId, slotTargets, valueEquals, walkNodes } from "../../../../shared/editDocument.mjs";
 
 export const boardOf = (doc) => doc.artboards[0];
 
-/** The photo the artboard hugs. */
+/** The photo the artboard hugs. An artboard of a fixed size may have none. */
 export function photoOf(doc) {
   const { driver, children } = boardOf(doc);
-  return children.find((node) => node.id === driver);
+  const photo = children.find((node) => node.id === driver);
+  if (!photo) throw new RangeError("The artboard has no photo to hug");
+  return photo;
 }
 
 // ── Sharing what stays ───────────────────────────────────────────────────────
@@ -39,6 +41,22 @@ function patched(object, patch, same = Object.is) {
   return next;
 }
 
+// What a node, or the artboard, is and what is in it are not fields to set: the
+// commands for nodes keep today's order with the children.
+const FIXED = ["id", "type", "children"];
+
+// A node, or the artboard, with these fields.
+function withFields(node, fields, same) {
+  const fixed = FIXED.find((key) => key in fields && !same(node[key], fields[key]));
+  if (fixed) throw new RangeError(`Not a field to set: ${fixed}`);
+  return patched(node, fields, same);
+}
+
+function withBoard(doc, next) {
+  const board = boardOf(doc);
+  return next === board ? doc : { ...doc, artboards: doc.artboards.map((item) => (item === board ? next : item)) };
+}
+
 // `doc` with what `edit` makes of one node; null takes it away.
 function editNode(doc, id, edit) {
   const below = (holder) => {
@@ -48,11 +66,12 @@ function editNode(doc, id, edit) {
     });
     return patched(holder, { children: sameItems(holder.children, nodes.filter((node) => node !== null)) });
   };
-  return patchBoard(doc, below(boardOf(doc)));
+  return withBoard(doc, below(boardOf(doc)));
 }
 
+// In the artboard editNode goes through.
 function nodeOf(doc, id) {
-  const found = findNode(doc, id);
+  const found = findNode({ artboards: [boardOf(doc)] }, id);
   if (!found) throw new RangeError(`No such node: ${id}`);
   return found.node;
 }
@@ -61,15 +80,13 @@ function nodeOf(doc, id) {
 
 /** The artboard, or the photo, with the members of `patch` (size, fill, style,
  *  masks …), compared by identity: to keep a slot's object, pass that object. Not
- *  for `children`: the commands for nodes keep today's order with them. */
+ *  for `id`, `type` and `children`. */
 export function patchBoard(doc, patch) {
-  const board = boardOf(doc);
-  const next = patched(board, patch);
-  return next === board ? doc : { ...doc, artboards: doc.artboards.map((item) => (item === board ? next : item)) };
+  return withBoard(doc, withFields(boardOf(doc), patch, Object.is));
 }
 
 export function patchPhoto(doc, patch) {
-  return editNode(doc, boardOf(doc).driver, (photo) => patched(photo, patch));
+  return editNode(doc, photoOf(doc).id, (photo) => withFields(photo, patch, Object.is));
 }
 
 /**
@@ -78,9 +95,10 @@ export function patchPhoto(doc, patch) {
  *   the photo, in the same step. Without it they stay at their points of the photo
  */
 export function setGeometry(doc, geometry, rebase = (node) => node) {
-  const { geometry: before, children } = photoOf(doc);
+  const { id, geometry: before, children } = photoOf(doc);
   if (valueEquals(before, geometry)) return doc;
-  return patchPhoto(doc, { geometry, children: sameItems(children, children.map((node) => rebase(node))) });
+  const moved = sameItems(children, children.map((node) => rebase(node)));
+  return editNode(doc, id, (photo) => ({ ...photo, geometry, children: moved }));
 }
 
 // ── Today's order ────────────────────────────────────────────────────────────
@@ -109,14 +127,24 @@ function isPermutation(ids, of) {
 
 // ── Nodes ────────────────────────────────────────────────────────────────────
 
+// Any node's, a frame layer's, and what starts as an instance's do, which what it
+// resolves to is called by ("frame/model").
+function isTaken(doc, id) {
+  let taken = !!boardOf(doc).legacyFrame?.layers.some((layer) => layer.id === id);
+  walkNodes(doc, (node) => { taken ||= node.id === id || (node.type === "instance" && id.startsWith(`${node.id}/`)); });
+  return taken;
+}
+
+const ATTACHABLE = ["image", "text", "shape"];
+
 /** Attaches a node to a photo as its child `index`, by default the last. In
  *  `legacyFrame.order` it comes right after the child before it, or else right
  *  before the one after it. */
 export function addAttached(doc, { layerId, node, index = null }) {
   const { type, children: before } = nodeOf(doc, layerId);
   if (type !== "image" || !Array.isArray(before)) throw new RangeError(`Nothing is attached to ${layerId}`);
-  const taken = findNode(doc, node.id) || boardOf(doc).legacyFrame?.layers.some(({ id }) => id === node.id);
-  if (!isSoundId(node.id) || taken) throw new RangeError(`Not an id of its own: ${node.id}`);
+  if (!ATTACHABLE.includes(node.type) || node.children !== undefined) throw new RangeError(`Not a node to attach: ${node.type}`);
+  if (!isSoundId(node.id) || isTaken(doc, node.id)) throw new RangeError(`Not an id of its own: ${node.id}`);
   const at = index ?? before.length;
   if (!Number.isInteger(at) || at < 0 || at > before.length) throw new RangeError(`No such place among the children: ${at}`);
 
@@ -130,32 +158,39 @@ export function addAttached(doc, { layerId, node, index = null }) {
   return withOrder(next, [...order.slice(0, place), node.id, ...order.slice(place)]);
 }
 
-/** Takes a node away, with what is in it. */
+// What an artboard refers to: its photo, what it hugs, and what its instances show.
+function referredTo(board) {
+  const instances = [];
+  walkNodes({ artboards: [board] }, (node) => { if (node.type === "instance") instances.push(node); });
+  return [board.driver, board.size.mode === "hug" ? board.size.target : null, ...slotTargets(instances)];
+}
+
+/** Takes a node away, with what is in it. What refers to one of them is changed
+ *  first: the size that hugs an instance, the slot that shows a photo. The photos an
+ *  instance showed stay, for the caller to place or to take away. */
 export function removeNode(doc, id) {
-  nodeOf(doc, id);
-  if (id === boardOf(doc).driver) throw new RangeError("An artboard is not without its photo");
+  const gone = new Set([id]);
+  walkNodes({ artboards: [nodeOf(doc, id)] }, (node) => gone.add(node.id));
+  const inUse = referredTo(boardOf(doc)).find((of) => gone.has(of));
+  if (inUse !== undefined) throw new RangeError(`Still in use: ${inUse}`);
   const next = editNode(doc, id, () => null);
   const { legacyFrame } = boardOf(doc);
   return legacyFrame ? withOrder(next, legacyFrame.order.filter((item) => item !== id)) : next;
 }
 
-// What a node is, and what is in it, is for the other commands.
-const NOT_FIELDS = ["id", "type", "children"];
-
 /** Sets fields of a node; undefined takes one away. They are compared by value:
  *  an equal one stays the object it was. */
 export function setNodeFields(doc, id, fields) {
-  const node = nodeOf(doc, id);
-  const fixed = NOT_FIELDS.find((key) => key in fields && !valueEquals(node[key], fields[key]));
-  if (fixed) throw new RangeError(`Not a field of a node: ${fixed}`);
-  return editNode(doc, id, (it) => patched(it, fields, valueEquals));
+  nodeOf(doc, id);
+  return editNode(doc, id, (node) => withFields(node, fields, valueEquals));
 }
 
 /**
  * Puts a node's children in another order.
  * @param {string[]} ids    of all of them
  * @param {string[]} order  of all of today's layers, the frame's among them, for
- *   `legacyFrame.order`. Without it the frame's keep their places in it
+ *   `legacyFrame.order`. Without it the frame's keep their places in it, and a
+ *   stored order that reads as this one is left as it is
  */
 export function reorderChildren(doc, parentId, ids, order = null) {
   const children = nodeOf(doc, parentId).children ?? [];
@@ -168,12 +203,12 @@ export function reorderChildren(doc, parentId, ids, order = null) {
     return next;
   }
   const all = orderOf(doc);
+  const reads = (layers) => layers.filter((id) => byId.has(id)).every((id, i) => id === ids[i]);
   if (order) {
-    const attached = order.filter((id) => byId.has(id));
-    if (!isPermutation(order, all) || attached.some((id, i) => id !== ids[i])) throw new RangeError("Not an order of these layers");
+    if (!isPermutation(order, all) || !reads(order)) throw new RangeError("Not an order of these layers");
     return withOrder(next, order);
   }
-  if (next === doc) return doc;
+  if (next === doc && reads(all)) return doc;
   const left = [...ids];
   return withOrder(next, all.map((id) => (byId.has(id) ? left.shift() : id)));
 }
