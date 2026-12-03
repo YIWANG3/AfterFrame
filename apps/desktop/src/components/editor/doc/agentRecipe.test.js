@@ -3,7 +3,8 @@ import { validateDoc } from "../../../../shared/editDocument.mjs";
 import { d4FromLegacy, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { normalizeScrim } from "../render/canvasHelpers";
 import { docFromAgentRecipe } from "./agentRecipe";
-import { legacyFromAttached, legacyFromDoc } from "./legacy";
+import { legacyFromDoc } from "./legacy";
+import { legacyFromAttached } from "./legacyLayers";
 
 // Today's handler, up to the save: what it would draw.
 const bridge = vi.hoisted(() => ({ request: null, saved: null, reply: null }));

@@ -3,7 +3,7 @@
 // measured at, whatever the photo's.
 
 import { affine } from "../../../../shared/editGeometry.mjs";
-import { extent, placeAxis, textBox } from "../frameUserTemplates";
+import { extent, pinAxis, placeAxis, textBox } from "../frameUserTemplates";
 
 export const PX_PER_R = 1920;
 
@@ -23,6 +23,16 @@ export function placedCentre({ place, rotation }, { w, h }, parent) {
   return {
     x: parent.x + placeAxis(place?.h, ew / 2, parent.w, 1),
     y: parent.y + placeAxis(place?.v, eh / 2, parent.h, 1),
+  };
+}
+
+/** And back: the pins that keep a node w × h where it is, to the edges it is nearest. */
+export function pinsAt({ x, y }, { w, h }, rotation, parent) {
+  const { ew, eh } = extent(w, h, rotation);
+  return {
+    h: pinAxis(x - parent.x, ew / 2, parent.w, 1, ["left", "right"]),
+    v: pinAxis(y - parent.y, eh / 2, parent.h, 1, ["top", "bottom"]),
+    of: "parent",
   };
 }
 

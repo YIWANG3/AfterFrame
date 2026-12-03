@@ -7,7 +7,8 @@ import { formatExif, resolveTokens } from "../render/frameRender";
 import { BASE_STATE, stateEquals } from "../state/editorStateModel";
 import { layersEqual } from "../state/useEditorHistory";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
-import { attachedFromLegacy, docFromLegacy, legacyFromAttached, legacyFromDoc, rebaseAttached } from "./legacy";
+import { docFromLegacy, legacyFromDoc } from "./legacy";
+import { attachedFromLegacy, legacyFromAttached, rebaseAttached } from "./legacyLayers";
 
 const S1 = { w: 6000, h: 4000 };
 const SHA = "3f9c0e6a51d27b8894c3fe20ad517c96b0e4d2f1";

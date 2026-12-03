@@ -6,7 +6,7 @@ import {
 import { resolveCanvasPad } from "../imageMath";
 import { scaledSizes } from "../layerSizeFields";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
-import { attachedFromLegacy } from "./legacy";
+import { attachedFromLegacy } from "./legacyLayers";
 import { projectAttached } from "./projectLayers";
 
 const S1 = { w: 6000, h: 4000 };

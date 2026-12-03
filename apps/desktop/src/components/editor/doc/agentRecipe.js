@@ -6,13 +6,12 @@
 // The layers are built there and here alike, until handleEdit draws a document
 // (agentRecipe.test.js keeps the two the same).
 
-import { createImageLayer, createShapeLayer, createTextLayer } from "../../../../shared/editDocument.mjs";
+import { createShapeLayer } from "../../../../shared/editDocument.mjs";
 import { cropFits, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
-import { outputGeometry, templateFromLayers } from "../frameUserTemplates";
 import { hasPad } from "../imageMath";
 import { normalizeScrim } from "../render/canvasHelpers";
 import { createDefaultLayer, createStickerLayer, FONT_OPTIONS } from "../textState";
-import { attachedFromLegacy, contentPoint } from "./legacy";
+import { attachedFromLegacy, isOnPhoto, placedFromLegacy } from "./legacyLayers";
 import { photoDoc } from "./photoDoc";
 
 /**
@@ -39,24 +38,16 @@ export function docFromAgentRecipe({ geometry = {}, canvas = {}, layers = [] }, 
     normalizedCrop,
   });
   const frames = makeFrames(given, { s1 });
-  const { s2, s3 } = frames;
   const margin = (edge) => Number(canvas.pad?.[edge]) || 0;
   const pad = { top: margin("top"), right: margin("right"), bottom: margin("bottom"), left: margin("left") };
-  const geom = outputGeometry({ fullW: s2.w, fullH: s2.h, crop: normalizedCrop, pad });
+  const hasMargins = hasPad(pad);
 
-  // On the photo, or on the artboard around it: a layer belongs to what its
-  // centre is on. Without margins there is no "around": it is the photo's, cut
-  // off by its edge, unless its centre is not on the photo at all.
   const attached = [];
   const placed = [];
   layers.forEach((spec, i) => {
     const layer = layerFromSpec(spec, `layer-${i}`, stickerSize);
-    const [x, y] = contentPoint(layer, frames);
-    const inContent = x >= 0 && x <= s3.w && y >= 0 && y <= s3.h;
-    const node = attachedFromLegacy(layer, frames, { blobs });
-    const onPhoto = [node.anchor.u, node.anchor.v].every((value) => value >= 0 && value <= 1);
-    if (inContent || (!hasPad(pad) && onPhoto)) attached.push(node);
-    else placed.push(placedFrom(node, layer, { geom, measure }));
+    if (isOnPhoto(layer, frames, { hasMargins })) attached.push(attachedFromLegacy(layer, frames, { blobs }));
+    else placed.push(placedFromLegacy(layer, frames, boardAround(frames, pad), { measure, blobs }));
   });
 
   return photoDoc({
@@ -65,14 +56,14 @@ export function docFromAgentRecipe({ geometry = {}, canvas = {}, layers = [] }, 
     photo: {
       // An agent's crop may leave the photo, and a free angle with no crop does
       // (the photo's own size, its corners empty).
-      geometry: { ...given, overflow: !cropFits(given, s2) },
+      geometry: { ...given, overflow: !cropFits(given, frames.s2) },
       children: canvas.scrim ? [scrimFrom(canvas.scrim), ...attached] : attached,
     },
     size: { pad },
     artboard: {
       // Only margins have a background: without them, what the photo does not
       // cover (a free angle's corners, a transparent picture) is empty.
-      fill: hasPad(pad) ? { kind: "solid", color: canvas.bg ? String(canvas.bg) : "#ffffff" } : null,
+      fill: hasMargins ? { kind: "solid", color: canvas.bg ? String(canvas.bg) : "#ffffff" } : null,
       children: placed,
     },
   });
@@ -81,17 +72,10 @@ export function docFromAgentRecipe({ geometry = {}, canvas = {}, layers = [] }, 
 // Under every layer, as the save draws it.
 const scrimFrom = (scrim) => createShapeLayer({ id: "scrim", ...normalizeScrim(scrim) });
 
-// On the artboard: pinned to the edges it is nearest, its sizes in short edges
-// (R), by the rule a saved template pins its layers by.
-function placedFrom({ anchor: _anchor, occlusion: _occlusion, scale: _scale, ...node }, layer, { geom, measure }) {
-  // A template only keeps a sticker it can find again; where it is does not matter here.
-  const { template } = templateFromLayers({ layers: [{ ...layer, stickerPath: null }], geom, measure });
-  const [{ pin, sizeS, heightS }] = template.layers;
-  const sizes = Object.fromEntries(Object.entries(sizeS).map(([field, inShorts]) => [field, inShorts * 1920]));
-  const place = { ...pin, of: "parent" };
-  return node.type === "image"
-    ? createImageLayer({ ...node, ...sizes, place, height: heightS })
-    : createTextLayer({ ...node, ...sizes, place });
+// The artboard a photo has with its margins, and the content on it, in R.
+function boardAround({ s3 }, pad) {
+  const short = Math.min(s3.w, s3.h);
+  return { w: s3.w / short + pad.left + pad.right, h: s3.h / short + pad.top + pad.bottom, left: pad.left, top: pad.top };
 }
 
 // The v1 layer handleEdit builds, with an id of its own place in the list.

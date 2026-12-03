@@ -102,7 +102,7 @@ export function extent(w, h, rotation) {
 }
 
 // Which edge a span sits nearest, and how far from it in short edges.
-function pinAxis(center, half, length, short, [start, end]) {
+export function pinAxis(center, half, length, short, [start, end]) {
   if (Math.abs(center - length / 2) <= CENTERED * length) return { edge: "center", d: (center - length / 2) / short };
   const fromStart = center - half;
   const fromEnd = length - (center + half);

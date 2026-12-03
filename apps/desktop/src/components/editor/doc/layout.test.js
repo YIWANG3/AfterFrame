@@ -17,7 +17,7 @@ import { builtinCanvas, builtinPresetLayers, userPresetLayers } from "../state/p
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { componentFromBuiltin, componentFromUserTemplate, componentId } from "./components";
 import { layoutKey, needsResources, resolveArtboard, resolveInstance } from "./layout";
-import { legacyFromAttached } from "./legacy";
+import { legacyFromAttached } from "./legacyLayers";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
 
 const registry = buildLogoRegistry(logos);

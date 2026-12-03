@@ -22,8 +22,8 @@ import { withMockupFor } from "../render/mockupRender";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { boundWords, exifOf, inFont, logoImage, logoNeed, naturalSize, profileOf } from "./bindings";
 import { PX_PER_R, nodeSize, placedCentre } from "./boxes";
-import { logoPicture, logoRefOfPicture, pictureFromLegacy } from "./legacy";
 import { scaledNodeSizes } from "./nodeSizes";
+import { logoPicture, logoRefOfPicture, pictureFromLegacy } from "./pictures";
 
 const RESOLVERS = { [BUILTIN_FRAME_FORMAT]: resolveBuiltin, [USER_FRAME_FORMAT]: resolveUser };
 const BANDS = ["top", "right", "bottom", "left"];

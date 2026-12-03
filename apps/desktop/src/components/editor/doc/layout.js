@@ -14,7 +14,7 @@ import { mockupBodyPad, mockupLayout, mockupOutputScale } from "../render/mockup
 import { isPersonalLogoRef, personalLogoKey } from "../render/personalLogos";
 import { boundWords, exifOf, inFont, logoImage, logoNeed, naturalSize } from "./bindings";
 import { boxAbout, boxOf, boxOfRect, nodeSize, placedCentre } from "./boxes";
-import { logoRefOfPicture } from "./legacy";
+import { logoRefOfPicture } from "./pictures";
 import { projectAttached } from "./projectLayers";
 import { instanceNeeds, resolveInstance } from "./resolveInstance";
 
