@@ -122,6 +122,27 @@ describe("shortcut bindings", () => {
     expect(findConflicts("KeyP", "app.shortcuts", {}, "darwin")).toEqual(["flag.pick"]);
   });
 
+  it("Move to Trash's default keys give way to keys the user gave another action", () => {
+    const scopes = ["global", "library", "gallery"];
+    expect(matchBinding("Shift+Backspace", scopes, {}, "darwin")).toEqual({ id: "photo.trash", advance: false });
+    expect(matchBinding("Shift+Delete", ["global", "library", "lightbox"], {}, "win32")).toEqual({ id: "photo.trash", advance: false });
+    // Plain ⌫ and ⌘⌫ stay what they were.
+    expect(matchBinding("Backspace", scopes, {}, "darwin")).toEqual({ id: "photo.delete", advance: false });
+    expect(matchBinding("Mod+Backspace", scopes, {}, "darwin")).toEqual({ id: "photo.deleteRejected", advance: false });
+
+    // The very key, on an action listed after it.
+    const same = { "view.map": ["Shift+Backspace"] };
+    expect(bindingsFor("photo.trash", same, "darwin")).toEqual(["Shift+Delete"]);
+    expect(matchBinding("Shift+Backspace", scopes, same, "darwin")).toEqual({ id: "view.map", advance: false });
+    // Reject on ⌫: ⇧⌫ is "reject and go to the next".
+    const advance = { "flag.reject": ["Backspace"], "photo.delete": ["Delete"] };
+    expect(bindingsFor("photo.trash", advance, "darwin")).toEqual(["Shift+Delete"]);
+    expect(matchBinding("Shift+Backspace", scopes, advance, "darwin")).toEqual({ id: "flag.reject", advance: true });
+    // The editor's keys don't meet it, and keys the user gave it are its own.
+    expect(bindingsFor("photo.trash", { "editor.save": ["Shift+Delete"] }, "darwin")).toEqual(["Shift+Backspace", "Shift+Delete"]);
+    expect(bindingsFor("photo.trash", { ...same, "photo.trash": ["Shift+Backspace"] }, "darwin")).toEqual(["Shift+Backspace"]);
+  });
+
   it("keeps only valid overrides, and an empty list means no keys", () => {
     const clean = sanitizeOverrides({
       "flag.pick": ["Shift+Mod+KeyK", "Mod+KeyK", "Mod+KeyC", "nonsense"],

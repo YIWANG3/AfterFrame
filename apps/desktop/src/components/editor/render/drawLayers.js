@@ -3,7 +3,7 @@
 // (loadLayerFonts, which a caller awaits before drawing, reads document.fonts).
 // Used by both the inline-apply path and the export-to-disk path.
 
-import { drawScrim, hexToRgba } from "./canvasHelpers";
+import { drawScrim, hexToRgba, scratchCanvas } from "./canvasHelpers";
 import { textBgRadius } from "./frameBackdrop";
 import { getBgPadding, applyTextCase } from "../textState";
 import { drawWithShadows, stickerShadows, textShadows } from "./layerShadows";
@@ -62,17 +62,13 @@ function drawStickerLayer(ctx, scale, px, py, canvasWidth, layer, stickerImageCa
   const pad = Math.ceil(outlinePx) + 4;
   const offW = Math.ceil(widthPx + pad * 2);
   const offH = Math.ceil(heightPx + pad * 2);
-  const off = document.createElement("canvas");
-  off.width = offW;
-  off.height = offH;
+  const off = scratchCanvas(ctx, offW, offH);
   const offCtx = off.getContext("2d");
 
   if (outlinePx > 0) {
     // Stamp source img at offsets along a circle to dilate alpha, then tint
     // to outline color via source-in compositing.
-    const maskCanvas = document.createElement("canvas");
-    maskCanvas.width = offW;
-    maskCanvas.height = offH;
+    const maskCanvas = scratchCanvas(ctx, offW, offH);
     const mCtx = maskCanvas.getContext("2d");
     const stamps = 24;
     for (let i = 0; i < stamps; i++) {
@@ -206,9 +202,7 @@ function drawTextLayer(ctx, scale, px, py, layer) {
   const offW = Math.ceil(tw + padX * 2);
   const offH = Math.ceil((lines.length - 1) * lineH + padY * 2);
 
-  const off = document.createElement("canvas");
-  off.width = offW;
-  off.height = offH;
+  const off = scratchCanvas(ctx, offW, offH);
   const offCtx = off.getContext("2d");
   offCtx.font = ctx.font;
   offCtx.textAlign = layer.align;

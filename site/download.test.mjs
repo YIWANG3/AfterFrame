@@ -1,20 +1,13 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import test from "node:test";
 import { BUILDS, MIRROR, assetUrl, mirrorUrl, pickBuild } from "./download.js";
 import { installers, mirrorBase } from "../apps/desktop/scripts/lib/cos.mjs";
 
-test("pickBuild: Windows, Intel Macs, older macOS, and everything else", () => {
-  assert.equal(pickBuild({ platform: "Windows", arch: "x86" }), "x64-setup.exe");
-  assert.equal(pickBuild({ platform: "Windows", arch: "arm" }), "x64-setup.exe");
-  assert.equal(pickBuild({ platform: "macOS", arch: "x86", macVersion: 15 }), "macOS12-Intel.dmg");
-  assert.equal(pickBuild({ platform: "macOS", arch: "arm", macVersion: 13 }), "macOS12-arm64.dmg");
-  assert.equal(pickBuild({ platform: "macOS", arch: "arm", macVersion: 26 }), "arm64.dmg");
-  // Safari tells neither: most Macs are Apple silicon on a current macOS.
-  assert.equal(pickBuild({ platform: "macOS", arch: null, macVersion: null }), "arm64.dmg");
-  assert.equal(pickBuild({ platform: "Linux" }), null);
-  assert.equal(pickBuild({ platform: "Android" }), null);
-  assert.equal(pickBuild({ platform: "other" }), null);
-});
+const pages = ["download.html", "download-zh.html"].map((name) => [
+  name,
+  fs.readFileSync(new URL(name, import.meta.url), "utf8"),
+]);
 
 test("assetUrl takes the exact file, so arm64.dmg never picks macOS12-arm64.dmg", () => {
   const release = {
@@ -31,8 +24,43 @@ test("assetUrl takes the exact file, so arm64.dmg never picks macOS12-arm64.dmg"
   assert.equal(assetUrl(release, "x64-setup.exe"), null);
 });
 
-test("the page's mirror links are the latest/ files the mirror script writes", () => {
+test("the builds are the latest/ files the mirror script writes", () => {
   assert.equal(MIRROR, mirrorBase());
   const written = installers("0.0.0").map((file) => `${mirrorBase()}/${file.latestKey}`);
-  assert.deepEqual(Object.keys(BUILDS).map(mirrorUrl), written);
+  assert.deepEqual(BUILDS.map(mirrorUrl), written);
+});
+
+test("both download pages list every build on GitHub and on the mirror", () => {
+  for (const [name, html] of pages) {
+    for (const build of BUILDS) {
+      assert.ok(html.includes(`data-github="${build}"`), `${name} has a GitHub link for ${build}`);
+      assert.ok(html.includes(`href="${mirrorUrl(build)}"`), `${name} has a mirror link for ${build}`);
+    }
+    assert.ok(html.includes('<script type="module" src="download.js"></script>'), `${name} loads download.js`);
+  }
+});
+
+test("pickBuild: the main button's build, from what the browser says", () => {
+  const cases = [
+    // Chromium on a Mac says the chip and the macOS.
+    [{ os: "mac", architecture: "arm", version: "15.1.0", gpu: "ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)" }, "arm64.dmg"],
+    [{ os: "mac", architecture: "arm", version: "13.6.0" }, "macOS12-arm64.dmg"],
+    [{ os: "mac", architecture: "x86", version: "14.0.0", gpu: "ANGLE (Intel Inc., Intel(R) Iris(TM) Plus Graphics 640)" }, "macOS12-Intel.dmg"],
+    // Intel Chrome under Rosetta says x86; the GPU says what the Mac is.
+    [{ os: "mac", architecture: "x86", version: "14.5.0", gpu: "ANGLE (Apple, ANGLE Metal Renderer: Apple M1)" }, "arm64.dmg"],
+    // Firefox says the GPU only; Safari neither.
+    [{ os: "mac", gpu: "Intel(R) HD Graphics 400, or similar" }, "macOS12-Intel.dmg"],
+    [{ os: "mac", gpu: "Apple M1, or similar" }, "arm64.dmg"],
+    [{ os: "mac", gpu: "Apple GPU" }, "arm64.dmg"],
+    [{ os: "windows" }, "x64-setup.exe"],
+    [{ os: "other" }, "arm64.dmg"],
+  ];
+  for (const [computer, build] of cases) assert.equal(pickBuild(computer), build, JSON.stringify(computer));
+});
+
+test("both download pages have the main button and a row per build", () => {
+  for (const [name, html] of pages) {
+    for (const part of ['data-main="github"', 'data-main="mirror"', "data-main-label", "data-main-for"]) assert.ok(html.includes(part), `${name}: ${part}`);
+    assert.deepEqual([...html.matchAll(/data-build="([^"]+)"/g)].map((match) => match[1]), BUILDS, name);
+  }
 });

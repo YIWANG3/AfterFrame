@@ -8,7 +8,40 @@ on:
 permissions:
   contents: read
 
+# A push to a pull request cancels the run of the commit before it, whose
+# result nobody needs: GitHub gives the account five Macs in all, and the rest
+# wait. Every push to main is a group of its own (a shared one would keep only
+# the newest of the runs that wait), so nothing on main is ever cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  changes:
+    # Whether a pull request leaves the app alone: documents, the site,
+    # scripts run by hand (.github/scripts/outside-app.mjs has the list). The
+    # Mac and Windows jobs are left out then; `core` always runs, and so does
+    # everything on main.
+    # It is a job and not a `paths` filter because the checks branch
+    # protection asks for have to report on every pull request.
+    #
+    # No answer means everything runs: the jobs below ask for `outside_app` to
+    # be 'true', and take `!cancelled()` so that this one failing, or being
+    # skipped on main, does not skip them too.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      outside_app: ${{ steps.scope.outputs.outside_app }}
+    steps:
+      # The merge commit and its parents, without the files: names are enough.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          sparse-checkout: .github/scripts
+      - id: scope
+        run: node .github/scripts/outside-app.mjs
+
   core:
     runs-on: ubuntu-latest
     steps:
@@ -54,13 +87,22 @@ jobs:
     # count, in file order, not by time. The check branch protection asks for
     # is `electron-e2e` below, which reports the shards together.
     name: electron-e2e (${{ matrix.shard }}/4)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.outside_app != 'true' }}
     runs-on: macos-15
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
     steps:
+      # Without docs/assets, the site's pictures: 403 of the checkout's 490 MB
+      # (2026-12-02), and no spec or build reads them.
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            /*
+            !/docs/assets/
+          sparse-checkout-cone-mode: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -100,7 +142,20 @@ jobs:
         env:
           # For the script's API fallback: anonymous API calls run out on a shared runner IP.
           GITHUB_TOKEN: ${{ github.token }}
+      # The Swift and Objective-C helpers take 45 s to compile, the same in
+      # every shard. Kept by what goes into them: the sources, the build script
+      # (with mac-builds.cjs, which it reads), the Node-API headers and Xcode.
+      - name: Read the Xcode build
+        id: xcode
+        run: echo "build=$(plutil -extract ProductBuildVersion raw /Applications/Xcode.app/Contents/version.plist)" >> "$GITHUB_OUTPUT"
+      - name: Cache the native tools
+        id: native
+        uses: actions/cache@v4
+        with:
+          path: apps/desktop/native/bin
+          key: native-bin-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.xcode.outputs.build }}-${{ hashFiles('apps/desktop/native/*.swift', 'apps/desktop/native/*.mm', 'apps/desktop/native/*.h', 'apps/desktop/scripts/build-native.sh', 'apps/desktop/mac-builds.cjs', 'apps/desktop/node_modules/node-api-headers/package.json') }}
       - name: Build native tools
+        if: steps.native.outputs.cache-hit != 'true'
         run: npm run build:native --prefix apps/desktop
       # The depth model for 07-depth (scripts/fetch-models.mjs), from the
       # `models` release: it isn't committed. Only depth: the face model is
@@ -141,21 +196,31 @@ jobs:
           retention-days: 7
 
   electron-e2e:
-    # The required check: green only when every shard above passed.
+    # The required check: green only when every shard above passed, or when
+    # the shards were left out because `changes` said outside the app. A
+    # shard that failed or was cancelled, or shards skipped for any other
+    # reason, make it red; always(), because a skipped check counts as passed.
     if: always()
-    needs: electron-e2e-shard
+    needs: [changes, electron-e2e-shard]
     runs-on: ubuntu-latest
     steps:
       - name: Every shard passed
-        run: test "${{ needs.electron-e2e-shard.result }}" = success
+        env:
+          RESULT: ${{ needs.electron-e2e-shard.result }}
+          OUTSIDE_APP: ${{ needs.changes.result == 'success' && needs.changes.outputs.outside_app == 'true' }}
+        run: |
+          echo "shards: $RESULT, outside the app: $OUTSIDE_APP"
+          test "$RESULT" = success || { test "$RESULT" = skipped && test "$OUTSIDE_APP" = true; }
 
-  windows:
+  windows-checks:
     # The unit suites, lint and the build on Windows (docs/windows-support-plan.md).
-    # Informational for now: it reports and doesn't gate merges. Each check
-    # runs even when one before it failed, so one red suite doesn't hide the
-    # others. The Electron E2E on Windows is the windows-e2e job below.
+    # Each check runs even when one before it failed, so one red suite doesn't
+    # hide the others. The check branch protection asks for is `windows` below;
+    # the Electron E2E on Windows is the windows-e2e-shard job. Not
+    # continue-on-error: `windows` would read a failure here as a success.
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.outside_app != 'true' }}
     runs-on: windows-latest
-    continue-on-error: true
     timeout-minutes: 30
     env:
       PYTHONUTF8: "1"
@@ -227,6 +292,21 @@ jobs:
           FFMPEG_PATH: ${{ github.workspace }}\apps\desktop\native\ffmpeg
         run: python -m unittest discover -s tests
 
+  windows:
+    # As electron-e2e above, for the one job: it reports on a pull request
+    # whose Windows jobs were left out.
+    if: always()
+    needs: [changes, windows-checks]
+    runs-on: ubuntu-latest
+    steps:
+      - name: The Windows checks passed
+        env:
+          RESULT: ${{ needs.windows-checks.result }}
+          OUTSIDE_APP: ${{ needs.changes.result == 'success' && needs.changes.outputs.outside_app == 'true' }}
+        run: |
+          echo "checks: $RESULT, outside the app: $OUTSIDE_APP"
+          test "$RESULT" = success || { test "$RESULT" = skipped && test "$OUTSIDE_APP" = true; }
+
   windows-e2e-shard:
     # The whole Electron E2E suite on Windows, as electron-e2e runs it on the
     # Mac. Until this job, the specs ran on Windows only by hand on a dev box,
@@ -235,6 +315,8 @@ jobs:
     # suite is in four (about 23 minutes on one runner, 2026-11-30); the check
     # is `windows-e2e` below.
     name: windows-e2e (${{ matrix.shard }}/3)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.outside_app != 'true' }}
     runs-on: windows-latest
     timeout-minutes: 75
     strategy:
@@ -319,9 +401,14 @@ jobs:
     # sits here, where it sat on the single job before: a failure still marks
     # this check red without failing the workflow.
     if: always()
-    needs: windows-e2e-shard
+    needs: [changes, windows-e2e-shard]
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
       - name: Every shard passed
-        run: test "${{ needs.windows-e2e-shard.result }}" = success
+        env:
+          RESULT: ${{ needs.windows-e2e-shard.result }}
+          OUTSIDE_APP: ${{ needs.changes.result == 'success' && needs.changes.outputs.outside_app == 'true' }}
+        run: |
+          echo "shards: $RESULT, outside the app: $OUTSIDE_APP"
+          test "$RESULT" = success || { test "$RESULT" = skipped && test "$OUTSIDE_APP" = true; }

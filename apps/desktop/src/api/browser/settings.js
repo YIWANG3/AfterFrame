@@ -14,6 +14,9 @@ const WATERMARK_KEY = "afterframe.watermarkProfile";
 // Read synchronously at i18n import time. Settings → General persists the
 // choice; first visit follows the browser.
 export function getInitialLocale() {
+  // ?lang= wins: the site's hero demo plays in the page's language.
+  const asked = new URLSearchParams(location.search).get("lang");
+  if (asked === "zh-CN" || asked === "en") return asked;
   try {
     const saved = localStorage.getItem("afterframe.locale");
     if (saved) return saved;

@@ -1,24 +1,11 @@
-@import url("theme.css?v=20261001-lightglow2");
-.hero { padding: 138px 32px 48px; overflow: hidden; text-align: center; background: var(--surface); }
-.hero-copy { max-width: 760px; margin: auto; }
-.hero-copy .eyebrow { color: var(--text); font-size: clamp(24px, 3vw, 36px); font-weight: 600; letter-spacing: -.04em; text-transform: none; margin-bottom: 14px; }
-.hero h1 { font-size: clamp(42px, 5.2vw, 72px); }
-.hero-copy > p:not(.eyebrow) { max-width: 590px; margin: 22px auto 0; font-size: 17px; line-height: 1.65; color: var(--muted); }
-.hero .actions { justify-content: center; }
-.hero-screen { max-width: 1392px; margin: 54px auto 0; }
-.hero dl { display: none; }
-.closing { padding: 120px 24px; text-align: center; }
-.closing > img { border-radius: 18px; width: 64px; height: 64px; }
-.closing .eyebrow { margin-top: 26px; }
-.closing h2 { margin-bottom: 32px; }
-@media (max-width: 800px) {
-  .hero { padding: 112px 20px 32px; }
-  .hero-copy > p:not(.eyebrow) { font-size: 15px; }
-  .hero-screen { margin-top: 36px; }
-  .closing { padding: 88px 24px; }
-}
+@import url("theme.css?v=20261204-icons");
+/* One column for the whole page, and in it the words on the left (5) and the
+   demo beside them (7): the header's content, every headline and every window
+   start and end on the same lines. */
+:root { --column: min(1408px, 100% - 64px); --split: minmax(0, 4.6fr) minmax(0, 7.4fr); --split-gap: clamp(40px, 4vw, 64px); }
+header { inset-inline: 0; width: calc(var(--column) + 28px); max-width: none; padding-inline: 14px; }
 
-/* Neon light stays behind the content; screenshots preserve their own colors. */
+/* The hero and the closing keep their own ground under the gradients. */
 .hero, .closing {
   --text: #f5f3ee;
   --muted: #a8a8af;
@@ -28,76 +15,50 @@
   --fill-hover: #29292e;
   position: relative;
   isolation: isolate;
+  overflow: hidden;
   background: var(--bg);
   color: var(--text);
 }
-/* Carry the dark masthead into the active page theme beneath the product view. */
-.hero { background: var(--bg); }
+/* Light has its own native white-ground neon render and pale spectrum. */
+[data-theme="light"] :is(.hero, .closing) {
+  --text: #1d1d1f; --muted: #66666e; --primary-ink: #fff; --primary-hover: #39393e;
+  --fill: #e9e9ed; --fill-hover: #dedee4; background: #fff; color: var(--text);
+}
+[data-theme="light"] .hero::before { opacity: .72; }
+[data-theme="light"] .closing::before { opacity: .86; }
+
+/* The hero: the words on the left, the app over the gradient on the right. */
+.hero { display: grid; grid-template-columns: var(--split); gap: var(--split-gap); align-items: center; padding: 150px calc((100% - var(--column)) / 2) 80px; }
 .hero::before {
   content: "";
   position: absolute;
-  inset: 0 0 auto;
-  height: 900px;
-  max-height: 100%;
-  mask-image: linear-gradient(to bottom, #000, #000 55%, transparent 100%);
-  -webkit-mask-image: linear-gradient(to bottom, #000, #000 55%, transparent 100%);
+  inset: 0;
   z-index: -1;
   pointer-events: none;
-  background: radial-gradient(ellipse at 82% 23%, rgb(255 58 30 / 30%), transparent 47%),
-              radial-gradient(ellipse at 88% 43%, rgb(255 164 44 / 27%), transparent 45%),
-              radial-gradient(ellipse at 83% 60%, rgb(145 244 54 / 29%), transparent 45%),
-              radial-gradient(ellipse at 70% 73%, rgb(22 211 207 / 26%), transparent 48%),
-              radial-gradient(ellipse at 47% 88%, rgb(98 61 226 / 20%), transparent 48%);
+  mask-image: linear-gradient(to bottom, #000 78%, transparent);
+  -webkit-mask-image: linear-gradient(to bottom, #000 78%, transparent);
+  background: radial-gradient(52% 58% at 92% 6%, rgb(255 58 30 / 62%), transparent 72%),
+              radial-gradient(46% 52% at 100% 46%, rgb(255 150 44 / 46%), transparent 72%),
+              radial-gradient(44% 50% at 84% 78%, rgb(120 220 70 / 34%), transparent 72%),
+              radial-gradient(44% 56% at 56% 88%, rgb(22 190 207 / 36%), transparent 72%),
+              radial-gradient(48% 60% at 34% 66%, rgb(98 61 226 / 34%), transparent 74%);
 }
-.hero-masthead {
-  max-width: 1392px;
-  margin: 0 auto;
-  display: flex;
-  align-items: center;
-  min-height: 490px;
-}
-.hero-copy { position: relative; z-index: 1; max-width: 620px; margin: 0; text-align: left; }
-.hero-copy .brand-wordmark {
-  font-family: "AfterFrame Brand", Georgia, serif;
-  font-size: clamp(42px, 4.5vw, 60px);
-  line-height: 1.2;
-  font-weight: 400;
-  letter-spacing: 0;
-  margin-bottom: 22px;
-}
-.hero h1 { font-size: clamp(48px, 5.2vw, 80px); letter-spacing: -.035em; }
-.hero-copy > p:not(.eyebrow) { margin-left: 0; max-width: 560px; }
-.hero .actions { justify-content: flex-start; }
-.hero-copy > p.hero-availability:not(.eyebrow) {
-  margin-top: 20px;
-  font-size: 12px;
-  line-height: 1.6;
-  letter-spacing: .025em;
-  color: #84848d;
-}
-.download-hint { margin-top: 14px; font-size: 12px; line-height: 1.6; color: var(--muted); }
-.download-hint a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
-.brand-stage {
-  position: absolute;
-  top: -210px;
-  right: calc((100vw - min(100vw, 1440px)) / 2 - 400px);
-  width: 2020px;
-  z-index: -1;
-  pointer-events: none;
-  opacity: 1;
-  mask-image: linear-gradient(90deg, transparent 35%, #000 57%);
-  -webkit-mask-image: linear-gradient(90deg, transparent 35%, #000 57%);
-}
-.brand-stage img {
-  display: block;
-  width: 100%;
-  height: auto;
-  mix-blend-mode: screen;
-  /* Keep the upper corner in the masthead and fade before product imagery. */
-  mask-image: linear-gradient(to bottom, #000 30%, transparent 48%);
-  -webkit-mask-image: linear-gradient(to bottom, #000 30%, transparent 48%);
-}
-.hero-screen { position: relative; z-index: 1; margin-top: 64px; background: transparent; box-shadow: none; }
+.hero h1 { font-size: var(--t-display); }
+.hero-copy > p { max-width: 30em; margin: 24px 0 0; font-size: var(--t-lead); line-height: var(--lh-text); color: var(--muted); }
+.hero .actions { margin-top: 36px; }
+.hero-screen { width: 100%; margin: 0; align-self: start; background: transparent; box-shadow: none; }
+
+/* Feature sections: a headline and one line, beside the feature's demo. The
+   space between two is well over the space within one. */
+.feature { width: var(--column); margin: 0 auto; padding: clamp(96px, 10vw, 160px) 0 0; display: grid; grid-template-columns: var(--split); gap: var(--split-gap); align-items: center; }
+.feature h2 { font-size: var(--t-title); }
+.feature-heading > p { max-width: 30em; margin: 16px 0 0; font-size: var(--t-body); line-height: var(--lh-text); color: var(--muted); }
+.feature > .screen { width: 100%; }
+.feature > .screen > figcaption { padding-inline: 0; }
+/* Nothing fades in on the way down: a section is there when it's scrolled to. */
+.hero-copy, .hero-screen { animation: none; }
+.feature.reveal-pending { opacity: 1; transform: none; transition: none; }
+
 /* Spread the logo spectrum across the page, with a different emphasis per section. */
 .feature { position: relative; isolation: isolate; }
 .feature:is(#library, #handwriting, #agent)::before {
@@ -119,7 +80,8 @@
   background: var(--glow-cool);
 }
 [data-theme="light"] .feature::before { opacity: .95; }
-.closing { margin-top: 40px; padding-block: 136px; overflow: hidden; }
+
+.closing { margin-top: clamp(96px, 10vw, 160px); padding: clamp(96px, 11vw, 168px) 24px; text-align: center; }
 .closing::before {
   content: "";
   position: absolute;
@@ -129,79 +91,55 @@
   background: var(--glow-spectrum);
   mask-image: linear-gradient(to bottom, transparent, #000 18%, #000 82%, transparent);
 }
-.closing > .brand-wordmark {
-  font-family: "AfterFrame Brand", Georgia, serif;
-  font-size: clamp(44px, 5vw, 64px);
-  line-height: 1.2;
-  margin: 8px 0 16px;
-}
-.closing .eyebrow { margin: 0 0 28px; font-size: 11px; letter-spacing: .12em; }
-.closing h2 { font-size: clamp(34px, 3.7vw, 48px); }
-@keyframes phosphor-breathe { 0%, 100% { opacity: .82; } 50% { opacity: 1; } }
-@media (prefers-reduced-motion: no-preference) {
-  .brand-stage img { animation: phosphor-breathe 6s ease-in-out infinite; }
+.closing h2 { margin-bottom: 36px; font-size: var(--t-display); }
+/* The full stop is half blank: the same on the left keeps the line centred. */
+html[lang="zh-CN"] .closing h2 { padding-left: .5em; }
+
+@media (max-width: 1080px) {
+  .hero, .feature { grid-template-columns: minmax(0, 1fr); gap: 40px; }
 }
 @media (max-width: 800px) {
-  .hero-masthead { display: block; min-height: 0; }
+  :root { --column: calc(100% - 32px); }
+  header { inset-inline: 12px; width: auto; padding-inline: 14px 10px; }
+  .hero { padding-block: 120px 40px; }
+  .hero, .feature { gap: 32px; }
+  .feature { padding-top: 88px; }
   .feature:is(#library, #handwriting, #agent)::before { inset-block: -80px; }
-  .brand-stage { width: 1100px; top: -130px; right: -300px; opacity: .38; }
-  .hero-copy { max-width: 580px; margin: auto; text-align: center; }
-  .hero-copy .brand-wordmark { margin-bottom: 16px; font-size: 38px; }
-  .hero h1 { font-size: clamp(38px, 6.2vw, 52px); }
-  .hero-copy > p:not(.eyebrow) { margin-inline: auto; }
-  .hero .actions { justify-content: center; }
-  .hero-screen { margin-top: 40px; }
-  .closing { padding-block: 72px; }
-  .closing > .brand-wordmark { font-size: 38px; }
+  .closing { padding-block: 96px; }
 }
 
-/* Light has its own native white-ground neon render and pale spectrum. */
-[data-theme="light"] :is(.hero, .closing) {
-  --text: #1d1d1f; --muted: #66666e; --primary-ink: #fff; --primary-hover: #39393e;
-  --fill: #e9e9ed; --fill-hover: #dedee4; background: #fff; color: var(--text);
-}
-[data-theme="light"] .hero-copy > p.hero-availability:not(.eyebrow) { color: var(--muted); }
-[data-theme="light"] .brand-stage img { mix-blend-mode: multiply; filter: saturate(1.18); }
-[data-theme="light"] .hero::before {
-  opacity: .95;
-  background: radial-gradient(ellipse at 82% 23%, rgb(255 58 30 / 44%), transparent 47%),
-              radial-gradient(ellipse at 88% 43%, rgb(255 164 44 / 40%), transparent 45%),
-              radial-gradient(ellipse at 83% 60%, rgb(145 244 54 / 42%), transparent 45%),
-              radial-gradient(ellipse at 70% 73%, rgb(22 211 207 / 38%), transparent 48%),
-              radial-gradient(ellipse at 47% 88%, rgb(98 61 226 / 30%), transparent 48%);
-}
-[data-theme="light"] .closing::before { opacity: .86; }
-#agent > .screen { max-width: 880px; margin-inline: auto; }
-
-@media (max-width: 800px) { [data-theme="light"] .brand-stage { opacity: .58; } }
-
-/* Feature sections, after apple.com: one left-aligned type lockup (the feature's
-   name, a one-sentence headline, a short grey paragraph) above full-width media.
-   No running numbers, no forced line breaks; one family, semibold throughout. */
-.feature { width: min(1240px, calc(100% - 64px)); margin: 0 auto; padding: clamp(96px, 11vw, 168px) 0 0; display: flex; flex-direction: column; gap: clamp(40px, 4.4vw, 64px); }
-.feature-heading { max-width: 820px; }
-.feature .eyebrow { margin: 0 0 10px; padding: 0; border: 0; color: var(--text); font-size: clamp(17px, 1.5vw, 21px); line-height: 1.2; font-weight: 600; letter-spacing: .011em; text-transform: none; }
-.feature h2 { font-size: clamp(34px, 4vw, 56px); line-height: 1.07; letter-spacing: -.005em; }
-.feature-heading > p:not(.eyebrow) { margin: 22px 0 0; font-size: clamp(17px, 1.5vw, 21px); line-height: 1.42; font-weight: 600; letter-spacing: .011em; color: var(--muted); }
-html[lang="zh-CN"] .feature h2 { line-height: 1.16; letter-spacing: 0; }
-html[lang="zh-CN"] .feature-heading > p:not(.eyebrow) { line-height: 1.62; letter-spacing: .01em; }
-.more { display: inline-flex; align-items: center; gap: 6px; margin-top: 18px; font-size: clamp(15px, 1.3vw, 17px); font-weight: 500; color: var(--text); }
-.more span { transition: transform .18s; }
-.more:hover span { transform: translateX(3px); }
-.feature .command { max-width: 760px; }
-.feature > .screen { width: 100%; }
-/* The handwriting artwork is a portrait sheet: copy and art sit side by side. */
-#handwriting { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 440px); align-items: center; gap: clamp(40px, 7vw, 112px); }
-#handwriting .feature-heading { max-width: 560px; }
-.handwriting-showcase { width: 100%; justify-self: end; }
-.closing { margin-top: clamp(96px, 11vw, 168px); }
-@media (max-width: 800px) {
-  .feature { width: calc(100% - 32px); padding-top: 80px; gap: 28px; }
-  .feature-heading > p:not(.eyebrow) { margin-top: 16px; }
-  #handwriting { display: flex; }
-  .handwriting-showcase { max-width: 420px; align-self: center; }
-}
-.hero-copy > p:not(.eyebrow):not(.hero-availability) { font-size: clamp(17px, 1.5vw, 21px); line-height: 1.42; font-weight: 600; letter-spacing: .011em; }
-html[lang="zh-CN"] .hero-copy > p:not(.eyebrow):not(.hero-availability) { line-height: 1.62; }
-/* Chinese headlines break at the comma, never inside a word. */
-html[lang="zh-CN"] :is(.feature h2, .hero h1, .closing h2) { word-break: keep-all; overflow-wrap: anywhere; }
+/* The live demos (demo.js). The picture under each is its own first frame, so
+   the app coming up over it doesn't show. */
+[data-demo] { position: relative; }
+/* The window's own corner, 26px of 1120 by 700, at whatever scale it's shown:
+   anything else isn't parallel with the sidebar's corner inside it. */
+[data-demo] { --radius: 2.3214% / 3.7143%; }
+[data-demo] .themed-shot > img { display: block; border-radius: var(--radius); box-shadow: none; filter: none; }
+.demo-frame { position: absolute; inset: 0; overflow: hidden; border-radius: var(--radius); }
+.demo-frame iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; opacity: 0; transition: opacity .12s; }
+.demo-frame iframe.is-shown { opacity: 1; }
+[data-theme="light"] [data-demo] .themed-shot > img { box-shadow: 0 16px 48px rgb(0 0 0 / 12%); }
+.demo-cover { position: absolute; inset: 0; cursor: pointer; }
+/* The round one: how far the tour is, pause and go on, then replay. The other
+   stops the tour and hands the app over. */
+.demo-controls { position: absolute; left: 50%; bottom: 12px; translate: -50% 0; display: flex; gap: 6px; opacity: 0; pointer-events: none; transition: opacity .2s; }
+.is-ready .demo-controls { opacity: 1; pointer-events: auto; }
+.demo-controls button { display: flex; align-items: center; height: 26px; border: 0; border-radius: 999px; font: inherit; font-size: 12px; line-height: 1.4; white-space: nowrap; --ink: 255 255 255; --ink-alpha: .55; color: rgb(var(--ink) / var(--ink-alpha)); background: rgb(28 28 32 / 26%); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); cursor: pointer; transition: color .15s, background .15s; }
+.demo-controls button[hidden], .demo-cover[hidden] { display: none; }
+.demo-controls button:hover { --ink-alpha: .85; background: rgb(28 28 32 / 62%); }
+[data-theme="light"] .demo-controls button { --ink: 0 0 0; --ink-alpha: .32; background: rgb(255 255 255 / 32%); }
+[data-theme="light"] .demo-controls button:hover { --ink-alpha: .6; background: rgb(255 255 255 / 75%); }
+[data-theme="light"] .demo-ring .ring { stroke: rgb(0 0 0 / 6%); }
+.demo-button { gap: 5px; padding: 0 11px 0 9px; }
+.demo-ring { position: relative; justify-content: center; width: 26px; padding: 0; }
+.demo-ring span { display: flex; }
+.demo-ring .ring { position: absolute; inset: 0; width: 100%; height: 100%; rotate: -90deg; fill: none; stroke: rgb(255 255 255 / 10%); stroke-width: 2; }
+.demo-ring .done { stroke: currentColor; stroke-dasharray: 1; stroke-dashoffset: calc(1 - var(--progress, 0)); transition: stroke-dashoffset .12s linear; }
+.is-mine .ring { display: none; }
+/* Opacity, not a see-through stroke: where two strokes meet it would be darker. */
+.demo-controls .icon { color: rgb(var(--ink)); opacity: var(--ink-alpha); width: 11px; height: 11px; fill: currentColor; }
+.demo-ring .icon { width: 9px; height: 9px; }
+.demo-controls .icon.replay { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.is-waiting .icon { animation: demo-turn .9s linear infinite; }
+@keyframes demo-turn { to { rotate: -360deg; } }
+[data-demo] .themed-shot > img { width: 100%; aspect-ratio: 1.6; object-fit: cover; object-position: top left; }

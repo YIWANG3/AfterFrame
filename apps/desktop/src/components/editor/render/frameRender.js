@@ -9,7 +9,7 @@
 // *output* canvas width; we convert.
 
 import { drawLayersOnCanvas } from "./drawLayers";
-import { drawScrim } from "./canvasHelpers";
+import { IN_MEMORY, drawScrim } from "./canvasHelpers";
 import { FRAME_FONTS } from "../frameTemplates";
 import { brandIdForExif, logoHeightFor, pickVariant } from "./frameLogos";
 import { bgUsesPhoto, clipToPhoto, drawCanvasBackground, drawPhotoShadow } from "./frameBackdrop";
@@ -548,6 +548,8 @@ export function buildFrameLayers(ctx, { template, exif, profile, geom, adjust, f
  * @param {object} args.template
  * @param {object} args.registry   buildLogoRegistry() output
  * @param {Map<string, HTMLImageElement>} [args.logoImages] key -> tinted image
+ * @param {boolean} [args.inMemory] keep the canvas in memory, for a caller that
+ *   reads it back (give it a photo that is in memory too)
  * @returns {HTMLCanvasElement}
  */
 /** The template's layout reference per short edge of a photo w×h: how its
@@ -556,7 +558,7 @@ export function templateLayoutUnit(template, w, h) {
   return geometry({ width: w, height: h }, template, { text: 1, margin: 1 }).wref / Math.min(w, h);
 }
 
-export function renderFrame({ photo: given, exif = {}, profile = {}, template: asGiven, registry, logoImages = new Map(), adjust, logoColor }) {
+export function renderFrame({ photo: given, exif = {}, profile = {}, template: asGiven, registry, logoImages = new Map(), adjust, logoColor, inMemory = false }) {
   // A camera mockup: the camera settled for this photo (its picture must have
   // been loaded: prepareMockup), and a big photo brought down to the camera's
   // resolution instead of the camera blown up.
@@ -573,8 +575,9 @@ export function renderFrame({ photo: given, exif = {}, profile = {}, template: a
   canvas.height = outH;
   // Only templates with text over photo pixels read pixels back
   // (sampleLuminance for adaptive text contrast); flag those so getImageData
-  // is fast + silent. The rest stay GPU-backed for fast drawing.
-  const ctx = canvas.getContext("2d", isOverlay ? { willReadFrequently: true } : undefined);
+  // is fast + silent. The rest stay GPU-backed for fast drawing, unless the
+  // caller reads the picture back itself (inMemory).
+  const ctx = canvas.getContext("2d", isOverlay || inMemory ? IN_MEMORY : undefined);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
 
