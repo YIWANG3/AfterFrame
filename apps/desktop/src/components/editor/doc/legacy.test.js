@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { BIND_EXIF_FIELDS, BIND_TOKENS, stableHash } from "../../../../shared/editDocument.mjs";
-import { geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { BIND_EXIF_FIELDS, BIND_TOKENS, DEFAULT_FEATHER, docEquals, normalizeDoc, stableHash, validateDoc } from "../../../../shared/editDocument.mjs";
+import { d4FromLegacy, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { tokenSourceOf } from "../frameUserTemplates";
 import { formatExif, resolveTokens } from "../render/frameRender";
+import { BASE_STATE, stateEquals } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
-import { attachedFromLegacy, legacyFromAttached, rebaseAttached } from "./legacy";
+import { attachedFromLegacy, docFromLegacy, legacyFromAttached, legacyFromDoc, rebaseAttached } from "./legacy";
 
 const S1 = { w: 6000, h: 4000 };
 const SHA = "3f9c0e6a51d27b8894c3fe20ad517c96b0e4d2f1";
@@ -234,6 +235,218 @@ describe("keeping today's positions when the geometry changes", () => {
     const wide = framesFor({}, 7, { x: 0.1, y: 0.1, width: 0.6, height: 0.6 });
     const narrow = framesFor({}, 7, { x: 0.2, y: 0.2, width: 0.4, height: 0.4 });
     expect(rebaseAttached(nodes, wide, narrow)).toBe(nodes);
+  });
+});
+
+// ── The whole edit, in the transition's form ─────────────────────────────────
+
+const GRADIENT = { angle: 45, from: "#ffffff", to: "#000000", fromOpacity: 1, toOpacity: 1, stops: [{ pos: 0, color: "#ffffff", opacity: 1 }, { pos: 1, color: "#000000", opacity: 1 }] };
+const frameLayer = (layer, extra = {}) => ({ ...layer, id: `frame-${layer.id}`, fromPreset: true, presetId: "bar-id", ...extra });
+const FRAME_LAYERS = [frameLayer(LAYERS.text, { presetKey: "model" }), frameLayer(LAYERS["brand logo"], { zPosition: 0.6 }), frameLayer(LAYERS["text bound to the photo"])];
+const SCRIM_LAYER = createOverlayLayer({ edge: "bottom", from: "rgba(0,0,0,0)", to: "rgba(0,0,0,0.5)", height: 0.3, fromPreset: true });
+
+// cropRect and the zoom are screen pixels, which stay out: the crop is handed
+// over as a fraction of the photo.
+const editorState = (patch = {}) => ({ ...BASE_STATE, cropRect: { x: 10, y: 20, width: 300, height: 200 }, imageZoom: 1.4, imageOffsetX: 3, ...patch });
+const canvas = (patch) => ({ ...BASE_STATE.canvas, ...patch });
+
+function roundTrip({ state = editorState(), layers = [], depth = null, crop = null, s1 = S1 } = {}) {
+  const blobs = blobStore();
+  const doc = docFromLegacy({ editorState: state, layers, depth }, { normalizedCrop: crop, s1, blobs, frame: "legacy" });
+  return { doc, back: legacyFromDoc(doc, { s1, blobs }) };
+}
+
+// Equal in the history's eyes, what a document does not hold (cropRect, the
+// zoom) taken from the state.
+const sameState = (back, state) => stateEquals({ ...state, ...back }, state);
+
+describe("a whole edit as a document, and back", () => {
+  it("every turn, angle and crop", () => {
+    const layers = Object.values(LAYERS);
+    for (const turn of TURNS) for (const freeAngle of ANGLES) for (const crop of CROPS) {
+      const { doc, back } = roundTrip({ state: editorState({ ...turn, freeAngle, aspectKey: "2.35:1" }), layers, crop });
+      const at = JSON.stringify({ turn, freeAngle, crop });
+      // Eight ways of turning it, however they were written.
+      expect(d4FromLegacy(back.state), at).toEqual(d4FromLegacy(turn));
+      expect(back.state.freeAngle, at).toBe(freeAngle);
+      expect(back.state.aspectKey, at).toBe("2.35:1");
+      near(back.normalizedCrop, crop, 1e-9, at);
+      near(back.layers, layers, 1e-9, at);
+      // A crop the angle leaves room for is sound; one that is not fails on that alone.
+      expect(validateDoc(doc, { transition: true }).filter((p) => p.code !== "crop-fits"), at).toEqual([]);
+    }
+  });
+
+  it("is sound, reads as it is, and is the same each time", () => {
+    const edit = {
+      state: editorState({ freeAngle: 3, lut: { id: "k", name: "K", strength: 0.4 }, canvas: canvas({ pad: { top: 0.1, right: 0.2, bottom: 0.3, left: 0.4 }, bg: { mode: "blur", blur: 50 } }) }),
+      layers: [...Object.values(LAYERS), ...FRAME_LAYERS],
+      crop: { x: 0.2, y: 0.2, width: 0.5, height: 0.5 },
+    };
+    const { doc } = roundTrip(edit);
+    expect(validateDoc(doc, { transition: true })).toEqual([]);
+    expect(normalizeDoc(doc)).toEqual({ doc, readOnly: null });
+    expect(roundTrip(edit).doc).toEqual(doc);
+    expect(docEquals(roundTrip(edit).doc, doc)).toBe(true);
+    // Nothing in it that JSON would lose.
+    expect(docEquals(JSON.parse(JSON.stringify(doc)), doc)).toBe(true);
+    expect(doc.artboards[0]).toMatchObject({ id: "artboard", driver: "photo", size: { mode: "hug", target: "photo" }, export: { scale: { mode: "native" } } });
+  });
+
+  it("leaves what it is given alone", () => {
+    const freeze = (value) => {
+      if (value && typeof value === "object" && !Object.isFrozen(value)) Object.values(Object.freeze(value)).forEach(freeze);
+      return value;
+    };
+    const state = freeze(editorState({ canvas: canvas({ bg: { mode: "gradient", gradient: GRADIENT } }), split: { ...BASE_STATE.split }, lut: { id: "k", name: "K", strength: 1 } }));
+    const { doc } = roundTrip({ state, layers: freeze([...Object.values(LAYERS)]) });
+    expect(doc.artboards[0].fill.gradient).not.toBe(state.canvas.bg.gradient);
+    expect(doc.artboards[0].slices).not.toBe(state.split);
+  });
+
+  it("the size of the photo does not matter, only its shape", () => {
+    const layers = Object.values(LAYERS);
+    const edit = { state: editorState({ quarterTurns: 1, freeAngle: 8 }), layers, crop: { x: 0.2, y: 0.25, width: 0.5, height: 0.5 } };
+    near(roundTrip({ ...edit, s1: { w: 2400, h: 1600 } }).doc, roundTrip(edit).doc, 1e-9);
+  });
+
+  it("wants the crop, not the box on screen", () => {
+    expect(() => docFromLegacy({ editorState: editorState(), layers: [] }, { s1: S1, blobs: blobStore(), frame: "legacy" })).toThrow(/normalizedCrop/);
+    // All of the photo, given or not.
+    expect(roundTrip({ crop: null }).doc).toEqual(roundTrip({ crop: { x: 0, y: 0, width: 1, height: 1 } }).doc);
+    expect(roundTrip({ crop: { x: 0, y: 0, width: 1, height: 1 } }).back.normalizedCrop).toBe(null);
+  });
+
+  it("has the transition's form only, for now", () => {
+    const given = { normalizedCrop: null, s1: S1, blobs: blobStore() };
+    expect(() => docFromLegacy({ editorState: editorState(), layers: [] }, { ...given, frame: "instance" })).toThrow(RangeError);
+    const { doc } = roundTrip();
+    doc.artboards[0].children.push({ id: "x", type: "text" });
+    expect(() => legacyFromDoc(doc, given)).toThrow(RangeError);
+  });
+
+  it("the source: what is known of it, and its shape", () => {
+    const source = { assetId: "a1", path: "/Photos/IMG_42.JPG", fingerprint: { size: 1, mtimeMs: 2 }, orientation: 6 };
+    const doc = docFromLegacy({ editorState: editorState(), layers: [] }, { normalizedCrop: null, s1: S1, source, blobs: blobStore(), frame: "legacy" });
+    expect(doc.sources).toEqual({ s1: { ...source, rendition: "original", s1Aspect: 1.5 } });
+    expect(doc.artboards[0].name).toBe("IMG_42.JPG");
+  });
+});
+
+describe("the parts of an edit", () => {
+  it("the LUT", () => {
+    const lut = { id: "k2383", name: "Kodak 2383", strength: 0.7 };
+    const { doc, back } = roundTrip({ state: editorState({ lut }) });
+    expect(doc.artboards[0].children[0].adjustments).toEqual([
+      { id: "lut", kind: "lut", v: 1, enabled: true, mask: null, strength: 0.7, lut: { id: "k2383", name: "Kodak 2383", hash: null, input: "display" } },
+    ]);
+    expect(back.state.lut).toEqual(lut);
+    const none = roundTrip();
+    expect(none.doc.artboards[0].children[0].adjustments).toEqual([]);
+    expect(none.back.state.lut).toBe(null);
+  });
+
+  it("the depth mask: for a layer behind the subject, with or without a depth field, and for a field with no such layer", () => {
+    const masks = (edit) => roundTrip(edit).doc.artboards[0].children[0].masks;
+    const behind = { ...LAYERS.text, zPosition: 0 };
+    expect(masks({ layers: [LAYERS.text] })).toEqual([]);
+    expect(masks({ layers: [behind] })).toEqual([{ id: "depth", kind: "depth", v: 1, feather: DEFAULT_FEATHER, model: null }]);
+    expect(masks({ depth: { feather: 0.2 } })).toEqual([{ id: "depth", kind: "depth", v: 1, feather: 0.2, model: null }]);
+    expect(masks({ depth: { feather: 0, modelKey: "bundled:M:1", modelName: "M" } })[0]).toMatchObject({ feather: 0, model: { key: "bundled:M:1", name: "M" } });
+    // A frame's logo can be behind the subject today.
+    expect(masks({ layers: [FRAME_LAYERS[1]] })).toHaveLength(1);
+    expect(roundTrip({ depth: { feather: 0.31 } }).back.depth).toEqual({ feather: 0.31 });
+    expect(roundTrip().back.depth).toEqual({ feather: 0.08 });
+  });
+
+  it("the margins, the ratio and the photo's corners", () => {
+    const state = editorState({ canvas: canvas({ pad: { top: 0.1, right: 0, bottom: 0.183, left: 0.02 }, aspect: "9:16", photo: { radius: 15, shadow: 45 } }) });
+    const { doc, back } = roundTrip({ state });
+    expect(doc.artboards[0].size).toEqual({ mode: "hug", target: "photo", pad: state.canvas.pad, aspect: "9:16" });
+    expect(doc.artboards[0].children[0].style).toEqual({ radius: 15, shadow: 45 });
+    expect(back.state.canvas).toEqual(state.canvas);
+  });
+
+  const BACKGROUNDS = [
+    ["none", null, null, null],
+    ["a template's colour", { color: "#f4f3ef" }, { kind: "solid", color: "#f4f3ef" }, { mode: "solid", color: "#f4f3ef" }],
+    ["a colour, with a gradient and a blur it does not use", { mode: "solid", color: "#000000", gradient: GRADIENT, blur: 40 }, { kind: "solid", color: "#000000", gradient: GRADIENT, blur: 40 }],
+    ["a gradient, with a colour it does not use", { mode: "gradient", color: "#123456", gradient: GRADIENT }, { kind: "gradient", color: "#123456", gradient: GRADIENT }],
+    ["the photo's colours", { mode: "palette", angle: 90 }, { kind: "derived", from: "photo", mode: "palette", angle: 90 }],
+    ["the photo blurred", { mode: "blur", blur: 62 }, { kind: "derived", from: "photo", mode: "blur", blur: 62 }],
+  ];
+  for (const [what, bg, fill, written = bg] of BACKGROUNDS) {
+    it(`the background: ${what}`, () => {
+      const { doc, back } = roundTrip({ state: editorState({ canvas: canvas({ bg }) }) });
+      expect(doc.artboards[0].fill).toEqual(fill);
+      expect(back.state.canvas.bg).toEqual(written);
+      // Read back and converted again, it stays.
+      expect(roundTrip({ state: editorState({ canvas: back.state.canvas }) }).back.state.canvas).toEqual(back.state.canvas);
+    });
+  }
+
+  const SPLITS = [
+    ["not looked at yet", { ...BASE_STATE.split }],
+    ["over the default region", { aspectKey: "3:4", custom: { width: 3, height: 4 }, count: null, rect: { x: 0, y: 0.1, width: 1, height: 0.75 }, basis: { width: 2200, height: 733 }, auto: true }],
+    ["over a region the user dragged", { aspectKey: "9:16", custom: { width: 3, height: 4 }, count: 5, rect: { x: 0.123456789, y: 0.1, width: 1 / 3, height: 0.7 }, basis: { width: 2200, height: 733 }, auto: false }],
+    ["in a ratio of one's own", { aspectKey: "custom", custom: { width: 16, height: 9 }, count: 2, rect: { x: 0.1, y: 0, width: 0.9, height: 1 }, basis: { width: 733, height: 2200 }, auto: false }],
+  ];
+  for (const [what, split] of SPLITS) {
+    it(`the split, ${what}`, () => {
+      const { doc, back } = roundTrip({ state: editorState({ split }) });
+      expect(back.state.split).toEqual(split);
+      expect(doc.artboards[0].slices).toMatchObject({ kind: "row", legacy: true, auto: split.auto, aspectKey: split.aspectKey });
+      expect(validateDoc(doc, { transition: true })).toEqual([]);
+      expect(sameState(back.state, editorState({ split }))).toBe(true);
+    });
+  }
+
+  it("the frame's layers as they are, and the order of the whole array", () => {
+    const { wash, handwriting: written } = LAYERS;
+    const layers = [SCRIM_LAYER, LAYERS.text, FRAME_LAYERS[0], wash, FRAME_LAYERS[1], written, FRAME_LAYERS[2]];
+    const { doc, back } = roundTrip({ layers });
+    const { legacyFrame, children: [photo] } = doc.artboards[0];
+    expect(legacyFrame.layers).toHaveLength(4);
+    [SCRIM_LAYER, ...FRAME_LAYERS].forEach((layer, i) => expect(legacyFrame.layers[i]).toBe(layer));
+    expect(legacyFrame.order).toEqual(layers.map((layer) => layer.id));
+    expect(photo.children.map((node) => node.id)).toEqual([LAYERS.text.id, wash.id, written.id]);
+    expect(back.layers).toStrictEqual(layers);
+    expect(back.layers[2]).toBe(FRAME_LAYERS[0]);
+  });
+
+  it("layers without an id get one by their place", () => {
+    const bare = [{ type: "text", text: "a", x: 0, y: 0 }, { type: "text", text: "b", x: 0, y: 0, fromPreset: true }, { type: "overlay", mode: "solid" }];
+    const { doc, back } = roundTrip({ layers: bare });
+    expect(doc.artboards[0].legacyFrame.order).toEqual(["legacy-0", "legacy-1", "legacy-2"]);
+    expect(back.layers.map((layer) => [layer.id, layer.type, layer.text])).toEqual([["legacy-0", "text", "a"], ["legacy-1", "text", "b"], ["legacy-2", "overlay", undefined]]);
+    expect(validateDoc(doc, { transition: true })).toEqual([]);
+  });
+
+  it("layers the order has not heard of come last; ids it has and nothing else does are left out", () => {
+    const { doc } = roundTrip({ layers: [LAYERS.text, FRAME_LAYERS[0]] });
+    doc.artboards[0].legacyFrame.order = ["gone", FRAME_LAYERS[0].id];
+    expect(legacyFromDoc(doc, { s1: S1, blobs: blobStore() }).layers.map((layer) => layer.id)).toEqual([FRAME_LAYERS[0].id, LAYERS.text.id]);
+  });
+
+  it("a camera without any frame layer, and a scrim of before overlay layers", () => {
+    const mockup = { id: "x100vi", fit: "fill", rotation: "auto", layout: "stack", reflection: false, exposure: 0.3 };
+    const scrim = { mode: "gradient", color: "#000000", opacity: 60, edge: "bottom", coverage: 0.5, gradient: GRADIENT };
+    const state = editorState({ canvas: canvas({ mockup, scrim, pad: { top: 0.06, right: 0, bottom: 0, left: 0 } }) });
+    const { doc, back } = roundTrip({ state });
+    expect(doc.artboards[0].legacyFrame).toEqual({ layers: [], order: [], mockup, scrim });
+    expect(sameState(back.state, state)).toBe(true);
+  });
+
+  it("a state from before a part existed", () => {
+    const { back } = roundTrip({ state: { quarterTurns: 1, canvas: { pad: { bottom: 0.1 } } }, layers: null });
+    expect(back.state).toMatchObject({ quarterTurns: 1, flipX: false, freeAngle: 0, lut: null, split: BASE_STATE.split });
+    expect(back.state.canvas).toEqual(canvas({ pad: { top: 0, right: 0, bottom: 0.1, left: 0 } }));
+    expect(back.layers).toEqual([]);
+  });
+
+  it("no photo's pixels, nor the layers' on it", () => {
+    const { doc } = roundTrip({ layers: Object.values(LAYERS) });
+    expect(JSON.stringify(doc)).not.toContain("data:");
   });
 });
 

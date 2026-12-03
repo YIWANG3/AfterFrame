@@ -7,13 +7,24 @@
 // itself (S1n) and sizes of 1/1920 of its width, and is where it was at the
 // moment it is converted.
 
-import { createImageLayer, createShapeLayer, createTextLayer } from "../../../../shared/editDocument.mjs";
-import { d4Invert, d4MapNorm } from "../../../../shared/editGeometry.mjs";
+import {
+  DEFAULT_FEATHER, createArtboard, createDoc, createImageLayer, createShapeLayer, createTextLayer,
+} from "../../../../shared/editDocument.mjs";
+import {
+  d4Invert, d4MapNorm, geometryFromLegacy, legacyFromGeometry, makeFrames,
+} from "../../../../shared/editGeometry.mjs";
+import { fileName } from "../../../utils/format";
 import { scaledSizes } from "../layerSizeFields";
-import { isOverlayLayer, isStickerLayer } from "../layerStack";
+import { isFrameLayer, isOverlayLayer, isStickerLayer } from "../layerStack";
 import { isPersonalLogoRef } from "../render/personalLogos";
+import { BASE_STATE, cloneState } from "../state/editorStateModel";
 import { scaledNodeSizes } from "./nodeSizes";
 
+// Fixed, so the same state always makes the same document.
+const ARTBOARD_ID = "artboard";
+const PHOTO_ID = "photo";
+const SOURCE_ID = "s1";
+const LUT_ID = "lut";
 const DEPTH_MASK_ID = "depth";
 
 // What matteHandwriting (render/handwritingMatte.js) has always been called with.
@@ -53,6 +64,8 @@ const turnedWidth = ({ s1, s2 }) => s2.w / s1.w;
 
 // ── One layer ────────────────────────────────────────────────────────────────
 
+const isBehindSubject = ({ zPosition }) => zPosition != null && zPosition < 1;
+
 /**
  * A v1 layer on the photo → a node attached to it: a text, a picture (stickers,
  * handwriting, logos) or a wash.
@@ -64,7 +77,7 @@ const turnedWidth = ({ s1, s2 }) => s2.w / s1.w;
  */
 export function attachedFromLegacy(layer, frames, { blobs, index } = {}) {
   const { id = `legacy-${index}`, type: _type, x, y, zPosition, sourceLabel, fromPreset: _photo, ...rest } = layer;
-  const occlusion = zPosition != null && zPosition < 1 ? { mask: DEPTH_MASK_ID, invert: false, z: zPosition } : null;
+  const occlusion = isBehindSubject(layer) ? { mask: DEPTH_MASK_ID, invert: false, z: zPosition } : null;
   const common = { id, name: sourceLabel ?? null };
   if (isOverlayLayer(layer)) return createShapeLayer({ ...rest, ...common, ...(occlusion ? { occlusion } : null), rotation: 0 });
 
@@ -192,4 +205,168 @@ export function rebaseAttached(nodes, before, after) {
     if (!node.anchor) return node; // a wash covers the photo, whichever way up
     return { ...node, anchor: anchorAt(positionOf(node.anchor, before), after), ...(k === 1 ? null : scaledNodeSizes(node, k)) };
   });
+}
+
+// ── A whole edit ─────────────────────────────────────────────────────────────
+// For now in the transition's form only (`frame: "legacy"`): what is on the
+// photo is attached to it, what was dragged into a margin too (its anchor is off
+// the photo), and the frame's layers, its camera and an old scrim stay as they
+// are in `artboard.legacyFrame`, with the order of the whole array. The split
+// stays today's as well, a region of the turned photo.
+
+/**
+ * Today's edit → a document.
+ * @param {object} edit
+ *   editorState: what it has of editorStateModel's BASE_STATE
+ *   layers: v1, the whole array
+ *   depth: null | { feather, modelKey }, of the depth the photo has
+ * @param {object} options
+ *   normalizedCrop: imageMath.getNormalizedCrop of the state; null is all of it
+ *   s1: the photo's size { w, h }, of the full-size source: the preview's is
+ *     rounded, and its shape would be the document's
+ *   source: what else of the document's source is known
+ *   blobs: as in attachedFromLegacy
+ *   frame: "legacy"
+ */
+export function docFromLegacy({ editorState, layers, depth = null }, { normalizedCrop, s1, source = null, blobs, frame }) {
+  if (frame !== "legacy") throw new RangeError(`No such form of a document: ${frame}`);
+  const state = cloneState({ ...BASE_STATE, ...editorState });
+  const geometry = geometryFromLegacy({ ...state, normalizedCrop });
+  const frames = makeFrames(geometry, { s1 });
+  const { canvas } = state;
+  const named = (layers || []).map((layer, i) => (layer.id == null ? { ...layer, id: `legacy-${i}` } : layer));
+
+  return createDoc({
+    sources: {
+      [SOURCE_ID]: { assetId: null, path: null, rendition: "original", fingerprint: null, orientation: 1, ...source, s1Aspect: s1.w / s1.h },
+    },
+    artboards: [createArtboard({
+      id: ARTBOARD_ID,
+      name: fileName(source?.path) || null,
+      driver: PHOTO_ID,
+      size: { mode: "hug", target: PHOTO_ID, pad: canvas.pad, aspect: canvas.aspect },
+      fill: fillFromLegacy(canvas.bg),
+      slices: slicesFromLegacy(state.split),
+      children: [createImageLayer({
+        id: PHOTO_ID,
+        source: { kind: "source", sid: SOURCE_ID },
+        geometry,
+        adjustments: state.lut ? [lutFromLegacy(state.lut)] : [],
+        masks: depth || named.some(isBehindSubject) ? [depthMaskFromLegacy(depth)] : [],
+        style: canvas.photo,
+        children: named.filter((layer) => !isFrameLayer(layer)).map((layer) => attachedFromLegacy(layer, frames, { blobs })),
+      })],
+      legacyFrame: {
+        layers: named.filter(isFrameLayer),
+        order: named.map((layer) => layer.id),
+        mockup: canvas.mockup,
+        scrim: canvas.scrim,
+      },
+    })],
+  });
+}
+
+/**
+ * And back, at once: no template to lay out, no text to measure.
+ * @param {object} doc  as docFromLegacy makes it
+ * @param {object} options  s1, blobs: as in docFromLegacy
+ * @returns {{ state, normalizedCrop, layers, depth: { feather } }}
+ *   state: BASE_STATE but for cropRect, the zoom and the offsets, which are
+ *   screen pixels
+ */
+export function legacyFromDoc(doc, { s1, blobs }) {
+  const [board] = doc.artboards;
+  const photo = board.children.find((node) => node.id === board.driver);
+  // Nodes on the artboard are only where they are once it is laid out.
+  if (board.children.length !== 1) throw new RangeError("Only a document in the transition's form can be read back");
+  const frames = makeFrames(photo.geometry, { s1 });
+  const { normalizedCrop, ...turns } = legacyFromGeometry(photo.geometry);
+  const frame = board.legacyFrame || { layers: [], order: [], mockup: null, scrim: null };
+  const lut = photo.adjustments.find((item) => item.kind === "lut" && item.enabled);
+  const depthMask = photo.masks.find((mask) => mask.id === DEPTH_MASK_ID);
+
+  const byId = new Map([
+    ...photo.children.map((node) => [node.id, legacyFromAttached(node, frames, { blobs })]),
+    ...frame.layers.map((layer) => [layer.id, layer]),
+  ]);
+  const ids = new Set([...frame.order.filter((id) => byId.has(id)), ...byId.keys()]);
+  return {
+    state: {
+      ...turns,
+      canvas: {
+        pad: { ...board.size.pad },
+        bg: fillToLegacy(board.fill),
+        scrim: frame.scrim,
+        aspect: board.size.aspect,
+        photo: photo.style,
+        mockup: frame.mockup,
+      },
+      split: slicesToLegacy(board.slices),
+      lut: lut ? { id: lut.lut.id, name: lut.lut.name, strength: lut.strength } : null,
+    },
+    normalizedCrop: isWhole(photo.geometry.crop) ? null : normalizedCrop,
+    layers: [...ids].map((id) => byId.get(id)),
+    depth: { feather: depthMask ? depthMask.feather : DEFAULT_FEATHER },
+  };
+}
+
+const isWhole = ({ cx, cy, w, h }) => cx === 0.5 && cy === 0.5 && w === 1 && h === 1;
+
+// The file's hash is only worked out for a recipe that is saved.
+function lutFromLegacy({ id, name, strength }) {
+  return { id: LUT_ID, kind: "lut", v: 1, enabled: true, mask: null, strength, lut: { id, name, hash: null, input: "display" } };
+}
+
+function depthMaskFromLegacy(depth) {
+  return {
+    id: DEPTH_MASK_ID,
+    kind: "depth",
+    v: 1,
+    feather: depth?.feather ?? DEFAULT_FEATHER,
+    model: depth?.modelKey ? { key: depth.modelKey, name: depth.modelName ?? null } : null,
+  };
+}
+
+// The background. What a kind does not use stays on it: going back to a gradient
+// finds the one the user had (BorderControls). { color } alone is the solid
+// colour a template gave; it comes back written out.
+function fillFromLegacy(bg) {
+  if (!bg) return null;
+  const { mode, ...rest } = bg;
+  if (mode === "palette" || mode === "blur") return { ...rest, kind: "derived", from: PHOTO_ID, mode };
+  return { ...rest, kind: mode === "gradient" ? "gradient" : "solid" };
+}
+
+function fillToLegacy(fill) {
+  if (!fill) return null;
+  const { kind, from: _from, mode, ...rest } = fill;
+  return { ...rest, mode: kind === "derived" ? mode : kind };
+}
+
+// The split's region is of the turned photo, made for a preview of `basis`
+// pixels, until slices are cut from the artboard (`legacy` says so).
+function slicesFromLegacy({ aspectKey, custom, count, rect, basis, auto }) {
+  return {
+    kind: "row",
+    aspectKey,
+    custom: { w: custom.width, h: custom.height },
+    count,
+    region: rect ? { x: rect.x, y: rect.y, w: rect.width, h: rect.height } : null,
+    basis,
+    auto: !!auto,
+    legacy: true,
+  };
+}
+
+function slicesToLegacy(slices) {
+  if (!slices) return cloneState(BASE_STATE).split;
+  const { aspectKey, custom, count, region, basis, auto } = slices;
+  return {
+    aspectKey,
+    custom: { width: custom.w, height: custom.h },
+    count,
+    rect: region ? { x: region.x, y: region.y, width: region.w, height: region.h } : null,
+    basis,
+    auto,
+  };
 }
