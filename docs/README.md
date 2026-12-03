@@ -39,7 +39,7 @@
 | [pet-recognition-design.md](pet-recognition-design.md) | 阶段 1、2 已实现（2026-11-23，`feat/pet-recognition`）：猫狗个体识别，并进人物任务、schema 16、人物与宠物同一面墙、含宠物筛选、MCP；宠物模型待传 `models` release，打包脚本等阶段 0.5；第 13 节 1 项待定（魔搭镜像） |
 | [plugin-architecture-research.md](plugin-architecture-research.md) | 计划（2026-11-01）：本体做资源管理、编辑功能迁成 feature module、公开 API 先做处理器型；第 5 节是 LUT / AI 重绘 / 贴纸的代码地图，第 6 节是准备 PR 和 PR 1；第 8 节待拍板 |
 | [feature-modules-plan.md](feature-modules-plan.md) | 进行中（2026-11-02）：编辑功能迁成 feature module 的逐 PR 实施计划。四个准备 PR（#252–#255）、PR 1 LUT（#257）、PR 2 AI 重绘（#258）、PR 3 贴纸提取（#259）已合入；清单 v1 冻结已合入（#260，§12）；i18n 搬进各功能 namespace 已做（§13） |
-| [edit-document.md](edit-document.md) | 设计稿（2026-12-01，12-02 定完待定问题），方向是图层文档，取代同日的两阶段版（在 git 历史 f9ef2076 里），仍未动代码：编辑器按简化的 Figma / Sketch 做，一份结构化文档描述画板和图层树（图片、文字、形状、编组、模板实例；LUT 是图片图层的属性，深度文字是图片和文字成组），加唯一几何模块、按图层树渲染、带图层面板和右上角插入栏的新界面（第 8 节；设计画布已画好八个画板）；边框就是图层，拼图只排版、保留自己的界面，拆图工具里图层锁定；迁移分 PR0a 到 PR3、R1 到 R5、D1 到 D4、RC1、RC2、U1 到 U6（第 11 节）；起因和 31 条问题见 [review/2026-12-01-编辑管线梳理.md](review/2026-12-01-编辑管线梳理.md)；第 13 节是上一版决定的去留和 2026-12-02 定下的 28 项 |
+| [edit-document.md](edit-document.md) | 设计稿（2026-12-01，12-02 定完待定问题），方向是图层文档，取代同日的两阶段版（在 git 历史 f9ef2076 里），已做到 PR1b：编辑器按简化的 Figma / Sketch 做，一份结构化文档描述画板和图层树（图片、文字、形状、编组、模板实例；LUT 是图片图层的属性，深度文字是图片和文字成组），加唯一几何模块、按图层树渲染、带图层面板和右上角插入栏的新界面（第 8 节；设计画布已画好八个画板）；边框就是图层，拼图只排版、保留自己的界面，拆图工具里图层锁定；迁移分 PR0a 到 PR3、R1 到 R5、D1 到 D4、RC1、RC2、U1 到 U6（第 11 节）；起因和 31 条问题见 [review/2026-12-01-编辑管线梳理.md](review/2026-12-01-编辑管线梳理.md)；第 13 节是上一版决定的去留和 2026-12-02 定下的 28 项 |
 
 ## 已完成的计划（历史记录；实现以代码为准）
 
@@ -50,11 +50,11 @@
 | [integration-plan.md](integration-plan.md) | 「打开方式」和监听文件夹，两项都已落地（`IntegrationsSettings.jsx`、`electron/watcher.js`，e2e 16 / 17）；文中「灯箱懒切换」一条已撤回 |
 | [ui-feedback-loop-notes.md](ui-feedback-loop-notes.md) | vibepin 标注 → 修改闭环的交接笔记；vibepin 已作为依赖接入 `src/main.jsx` |
 | [unified-canvas-plan.md](unified-canvas-plan.md) | 统一画布 / 图层模型，已落地（`editorStateModel.js`） |
-| [text-tool-plan.md](text-tool-plan.md) | 文字工具，已落地（`TextPanel` / `TextCanvas`） |
+| [text-tool-plan.md](text-tool-plan.md) | 文字工具，已落地（`TextPanel` / `TextCanvas`）；第 7 阶段的「应用」已去掉 |
 | [frame-watermark-plan.md](frame-watermark-plan.md) | 相框 / EXIF 水印，已落地（`useFrameTool`、`frameRender.js`，e2e 20） |
 | [handwriting-sticker-plan.md](handwriting-sticker-plan.md) | Phase 1 / 1.5 已完成（2026-08-01） |
 | [batch-collage-plan.md](batch-collage-plan.md) | P1 已实现（e2e 25） |
-| [split-carousel-plan.md](split-carousel-plan.md) | P1 已实现（e2e 33） |
+| [split-carousel-plan.md](split-carousel-plan.md) | P1 已实现（e2e 33、129） |
 | [settings-transfer-plan.md](settings-transfer-plan.md) | P1 已实现（e2e 34） |
 | [mcp-coverage-audit.md](mcp-coverage-audit.md) | 2026-08-16 的一次性盘点，是 mcp-parity-plan 的前置 |
 | [review-2026-06.md](review-2026-06.md) | 2026-06 综合 review 与清理计划（`db.py` 拆包、`main.js` 抽 transport 都源于此；后续 review 记录改放 `review/`） |

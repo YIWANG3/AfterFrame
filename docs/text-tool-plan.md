@@ -1,8 +1,10 @@
 # Text Overlay Tool — Implementation Plan
 
+> **Superseded in part (2026-12)**: nothing is composited before the save any more. Phase 7 (Apply) was removed from the editor with the crop tool's Apply; text stays a layer until the photo is saved, in one history with the crop (see PR1b in [edit-document.md](edit-document.md)). The rest is how the tool was first built.
+
 ## Architecture Overview
 
-Text tool integrates into EditorOverlay as a new `tool === "text"` mode, following the same patterns as crop and AI repaint. Text layers are rendered on a separate canvas overlay, composited onto the image at Apply time.
+Text tool integrates into EditorOverlay as a new `tool === "text"` mode, following the same patterns as crop and AI repaint. Text layers are rendered on a separate canvas overlay, composited onto the image when it is saved (first built: at Apply time).
 
 ## Phase 1: Tool Entry + Empty Panel
 
@@ -103,7 +105,7 @@ const [selectedLayerIds, setSelectedLayerIds] = useState(new Set());
 8. **Stroke** — Enable toggle, color, width
 9. **Background** — None/Solid/Blur mode buttons
 10. **Shadow** — Enable toggle, X/Y/Blur/Spread inputs, color + opacity
-11. **Footer** — Reset, Undo, Redo, Apply
+11. **Footer** — Reset, Undo, Redo (the Apply it had is gone)
 
 ## Phase 5: Canvas Interactions — Drag, Resize, Rotate
 
@@ -142,6 +144,8 @@ const [selectedLayerIds, setSelectedLayerIds] = useState(new Set());
 - `distributeV(layers)` — Equal vertical spacing
 
 ## Phase 7: Apply — Composite Text onto Image
+
+> Superseded by PR1b of [edit-document.md](edit-document.md): there is no Apply, in this tool or in the crop tool. The layers are drawn by the save (`render/saveImage.js`).
 
 **Changes in EditorOverlay.jsx:**
 
