@@ -259,8 +259,10 @@ test.beforeAll(async () => {
   await writePhoto("detail", ...DETAIL_SIZE, 1, (x, y) => STRIPES[(x + y) % 4 < 2 ? 0 : 1]);
   await writePhoto("horizon", W, H, 1, (x, y) => (y < HORIZON ? 30 : 225));
 
+  // Its corners are round: the import trims the empty margin, and without any
+  // transparent pixels left the logo keeps its own colour.
   const svg = path.join(tmp, "Studio Mark.svg");
-  fs.writeFileSync(svg, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 80"><rect x="10" y="10" width="220" height="60" fill="#1d4ed8"/></svg>');
+  fs.writeFileSync(svg, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 80"><rect x="10" y="10" width="220" height="60" rx="10" fill="#1d4ed8"/></svg>');
   ({ logo } = await ctx.window.evaluate((p) => window.mediaWorkspace.importPersonalLogo(p), svg));
   expect(logo.tintable).toBe(true);
 });
