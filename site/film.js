@@ -67,15 +67,15 @@ const LIGHTBOX = { x: 0, y: 61.25, w: 880, h: 577.5 };
 // Where the photos are to start with: round the words, the hero under them.
 // [x, y] of the middle in fractions of the stage, width as one of its width.
 const PILE = {
-  '15': [.225, .37, .115, 0], '14': [.0, .16, .29, 1], '13': [.965, .5, .165, .5], '12': [.8, .36, .105, .5],
-  '11': [.115, .53, .17, 0], '10': [.9, .165, .19, 0], '09': [.215, .68, .07, 1], '08': [.7, .075, .06, 1],
-  '07': [.8, .625, .155, 0], '06': [.3, .085, .065, 1], '04': [.015, .9, .31, 1], '03': [.995, .89, .31, 1],
+  '15': [.225, .37, .115, 0], '14': [.0, .16, .29, 1], '13': [.015, .9, .31, 1], '12': [.8, .36, .105, .5],
+  '11': [.115, .53, .17, 0], '10': [.9, .165, .19, 0], '09': [.215, .68, .07, 1], '08': [.995, .89, .31, 1],
+  '07': [.8, .625, .155, 0], '06': [.3, .085, .065, 1], '04': [.965, .5, .165, .5], '03': [.7, .075, .06, 1],
   '02': [.25, .84, .13, .5], '01': [.765, .86, .09, 1],
 };
 const PILE_PHONE = {
-  '15': [.15, .565, .2, 0], '14': [-.02, .5, .36, 1], '13': [.95, .67, .26, .5], '12': [.83, .56, .22, .5],
-  '11': [.08, .7, .25, 0], '10': [.93, .79, .25, 0], '09': [.5, .9, .15, 1], '08': [.56, .515, .14, 1],
-  '07': [.74, .87, .25, 0], '06': [.36, .535, .14, 1], '04': [.03, .94, .48, 1], '03': [1.02, .945, .46, 1],
+  '15': [.15, .565, .2, 0], '14': [-.02, .5, .36, 1], '13': [.03, .94, .48, 1], '12': [.83, .56, .22, .5],
+  '11': [.08, .7, .25, 0], '10': [.93, .79, .25, 0], '09': [.5, .9, .15, 1], '08': [1.02, .945, .46, 1],
+  '07': [.74, .87, .25, 0], '06': [.36, .535, .14, 1], '04': [.95, .67, .26, .5], '03': [.56, .515, .14, 1],
   '02': [.28, .86, .24, .5], '01': [.1, .805, .16, 1],
 };
 
@@ -113,15 +113,15 @@ const PPL_SCATTER_PHONE = {
 };
 const END_PILE = {
   '05': [.5, .79, .2, 0], '10': [.205, .27, .155, 0], '07': [.775, .7, .145, 0], '11': [.8, .29, .14, 0], '09': [.235, .68, .13, 0],
-  '13': [.375, .155, .1, .5], '12': [.625, .14, .1, .5], '02': [.905, .5, .105, .5], '15': [.1, .5, .1, .5],
-  '08': [.5, .09, .055, 1], '06': [.345, .83, .07, 1], '01': [.66, .86, .07, 1],
-  '14': [1.0, .13, .28, 1], '04': [.0, .87, .31, 1], '03': [.985, .9, .27, 1],
+  '13': [.0, .87, .31, 1], '12': [.625, .14, .1, .5], '02': [.905, .5, .105, .5], '15': [.1, .5, .1, .5],
+  '08': [.985, .9, .27, 1], '06': [.345, .83, .07, 1], '01': [.66, .86, .07, 1],
+  '14': [1.0, .13, .28, 1], '04': [.375, .155, .1, .5], '03': [.5, .09, .055, 1],
 };
 const END_PILE_PHONE = {
   '05': [.5, .745, .42, 0], '10': [.2, .2, .28, 0], '07': [.8, .86, .26, 0], '11': [.76, .215, .25, 0], '09': [.2, .86, .24, 0],
-  '13': [.46, .115, .2, .5], '12': [.49, .3, .18, .5], '02': [.87, .345, .2, .5], '15': [.13, .345, .2, .5],
-  '08': [.74, .1, .11, 1], '06': [.12, .69, .13, 1], '01': [.9, .68, .13, 1],
-  '14': [1.0, .04, .5, 1], '04': [.0, .985, .5, 1], '03': [1.02, .985, .46, 1],
+  '13': [.0, .985, .5, 1], '12': [.49, .3, .18, .5], '02': [.87, .345, .2, .5], '15': [.13, .345, .2, .5],
+  '08': [1.02, .985, .46, 1], '06': [.12, .69, .13, 1], '01': [.9, .68, .13, 1],
+  '14': [1.0, .04, .5, 1], '04': [.46, .115, .2, .5], '03': [.74, .1, .11, 1],
 };
 
 // ── the second half: everything on the stage is a list of moves ──
@@ -438,7 +438,7 @@ export function state(U, L) {
     S.heroO = h.o;
   } else S.heroO = 1;
   S.num = smooth(seg(U, P.found, P.found + .2)) * (1 - smooth(seg(U, P.dlgOut, P.dlgOut + .16)));
-  S.typed = Math.round(4 * seg(U, ...P.type));
+  S.typed = Math.round(11 * seg(U, ...P.type));
   S.hand = U < P.type[1] ? 'type' : U < P.gen ? 'A' : U < P.result ? 'busy' : 'B';
   S.write = seg(U, ...P.write);
   S.rep = U < P.repPick ? 'idle' : U < P.repGo ? 'picked' : U < P.wipe[0] ? 'busy' : 'picked';
@@ -472,7 +472,7 @@ export function state(U, L) {
   S.scrim = Math.max(1 - smooth(seg(U, 4.06, 4.18)), smooth(seg(U, P.end, P.end + .3)));
   // The pointer, in the window's own pixels, then on the panel's slider.
   const C = (pts) => { for (let i = 1; i < pts.length; i++) if (U <= pts[i][0]) { const t = smooth(seg(U, pts[i - 1][0], pts[i][0])); return { x: lerp(pts[i - 1][1], pts[i][1], t), y: lerp(pts[i - 1][2], pts[i][2], t) }; } const l = pts.at(-1); return { x: l[1], y: l[2] }; };
-  const tip = toStage(cam, { ...C([[1.9, 430, 330], [2.2, 303, 83], [2.4, 303, 83], [2.76, 500, 83], [2.82, 500, 83], [2.92, 620, 146], [2.96, 620, 146], [3, 620, 176], [3.06, 620, 176], [3.3, 700, 260]]), w: 0, h: 0 });
+  const tip = toStage(cam, { ...C([[1.9, 430, 330], [2.2, 303, 83], [2.4, 303, 83], [2.76, 500, 83], [2.82, 500, 83], [2.92, 630, 172], [2.96, 630, 172], [3, 630, 202], [3.06, 630, 202], [3.3, 700, 260]]), w: 0, h: 0 });
   S.cursor = drag || { x: 0, y: 0, o: 0 };
   if (U <= 5) S.cursor = { x: tip.x, y: tip.y, o: smooth(seg(U, 1.92, 2)) * (1 - smooth(seg(U, 3.06, 3.16))), down: [T.stars, T.popOpen, T.pick].some((t) => U >= t - .02 && U < t + .03), slider: false };
   else if (U < 6.2) S.cursor = { slider: true, o: smooth(seg(U, 5.24, 5.34)) * (1 - smooth(seg(U, 5.94, 6.04))), down: U >= T.through[0] - .02 && U < T.through[1], pos: lerp(1, .01, go) };
@@ -502,8 +502,8 @@ function makeClock({ read, write, tau }) {
 }
 
 // ── pieces that set their own state ──
-const FIND_TEXT = '要这几张：1713、1712，1707 还有 1702';
-const FIND_HITS = { 1702: '02', 1707: '07', 1712: '12', 1713: '13', 1721: null };
+const FIND_TEXT = '要这几张：0695、2675，4039 还有 7305';
+const FIND_HITS = { '0695': '13', 2675: '12', 4039: '07', 7305: '02' };
 function findDialog(el, { text = '', found = 0, name = '' }) {
   const $ = (q) => el.querySelector(q);
   const field = (box, value, empty, on) => {
@@ -576,7 +576,7 @@ function start() {
     cursor: $('.film-cursor'), phs: $$('.film-photos'), cardInfo: $('.film-card__info'), spin: $$('.mk-spin'),
     knob: $('.film-range'), num: $('.film-num'), frameCard: $('.film-p-frame'), info: $('.film-p-info'),
     stars: $$('.lib-rate__stars .lib-star'), lens: $('[data-chip="lens"]'), badge: $('.lib-badge'), clear: $('.lib-clear'),
-    pop: $('.lib-pop--lens'), popRow: $$('.lib-pop--lens .lib-pop__row')[1],
+    pop: $('.lib-pop--lens'), popRow: $$('.lib-pop--lens .lib-pop__row')[2],
     hand: $('.film-hand'), rep: $('.film-rep'), after: $('.film-rep__after'), afterImg: $('.film-rep__after img'), seam: $('.film-rep > i'),
     mkHand: $('.mk-hand'), mkRep: $('.mk-rep'), handText: $('.mk-input__text'), handInput: $('.mk-input'), tpl: $$('.mk-tpl'),
     orgSide: $('.film-side .org-side'), trip: $('[data-id="trip"]'), drag: $('.film-badge'),
@@ -757,7 +757,7 @@ function start() {
     css(E.seam, 'transform', `translateX(${n(1320 * S.wipe)}px)`); css(E.seam, 'opacity', S.wipe > 0 && S.wipe < 1 && E.afterImg.naturalWidth ? 1 : 0);
     if (S.hand === 'busy' || S.rep === 'busy') for (const el of E.spin) css(el, 'rotate', `${n(S.spin)}deg`);
     once('hand', S.hand, (v) => { E.mkHand.dataset.state = v; });
-    once('typed', S.typed, (v) => { E.handText.textContent = '山野晚风'.slice(0, v); E.handInput.classList.toggle('is-empty', !v); });
+    once('typed', S.typed, (v) => { E.handText.textContent = 'Golden Hour'.slice(0, v); E.handInput.classList.toggle('is-empty', !v); });
     once('rep', S.rep, (v) => { E.mkRep.dataset.state = v; });
     once('lay', S.lay, (v) => E.tpl.forEach((el, i) => el.classList.toggle('is-on', i === (v ? E.tplB : E.tplA))));
     once('over', S.over, (v) => E.trip.classList.toggle('is-drop', v));

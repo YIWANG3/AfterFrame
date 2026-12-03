@@ -60,12 +60,12 @@ header.film-bar { inset: auto 0 0; width: auto; max-width: none; min-height: 0; 
 .film-hero { width: 1320px; height: 866.58px; transform-origin: 0 0; }
 .film-layer { position: absolute; inset: 0; }
 .film-3d { position: absolute; inset: 0; z-index: 1; visibility: hidden; }
-.film-bg { -webkit-mask: linear-gradient(#000 53%, transparent 53.2%); mask: linear-gradient(#000 53%, transparent 53.2%); }
+.film-bg { -webkit-mask: linear-gradient(#000 62.6%, transparent 62.8%); mask: linear-gradient(#000 62.6%, transparent 62.8%); }
 .film-flat--full { opacity: 0; }
 .film-flat--full.is-ready { opacity: 1; }
-/* The title as the app sets it: Dune, 200 of 1920, .55em, 21.632% down. */
+/* The title as the app sets it: Dune, 200 of 1920, .55em. */
 .film-word { display: block; overflow: visible; }
-.film-word span { position: absolute; left: 50%; top: 21.632%; translate: -50% -50%; font: 300 137.5px/1.2 "Plus Jakarta Sans", sans-serif; letter-spacing: .55em; color: #fff; opacity: .96; white-space: pre; }
+.film-word span { position: absolute; left: 51.4%; top: 26%; translate: -50% -50%; font: 300 137.5px/1.2 "Plus Jakarta Sans", sans-serif; letter-spacing: .55em; color: #fff; opacity: .96; white-space: pre; }
 .film-band { position: absolute; left: 0; top: 0; width: 100%; height: calc(100% + 158.9px); background: #fff; visibility: hidden; font-family: Outfit, sans-serif; }
 [data-theme="light"] .film-band { box-shadow: 0 26px 70px rgb(0 0 0 / 16%), 0 0 0 2px rgb(0 0 0 / 7%); }
 .film-band > * { position: absolute; line-height: 1.2; white-space: pre; transform: translateY(-50%); }
@@ -139,7 +139,7 @@ header.film-bar { inset: auto 0 0; width: auto; max-width: none; min-height: 0; 
 .film img:not([src]) { visibility: hidden; }
 .film-hand { height: 990px; } .film-rep { height: 942.6px; }
 .film-shot > img, .film-rep__after, .film-rep__after img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.film-shot canvas { position: absolute; left: 29%; top: 20.5%; width: 50%; }
+.film-shot canvas { position: absolute; left: 6%; top: 14%; width: 56%; }
 .film-rep > i { position: absolute; left: 0; top: 0; bottom: 0; width: 4px; margin-left: -2px; background: #fff; }
 .film-chips, .film-groups, .film-pors { position: absolute; inset: 0; pointer-events: none; }
 .film-group { width: 260px; height: 212px; padding: 16px 18px 12px; border-radius: 18px; background: var(--org-panel); box-shadow: 0 0 0 1px rgb(255 255 255 / 7%); visibility: hidden; }
@@ -513,8 +513,8 @@ header.film-bar { inset: auto 0 0; width: auto; max-width: none; min-height: 0; 
 .mk-tile span { display: flex; align-items: center; justify-content: center; width: 78px; height: 36px; }
 .mk-tile img { display: block; max-width: 100%; max-height: 100%; }
 .mk-tile em { display: block; margin-top: 6px; font-size: 10px; line-height: 10px; text-align: center; color: rgb(255 255 255 / .55); }
-.mk-tile.is-on, .mk-hand:not([data-state="type"]) .mk-tile[data-style="windFlow"] { background: rgb(38 38 42); box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / .9); }
-.mk-tile.is-on em, .mk-hand:not([data-state="type"]) .mk-tile[data-style="windFlow"] em { color: rgb(255 255 255 / .92); }
+.mk-tile.is-on, .mk-hand:not([data-state="type"]) .mk-tile[data-style="brushScript"] { background: rgb(38 38 42); box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / .9); }
+.mk-tile.is-on em, .mk-hand:not([data-state="type"]) .mk-tile[data-style="brushScript"] em { color: rgb(255 255 255 / .92); }
 .mk-result { left: 16px; top: 202px; width: 246px; height: 110px; border-radius: 8px; border: 1px solid var(--mk-border-60); background: rgb(20 22 31); display: none; place-items: center; }
 .mk-hand:is([data-state="busy"], [data-state="B"]) .mk-result { display: grid; }
 .mk-result img { display: none; width: 220px; height: 77.88px; }
@@ -868,8 +868,9 @@ header.film-bar { inset: auto 0 0; width: auto; max-width: none; min-height: 0; 
   .film-pin .film .film-strip, .film-pin .film-strip:is(.mk-hand, .mk-rep) :is(.mk-input, .mk-tile, .mk-btn, .mk-style, .mk-go), .film-pin .film-p-frame img { corner-shape: squircle; border-radius: 15px; }
 }
 @media (max-aspect-ratio: 1) {
+  .film-shot canvas { left: 4%; top: 10%; width: 66%; }
   .film .mk-hand.film-strip { width: 390px; }
-  .film .mk-hand.film-strip .mk-tile:not([data-style="windFlow"]) { display: none; }
+  .film .mk-hand.film-strip .mk-tile:not([data-style="brushScript"]) { display: none; }
   .film .mk-rep.film-strip { width: 300px; }
   .film .mk-rep.film-strip .mk-style:not([data-style="mine"]) { display: none; }
 }
