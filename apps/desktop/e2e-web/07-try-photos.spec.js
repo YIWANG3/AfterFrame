@@ -21,6 +21,10 @@ function photosAsked(page) {
 
 async function openSamples(page, lang = "en") {
   await page.goto(`/web.html?lang=${lang}`);
+  await openSamplesHere(page, lang);
+}
+
+async function openSamplesHere(page, lang = "en") {
   await page.getByRole("button", { name: lang === "en" ? "Browse Sample Library" : "浏览示例图库" }).click();
   await expect(card(page, NEWEST)).toBeVisible({ timeout: 30_000 });
 }
@@ -76,4 +80,30 @@ test("the demos keep the desktop app's sample photos", async ({ page }) => {
   await expect(card(page, "sample-03")).toBeVisible({ timeout: 30_000 });
   await expect(cards(page)).toHaveCount(15);
   expect([...asked].filter((file) => file.startsWith("web-photos/"))).toEqual([]);
+});
+
+// A tab left open across a redeploy names a file the site no longer has.
+test("a list of photos that is gone reloads the page once, and the next click opens it", async ({ page }) => {
+  let refused = 0;
+  await page.route("**/samples/tryPhotos.js*", (route) => (refused++ ? route.continue() : route.fulfill({ status: 404 })));
+  await page.goto("/web.html?lang=en");
+  const reloaded = page.waitForEvent("load");
+  await page.getByRole("button", { name: "Browse Sample Library" }).click();
+  await reloaded;
+  await openSamplesHere(page);
+  expect(refused).toBe(2);
+});
+
+test("a list of photos that is still gone after the reload is an error, not another reload", async ({ page }) => {
+  let loads = 0;
+  page.on("load", () => { loads += 1; });
+  await page.route("**/samples/tryPhotos.js*", (route) => route.fulfill({ status: 404 }));
+  await page.goto("/web.html?lang=en");
+  const reloaded = page.waitForEvent("load");
+  await page.getByRole("button", { name: "Browse Sample Library" }).click();
+  await reloaded;
+  await page.getByRole("button", { name: "Browse Sample Library" }).click();
+  await expect(page.getByText("Sample library action failed")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Browse Sample Library" })).toBeEnabled();
+  expect(loads).toBe(2);
 });
