@@ -8,12 +8,20 @@ on:
 permissions:
   contents: read
 
-# A push to a pull request cancels the run of the commit before it, whose
-# result nobody needs: GitHub gives the account five Macs in all, and the rest
-# wait. Every push to main is a group of its own (a shared one would keep only
-# the newest of the runs that wait), so nothing on main is ever cancelled.
+# GitHub gives the account five Macs in all, and the rest wait. A push to a
+# pull request cancels the run of the commit before it, whose result nobody
+# needs. On main one run goes at a time and is never cancelled; of the runs
+# that wait for it, GitHub keeps the newest and cancels the others before they
+# start, so several merges in a row end in one run, of the last of them. (Nine
+# merges in an hour had 26 of 31 unfinished Mac jobs, 2026-12-02.) What is
+# left out ran in its own pull request, unless it was merged past the checks.
+#
+# That holds because every run on main runs everything: were a push that
+# leaves the app alone to skip the Macs there too, it could take the place of
+# a waiting run that had an app change to test. Re-running an old run of main
+# puts it in the same line, in place of one that waits.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
