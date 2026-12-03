@@ -40,3 +40,23 @@ describe("the split region in the editor state", () => {
     expect(cloneState({ ...BASE_STATE, split: undefined }).split.auto).toBe(true);
   });
 });
+
+describe("the crop in the editor state", () => {
+  const CROP = { cx: 0.4, cy: 0.5, w: 0.3, h: 0.6 };
+
+  it("starts as all of the photo", () => {
+    expect(BASE_STATE.crop).toEqual({ cx: 0.5, cy: 0.5, w: 1, h: 1 });
+    expect(cloneState({ ...BASE_STATE, crop: undefined }).crop).toEqual(BASE_STATE.crop);
+  });
+
+  it("is an edit by any of its four numbers, to the last digit", () => {
+    const state = cloneState({ ...BASE_STATE, crop: CROP });
+    expect(state.crop).not.toBe(CROP);
+    expect(stateEquals(state, cloneState(state))).toBe(true);
+    for (const key of Object.keys(CROP)) {
+      const other = cloneState({ ...state, crop: { ...CROP, [key]: CROP[key] + 2 ** -50 } });
+      expect(stateEquals(state, other), key).toBe(false);
+      expect(stateEquals(other, state), key).toBe(false);
+    }
+  });
+});

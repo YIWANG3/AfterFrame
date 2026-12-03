@@ -8,6 +8,10 @@ export const BASE_STATE = {
   quarterTurns: 0,
   flipX: false,
   flipY: false,
+  // The crop box, its centre and size as fractions of the turned photo
+  // (geometry.crop of shared/editGeometry.mjs). The crop tool does not keep it
+  // up yet: it goes by the box, the zoom and the pan in screen pixels, below.
+  crop: { cx: 0.5, cy: 0.5, w: 1, h: 1 },
   cropRect: null,
   imageZoom: 1,
   imageOffsetX: 0,
@@ -48,6 +52,13 @@ function lutEquals(a, b) {
 export function rectEquals(a, b) {
   if (!a || !b) return a === b;
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
+// To the bit: a gesture that changes nothing gives back the crop it had
+// (cropGestures.js).
+export function cropEquals(a, b) {
+  if (!a || !b) return a === b;
+  return a.cx === b.cx && a.cy === b.cy && a.w === b.w && a.h === b.h;
 }
 
 function padEquals(a, b) {
@@ -156,6 +167,7 @@ function splitEquals(a, b) {
 export function cloneState(state) {
   return {
     ...state,
+    crop: { ...(state.crop || BASE_STATE.crop) },
     cropRect: state.cropRect ? { ...state.cropRect } : null,
     canvas: cloneCanvas(state.canvas),
     split: cloneSplit(state.split),
@@ -170,6 +182,7 @@ export function stateEquals(a, b) {
     a.quarterTurns === b.quarterTurns &&
     a.flipX === b.flipX &&
     a.flipY === b.flipY &&
+    cropEquals(a.crop, b.crop) &&
     a.imageZoom === b.imageZoom &&
     a.imageOffsetX === b.imageOffsetX &&
     a.imageOffsetY === b.imageOffsetY &&
