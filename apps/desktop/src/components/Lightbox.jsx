@@ -211,12 +211,8 @@ export default function Lightbox({
   );
   const imagePath = sources[sourceIndex] || null;
   const imageRevision = currentItem?.modified_time || currentItem?.image_metadata?.modified_time;
-  const imageUrl = imagePath
-    ? localFileUrl(imagePath) + (imageRevision ? `?r=${encodeURIComponent(imageRevision)}` : "")
-    : null;
-  const detailUrl = detailPath
-    ? localFileUrl(detailPath) + (imageRevision ? `?r=${encodeURIComponent(imageRevision)}` : "")
-    : null;
+  const imageUrl = imagePath ? localFileUrl(imagePath, imageRevision) : null;
+  const detailUrl = detailPath ? localFileUrl(detailPath, imageRevision) : null;
   const hasDetail = Boolean(detailPath && detailPath !== imagePath);
   // A large JPEG's original is drawn on the GPU (Mac, Apple silicon); everything
   // else, and one that can't be, is the detail <img>. Never both.

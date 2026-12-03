@@ -119,7 +119,7 @@ const GalleryCard = memo(function GalleryCard({
   const awaiting = awaitingThumbnail(item);
   const totalHeight = height + captionHeight;
   const previewSrc = item.preview_path || item.image_path
-    ? localFileUrl(item.preview_path || item.image_path) + (bustToken || item.modified_time ? `?r=${encodeURIComponent(bustToken || item.modified_time)}` : "")
+    ? localFileUrl(item.preview_path || item.image_path, bustToken || item.modified_time)
     : null;
 
   // Video hover-scrub: lazily fetch a keyframe filmstrip on first hover, then
