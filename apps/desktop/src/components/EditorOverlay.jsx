@@ -554,7 +554,7 @@ export default function EditorOverlay({
   // Seamless split tool — region interactions + aspect/count commits, recorded
   // into the same history via editorState.split (docs/split-carousel-plan.md).
   const splitTool = useSplitTool({
-    active: tool === "split", transformedPreview, placement, sourceDims: splitSourceDims,
+    active: tool === "split", transformedPreview, placement, sourceDims: splitSourceDims, normalizedCrop,
     editorState, editorStateRef, pointFromClient,
     apply: applyState, record: recordState, commitCurrent,
   });

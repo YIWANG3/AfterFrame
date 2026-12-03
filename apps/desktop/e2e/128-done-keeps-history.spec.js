@@ -539,25 +539,29 @@ test("no panel has an Apply; Done takes the keyboard's focus on to the tool it g
   await holdingSpace(async () => {});
 });
 
-test("a split after Done: an undo past the crop keeps a region, and the crop can be redone", async () => {
+// (More of the region and the crop is in 129-split-starts-at-crop.)
+test("a split after Done: an undo past the crop has a region on the whole photo, and the crop can be redone", async () => {
   await open(photos.columns);
   const cropped = await cropTo(0.5);
   await clickDone();
   await pickTool("split");
-  const splitState = () => ctx.window.evaluate(() => window.__afterframeTest.getSplitState());
-  const exportable = async () => {
-    await expect.poll(async () => !!(await splitState()).rect).toBe(true);
+  // The default region, as wide as the crop is.
+  const exportable = async (width) => {
+    await expect.poll(async () => {
+      const { rect } = await ctx.window.evaluate(() => window.__afterframeTest.getSplitState());
+      return rect ? [rect.x, rect.x + rect.width] : [];
+    }).toEqual([expect.closeTo(0, 2), expect.closeTo(width, 2)]);
     await expect(ctx.window.getByTestId("split-overlay")).toBeVisible();
     await expect(ctx.window.getByTestId("split-export")).toBeEnabled();
   };
-  await exportable();
+  await exportable(cropWidth(cropped));
   await undo();
   await expect.poll(async () => cropWidth(await state())).toBeCloseTo(1, 3);
-  await exportable();
+  await exportable(1);
   expect((await state()).tool).toBe("split");
   await redo();
   await expect.poll(async () => cropWidth(await state())).toBeLessThan(0.6);
-  await exportable();
+  await exportable(cropWidth(cropped));
   expect((await rendered()).cropRect).toEqual(cropped.cropRect);
 });
 
