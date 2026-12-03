@@ -46,6 +46,7 @@ import { useEditorHistory } from "./editor/state/useEditorHistory";
 import { useEditorImage } from "./editor/state/useEditorImage";
 import { useRoiRaster } from "./editor/state/useRoiRaster";
 import { usePlainPreview } from "./editor/state/usePlainPreview";
+import { useSettledPalette } from "./editor/state/useSettledPalette";
 import { useEditorViewport } from "./editor/state/useEditorViewport";
 import { useEditorSave } from "./editor/state/useEditorSave";
 import { useCropTool } from "./editor/state/useCropTool";
@@ -635,11 +636,7 @@ export default function EditorOverlay({
     crop: normalizedCrop, freeAngle, roi, gradedRoi: lutTool.gradedRoi, frames,
   });
   // Its colours, for the Frame panel's swatch of them.
-  const { key: plainKey, palette: plainPalette } = plain;
-  const bgPalette = useMemo(
-    () => (tool === "frame" && plainKey ? plainPalette() : null),
-    [tool, plainKey, plainPalette],
-  );
+  const bgPalette = useSettledPalette(tool === "frame", plain);
   // The size a template is laid out on.
   const contentDims = useMemo(
     () => (transformedPreview ? getContentDims(transformedPreview, normalizedCrop) : null),
@@ -1452,6 +1449,7 @@ export default function EditorOverlay({
                 canvasAspect={editorState.canvas?.aspect ?? null}
                 canvasPhoto={editorState.canvas?.photo ?? null}
                 bgPalette={bgPalette}
+                bgPaletteNow={plain.palette}
                 onCanvasPad={(patch) => {
                   // Live (no history) while dragging the slider — keeps it smooth.
                   const s = editorStateRef.current;

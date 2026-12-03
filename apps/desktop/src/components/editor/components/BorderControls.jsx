@@ -32,7 +32,7 @@ const PHOTO_BGS = ["palette", "blur"];
 
 export default function BorderControls({
   templates = [], thumbs, cellAspect, onApplyPreset, onClearPreset, pad, onPad, onPadCommit, bg, onBg,
-  aspect = null, onAspect, photo = null, onPhoto, onPhotoCommit, palette = null,
+  aspect = null, onAspect, photo = null, onPhoto, onPhotoCommit, palette = null, paletteNow,
   onSaveTemplate, onRenameTemplate, onDuplicateTemplate, onDeleteTemplate, part = "templates",
 }) {
   const { t } = useTranslation("editor");
@@ -249,11 +249,11 @@ export default function BorderControls({
               availableModes={["solid", "gradient"]}
               mode={photoBg ? "solid" : bgMode}
               // From the photo-colour background, "gradient" starts as an
-              // editable copy of it.
-              onModeChange={(m) => onBg({
-                ...bg, mode: m,
-                gradient: photoBg === "palette" && palette ? paletteGradient(palette) : bg?.gradient || DEFAULT_GRAD,
-              })}
+              // editable copy of it, as it is now.
+              onModeChange={(m) => {
+                const colors = photoBg === "palette" ? paletteNow?.() : null;
+                onBg({ ...bg, mode: m, gradient: colors ? paletteGradient(colors) : bg?.gradient || DEFAULT_GRAD });
+              }}
               gradient={grad}
               onGradientChange={(patch) => onBg({ ...bg, mode: "gradient", gradient: { ...grad, ...patch } })}
               multiStop

@@ -454,17 +454,17 @@ test.describe("under a LUT", () => {
     // The gradient runs from the artboard's top to its bottom. Beside the photo's
     // shadow.
     const ends = ({ at }) => [at(0.01, 0.003), at(0.01, 0.997)];
-    const expectSwatch = (colors, preview, label) => {
-      expect(colors, label).toHaveLength(2);
-      ends(preview).forEach((end, i) => {
-        expect(distance(colors[i], end), `${label}: ${colors[i]} for ${end}`).toBeLessThanOrEqual(10);
-      });
-    };
+    // It follows once the photo has been still.
+    const expectSwatch = (preview, label) => expect.poll(async () => {
+      const colors = await swatch();
+      const there = ends(preview);
+      return (colors.length === 2 && there.every((end, i) => distance(colors[i], end) <= 10)) || `${colors.join(" to ")} for ${there.join(" to ")}`;
+    }, { timeout: 5_000, message: label }).toBe(true);
     await open(photos.blocks);
     await frameWith("palette-card");
     const before = await shown();
+    await expectSwatch(before, "without a LUT");
     const swatchBefore = await swatch();
-    expectSwatch(swatchBefore, before, "without a LUT");
 
     await swapRedAndBlue();
     const graded = await shown();
@@ -481,7 +481,7 @@ test.describe("under a LUT", () => {
     });
 
     await pickTool("frame");
-    expectSwatch(await swatch(), await shown(), "half graded");
+    await expectSwatch(await shown(), "half graded");
     expect(distance((await swatch())[0], swatchBefore[0])).toBeGreaterThan(20);
   });
 
