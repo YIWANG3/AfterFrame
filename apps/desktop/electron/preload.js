@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer, webUtils } = require("electron");
+const { contextBridge, ipcRenderer, sharedTexture, webUtils } = require("electron");
 
 // Request/response methods come from one table (shared/ipcChannels.mjs).
 // The preload is sandboxed and cannot require it, so main serves the rows
@@ -20,6 +20,22 @@ ipcRenderer.on("workspace:external-import", (_event, paths) => {
   if (!externalImportListeners.size) earlyExternalImports.push(...paths);
   for (const listener of externalImportListeners) listener(paths);
 });
+
+// A large photo's pixels, already on the GPU (electron/ipc/largeImage.js). The
+// bridge can't carry a VideoFrame, so it is transferred to the page, which
+// knows it by the token it asked with (src/components/lightbox/largeImage.js).
+if (process.platform === "darwin") {
+  try {
+    sharedTexture.setSharedTextureReceiver(async ({ importedSharedTexture }, token) => {
+      try {
+        const frame = importedSharedTexture.getVideoFrame();
+        globalThis.postMessage({ source: "afterframe-large-image", token, frame }, "*", [frame]);
+      } finally {
+        importedSharedTexture.release();
+      }
+    });
+  } catch { /* the page shows an <img> */ }
+}
 
 contextBridge.exposeInMainWorld("mediaWorkspace", {
   ...invokers,

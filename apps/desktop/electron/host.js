@@ -16,7 +16,7 @@
 // factory already returns (catalog, tasks, tokens, media, …) stay whole.
 const HOST_KEYS = [
   // Electron
-  "app", "ipcMain", "dialog", "shell", "BrowserWindow", "nativeImage", "clipboard", "sharp",
+  "app", "ipcMain", "dialog", "shell", "BrowserWindow", "nativeImage", "clipboard", "sharedTexture", "sharp",
   // Environment
   "platform", "isPackaged", "rootDir", "resourcesPath", "nativeBin", "sidecarSrc", "getUserDataPath", "t",
   // Settings files (./settingsStore.js)

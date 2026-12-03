@@ -70,5 +70,17 @@ if [ "$MACOS14_FEATURES" = "true" ]; then
   build compute-depth compute-depth.swift 12.0
   build extract-sticker extract-sticker.swift 14.0
 fi
+# Large JPEGs for the lightbox (electron/ipc/largeImage.js): Apple silicon's JPEG
+# hardware. The other builds leave it out and show an <img>, as they always have.
+# The Swift runtime it links is the system's (macOS 10.14.4 and later).
+if [ "$MACOS14_FEATURES" = "true" ] && [ "$ARCH" = "arm64" ]; then
+  echo "build-native: compiling large-image.swift, large-image.mm -> $OUT_DIR/large-image.node ($ARCH, macOS 14.0+)"
+  OBJECT="$(mktemp -d)/large-image.o"
+  xcrun -sdk macosx clang++ -std=c++17 -fobjc-arc -O2 -arch "$ARCH" -mmacosx-version-min=14.0 \
+    -I "$NAPI_HEADERS" -c "$NATIVE_DIR/large-image.mm" -o "$OBJECT"
+  xcrun -sdk macosx swiftc -O -target "$ARCH-apple-macos14.0" -parse-as-library -module-name LargeImage -emit-library \
+    "$NATIVE_DIR/large-image.swift" "$OBJECT" -o "$OUT_DIR/large-image.node" \
+    -Xlinker -undefined -Xlinker dynamic_lookup -lc++
+fi
 
 echo "build-native: done"

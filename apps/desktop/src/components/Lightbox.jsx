@@ -13,6 +13,8 @@ import { shortcutLabel, useShortcuts } from "../shortcuts/store";
 import { Button, Z } from "../ui";
 import { LayerScope, useLayer } from "../ui/layers";
 import PreviewImage from "./PreviewImage";
+import LargeImageLayer from "./lightbox/LargeImageLayer";
+import { drawsOnGpu } from "./lightbox/largeImage";
 import { browserDecodesOriginal } from "../../shared/formats.mjs";
 
 const MAX_SCALE = 8;
@@ -162,6 +164,7 @@ export default function Lightbox({
   const viewportRef = useRef(null);
   const imageRef = useRef(null);
   const detailImageRef = useRef(null);
+  const gpuLayerRef = useRef(null);
   const sliderRef = useRef(null);
   const scaleLabelRef = useRef(null);
   const dragRef = useRef({ x: 0, y: 0, tx: 0, ty: 0 });
@@ -185,6 +188,8 @@ export default function Lightbox({
   const [loadState, setLoadState] = useState("loading");
   const [showLoadingText, setShowLoadingText] = useState(false);
   const [sourceIndex, setSourceIndex] = useState(0);
+  // The original the GPU layer couldn't draw; an <img> shows it.
+  const [gpuFailedUrl, setGpuFailedUrl] = useState(null);
   // H.264 proxy fallback for videos Chromium can't decode (e.g. 10-bit HEVC).
   const [proxySrc, setProxySrc] = useState(null);
   const [proxyPending, setProxyPending] = useState(false);
@@ -212,7 +217,11 @@ export default function Lightbox({
   const detailUrl = detailPath
     ? localFileUrl(detailPath) + (imageRevision ? `?r=${encodeURIComponent(imageRevision)}` : "")
     : null;
-  const canUseDetail = Boolean(detailPath && detailPath !== imagePath);
+  const hasDetail = Boolean(detailPath && detailPath !== imagePath);
+  // A large JPEG's original is drawn on the GPU (Mac, Apple silicon); everything
+  // else, and one that can't be, is the detail <img>. Never both.
+  const gpuDetail = hasDetail && detailUrl !== gpuFailedUrl && drawsOnGpu(currentItem, detailPath);
+  const canUseDetail = hasDetail && !gpuDetail;
   activeAssetIdRef.current = currentItem?.asset_id || null;
   detailUrlRef.current = detailUrl;
   canUseDetailRef.current = canUseDetail;
@@ -319,6 +328,7 @@ export default function Lightbox({
     if (detailVisibleRef.current && detailImageRef.current) {
       detailImageRef.current.style.transform = transform;
     }
+    gpuLayerRef.current?.paint();
     paintScaleControls(current.scale);
   }
 
@@ -604,6 +614,7 @@ export default function Lightbox({
       imageRef.current.style.transform = `translate3d(${next.tx}px, ${next.ty}px, 0) scale(${next.scale})`;
       imageRef.current.style.visibility = "visible";
     }
+    gpuLayerRef.current?.paint();
   }
 
   function handleImageError() {
@@ -899,6 +910,18 @@ export default function Lightbox({
               willChange: "transform",
             }}
             ref={imageRef}
+          />
+        ) : null}
+
+        {!isVideo && gpuDetail ? (
+          <LargeImageLayer
+            ref={gpuLayerRef}
+            layerKey={detailUrl}
+            path={detailPath}
+            viewportRef={viewportRef}
+            getView={() => viewRef.current}
+            getSize={() => logicalSizeRef.current}
+            onFail={setGpuFailedUrl}
           />
         ) : null}
 
