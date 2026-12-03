@@ -149,6 +149,22 @@ function register({
     return { pipeline, width: Math.round(w), height: Math.round(h) };
   }
 
+  // The oriented, cropped photo as an encode for `format`, with the source's
+  // metadata. Shared by the fast path below and Overwrite (./overwrite.js).
+  async function encodeRegion(options, format) {
+    const { quality = 92, exif } = options || {};
+    let { pipeline } = await buildRegionPipeline(options);
+    // Keep EXIF/XMP/ICC, but the pixels are upright now: a surviving
+    // orientation tag (6 on every portrait phone shot) makes each viewer turn
+    // the saved file a second time.
+    pipeline = pipeline.keepMetadata().withMetadata({ orientation: 1 });
+    if (exif) pipeline = pipeline.withExifMerge({ ...exif, IFD0: { ...exif.IFD0, Orientation: "1" } });
+
+    if (format === "png") return pipeline.png();
+    if (format === "webp") return pipeline.webp({ quality });
+    return pipeline.jpeg({ quality });
+  }
+
   // Sharp-based "fast path" — bypasses canvas entirely and works at the
   // source's native resolution. Used by the editor when there are no overlay
   // layers (just rotate/flip/crop on the original image), and by the MCP
@@ -157,24 +173,13 @@ function register({
   // the source's own: crop_assets passes the original's when `sourcePath` is
   // a render of it (../mcp/saveGeometry.js).
   async function processAndSave(options) {
-    const { sourcePath, savePath, quality = 92, exif } = options || {};
+    const { sourcePath, savePath } = options || {};
     if (!sourcePath || !savePath) throw new Error("Missing source or save path");
 
     const t0 = Date.now();
     console.log("[process-and-save] source:", sourcePath);
 
-    let { pipeline } = await buildRegionPipeline(options);
-    // Keep EXIF/XMP/ICC, but the pixels are upright now: a surviving
-    // orientation tag (6 on every portrait phone shot) makes each viewer turn
-    // the saved file a second time.
-    pipeline = pipeline.keepMetadata().withMetadata({ orientation: 1 });
-    if (exif) pipeline = pipeline.withExifMerge({ ...exif, IFD0: { ...exif.IFD0, Orientation: "1" } });
-
-    const format = exportFormatForTarget(savePath);
-    if (format === "png") pipeline = pipeline.png();
-    else if (format === "webp") pipeline = pipeline.webp({ quality });
-    else pipeline = pipeline.jpeg({ quality });
-
+    const pipeline = await encodeRegion(options, exportFormatForTarget(savePath));
     await fs.promises.mkdir(path.dirname(savePath), { recursive: true });
     const result = await pipeline.toFile(savePath);
 
@@ -223,7 +228,7 @@ function register({
   ipcMain.handle("workspace:process-and-save", (_event, options) => processAndSave(options));
   ipcMain.handle("workspace:process-and-save-panels", (_event, options) => processAndSavePanels(options));
 
-  return { processAndSave };
+  return { processAndSave, encodeRegion };
 }
 
 // rotatedBounds: for saveFile.test.js, which checks it against sharp itself.

@@ -87,6 +87,29 @@ test("XMP survives a failed sidecar read, rejected or thrown", async (t) => {
   }
 });
 
+test("an overwrite's bytes are the file a save would write", async (t) => {
+  const dir = tempDir(t);
+  const sourcePath = await sourceWithXmp(dir);
+  const writer = createImageMetadataWriter({ readSourceMetadata: async () => SOURCE_FIELDS });
+  const canvasJpeg = await sharp({ create: { width: 8, height: 6, channels: 3, background: "#808080" } }).jpeg().toBuffer();
+  for (const [name, render] of [["a.jpg", canvasJpeg], ["b.png", await editedPixels()], ["c.webp", await editedPixels()]]) {
+    const target = path.join(dir, name);
+    await writer.writeImageWithSourceMetadata(target, render, sourcePath, { quality: 92 });
+    const bytes = await writer.encodeImageWithSourceMetadata(target, render, sourcePath, { quality: 92 });
+    assert.ok(bytes.equals(fs.readFileSync(target)), name);
+  }
+});
+
+test("an overwrite gives up when the old file's metadata can't be read", async (t) => {
+  const dir = tempDir(t);
+  const sourcePath = await sourceWithXmp(dir);
+  const down = createImageMetadataWriter({ readSourceMetadata: () => { throw new Error("No catalog is open"); } });
+  await assert.rejects(down.encodeImageWithSourceMetadata("a.jpg", await editedPixels(), sourcePath), /No catalog is open/);
+
+  const up = createImageMetadataWriter({ readSourceMetadata: async () => SOURCE_FIELDS });
+  await assert.rejects(up.encodeImageWithSourceMetadata("a.jpg", await editedPixels(), path.join(dir, "gone.jpg")), /missing/);
+});
+
 test("no source path: nothing is read, the pixels are still written", async (t) => {
   const dir = tempDir(t);
   let called = false;

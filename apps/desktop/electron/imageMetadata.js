@@ -24,8 +24,8 @@ const {
 const { exportFormatForTarget } = require("../shared/formats.mjs");
 
 // The source's EXIF (as a withExif payload) and XMP packet, each null when
-// there is none or it can't be read.
-async function readSourceParts(readSourceMetadata, sourceMetadataPath) {
+// there is none or it can't be read. `strict`: what can't be read is an error.
+async function readSourceParts(readSourceMetadata, sourceMetadataPath, { strict = false } = {}) {
   if (!sourceMetadataPath) return { exif: null, xmp: null };
   // Settled independently: a source sharp can't open (HEIC, most RAW) still
   // gets its EXIF, and a sidecar failure still keeps the XMP.
@@ -33,6 +33,9 @@ async function readSourceParts(readSourceMetadata, sourceMetadataPath) {
     Promise.resolve().then(() => readSourceMetadata(sourceMetadataPath)),
     sharp(sourceMetadataPath, { limitInputPixels: false }).metadata(),
   ]);
+  if (strict) {
+    for (const part of [structured, sourceSharpMeta]) if (part.status === "rejected") throw part.reason;
+  }
   let exif = null;
   let xmp = null;
   if (structured.status === "fulfilled") {
@@ -87,21 +90,16 @@ async function spliceIntoJpeg(buffer, parts) {
   return replaceAppSegments(buffer, header, appSegments);
 }
 
-async function writeImageWithSourceMetadata(readSourceMetadata, targetPath, outputBuffer, sourceMetadataPath, { quality } = {}) {
-  const format = exportFormatForTarget(targetPath);
-  const parts = await readSourceParts(readSourceMetadata, sourceMetadataPath);
-  await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
-
+// The image as it goes to disk: `bytes` when the renderer's own JPEG is kept,
+// else the `pipeline` that encodes it.
+async function prepareImage(format, outputBuffer, parts, { quality } = {}) {
   // A JPEG for a JPEG target (the editor's canvas save, a split panel cut by
   // canvas) is written as the renderer encoded it, the metadata spliced in:
   // decoding it and encoding it again took 0.4 s and 250 MB for 45 MP, and
   // cost the photo a second lossy generation.
   if (format === "jpeg") {
-    const spliced = await spliceIntoJpeg(outputBuffer, parts);
-    if (spliced) {
-      await fs.promises.writeFile(targetPath, spliced);
-      return { path: targetPath };
-    }
+    const bytes = await spliceIntoJpeg(outputBuffer, parts);
+    if (bytes) return { bytes };
   }
 
   // Everything else is encoded here: a PNG for a PNG target stays lossless, a
@@ -114,8 +112,25 @@ async function writeImageWithSourceMetadata(readSourceMetadata, targetPath, outp
   } else {
     pipeline = pipeline.jpeg(quality ? { quality } : undefined);
   }
-  await pipeline.toFile(targetPath);
+  return { pipeline };
+}
+
+async function writeImageWithSourceMetadata(readSourceMetadata, targetPath, outputBuffer, sourceMetadataPath, options) {
+  const parts = await readSourceParts(readSourceMetadata, sourceMetadataPath);
+  await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
+  const { bytes, pipeline } = await prepareImage(exportFormatForTarget(targetPath), outputBuffer, parts, options);
+  if (bytes) await fs.promises.writeFile(targetPath, bytes);
+  else await pipeline.toFile(targetPath);
   return { path: targetPath };
+}
+
+// The same image as bytes, for replacing the source itself. Nothing else has
+// the source's metadata then, so a source that can't be read is an error and
+// not a photo without its EXIF.
+async function encodeImageWithSourceMetadata(readSourceMetadata, targetPath, outputBuffer, sourceMetadataPath, options) {
+  const parts = await readSourceParts(readSourceMetadata, sourceMetadataPath, { strict: true });
+  const { bytes, pipeline } = await prepareImage(exportFormatForTarget(targetPath), outputBuffer, parts, options);
+  return bytes || pipeline.toBuffer();
 }
 
 // readSourceMetadata(path) → Promise<structured fields | null>: the sidecar's
@@ -124,6 +139,8 @@ function createImageMetadataWriter({ readSourceMetadata }) {
   return {
     writeImageWithSourceMetadata: (targetPath, outputBuffer, sourceMetadataPath, options) =>
       writeImageWithSourceMetadata(readSourceMetadata, targetPath, outputBuffer, sourceMetadataPath, options),
+    encodeImageWithSourceMetadata: (targetPath, outputBuffer, sourceMetadataPath, options) =>
+      encodeImageWithSourceMetadata(readSourceMetadata, targetPath, outputBuffer, sourceMetadataPath, options),
   };
 }
 

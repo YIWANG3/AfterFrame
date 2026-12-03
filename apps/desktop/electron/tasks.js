@@ -45,6 +45,7 @@ function createTaskStarters({
   onImportStarted = () => {},
   deferUntilImportsEnd = null,
   onJobResumed = () => {},
+  pinRepaintInput = () => {},
 }) {
   function formatJobStatus(job) {
     if (!job) {
@@ -353,6 +354,9 @@ function createTaskStarters({
       collection_id: options?.collectionId ? String(options.collectionId) : null,
       reference_paths: referencePaths,
     };
+    // The job may outlive the editor, whose copy of a photo it is overwriting
+    // would go with it (./heldOriginals.js).
+    pinRepaintInput(sourcePath);
     const job = await createJob("ai_repaint", payload);
     launchSidecarJob(jobArgv.aiRepaintJob({
       jobId: job.job_id,

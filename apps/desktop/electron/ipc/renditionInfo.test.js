@@ -13,7 +13,7 @@ const { createTranscoder } = require("../media/protocol");
 const { cacheName, writeRenderer } = require("../rawEditSource");
 const { d4Dims, d4FromExif } = require("../../shared/editGeometry.mjs");
 const {
-  register, renditionKey, imageHeader, TRANSCODER_VERSION, RAW_RENDER_VERSION,
+  register, fileIdentity, renditionKey, imageHeader, TRANSCODER_VERSION, RAW_RENDER_VERSION,
 } = require("./renditionInfo");
 
 const HEIC = path.join(__dirname, "..", "..", "e2e", "fixtures", "heic", "iphone-style.heic");
@@ -41,11 +41,13 @@ function setup(t, { transcodeToJpeg, isAllowed = async () => true } = {}) {
   const userData = path.join(dir, "userData");
   fs.mkdirSync(userData);
   const handlers = new Map();
+  const held = new Map(); // the editor's copies: path → identity of the original
   const service = register({
     ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
     media: { isAllowedMediaPathLoaded: isAllowed },
     transcodeToJpeg: transcodeToJpeg || (async (file) => assert.fail(`transcoded ${file}`)),
     getUserDataPath: () => userData,
+    heldOriginals: { identityOf: (file) => held.get(file) || null },
   });
   const file = (...segments) => {
     const full = path.join(dir, ...segments);
@@ -57,7 +59,7 @@ function setup(t, { transcodeToJpeg, isAllowed = async () => true } = {}) {
     fs.writeFileSync(full, await content);
     return full;
   };
-  return { dir, userData, file, write, service, info: (options) => handlers.get("workspace:rendition-info")({}, options) };
+  return { dir, userData, file, write, service, held, info: (options) => handlers.get("workspace:rendition-info")({}, options) };
 }
 
 test("a JPEG tag 6 answers its stored raster and its own tag; the key is the file's identity and the tag", async (t) => {
@@ -120,6 +122,19 @@ for (const [name, format] of [
     assert.equal(keys.size, 3);
   });
 }
+
+test("the editor's copy of a photo it is overwriting is the same picture, whatever becomes of the photo", async (t) => {
+  const { write, info, held } = setup(t);
+  const photo = await write("a.jpg", picture("jpeg", 6));
+  const before = await info({ path: photo });
+  const copy = await write("held/a.jpg", picture("jpeg", 6));
+  held.set(copy, await fileIdentity(photo));
+  assert.deepEqual(await info({ path: copy }), { ...before, decodedPath: copy });
+
+  fs.writeFileSync(photo, await picture("jpeg", null, 80, 40));
+  assert.equal((await info({ path: copy })).renditionKey, before.renditionKey);
+  assert.notEqual((await info({ path: photo })).renditionKey, before.renditionKey);
+});
 
 test("two paths to one file are one picture", async (t) => {
   const { dir, write, info } = setup(t);

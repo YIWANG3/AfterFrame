@@ -24,6 +24,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
+const { renameWithRetry } = require("../atomicReplace");
 const { ConfigError, mcpState, addServer, removeServer } = require("../mcp/clientConfigs");
 const { findClaudeCli, runClaude, addCommand, removeCommand } = require("../mcp/claudeCli");
 
@@ -93,19 +94,6 @@ async function readText(file) {
   } catch (err) {
     if (err.code === "ENOENT") return null;
     throw err;
-  }
-}
-
-// Windows refuses to rename over a file another process has open; that
-// passes in a moment.
-async function renameWithRetry(from, to, attempts = 5) {
-  for (let i = 1; ; i += 1) {
-    try {
-      return await fs.rename(from, to);
-    } catch (err) {
-      if (i >= attempts || !["EPERM", "EBUSY", "EACCES"].includes(err.code)) throw err;
-      await new Promise((resolve) => setTimeout(resolve, 100 * i));
-    }
   }
 }
 

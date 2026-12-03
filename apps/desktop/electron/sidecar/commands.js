@@ -368,6 +368,10 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
       return callJson(argv);
     },
 
+    refreshOverwritten(imagePath) {
+      return callJson(["refresh-overwritten", "--path", String(imagePath)]);
+    },
+
     registerRoots(rootType, paths) {
       const argv = ["register-roots", "--root-type", String(rootType)];
       for (const p of paths) argv.push("--path", String(p));

@@ -102,7 +102,10 @@ async function imageHeader(file) {
 //                        or null (../media/protocol.js createTranscoder)
 // isAllowed(path)        the media:// allowlist's check
 // rawEditCacheDir        where workspace:raw-edit-source puts its renders
-function createRenditionInfo({ transcodeToJpeg, isAllowed, rawEditCacheDir }) {
+// heldIdentity(path)     for the editor's copy of a photo it is overwriting,
+//                        the identity of the file it was made of
+//                        (../heldOriginals.js): the same picture, the same key
+function createRenditionInfo({ transcodeToJpeg, isAllowed, rawEditCacheDir, heldIdentity = () => null }) {
   // path: the file the editor shows.
   return async function renditionInfo({ path: shownPath } = {}) {
     if (!shownPath) return null;
@@ -116,7 +119,7 @@ function createRenditionInfo({ transcodeToJpeg, isAllowed, rawEditCacheDir }) {
     if (!(await isAllowed(shown))) return null;
     // Before the file is read: if it is replaced meanwhile, the key is the old
     // one's and the next call gives the new, never the other way round.
-    let identity = await fileIdentity(shown);
+    let identity = heldIdentity(shown) || (await fileIdentity(shown));
     if (!identity) return null;
 
     let decodedPath = shown;
@@ -150,11 +153,12 @@ function createRenditionInfo({ transcodeToJpeg, isAllowed, rawEditCacheDir }) {
   };
 }
 
-function register({ ipcMain, media, transcodeToJpeg, getUserDataPath }) {
+function register({ ipcMain, media, transcodeToJpeg, getUserDataPath, heldOriginals }) {
   const renditionInfo = createRenditionInfo({
     transcodeToJpeg,
     isAllowed: media.isAllowedMediaPathLoaded,
     rawEditCacheDir: path.join(getUserDataPath(), "raw-edit-cache"),
+    heldIdentity: heldOriginals.identityOf,
   });
 
   // { renditionKey, orientation, W0, H0, decodedPath }, or null when there is
@@ -164,5 +168,5 @@ function register({ ipcMain, media, transcodeToJpeg, getUserDataPath }) {
 }
 
 module.exports = {
-  register, createRenditionInfo, renditionKey, imageHeader, TRANSCODER_VERSION, RAW_RENDER_VERSION,
+  register, createRenditionInfo, fileIdentity, renditionKey, imageHeader, TRANSCODER_VERSION, RAW_RENDER_VERSION,
 };
