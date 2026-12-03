@@ -343,6 +343,16 @@ test("Settings lists the shortcuts; a key is rebound, a conflict taken over, a s
   // The locked keys are listed too.
   await expect(ctx.window.locator("[data-shortcut-fixed='fixed.undo']")).toBeVisible();
 
+  // One cap per key: macOS's symbols are icons (the character is kept for
+  // screen readers), other platforms spell the key out.
+  const mac = process.platform === "darwin";
+  const settingsCaps = shortcutRow("app.settings").locator("[data-shortcut-key='Mod+Comma'] [data-key-cap]");
+  await expect(settingsCaps).toHaveText([mac ? "⌘" : "Ctrl", ","]);
+  await expect(settingsCaps.nth(0).locator("svg")).toHaveCount(mac ? 1 : 0);
+  await expect(settingsCaps.nth(1).locator("svg")).toHaveCount(0);
+  const undoCaps = ctx.window.locator("[data-shortcut-fixed='fixed.undo'] [data-key-cap]");
+  await expect(undoCaps).toHaveText([mac ? "⌘" : "Ctrl", "Z"]);
+
   // Pick: P → K.
   await shortcutRow("flag.pick").locator("[data-shortcut-key='KeyP']").click();
   await expect(ctx.window.locator("[data-shortcut-recorder='true']")).toBeFocused();
