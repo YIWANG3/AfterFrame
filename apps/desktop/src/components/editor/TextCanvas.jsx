@@ -1,6 +1,7 @@
 import { useRef, useCallback, useState, memo, useEffect, useMemo, useLayoutEffect } from "react";
 import { getBgPadding, measureTextWidthDOM, getDisplayText } from "./textState";
 import { stickerSrc } from "../../utils/format";
+import { clamp } from "../../utils/math";
 import SelectionHandles from "./components/SelectionHandles";
 import { snapAngle, resizeRatio, snapAxis } from "./selectionMath";
 import { buildDepthAlphaMask, hexToRgba, scrimCoverageRect, scrimToCss } from "./render/canvasHelpers";
@@ -77,11 +78,13 @@ function layerHalfFrac(layer, imageRect) {
    useEffect on mount; final text is read from the DOM on blur. */
 const EditableDiv = memo(function EditableDiv({ initialText, style, onDone, onCancel }) {
   const ref = useRef(null);
+  const enteredRef = useRef(null); // the text on entry, as it reads back from the DOM
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     el.textContent = initialText;
+    enteredRef.current = el.innerText;
     el.focus();
     const range = document.createRange();
     range.selectNodeContents(el);
@@ -100,7 +103,12 @@ const EditableDiv = memo(function EditableDiv({ initialText, style, onDone, onCa
       contentEditable="plaintext-only"
       suppressContentEditableWarning
       style={style}
-      onBlur={(e) => onDone((e.currentTarget.innerText || "").replace(/\n$/, ""))}
+      onBlur={(e) => {
+        const text = e.currentTarget.innerText || "";
+        // Left as it was entered: not an edit (and a last line break stays).
+        if (text === enteredRef.current) onCancel();
+        else onDone(text.replace(/\n$/, ""));
+      }}
       onKeyDown={(e) => {
         if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
           e.preventDefault();
@@ -218,6 +226,10 @@ export default function TextCanvas({
       if (!drag) return;
       const dx = me.clientX - drag.startX;
       const dy = me.clientY - drag.startY;
+      // A press may come with a pointermove that goes nowhere: not a drag, so
+      // it must not snap the layer or round its size.
+      if (!drag.moved && !dx && !dy) return;
+      drag.moved = true;
 
       if (drag.type === "move") {
         let nx = drag.origX + dx / imageRect.width;
@@ -249,13 +261,16 @@ export default function TextCanvas({
         const cy = imageRect.y + layer.y * imageRect.height;
         const ratio = resizeRatio({ x: cx, y: cy }, { x: drag.startX, y: drag.startY }, { x: me.clientX, y: me.clientY });
 
+        // The limits reach as far as the size the drag began with: a crop
+        // with margins can show one past them, and the first move must not
+        // pull it in.
         if (drag.layerType === "sticker") {
-          const newScale = Math.max(0.02, Math.min(2.0, drag.origScale * ratio));
+          const newScale = clamp(drag.origScale * ratio, Math.min(0.02, drag.origScale), Math.max(2.0, drag.origScale));
           onLayersChange(layers.map((l) =>
             l.id === drag.layerId ? { ...l, scale: newScale } : l
           ));
         } else {
-          const newSize = Math.round(Math.max(8, Math.min(2000, drag.origFontSize * ratio)));
+          const newSize = clamp(Math.round(drag.origFontSize * ratio), Math.min(8, drag.origFontSize), Math.max(2000, drag.origFontSize));
           onLayersChange(layers.map((l) =>
             l.id === drag.layerId ? { ...l, fontSize: newSize } : l
           ));

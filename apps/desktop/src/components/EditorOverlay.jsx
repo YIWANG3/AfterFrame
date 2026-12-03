@@ -83,6 +83,7 @@ import {
   hasPad,
   layersToDisplay,
   layersFromDisplay,
+  foldDisplayEdits,
   bakeLayersIntoCrop,
   IDENTITY_VIEW_TRANSFORM,
   fitViewTransformToStage,
@@ -651,13 +652,15 @@ export default function EditorOverlay({
   );
   // Layers are STORED in full-photo coords; the panels edit in the current
   // display basis. Derive display layers on render, and fold edits back to
-  // storage in the change callbacks — a pure, drift-free boundary that replaces
-  // the old imperative basis remapping.
+  // storage in the change callbacks — a pure, drift-free boundary (a field that
+  // was not edited keeps its stored value) that replaces the old imperative
+  // basis remapping.
   const displayLayers = useMemo(
     () => layersToDisplay(layers, transformedPreview, normalizedCrop, layoutPad),
     [layers, transformedPreview, normalizedCrop, layoutPad],
   );
-  const toStorage = (dl) => layersFromDisplay(dl, transformedPreview, normalizedCrop, layoutPad);
+  const toStorage = (dl) => foldDisplayEdits(dl, displayLayers, layers,
+    (edited) => layersFromDisplay(edited, transformedPreview, normalizedCrop, layoutPad));
   const applyLayersDisplay = (dl) => applyLayers(toStorage(dl));
   const commitLayersDisplay = (dl) => commitLayers(toStorage(dl));
   const commitLayersCoalescedDisplay = (dl, sig) => commitLayersCoalesced(toStorage(dl), sig);

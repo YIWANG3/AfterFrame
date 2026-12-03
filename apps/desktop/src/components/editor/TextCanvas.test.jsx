@@ -1,0 +1,82 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { elementsOf, hookHost } from "../../testing/hookHost";
+import TextCanvas from "./TextCanvas";
+
+vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../testing/hookHost")).hooks }));
+
+// 1920 px wide, so a size is shown at its own number of pixels.
+const imageRect = { x: 0, y: 0, width: 1920, height: 1080 };
+const text = { id: "t", type: "text", text: "Tokyo", x: 0.3, y: 0.3, rotation: 0, fontSize: 72 };
+const sticker = { id: "s", type: "sticker", stickerPath: "", naturalWidth: 10, naturalHeight: 10, x: 0.3, y: 0.3, rotation: 0, scale: 0.4 };
+
+let listeners;
+beforeEach(() => {
+  listeners = {};
+  vi.stubGlobal("window", {
+    addEventListener: (name, fn) => { listeners[name] = fn; },
+    removeEventListener: (name) => { delete listeners[name]; },
+  });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+// Drags the layer's `type` handle ("move", "resize", "rotate") from `at`
+// through each point, and returns what it applied on the way.
+function dragLayer(layer, type, at, ...points) {
+  const applied = [];
+  const host = hookHost(TextCanvas, {
+    tool: "text", layers: [layer], selectedIds: new Set([layer.id]), imageRect,
+    onSelectionChange() {}, onLayersChange: ([next]) => applied.push(next), onLayersCommit: vi.fn(),
+  });
+  const el = elementsOf(host.tree).find((e) => e.props.layer?.id === layer.id);
+  const pointer = ([clientX, clientY]) => ({ clientX, clientY, stopPropagation() {}, preventDefault() {} });
+  el.props.onDragStart(pointer(at), type);
+  for (const point of points) listeners.pointermove(pointer(point));
+  listeners.pointerup(pointer(points.at(-1) ?? at));
+  expect(host.props.onLayersCommit).toHaveBeenCalledTimes(1);
+  return applied;
+}
+
+describe("a press on a layer that goes nowhere", () => {
+  it("does not round a resized text to a whole size", () => {
+    expect(dragLayer({ ...text, fontSize: 72 / 0.37 }, "resize", [700, 400], [700, 400])).toEqual([]);
+  });
+
+  it("does not snap a layer that is near a guide, or a rotation near a right angle", () => {
+    expect(dragLayer({ ...text, x: 0.501 }, "move", [960, 324], [960, 324])).toEqual([]);
+    expect(dragLayer({ ...text, rotation: 1.5 }, "rotate", [576, 200], [576, 200])).toEqual([]);
+  });
+
+  it("a drag that comes back to where it began puts the layer back", () => {
+    const applied = dragLayer({ ...text, x: 0.31, y: 0.4 }, "move", [600, 400], [640, 440], [600, 400]);
+    expect(applied).toHaveLength(2);
+    expect(applied[1]).toMatchObject({ x: 0.31, y: 0.4 });
+  });
+});
+
+describe("resizing a layer shown past the usual limits", () => {
+  // From 100 px right of the layer's centre (576, 324), in to 90 px of it.
+  const inward = (layer) => dragLayer(layer, "resize", [676, 324], [666, 324]).at(-1);
+  const outward = (layer) => dragLayer(layer, "resize", [676, 324], [776, 324]).at(-1);
+
+  it("a large text shrinks from its own size", () => {
+    expect(inward({ ...text, fontSize: 3000 }).fontSize).toBe(2700);
+    expect(outward({ ...text, fontSize: 3000 }).fontSize).toBe(3000);
+  });
+
+  it("a large sticker shrinks from its own size", () => {
+    expect(inward({ ...sticker, scale: 3 }).scale).toBeCloseTo(2.7, 9);
+    expect(outward({ ...sticker, scale: 3 }).scale).toBe(3);
+  });
+
+  it("a small one does not grow when it is made smaller", () => {
+    expect(inward({ ...text, fontSize: 6.5 }).fontSize).toBe(6.5);
+    expect(inward({ ...sticker, scale: 0.01 }).scale).toBe(0.01);
+  });
+
+  it("the usual limits hold for every other layer", () => {
+    expect(outward({ ...text, fontSize: 1500 }).fontSize).toBe(2000);
+    expect(outward({ ...sticker, scale: 1.5 }).scale).toBe(2);
+    expect(inward({ ...text, fontSize: 8 }).fontSize).toBe(8);
+    expect(inward({ ...sticker, scale: 0.02 }).scale).toBe(0.02);
+  });
+});

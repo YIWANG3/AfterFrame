@@ -601,9 +601,10 @@ export default function TextPanel({
                 ]}
               />
               {/* Numeric fields, Sketch-style: drag horizontally to scrub,
-                  click to type. Label sits under the value. */}
+                  click to type. Label sits under the value. The size's range
+                  reaches as far as the size (PaintRow.jsx, StrokeFieldRow). */}
               <div className="mt-1.5 grid grid-cols-3 gap-1.5">
-                <FieldCell label={t("text.size")} value={current.fontSize} min={8} max={2000} onChange={(v) => update(current.id, { fontSize: v })} />
+                <FieldCell label={t("text.size")} value={current.fontSize} min={Math.min(8, current.fontSize)} max={Math.max(2000, current.fontSize)} onChange={(v) => update(current.id, { fontSize: v })} />
                 <FieldCell label={t("text.letterSpacing")} value={Math.round((current.tracking ?? 0) * 100)} min={-10} max={200} onChange={(v) => update(current.id, { tracking: v / 100 })} />
                 <FieldCell label={t("text.lineHeight")} value={Math.round((current.lineHeight ?? 1.2) * 100)} min={80} max={250} onChange={(v) => update(current.id, { lineHeight: v / 100 })} />
               </div>
