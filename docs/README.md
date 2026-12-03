@@ -69,3 +69,5 @@
 
 计划文档的目录名保持 `docs/` 而不是移进 `docs/archive/`，是因为代码注释会直接引用它们
 （例如 `sidecar/commands.js` 引用 `docs/review-2026-06.md P3-3`）。
+
+<!-- temporary: checking the documentation-only path -->
