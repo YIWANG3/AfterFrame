@@ -139,13 +139,13 @@ export default function TextCanvas({
   backgroundPanRect = null,
   onBackgroundPointerDown = null,
   onBackgroundDoubleClick = null,
-  // Composed border view: maps the photo's depth field onto the content
-  // sub-rect of the output ({sx,sy,sw,sh} = crop region of the field,
-  // {dx,dy,dw,dh} = content rect as output fractions). Null = output IS the
-  // photo (pad=0), mask stretches edge-to-edge as before.
+  // Maps the photo's depth field onto the content sub-rect of the output
+  // ({sx,sy,sw,sh} = crop region of the field, {dx,dy,dw,dh} = content rect as
+  // output fractions, editorView.depthMaskGeometry). Null = output IS the whole
+  // photo, mask stretches edge-to-edge.
   depthMaskGeom = null,
   // Overlays cover the photo content, not any surrounding canvas margins.
-  // When omitted (pad=0), the output and photo rect are identical.
+  // When omitted, the output and the content rect are identical.
   overlayRect = null,
   // Layers another tool owns (the frame's, seen from the Text tool, and the
   // photo's, from the Frame tool) are shown but cannot be picked or dragged.

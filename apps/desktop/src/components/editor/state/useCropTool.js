@@ -22,7 +22,7 @@ import { clamp } from "../../../utils/math";
 export function useCropTool({
   open, previewSource, transformedPreview, viewportSize, placement, imageRect,
   viewportRef, editorState, editorStateRef, pointFromClient,
-  apply, record, commitCurrent, rebaseHistory, layersRef,
+  apply, record, commitCurrent, rebaseHistory, layersRef, view,
 }) {
   const pointerStateRef = useRef(null);
   const angleDragStartRef = useRef(null);
@@ -196,6 +196,7 @@ export function useCropTool({
     editorStateRef,
     applyState: apply,
     commitState: commitCurrent,
+    view,
   });
 
   // Crop geometry lives in stage pixels, so a placement change (window resize,

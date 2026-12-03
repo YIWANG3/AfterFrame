@@ -151,9 +151,11 @@ function buildEditorTestApi(h, latest) {
         canvasPhoto: s.canvas?.photo ?? null,
         canvasMockup: s.canvas?.mockup ?? null,
         imageRect: h.imageRect,
+        // On screen, unlike imageRect and cropRect: what the tool shows (the whole
+        // photo in Sticker and AI, the output in the others).
         outputRect: h.screenOutputRect,
         outputContentRect: h.screenOutputView?.contentRect || null,
-        viewTransform: h.viewTransform,
+        viewTransform: h.viewTransform, // as it is shown
         placement: h.placement,
         stageBounds: getStageBounds(h.viewportSize),
       };

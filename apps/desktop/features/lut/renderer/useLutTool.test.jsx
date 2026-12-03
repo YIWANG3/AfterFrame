@@ -40,6 +40,7 @@ function stubDocument() {
       let mark = null;
       return {
         getContext: () => ({
+          setTransform: () => {},
           drawImage: (source) => { mark = source.mark; },
           getImageData: (x, y, width, height) => ({ data: new Uint8ClampedArray(width * height * 4).fill(mark) }),
           putImageData: (image) => { mark = image.data[0]; },
@@ -94,18 +95,18 @@ afterEach(async () => {
 
 describe("LUT thumbnails when the picture changes", () => {
   it("draws the ones queued or under way again, of the new picture", async () => {
-    await show({ transformedPreview: photo(1) });
+    await show({ previewSource: photo(1) });
     await ask("a", "b", "c", "d");
     expect(underWay()).toEqual(["a of photo 1", "b of photo 1"]); // two at a time
-    await show({ transformedPreview: photo(2) });
+    await show({ previewSource: photo(2) });
     await finishAll();
     expect(["a", "b", "c", "d"].map(tool.thumbFor)).toEqual(Array(4).fill("photo 2"));
   });
 
   it("starts the new one of a LUT while the old one is still being made", async () => {
-    await show({ transformedPreview: photo(1) });
+    await show({ previewSource: photo(1) });
     await ask("a");
-    await show({ transformedPreview: photo(2) });
+    await show({ previewSource: photo(2) });
     expect(underWay()).toEqual(["a of photo 1", "a of photo 2"]);
     // The old one lands last and is dropped.
     const [old, fresh] = pool.jobs.splice(0);
@@ -116,22 +117,22 @@ describe("LUT thumbnails when the picture changes", () => {
   });
 
   it("draws the ones asked for while the picture was on its way (a RAW's render)", async () => {
-    await show({ transformedPreview: photo(1), baseReady: false });
+    await show({ previewSource: photo(1), baseReady: false });
     await ask("a", "b", "c");
     expect(underWay()).toEqual([]);
-    await show({ transformedPreview: photo(2), baseReady: true });
+    await show({ previewSource: photo(2), baseReady: true });
     await finishAll();
     expect(["a", "b", "c"].map(tool.thumbFor)).toEqual(Array(3).fill("photo 2"));
   });
 
   it("draws nothing for the cells out of view, nor for the ones that had theirs until they ask", async () => {
-    await show({ transformedPreview: photo(1) });
+    await show({ previewSource: photo(1) });
     await ask("a", "b", "c", "d");
     await leave("d"); // scrolled away
     await finishAll();
     expect(["a", "b", "c", "d"].map(tool.thumbFor)).toEqual([...Array(3).fill("photo 1"), undefined]);
     await leave("a", "b", "c"); // what a cell does once it has its thumbnail
-    await show({ transformedPreview: photo(2) });
+    await show({ previewSource: photo(2) });
     expect(underWay()).toEqual([]);
     expect(["a", "b", "c"].map(tool.thumbFor)).toEqual(Array(3).fill(undefined));
     await ask("a");
@@ -140,20 +141,93 @@ describe("LUT thumbnails when the picture changes", () => {
   });
 
   it("draws one that another of its cells still wants (Favorites and its pack)", async () => {
-    await show({ transformedPreview: photo(1), baseReady: false });
+    await show({ previewSource: photo(1), baseReady: false });
     await ask("a", "a");
     await leave("a");
-    await show({ transformedPreview: photo(2), baseReady: true });
+    await show({ previewSource: photo(2), baseReady: true });
     await finishAll();
     expect(tool.thumbFor("a")).toBe("photo 2");
   });
 
   it("stops with the tool: what was queued isn't drawn behind another one", async () => {
-    await show({ transformedPreview: photo(1) });
+    await show({ previewSource: photo(1) });
     await ask("a", "b", "c");
-    await show({ transformedPreview: photo(1), active: false });
+    await show({ previewSource: photo(1), active: false });
     await finishAll();
     expect(["a", "b", "c"].map(tool.thumbFor)).toEqual(Array(3).fill(undefined));
+  });
+});
+
+describe("LUT thumbnails and the crop", () => {
+  const picture = { mark: 1, width: 600, height: 400 };
+  const crop = (width) => ({ x: 0, y: 0, width, height: 1 });
+  const turned = { discreteRotationDeg: 90 };
+  // Each one made says how wide for its height its picture was.
+  const askedAt = async (...ids) => {
+    await ask(...ids);
+    await finishAll();
+    return tool.thumbAspect;
+  };
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+  const wait = (ms) => act(async () => vi.advanceTimersByTime(ms));
+
+  it("the tool opens on the crop as it is", async () => {
+    await show({ previewSource: picture, active: false });
+    await show({ previewSource: picture, active: false, normalizedCrop: crop(0.5) });
+    await show({ previewSource: picture, normalizedCrop: crop(0.5) });
+    expect(await askedAt("a")).toBeCloseTo(0.75, 2);
+    expect(tool.thumbFor("a")).toBe("photo 1");
+  });
+
+  it("another crop shows once it has been still for 200 ms, and only then is anything made again", async () => {
+    await show({ previewSource: picture, normalizedCrop: crop(0.5) });
+    await askedAt("a");
+    for (const width of [0.52, 0.55, 0.6]) {
+      await show({ previewSource: picture, normalizedCrop: crop(width) });
+      await wait(150);
+      expect(tool.thumbAspect).toBeCloseTo(0.75, 2);
+      expect(tool.thumbFor("a")).toBe("photo 1");
+    }
+    await wait(50);
+    expect(tool.thumbAspect).toBeCloseTo(0.9, 2);
+    expect(tool.thumbFor("a")).toBe(undefined);
+  });
+
+  it("a rounding error, or a crop that comes back, is no change", async () => {
+    await show({ previewSource: picture, normalizedCrop: crop(0.5) });
+    await askedAt("a");
+    await show({ previewSource: picture, normalizedCrop: crop(0.5 + 1e-9) });
+    await wait(1000);
+    await show({ previewSource: picture, normalizedCrop: crop(0.6) });
+    await wait(100);
+    await show({ previewSource: picture, normalizedCrop: crop(0.5) });
+    await wait(1000);
+    expect(tool.thumbFor("a")).toBe("photo 1");
+  });
+
+  it("a turn, a mirror or another picture shows at once, with the crop it comes with", async () => {
+    await show({ previewSource: picture, normalizedCrop: crop(0.5) });
+    await askedAt("a");
+    await show({ previewSource: picture, ...turned, normalizedCrop: { x: 0, y: 0, width: 1, height: 0.5 } });
+    expect(tool.thumbAspect).toBeCloseTo(4 / 3, 2);
+    expect(tool.thumbFor("a")).toBe(undefined);
+    await show({ previewSource: picture, ...turned, flipX: true, normalizedCrop: { x: 0, y: 0, width: 0.75, height: 0.5 } });
+    expect(tool.thumbAspect).toBeCloseTo(1, 2);
+    const next = { mark: 2, width: 600, height: 400 };
+    await show({ previewSource: next, ...turned, flipX: true, normalizedCrop: null });
+    expect(await askedAt("a")).toBeCloseTo(2 / 3, 2);
+    expect(tool.thumbFor("a")).toBe("photo 2");
+  });
+
+  it("a crop still moving when the tool is left is not made behind another one", async () => {
+    await show({ previewSource: picture, normalizedCrop: crop(0.5) });
+    await show({ previewSource: picture, normalizedCrop: crop(0.6) });
+    await show({ previewSource: picture, normalizedCrop: crop(0.6), active: false });
+    await wait(1000);
+    expect(tool.thumbAspect).toBe(1);
+    await show({ previewSource: picture, normalizedCrop: crop(0.6) });
+    expect(tool.thumbAspect).toBeCloseTo(0.9, 2);
   });
 });
 

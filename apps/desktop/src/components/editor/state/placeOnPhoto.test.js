@@ -80,9 +80,11 @@ describe("placeOnPhoto: a frame's layers into stored, full-photo coords", () => 
       expectPlaced(s, sticker, { x: (400 + 360 - 120) / 2000, y: (200 + 648 - 60) / 1000, k: 0.72 });
     });
 
-    it("is layersFromDisplay, with a crop and without", () => {
+    it("is layersFromDisplay, with a crop and without, with margins and without", () => {
       for (const c of [null, crop, { x: 0, y: 0, width: 1, height: 1 }]) {
-        expect(placeOnPhoto(layers, preview, c, pad)).toEqual(layersFromDisplay(layers, preview, c, pad));
+        for (const p of [pad, NO_PAD, null]) {
+          expect(placeOnPhoto(layers, preview, c, p)).toEqual(layersFromDisplay(layers, preview, c, p));
+        }
       }
     });
 

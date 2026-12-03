@@ -15,9 +15,8 @@ export const BASE_STATE = {
   // Canvas expansion: the (cropped) photo becomes a sub-rect of an output
   // canvas padded by `pad` (fractions of the content short edge), filled with
   // `bg`, with an optional `scrim` gradient over the photo (overlay presets).
-  // All zero / null by default → output === photo, i.e. today's behavior
-  // exactly. Consumed by the unified canvas/layer model
-  // (docs/unified-canvas-plan.md).
+  // All zero / null by default → output === the (cropped) photo. Consumed by
+  // the unified canvas/layer model (docs/unified-canvas-plan.md).
   // `aspect` ("9:16"…, null = the photo's shape) widens the margins until the
   // output has that ratio; `photo` rounds the photo's corners and gives it a
   // drop shadow ({ radius, shadow }, 0..100 each; null = neither).

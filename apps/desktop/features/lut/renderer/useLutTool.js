@@ -12,12 +12,16 @@ import api from "../../../src/api";
 import { confirm } from "../../../src/components/confirm";
 import { numberIn, readPref, writePref } from "../../../src/utils/prefs";
 import { buildTransformedCanvas } from "../../../src/components/editor/render/canvasHelpers";
+import { affine } from "../../../shared/editGeometry.mjs";
 import {
   forgetLut, fullSizeParallelism, gradeCanvas, gradePixels, isLutFault, LutError, lutPoolInfo, releaseLutWorkers,
   thumbnailConcurrency,
 } from "./lut/lutPool";
+import { lutThumbFrame, lutThumbGeometryKey } from "./lut/lutThumb";
 
-const THUMB_EDGE = 280; // px, long edge: a ~140 px cell (two columns) at 2× density
+// A crop or an angle still moving under the open tool (the wheel) has the
+// thumbnails made again once it has been still this long.
+const THUMB_SETTLE_MS = 200;
 
 // One scan shared by every editor session: rescanning on each open is cheap
 // (the main process caches headers) but there is no need to.
@@ -34,11 +38,13 @@ function errorCode(error) {
 
 // `base` and `baseReady` come from useLutSource (what the LUT grades, and
 // whether that picture is on screen yet); `discreteRotationDeg`, `flipX`
-// and `flipY` turn the graded preview like the photo; `sourcePath` is only
-// reported by the test api.
+// and `flipY` turn the graded preview like the photo, and with `freeAngle` and
+// `normalizedCrop` the thumbnails too; `sourcePath` is only reported by the
+// test api.
 export function useLutTool({
-  open, active, previewSource, transformedPreview, editorStateRef, lut,
-  base = null, baseReady = true, discreteRotationDeg = 0, flipX = false, flipY = false, sourcePath = null,
+  open, active, previewSource, editorStateRef, lut,
+  base = null, baseReady = true, discreteRotationDeg = 0, flipX = false, flipY = false,
+  freeAngle = 0, normalizedCrop = null, sourcePath = null,
   apply, record, pushToast,
 }) {
   const { t } = useTranslation("lut");
@@ -226,24 +232,44 @@ export function useLutTool({
   }, [editorStateRef]);
 
   // ── thumbnails ──────────────────────────────────────────────────────────
-  // The photo (rotated/flipped, uncropped, ungraded) at THUMB_EDGE; each LUT
+  // The photo as the crop leaves it, ungraded, small (lutThumb.js); each LUT
   // is applied to a copy of it. Cached per photo state, made only for the
   // cells on screen (the panel asks through requestThumb), a few at a time.
   // None while the picture is about to be replaced (a RAW's Apple render on
   // its way): they'd be of the camera's JPEG, and thrown away in a moment.
+  // Opening the tool, another picture, a turn or a mirror show at once, with
+  // the crop as it is then; another crop or angle once it has been still.
+  const thumbSource = open && active && baseReady ? previewSource : null;
+  const thumbTurn = thumbSource ? `${discreteRotationDeg}|${flipX}|${flipY}` : null;
+  const thumbGeometry = { quarterTurns: discreteRotationDeg / 90, flipX, flipY, freeAngle, normalizedCrop };
+  const thumbKey = thumbSource ? lutThumbGeometryKey(thumbGeometry) : null;
+  const thumbNow = { source: thumbSource, turn: thumbTurn, key: thumbKey, geometry: thumbGeometry };
+  const [thumbSettled, setThumbSettled] = useState(thumbNow);
+  let thumbPicture = thumbSettled;
+  if (thumbSettled.source !== thumbSource || thumbSettled.turn !== thumbTurn) {
+    thumbPicture = thumbNow;
+    setThumbSettled(thumbNow);
+  }
+  const stillMoving = thumbPicture.key !== thumbKey;
+  useEffect(() => {
+    if (!stillMoving) return undefined;
+    const timer = setTimeout(() => setThumbSettled(thumbNow), THUMB_SETTLE_MS);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stillMoving, thumbSource, thumbTurn, thumbKey]);
   const thumbBase = useMemo(() => {
-    if (!open || !active || !transformedPreview || !baseReady) return null;
-    const scale = Math.min(1, THUMB_EDGE / Math.max(transformedPreview.width, transformedPreview.height));
-    const width = Math.max(1, Math.round(transformedPreview.width * scale));
-    const height = Math.max(1, Math.round(transformedPreview.height * scale));
+    const { source, geometry } = thumbPicture;
+    if (!source) return null;
+    const { width, height, matrix } = lutThumbFrame(source, geometry);
     const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(transformedPreview, 0, 0, width, height);
+    ctx.setTransform(...affine.toCanvas(matrix));
+    ctx.drawImage(source, 0, 0);
     return { width, height, pixels: ctx.getImageData(0, 0, width, height).data };
-  }, [open, active, transformedPreview, baseReady]);
+  }, [thumbPicture]);
 
   const queueRef = useRef([]);
   const inFlightRef = useRef(new Set()); // { id, base }
