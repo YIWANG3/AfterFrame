@@ -10,7 +10,7 @@ import { FRAME_TEMPLATES, FRAME_FONTS } from "../frameTemplates";
 import { brandIdForExif, builtInBrandMarks, builtInModelMarks, cameraNamesFor, mineFor, modelKeyFor, normalizeMake } from "../render/frameLogos";
 import { labelledExif, loadLogoRegistry, prepareLogoNeed, setBrandLogo, subscribeBrandLogos } from "../render/brandLogos";
 import { renderFrame, collectLogoNeeds, geometry, buildFrameLayers, drawFrameBase, onPhotoPixels } from "../render/frameRender";
-import { effectiveCanvasPad, layersFromDisplay, resolveCanvasPad } from "../imageMath";
+import { effectiveCanvasPad, resolveCanvasPad } from "../imageMath";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer, measureTextWidthDOM } from "../textState";
 import {
   USER_TEMPLATE_PREFIX, isUserTemplate, layersFromTemplate, logoElementOf, logoRefOf, outputGeometry,
@@ -20,7 +20,7 @@ import { localFileUrl } from "../../../utils/format";
 import { ensurePersonalLogos, isPersonalLogoRef, personalLogoKey } from "../render/personalLogos";
 import { prepareMockup } from "../render/mockupRender";
 import { mockupMatchFor, pickMockupId } from "../mockups";
-import { scaledSizes } from "../layerSizeFields";
+import { placeOnPhoto } from "./placeOnPhoto";
 
 // The choices a registry was read with (or a profile holds): logos per brand
 // and model, and the user's camera names.
@@ -524,25 +524,12 @@ export function useFrameTool({ active, item, transformedPreview, normalizedCrop 
   // `presetId`: the template, kept on each layer so the frame can be laid out
   // again when the canvas changes shape (EditorOverlay.relayoutCanvas).
   function placeLayers({ pad, layoutPad, bg, aspect, photo, scrim, mockup = null, stickerImages, layers, presetId = null }) {
-    const lp = layoutPad || pad;
-    // Layers are STORED in full-photo coords. The elements above were computed on
-    // the cropped base:
-    //  • pad=0 → they're in CONTENT (crop) fractions; map content → full photo.
-    //  • pad>0 → they're in composed-output fractions; layersFromDisplay converts
-    //    those → full photo (and is an identity no-op for pad=0).
-    const padZero = !(lp.top || lp.right || lp.bottom || lp.left);
-    const c = normalizedCrop;
-    if (padZero && c && (c.x || c.y || c.width !== 1 || c.height !== 1)) {
-      for (const l of layers) {
-        l.x = c.x + l.x * c.width;
-        l.y = c.y + l.y * c.height;
-        // Width-fraction / 1920-ref props: content basis → full-photo basis.
-        Object.assign(l, scaledSizes(l, c.width));
-      }
-    }
+    // Layers are STORED in full-photo coords; the elements above were computed on
+    // the cropped base plus the margins (placeOnPhoto).
+    const placed = placeOnPhoto(layers, transformedPreview, normalizedCrop, layoutPad || pad);
     return {
       pad, bg, aspect, photo, scrim, mockup, stickerImages,
-      layers: layersFromDisplay(layers, transformedPreview, normalizedCrop, lp).map((l) => (presetId ? { ...l, presetId } : l)),
+      layers: placed.map((l) => (presetId ? { ...l, presetId } : l)),
     };
   }
 
