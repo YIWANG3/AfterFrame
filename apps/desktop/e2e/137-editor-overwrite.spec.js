@@ -10,13 +10,15 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const {
-  launchApp, closeApp, waitForMcp, callToolOk, importAndWait, waitForEditor, openEditorOn, closeEditor,
+  launchApp, closeApp, waitForMcp, callToolOk, importAndWait, waitForEditor, openEditorOn, closeEditor, showFacet,
 } = require("./helpers/app");
 
 // libvips keeps the files it read open; Windows can't replace an open file.
 sharp.cache(false);
 
 const HEIC_FIXTURE = path.resolve(__dirname, "fixtures", "heic", "iphone-style.heic");
+// Red and blue change places: not what a photo looks like by itself.
+const CUBE = ["LUT_3D_SIZE 2", ...[0, 1].flatMap((b) => [0, 1].flatMap((g) => [0, 1].map((red) => `${b} ${g} ${red}`)))].join("\n");
 const LONG_NAME = `${"a long name for a photo ".repeat(5)}.jpg`;
 const [W, H] = [1200, 800];
 // Four flat columns, left to right.
@@ -218,7 +220,7 @@ test("the editor goes on: layers, undo, and another overwrite that does not ask"
   await overwriteButton().click();
   await expectSaved();
   expect(await look(photo)).toBe("whole, as it was");
-  expect((await sharp(fs.readFileSync(photo)).metadata()).width).toBe(W);
+  expect(fs.readFileSync(photo).equals(original)).toBe(true); // the file itself, not one more encoding of it
 
   await step("redo");
   await step("redo");
@@ -269,6 +271,142 @@ test("opened again it starts from the file, and asks again", async () => {
   await expect.poll(() => copies(), { timeout: 10_000 }).toEqual([]);
 });
 
+test("what is saved next to an overwrite is of the photo as it was, too", async () => {
+  test.setTimeout(90_000);
+  const out = path.join(dir, "..", `${path.basename(dir)}-out`);
+  fs.mkdirSync(out);
+  try {
+    await editInGrid(assetId);
+    await window().getByRole("button", { name: /Flip H/i }).click();
+    await expect.poll(async () => (await state()).flipX).toBe(true);
+    await overwriteButton().click();
+    await question().getByRole("button", { name: "Overwrite" }).click();
+    await expectSaved();
+    expect(await look(photo)).toBe("square, as it was");
+
+    // Read from the file instead, they would be mirrored a second time.
+    const copy = path.join(out, "copy.jpg");
+    await window().evaluate((file) => window.__afterframeTest.saveAs(file), copy);
+    expect(await look(copy)).toBe("square, as it was");
+    await window().evaluate(() => window.__afterframeTest.setTool("split"));
+    await expect.poll(() => window().evaluate(() => !!window.__afterframeTest.getSplitState().rect), { timeout: 10_000 }).toBe(true);
+    const panels = await window().evaluate((folder) => window.__afterframeTest.exportSplit(folder, false), out);
+    const [[left], [right]] = await Promise.all([panels[0], panels.at(-1)].map((panel, i) => greys(panel.path, [i ? 0.9 : 0.1])));
+    expect(left + 60).toBeLessThan(right);
+    await dismissToasts();
+
+    // Mirrored back: a frame alone is an edit, and without it there is none.
+    await window().evaluate(() => window.__afterframeTest.setTool("frame"));
+    await expect(overwriteButton()).toBeDisabled();
+    await expect(async () => {
+      await window().evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
+      await expect(overwriteButton()).toBeEnabled({ timeout: 2_000 });
+    }).toPass({ timeout: 20_000 });
+    await window().evaluate(() => window.__afterframeTest.clearFramePreset());
+    await expect(overwriteButton()).toBeDisabled();
+    await closeEditor(window());
+    await expect.poll(() => copies(), { timeout: 10_000 }).toEqual([]);
+  } finally {
+    fs.rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test("a LUT is an edit, and so is another strength of it", async () => {
+  test.skip(process.platform !== "darwin", "the LUT tool is macOS-only for now");
+  test.setTimeout(90_000);
+  const pack = path.join(ctx.userDataDir, "Overwrite Pack");
+  fs.mkdirSync(pack);
+  fs.writeFileSync(path.join(pack, "Swap RB.cube"), CUBE);
+  const { imported } = await window().evaluate((folder) => window.mediaWorkspace.importLuts([folder]), pack);
+  expect(imported).toHaveLength(1);
+  await editInGrid(assetId);
+  await window().getByTestId("tool-lut").click();
+  await window().evaluate(() => window.__afterframeTest.refreshLuts());
+  const graded = () => expect.poll(() => window().evaluate(() => window.__afterframeTest.getLutState().gradedReady), { timeout: 15_000 }).toBe(true);
+  const cell = window().locator("[data-lut-cell][data-lut-group-key*='|'][data-lut-name='Swap RB']");
+  await expect(cell).toHaveCount(1, { timeout: 10_000 });
+  await cell.click();
+  await graded();
+  await window().getByTestId("lut-strength").fill("100");
+  await expect(overwriteButton()).toBeEnabled();
+  await overwriteButton().click();
+  await question().getByRole("button", { name: "Overwrite" }).click();
+  await expectSaved();
+  await window().getByTestId("lut-strength").fill("50");
+  await graded();
+  await expect(overwriteButton()).toBeEnabled();
+  await window().getByTestId("lut-strength").fill("100");
+  await expect(overwriteButton()).toBeDisabled();
+  await closeEditor(window());
+});
+
+test("a photo that an overwrite takes out of the filter is edited on", async () => {
+  test.setTimeout(120_000);
+  const file = path.join(dir, LONG_NAME);
+  const before = fs.readFileSync(file);
+  const id = (await rows()).find((r) => r.image_path === file).asset_id;
+  const shown = window().locator(`[data-gallery-item='true'][data-asset-id='${id}']`);
+  await showFacet(window(), "orientation");
+  const landscape = window().locator("[data-facet-orientation='true'] [data-orientation-option='landscape']");
+  await landscape.click();
+  await expect(card()).toHaveCount(0); // square by now
+  await dismissToasts();
+  await expect(shown).toBeVisible();
+  await shown.click();
+  await window().keyboard.press("e");
+  await expect(saveAsButton()).toBeVisible({ timeout: 15_000 });
+  await waitForEditor(window(), { preview: true });
+  await window().getByRole("button", { name: "90° R" }).click();
+  await expect.poll(async () => (await state()).quarterTurns).toBe(1);
+  await overwriteButton().click();
+  await question().getByRole("button", { name: "Overwrite" }).click();
+  await expectSaved();
+  const turned = await sharp(fs.readFileSync(file)).metadata();
+  expect([turned.width, turned.height]).toEqual([H, W]);
+
+  // The library has refreshed, without the photo; the editor has it still.
+  await expect(shown).toHaveCount(0, { timeout: 15_000 });
+  await expect(saveAsButton()).toBeVisible();
+  expect((await state()).quarterTurns).toBe(1);
+  await step("undo");
+  await overwriteButton().click();
+  await expectSaved();
+  expect(fs.readFileSync(file).equals(before)).toBe(true);
+  await expect(shown).toHaveCount(1, { timeout: 15_000 });
+  await closeEditor(window());
+  await landscape.click();
+  await expect(card()).toBeVisible();
+});
+
+test("a photo another program wrote meanwhile is not overwritten, and the editor says so", async () => {
+  await dismissToasts();
+  await editInGrid(assetId);
+  await window().getByRole("button", { name: /Flip H/i }).click();
+  await expect.poll(async () => (await state()).flipX).toBe(true);
+  const theirs = await sharp(original).resize(300, 200).jpeg().toBuffer();
+  fs.writeFileSync(photo, theirs);
+  await overwriteButton().click();
+  await question().getByRole("button", { name: "Overwrite" }).click();
+  await expect(window().getByTestId("toast-card").filter({ hasText: "The photo has changed since it was opened here" })).toBeVisible({ timeout: 15_000 });
+  expect(fs.readFileSync(photo).equals(theirs)).toBe(true);
+  expect(copies()).toEqual([]);
+  await expect(overwriteButton()).toBeEnabled();
+  await dismissToasts();
+  await closeEditor(window());
+
+  // Opened again, it is the photo to edit.
+  await editInGrid(assetId);
+  await window().getByRole("button", { name: /Flip H/i }).click();
+  await expect.poll(async () => (await state()).flipX).toBe(true);
+  await overwriteButton().click();
+  await question().getByRole("button", { name: "Overwrite" }).click();
+  await expectSaved();
+  const meta = await sharp(fs.readFileSync(photo)).metadata();
+  expect([meta.width, meta.height]).toEqual([300, 200]);
+  expect(await look(photo)).toBe("whole, mirrored");
+  await closeEditor(window());
+});
+
 test("Save As… and its key open the save panel", async () => {
   await cancelSavePanel();
   await editInGrid(assetId);
@@ -301,6 +439,40 @@ test("a HEIC can't be overwritten: the Save key opens the save panel", async () 
   await expect.poll(panelAsked).toEqual([path.join(dir, "IMG_4021_edited.jpg")]);
   await expect(question()).toHaveCount(0);
   expect(fs.readFileSync(heic).equals(before)).toBe(true);
+  await closeEditor(window());
+});
+
+test("a repaint after an overwrite, and the compare with it, are of the photo as it was", async () => {
+  test.setTimeout(120_000);
+  // Copies what it is sent (80-repaint-reference).
+  await window().evaluate(async () => {
+    await window.mediaWorkspace.saveAiPreferences({ providers: [{ id: "p_mock", type: "mock", name: "Mock (local)" }], activeProvider: "p_mock" });
+    await window.mediaWorkspace.setAiProviderToken("p_mock", "mock-token");
+  });
+  await editInGrid(assetId);
+  expect(await look(photo)).toBe("whole, mirrored");
+  await window().getByRole("button", { name: /Flip H/i }).click();
+  await expect.poll(async () => (await state()).flipX).toBe(true);
+  await overwriteButton().click();
+  await question().getByRole("button", { name: "Overwrite" }).click();
+  await expectSaved();
+  expect(await look(photo)).toBe("whole, as it was");
+  await dismissToasts();
+
+  await window().evaluate(() => window.__afterframeTest.setTool("ai"));
+  await window().getByPlaceholder("Enter a one-time prompt...").fill("make it dusk");
+  await window().getByRole("button", { name: "Generate", exact: true }).click();
+  const repaint = () => window().evaluate(() => window.mediaWorkspace.getAiRepaintStatus());
+  await expect.poll(async () => (await repaint())?.status, { timeout: 30_000 }).toBe("succeeded");
+  const made = fs.readdirSync(dir).filter((name) => name.startsWith("columns_ai-repaint_"));
+  expect(made).toHaveLength(1); // next to the photo, not next to the copy
+  expect(await look(path.join(dir, made[0]))).toBe("whole, mirrored");
+
+  await window().getByTitle("Compare side-by-side").first().click();
+  const shown = window().getByTestId("compare-image").first();
+  await expect.poll(() => shown.evaluate((img) => img.complete && img.naturalWidth > 0), { timeout: 10_000 }).toBe(true);
+  expect(await shown.getAttribute("src")).toContain("edit-originals");
+  await window().getByTestId("compare-close").click();
   await closeEditor(window());
 });
 
