@@ -12,9 +12,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const crypto = require("node:crypto");
 const sharp = require("sharp");
-const {
-  launchApp, closeApp, closeEditor, openEditorOn, waitForEditor, lacks, onMacOS14,
-} = require("./helpers/app");
+const { launchApp, closeApp, closeEditor, openEditorOn, lacks, onMacOS14 } = require("./helpers/app");
 const { captureElement } = require("./helpers/screenshot");
 const { ensureFixture } = require("./fixtures/make-fixture");
 
@@ -25,9 +23,10 @@ test.describe("Sticker tool", () => {
   test.beforeAll(async () => {
     fixturePath = await ensureFixture();
     ({ app, window, userDataDir } = await launchApp({ testName: "sticker" }));
-    await window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
-    await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
-    await waitForEditor(window);
+    // In the catalog, so that the editor may show it: a packaged app reads only
+    // the catalog's folders, and what is detected in is what the editor shows.
+    await window.evaluate((p) => window.mediaWorkspace.quickRegister(p, null), fixturePath);
+    await openEditorOn(window, fixturePath);
     await window.getByRole("button", { name: /^Sticker$/i }).first().click();
   });
   test.afterAll(async () => {
@@ -35,8 +34,9 @@ test.describe("Sticker tool", () => {
   });
 
   test("detection is immediately available for the open image", async () => {
-    // The source is identified by the editor header; creation has no tab.
-    await expect(window.getByText(/test-image\.jpg/i).first()).toBeVisible();
+    // The source is identified by the editor header; creation has no tab. The
+    // gallery behind it may have the photo's name too.
+    await expect(window.locator("[data-layer='editor']").getByText(/test-image\.jpg/i).first()).toBeVisible();
     // Detect subjects button is reachable
     await expect(window.getByRole("button", { name: /Detect subjects/i })).toBeVisible();
   });
