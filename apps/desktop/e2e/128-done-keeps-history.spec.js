@@ -326,6 +326,24 @@ test("the photo opened next has a Done of its own: Text, not the tool the last o
   await clickDone("text");
 });
 
+// The two drags on the crop: where each takes hold, and what it moves.
+const cropDrags = [
+  ["the photo", () => middle(), (s) => s.imageOffsetX],
+  ["a handle of the box", async () => {
+    const box = await ctx.window.locator('[data-crop-handle="e"]').boundingBox();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  }, (s) => s.cropRect.width],
+];
+// The mouse down on one, moved, and not let go of.
+async function holdCropDrag(grab, moved) {
+  const from = moved(await state());
+  const { x, y } = await grab();
+  await ctx.window.mouse.move(x, y);
+  await ctx.window.mouse.down();
+  await ctx.window.mouse.move(x - 20, y, { steps: 6 });
+  await expect.poll(async () => Math.abs(moved(await state()) - from)).toBeGreaterThan(5);
+}
+
 test("what is still going on when Return comes is a step of its own; a drag on the crop has to end first", async () => {
   await open(photos.columns);
   await cropTo(0.5);
@@ -382,23 +400,40 @@ test("what is still going on when Return comes is a step of its own; a drag on t
     return s;
   });
 
-  // A handle of the box, or the photo under it: not yet.
-  await oneStep(async () => {
-    await pickTool("crop");
-    const from = await middle();
-    await ctx.window.mouse.move(from.x, from.y);
-    await ctx.window.mouse.down();
-    await ctx.window.mouse.move(from.x - 20, from.y, { steps: 6 });
-    await expect.poll(async () => (await state()).imageOffsetX).not.toBe(last.imageOffsetX);
-    await ctx.window.keyboard.press("Enter");
-    expect((await rendered()).tool).toBe("crop");
-    expect((await state()).historyLength).toBe(last.historyLength);
-    await ctx.window.mouse.up();
-    await expect.poll(async () => (await state()).historyLength).toBe(last.historyLength + 1);
-    await ctx.window.keyboard.press("Enter");
-    return inTool("text");
-  });
+  // The photo under the box, or a handle of the box: not yet.
+  for (const [what, grab, moved] of cropDrags) {
+    await oneStep(async () => {
+      await pickTool("crop");
+      await holdCropDrag(grab, moved);
+      await ctx.window.keyboard.press("Enter");
+      expect((await rendered()).tool, what).toBe("crop");
+      expect((await state()).historyLength, what).toBe(last.historyLength);
+      await ctx.window.mouse.up();
+      await expect.poll(async () => (await state()).historyLength).toBe(last.historyLength + 1);
+      await ctx.window.keyboard.press("Enter");
+      return inTool("text");
+    });
+  }
 });
+
+for (const [what, grab, moved] of cropDrags) {
+  test(`a drag on ${what} is over once the editor closes: on the next photo the mouse moves nothing and Return is Done`, async () => {
+    await open(photos.columns);
+    await cropTo(0.5);
+    await holdCropDrag(grab, moved);
+    await ctx.window.keyboard.press("Escape");
+    await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen())).toBe(false);
+    await ctx.window.mouse.up();
+
+    const opened = await open(photos.marker);
+    const { x, y } = await middle();
+    await ctx.window.mouse.move(x, y);
+    await ctx.window.mouse.move(x + 40, y, { steps: 6 });
+    expect(work(await rendered())).toEqual(work(opened));
+    await ctx.window.keyboard.press("Enter");
+    expect(work(await inTool("text"))).toEqual(work(opened));
+  });
+}
 
 test("Return held down is Done once, and does not export the split it comes back to", async () => {
   const panels = path.join(tmp, "columns_split");

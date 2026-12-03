@@ -188,6 +188,17 @@ export function useCropTool({
     }
   }
 
+  // The end of a drag does not get here once the editor is closed, or in Split,
+  // whose own handlers have the pointer then. What was held is let go of: the
+  // editor stays mounted, so it would be the next photo's, moved by the mouse with
+  // no button down, in the way of Done or recorded by it.
+  useEffect(() => {
+    if (open) return;
+    pointerStateRef.current = null;
+    angleDragStartRef.current = null;
+    setActiveInteraction(null);
+  }, [open]);
+
   const { flushCommit: flushWheelCommit, cancelCommit: cancelWheelCommit } = useViewportWheel({
     viewportRef,
     open,
