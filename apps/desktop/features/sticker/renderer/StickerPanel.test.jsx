@@ -1,0 +1,209 @@
+// Detection as the panel runs it: the real panel on react-dom, the picture and
+// the main process played by the test.
+
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import StickerPanel from "./StickerPanel";
+
+const api = vi.hoisted(() => ({
+  stickerList: async () => [],
+  stickerDetect: null,
+  stickerCleanupScratch: null,
+}));
+vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
+vi.mock("../../../src/api", () => ({ default: api }));
+vi.mock("../../../src/ui", () => ({ SliderRow: () => null, TextInput: () => null }));
+vi.mock("../../../src/components/collage/ColorPickerPopover", () => ({ default: () => null }));
+vi.mock("../../../src/hooks/usePref", () => ({ usePref: (key, fallback) => [fallback, () => {}] }));
+
+// Just enough of a document for react-dom to build the panel in, and to read it
+// back from.
+class FakeNode {
+  constructor(tag, document) {
+    Object.assign(this, { nodeType: 1, nodeName: tag, tagName: tag, ownerDocument: document, style: {}, attributes: {}, childNodes: [], data: "" });
+    this.namespaceURI = "http://www.w3.org/1999/xhtml";
+  }
+
+  addEventListener() {}
+  removeEventListener() {}
+  appendChild(child) { this.insertBefore(child, null); }
+  insertBefore(child, before) {
+    this.removeChild(child);
+    const at = before ? this.childNodes.indexOf(before) : this.childNodes.length;
+    this.childNodes.splice(at, 0, child);
+  }
+
+  removeChild(child) { this.childNodes = this.childNodes.filter((node) => node !== child); }
+  setAttribute(name, value) { this.attributes[name] = value; }
+  removeAttribute(name) { delete this.attributes[name]; }
+  set textContent(text) { this.childNodes = text ? [{ nodeType: 3, data: text }] : []; }
+}
+function stubDocument() {
+  const document = { nodeType: 9, addEventListener: () => {}, removeEventListener: () => {} };
+  Object.assign(document, {
+    createElement: (tag) => new FakeNode(tag.toUpperCase(), document),
+    createElementNS: (ns, tag) => new FakeNode(tag, document),
+    createTextNode: (data) => ({ nodeType: 3, data }),
+  });
+  vi.stubGlobal("document", document);
+  vi.stubGlobal("window", { document, addEventListener: () => {}, removeEventListener: () => {}, HTMLIFrameElement: class {} });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  return document;
+}
+
+const textOf = (node) => (node.nodeType === 3 ? node.data : node.childNodes.map(textOf).join(""));
+const all = (node) => (node.nodeType === 3 ? [] : [node, ...node.childNodes.flatMap(all)]);
+const propsOf = (node) => node[Object.keys(node).find((key) => key.startsWith("__reactProps$"))];
+
+let container;
+let root;
+let toasts;
+const renderInput = vi.fn();
+const show = (props) => act(async () => root.render(
+  <StickerPanel
+    sourcePath="/photos/cat.heic"
+    sourceLabel="cat.heic"
+    pushToast={(toast) => toasts.push(toast)}
+    region={null}
+    onClearRegion={() => {}}
+    renderInput={renderInput}
+    cropped={false}
+    ready
+    {...props}
+  />,
+));
+const hide = () => act(async () => root.render(null));
+const detectButton = () => all(container).find((node) => node.nodeName === "BUTTON" && textOf(node).includes("detectSubjects"));
+// Not waited for: a detection may take until the test says so.
+const detect = () => act(async () => { propsOf(detectButton()).onClick(); });
+const shown = () => textOf(container);
+
+// A step that takes until the test says so.
+function waiting() {
+  let settle;
+  const promise = new Promise((resolve, reject) => { settle = { resolve, reject }; });
+  return { promise, ...settle };
+}
+
+const PNG = new ArrayBuffer(16);
+const FOUND = { scratchDir: "/tmp/afterframe-sticker-1", sourceWidth: 64, sourceHeight: 64, instances: [{ index: 1, filename: "instance_0.png", absolutePath: "/tmp/afterframe-sticker-1/instance_0.png", width: 9, height: 9 }] };
+
+beforeEach(() => {
+  const document = stubDocument();
+  container = new FakeNode("DIV", document);
+  toasts = [];
+  renderInput.mockReset().mockImplementation(async () => ({ pngBytes: PNG, width: 64, height: 64 }));
+  api.stickerDetect = vi.fn(async () => FOUND);
+  api.stickerCleanupScratch = vi.fn(async () => true);
+  root = createRoot(container);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  vi.unstubAllGlobals();
+});
+
+describe("detecting subjects", () => {
+  it("sends the picture the hook drew, and nothing of the file", async () => {
+    await show();
+    await detect();
+    expect(api.stickerDetect.mock.calls).toEqual([[{ pngBytes: PNG }]]);
+    expect(shown()).toContain("detected");
+    expect(shown()).toContain("saveSticker");
+  });
+
+  it("draws it when the button is clicked, with the tool as it is then", async () => {
+    const before = vi.fn();
+    await show({ renderInput: before });
+    await show(); // the selection changed, say
+    await detect();
+    expect(before).not.toHaveBeenCalled();
+    expect(renderInput).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for the photo: until it is there the button is off", async () => {
+    await show({ ready: false });
+    expect(detectButton().attributes).toHaveProperty("disabled");
+    await detect();
+    expect(renderInput).not.toHaveBeenCalled();
+    await show({ ready: true });
+    expect(detectButton().attributes).not.toHaveProperty("disabled");
+  });
+
+  it("says in the user's language that the area is too small, and asks the main process nothing", async () => {
+    renderInput.mockImplementation(async () => ({ tooSmall: true }));
+    await show();
+    await detect();
+    expect(shown()).toContain("tooSmall");
+    expect(api.stickerDetect).not.toHaveBeenCalled();
+    expect(detectButton()).toBeTruthy(); // ready for another go
+    renderInput.mockImplementation(async () => ({ pngBytes: PNG }));
+    await detect();
+    expect(shown()).not.toContain("tooSmall");
+    expect(api.stickerDetect).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows what went wrong when the picture cannot be made", async () => {
+    renderInput.mockImplementation(async () => { throw new Error("Failed to encode canvas"); });
+    await show();
+    await detect();
+    expect(shown()).toContain("Failed to encode canvas");
+    expect(detectButton()).toBeTruthy();
+    expect(api.stickerDetect).not.toHaveBeenCalled();
+  });
+
+  it("says so when nothing was found", async () => {
+    api.stickerDetect = vi.fn(async () => ({ ...FOUND, instances: [] }));
+    await show();
+    await detect();
+    expect(toasts).toMatchObject([{ title: "noSubjectTitle" }]);
+    expect(detectButton()).toBeTruthy();
+  });
+});
+
+describe("leaving the panel during a detection", () => {
+  it("while the picture is drawn: the main process is not asked", async () => {
+    const drawing = waiting();
+    renderInput.mockImplementation(() => drawing.promise);
+    await show();
+    await detect();
+    expect(shown()).toContain("detecting");
+    await hide();
+    await act(async () => drawing.resolve({ pngBytes: PNG }));
+    expect(api.stickerDetect).not.toHaveBeenCalled();
+    expect(toasts).toEqual([]);
+  });
+
+  it("while it is looked at: the scratch folder that comes back is removed", async () => {
+    const looking = waiting();
+    api.stickerDetect = vi.fn(() => looking.promise);
+    await show();
+    await detect();
+    await hide();
+    expect(api.stickerCleanupScratch).not.toHaveBeenCalled();
+    await act(async () => looking.resolve({ ...FOUND, instances: [] }));
+    expect(api.stickerCleanupScratch.mock.calls).toEqual([[FOUND.scratchDir]]);
+    expect(toasts).toEqual([]);
+  });
+
+  it("with the result on screen: its folder is removed, once", async () => {
+    await show();
+    await detect();
+    await hide();
+    expect(api.stickerCleanupScratch.mock.calls).toEqual([[FOUND.scratchDir]]);
+  });
+});
+
+describe("what the caption says will be looked at", () => {
+  it("is the whole image, the cropped photo, or the selection with its size", async () => {
+    await show();
+    expect(shown()).toContain("detectsFull");
+    await show({ cropped: true });
+    expect(shown()).toContain("detectsCrop");
+    expect(shown()).not.toContain("detectsFull");
+    await show({ cropped: true, region: { cx: 0.5, cy: 0.4, w: 0.254, h: 0.1 } });
+    expect(shown()).toContain("limitedToSelection");
+    expect(shown()).toContain("25% × 10%");
+    expect(shown()).not.toContain("detectsCrop");
+  });
+});

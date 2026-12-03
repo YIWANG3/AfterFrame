@@ -16,6 +16,8 @@
   "clearSelection": "Clear selection",
   "clear": "Clear",
   "detectsFull": "Detects the whole image. Drag a box on the canvas to limit it.",
+  "detectsCrop": "Detects the cropped photo. Drag a box on the canvas to limit it.",
+  "tooSmall": "Too small to detect anything. Choose a larger area.",
   "detectSubjects": "Detect subjects",
   "detecting": "Detecting…",
   "noSubjectTitle": "No subject detected",

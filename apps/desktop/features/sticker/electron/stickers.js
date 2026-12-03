@@ -2,18 +2,39 @@
 // side (../manifest.mjs lists the channels). Manifest-based storage at
 // <userData>/stickers/ with a library.json index. A precompiled Swift CLI
 // (native/extract-sticker.swift → native/bin/extract-sticker, the manifest's
-// `helper`) does the VisionKit segmentation; the renderer bakes the outline
-// into the PNG before save.
+// `helper`) does the VisionKit segmentation, on a picture the renderer draws of
+// what is on screen; the renderer bakes the outline into the PNG before save.
 
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
+const { isAnyArrayBuffer } = require("util").types;
 const { spawn } = require("child_process");
 const { spawnSafely } = require("../../../electron/spawnSafely");
 const { writeJsonAtomic } = require("../../../electron/settingsStore");
 const sharp = require("../../../electron/sharp");
 
 const THUMB_MAX_EDGE = 512;
+
+// Detection's input has at least this many pixels each way. The renderer checks
+// it first (MIN_REGION_EDGE) and says so in the user's language.
+const MIN_INPUT_EDGE = 32;
+
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+// The bytes the renderer sent, whichever way they came across.
+function toBuffer(bytes) {
+  if (Buffer.isBuffer(bytes)) return bytes;
+  if (ArrayBuffer.isView(bytes)) return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return isAnyArrayBuffer(bytes) ? Buffer.from(bytes) : Buffer.alloc(0);
+}
+
+// { width, height } from a PNG's signature and IHDR chunk, or null.
+function pngSize(buffer) {
+  if (buffer.length < 24 || !buffer.subarray(0, 8).equals(PNG_SIGNATURE)) return null;
+  if (buffer.toString("latin1", 12, 16) !== "IHDR") return null;
+  return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
+}
 
 // A detection's scratch folder in the temp dir is removed by the renderer
 // when it is done with it (sticker-cleanup-scratch). One left behind by a
@@ -131,16 +152,21 @@ function register({ app, ipcMain, nativeBin, platform = process.platform, media:
   // Run the segmentation tool, return manifest + extracted instance PNG paths.
   // Caller cleans up the scratch dir via sticker-cleanup-scratch.
   //
-  // Optional `region` (normalized 0..1 {x,y,w,h}) constrains detection to a
-  // sub-rect — useful when VisionKit can't find a small subject in the
-  // full frame but succeeds when the subject fills more of it.
+  // `pngBytes` is the picture to look in, drawn by the renderer: the selection
+  // (or the crop) turned, mirrored and straightened as on screen. The photo's
+  // file is not read: its pixels are not yet turned (not by its EXIF tag
+  // either), and sharp cannot decode every one the editor can (HEIC).
   ipcMain.handle("workspace:sticker-detect", async (_event, options) => {
     if (platform !== "darwin") {
       throw new Error("Sticker extraction requires macOS.");
     }
-    const sourcePath = String(options?.sourcePath || "");
-    if (!sourcePath || !fs.existsSync(sourcePath)) {
-      throw new Error(`Source not found: ${sourcePath}`);
+    const png = toBuffer(options?.pngBytes);
+    const size = pngSize(png);
+    if (!size) {
+      throw new Error("No picture to cut out from.");
+    }
+    if (size.width < MIN_INPUT_EDGE || size.height < MIN_INPUT_EDGE) {
+      throw new Error("Selection is too small.");
     }
     if (!fs.existsSync(stickerToolPath)) {
       throw new Error(`Sticker tool missing at ${stickerToolPath}`);
@@ -152,7 +178,7 @@ function register({ app, ipcMain, nativeBin, platform = process.platform, media:
     );
     fs.mkdirSync(scratchDir, { recursive: true });
     try {
-      return await detectInto(scratchDir, sourcePath, options);
+      return await detectInto(scratchDir, png);
     } catch (err) {
       // The folder never reaches the renderer, so nothing else would remove it.
       fs.rmSync(scratchDir, { recursive: true, force: true });
@@ -160,36 +186,17 @@ function register({ app, ipcMain, nativeBin, platform = process.platform, media:
     }
   });
 
-  async function detectInto(scratchDir, sourcePath, options) {
+  async function detectInto(scratchDir, png) {
     // The renderer previews detected stickers via media:// — the scratch dir
     // is outside every baseline allowlist root (system temp), so admit it
     // explicitly the moment it exists.
     addAllowedMediaDir?.(scratchDir);
 
-    // Region pre-crop: feed the tool a cropped image instead of the full source.
-    let inputForTool = sourcePath;
-    const region = options?.region;
-    if (region && Number.isFinite(region.x) && Number.isFinite(region.w) && region.w > 0 && region.h > 0) {
-      const croppedPath = path.join(scratchDir, "cropped.png");
-      const meta = await sharp(sourcePath, { limitInputPixels: false }).metadata();
-      const sw = meta.width || 0;
-      const sh = meta.height || 0;
-      const cropX = Math.max(0, Math.round(region.x * sw));
-      const cropY = Math.max(0, Math.round(region.y * sh));
-      const cropW = Math.min(sw - cropX, Math.round(region.w * sw));
-      const cropH = Math.min(sh - cropY, Math.round(region.h * sh));
-      if (cropW < 32 || cropH < 32) {
-        throw new Error("Selection is too small.");
-      }
-      await sharp(sourcePath, { limitInputPixels: false })
-        .extract({ left: cropX, top: cropY, width: cropW, height: cropH })
-        .png()
-        .toFile(croppedPath);
-      inputForTool = croppedPath;
-    }
+    const inputPath = path.join(scratchDir, "input.png");
+    await fs.promises.writeFile(inputPath, png);
 
     await new Promise((resolve, reject) => {
-      const child = spawnSafely(spawn, stickerToolPath, [inputForTool, scratchDir]);
+      const child = spawnSafely(spawn, stickerToolPath, [inputPath, scratchDir]);
       let stderr = "";
       child.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
       child.on("error", reject);
@@ -212,7 +219,6 @@ function register({ app, ipcMain, nativeBin, platform = process.platform, media:
     }));
     return {
       scratchDir,
-      sourcePath,
       sourceWidth: manifest.sourceWidth,
       sourceHeight: manifest.sourceHeight,
       instances,
