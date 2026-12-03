@@ -107,7 +107,7 @@ export const FIXED_SHORTCUTS = [
   { id: "fixed.redo", group: "editor", scope: "editor", keys: ["Mod+Shift+KeyZ"] },
   { id: "fixed.copyLayers", group: "editor", scope: "editor", keys: ["Mod+KeyC", "Mod+KeyV"] },
   { id: "fixed.deleteLayer", group: "editor", scope: "editor", keys: ["Delete", "Backspace"] },
-  { id: "fixed.apply", group: "editor", scope: "editor", keys: ["Enter"] },
+  { id: "fixed.done", group: "editor", scope: "editor", keys: ["Enter"] },
   { id: "fixed.pan", group: "editor", scope: "editor", keys: ["Space"] },
   { id: "fixed.copyPaste", group: "app", scope: "global", keys: ["Mod+KeyC", "Mod+KeyV", "Mod+KeyX"] },
   { id: "fixed.quit", group: "app", scope: "global", keys: ["Mod+KeyQ"], platforms: ["darwin"] },

@@ -8,10 +8,11 @@ import api from "../../../api";
 import { LOCKED_HINT_KEY } from "../../DesktopOnly";
 import { EDITOR_TOOLS } from "../editorTools";
 
-function ToolTab({ active, icon: Icon, label, onClick }) {
+function ToolTab({ toolKey, active, icon: Icon, label, onClick }) {
   return (
     <button
       type="button"
+      data-tool={toolKey}
       data-testid={`tool-${label.toLowerCase().replace(/\s+/g, "-")}`}
       className={[
         "flex h-8 w-8 items-center justify-center rounded-md transition-colors",
@@ -52,7 +53,7 @@ export default function ToolRail({ tool, onSelect, t }) {
         if (cap && !api.can(cap)) {
           return unavailable === "locked" ? <LockedTab key={key} icon={icon} label={label} t={t} /> : null;
         }
-        return <ToolTab key={key} active={tool === key} icon={icon} label={label} onClick={() => onSelect(key)} />;
+        return <ToolTab key={key} toolKey={key} active={tool === key} icon={icon} label={label} onClick={() => onSelect(key)} />;
       })}
     </div>
   );

@@ -160,7 +160,7 @@ export default {
 
 | 类 | 内容 | 去向 |
 |---|---|---|
-| 中性 RAW 渲染 | `neutralItem`、`neutralWanted`、`useNeutralRawRender`、`neutralPath`、`neutralRendering`、`tool === "lut"` 时 `setNeutralItem` 的 effect | 新 hook `useLutSource({ open, active, item, isRaw, available, sourceBaked })`，返回 `{ sourceOverride, rendering, base }`。EditorOverlay 的 `resolvedSourcePath` 用 `sourceOverride` 替掉 `neutralPath` |
+| 中性 RAW 渲染 | `neutralItem`、`neutralWanted`、`useNeutralRawRender`、`neutralPath`、`neutralRendering`、`tool === "lut"` 时 `setNeutralItem` 的 effect | 新 hook `useLutSource({ open, active, item, isRaw, available, sourceBaked })`，返回 `{ sourceOverride, rendering, base }`。EditorOverlay 的 `resolvedSourcePath` 用 `sourceOverride` 替掉 `neutralPath`（2026-12：编辑器不再烘焙，`sourceBaked`、`resolvedSourcePath` 都没有了，`sourceOverride` 直接进 `sourcePath`） |
 | 预览合成 | `lutGradedTransformed`（`useMemo` + `buildTransformedCanvas`）、`lutStrength`、`lutShown`、`lutBase` | 进 `useLutTool` 的返回值：`{ gradedTransformed, shown, strength, base }`。它需要 `discreteRotationDeg / flipX / flipY`，作为参数传入 |
 | 保存 | `saveImage.js` 的 `grade` 参数、`useSplitExport.js` 的 `getGrader` | **已经是钩子**（"The LUT step: async (canvas) => graded canvas, or null"），不动。只把 EditorOverlay 里构造 grader 的那几行搬进 `useLutTool`，返回 `grader` |
 | 测试后门 | `editorTestApi.js` 的 `getLutState` / `refreshLuts`，读 `h.lutTool`、`h.lutGradedTransformed`、`h.lutBase` | `useLutTool` 返回 `testApi: { getLutState, refreshLuts }`；`editorTestApi.js` 改成 `...h.lutTool.testApi`，不再知道 LUT 的字段 |

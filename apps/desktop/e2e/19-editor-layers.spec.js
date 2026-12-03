@@ -264,6 +264,10 @@ test.describe("Golden: text layers", () => {
 });
 
 test.describe("Overlay layers", () => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const sharp = require("sharp");
   let app, window, userDataDir;
 
   test.beforeAll(async () => {
@@ -271,16 +275,17 @@ test.describe("Overlay layers", () => {
     ({ app, window, userDataDir } = await launchApp({ testName: "overlay-layers" }));
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
     await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
-    await waitForEditor(window);
+    await waitForEditor(window, { preview: true });
     await window.evaluate(() => window.__afterframeTest.setTool("text"));
   });
   test.afterAll(async () => { await closeApp(app, userDataDir); });
 
-  test("adds multiple overlays, reorders them, and Apply bakes them into the crop source", async () => {
+  test("adds multiple overlays, reorders them; Done keeps them as layers over the untouched photo, saved and undone as such", async () => {
     const addOverlay = window.getByTitle("Add overlay layer");
     await expect(addOverlay).toBeVisible();
     await addOverlay.click();
     await expect.poll(() => layerCount(window), { timeout: 5000 }).toBe(1);
+    const first = await firstId(window);
     await addOverlay.click();
     await expect.poll(() => layerCount(window), { timeout: 5000 }).toBe(2);
     await expect(window.locator('[data-editor-layer-type="overlay"]')).toHaveCount(2);
@@ -290,15 +295,34 @@ test.describe("Overlay layers", () => {
     await window.evaluate((id) => window.__afterframeTest.moveLayer(id, 1), beforeOrder[0]);
     await expect.poll(async () => (await state(window)).layers[0]?.id, { timeout: 5000 }).toBe(beforeOrder[1]);
 
-    const beforePixel = await window.evaluate(() => window.__afterframeTest.sampleSourcePixel(0.5, 0.9));
-    await window.getByRole("button", { name: /Apply/i }).click();
-    await expect.poll(() => layerCount(window), { timeout: 5000 }).toBe(0);
-    const afterPixel = await window.evaluate(() => window.__afterframeTest.sampleSourcePixel(0.5, 0.9));
-    expect(afterPixel.slice(0, 3).reduce((sum, value) => sum + value, 0))
-      .toBeLessThan(beforePixel.slice(0, 3).reduce((sum, value) => sum + value, 0));
+    const sourcePixel = () => window.evaluate(() => window.__afterframeTest.sampleSourcePixel(0.5, 0.9));
+    const beforePixel = await sourcePixel();
+    await window.getByTestId("tool-crop").click();
+    await window.getByTestId("crop-done").click();
+    await expect.poll(async () => (await state(window)).tool).toBe("text");
+    const kept = await state(window);
+    expect(kept.layers.map((layer) => layer.id)).toEqual([beforeOrder[1], beforeOrder[0]]);
+    await expect(window.locator('[data-editor-layer-type="overlay"]')).toHaveCount(2);
+    expect(await sourcePixel()).toEqual(beforePixel);
 
-    await window.evaluate(() => window.__afterframeTest.setTool("crop"));
-    expect(await window.evaluate(() => window.__afterframeTest.sampleSourcePixel(0.5, 0.9))).toEqual(afterPixel);
+    // The file has them.
+    const out = path.join(os.tmpdir(), `af-overlays-${Date.now()}.png`);
+    try {
+      await window.evaluate((p) => window.__afterframeTest.saveAs(p), out);
+      const { data, info } = await sharp(out).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+      const at = (Math.floor(info.height * 0.9) * info.width + Math.floor(info.width / 2)) * info.channels;
+      const sum = (pixel) => pixel.slice(0, 3).reduce((total, value) => total + value, 0);
+      expect(sum([...data.subarray(at, at + 3)])).toBeLessThan(sum(beforePixel) - 20);
+    } finally {
+      fs.rmSync(out, { force: true });
+    }
+
+    // The steps from before Done are still there: the order, then the second one.
+    await window.evaluate(() => window.__afterframeTest.undo());
+    await expect.poll(async () => (await state(window)).layers.map((layer) => layer.id)).toEqual(beforeOrder);
+    await window.evaluate(() => window.__afterframeTest.undo());
+    await expect.poll(async () => (await state(window)).layers.map((layer) => layer.id)).toEqual([first]);
+    expect(await sourcePixel()).toEqual(beforePixel);
   });
 });
 

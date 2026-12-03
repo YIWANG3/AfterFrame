@@ -1,6 +1,6 @@
 import { clamp } from "../../utils/math";
 
-const MIN_CROP_SIZE = 48;
+export const MIN_CROP_SIZE = 48;
 
 export const ASPECT_PRESETS = [
   { key: "free", label: "Free", aspect: null },

@@ -74,6 +74,14 @@ function turnHeifClockwise(file) {
   return file;
 }
 
+// Gives a photo without an EXIF orientation one in its XMP (tiff:Orientation).
+// Returns the file.
+function writeXmpOrientation(file, orientation) {
+  const [command, ...script] = EXIFTOOL;
+  execFileSync(command, [...script, `-XMP-tiff:Orientation#=${orientation}`, "-q", "-overwrite_original", file]);
+  return file;
+}
+
 // A minimal DNG whose embedded preview is smaller than its raw image: the
 // shape of a Fuji GFX or Hasselblad file (a 4000 px JPEG inside an 11648 px
 // RAW), at a size a test can afford. Uncompressed 16-bit RGGB data, a JPEG
@@ -217,4 +225,4 @@ async function writeUnknownCameraArw(file, { width = 2400, height = 1600, orient
   return file;
 }
 
-module.exports = { TINY_JPEG, makeImportDir, writeUniqueJpeg, tagPhotos, turnHeifClockwise, writeSyntheticDng, writeUnknownCameraArw };
+module.exports = { TINY_JPEG, makeImportDir, writeUniqueJpeg, tagPhotos, turnHeifClockwise, writeXmpOrientation, writeSyntheticDng, writeUnknownCameraArw };

@@ -180,6 +180,8 @@ export function paletteFromPixels(data, size) {
 }
 
 const paletteCache = new WeakMap();
+// What a photo whose pixels can't be read gets.
+const NO_PALETTE = { top: "#888888", bottom: "#444444" };
 const PALETTE_SAMPLE = 28;
 // Each sample is the average of a block of this many pixels squared, of the
 // photo scaled down with smoothing. Scaled straight to the sample without it, a
@@ -198,33 +200,57 @@ export function averageBlocks(data, size, block) {
   return out.map((sum) => sum / (block * block));
 }
 
-/** The two colours the photo-colour gradient runs between, for `source`
- *  (an image or canvas) cut to `srcRect` (source pixels; whole source when
- *  omitted). Cached per source + rect. */
-export function photoPalette(source, srcRect) {
-  if (!source) return { top: "#888888", bottom: "#444444" };
-  const sw = source.naturalWidth || source.width;
-  const sh = source.naturalHeight || source.height;
-  const r = srcRect || { x: 0, y: 0, width: sw, height: sh };
-  const key = `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)},${Math.round(r.height)}`;
-  let byRect = paletteCache.get(source);
-  if (!byRect) { byRect = new Map(); paletteCache.set(source, byRect); }
-  if (byRect.has(key)) return byRect.get(key);
+const wholeOf = (source) => ({
+  x: 0, y: 0, width: source.naturalWidth || source.width, height: source.naturalHeight || source.height,
+});
+
+/** The pixels `source`, cut to `r`, is judged by: PALETTE_SAMPLE square of RGBA
+ *  averages; null when they can't be read. */
+function paletteSample(source, r) {
   const c = document.createElement("canvas");
   const edge = PALETTE_SAMPLE * PALETTE_BLOCK;
   c.width = edge;
   c.height = edge;
   const x = c.getContext("2d", IN_MEMORY);
   x.imageSmoothingQuality = "high";
-  let palette;
   try {
     x.drawImage(source, r.x, r.y, r.width, r.height, 0, 0, edge, edge);
-    palette = paletteFromPixels(averageBlocks(x.getImageData(0, 0, edge, edge).data, PALETTE_SAMPLE, PALETTE_BLOCK), PALETTE_SAMPLE);
+    return averageBlocks(x.getImageData(0, 0, edge, edge).data, PALETTE_SAMPLE, PALETTE_BLOCK);
   } catch {
-    palette = { top: "#888888", bottom: "#444444" };
+    return null;
   }
-  byRect.set(key, palette);
-  return palette;
+}
+
+const paletteFromSample = (sample) => (sample ? paletteFromPixels(sample, PALETTE_SAMPLE) : NO_PALETTE);
+
+/** The two colours the photo-colour gradient runs between, for `source`
+ *  (an image or canvas) cut to `srcRect` (source pixels; whole source when
+ *  omitted). Cached per source + rect. */
+export function photoPalette(source, srcRect) {
+  if (!source) return NO_PALETTE;
+  const r = srcRect || wholeOf(source);
+  const key = `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)},${Math.round(r.height)}`;
+  let byRect = paletteCache.get(source);
+  if (!byRect) { byRect = new Map(); paletteCache.set(source, byRect); }
+  if (!byRect.has(key)) byRect.set(key, paletteFromSample(paletteSample(source, r)));
+  return byRect.get(key);
+}
+
+const cutSamples = new WeakMap();
+function sampleOfCut(cut) {
+  if (!cutSamples.has(cut)) cutSamples.set(cut, paletteSample(cut, wholeOf(cut)));
+  return cutSamples.get(cut);
+}
+
+/** photoPalette of a photo under a LUT at `strength` (0..1), from its cut
+ *  without the LUT and its cut with the whole of it (null: no LUT): the
+ *  samples are mixed instead of the pictures, so a new strength reads no
+ *  pixels back. A cut's sample is kept as long as the cut is: one handed in
+ *  here is not drawn on again. */
+export function mixedPalette(baseCut, gradedCut, strength) {
+  const base = baseCut ? sampleOfCut(baseCut) : null;
+  const graded = base && gradedCut ? sampleOfCut(gradedCut) : null;
+  return paletteFromSample(graded ? base.map((v, i) => v * (1 - strength) + graded[i] * strength) : base);
 }
 
 /** The photo-colour gradient as a regular gradient (to hand the user an
@@ -345,11 +371,13 @@ export function clipToPhoto(ctx, rect, photoStyle, short) {
  * @param {CanvasImageSource} [g.source]   the photo (for photo-based modes)
  * @param {object} [g.srcRect]             the content's rect in `source`
  * @param {number} g.short                 the content's short edge, ctx px
+ * @param {object} [g.palette]             the photo's colours ({ top, bottom }),
+ *   when the caller has them; sampled from `source` otherwise
  */
-export function drawCanvasBackground(ctx, bg, { W, H, source, srcRect, short }) {
+export function drawCanvasBackground(ctx, bg, { W, H, source, srcRect, short, palette }) {
   const mode = bg?.mode;
-  if (mode === "palette" && source) {
-    const p = photoPalette(source, srcRect);
+  if (mode === "palette" && (palette || source)) {
+    const p = palette || photoPalette(source, srcRect);
     ctx.fillStyle = angledLinearGradient(ctx, paletteGradient(p, bg.angle ?? 180), W, H);
     ctx.fillRect(0, 0, W, H);
     return;

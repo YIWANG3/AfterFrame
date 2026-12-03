@@ -189,7 +189,6 @@ async function handleEdit(payload) {
     depthFieldCanvas: null,
     depthFeather: 0,
     drawLayersToCtx: (ctx, w, h, ls) => drawLayersOnCanvas(ctx, w, h, ls, stickerCache),
-    nativeSaveSourcePath: imagePath,
     isLayerRenderable: (layer) => isTextLayer(layer) || isStickerLayer(layer) || isOverlayLayer(layer),
     quality,
   });
