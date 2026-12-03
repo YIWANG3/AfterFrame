@@ -233,6 +233,47 @@ test("a zoom slider drag is one undo step, and Undo goes back to before it", asy
   expect((await state()).imageZoom).toBeCloseTo(shown + 0.02, 3);
 });
 
+// A drag of the slider that comes back to where it began is no step, and what was undone
+// before it can still be redone. The crop it comes back to has to be the one it left to
+// the bit, at the smallest zoom of a straightened photo too.
+test("a zoom slider drag out and back to its end records nothing and keeps the redo steps", async () => {
+  const slider = ctx.window.getByRole("slider", { name: /image scale/i });
+  const ruler = await ctx.window.getByTestId("angle-ruler").boundingBox();
+  const zero = { x: ruler.x + ruler.width / 2, y: ruler.y + ruler.height / 2 };
+  // As in the test below: turned already when the spec runs in order.
+  if (Math.abs((await state()).freeAngle) <= 1) await drag(zero, { x: zero.x + 50, y: zero.y });
+  await slider.evaluate((el) => el.blur());
+  const box = await slider.boundingBox();
+  const y = box.y + box.height / 2;
+  await drag({ x: box.x + 4, y }, { x: box.x - 40, y });
+  await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
+  const smallest = await state();
+  // A step to redo.
+  await ctx.window.getByRole("button", { name: "Flip H" }).click();
+  await expect.poll(async () => (await state()).flipX).toBe(!smallest.flipX);
+  await ctx.window.evaluate(() => window.__afterframeTest.undo());
+  await expect.poll(async () => (await state()).flipX).toBe(smallest.flipX);
+  await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
+  const before = await state();
+  expect(before.historyIndex).toBe(before.historyLength - 2);
+
+  await ctx.window.mouse.move(box.x + 4, y);
+  await ctx.window.mouse.down();
+  await ctx.window.mouse.move(box.x + box.width * 0.5, y, { steps: 10 });
+  await expect.poll(async () => (await state()).imageZoom).toBeGreaterThan(before.imageZoom + 1);
+  await ctx.window.mouse.move(box.x - 40, y, { steps: 10 });
+  await expect.poll(async () => (await state()).imageZoom).toBeCloseTo(before.imageZoom, 6);
+  await ctx.window.mouse.up();
+  await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
+  expect((await state()).crop).toEqual(before.crop);
+  expect(await history()).toEqual([before.historyIndex, before.historyLength]);
+  await ctx.window.evaluate(() => window.__afterframeTest.redo());
+  await expect.poll(async () => (await state()).flipX).toBe(!before.flipX);
+  await ctx.window.evaluate(() => window.__afterframeTest.undo());
+  await expect.poll(async () => (await state()).flipX).toBe(before.flipX);
+  await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
+});
+
 // A key released on the focused slider without moving it records nothing. The
 // slider reports every key up as the end of a gesture, and recording the live
 // state there cut off the redo steps. The live state differed from the step it was
@@ -428,6 +469,65 @@ test("a slider drag cut off by closing leaves nothing behind; a wheel zoom befor
   await expect.poll(async () => (await state()).historyIndex).toBe(square.historyIndex + 2);
   await ctx.window.evaluate(() => window.__afterframeTest.undo());
   await expect.poll(async () => (await state()).crop).toEqual(panned.crop);
+});
+
+// The wheel's zoom is the view's alone, however far in and whatever the angle, and a pan
+// there stops at the photo's edges as at any zoom: no empty corner is saved.
+test("zoomed in as far as it goes, the wheel and a pan leave a straightened crop inside the photo", async () => {
+  await ctx.window.evaluate(() => window.__afterframeTest.setAspect("1:1"));
+  const ruler = await ctx.window.getByTestId("angle-ruler").boundingBox();
+  const zero = { x: ruler.x + ruler.width / 2, y: ruler.y + ruler.height / 2 };
+  await drag(zero, { x: zero.x + 50, y: zero.y });
+  await expect.poll(async () => (await state()).freeAngle).toBeGreaterThan(6.5);
+  await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
+  const before = await state();
+  // How far outside the photo the turned box reaches, in the photo's widths.
+  const outside = ({ crop, freeAngle, imageRect }) => {
+    const ratio = imageRect.height / imageRect.width;
+    const [w, h] = [crop.w, crop.h * ratio];
+    const rad = (Math.abs(freeAngle) * Math.PI) / 180;
+    const halfX = (w * Math.cos(rad) + h * Math.sin(rad)) / 2;
+    const halfY = (w * Math.sin(rad) + h * Math.cos(rad)) / 2;
+    const cy = crop.cy * ratio;
+    return Math.max(halfX - crop.cx, crop.cx + halfX - 1, halfY - cy, cy + halfY - ratio);
+  };
+  expect(outside(before)).toBeLessThan(1e-6);
+
+  await ctx.window.evaluate(() => window.__afterframeTest.setView({ zoom: 20 }));
+  await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
+  const at = await viewport().boundingBox();
+  const { placement } = await state();
+  const middle = { x: at.x + placement.centerX, y: at.y + placement.centerY };
+  await ctx.window.mouse.move(middle.x, middle.y);
+  await ctx.window.mouse.wheel(0, -120);
+  await ctx.window.waitForTimeout(300);
+  const zoomed = await state();
+  expect(zoomed.imageZoom).toBeCloseTo(20, 6);
+  expect(zoomed.crop).toEqual(before.crop);
+  expect(await history()).toEqual([before.historyIndex, before.historyLength]);
+
+  for (const by of [-300, 600]) {
+    const { crop } = await state();
+    await drag(middle, { x: middle.x + by, y: middle.y + by / 2 });
+    await expect.poll(async () => (await state()).crop.cx).not.toBe(crop.cx);
+    expect(outside(await state()), `panned by ${by}`).toBeLessThan(1e-6);
+  }
+  await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-crop-zoomed-"));
+  try {
+    const out = path.join(tmp, "zoomed.png");
+    await ctx.window.evaluate((p) => window.__afterframeTest.saveAs(p), out);
+    await expect.poll(() => fs.existsSync(out), { timeout: 20_000 }).toBe(true);
+    const { data, info } = await require("sharp")(out).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    // Every pixel of the photo has 80 of blue; an empty one is see-through, black or white.
+    for (const [x, y] of [[0, 0], [info.width - 1, 0], [0, info.height - 1], [info.width - 1, info.height - 1]]) {
+      const i = (y * info.width + x) * info.channels;
+      expect(data[i + 3], `the corner at ${x}, ${y}`).toBe(255);
+      expect(Math.abs(data[i + 2] - 80), `the corner at ${x}, ${y}: blue ${data[i + 2]}`).toBeLessThan(30);
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 // Where a mark is in a picture (raw RGB): the middle of its pixels and how many

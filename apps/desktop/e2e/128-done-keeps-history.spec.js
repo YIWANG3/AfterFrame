@@ -1095,6 +1095,13 @@ test("in the text tool a sideways wheel pans the view and a wheel out zooms it, 
   await ctx.window.waitForTimeout(300);
   const smallest = await rendered();
   expect([smallest.crop, smallest.historyLength]).toEqual([before.crop, before.historyLength]);
+  expect(smallest.imageRect.width).toBeLessThan(crop.imageRect.width * 0.9);
+
+  // AI Repaint and Sticker have the photo where the crop tool has it, at its zoom.
+  for (const tool of lacks("stickerExtract") ? ["ai"] : ["ai", "sticker"]) {
+    const { imageRect } = await pickTool(tool);
+    for (const key of ["x", "y", "width", "height"]) expect(imageRect[key], `${tool}: ${key}`).toBeCloseTo(smallest.imageRect[key], 3);
+  }
 });
 
 // The part of what is on screen that is in sight, on the page: not past the edges of
@@ -1363,8 +1370,14 @@ test("a background made of the photo is only drawn at the size it is shown", asy
   await open(photos.marker);
   await pickTool("frame");
   await blurBackground();
-  await pickTool("crop");
-  await wheelIn();
+  // A view to leave behind, zoomed in. The crop tool's zoom is none: the frame is laid
+  // out the same at any.
+  const { outputRect: fitted } = await pickTool("ai");
+  const { x, y } = await middle();
+  await ctx.window.mouse.move(x, y);
+  for (let i = 0; i < 3; i++) await ctx.window.mouse.wheel(0, -120);
+  await expect.poll(async () => (await state()).outputRect.width / fitted.width).toBeGreaterThan(1.2);
+  await rendered();
   // Drawing it starts with its size.
   await ctx.window.evaluate(() => {
     const { prototype } = HTMLCanvasElement;
@@ -1383,7 +1396,7 @@ test("a background made of the photo is only drawn at the size it is shown", asy
     await pickTool("frame");
     const { outputRect } = await expectFitted();
     const { widths, dpr } = await ctx.window.evaluate(() => ({ widths: window.__frameWidths.widths, dpr: devicePixelRatio }));
-    // It was drawn at the size of the crop tool's zoom first.
+    // It was drawn at the size of the view left behind first.
     expect([...new Set(widths)]).toEqual([Math.round(outputRect.width * dpr)]);
   } finally {
     await ctx.window.evaluate(() => {

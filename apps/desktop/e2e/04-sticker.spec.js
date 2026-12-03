@@ -659,11 +659,16 @@ test.describe("Sticker tool: what the detection is given", () => {
     await stays("another crop");
 
     const middle = await middleOfStage();
+    // The wheel is of the view alone: not of the crop, the crop tool's zoom or the history.
+    const edit = ({ crop, imageZoom, historyLength }) => ({ crop, imageZoom, historyLength });
+    const before = edit(await state());
     for (const [by, label] of [[120, "a wheel out"], [120, "another"], [-120, "a wheel in"]]) {
       const { width } = (await state()).outputRect;
       await ctx.window.mouse.move(middle.x, middle.y);
       await ctx.window.mouse.wheel(0, by);
       await expect.poll(async () => Math.abs(Math.log((await state()).outputRect.width / width))).toBeGreaterThan(0.1);
+      await ctx.window.waitForTimeout(300); // a step of it would be recorded by now
+      expect(edit(await state()), label).toEqual(before);
       await stays(label);
     }
   });

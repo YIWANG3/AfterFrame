@@ -339,3 +339,36 @@ test("with a layer on the photo a turn puts the crop back to a centred one", asy
   await ctx.window.evaluate(() => window.__afterframeTest.undo());
   expectBox(box(await rendered()), box(before), "undone");
 });
+
+// The centred box of a straightened photo is made to fit it in the same step: nothing is
+// put right after it, as a render or a resized window later.
+test("with a layer on a straightened photo a mirror leaves the crop inside the photo, in one step", async () => {
+  await cropOffCentre();
+  const ruler = await ctx.window.getByTestId("angle-ruler").boundingBox();
+  const zero = { x: ruler.x + ruler.width / 2, y: ruler.y + ruler.height / 2 };
+  await drag(zero, { x: zero.x + 80, y: zero.y }); // about 12°
+  await expect.poll(async () => (await state()).freeAngle).toBeGreaterThan(11);
+  await ctx.window.evaluate(() => window.__afterframeTest.addTextLayer("Layer"));
+  await expect.poll(async () => (await state()).layers.length).toBe(1);
+  await ctx.window.getByTestId("tool-crop").click();
+  await expect.poll(async () => (await state()).tool).toBe("crop");
+  await rendered();
+  const before = await state();
+
+  await button("Flip H").click();
+  await expect.poll(async () => (await state()).flipX).toBe(true);
+  const at = await state();
+  expect([at.freeAngle, at.historyIndex]).toEqual([before.freeAngle, before.historyIndex + 1]);
+  const { crop } = at;
+  expect(crop.cx).toBeCloseTo(0.5, 9);
+  expect(crop.cy).toBeCloseTo(0.5, 9);
+  const rad = (at.freeAngle * Math.PI) / 180;
+  // The box turned against the photo, in the photo's pixels.
+  expect(crop.w * W * Math.cos(rad) + crop.h * H * Math.sin(rad)).toBeLessThan(W + 1e-6);
+  expect(crop.w * W * Math.sin(rad) + crop.h * H * Math.cos(rad)).toBeLessThan(H + 1e-6);
+
+  await rendered();
+  await ctx.window.waitForTimeout(300);
+  const later = await state();
+  expect([later.crop, later.historyIndex, later.historyLength]).toEqual([crop, at.historyIndex, at.historyLength]);
+});

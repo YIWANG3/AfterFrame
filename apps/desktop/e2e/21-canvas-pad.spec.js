@@ -196,10 +196,15 @@ test.describe("Canvas margin (pad) save", () => {
     await expect
       .poll(() => window.evaluate(() => window.__afterframeTest.getState().outputRect.width), { timeout: 5_000 })
       .not.toBeCloseTo(before, 3);
-    // The view's alone: no step, and undo takes back the border.
+    // The view's alone: no step, and undo takes back the border. A step of it would be
+    // recorded some time after the last notch.
+    await window.waitForTimeout(300);
     expect(await window.evaluate(() => window.__afterframeTest.getState().historyLength)).toBe(historyBefore);
     await window.evaluate(() => window.__afterframeTest.undo());
     expect(await window.evaluate(() => window.__afterframeTest.getState().canvasPad?.bottom)).toBe(0);
+    // Redone, so that no step is left to redo: the next test counts the steps, and its
+    // first edit would drop it.
+    await window.evaluate(() => window.__afterframeTest.redo());
     await window.evaluate(() => window.__afterframeTest.setPad({}));
   });
 
