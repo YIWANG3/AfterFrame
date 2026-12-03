@@ -1,0 +1,354 @@
+// Where everything on an artboard is (docs/edit-document.md, 4.7): its size, the
+// photo's place on it, what its template draws on this photo, and every node's
+// box. A pure function of the document and of what it is given beside it, and
+// the same for the same photo at any size: only how big it is exported (`R3`,
+// `pxPerR`) is of the photo's own pixels.
+//
+// Every length is in R. The artboard is the plane (0, 0) to (size.w, size.h).
+
+import { LEAST, walkNodes } from "../../../../shared/editDocument.mjs";
+import { affine, makeFrames, placeBox, placeDriver, rasterize, stableHash } from "../../../../shared/editGeometry.mjs";
+import { aspectRatioOf, resolveCanvasPad } from "../imageMath";
+import { mockupById, resolveMockupSpec } from "../mockups";
+import { mockupBodyPad, mockupLayout, mockupOutputScale } from "../render/mockupLayout";
+import { isPersonalLogoRef, personalLogoKey } from "../render/personalLogos";
+import { boundWords, exifOf, inFont, logoImage, logoNeed, naturalSize } from "./bindings";
+import { boxAbout, boxOf, boxOfRect, nodeSize, placedCentre } from "./boxes";
+import { logoRefOfPicture } from "./pictures";
+import { projectAttached } from "./projectLayers";
+import { instanceNeeds, resolveInstance } from "./resolveInstance";
+
+export { resolveInstance };
+
+const EDGES = ["top", "right", "bottom", "left"];
+const NO_MARGINS = Object.freeze({ top: 0, right: 0, bottom: 0, left: 0 });
+
+/**
+ * @param {object} doc  as normalizeDoc gives it, and validateDoc has nothing against.
+ *   One that is read-only (3.11) is laid out as far as it is known: a size of
+ *   another mode hugs the photo, a node of another type has no box, a template of
+ *   another format no nodes
+ * @param {object} env  what the layout reads and the document does not hold; every one but `measure` may be left out
+ *   measure(text, { fontPx, weight, italic, family, tracking }) → px: a text's width (the editor's DOM measure)
+ *   renditions: { [sid]: { w, h } } each photo's pixels, upright: the export's size
+ *   exif: { [sid]: object } with the camera's name in the app (useFrameTool.labelledExif)
+ *   profile: the watermark profile { author }
+ *   registry: the camera logos (frameLogos.buildLogoRegistry, withBrandLogos); another one is another `version`
+ *   logoImage(need | ref) → { src, naturalWidth, naturalHeight } | null: a camera's logo (frameRender.collectLogoNeeds) or one of mine (a logoRef)
+ *   label: { [sid]: string } what a camera's logo is called
+ *   pictureSize(source) → { w, h } | null: a sticker's
+ *   hasGlyph(family, char) → boolean (frameGlyphs)
+ *   sampleBase({ x, y, w, h }) → 0..1 | null: how light the artboard is there (the fill, the photo, the scrim), for text over a photo
+ *   version: changes with the registry, and when one of the functions would answer differently
+ * @returns {object} Layout, plain data:
+ *   size { w, h }, pad, bands: the margins as resolved, and those outside the camera's body
+ *   boxes: { [nodeId]: { quad, matrix } }, resolved nodes' too; the matrix takes the unit square to the artboard
+ *   resolved: { [instanceId]: nodes } (resolveInstance)
+ *   texts: { [nodeId]: words } of the stored texts that have a binding
+ *   mockups: { [instanceId]: mockupLayout on the artboard, and its settled `spec` }
+ *   driver, photo: the driver's id, and its { sid, box, toS1n, unit }: its content, M(artboard → S1n), and its width (S1) in R; null on a fixed artboard
+ *   sids: { [imageId]: sid }, derivedFill: is the artboard's background made from the photo
+ *   R3, pxPerR: px of the driver's photo to the R, and of the export; null when the rendition is not known
+ *   key: layoutKey(doc, env)
+ */
+export function resolveArtboard(doc, env) {
+  const [board] = doc.artboards;
+  const context = contextOf(doc, env);
+  const base = context.isFixed ? fixed(context) : hug(board, context);
+  const layout = { ...base, ...context.ids, derivedFill: board.fill?.kind === "derived", key: layoutKey(doc, env) };
+  const { boxes, resolved, texts } = layOut(board, layout, context);
+  return { ...layout, boxes, resolved, texts, ...scaleOf(board, layout, context) };
+}
+
+// ── The artboard ─────────────────────────────────────────────────────────────
+
+function fixed({ size: { aspect } }) {
+  const known = typeof aspect === "string" ? aspectRatioOf(aspect) : aspect?.w / aspect?.h;
+  const ratio = known > 0 ? known : 1;
+  return { size: { w: Math.max(1, ratio), h: Math.max(1, 1 / ratio) }, pad: NO_MARGINS, bands: NO_MARGINS, mockups: {}, photo: null };
+}
+
+// The artboard is the photo, or the camera around it, and the margins.
+function hug(board, context) {
+  const driver = context.find(board.driver);
+  const { s3 } = context.framesOf(driver);
+  const content = contentOf(board, context);
+  const mockups = mockupsOf(board, content, context);
+  const camera = cameraAround(mockups, context);
+  const pad = resolvePad(context.size, content, camera?.spec);
+  const body = camera ? mockupBodyPad(camera.asset, camera.spec, content.w, content.h) : NO_MARGINS;
+  const frames = context.framesOf(driver, placeDriver({ s3, padTopLeft: pad }));
+  const box = { x: pad.left, y: pad.top, ...content };
+  return {
+    size: { w: content.w + pad.left + pad.right, h: content.h + pad.top + pad.bottom },
+    pad,
+    bands: Object.fromEntries(EDGES.map((edge) => [edge, pad[edge] - body[edge]])),
+    mockups: Object.fromEntries(Object.entries(mockups).map(([id, { spec, asset }]) => [
+      id, { spec, ...mockupLayout(asset, spec, { x: box.x, y: box.y, width: box.w, height: box.h }) },
+    ])),
+    photo: { sid: context.ids.sids[driver.id] ?? null, box, toS1n: frames.M("A", "S1n"), unit: frames.unit.attached / Math.min(s3.w, s3.h) },
+  };
+}
+
+// The driver's content, its short edge one R.
+function contentOf(board, context) {
+  const { s3 } = context.framesOf(context.find(board.driver));
+  const short = Math.min(s3.w, s3.h);
+  return { w: s3.w / short, h: s3.h / short };
+}
+
+// The margins, widened on the narrow axis to the artboard's ratio. The rule takes
+// content within a pixel of the ratio as having it, which is said of a photo this
+// big: a document has no pixels of its own.
+const NOMINAL_SHORT_EDGE = 2000;
+
+function resolvePad({ pad, aspect }, content, mockup) {
+  const ratio = aspect && typeof aspect === "object" ? `${aspect.w}:${aspect.h}` : aspect;
+  return resolveCanvasPad({ pad, aspect: ratio, mockup }, content.w * NOMINAL_SHORT_EDGE, content.h * NOMINAL_SHORT_EDGE);
+}
+
+// The cameras of the instances that have one: { spec, asset } by instance.
+function mockupsOf(board, content, context) {
+  const mockups = {};
+  for (const node of context.instances) {
+    if (!node.params.mockup || (node.slots.photo ?? board.driver) !== board.driver) continue;
+    const spec = resolveMockupSpec(node.params.mockup, exifOf(context.env, context.ids.sids[board.driver]), content.w, content.h);
+    const asset = spec && mockupById(spec.id);
+    if (asset) mockups[node.id] = { spec, asset };
+  }
+  return mockups;
+}
+
+// The one the artboard goes around, if it is shown.
+function cameraAround(mockups, context) {
+  const { target } = context.size;
+  return Object.hasOwn(mockups, target) && context.isShown(target) ? mockups[target] : null;
+}
+
+// ── The export ───────────────────────────────────────────────────────────────
+
+function scaleOf(board, { size, mockups }, context) {
+  const native = nativeSize(board, mockups, context);
+  const { mode, px, k } = board.export.scale;
+  if (mode === "width") return { R3: native.R3, pxPerR: px / size.w };
+  if (mode === "long-edge") return { R3: native.R3, pxPerR: px / Math.max(size.w, size.h) };
+  return { R3: native.R3, pxPerR: native.pxPerR && native.pxPerR * (mode === "factor" ? k : 1) };
+}
+
+// The photo's own size, which a camera's picture may not be blown up to.
+function nativeSize(board, mockups, context) {
+  const driver = context.isFixed ? null : context.find(board.driver);
+  const rendition = driver && context.env.renditions?.[context.ids.sids[driver.id]];
+  if (!rendition) return { R3: null, pxPerR: null };
+  const frames = makeFrames(driver.geometry, { s1: rendition });
+  const saved = rasterize(frames, 1).size;
+  const spec = cameraAround(mockups, context)?.spec;
+  const limit = spec ? mockupOutputScale(mockupById(spec.id), spec, saved.w, saved.h) : 1;
+  return { R3: Math.min(frames.s3.w, frames.s3.h), pxPerR: Math.min(saved.w, saved.h) * limit };
+}
+
+// ── The nodes ────────────────────────────────────────────────────────────────
+
+function layOut(board, layout, context) {
+  const { env } = context;
+  const boxes = {};
+  const resolved = {};
+  const texts = {};
+  const artboard = { x: 0, y: 0, ...layout.size };
+  const driver = layout.photo && context.find(layout.driver);
+  const driverFrames = driver && context.framesOf(driver, placeDriver({ s3: context.framesOf(driver).s3, padTopLeft: layout.pad }));
+
+  // A text with its words on its photo, or the last known where that photo's EXIF
+  // is not at hand.
+  function withWords(node) {
+    if (node.type !== "text" || !node.bind) return node;
+    const words = context.wordsOf(node);
+    texts[node.id] = env.exif?.[context.sidOf(node.bind.from)] ? inFont(words, node.fontFamily, env) : words;
+    return { ...node, text: texts[node.id] };
+  }
+
+  const sizeOf = (node) => nodeSize(node, { measure: env.measure, aspect: node.type === "image" ? context.aspectOf(node) : undefined });
+
+  function placedBox(node, parent) {
+    const size = sizeOf(node);
+    return boxAbout(placedCentre(node, size, parent), size, node.rotation);
+  }
+
+  function attachedBox(node, frames) {
+    const shown = projectAttached(node, { frames, toTarget: frames.M("S3", "A"), target: { w: 1, h: 1 } });
+    if (node.type !== "shape") return boxAbout(shown, sizeOf(shown), shown.rotation);
+    const { x, y, width: w, height: h } = shown.overlayRect;
+    return boxAbout({ x: x + w / 2, y: y + h / 2 }, { w, h }, shown.rotation);
+  }
+
+  function imageBox(node, parent) {
+    const { s3 } = context.framesOf(node);
+    let frames = driverFrames;
+    if (node !== driver) {
+      if (!node.place) return null; // a cell's photo: its box is the cell's (collage@1)
+      const size = sizeOf(node);
+      const center = placedCentre(node, size, parent);
+      if (!(size.w >= LEAST)) return boxOfNothing(node, boxAbout(center, size, node.rotation));
+      frames = context.framesOf(node, placeBox({ s3, center, width: size.w, rotation: node.rotation }));
+    }
+    for (const child of node.children) boxes[child.id] = attachedBox(withWords(child), frames);
+    return boxOf(affine.mul(frames.M("S3", "A"), affine.scale(s3.w, s3.h)));
+  }
+
+  // A picture of no size is a point, and so is what is on it.
+  function boxOfNothing(node, point) {
+    for (const child of node.children) {
+      withWords(child);
+      boxes[child.id] = point;
+    }
+    return point;
+  }
+
+  function groupBox(node, parent) {
+    if (node.kind === "clip") {
+      const size = { w: node.width, h: node.height };
+      const { x, y } = placedCentre(node, size, parent);
+      const rect = { x: x - size.w / 2, y: y - size.h / 2, ...size };
+      layOutAll(node.children, rect);
+      return boxOfRect(rect);
+    }
+    layOutAll(node.children, parent);
+    const corners = node.children.flatMap((child) => boxes[child.id]?.quad ?? []);
+    return corners.length ? boxOfRect(affine.bbox(corners)) : null;
+  }
+
+  function instanceBox(node) {
+    resolved[node.id] = resolveInstance(node, context.component(node), layout, env);
+    for (const part of resolved[node.id]) boxes[part.id] = part.place ? placedBox(part, artboard) : attachedBox(part, driverFrames);
+    const camera = layout.mockups[node.id]?.camera;
+    if (!camera) return boxOfRect(artboard);
+    const corners = [{ x: camera.x, y: camera.y, w: camera.width, h: camera.height }, layout.photo.box].map((rect) => affine.quad(affine.identity(), rect));
+    return boxOfRect(affine.bbox(corners.flat()));
+  }
+
+  const BOX_OF = new Map([
+    ["image", imageBox], ["text", (node, parent) => placedBox(withWords(node), parent)], ["shape", (_node, parent) => boxOfRect(parent)],
+    ["group", groupBox], ["instance", instanceBox],
+  ]);
+  function layOutAll(nodes, parent) {
+    for (const node of nodes) {
+      const box = BOX_OF.get(node.type)?.(node, parent);
+      if (box) boxes[node.id] = box;
+    }
+  }
+
+  layOutAll(board.children, artboard);
+  return { boxes, resolved, texts };
+}
+
+// ── What has to be loaded for it ─────────────────────────────────────────────
+
+/**
+ * What to load before the artboard is laid out or drawn: all of it, loaded or not.
+ * @returns {{ logos: object[], fonts: object[], mockups: string[], stickers: object[] }}
+ *   logos: as env.logoImage takes them; fonts: text layers as drawLayers.loadLayerFonts
+ *   takes them; mockups: their ids (mockups.loadMockupImage); stickers: sources
+ */
+export function needsResources(doc, env) {
+  const [board] = doc.artboards;
+  const context = contextOf(doc, env);
+  const logos = new Map();
+  const fonts = new Map();
+  const stickers = new Map();
+  const addLogo = (need) => need && logos.set(isPersonalLogoRef(need) ? personalLogoKey(need) : need.key, need);
+  const addSticker = (source) => stickers.set(stableHash(source), source);
+  const addText = ({ text, textCase, fontFamily, fontWeight, bold, italic }) => {
+    const layer = { type: "text", text, textCase, fontFamily, fontWeight, bold, italic };
+    fonts.set(stableHash(layer), layer);
+  };
+
+  walkNodes(doc, (node) => {
+    if (node.type === "text") {
+      addText(node.bind ? { ...node, text: context.wordsOf(node) } : node);
+    } else if (node.type === "image") {
+      const logoRef = logoRefOfPicture(node);
+      if (logoRef) addLogo(logoNeed(logoRef, env, context.sidOf(node.source.bind)));
+      else if (["blob", "library", "file", "asset"].includes(node.source?.kind)) addSticker(node.source);
+    } else if (node.type === "instance") {
+      const needs = instanceNeeds(node, context.component(node), context.ids, env);
+      needs.logos.forEach(addLogo);
+      needs.texts.forEach(addText);
+      needs.stickers.forEach(addSticker);
+    }
+  });
+  const mockups = context.isFixed ? {} : mockupsOf(board, contentOf(board, context), context);
+  return {
+    logos: [...logos.values()], fonts: [...fonts.values()], stickers: [...stickers.values()],
+    mockups: [...new Set(Object.values(mockups).map(({ asset }) => asset.id))],
+  };
+}
+
+// ── Its key ──────────────────────────────────────────────────────────────────
+
+// What of a node has no say in where anything is.
+const NOT_LAID_OUT = new Set([
+  "name", "locked", "opacity", "blend", "occlusion", "style", "process", "adjustments", "masks", "sourceVersions", "matte", "generation", "pixels",
+]);
+
+/** The same for two documents (and what they are laid out with) that have the
+ *  same layout. With the ids: the boxes go by them. */
+export function layoutKey(doc, env) {
+  const [board] = doc.artboards;
+  const laidOut = (node) => Object.fromEntries(Object.entries(node)
+    .filter(([field]) => !NOT_LAID_OUT.has(field))
+    .map(([field, value]) => [field, field === "children" ? value.map(laidOut) : value]));
+  const shapes = Object.fromEntries(Object.entries(doc.sources).map(([sid, source]) => [sid, source.s1Aspect]));
+  return stableHash({
+    size: board.size, scale: board.export.scale, driver: board.driver, derivedFill: board.fill?.kind === "derived",
+    children: board.children.map(laidOut), components: doc.components, shapes,
+    renditions: env.renditions ?? null, exif: env.exif ?? null, profile: env.profile ?? null, label: env.label ?? null, version: env.version ?? null,
+  });
+}
+
+// ── What it reads of the document ────────────────────────────────────────────
+
+function contextOf(doc, env) {
+  const [board] = doc.artboards;
+  const nodes = new Map();
+  const groups = new Map(); // what each node that is not the artboard's own is in
+  walkNodes(doc, (node, { parent }) => {
+    nodes.set(node.id, node);
+    if (parent !== board) groups.set(node.id, parent.id);
+  });
+  const isShown = (id) => id === undefined || (nodes.get(id).visible !== false && isShown(groups.get(id)));
+  const sids = {};
+  for (const node of nodes.values()) if (node.type === "image" && node.source?.kind === "source") sids[node.id] = node.source.sid;
+  const sidOf = (from) => sids[(from ?? "driver") === "driver" ? board.driver : from];
+
+  // A photo's shape is its source's: the rendition it is shown in has pixels, and
+  // their ratio is rounded. A logo's or a sticker's is its picture's.
+  function shapeOf(node) {
+    if (node.source?.kind === "source") return { w: doc.sources[node.source.sid].s1Aspect, h: 1 };
+    const logoRef = logoRefOfPicture(node);
+    const size = (logoRef ? naturalSize(logoImage(logoNeed(logoRef, env, sidOf(node.source.bind)), env)) : env.pictureSize?.(node.source)) ?? node.natural;
+    return size?.w >= LEAST && size.h >= LEAST ? { w: size.w, h: size.h } : { w: 1, h: 1 };
+  }
+  const framesOf = (node, place = null) => makeFrames(node.geometry, { s1: shapeOf(node), place });
+  return {
+    env,
+    ids: { driver: board.driver, sids },
+    size: ["hug", "fixed"].includes(board.size.mode) ? board.size : {}, // what another mode means by its members is not known
+    isFixed: board.size.mode === "fixed" || !nodes.has(board.driver),
+    instances: [...nodes.values()].filter((node) => node.type === "instance"),
+    isShown,
+    sidOf,
+    // What a bound text says of its photo, or what it last did where that photo's
+    // EXIF is not at hand.
+    wordsOf({ bind, text }) {
+      const sid = sidOf(bind.from);
+      return env.exif?.[sid] ? boundWords(bind, env, sid) : bind.resolved ?? text;
+    },
+    find: (id) => nodes.get(id),
+    component: (node) => doc.components[node.component],
+    framesOf,
+    aspectOf(node) {
+      const { s3 } = framesOf(node);
+      return s3.w / s3.h;
+    },
+  };
+}

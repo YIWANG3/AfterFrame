@@ -1,0 +1,629 @@
+{
+  "framed": {
+    "schema": "afterframe.edit",
+    "version": 2,
+    "sources": {
+      "s1": {
+        "assetId": "a1",
+        "path": "/Photos/IMG_42.JPG",
+        "rendition": "original",
+        "fingerprint": {
+          "size": 8123456,
+          "mtimeMs": 1764547200000
+        },
+        "s1Aspect": 0.6667,
+        "orientation": 6
+      }
+    },
+    "components": {
+      "builtin:bar-id@1": {
+        "id": "bar-id",
+        "version": 1,
+        "name": "信息条 · 机型",
+        "origin": "builtin",
+        "format": "frame-builtin@1",
+        "def": {
+          "id": "bar-id",
+          "version": 1,
+          "name": "信息条 · 机型",
+          "family": "bar",
+          "canvas": {
+            "pad": {
+              "bottom": 0.122
+            },
+            "bg": {
+              "type": "solid",
+              "color": "#ffffff"
+            }
+          },
+          "elements": [
+            {
+              "key": "model",
+              "type": "text",
+              "content": "{camera_model}",
+              "group": "info",
+              "anchor": {
+                "region": "bottom",
+                "h": "left",
+                "v": "center",
+                "inset": 0.05
+              },
+              "style": {
+                "font": "grotesk",
+                "weight": 400,
+                "size": 0.024,
+                "color": "#1a1a1a"
+              }
+            },
+            {
+              "key": "lens",
+              "type": "text",
+              "content": "{lens_model}",
+              "group": "info",
+              "anchor": {
+                "region": "bottom",
+                "h": "left",
+                "v": "center",
+                "inset": 0.05
+              },
+              "style": {
+                "font": "grotesk",
+                "weight": 400,
+                "size": 0.0165,
+                "color": "#9a9a9a"
+              }
+            },
+            {
+              "key": "logo",
+              "type": "logo",
+              "variant": "symbol",
+              "anchor": {
+                "region": "bottom",
+                "h": "right",
+                "v": "center",
+                "inset": 0.05
+              },
+              "style": {
+                "size": 0.062
+              }
+            }
+          ]
+        }
+      }
+    },
+    "artboards": [
+      {
+        "id": "ab1",
+        "name": "IMG_42",
+        "driver": "photo",
+        "size": {
+          "mode": "hug",
+          "target": "photo",
+          "pad": {
+            "top": 0,
+            "right": 0,
+            "bottom": 0.183,
+            "left": 0
+          },
+          "aspect": null
+        },
+        "fill": {
+          "kind": "solid",
+          "color": "#ffffff"
+        },
+        "export": {
+          "scale": {
+            "mode": "native"
+          }
+        },
+        "slices": null,
+        "children": [
+          {
+            "id": "photo",
+            "type": "image",
+            "name": null,
+            "visible": true,
+            "locked": false,
+            "opacity": 100,
+            "blend": "normal",
+            "rotation": 0,
+            "source": {
+              "kind": "source",
+              "sid": "s1"
+            },
+            "sourceVersions": [],
+            "fit": "crop",
+            "geometry": {
+              "orient": {
+                "q": 1,
+                "flop": false
+              },
+              "angle": -2.5,
+              "crop": {
+                "cx": 0.52,
+                "cy": 0.48,
+                "w": 0.8,
+                "h": 0.6
+              },
+              "aspect": "free",
+              "customAspect": null,
+              "overflow": false,
+              "warp": null
+            },
+            "process": 1,
+            "adjustments": [
+              {
+                "id": "lut",
+                "kind": "lut",
+                "v": 1,
+                "enabled": true,
+                "mask": null,
+                "strength": 0.7,
+                "lut": {
+                  "id": "k2383",
+                  "name": "Kodak 2383",
+                  "hash": null,
+                  "input": "display"
+                }
+              }
+            ],
+            "masks": [
+              {
+                "id": "depth",
+                "kind": "depth",
+                "v": 1,
+                "feather": 0.08,
+                "model": {
+                  "key": "bundled:DepthAnythingV2SmallF16:1",
+                  "name": "DepthAnythingV2SmallF16"
+                }
+              }
+            ],
+            "style": null,
+            "children": [
+              {
+                "id": "t1",
+                "type": "text",
+                "name": null,
+                "visible": true,
+                "locked": false,
+                "opacity": 100,
+                "blend": "normal",
+                "rotation": 0,
+                "anchor": {
+                  "u": 0.31,
+                  "v": 0.62
+                },
+                "occlusion": {
+                  "mask": "depth",
+                  "invert": false,
+                  "z": 0.4
+                },
+                "text": "TOKYO",
+                "bind": null,
+                "autoColor": false,
+                "fontFamily": "Inter",
+                "fontWeight": 800,
+                "fillColor": "#ffffff",
+                "fontSize": 220,
+                "strokeWidth": 0,
+                "shadowX": 0,
+                "shadowY": 0,
+                "shadowBlur": 0,
+                "glowBlur": 0
+              },
+              {
+                "id": "k1",
+                "type": "image",
+                "name": "猫",
+                "visible": true,
+                "locked": false,
+                "opacity": 100,
+                "blend": "normal",
+                "rotation": -8,
+                "anchor": {
+                  "u": 0.72,
+                  "v": 0.81
+                },
+                "occlusion": null,
+                "source": {
+                  "kind": "library",
+                  "id": "3f9c0e6a51d27b8894c3fe20ad517c96b0e4d2f1"
+                },
+                "sourceVersions": [],
+                "fit": "crop",
+                "geometry": {
+                  "orient": {
+                    "q": 0,
+                    "flop": false
+                  },
+                  "angle": 0,
+                  "crop": {
+                    "cx": 0.5,
+                    "cy": 0.5,
+                    "w": 1,
+                    "h": 1
+                  },
+                  "aspect": "free",
+                  "customAspect": null,
+                  "overflow": false,
+                  "warp": null
+                },
+                "process": 1,
+                "adjustments": [],
+                "masks": [],
+                "style": null,
+                "scale": 0.18,
+                "shadowX": 0,
+                "shadowY": 6,
+                "shadowBlur": 18,
+                "glowBlur": 0
+              }
+            ]
+          },
+          {
+            "id": "frame",
+            "type": "instance",
+            "name": null,
+            "visible": true,
+            "locked": false,
+            "opacity": 100,
+            "blend": "normal",
+            "component": "builtin:bar-id@1",
+            "slots": {
+              "photo": "photo"
+            },
+            "params": {},
+            "overrides": {
+              "model": {
+                "text": "X100VI · Tokyo"
+              }
+            },
+            "hidden": [
+              "lens"
+            ]
+          },
+          {
+            "id": "sig",
+            "type": "text",
+            "name": null,
+            "visible": true,
+            "locked": false,
+            "opacity": 100,
+            "blend": "normal",
+            "rotation": 0,
+            "place": {
+              "h": {
+                "edge": "center",
+                "d": 0
+              },
+              "v": {
+                "edge": "bottom",
+                "d": 0.035
+              },
+              "of": "parent"
+            },
+            "text": "© 作者",
+            "bind": null,
+            "autoColor": true,
+            "fontFamily": "Plus Jakarta Sans",
+            "fontWeight": 400,
+            "fillColor": "#1a1a1a",
+            "fontSize": 40,
+            "strokeWidth": 0,
+            "shadowX": 0,
+            "shadowY": 0,
+            "shadowBlur": 0,
+            "glowBlur": 0
+          }
+        ]
+      }
+    ],
+    "encode": {
+      "format": null,
+      "quality": 92
+    }
+  },
+  "collage": {
+    "schema": "afterframe.edit",
+    "version": 2,
+    "sources": {
+      "s1": {
+        "assetId": "a1",
+        "path": "/Photos/IMG_1.JPG",
+        "rendition": "original",
+        "fingerprint": null,
+        "s1Aspect": 1.5,
+        "orientation": 1
+      },
+      "s2": {
+        "assetId": "a2",
+        "path": "/Photos/IMG_2.JPG",
+        "rendition": "original",
+        "fingerprint": null,
+        "s1Aspect": 1.5,
+        "orientation": 1
+      },
+      "s3": {
+        "assetId": "a3",
+        "path": "/Photos/IMG_3.JPG",
+        "rendition": "original",
+        "fingerprint": null,
+        "s1Aspect": 1.5,
+        "orientation": 1
+      },
+      "s4": {
+        "assetId": "a4",
+        "path": "/Photos/IMG_4.JPG",
+        "rendition": "original",
+        "fingerprint": null,
+        "s1Aspect": 1.5,
+        "orientation": 1
+      }
+    },
+    "components": {
+      "builtin:collage-4-grid@1": {
+        "id": "4-grid",
+        "version": 1,
+        "name": "2×2",
+        "origin": "builtin",
+        "format": "collage@1",
+        "def": {
+          "cells": [
+            {
+              "key": "c0",
+              "x": 0,
+              "y": 0,
+              "w": 0.5,
+              "h": 0.5
+            },
+            {
+              "key": "c1",
+              "x": 0.5,
+              "y": 0,
+              "w": 0.5,
+              "h": 0.5
+            },
+            {
+              "key": "c2",
+              "x": 0,
+              "y": 0.5,
+              "w": 0.5,
+              "h": 0.5
+            },
+            {
+              "key": "c3",
+              "x": 0.5,
+              "y": 0.5,
+              "w": 0.5,
+              "h": 0.5
+            }
+          ]
+        }
+      }
+    },
+    "artboards": [
+      {
+        "id": "ab1",
+        "name": "拼图",
+        "driver": null,
+        "size": {
+          "mode": "fixed",
+          "aspect": {
+            "w": 4,
+            "h": 5
+          }
+        },
+        "fill": {
+          "kind": "solid",
+          "color": "#000000"
+        },
+        "export": {
+          "scale": {
+            "mode": "width",
+            "px": 4096
+          }
+        },
+        "slices": null,
+        "children": [
+          {
+            "id": "p1",
+            "type": "image",
+            "name": null,
+            "visible": true,
+            "locked": false,
+            "opacity": 100,
+            "blend": "normal",
+            "rotation": 0,
+            "source": {
+              "kind": "source",
+              "sid": "s1"
+            },
+            "sourceVersions": [],
+            "fit": "fill",
+            "geometry": {
+              "orient": {
+                "q": 0,
+                "flop": false
+              },
+              "angle": 0,
+              "crop": {
+                "cx": 0.5,
+                "cy": 0.48,
+                "w": 0.48,
+                "h": 0.9
+              },
+              "aspect": "custom",
+              "customAspect": {
+                "w": 4,
+                "h": 5
+              },
+              "overflow": false,
+              "warp": null
+            },
+            "process": 1,
+            "adjustments": [],
+            "masks": [],
+            "style": null,
+            "children": []
+          },
+          {
+            "id": "p2",
+            "type": "image",
+            "name": null,
+            "visible": true,
+            "locked": false,
+            "opacity": 100,
+            "blend": "normal",
+            "rotation": 0,
+            "source": {
+              "kind": "source",
+              "sid": "s2"
+            },
+            "sourceVersions": [],
+            "fit": "fill",
+            "geometry": {
+              "orient": {
+                "q": 0,
+                "flop": false
+              },
+              "angle": 0,
+              "crop": {
+                "cx": 0.42,
+                "cy": 0.48,
+                "w": 0.48,
+                "h": 0.9
+              },
+              "aspect": "custom",
+              "customAspect": {
+                "w": 4,
+                "h": 5
+              },
+              "overflow": false,
+              "warp": null
+            },
+            "process": 1,
+            "adjustments": [],
+            "masks": [],
+            "style": null,
+            "children": []
+          },
+          {
+            "id": "p3",
+            "type": "image",
+            "name": null,
+            "visible": true,
+            "locked": false,
+            "opacity": 100,
+            "blend": "normal",
+            "rotation": 0,
+            "source": {
+              "kind": "source",
+              "sid": "s3"
+            },
+            "sourceVersions": [],
+            "fit": "fill",
+            "geometry": {
+              "orient": {
+                "q": 0,
+                "flop": false
+              },
+              "angle": 0,
+              "crop": {
+                "cx": 0.5,
+                "cy": 0.48,
+                "w": 0.48,
+                "h": 0.9
+              },
+              "aspect": "custom",
+              "customAspect": {
+                "w": 4,
+                "h": 5
+              },
+              "overflow": false,
+              "warp": null
+            },
+            "process": 1,
+            "adjustments": [],
+            "masks": [],
+            "style": null,
+            "children": []
+          },
+          {
+            "id": "p4",
+            "type": "image",
+            "name": null,
+            "visible": true,
+            "locked": false,
+            "opacity": 100,
+            "blend": "normal",
+            "rotation": 0,
+            "source": {
+              "kind": "source",
+              "sid": "s4"
+            },
+            "sourceVersions": [],
+            "fit": "fill",
+            "geometry": {
+              "orient": {
+                "q": 0,
+                "flop": false
+              },
+              "angle": 0,
+              "crop": {
+                "cx": 0.6,
+                "cy": 0.48,
+                "w": 0.48,
+                "h": 0.9
+              },
+              "aspect": "custom",
+              "customAspect": {
+                "w": 4,
+                "h": 5
+              },
+              "overflow": false,
+              "warp": null
+            },
+            "process": 1,
+            "adjustments": [],
+            "masks": [],
+            "style": null,
+            "children": []
+          },
+          {
+            "id": "grid",
+            "type": "instance",
+            "name": null,
+            "visible": true,
+            "locked": false,
+            "opacity": 100,
+            "blend": "normal",
+            "component": "builtin:collage-4-grid@1",
+            "slots": {
+              "cells": {
+                "c0": "p1",
+                "c1": "p2",
+                "c2": "p3",
+                "c3": "p4"
+              }
+            },
+            "params": {
+              "collage": {
+                "gap": 0.01,
+                "padding": 0.02,
+                "radius": 0,
+                "edgeBlend": 0
+              }
+            },
+            "overrides": {},
+            "hidden": []
+          }
+        ]
+      }
+    ],
+    "encode": {
+      "format": null,
+      "quality": 92
+    }
+  }
+}

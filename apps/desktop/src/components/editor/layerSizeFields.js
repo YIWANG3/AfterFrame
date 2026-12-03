@@ -3,13 +3,16 @@
 // output as shown or saved). Whatever changes that width rescales every one of
 // them, or a glow drifts away from the text it is around. Everything that
 // moves a layer between bases (imageMath, saveImage, placeOnPhoto) or keeps it
-// in a template (frameUserTemplates) reads this one table.
+// in a template (frameUserTemplates) reads this one table, which is the
+// document's: a sticker is an image layer there.
+
+import { LAYER_SIZE_FIELDS as DOC_SIZE_FIELDS } from "../../../shared/editDocument.mjs";
 
 export const LAYER_SIZE_FIELDS = {
-  text: ["fontSize", "strokeWidth", "shadowX", "shadowY", "shadowBlur", "glowBlur"],
+  text: DOC_SIZE_FIELDS.text,
   // A sticker's own size is `scale`, a fraction of that width; its outline is
   // in pixels of the sticker's picture and needs no rescaling.
-  sticker: ["shadowX", "shadowY", "shadowBlur", "glowBlur"],
+  sticker: DOC_SIZE_FIELDS.image,
 };
 
 // What the renderers draw for a layer without the field.
