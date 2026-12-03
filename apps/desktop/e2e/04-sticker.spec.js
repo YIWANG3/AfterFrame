@@ -81,20 +81,22 @@ test.describe("Sticker detection (real extract-sticker run)", () => {
     test.setTimeout(120_000);
 
     const { app, window, userDataDir } = await launchApp({ testName: "sticker-detect" });
+    // A folder of its own: what is registered lets the app read all of its
+    // folder, and the cutouts are in one beside this.
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "af-sticker-subject-")));
     try {
       // A subject VisionKit can lift: solid high-contrast disc on plain ground
-      const subjectPath = path.join(os.tmpdir(), `af-sticker-subject-${Date.now()}.png`);
+      const subjectPath = path.join(dir, "subject.png");
       const disc = Buffer.from(
         `<svg width="600" height="600"><rect width="600" height="600" fill="#f4f4f4"/>` +
         `<circle cx="300" cy="300" r="150" fill="#c0392b"/></svg>`,
       );
       await sharp(disc).png().toFile(subjectPath);
 
-      await window.evaluate((p) => window.__afterframeTest.openEditor(p), subjectPath);
-      await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
-      await waitForEditor(window);
-      await window.waitForFunction(() => typeof window.__afterframeTest?.setTool === "function", null, { timeout: 10_000 });
-      await window.evaluate(() => window.__afterframeTest.setTool("sticker"));
+      // In the catalog, so that the editor may show it: what it shows is what is
+      // detected in.
+      await window.evaluate((p) => window.mediaWorkspace.quickRegister(p, null), subjectPath);
+      await openEditorOn(window, subjectPath, "sticker");
 
       await window.getByRole("button", { name: /Detect subjects/i }).click();
       // First run loads the VisionKit model — allow generous time
@@ -111,10 +113,9 @@ test.describe("Sticker detection (real extract-sticker run)", () => {
       await expect.poll(async () => cutouts.evaluateAll(images =>
         images.every(img => img.complete && img.naturalWidth > 0),
       ), { timeout: 15000 }).toBe(true);
-
-      fs.rmSync(subjectPath, { force: true });
     } finally {
       await closeApp(app, userDataDir);
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 
