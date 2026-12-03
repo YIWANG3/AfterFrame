@@ -442,7 +442,7 @@ const isRatio = (value) => isPair(value)
  * @param {object} options
  *   transition: allow what is only in memory while the editor moves over to
  *     documents (section 3.13): `legacyFrame`, anchors off the photo, slices
- *     that are still today's split.
+ *     that are still today's split, whose region may reach past the photo.
  *   forWrite: also refuse what this app does not draw, the registered kinds
  *     included (the codes are normalizeDoc's reasons), and numbers JSON has no
  *     word for.
@@ -713,7 +713,13 @@ function checkSlices(slices, path, { transition, add }) {
     if (!slices.auto && !slices.legacy) add(`${path}.region`, "slices-region");
     return;
   }
-  const inside = (start, length) => isNumber(start) && isPositive(length) && start >= -REGION_SLACK && start + length <= 1 + REGION_SLACK;
+  // Today's region is upright, and on a straightened photo it is the region turned
+  // that lies inside (splitMath.normalizeSplitRect): the upright one may reach past
+  // the edges. The turned one is not checked either, as the split tool fits a
+  // region to another angle only when it is next opened.
+  const anywhere = transition && slices.legacy;
+  const inside = (start, length) => isNumber(start) && isPositive(length)
+    && (anywhere || (start >= -REGION_SLACK && start + length <= 1 + REGION_SLACK));
   if (!inside(region.x, region.w) || !inside(region.y, region.h)) add(`${path}.region`, "slices-region");
 }
 
@@ -875,6 +881,10 @@ function slicesEqual(x, y) {
     return key === "region" ? bothDefault || equal(p ?? null, q ?? null) : undefined;
   });
 }
+
+/** The same JSON value, for a part of a document: what docEquals says of a whole
+ *  one, with nothing left out. */
+export const valueEquals = (a, b) => equal(a, b);
 
 // `member(key, x, y)` may answer for one member of the outermost object.
 function equal(x, y, member = null) {

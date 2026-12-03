@@ -1,0 +1,200 @@
+import { describe, expect, it } from "vitest";
+import { DEFAULT_GEOMETRY, createImageLayer, createTextLayer, deepFreeze, docEquals } from "../../../../shared/editDocument.mjs";
+import { makeFrames } from "../../../../shared/editGeometry.mjs";
+import { createStickerLayer } from "../textState";
+import { blobKeysOf, createBlobStore } from "./blobStore";
+import { addAttached, boardOf, photoOf, removeNode, setNodeFields } from "./commands";
+import { attachedFromLegacy, legacyFromAttached } from "./legacyLayers";
+import { PHOTO_ID, photoDoc } from "./photoDoc";
+
+const S1 = { w: 6000, h: 4000 };
+const FRAMES = makeFrames(DEFAULT_GEOMETRY, { s1: S1 });
+const pixels = (what) => `data:image/png;base64,${what}`;
+
+const sticker = (id, stickerPath, patch) => ({ ...createStickerLayer({ stickerPath, naturalWidth: 9, naturalHeight: 6, sourceLabel: id }, { x: 0.5, y: 0.5, scale: 0.1, ...patch }), id });
+const handwriting = (id, stickerPath) => sticker(id, stickerPath, {
+  handwriting: { rawPath: "/raw.png", text: "东京", prompt: "", styleId: "brush", refImagePath: null, provider: "gemini", model: "m", fill: { mode: "solid", color: "#ffffff", opacity: 80 } },
+});
+const nodeOf = (layer, blobs) => attachedFromLegacy(layer, FRAMES, { blobs });
+const layerOf = (node, blobs) => legacyFromAttached(node, FRAMES, { blobs });
+
+describe("a blob store", () => {
+  it("has one key for the same pixels, and gives them back", () => {
+    const blobs = createBlobStore();
+    const cat = blobs.put(pixels("cat"));
+    expect(blobs.put(pixels("cat"))).toBe(cat);
+    const dog = blobs.put(pixels("dog"));
+    expect(dog).not.toBe(cat);
+    expect([blobs.get(cat), blobs.get(dog)]).toEqual([pixels("cat"), pixels("dog")]);
+    expect(blobs.size()).toBe(2);
+    for (const key of ["nobody", undefined, "constructor", "__proto__"]) expect(blobs.get(key)).toBe(undefined);
+  });
+
+  it("calls nothing by a key another store of the session has", () => {
+    const [one, other] = [createBlobStore(), createBlobStore()];
+    const keys = [one.put(pixels("cat")), other.put(pixels("dog")), one.put(pixels("dog")), other.put(pixels("cat"))];
+    expect(new Set(keys).size).toBe(4);
+    expect(one.get(keys[1])).toBe(undefined);
+  });
+
+  it("keeps what it is told to and lets go of the rest", () => {
+    const blobs = createBlobStore();
+    const [cat, dog, owl] = ["cat", "dog", "owl"].map((what) => blobs.put(pixels(what)));
+    blobs.prune(new Set([dog, "gone"]));
+    expect(blobs.size()).toBe(1);
+    expect([blobs.get(cat), blobs.get(dog), blobs.get(owl)]).toEqual([undefined, pixels("dog"), undefined]);
+    expect(blobs.put(pixels("dog"))).toBe(dog);
+    // Put again it is another key: one that was let go of never means anything else.
+    const again = blobs.put(pixels("cat"));
+    expect([cat, dog, owl]).not.toContain(again);
+    expect(blobs.get(again)).toBe(pixels("cat"));
+    expect(blobs.get(cat)).toBe(undefined);
+    // Another photo.
+    blobs.prune(new Set());
+    expect(blobs.size()).toBe(0);
+    expect(blobs.get(dog)).toBe(undefined);
+    expect([cat, dog, owl, again]).not.toContain(blobs.put(pixels("dog")));
+  });
+
+  it("brings the layers of the editor back", () => {
+    const blobs = createBlobStore();
+    const layers = [
+      sticker("cut out", pixels("cat")), handwriting("written", pixels("inked")),
+      sticker("logo", pixels("leica"), { logoRef: { variant: "symbol", kind: null, strict: false, color: "#f4f4f4" } }),
+      sticker("mine", pixels("mine"), { logoRef: { source: "personal", id: "logo-1", color: null } }),
+    ];
+    for (const layer of layers) expect(layerOf(nodeOf(layer, blobs), blobs).stickerPath).toBe(layer.stickerPath);
+    expect(blobs.size()).toBe(4);
+    layers.forEach((layer) => nodeOf(layer, blobs));
+    expect(blobs.size()).toBe(4);
+  });
+});
+
+describe("blobKeysOf", () => {
+  it("finds every key of a list of nodes, and nothing else", () => {
+    const blobs = createBlobStore();
+    const key = (what) => blobs.put(pixels(what));
+    const nodes = [
+      nodeOf(sticker("cut out", pixels("cat")), blobs),
+      nodeOf(handwriting("written", pixels("inked")), blobs), // its source is a file
+      nodeOf(sticker("logo", pixels("leica"), { logoRef: { variant: "symbol", kind: null, strict: false, color: null } }), blobs),
+      nodeOf(sticker("a file", "/cat.png"), blobs),
+      nodeOf(sticker("in the library", `/stickers/${"0".repeat(40)}.png`), blobs),
+      createImageLayer({ id: "saved", source: { kind: "asset", sha1: key("in a file") }, anchor: { u: 0, v: 0 } }),
+      createTextLayer({ id: key("said"), text: key("said"), anchor: { u: 0, v: 0 } }), // only its words
+    ];
+    expect(blobKeysOf(nodes)).toEqual(new Set(["cat", "inked", "leica"].map(key)));
+    expect(blobKeysOf([])).toEqual(new Set());
+    // In a photo: its other versions, and what is on it.
+    const photo = createImageLayer({
+      id: "p", source: { kind: "source", sid: "s1" }, sourceVersions: [{ source: { kind: "blob", sha1: key("repainted") }, via: "repaint", at: 1 }], children: nodes,
+    });
+    expect(blobKeysOf([photo])).toEqual(new Set(["repainted", "cat", "inked", "leica"].map(key)));
+  });
+
+  it("finds none in the frame's layers, which have their pixels in them", () => {
+    expect(blobKeysOf([{ ...sticker("logo", pixels("leica")), fromPreset: true }])).toEqual(new Set());
+  });
+
+  it("is worked out once for a list", () => {
+    const blobs = createBlobStore();
+    let reads = 0;
+    const node = { id: "n", get source() { reads += 1; return { kind: "blob", sha1: blobs.put(pixels("cat")) }; } };
+    const nodes = deepFreeze([node]);
+    reads = 0;
+    const keys = blobKeysOf(nodes);
+    expect(blobKeysOf(nodes)).toBe(keys);
+    expect(reads).toBe(1);
+    expect(blobKeysOf([node])).toEqual(keys);
+    expect(blobKeysOf([node])).not.toBe(keys);
+  });
+});
+
+// The history goes by what can still be gone back to: the live document, every
+// entry, what the edit began as.
+describe("pruning by reachability", () => {
+  function session() {
+    const blobs = createBlobStore();
+    const base = photoDoc({ s1: S1, photo: {}, artboard: { legacyFrame: { layers: [], order: [], mockup: null, scrim: null } } });
+    const at = { live: base, entries: [base] };
+    const prune = () => {
+      const docs = new Set([base, at.live, ...at.entries]);
+      blobs.prune(new Set([...docs].flatMap((doc) => [...blobKeysOf(photoOf(doc).children), ...blobKeysOf(boardOf(doc).legacyFrame.layers)])));
+    };
+    const live = (doc) => { at.live = doc; prune(); };
+    return {
+      blobs,
+      at,
+      add: (layer) => live(addAttached(at.live, { layerId: PHOTO_ID, node: nodeOf(layer, blobs) })),
+      ink: (id, what) => live(setNodeFields(at.live, id, { pixels: nodeOf(handwriting(id, pixels(what)), blobs).pixels })),
+      remove: (id) => live(removeNode(at.live, id)),
+      goTo: (i) => live(at.entries[i]),
+      push(keep = at.entries.length) {
+        at.entries = [...at.entries.slice(0, keep), at.live];
+        prune();
+      },
+      dropOldest() { at.entries = at.entries.slice(1); prune(); },
+      pathsOf: (doc) => photoOf(doc).children.map((node) => layerOf(node, blobs).stickerPath),
+    };
+  }
+
+  it("holds one picture for a colour that is dragged through two hundred", () => {
+    const s = session();
+    s.add(handwriting("h", pixels("first")));
+    s.push();
+    const head = s.at.live;
+    let most = 0;
+    for (let i = 0; i < 200; i += 1) {
+      s.ink("h", `colour ${i}`);
+      most = Math.max(most, s.blobs.size());
+      expect(s.pathsOf(s.at.live)).toEqual([pixels(`colour ${i}`)]);
+    }
+    expect(most).toBe(2); // the head's and the live one's
+    s.push();
+    expect(s.blobs.size()).toBe(2);
+    // Back at the head's colour it is the head's key, so this is the head again.
+    s.ink("h", "first");
+    expect(docEquals(s.at.live, head)).toBe(true);
+    expect(photoOf(s.at.live).children[0].pixels).toEqual(photoOf(head).children[0].pixels);
+    s.goTo(1);
+    s.at.entries = s.at.entries.slice(0, 2);
+    s.push();
+    expect(s.blobs.size()).toBe(1);
+  });
+
+  it("holds what can be undone and redone, and lets go of it with the entry", () => {
+    const s = session();
+    s.add(handwriting("h", pixels("0")));
+    s.push();
+    for (let i = 1; i <= 9; i += 1) {
+      s.ink("h", `${i}`);
+      s.push();
+    }
+    s.remove("h");
+    s.push();
+    expect(s.blobs.size()).toBe(10);
+    s.at.entries.slice(1, 11).forEach((doc, i) => expect(s.pathsOf(doc)).toEqual([pixels(`${i}`)]));
+    // Undone to the fifth picture, the later ones can be redone ...
+    s.goTo(5);
+    expect(s.blobs.size()).toBe(10);
+    // ... until another edit is made there.
+    s.ink("h", "other");
+    s.push(6);
+    expect(s.blobs.size()).toBe(6);
+    expect(s.at.entries.slice(1).map((doc) => s.pathsOf(doc)[0])).toEqual(["0", "1", "2", "3", "4", "other"].map(pixels));
+    // Past the history's length the oldest goes: the bare photo, then a picture.
+    s.dropOldest();
+    expect(s.blobs.size()).toBe(6);
+    s.dropOldest();
+    expect(s.blobs.size()).toBe(5);
+  });
+
+  it("lets a save read its layers before a later edit lets go of them", () => {
+    const s = session();
+    s.add(handwriting("h", pixels("saved")));
+    const snapshot = s.pathsOf(s.at.live);
+    s.ink("h", "later");
+    expect(s.blobs.size()).toBe(1);
+    expect(snapshot).toEqual([pixels("saved")]);
+  });
+});
