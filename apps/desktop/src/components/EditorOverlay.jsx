@@ -59,7 +59,7 @@ import { useTextTool } from "./editor/state/useTextTool";
 import { useLastTool } from "./editor/state/useLastTool";
 import {
   baseViewFor, fitTransformFor, isWindowView, maxScaleFor, movesView, panViewBy, screenViewFor, shownTransformFor,
-  showsFrame, viewAfterStep, viewKind, zoomViewBy,
+  showsFrame, viewKind, zoomViewBy,
 } from "./editor/state/editorView";
 import { editOf, minZoomOf } from "./editor/state/cropGestures";
 import { useArtboardFit } from "./editor/state/useArtboardFit";
@@ -136,7 +136,7 @@ export default function EditorOverlay({
   const bgLiveRef = useRef(false); // a slider shows a background that is no step yet
   // How the edit is looked at, which is no part of it.
   const editorView = useEditorView();
-  const { cropView, cropViewRef, setCropView, artboardView, setArtboardView } = editorView;
+  const { cropView, cropViewRef, setCropView, artboardView, setArtboardView, stepWithView } = editorView;
   // Unified undo/redo: ONE timeline over both the transform state AND the layer
   // stack, so Cmd+Z and every panel Undo button reverse the same last action.
   const {
@@ -387,10 +387,7 @@ export default function EditorOverlay({
     dropFrameChanges();
     flushWheelCommit?.(); // land a pending wheel pan as its own step first (F8)
     flushZoomSlider();
-    const before = editorStateRef.current;
-    step();
-    const after = editorStateRef.current;
-    setArtboardView((current) => viewAfterStep(current, before, after, getFitTransformForState));
+    stepWithView(step, editorStateRef, getFitTransformForState);
   }
   const handleUndo = () => stepHistory(rawHandleUndo);
   const handleRedo = () => stepHistory(rawHandleRedo);
