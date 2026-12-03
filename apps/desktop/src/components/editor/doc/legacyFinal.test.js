@@ -9,7 +9,7 @@ import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../t
 import { resolveArtboard } from "./layout";
 import { docFromLegacy, legacyFromDoc } from "./legacy";
 import {
-  EXIF, MOCKUP_CHOICES, SCREEN, differences, envOf, inR, logoOfNeed, s1Of, savedTemplate, stubbedDocument, todaysBuiltin, todaysUser, withMockup,
+  EXIF, MOCKUP_CHOICES, SCREEN, differences, envOf, inR, s1Of, savedTemplate, stubbedDocument, todaysBuiltin, todaysUser, withMockup,
 } from "./testing/todaysFrame";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
@@ -147,6 +147,8 @@ describe("a layer of the template the user changed", () => {
     expect(left("frame/model")).toBeCloseTo(left("frame/lens"), 9);
     expect(layerIn(made, "model")).toMatchObject({ text: "Shot on my R5" });
     expect(layerIn(made, "model").tokenSource).toBeUndefined();
+    // The photo's own words, typed, no longer change with the photo.
+    expect(overridesOf(changing("model", { tokenSource: undefined }))).toEqual({ model: { text: "Canon EOS R5" } });
   });
 
   it("words from somewhere else of the photo", () => {
@@ -170,6 +172,8 @@ describe("a layer of the template the user changed", () => {
     for (const color of ["#ffffff", "#141414"]) expect(overridesOf(changing("logo", ({ logoRef }) => ({ logoRef: { ...logoRef, color } }))), color).toEqual({});
     // The quiet line's grey on the other line is the user's.
     expect(overridesOf(changing("model", { fillColor: "#b8b8b8" }))).toEqual({ model: { fillColor: "#b8b8b8" } });
+    // And so are the ones it has for words over a photo.
+    expect(overridesOf(changing("model", { fillColor: "#ffffff" }))).toEqual({ model: { fillColor: "#ffffff" } });
     // Over the photo, black and white, and the shadow of the other.
     const over = (patch) => framedIn(builtin("overlay-exif"), REAL, { change: (layers) => layers.map((layer) => (layer.type === "text" ? { ...layer, ...patch } : layer)) }).frame.overrides;
     expect(over({ fillColor: "#141414", shadowColor: "#ffffff" })).toEqual({});
@@ -226,8 +230,9 @@ describe("a layer of the template the user changed", () => {
 
   it("another logo in its place, as big as it is now", () => {
     const mine = { source: "personal", id: "me", color: "#141414" };
-    const made = inBar(changing("logo", { logoRef: mine, stickerPath: logoOfNeed(mine).src, naturalWidth: 300, naturalHeight: 100 }));
+    const made = inBar(changing("logo", { logoRef: mine, stickerPath: "data:bigger", naturalWidth: 600, naturalHeight: 200 }));
     expect(made.frame.overrides.logo).toMatchObject({ source: { kind: "personal-logo", key: "me" }, tint: { color: "#141414" } });
+    expect(Object.keys(made.frame.overrides.logo)).toEqual(["source", "tint", "height"]);
     const back = layerIn(made, "logo");
     expect(back).toMatchObject({ logoRef: mine, naturalWidth: 300, naturalHeight: 100 });
     expect(back.scale).toBeCloseTo(barLayer("logo").scale, 9);
@@ -282,6 +287,10 @@ describe("a layer of the template the user changed", () => {
     const px = 1 / SHRUNK.view.width;
     expect(overridesOf(changing("model", ({ x }) => ({ x: x + 1.5 * px })))).toEqual({});
     expect(Object.keys(overridesOf(changing("model", ({ x }) => ({ x: x + 3 * px }))))).toEqual(["model"]);
+    // Nor is what no one could see, whatever the layers were laid out on.
+    const exact = (by) => framedIn(builtin("bar-id"), EXACT, { change: changing("model", ({ x }) => ({ x: x + by })) }).frame.overrides;
+    expect(exact(5e-5)).toEqual({});
+    expect(Object.keys(exact(5e-4))).toEqual(["model"]);
   });
 });
 
@@ -293,6 +302,22 @@ describe("what is not the template's", () => {
     expect(changesIn(made)).toEqual({ overrides: {}, hidden: [] });
     expect(made.nodes).toMatchObject([{ id: "copy", type: "text", text: "Canon EOS R5", bind: { content: "{camera_model}", from: "driver" }, fillColor: "#ff0000", autoColor: true, place: { of: "parent" } }]);
     expect(made.nodes[0]).not.toHaveProperty("presetKey");
+  });
+
+  it("a layer of another template, or of none, is one too", () => {
+    const other = applied(builtin("bar-dark"), REAL).layers[0];
+    const made = framedIn(builtin("bar-id"), REAL, { change: (layers) => [applied(builtin("overlay-exif"), REAL).layers[0], ...layers.slice(1), { ...other, id: "other" }] });
+    expect(made.frame).toMatchObject({ component: "builtin:bar-id@1", overrides: {}, hidden: ["model"] });
+    expect(made.photo.children).toMatchObject([{ type: "shape" }]);
+    expect(made.nodes).toMatchObject([{ id: "other", fillColor: other.fillColor }]);
+
+    // Not part of the frame, whatever it says it came from.
+    const loose = framedIn(builtin("bar-id"), REAL, { change: (layers) => layers.map(({ fromPreset: _frame, ...layer }) => layer) });
+    expect(loose.frame).toBeNull();
+    expect(loose.nodes).toHaveLength(3);
+    const one = framedIn(builtin("bar-id"), REAL, { change: changing("model", { fromPreset: false }) });
+    expect(one.frame.hidden).toEqual(["model"]);
+    expect(one.nodes).toMatchObject([{ type: "text", autoColor: false }]);
   });
 
   it("a text dragged into a margin is on the artboard, and comes back where it was", () => {
@@ -323,6 +348,7 @@ describe("what is not the template's", () => {
       { id: "info", type: "text", autoColor: true, bind: { content: "{camera_model}" } },
       { id: "logo", type: "image", source: { kind: "personal-logo", key: "me" }, pixels: { kind: "blob" }, name: "Me", natural: { w: 300, h: 100 } },
     ]);
+    expect(made.nodes[1]).not.toHaveProperty("autoColor");
     const { layers } = made.back();
     for (const [i, layer] of [info, logo].entries()) {
       expect(apart(layers[i], layer, REAL)).toBeLessThan(1e-9);
@@ -346,6 +372,12 @@ describe("what is not the template's", () => {
     const margin = (id) => plate({ id, x: 0.5, y: 1.06 });
     const made = framedIn(tpl, REAL, { change: ([model, ...rest]) => [margin("before"), model, margin("between"), ...rest] });
     expect(made.board.children.map(({ id }) => id)).toEqual(["photo", "before", "frame", "between"]);
+    // What a template has on the photo has no say in that, and neither has one with
+    // nothing else.
+    const saved = framedIn(savedTemplate(), preview({ w: 6000, h: 4000 }), { change: ([wash, ...rest]) => [wash, plate({ id: "before", x: 0.5, y: 1.2 }), ...rest] });
+    expect(saved.board.children.map(({ id }) => id)).toEqual(["photo", "before", "frame"]);
+    const washOnly = framedIn(savedTemplate(), preview({ w: 6000, h: 4000 }), { change: ([wash]) => [plate({ id: "before", x: 0.5, y: 1.2 }), wash] });
+    expect(washOnly.board.children.map(({ id }) => id)).toEqual(["photo", "frame", "before"]);
     // A camera is under all of it.
     const around = framedIn(tpl, REAL, { change: (layers) => [margin("before"), ...layers], canvas: { mockup: SCREEN } });
     expect(around.board.children.map(({ id }) => id)).toEqual(["photo", "frame", "before"]);
@@ -500,10 +532,17 @@ describe("the rest of the edit", () => {
       expect(() => made.back(), node.type).toThrow(RangeError);
       made.board.children.pop();
     }
+    // Words of the photo's are what they are now.
+    made.board.children.push({ ...made.layout.resolved.frame[0], id: "x", element: undefined, text: "before" });
+    made.layout.texts.x = "after";
+    made.layout.boxes.x = made.layout.boxes["frame/model"];
+    expect(made.back().layers.at(-1)).toMatchObject({ id: "x", text: "after" });
+    made.board.children.pop();
     // What is not shown is not a layer.
+    made.photo.children.push({ id: "y", visible: false, type: "shape" }, { id: "z", visible: true, type: "shape" });
     made.board.children.push({ id: "x", visible: false, type: "group", children: [] });
     made.frame.visible = false;
-    expect(made.back().layers).toEqual([]);
+    expect(made.back().layers.map(({ id }) => id)).toEqual(["z"]);
   });
 
   it("a list of splits without a ratio of its own, and a LUT of none, read as none", () => {
