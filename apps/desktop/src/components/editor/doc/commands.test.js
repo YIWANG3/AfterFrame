@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { createGroup, createImageLayer, createInstance, createShapeLayer, createTextLayer, deepFreeze, docEquals, findNode, validateDoc } from "../../../../shared/editDocument.mjs";
+import {
+  DEFAULT_FEATHER, createGroup, createImageLayer, createInstance, createShapeLayer, createTextLayer, deepFreeze, docEquals, findNode, validateDoc,
+} from "../../../../shared/editDocument.mjs";
 import { makeFrames } from "../../../../shared/editGeometry.mjs";
-import { addAttached, boardOf, patchBoard, patchPhoto, photoOf, removeNode, reorderChildren, setGeometry, setNodeFields } from "./commands";
+import {
+  addAttached, boardOf, featherOf, patchBoard, patchFeather, patchPhoto, photoOf, removeNode, reorderChildren, setGeometry, setNodeFields,
+} from "./commands";
 import { legacyFromDoc } from "./legacy";
 import { rebaseAttached } from "./legacyLayers";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
@@ -170,6 +174,85 @@ describe("the slots", () => {
     const doc = framed();
     expect("legacyFrame" in boardOf(patchBoard(doc, { legacyFrame: undefined }))).toBe(false);
     expect("style" in photoOf(patchPhoto(doc, { style: undefined }))).toBe(false);
+  });
+});
+
+describe("the depth's softness", () => {
+  const behind = { occlusion: { mask: "depth", invert: false, z: 0.4 } };
+  const mask = (feather, model = null) => ({ id: "depth", kind: "depth", v: 1, feather, model });
+  const masksOf = (doc) => photoOf(doc).masks;
+  const withMasks = (doc, masks) => deepFreeze(patchPhoto(doc, { masks }));
+  // With something behind the subject: text, a wash, a layer of the frame's.
+  const isBehind = {
+    text: () => edit({ attached: [text("a", behind), picture("b")] }),
+    wash: () => edit({ attached: [text("a"), { ...wash("c"), ...behind }] }),
+    frame() {
+      const doc = edit({ attached: [text("a")], frame: ["f"] });
+      const { legacyFrame } = boardOf(doc);
+      return deepFreeze(patchBoard(doc, { legacyFrame: { ...legacyFrame, layers: [{ ...legacyFrame.layers[0], zPosition: 0 }] } }));
+    },
+  };
+
+  it("is the default without a depth mask, and the mask's with one", () => {
+    const doc = framed();
+    expect(featherOf(doc)).toBe(DEFAULT_FEATHER);
+    expect(featherOf(withMasks(doc, [{ id: "brush", kind: "brush", v: 1, feather: 0.5 }]))).toBe(DEFAULT_FEATHER);
+    for (const feather of [0, 0.08, 0.3]) expect(featherOf(withMasks(doc, [mask(feather)]))).toBe(feather);
+  });
+
+  it("makes a mask where there is none, of no model", () => {
+    const doc = framed();
+    const soft = patchFeather(doc, 0.3);
+    expect(masksOf(soft)).toEqual([mask(0.3)]);
+    expectChanges(doc, soft, [...PHOTO, "artboards.artboard.children.photo.masks", "artboards.artboard.children.photo.masks.depth"]);
+    expectSound(soft);
+    expect(masksOf(patchFeather(doc, 0))).toEqual([mask(0)]);
+  });
+
+  it("changes nothing of a mask but that, nor any other mask", () => {
+    const model = { key: "dav2", name: "V2" };
+    const brush = { id: "brush", kind: "brush", v: 1 };
+    const doc = withMasks(framed(), [mask(0.2, model), brush]);
+    const soft = patchFeather(doc, 0.3);
+    expect(masksOf(soft)).toEqual([mask(0.3, model), brush]);
+    expect(masksOf(soft)[0].model).toBe(model);
+    expect(masksOf(soft)[1]).toBe(brush);
+    expect(masksOf(patchFeather(soft, DEFAULT_FEATHER))).toEqual([brush]);
+    expect(masksOf(patchFeather(withMasks(framed(), [brush]), 0.3))).toEqual([brush, mask(0.3)]);
+  });
+
+  it("is the same document for the softness it has", () => {
+    const doc = framed();
+    expect(patchFeather(doc, DEFAULT_FEATHER)).toBe(doc);
+    const soft = patchFeather(doc, 0.3);
+    expect(patchFeather(soft, 0.3)).toBe(soft);
+  });
+
+  it("of the default is no mask, and the document there was", () => {
+    const doc = framed();
+    const back = patchFeather(patchFeather(doc, 0.3), DEFAULT_FEATHER);
+    expect(masksOf(back)).toEqual([]);
+    expect(docEquals(back, doc)).toBe(true);
+  });
+
+  it.each(Object.keys(isBehind))("has a mask whatever it is while there is something behind the subject: %s", (what) => {
+    const doc = isBehind[what]();
+    const masked = patchFeather(doc, DEFAULT_FEATHER);
+    expect(masksOf(masked)).toEqual([mask(DEFAULT_FEATHER)]);
+    expect(patchFeather(masked, DEFAULT_FEATHER)).toBe(masked);
+    const soft = patchFeather(masked, 0.3);
+    expect(masksOf(soft)).toEqual([mask(0.3)]);
+    const back = patchFeather(soft, DEFAULT_FEATHER);
+    expect(masksOf(back)).toEqual([mask(DEFAULT_FEATHER)]);
+    expect(docEquals(back, masked)).toBe(true);
+    expectSound(soft);
+  });
+
+  it("is the photo's in the final form too, and there is none without a photo", () => {
+    const soft = patchFeather(final(), 0.3);
+    expect(masksOf(soft)).toEqual([mask(0.3)]);
+    expect(docEquals(patchFeather(soft, DEFAULT_FEATHER), final())).toBe(true);
+    for (const ask of [featherOf, (doc) => patchFeather(doc, 0.3)]) expect(() => ask(collage())).toThrow(RangeError);
   });
 });
 

@@ -4,10 +4,10 @@
 // the crop tool's zoom is.
 
 import { beforeEach, describe, expect, it } from "vitest";
-import { deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
+import { DEFAULT_FEATHER, deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
 import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
-import { boardOf, patchPhoto, photoOf } from "./commands";
+import { boardOf, featherOf, patchPhoto, photoOf } from "./commands";
 import { createEditHistory, sameView } from "./editHistory";
 import { docFromLegacy, legacyFromDoc } from "./legacy";
 
@@ -48,6 +48,8 @@ beforeEach(() => {
 });
 
 const everyDoc = () => [h.live, ...h.steps, h.baseline].map(({ doc }) => doc);
+const masksOf = ({ doc }) => photoOf(doc).masks;
+const softness = ({ doc }) => featherOf(doc);
 const nodeOf = (doc, id) => photoOf(doc).children.find((node) => node.id === id);
 // All today's tools read of it.
 const read = () => [
@@ -203,6 +205,31 @@ describe("another rendition of the photo", () => {
       expect(h.layers[0].x).toBe(0.6);
     });
 
+    // It is in neither the state nor the layers, which the documents are written again from.
+    it("keeps the softness of every step, with the mask it is of", () => {
+      h.setFeather(0.3);
+      h.commitLayers(withLayer(h.layers, "a", { zPosition: 0.4 }));
+      h.setFeather(0.2);
+      h.commitLayers([]);
+      h.setFeather(DEFAULT_FEATHER); // no step yet
+      const before = h.steps.map(masksOf);
+      expect(h.steps.map(softness)).toEqual([...Array(4).fill(DEFAULT_FEATHER), 0.3, 0.3, 0.2, 0.2]);
+      for (const s1 of [OTHER_SHAPE, { w: 900, h: 900 }, S1]) {
+        h.setPhoto({ s1 });
+        expect(h.steps.map(masksOf).every((masks, i) => masks === before[i])).toBe(true);
+        expect([masksOf(h.live), masksOf(h.baseline)]).toEqual([[], []]);
+        for (const doc of everyDoc()) expect(validateDoc(doc, { transition: true })).toEqual([]);
+        expect(h.index).toBe(7);
+      }
+      h.flushLayerCommit();
+      expect(h.index).toBe(8);
+      for (const feather of [0.2, 0.2, 0.3, 0.3, DEFAULT_FEATHER]) {
+        h.undo();
+        expect(h.feather).toBe(feather);
+      }
+      expect(h.layers).toHaveLength(5);
+    });
+
     it("comes to the same before and after its crop is carried over", () => {
       const carry = (state) => ({ ...state, crop: { ...state.crop, h: state.crop.h * 0.98 } });
       const carryAll = () => {
@@ -215,8 +242,9 @@ describe("another rendition of the photo", () => {
         open();
         h.record(ANGLED);
         h.commitLayers([text("a"), wash("w")]);
+        h.setFeather(0.3);
         for (const write of writes) write();
-        return [read(), everyDoc().map((doc) => photoOf(doc).geometry)];
+        return [read(), everyDoc().map((doc) => [photoOf(doc).geometry, photoOf(doc).masks])];
       };
       const toOther = () => h.setPhoto({ s1: OTHER_SHAPE });
       expect(result(carryAll, toOther)).toEqual(result(toOther, carryAll));
@@ -259,6 +287,252 @@ describe("a run of layer edits", () => {
     h.flushLayerCommit();
     expect(h.index).toBe(2);
     expect(h.layersOf(h.steps[2])[0].x).toBe(0.6);
+  });
+});
+
+describe("the depth's softness", () => {
+  const behind = () => text("a", { zPosition: 0.4 });
+
+  it("is the default of a photo, without a mask", () => {
+    expect(h.feather).toBe(DEFAULT_FEATHER);
+    for (const doc of everyDoc()) expect(masksOf({ doc })).toEqual([]);
+  });
+
+  it("is there at once, and one drag of it is one step", () => {
+    const { layers, state } = h;
+    for (const feather of [0.1, 0.17, 0.3, 0.25]) {
+      h.setFeather(feather);
+      expect([h.feather, h.index]).toEqual([feather, 0]);
+    }
+    h.flushLayerCommit();
+    expect([h.index, h.steps.length]).toEqual([1, 2]);
+    // Whose model it is nobody writes yet.
+    expect(masksOf(h.live)).toEqual([{ id: "depth", kind: "depth", v: 1, feather: 0.25, model: null }]);
+    h.undo();
+    expect([h.feather, masksOf(h.live)]).toEqual([DEFAULT_FEATHER, []]);
+    h.redo();
+    expect(h.feather).toBe(0.25);
+    // Nothing else is read otherwise.
+    expect([h.layers === layers, h.state === state]).toEqual([true, true]);
+    expect(h.problems).toEqual([]);
+  });
+
+  it.each([["nothing", []], ["a layer", [behind()]]])("there and back is no step, with %s behind the subject", (_what, layers) => {
+    h.commitLayers(layers);
+    const { index } = h;
+    const { doc } = h.live;
+    for (const feather of [0.2, 0.3, DEFAULT_FEATHER]) h.setFeather(feather);
+    h.commitCurrent();
+    expect([h.index, h.steps.length]).toEqual([index, index + 1]);
+    expect(docEquals(h.live.doc, doc)).toBe(true);
+  });
+
+  it("of nothing changed is the edit there was", () => {
+    const { live } = h;
+    h.setFeather(DEFAULT_FEATHER);
+    expect(h.live).toBe(live);
+    h.setFeather(0.3);
+    const soft = h.live;
+    h.setFeather(0.3);
+    expect(h.live).toBe(soft);
+  });
+
+  it("stays when no layer is behind the subject any more, unless it is the default", () => {
+    for (const [feather, masks] of [[0.3, 1], [DEFAULT_FEATHER, 0]]) {
+      h.setFeather(feather);
+      for (const without of [(layers) => withLayer(layers, "a", { zPosition: 1 }), () => []]) {
+        h.commitLayers([behind(), text("b")]);
+        expect(masksOf(h.live)).toHaveLength(1);
+        h.commitLayers(without(h.layers));
+        expect([h.feather, masksOf(h.live).length]).toEqual([feather, masks]);
+      }
+    }
+  });
+
+  // The text panel's Reset.
+  it("is not among the layers that are all taken away, nor undone with them", () => {
+    h.commitLayers([behind(), text("b")]);
+    h.setFeather(0.3);
+    h.commitLayers([]);
+    expect([h.feather, h.index]).toEqual([0.3, 3]);
+    h.undo();
+    expect([h.feather, h.layers.length]).toEqual([0.3, 2]);
+    h.undo();
+    expect([h.feather, h.layers.length]).toEqual([DEFAULT_FEATHER, 2]);
+  });
+
+  it("is a step of its own before and after what else there is", () => {
+    const others = [
+      () => h.commitLayers([text("a")]),
+      () => h.commitLayersCoalesced([text("a")], "a:x"),
+      () => h.record(ANGLED),
+      () => h.record({ ...BASE_STATE, lut: LUT }),
+    ];
+    for (const other of others) {
+      create();
+      open();
+      h.setFeather(0.2);
+      other();
+      h.setFeather(0.3);
+      h.commitCurrent();
+      expect(h.steps.map(softness)).toEqual([DEFAULT_FEATHER, 0.2, 0.2, 0.3]);
+      h.undo();
+      expect([h.feather, h.index]).toEqual([0.2, 2]);
+    }
+  });
+
+  it("that has been dragged and is no step yet is the one an undo takes back", () => {
+    h.commitLayers([text("a")]);
+    h.setFeather(0.3);
+    h.undo();
+    expect([h.feather, h.layers.length, h.index, h.steps.length]).toEqual([DEFAULT_FEATHER, 1, 1, 3]);
+    h.redo();
+    expect(h.feather).toBe(0.3);
+    // Dragged on after the undo: what could be done again is cut off.
+    h.undo();
+    h.setFeather(0.2);
+    h.flushLayerCommit();
+    h.redo();
+    expect([h.feather, h.index, h.steps.length]).toEqual([0.2, 2, 3]);
+  });
+
+  it("goes on being dragged over another rendition, and over what is made to every step", () => {
+    h.setFeather(0.2);
+    h.setPhoto({ s1: OTHER_SHAPE });
+    h.setFeather(0.25);
+    h.mapHistory((state) => ({ ...state, aspectKey: "1:1" }));
+    h.apply({ ...h.state, aspectKey: "1:1" });
+    h.setPhoto({ s1: { w: 3240, h: 2160 } }); // of that shape
+    h.setFeather(0.3);
+    expect(h.index).toBe(0);
+    h.flushLayerCommit();
+    expect([h.index, h.steps.map(softness), softness(h.baseline)]).toEqual([1, [DEFAULT_FEATHER, 0.3], DEFAULT_FEATHER]);
+  });
+
+  it("is in what is made to every step what it was", () => {
+    h.setFeather(0.3);
+    h.record({ ...ANGLED, lut: LUT });
+    h.setFeather(0.2);
+    h.commitCurrent();
+    const before = h.steps.map(masksOf);
+    h.mapHistory((state) => ({ ...state, crop: { ...state.crop, cx: 0.45 }, quarterTurns: 1 }));
+    expect(h.steps.map(masksOf).every((masks, i) => masks === before[i])).toBe(true);
+    expect([h.feather, masksOf(h.baseline)]).toEqual([0.2, []]);
+  });
+
+  it("is the default of the next photo, also while it is being dragged", () => {
+    h.setFeather(0.2);
+    h.commitCurrent();
+    h.setFeather(0.3);
+    h.end();
+    expect([h.feather, masksOf(h.live)]).toEqual([DEFAULT_FEATHER, []]);
+    open(OTHER_SHAPE, "/b.jpg");
+    h.flushLayerCommit();
+    expect([h.feather, h.steps.length]).toEqual([DEFAULT_FEATHER, 1]);
+  });
+
+  it("leaves the crop tool's zoom alone, and it is kept with the step", () => {
+    h.record(ANGLED, { zoom: 2 });
+    view = { zoom: 5 };
+    h.setFeather(0.3);
+    expect(h.steps[1].cropView).toEqual({ zoom: 5 });
+    h.undo();
+    expect([h.feather, view]).toEqual([DEFAULT_FEATHER, { zoom: 5 }]);
+  });
+});
+
+describe("the mark that says the photo is edited", () => {
+  const edited = () => h.isEdited(h.live);
+  const canvasWith = (patch) => ({ ...BASE_STATE, canvas: { ...BASE_STATE.canvas, ...patch } });
+  const splitWith = (patch) => ({ ...BASE_STATE, split: { ...BASE_STATE.split, ...patch } });
+
+  it("is off for a photo nothing was done to, and where none is open", () => {
+    expect(edited()).toBe(false);
+    h.end();
+    expect(edited()).toBe(false);
+  });
+
+  it.each([
+    ["a text", () => h.commitLayers([text("a")])],
+    ["a sticker", () => h.commitLayers([sticker("s", "/s.png")])],
+    ["a wash", () => h.commitLayers([wash("w")])],
+    ["a layer of the frame's", () => h.commitLayers([framed(text("f"))])],
+    ["a layer that is being dragged in", () => h.applyLayers([text("a")])],
+    ["a margin", () => h.record(canvasWith({ pad: { top: 0.1, right: 0, bottom: 0, left: 0 } }))],
+    ["a background", () => h.record(canvasWith({ bg: { mode: "solid", color: "#ffffff" } }))],
+    ["the canvas's ratio", () => h.record(canvasWith({ aspect: "4:5" }))],
+    ["the photo's corners", () => h.record(canvasWith({ photo: { radius: 12, shadow: 0 } }))],
+    ["a camera around it", () => h.record(canvasWith({ mockup: { id: "m", fit: "cover", rotation: 0 } }))],
+    ["an old frame's scrim", () => h.record(canvasWith({ scrim: { mode: "solid", color: "#000", opacity: 50, edge: "top", coverage: 0.2 } }))],
+    ["the softness", () => h.setFeather(0.3)],
+    ["a LUT", () => h.record({ ...BASE_STATE, lut: LUT })],
+    ["a crop", () => h.record({ ...BASE_STATE, crop: { cx: 0.5, cy: 0.5, w: 0.9, h: 1 } })],
+    ["the crop's ratio", () => h.record({ ...BASE_STATE, aspectKey: "1:1" })],
+    ["an angle", () => h.record({ ...BASE_STATE, freeAngle: 0.1, crop: { cx: 0.5, cy: 0.5, w: 0.9, h: 0.9 } })],
+    ["a quarter turn", () => h.record({ ...BASE_STATE, quarterTurns: 1 })],
+    ["a half turn", () => h.record({ ...BASE_STATE, quarterTurns: 2 })],
+    ["a mirror", () => h.record({ ...BASE_STATE, flipY: true })],
+    ["the panels' ratio", () => h.record(splitWith({ aspectKey: "1:1" }))],
+    ["their number", () => h.record(splitWith({ count: 2 }))],
+    ["a region that was dragged", () => h.record(splitWith({ rect: { x: 0, y: 0, width: 0.5, height: 1 }, basis: S1, auto: false }))],
+  ])("is on for %s, and off once that is undone", (_what, edit) => {
+    edit();
+    expect(edited()).toBe(true);
+    h.commitCurrent();
+    expect(edited()).toBe(true);
+    h.undo();
+    expect(edited()).toBe(false);
+    h.redo();
+    expect(edited()).toBe(true);
+  });
+
+  it.each([
+    ["the split tool's own region", () => h.apply(splitWith({ rect: { x: 0, y: 0, width: 0.5, height: 1 }, basis: S1, auto: true }))],
+    ["the crop tool's zoom", () => h.apply(BASE_STATE, { zoom: 4 })],
+    ["another rendition of the same shape", () => h.setPhoto({ s1: { w: 3024, h: 2012 }, source: { assetId: 1, path: "/b.jpg" } })],
+    ["another rendition of another shape", () => h.setPhoto({ s1: OTHER_SHAPE, source: { assetId: 1, path: "/b.jpg" } })],
+    ["the crop carried over to it", () => {
+      const carry = (state) => ({ ...state, crop: { ...state.crop, h: 0.9 } });
+      h.mapHistory(carry);
+      h.apply(carry(h.state));
+    }],
+    ["a layer put in and taken out", () => {
+      h.commitLayers([text("a", { zPosition: 0.4 }), framed(text("f"))]);
+      h.commitLayers([]);
+    }],
+    ["the softness there and back", () => {
+      h.setFeather(0.3);
+      h.commitLayers([text("a", { zPosition: 0.4 })]);
+      h.setFeather(DEFAULT_FEATHER);
+      h.commitLayers([]);
+    }],
+  ])("is off for %s", (_what, edit) => {
+    edit();
+    expect(edited()).toBe(false);
+    h.commitCurrent();
+    expect(edited()).toBe(false);
+  });
+
+  // The buttons it was turned by are steps, to be taken back one by one.
+  it("is off for turns and mirrors that end where they began", () => {
+    const marks = [{ flipX: true }, { flipX: true, flipY: true }, { flipX: true, flipY: true, quarterTurns: 1 }, { flipX: true, flipY: true, quarterTurns: 2 }]
+      .map((turns) => {
+        h.record({ ...BASE_STATE, ...turns });
+        return edited();
+      });
+    expect(marks).toEqual([true, true, true, false]);
+    expect(h.index).toBe(4);
+    h.undo();
+    expect(edited()).toBe(true);
+  });
+
+  it("goes by what the photo was opened with", () => {
+    h.setBaseline({ ...ANGLED, aspectKey: "1:1" });
+    expect(edited()).toBe(true);
+    h.record({ ...ANGLED, aspectKey: "1:1" });
+    expect(edited()).toBe(false);
+    h.setPhoto({ s1: OTHER_SHAPE });
+    expect(edited()).toBe(false);
   });
 });
 

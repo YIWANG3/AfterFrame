@@ -200,8 +200,7 @@ export function useSceneDepth({ open, itemKey, sourcePath, rendition, photoChang
     store.evict((key, entry) => key === shown && entry.status === "error");
   }
 
-  // Not part of the edit, nor undone; both stay from one photo to the next.
-  const [feather, setFeather] = useState(0.08);
+  // Not part of the edit, nor undone; it stays from one photo to the next.
   const [mapVisible, setMapVisible] = useState(false);
 
   return {
@@ -209,7 +208,6 @@ export function useSceneDepth({ open, itemKey, sourcePath, rendition, photoChang
     generating: status.generating,
     error: (message?.itemKey === itemKey && message?.text) || status.error,
     modelKey,
-    feather, setFeather,
     mapVisible, setMapVisible,
     compute,
     clear,

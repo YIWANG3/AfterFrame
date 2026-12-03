@@ -92,6 +92,7 @@ describe("a pointer move", () => {
     ["of the photo under the crop, at an angle", () => h.apply(cropWith({ cx: 0.51 })), { rebased: ANCHORED }],
     ["of the ruler", () => h.apply({ ...h.state, freeAngle: 6 }), { rebased: ANCHORED }],
     ["of the crop about its centre", () => h.apply(cropWith({ w: 0.5 })), {}],
+    ["of the depth's softness", () => h.setFeather(0.3), {}],
   ])("%s", (_name, move, expected) => {
     expect(costOf(move)).toEqual(expected);
   });
@@ -114,6 +115,7 @@ describe("a pointer move", () => {
       h.apply(canvasWith({ pad: { top: i / 1000, right: 0, bottom: 0, left: 0 } }));
       h.apply({ ...h.state, lut: { id: "a", name: "A", strength: i / 100 } });
       h.apply(splitWith({ rect: { x: i / 1000, y: 0, width: 0.4, height: 1 }, auto: false }));
+      h.setFeather(i / 200);
       read();
     }
     expect(stringify).not.toHaveBeenCalled();

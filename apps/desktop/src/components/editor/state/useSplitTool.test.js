@@ -53,7 +53,7 @@ vi.mock("react", async (original) => ({ ...(await original()), ...react.hooks })
 
 import { getBasePlacement, getNormalizedCrop } from "../imageMath";
 import { carryCrop, centreTurn, cropFromScreen, panCrop, screenCrop } from "./cropGestures";
-import { BASE_STATE, stateEquals } from "./editorStateModel";
+import { BASE_STATE } from "./editorStateModel";
 import { useCarriedCrop } from "./useCarriedCrop";
 import { useEditDocument } from "./useEditDocument";
 import { useEditorView } from "./useEditorView";
@@ -129,7 +129,7 @@ function openEditor(photo = PHOTO, viewport = VIEWPORT) {
     get step() { return now.historyIndex; },
     get canRedo() { return now.historyIndex < now.history.length - 1; },
     // The header's "Edited".
-    get edited() { return !stateEquals(now.editorState, now.baseSnapshotRef.current); },
+    get edited() { return now.edited; },
     selectTool: (next) => { tool = next; render(); },
     // Another rendition of the photo.
     show(next) {

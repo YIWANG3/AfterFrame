@@ -15,7 +15,7 @@ import { docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
 import { dropEditedSources } from "../frameUserTemplates";
 import { BASE_STATE, cropEquals } from "../state/editorStateModel";
 import { blobKeysOf, createBlobStore } from "./blobStore";
-import { photoOf } from "./commands";
+import { featherOf, patchFeather, patchPhoto, photoOf } from "./commands";
 import { docFromLegacy } from "./legacy";
 import { createTransition } from "./transition";
 
@@ -51,7 +51,7 @@ export function createEditHistory(cropView) {
   let steps = []; // [{ doc, turns, cropView }]
   let index = -1;
   let baseline = null; // { doc, turns }
-  let pending = null; // the signature of a run of layer edits that is no step yet
+  let pending = null; // the signature of a run of edits that is no step yet
   let problems = []; // [{ code, path }]
   let kept = 0; // how many blobs the last pruning left
 
@@ -137,11 +137,18 @@ export function createEditHistory(cropView) {
     setLive(transition.writeLayers(live.doc, dropEditedSources(layers, layersOf(live)), head()?.doc));
   }
 
-  // A run of layer edits that is waiting becomes a step of its own.
+  // A run of edits that is waiting becomes a step of its own.
   function flushLayerCommit() {
     if (pending === null) return;
     pending = null;
     push();
+  }
+
+  // Edits of one signature are one step.
+  function coalesce(signature, write) {
+    if (pending !== signature) flushLayerCommit();
+    write();
+    pending = signature;
   }
 
   function commitCurrent() {
@@ -177,6 +184,7 @@ export function createEditHistory(cropView) {
     get live() { return live; },
     get state() { return stateOf(live); },
     get layers() { return layersOf(live); },
+    get feather() { return featherOf(live.doc); },
     get steps() { return steps; },
     get index() { return index; },
     /** What the photo was opened with, for Edited and the crop panel's Reset. */
@@ -186,6 +194,9 @@ export function createEditHistory(cropView) {
     get blobs() { return blobs; },
     stateOf,
     layersOf,
+    /** Whether a { doc } is another edit than the one the photo was opened with. The turns
+     *  it came by are not compared: where they end is in the document. */
+    isEdited: ({ doc }) => !docEquals(doc, baseline?.doc ?? blank),
 
     /** Nothing is open: no edit, no step, no baseline. */
     end() {
@@ -217,9 +228,11 @@ export function createEditHistory(cropView) {
       const was = transition;
       begin(photo);
       // Each over the one before it, as it was made: what they share, they go on sharing.
-      const again = (at, over) => ({
-        ...at, doc: transition.writeLayers(transition.writeState(over, was.state(at.doc, at.turns)), was.layers(at.doc)),
-      });
+      // The masks, which are of no shape, are neither in the state nor in the layers.
+      const again = (at, over) => {
+        const doc = transition.writeLayers(transition.writeState(over, was.state(at.doc, at.turns)), was.layers(at.doc));
+        return { ...at, doc: patchPhoto(doc, { masks: photoOf(at.doc).masks }) };
+      };
       baseline = baseline && again(baseline, blank);
       rewriteSteps((at, before) => again(at, before ?? blank));
       live = { ...again(live, head()?.doc ?? blank), transition };
@@ -241,12 +254,13 @@ export function createEditHistory(cropView) {
       applyLayers(layers);
       push();
     },
-    /** Edits of one `signature` (the layer and what of it) are one step. */
-    commitLayersCoalesced(layers, signature) {
-      if (pending !== signature) flushLayerCommit();
-      applyLayers(layers);
-      pending = signature;
-    },
+    /** `signature`: the layer, and what of it. */
+    commitLayersCoalesced: (layers, signature) => coalesce(signature, () => applyLayers(layers)),
+    /** How softly what is behind the subject goes behind it: a drag of it is one step. */
+    setFeather: (feather) => coalesce("feather", () => {
+      stashView();
+      setLive(patchFeather(live.doc, feather));
+    }),
     flushLayerCommit,
     commitCurrent,
     undo: () => step(-1),
