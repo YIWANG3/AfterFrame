@@ -153,6 +153,22 @@ describe("previewContentRect", () => {
     }
   });
 
+  it("is the same for a crop on half a pixel, whichever way a zoom's float noise puts it", () => {
+    // A square of a 3:2 preview begins at 366.5, a 16:9 of it is 1237.5 high.
+    const square = { x: 366.5 / 2200, y: 0, width: 1467 / 2200, height: 1 };
+    const wide = { x: 0, y: 114.75 / 1467, width: 1, height: 1237.5 / 1467 };
+    for (const [crop, at] of [[square, { x: 367, y: 0, width: 1467, height: 1467 }], [wide, { x: 0, y: 115, width: 2200, height: 1238 }]]) {
+      for (const d of [0, 1e-15, -1e-15, 3e-14, -3e-14]) {
+        const noisy = { x: crop.x + d, y: crop.y - d, width: crop.width + d, height: crop.height + d };
+        expect(previewContentRect(noisy, 2200, 1467), `${d}`).toEqual(at);
+      }
+    }
+    // The save goes by the crop as it is.
+    expect(contentRect({ ...square, x: square.x - 1e-15 }, 2200, 1467).x).toBe(366);
+    // A crop really moved is another.
+    expect(previewContentRect({ ...square, x: 366.49 / 2200 }, 2200, 1467).x).toBe(366);
+  });
+
   it("is left past the photo with an angle: the upright box of a straightened photo may be", () => {
     const tall = { x: 0.42, y: -0.06, width: 0.16, height: 1.12 };
     expect(previewContentRect(tall, 601, 399, 12)).toEqual({ x: 252, y: -24, width: 96, height: 447 });

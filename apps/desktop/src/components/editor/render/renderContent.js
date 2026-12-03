@@ -14,28 +14,36 @@ const wholePixels = ({ x, y, width, height }) => ({
   height: Math.max(1, Math.round(height)),
 });
 
+const cropIn = (crop, W, H) => (crop
+  ? { x: crop.x * W, y: crop.y * H, width: crop.width * W, height: crop.height * H }
+  : { x: 0, y: 0, width: W, height: H });
+
 /** The crop in the pixels of a W×H photo, or the whole photo without one.
  *  Rounded exactly like the preview basis (getOutputDimensions/getContentDims)
  *  so both pipelines share pixels. */
 export function contentRect(crop, W, H) {
-  return crop
-    ? wholePixels({ x: crop.x * W, y: crop.y * H, width: crop.width * W, height: crop.height * H })
-    : { x: 0, y: 0, width: W, height: H };
+  return wholePixels(cropIn(crop, W, H));
 }
+
+// Zooming a crop leaves it where it is but for float noise, 1e-12 of a pixel. Many
+// begin or end on half a pixel (a square of a 3:2 preview, 2200×1467, begins at
+// 366.5), where that much decides the rounding: to the thousandth, it doesn't.
+const steady = (v) => Math.round(v * 1000) / 1000;
 
 /** A rect of a W×H picture as the preview cuts it: whole pixels, of the size
  *  contentRect gives, and moved back by the pixel that rounding can put it past the
  *  right or the bottom edge, where the cut would end in a transparent line. With an
- *  angle it stays: the upright box of a straightened photo may reach past it. */
+ *  angle it stays: the upright box of a straightened photo may reach past it. The
+ *  same cut all through a zoom (steady), as a cut that is another is made anew. */
 export function previewCutRect(rect, W, H, freeAngle = 0) {
-  const r = wholePixels(rect);
+  const r = wholePixels({ x: steady(rect.x), y: steady(rect.y), width: steady(rect.width), height: steady(rect.height) });
   if (freeAngle) return r;
   return { ...r, x: Math.max(0, Math.min(r.x, W - r.width)), y: Math.max(0, Math.min(r.y, H - r.height)) };
 }
 
 /** contentRect for a cut the preview makes of a W×H picture. */
 export function previewContentRect(crop, W, H, freeAngle = 0) {
-  return previewCutRect(contentRect(crop, W, H), W, H, freeAngle);
+  return previewCutRect(cropIn(crop, W, H), W, H, freeAngle);
 }
 
 /**

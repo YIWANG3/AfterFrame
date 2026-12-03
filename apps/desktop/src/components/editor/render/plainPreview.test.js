@@ -116,6 +116,17 @@ describe("planPlain", () => {
     }
   });
 
+  it("not even in one that begins on half a pixel of the preview", () => {
+    // A square of a 3:2 photo: the preview's begins at 366.5.
+    const square = { x: 366.5 / 2200, y: 0, width: 1467 / 2200, height: 1 };
+    const preview = { base: base() };
+    const plan = (d) => planPlain({ ...preview, crop: { ...square, x: square.x + d, width: square.width + d } });
+    const { key, layoutKey } = plan(0);
+    for (const d of [1e-15, -1e-15, 3e-14, -3e-14]) expect([plan(d).key, plan(d).layoutKey]).toEqual([key, layoutKey]);
+    expect(plan(0.02 / 2200).key).toBe(key);
+    expect(plan(-0.02 / 2200).key).not.toBe(key);
+  });
+
   it("of the raster, changes with its orientation: the same raster serves every turn", () => {
     // A crop and a raster in the middle: every turn cuts at the same place.
     const s1 = { w: 6400, h: 3840 };
