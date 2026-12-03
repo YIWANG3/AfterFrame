@@ -14,7 +14,7 @@
 //   artboard: the order of the array is kept in each of these.
 // In both, the split stays today's, a region of the turned photo.
 
-import { DEFAULT_FEATHER, createInstance, createShapeLayer } from "../../../../shared/editDocument.mjs";
+import { DEFAULT_FEATHER, createInstance, createShapeLayer, isSoundId } from "../../../../shared/editDocument.mjs";
 import { geometryFromLegacy, legacyFromGeometry, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { canvasActive, hasPad } from "../imageMath";
 import { isFrameLayer, isOverlayLayer } from "../layerStack";
@@ -89,7 +89,9 @@ function transitionParts(layers, { canvas, frames, blobs }) {
 }
 
 function finalParts(layers, { canvas, frames, docOf, blobs, env, layoutShort = Infinity, userTemplates = [] }) {
-  const named = withOwnIds(layers, [PHOTO_ID, FRAME_ID, SCRIM_ID]);
+  // legacyFromDoc gives a template's layers the ids of its nodes; one that is a node
+  // of its own by now may not have it.
+  const named = withOwnIds(layers, [PHOTO_ID, FRAME_ID, SCRIM_ID], `${FRAME_ID}/`);
   const component = componentOfFrame(named, canvas, userTemplates);
   const cid = component && componentId(component.def);
   const instanceWith = (changes) => component && createInstance({
@@ -101,14 +103,17 @@ function finalParts(layers, { canvas, frames, docOf, blobs, env, layoutShort = I
     // Margins with no background of their own are white (composeArtboard).
     ...(!canvas.bg && canvasActive(canvas) ? { fill: { kind: "solid", color: "#ffffff" } } : null),
   };
-  const layoutWith = (overrides) => resolveArtboard(docOf({ ...parts, children: component ? [instanceWith({ overrides })] : [] }), env);
+  const layoutWith = (overrides, more) => resolveArtboard(docOf({ ...parts, ...more, children: component ? [instanceWith({ overrides })] : [] }), env);
 
   const { measure } = env;
   const { own, ...changes } = component
-    ? changesOfFrame(named, component, { instance: FRAME_ID, layoutWith, frames, slack: Math.max(1e-4, 2 / layoutShort), measure, blobs })
+    ? changesOfFrame(named, component, {
+      instance: FRAME_ID, layoutWith, designFill: fillFromLegacy(component.def.canvas?.bg), frames, slack: Math.max(1e-4, 2 / layoutShort), measure,
+    })
     : { own: new Set() };
   const instance = instanceWith(changes);
   const layout = layoutWith({});
+  const isOnBoard = (layer) => !!layout.resolved[FRAME_ID].find((part) => part.element === layer.presetKey).place;
   const hasMargins = hasPad(layout.pad);
   const isAttached = (layer) => isOverlayLayer(layer) || ((!isFrameLayer(layer) || isBehindSubject(layer)) && isOnPhoto(layer, frames, { hasMargins }));
 
@@ -118,7 +123,7 @@ function finalParts(layers, { canvas, frames, docOf, blobs, env, layoutShort = I
   const children = instance && canvas.mockup ? [instance] : [];
   for (const layer of named) {
     if (own.has(layer)) {
-      if (!isOverlayLayer(layer) && !children.includes(instance)) children.push(instance);
+      if (isOnBoard(layer) && !children.includes(instance)) children.push(instance);
     } else if (isAttached(layer)) {
       attached.push(attachedFromLegacy(layer, frames, { blobs }));
     } else {
@@ -211,14 +216,15 @@ function layersOfArtboard(doc, photo, frames, layout, blobs) {
   return { layers: [...onPhoto, ...attached, ...onBoard], mockup, scrim: null };
 }
 
-// Every layer by an id of its own: one that has none, or that of a layer before
-// it or of something else in the document, is named by its place in the array.
-function withOwnIds(layers, reserved) {
+// Every layer by an id of its own: one that has none a document can have, or that
+// of a layer before it or of something else in the document (what starts with
+// `prefix` is), is named by its place in the array.
+function withOwnIds(layers, reserved, prefix = null) {
   const given = new Set(layers.map((layer) => layer.id));
   const taken = new Set(reserved);
   return layers.map((layer, i) => {
     let { id } = layer;
-    if (id == null || taken.has(id)) {
+    if (!isSoundId(id) || taken.has(id) || (prefix && id.startsWith(prefix))) {
       let n = i;
       while (given.has(`legacy-${n}`) || taken.has(`legacy-${n}`)) n += 1;
       id = `legacy-${n}`;

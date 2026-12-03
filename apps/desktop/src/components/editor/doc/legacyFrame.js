@@ -32,27 +32,33 @@ export function componentOfFrame(layers, { mockup }, userTemplates) {
   return null;
 }
 
+// Pixels are no part of what is compared, and of what is only compared no
+// document has any.
+const NOT_KEPT = { put: () => "" };
+
 /**
  * @param {object[]} layers  v1, the whole array
  * @param {object} component  componentOfFrame's
  * @param {object} options
  *   instance: the instance's id
- *   layoutWith(overrides): the layout of the document with them
+ *   layoutWith(overrides, { fill }): the layout of the document with them, and on
+ *     another background
+ *   designFill: the template's own background
  *   frames: makeFrames() of the photo
  *   slack: how far off a layer may be without the user: in R, and a size in parts of it
- *   measure, blobs: as in placedFromLegacy
+ *   measure: as in placedFromLegacy
  * @returns {{ overrides: object, hidden: string[], own: Set<object> }} own: the template's layers
  */
-export function changesOfFrame(layers, component, { instance, layoutWith, frames, slack, measure, blobs }) {
+export function changesOfFrame(layers, component, { instance, layoutWith, designFill, frames, slack, measure }) {
   const asNode = (layer, layout) => (isOverlayLayer(layer)
-    ? attachedFromLegacy(layer, frames, { blobs })
-    : placedFromLegacy(layer, frames, boardOf(layout), { measure, blobs }));
+    ? attachedFromLegacy(layer, frames, { blobs: NOT_KEPT })
+    : placedFromLegacy(layer, frames, boardOf(layout), { measure, blobs: NOT_KEPT }));
   // What the template makes of the photo, by element: a layer as the editor would
   // have it, and that as a node like those of the user's layers, on the artboard.
-  const madeWith = (overrides) => {
-    const layout = layoutWith(overrides);
+  const madeWith = (overrides, more) => {
+    const layout = layoutWith(overrides, more);
     return new Map(layout.resolved[instance].map((node) => {
-      const layer = legacyFromNode(node, frames, layout, { blobs });
+      const layer = legacyFromNode(node, frames, layout);
       return [node.element, { node, layer, layout, asNode: asNode(layer, layout) }];
     }));
   };
@@ -70,17 +76,31 @@ export function changesOfFrame(layers, component, { instance, layoutWith, frames
   const overrides = {};
   const round = (made, changeOf) => {
     for (const [key, layer] of own) {
-      if (!made.has(key)) { // without words, or said by another logo now: no element at all
-        own.delete(key);
-        delete overrides[key];
-        continue;
-      }
       const change = changeOf(layer, made.get(key), key);
       if (Object.keys(change).length) overrides[key] = { ...overrides[key], ...change };
     }
   };
   round(first, (layer, made) => contentChange(layer, made.node));
-  round(madeWith(overrides), (layer, made) => styleChange(asNode(layer, made.layout), made, slack));
+  // Without words, or said by another logo now, there is no such element: the layer
+  // is not the template's any more, and the others are as they are without its change.
+  const goneFrom = (made) => [...own.keys()].filter((key) => !made.has(key));
+  let made = madeWith(overrides);
+  for (let gone = goneFrom(made); gone.length; gone = goneFrom(made)) {
+    for (const key of gone) {
+      own.delete(key);
+      delete overrides[key];
+    }
+    made = madeWith(overrides);
+  }
+  // Over a background made from the photo a text is black or white with a shadow,
+  // over another it has the template's colour. Where the background is another kind
+  // than the template's own, a layer has the one, the other or some of each, and the
+  // user none of it.
+  const designed = madeWith(overrides, { fill: designFill });
+  round(made, (layer, here, key) => {
+    const there = styleChange(asNode(layer, designed.get(key).layout), designed.get(key), slack);
+    return Object.fromEntries(Object.entries(styleChange(asNode(layer, here.layout), here, slack)).filter(([field]) => field in there));
+  });
   const last = madeWith(overrides);
   round(last, (layer, made, key) => {
     if (isOverlayLayer(layer)) return {};

@@ -4,6 +4,7 @@ import { normalizeDoc, stableHash, validateDoc } from "../../../../shared/editDo
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { hasPad } from "../imageMath";
+import { readableLogoColor, readableTextColor } from "../logoPlacement";
 import { MOCKUPS } from "../mockups";
 import { BASE_STATE, cloneState } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
@@ -23,6 +24,7 @@ const CANON = EXIF["Canon R5"];
 function blobStore() {
   const kept = new Map();
   return {
+    kept,
     put: (dataUrl) => { const key = stableHash(dataUrl); kept.set(key, dataUrl); return key; },
     get: (key) => kept.get(key),
   };
@@ -56,8 +58,7 @@ function applied(tpl, { view, base }, { exif = CANON, luminance = null } = {}) {
 }
 
 // The document of an edit, its one instance (if any), and how to get back.
-function documentOf({ canvas = bareCanvas, layers = [], state = {}, depth = null }, { s1, view, base }, { exif = CANON, env = envOf(exif), userTemplates = [] } = {}) {
-  const blobs = blobStore();
+function documentOf({ canvas = bareCanvas, layers = [], state = {}, depth = null }, { s1, view, base }, { exif = CANON, env = envOf(exif), userTemplates = [], blobs = blobStore() } = {}) {
   const editorState = { ...cloneState(BASE_STATE), ...state, canvas };
   const doc = docFromLegacy({ editorState, layers, depth }, {
     normalizedCrop: view.crop, s1, blobs, frame: "instance", env, userTemplates, layoutShort: Math.min(base.width, base.height),
@@ -65,7 +66,7 @@ function documentOf({ canvas = bareCanvas, layers = [], state = {}, depth = null
   const [board] = doc.artboards;
   const layout = resolveArtboard(doc, env);
   return {
-    doc, board, layout,
+    doc, board, layout, blobs,
     photo: board.children[0],
     frame: board.children.find((node) => node.type === "instance") ?? null,
     nodes: board.children.slice(1).filter((node) => node.type !== "instance"),
@@ -265,6 +266,73 @@ describe("a layer of the template the user changed", () => {
     expect(made.nodes).toMatchObject([{ type: "text", text: "" }]);
   });
 
+  it("emptied of its words, the first line of a group: the others are the user's as they were", () => {
+    const empty = { text: "", tokenSource: undefined };
+    const others = { "border-stack": "lens", "bar-id": "lens", "text-margin": "exif", "camera-screen-stack": "exif" };
+    for (const [id, other] of Object.entries(others)) {
+      const made = framedIn(builtin(id), REAL, { change: changing("model", empty) });
+      expect(changesIn(made), id).toEqual({ overrides: {}, hidden: ["model"] });
+      expect(made.nodes, id).toMatchObject([{ type: "text", text: "", autoColor: true }]);
+      // And again, of the layers it comes back as.
+      const { state, layers } = made.back();
+      const again = documentOf({ canvas: state.canvas, layers }, REAL);
+      expect(changesIn(again), id).toEqual({ overrides: {}, hidden: ["model"] });
+
+      // What is left in the look of the line that is gone is the user's doing.
+      const model = applied(builtin(id), REAL).layers.find((layer) => layer.presetKey === "model");
+      const look = { fontSize: model.fontSize, fillColor: model.fillColor };
+      const inItsLook = framedIn(builtin(id), REAL, { change: (layers) => changing("model", empty)(changing(other, look)(layers)) });
+      const kept = inItsLook.frame.overrides[other];
+      expect(kept, id).toMatchObject({ fillColor: model.fillColor, fontSize: expect.any(Number) });
+      expect(inItsLook.back().layers.find((layer) => layer.presetKey === other).fontSize, id).toBeCloseTo(model.fontSize, 6);
+      expect(Object.keys(inItsLook.frame.overrides), id).toEqual([other]);
+    }
+  });
+
+  it("bound to what the photo has not: no words either", () => {
+    const bound = { text: "", tokenSource: { content: "{date}" } };
+    const made = framedIn(builtin("text-margin"), REAL, { exif: EXIF["Ricoh GR"], change: changing("model", bound) });
+    expect(changesIn(made)).toEqual({ overrides: {}, hidden: ["model"] });
+    expect(made.nodes).toMatchObject([{ type: "text", bind: { content: "{date}", from: "driver" } }]);
+  });
+
+  it("on another background than the template's: none of the colours the app gave it there", () => {
+    const backgrounds = { white: [{ mode: "solid", color: "#ffffff" }, 1], black: [{ mode: "solid", color: "#000000" }, 0], blur: [{ mode: "blur", blur: 40 }, null] };
+    for (const id of ["palette-card", "blur-card", "blur-story", "palette-45", "bar-id", "border-stack", "text-margin"]) {
+      const tpl = builtin(id);
+      for (const luminance of [0.1, 0.9]) {
+        for (const [name, [bg, given]] of Object.entries(backgrounds)) {
+          const at = `${id}, ${luminance}, ${name}`;
+          const light = given ?? luminance;
+          // As they were, in colours that read on it (adaptFrameColors)…
+          const adapted = (layers) => layers.map((layer) => {
+            if (layer.logoRef) return { ...layer, logoRef: { ...layer.logoRef, color: readableLogoColor(layer.logoRef.color, light) ?? layer.logoRef.color } };
+            return { ...layer, fillColor: readableTextColor(layer.fillColor, light) ?? layer.fillColor };
+          });
+          const kept = framedIn(tpl, REAL, { luminance, change: adapted, canvas: { bg } });
+          expect(changesIn(kept), at).toEqual({ overrides: {}, hidden: [] });
+          // … or laid out again on it (relayoutCanvas).
+          const anew = framedIn({ ...tpl, canvas: { ...tpl.canvas, bg } }, REAL, { luminance, change: adapted });
+          expect(changesIn(anew), at).toEqual({ overrides: {}, hidden: [] });
+          // The user's own is.
+          const own = framedIn(tpl, REAL, { luminance, change: (layers) => adapted(layers).map((layer) => (layer.type === "text" ? { ...layer, fillColor: "#d01010", opacity: 40 } : layer)), canvas: { bg } });
+          for (const override of Object.values(own.frame.overrides)) expect(override, at).toEqual({ fillColor: "#d01010", opacity: 40 });
+          expect(Object.keys(own.frame.overrides), at).toEqual(adapted(applied(tpl, REAL).layers).filter((layer) => layer.type === "text").map((layer) => layer.presetKey));
+        }
+      }
+    }
+  });
+
+  it("no pixels of the template's are kept for it", () => {
+    const made = framedIn(builtin("border-stack"), REAL);
+    expect(made.layout.resolved.frame.some((node) => node.src)).toBe(true);
+    expect(made.blobs.kept.size).toBe(0);
+    expect(changesIn(framedIn(builtin("border-stack"), REAL, { blobs: null }))).toEqual({ overrides: {}, hidden: [] });
+    // Those of a node are.
+    const other = framedIn(builtin("border-stack"), REAL, { change: changing("logo", { fromPreset: false }) });
+    expect([...other.blobs.kept.keys()]).toEqual([other.nodes[0].pixels.sha1]);
+  });
+
   it("the wash over the photo", () => {
     const made = framedIn(builtin("overlay-exif"), REAL, { change: changing("scrim", { coverage: 0.7, opacity: 40 }) });
     expect(made.frame.overrides).toEqual({ scrim: { opacity: 40, coverage: 0.7 } });
@@ -380,6 +448,10 @@ describe("what is not the template's", () => {
     expect(saved.board.children.map(({ id }) => id)).toEqual(["photo", "before", "frame"]);
     const washOnly = framedIn(savedTemplate(), preview({ w: 6000, h: 4000 }), { change: ([wash]) => [plate({ id: "before", x: 0.5, y: 1.2 }), wash] });
     expect(washOnly.board.children.map(({ id }) => id)).toEqual(["photo", "frame", "before"]);
+    const onIt = framedIn(builtin("overlay-min"), REAL, { change: (layers) => [plate({ id: "before", fromPreset: true, x: 0.5, y: 0.2 }), ...layers] });
+    expect(onIt.board.children.map(({ id }) => id)).toEqual(["photo", "frame", "before"]);
+    const { state, layers: back } = onIt.back();
+    expect(documentOf({ canvas: state.canvas, layers: back }, REAL).board.children.map(({ id }) => id)).toEqual(["photo", "frame", "before"]);
     // A camera is under all of it.
     const around = framedIn(tpl, REAL, { change: (layers) => [margin("before"), ...layers], canvas: { mockup: SCREEN } });
     expect(around.board.children.map(({ id }) => id)).toEqual(["photo", "frame", "before"]);
@@ -419,6 +491,35 @@ describe("what is not the template's", () => {
     expect(ids).toHaveLength(7);
     expect(new Set([...ids, "photo", "frame"]).size).toBe(9);
     expect(validateDoc(made.doc, { transition: true })).toEqual([]);
+  });
+
+  it("has one that a document can have", () => {
+    const ids = ["constructor", "__proto__", "", 3, "frame/model", "frame/anything", "frames/mine"];
+    const layers = ids.map((id) => ({ ...plate({ x: 0.5, y: 0.5 }), id }));
+    const made = documentOf({ layers }, REAL);
+    expect(made.photo.children.map(({ id }) => id)).toEqual(["legacy-0", "legacy-1", "legacy-2", "legacy-3", "legacy-4", "legacy-5", "frames/mine"]);
+    expect(validateDoc(made.doc, { transition: true })).toEqual([]);
+    expect(made.back().layers.map(({ text }) => text)).toEqual(ids.map(() => "Tokyo"));
+    // While the frame is still layers, no template makes nodes of those names.
+    const doc = docFromLegacy({ editorState: cloneState(BASE_STATE), layers }, { normalizedCrop: null, s1: REAL.s1, frame: "legacy" });
+    expect(doc.artboards[0].children[0].children.map(({ id }) => id)).toEqual(["legacy-0", "legacy-1", "legacy-2", "legacy-3", "frame/model", "frame/anything", "frames/mine"]);
+    expect(validateDoc(doc, { transition: true })).toEqual([]);
+  });
+
+  it("not that of the element it once was, which may be shown again", () => {
+    const tpl = builtin("overlay-min");
+    const first = framedIn(tpl, EXACT);
+    const { state, layers } = first.back();
+    expect(layers.map(({ id }) => id)).toEqual(["frame/scrim", "frame/exif"]);
+    const behind = documentOf({ canvas: state.canvas, layers: changing("exif", { zPosition: 0.4 })(layers) }, EXACT);
+    expect(behind.frame.hidden).toEqual(["exif"]);
+    behind.frame.hidden = [];
+    expect(validateDoc(behind.doc, { transition: true })).toEqual([]);
+    const layout = resolveArtboard(behind.doc, envOf(CANON));
+    const own = behind.photo.children.at(-1);
+    expect(Object.keys(layout.boxes).sort()).toEqual(["frame", "frame/exif", "frame/scrim", own.id, "photo"].sort());
+    const shown = legacyFromDoc(behind.doc, { s1: EXACT.s1, layout }).layers.map(({ id }) => id);
+    expect(new Set(shown).size).toBe(shown.length);
   });
 });
 
