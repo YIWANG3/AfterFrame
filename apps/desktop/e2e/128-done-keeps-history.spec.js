@@ -873,6 +873,11 @@ async function expectArtboard() {
   await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getArtboard()?.settled)).toBe(true);
 }
 
+// The middle of two discs goes by how many samples each gets: a small one on a small
+// screen must not gain or lose a twentieth of its own with the row they happen to start
+// in. Not up to the edges, where a sample can be of what is beside the photo.
+const FINE = { x0: 0.02, x1: 0.98, y0: 0.02, y1: 0.98, n: 960 };
+
 // What the crop keeps of the photo, on screen and in the file.
 async function expectShownAsSaved(name, { framed = false } = {}) {
   await expectFitted();
@@ -888,8 +893,8 @@ async function expectShownAsSaved(name, { framed = false } = {}) {
   const off = points.map(([fx, fy]) => Math.abs(shown(fx, fy)[0] - saved(fx, fy)[0]));
   expect(off.reduce((sum, d) => sum + d, 0) / off.length, `${name}: how far off`).toBeLessThan(4);
   for (const [disc, pick] of [["white", ([r]) => r > 230], ["black", ([r]) => r < 28]]) {
-    const [a, b] = [find(shown, pick), find(saved, pick)];
-    expect(Math.min(a.count, b.count), `${name}: the ${disc} discs`).toBeGreaterThan(200);
+    const [a, b] = [find(shown, pick, FINE), find(saved, pick, FINE)];
+    expect(Math.min(a.count, b.count), `${name}: the ${disc} discs`).toBeGreaterThan(2000);
     expect(Math.abs(a.x - b.x), `${name}: the ${disc} discs, across: ${a.x} for ${b.x}`).toBeLessThan(0.005);
     expect(Math.abs(a.y - b.y), `${name}: the ${disc} discs, down: ${a.y} for ${b.y}`).toBeLessThan(0.005);
   }
