@@ -166,9 +166,10 @@ export function getBasePlacement(viewportSize, transformedPreview) {
 // The composed OUTPUT view: where the output canvas (content + margins), the
 // content window (the crop box, `cropRect`) and the full photo (`imageRect`) land
 // on the stage. `crop` is the box by its corner (getNormalizedCrop). Without margins
-// the output is the content window.
-export function getOutputView(canvas, transformedPreview, crop, { cropRect: contentRect, imageRect }) {
-  const pad = effectiveCanvasPad(canvas, transformedPreview, crop);
+// the output is the content window. `laidOut`: the margins as a document's layout has
+// them (doc/layout.js), which the file is saved with; else they are worked out here.
+export function getOutputView(canvas, transformedPreview, crop, { cropRect: contentRect, imageRect }, laidOut = null) {
+  const pad = laidOut ?? effectiveCanvasPad(canvas, transformedPreview, crop);
   const short = Math.min(contentRect.width, contentRect.height);
   const rect = {
     x: contentRect.x - (pad.left || 0) * short,
