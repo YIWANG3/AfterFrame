@@ -626,17 +626,14 @@ for (const mode of ["plain", "StrictMode"]) {
       expect(result.editorState).toEqual(state);
     });
 
+    // With layers: editHistory.test.js, "leaves everything else the same objects".
     it("leave the rest of the edit alone", () => {
       open({ lut: { id: "a", name: "A", strength: 0.5 } });
-      for (const layers of [[], [{ id: "t1", type: "text", text: "Hi", x: 0.5, y: 0.5, fontSize: 60 }]]) {
-        act(() => result.commitLayers(layers));
-        const before = result.editorState;
-        const layersBefore = result.layers;
-        for (const change of [RIGHT, FLIP_H]) {
-          act(() => result.commitTurn(change));
-          for (const slot of ["lut", "canvas", "split"]) expect(result.editorState[slot]).toBe(before[slot]);
-          expect(result.layers).toBe(layersBefore);
-        }
+      const { editorState: before, layers } = result;
+      for (const change of [RIGHT, FLIP_H]) {
+        act(() => result.commitTurn(change));
+        for (const slot of ["lut", "canvas", "split"]) expect(result.editorState[slot]).toBe(before[slot]);
+        expect(result.layers).toBe(layers);
       }
     });
 

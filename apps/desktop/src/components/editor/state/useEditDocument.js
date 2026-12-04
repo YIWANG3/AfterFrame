@@ -61,7 +61,6 @@ export function useEditDocument(view) {
     apply: rendering(edits.apply),
     applyLayers: rendering(edits.applyLayers),
     record: rendering(edits.record),
-    recordGeometry: rendering(edits.recordGeometry),
     commitLayers: rendering(edits.commitLayers),
     commitLayersCoalesced: rendering((layers, signature) => {
       const session = sessionRef.current;
@@ -80,6 +79,7 @@ export function useEditDocument(view) {
     }),
     flushLayerCommit: rendering(edits.flushLayerCommit),
     commitCurrent: rendering(edits.commitCurrent),
+    recordGeometry: rendering(edits.recordGeometry),
     undo: rendering(edits.undo),
     redo: rendering(edits.redo),
     mapHistory: rendering(edits.mapHistory),
