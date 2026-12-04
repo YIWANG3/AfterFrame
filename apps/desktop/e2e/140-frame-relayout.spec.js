@@ -3,8 +3,9 @@
 // A save is of what the edit is drawn with: it waits for a logo, a font or the pixels a
 // colour is read from that are on their way, up to 10 seconds, and then writes them. One
 // that failed does not hold it up. One that is still not there after 10 seconds is not
-// written without it: nothing is written, and the editor says so. A camera logo chosen
-// for the camera after an overwrite is something new to overwrite with.
+// written without it: nothing is written, and the editor says so. Another camera logo
+// chosen is drawn once it has come, the one before until then (as it always was), and
+// once it is drawn after an overwrite it is something new to overwrite with.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -128,9 +129,11 @@ test("an overwrite pressed while the camera logo is on its way writes it once it
   await call("holdResource", "logos", 2000);
   try {
     await chooseBrandLogo(logos.round.id);
-    // Not drawn yet, and that is already something new to write.
+    // Canon's is drawn until the round one is there, not no logo.
     const shown = await cameraLogo();
-    expect(shown === null || Math.abs(shown.aspect - 1) > 0.2, "the round logo is not there yet").toBe(true);
+    expect(shown, "the logo before, while the round one is on its way").not.toBeNull();
+    expect(Math.abs(shown.aspect - 1)).toBeGreaterThan(0.2);
+    // The frame is not written yet.
     await expect(overwriteButton()).toBeEnabled();
     const pressed = Date.now();
     await overwriteButton().click();
@@ -150,10 +153,16 @@ test("an overwrite pressed while the camera logo is on its way writes it once it
 test("one still not there after 10 seconds is not written without it: nothing is, and the editor says so", async () => {
   test.setTimeout(90_000);
   const before = fs.readFileSync(photo);
+  let pad;
   await call("holdResource", "logos", TOO_LATE_MS);
   try {
     await chooseBrandLogo(logos.wide.id);
-    // Another camera logo after an overwrite: there is something new to overwrite with.
+    // The round one, as written, is drawn while the wide one is on its way: nothing new.
+    expect((await cameraLogo())?.aspect).toBeCloseTo(1, 1);
+    await expect(overwriteButton()).toBeDisabled();
+    // A margin is.
+    pad = (await state()).canvasPad;
+    await call("setPad", { bottom: pad.bottom * 0.8 });
     await expect(overwriteButton()).toBeEnabled();
     const pressed = Date.now();
     await overwriteButton().click();
@@ -167,6 +176,8 @@ test("one still not there after 10 seconds is not written without it: nothing is
   }
   // It comes after all, and is drawn.
   await expect.poll(async () => (await cameraLogo())?.aspect ?? 0, { timeout: 20_000 }).toBeCloseTo(4, 0);
+  await call("undo"); // the margin: the round logo is where it was written, for what follows
+  await expect.poll(async () => (await state()).canvasPad).toEqual(pad);
   await dismissToasts();
 });
 

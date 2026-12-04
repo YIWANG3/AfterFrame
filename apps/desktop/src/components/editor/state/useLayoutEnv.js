@@ -30,6 +30,9 @@ const SETTLE_LIMIT_MS = 10_000;
 
 const NOTHING = Promise.resolve();
 
+// What to wait for until the logos read are the ones laid out; null when they are.
+const untilShown = (at, holdingRef) => (at.logos === at.resources.logos ? null : holdingRef.current ?? NOTHING);
+
 // The source of the photo the artboard hugs.
 function sidOf(doc) {
   const { driver, children } = boardOf(doc);
@@ -82,33 +85,43 @@ export function useLayoutEnv({
   const needed = !!trying || own;
 
   const resources = useFrameResources({ active, needed, item, photoKey, blobs });
-  const { exif, exifKey, profile, logos, frame } = resources;
+  const { exif, exifKey, profile, logos: read, frame } = resources;
   const [store] = useState(() => createLayoutEnv({ dom: measureTextWidthDOM }));
   const [samples] = useState(() => createSampleBase({ onChange: () => store.touch() }));
 
+  // The logos a frame is laid out with. Read again (a brand given another logo), they are
+  // once the pictures they draw with have come: until then the logo there is drawn, as it
+  // always was, not none.
+  const [shown, setShown] = useState(() => ({ logos: read, read }));
+  let now = shown;
+  if (now.read !== read) {
+    now = { logos: now.logos ?? read, read };
+    setShown(now);
+  }
+  const { logos } = now;
+
   const labelled = useMemo(() => labelledExif(exif, logos), [exifKey, logos]); // eslint-disable-line react-hooks/exhaustive-deps
-  const laid = useMemo(
-    () => (trying ? trying.make(doc, labelled) : own ? doc : null),
-    [trying, own, doc, labelled],
-  );
+  const laidOf = (exifAs) => (trying ? trying.make(doc, exifAs) : own ? doc : null);
+  const laid = useMemo(() => laidOf(labelled), [trying, own, doc, labelled]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── The env ────────────────────────────────────────────────────────────────
   const sid = sidOf(laid ?? doc);
   const { width, height } = getSourceDimensions(sourceImage);
   const logoImage = useCallback((need) => frame.get("logos", need), [frame]);
   const pictureSize = useCallback((source) => naturalSize(frame.get("stickers", source)), [frame]);
-  const parts = useMemo(() => (sid ? {
-    exif: { [sid]: labelled },
+  const partsWith = (registry, exifAs) => (sid ? {
+    exif: { [sid]: exifAs },
     profile,
-    registry: logos?.registry,
-    label: logos ? { [sid]: cameraLabel(exif, logos) ?? null } : undefined,
+    registry: registry?.registry,
+    label: registry ? { [sid]: cameraLabel(exif, registry) ?? null } : undefined,
     renditions: width && height ? { [sid]: { w: width, h: height } } : undefined,
     logoImage,
     pictureSize,
     hasGlyph: fontHasGlyph,
     sampleBase: samples.sampleBase,
     marginLight: samples.marginLight,
-  } : {}), [sid, labelled, profile, logos, width, height, logoImage, pictureSize, samples]); // eslint-disable-line react-hooks/exhaustive-deps
+  } : {});
+  const parts = useMemo(() => partsWith(logos, labelled), [sid, labelled, profile, logos, width, height, logoImage, pictureSize, samples]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A picture came, or a font a text is in (every width is measured again). Fonts that
   // nobody waited for are told by the page, later. One that was waited for is told by
@@ -176,10 +189,38 @@ export function useLayoutEnv({
   }, [samples, photoKey, laid, made, plainReady, plainKey, layoutPlain, transformedPreview, normalizedCrop, freeAngle]);
   useEffect(() => () => samples.clear(), [samples]);
 
+  // The logos read again, laid out with once what the frame draws with them has come, or
+  // failed, or took as long as a save waits. A layout on the side, as prepare's.
+  const holdingRef = useRef(null);
+  useEffect(() => {
+    if (logos === read) return undefined;
+    let alive = true;
+    const show = () => {
+      if (alive) setShown((was) => (was.read === read ? { logos: read, read } : was));
+    };
+    const exifAs = labelledExif(exif, read);
+    const next = laidOf(exifAs);
+    if (!next) {
+      show();
+      return () => { alive = false; };
+    }
+    const nextEnv = Object.freeze({ ...partsWith(read, exifAs), measure: store.env.measure, version: store.env.version });
+    const left = () => {
+      const { missing } = frame.during(() => withColors(next, resolveArtboard(next, nextEnv), nextEnv));
+      return frame.pending(needsResources(next, nextEnv), missing);
+    };
+    const holding = frame.ready(left, { limit: SETTLE_LIMIT_MS, isWanted: () => alive }).then(show);
+    holdingRef.current = holding;
+    return () => {
+      alive = false;
+      if (holdingRef.current === holding) holdingRef.current = null;
+    };
+  }, [read, logos, laid, frame, store]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // ── Waiting for it ─────────────────────────────────────────────────────────
   const committed = useRef(null);
   useLayoutEffect(() => {
-    committed.current = { laid, env, made, resources, plainReady, whenGraded, labelled, parts };
+    committed.current = { laid, env, made, resources, plainReady, whenGraded, labelled, parts, logos };
   });
 
   const settle = useCallback(async ({ limit = SETTLE_LIMIT_MS, isWanted = () => true } = {}) => {
@@ -191,6 +232,8 @@ export function useLayoutEnv({
       const waits = [];
       // The reads, and a render of what they read.
       if (!now.resources.caughtUp()) waits.push(now.resources.whenLoaded());
+      const holding = untilShown(now, holdingRef);
+      if (holding) waits.push(holding);
       // What it needs, and what came of it rendered: looked at again as soon as any came.
       const left = now.resources.frame.pending(needsResources(now.laid, now.env), now.made.missing);
       if (left.length) waits.push(Promise.race(left.map(({ settling }) => settling)));
@@ -236,10 +279,11 @@ export function useLayoutEnv({
       if (!isWanted()) return null;
       const now = committed.current;
       const remaining = deadline - performance.now();
-      if (now.resources.caughtUp() || remaining <= 0) break;
+      const holding = untilShown(now, holdingRef);
+      if ((now.resources.caughtUp() && !holding) || remaining <= 0) break;
       let timer;
       await Promise.race([
-        now.resources.whenLoaded(),
+        holding ?? now.resources.whenLoaded(),
         new Promise((resolve) => { timer = setTimeout(resolve, remaining); }),
       ]);
       clearTimeout(timer);

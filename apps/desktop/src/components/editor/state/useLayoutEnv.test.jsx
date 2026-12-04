@@ -15,11 +15,16 @@ vi.mock("../../../api", () => ({ default: {
   listFrameTemplates: async () => [],
 } }));
 const REGISTRY = { base: { byId: new Map() }, registry: { byId: new Map() }, svgs: {} };
+// What a read of the logos gives (REGISTRY unless said), and who is told of another choice.
+const reads = vi.hoisted(() => ({ registry: null, listeners: new Set() }));
 vi.mock("../render/brandLogos", () => ({
-  loadLogoRegistry: async () => REGISTRY,
+  loadLogoRegistry: async () => reads.registry ?? REGISTRY,
   labelledExif: (exif, logos) => (logos ? { ...exif, camera_label: "R5" } : exif),
   prepareLogoNeed: async (need) => ({ src: `logo ${need.key}`, naturalWidth: 3, naturalHeight: 1 }),
-  subscribeBrandLogos: () => () => {},
+  subscribeBrandLogos: (listener) => {
+    reads.listeners.add(listener);
+    return () => reads.listeners.delete(listener);
+  },
 }));
 vi.mock("./useFrameResources", async (original) => ({ ...(await original()), cameraLabel: () => "Canon" }));
 // The page's fonts: loading a text's makes those that were not loaded, and the page says
@@ -431,5 +436,60 @@ describe("prepare", () => {
     await later(500);
     await later();
     expect(ends).toEqual([["late", []], ["wanted", null]]);
+  });
+});
+
+describe("logos read again", () => {
+  // The brand given another logo: the frame asks for that one.
+  const CHOSEN = { ...REGISTRY, registry: { byId: new Map(), chosen: "mine" } };
+  const asksForTheChoice = (laidWith) => laidWith.logoImage({ key: laidWith.registry?.chosen ?? "canon" });
+  async function choose(registry = CHOSEN) {
+    reads.registry = registry;
+    await act(async () => { [...reads.listeners].forEach((listener) => listener()); });
+  }
+  afterEach(() => { reads.registry = null; });
+
+  it("are laid out with once the logo they draw is there, the one before until then; a save and a command wait for it", async () => {
+    layouts.asks = asksForTheChoice;
+    await show({ doc: docOf([TEXT]) });
+    await later();
+    expect(env.env.registry).toBe(REGISTRY.registry);
+    env.resources.hold("logos", 1000);
+    await choose();
+    await later();
+    expect(env.resources.logos).toBe(CHOSEN);
+    expect(env.env.registry).toBe(REGISTRY.registry);
+    let settled;
+    env.settle().then((done) => { settled = done; });
+    const made = vi.fn(() => docOf([TEXT]));
+    env.prepare(made);
+    await later(990);
+    expect([env.env.registry, settled, made.mock.calls.length]).toEqual([REGISTRY.registry, undefined, 0]);
+    await later(10);
+    for (let i = 0; i < 4; i++) await later(1);
+    expect(env.env.registry).toBe(CHOSEN.registry);
+    expect(env.resources.frame.get("logos", { key: "mine" })).toMatchObject({ src: "logo mine" });
+    expect([settled, made.mock.calls.length]).toEqual([true, 1]);
+  });
+
+  it("are laid out with at once where nothing is, and once the logo failed", async () => {
+    layouts.asks = asksForTheChoice;
+    await show({ doc: docOf([TEXT]) });
+    await later();
+    await show({ doc: docOf() });
+    env.resources.hold("logos", 1000);
+    await choose();
+    await later();
+    expect([env.resources.logos, env.env]).toEqual([CHOSEN, null]);
+    await show({ doc: docOf([TEXT]) });
+    expect(env.env.registry).toBe(CHOSEN.registry);
+    await later(1000);
+
+    const BROKEN = { ...REGISTRY, registry: { byId: new Map(), chosen: "broken" } };
+    env.resources.hold("logos", "fail");
+    await choose(BROKEN);
+    for (let i = 0; i < 4; i++) await later(1);
+    expect(env.env.registry).toBe(BROKEN.registry);
+    expect(env.resources.frame.get("logos", { key: "broken" })).toBe(null);
   });
 });
