@@ -7,11 +7,11 @@ import { templateLayoutUnit } from "../render/frameRender";
 import { addAttached, boardOf, patchBoard, patchPhoto, photoOf, setBoardChildren, setGeometry, setNodeFields } from "./commands";
 import { componentId } from "./components";
 import {
-  addPlaced, applyTemplate, componentOf, frameOf, orderPlaced, placedOf, removeFrame, replaceOnBoard, setHidden, setMockup, setOverride, unitOf,
-  withCameraPad, withUsedComponents,
+  addPlaced, applyTemplate, componentOf, frameOf, hasCameraLogo, orderPlaced, placedOf, removeFrame, replaceOnBoard, setHidden, setMockup, setOverride,
+  unitOf, withCameraPad, withUsedComponents,
 } from "./frameCommands";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
-import { builtin, framed, openBoard, ownText, userTemplate } from "./testing/boardEdit";
+import { builtin, framed, openBoard, ownLogo, ownSticker, ownText, userTemplate } from "./testing/boardEdit";
 import { EXIF, SCREEN, stubbedDocument } from "./testing/todaysFrame";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
@@ -491,6 +491,39 @@ describe("a template's elements", () => {
   it("there are none without a template", () => {
     expect(() => setOverride(bare(), "model", { fontSize: 90 })).toThrow(RangeError);
     expect(() => setHidden(bare(), "model", true)).toThrow(RangeError);
+  });
+});
+
+// What the Frame panel asks before it puts the camera's logo in a frame that has none: of
+// the document, whether or not the camera has a picture for it now.
+describe("hasCameraLogo", () => {
+  const logo = { source: { kind: "brand-logo", logoRef: { variant: "symbol", kind: null, strict: false }, bind: "driver" } };
+  const mine = { source: { kind: "personal-logo", key: "me" } };
+
+  it("is the template's where it has one that is not deleted", () => {
+    expect(hasCameraLogo(of("bar-id"))).toBe(true);
+    expect(hasCameraLogo(setHidden(of("bar-id"), "logo", true))).toBe(false);
+    expect(hasCameraLogo(setNodeFields(of("bar-id"), "frame", { visible: false }))).toBe(false);
+    expect([hasCameraLogo(of("text-margin")), hasCameraLogo(bare())]).toEqual([false, false]);
+  });
+
+  it("is not one the user gave another picture, and is one the user gave the camera's", () => {
+    expect(hasCameraLogo(setOverride(of("bar-id"), "logo", mine))).toBe(false);
+    expect(hasCameraLogo(setOverride(of("bar-id"), "logo", logo))).toBe(true);
+  });
+
+  it("is one of a template of the user's, even of a camera the logos have nothing of", () => {
+    const doc = applyTemplate(openBoard({ exif: EXIF.none }).doc, userTemplate(), { exif: EXIF.none });
+    expect(hasCameraLogo(doc)).toBe(true);
+    expect(hasCameraLogo(setHidden(setHidden(doc, "l4", true), "l7", true))).toBe(false);
+  });
+
+  it("is the user's own camera logo, and no other picture of theirs", () => {
+    const edit = openBoard();
+    edit.add(ownSticker());
+    expect(hasCameraLogo(edit.doc)).toBe(false);
+    edit.add(ownLogo());
+    expect(hasCameraLogo(edit.doc)).toBe(true);
   });
 });
 

@@ -3,12 +3,14 @@
 
 import { describe, expect, it } from "vitest";
 import { createImageLayer, createShapeLayer, createTextLayer } from "../../../../shared/editDocument.mjs";
-import { makeFrames } from "../../../../shared/editGeometry.mjs";
+import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { createDefaultLayer, createStickerLayer } from "../textState";
+import { createBlobStore } from "./blobStore";
 import { resolveArtboard } from "./layout";
 import { legacyFromDoc } from "./legacy";
-import { legacyFromNode } from "./legacyLayers";
+import { legacyFromNode, placedAt } from "./legacyLayers";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
-import { EXIF, envOf } from "./testing/todaysFrame";
+import { EXIF, envOf, measure } from "./testing/todaysFrame";
 
 const S1 = { w: 3000, h: 2000 };
 const CANON = EXIF["Canon R5"];
@@ -79,5 +81,33 @@ describe("the layers of a document", () => {
     expect(idsOf(CANON)).toEqual(["logo", "camera"]);
     expect(idsOf({ make: "Acme Optics" })).toEqual(["camera"]);
     expect(idsOf(CANON)).toEqual(["logo", "camera"]);
+  });
+});
+
+// What the Frame panel puts on the artboard: made there, of its lengths already.
+describe("placedAt", () => {
+  const env = envOf(CANON);
+  const { size } = resolveArtboard(docOf([]), env); // 1.5 × 1.3 R
+  const laidOut = (node) => resolveArtboard(docOf([node]), env).boxes[node.id];
+  const centreOf = (node) => affine.apply(laidOut(node).matrix, [0.5, 0.5]);
+
+  it.each([
+    ["near the right and the bottom", { x: 1.3, y: 1.2 }, { h: "right", v: "bottom" }],
+    ["near the left and the top", { x: 0.2, y: 0.1 }, { h: "left", v: "top" }],
+  ])("is a text whose centre is where it is put, %s, pinned to the edges it is nearest", (_where, centre, edges) => {
+    const node = placedAt(createDefaultLayer({ id: "mine", text: "f/8", fontSize: 40, fromPreset: true }), centre, size, { measure });
+    expect(node).toMatchObject({ type: "text", id: "mine", text: "f/8", fontSize: 40, place: { h: { edge: edges.h }, v: { edge: edges.v } } });
+    const [x, y] = centreOf(node);
+    expect([x, y].map((n) => n.toFixed(9))).toEqual([centre.x, centre.y].map((n) => n.toFixed(9)));
+  });
+
+  it("is a picture as wide as its `scale` in R, its pixels in the store", () => {
+    const blobs = createBlobStore();
+    const sticker = createStickerLayer({ stickerPath: "data:image/png;base64,AA", naturalWidth: 300, naturalHeight: 100 }, { id: "logo", scale: 0.2, logoRef: { source: "personal", id: "me", color: "#ffffff" } });
+    const node = placedAt(sticker, { x: 1.2, y: 1.2 }, size, { measure, blobs });
+    expect(node).toMatchObject({ type: "image", source: { kind: "personal-logo", key: "me" }, tint: { color: "#ffffff" }, pixels: { kind: "blob" } });
+    expect(blobs.get(node.pixels.sha1)).toBe("data:image/png;base64,AA");
+    const { x, y, w, h } = affine.bbox(laidOut(node).quad);
+    expect([x + w / 2, y + h / 2, w, h].map((n) => n.toFixed(9))).toEqual([1.2, 1.2, 0.2, 0.2 / 3].map((n) => n.toFixed(9)));
   });
 });

@@ -21,6 +21,13 @@ const MIN_BAND = 0.03; // short edges: thinner than this is a border line, not a
 
 const TEXT_SIZE_BASIS = 1920; // fontSize is "px at 1920 wide" of the layer basis
 
+/** The margin a bar is in: the bottom one, else the top one, if it is one (short-edge
+ *  fractions); null without. */
+export function bandEdge(pad) {
+  const p = { top: 0, bottom: 0, ...(pad || {}) };
+  return p.bottom >= MIN_BAND ? "bottom" : p.top >= MIN_BAND ? "top" : null;
+}
+
 /** The rectangles existing layers cover, in output px (overlays excluded:
  *  they are washes, not things a logo would collide with). `layers` are
  *  STORED (full-photo basis); `measure(text, font)` gives a text's width. */
@@ -89,7 +96,7 @@ export function placeLogo({ geom, pad, aspect, occupied = [] }) {
   const inset = INSET * g.short;
   const gap = GAP * g.short;
 
-  const edge = p.bottom >= MIN_BAND ? "bottom" : p.top >= MIN_BAND ? "top" : null;
+  const edge = bandEdge(p);
   if (edge) {
     const band = edge === "bottom"
       ? { y: g.top + g.contentH, h: p.bottom * g.short }
@@ -134,7 +141,7 @@ export function placeText({ geom, pad, widthAt, occupied = [], scale = 1 }) {
   const g = geom;
   const p = { top: 0, right: 0, bottom: 0, left: 0, ...(pad || {}) };
   const inset = INSET * g.short;
-  const edge = p.bottom >= MIN_BAND ? "bottom" : p.top >= MIN_BAND ? "top" : null;
+  const edge = bandEdge(p);
   const band = edge === "bottom" ? { y: g.top + g.contentH, h: p.bottom * g.short }
     : edge === "top" ? { y: 0, h: p.top * g.short } : null;
   let fontPx = (band ? band.h * TEXT_IN_BAND : TEXT_CORNER * g.short) * scale;

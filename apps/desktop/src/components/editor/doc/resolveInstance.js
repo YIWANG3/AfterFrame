@@ -103,6 +103,20 @@ export function instanceNeeds(node, component, { driver, sids }, env) {
   return needs;
 }
 
+/**
+ * The keys of an instance's elements that are a camera's logo as it has them (an element
+ * can be given another picture), whether or not the photo's camera has one, and whether
+ * or not they are deleted.
+ */
+export function cameraLogoKeys(node, component) {
+  const isCameras = (picture, key) => chosenPicture(picture, overrideOf(node, key)).source?.kind === "brand-logo";
+  if (component?.format === BUILTIN_FRAME_FORMAT) {
+    return elementsOf(component.def).filter((el) => el.type === "logo" && isCameras(logoPicture(logoRefOf(el)), el.key)).map(({ key }) => key);
+  }
+  if (component?.format !== USER_FRAME_FORMAT) return [];
+  return layersOf(component.def).flatMap(({ logoRef }, i) => (logoRef && isCameras(logoPicture(logoRef), `l${i}`) ? [`l${i}`] : []));
+}
+
 // ── Built-in templates ───────────────────────────────────────────────────────
 
 /**

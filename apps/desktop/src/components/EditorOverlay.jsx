@@ -158,7 +158,7 @@ export default function EditorOverlay({
     copyLayers, getCopiedLayers,
     mapHistory, apply: applyState, applyLayers, record: recordState, recordGeometry, commitCurrent,
     commitLayers, commitLayersCoalesced, resetPhotoLayers, flushLayerCommit,
-    applyTemplate, removeFrame, setMockup,
+    applyTemplate, removeFrame, setMockup, command: documentCommand,
     undo: rawHandleUndo, redo: rawHandleRedo,
   } = useEditDocument(editorView, { envRef: layoutEnvRef });
   const [spacePressed, setSpacePressed] = useState(false);
@@ -823,16 +823,13 @@ export default function EditorOverlay({
   });
   layoutEnvRef.current = layoutEnv.env;
 
-  // Frame presets — their own module so EditorOverlay stays the orchestrator.
-  // Presets are generated on the cropped/transformed photo and applied as
-  // editable layers + canvas margins (unified canvas model).
+  // The Frame tool's templates, their thumbnails on this photo and the camera's logos.
   const frameTool = useFrameTool({
     active: tool === "frame",
     transformedPreview,
     normalizedCrop,
     freeAngle,
     plain,
-    whenGraded: lutTool.whenGraded,
     resources: layoutEnv.resources,
   });
   // Fresh handle to the frame tool for the e2e backdoor (frameTool is a new
@@ -905,8 +902,8 @@ export default function EditorOverlay({
     logoDropActive, handleLogoDrop, handleLogoDragOver, handleLogoDragLeave,
   } = useFramePlacement({
     transformedPreview, normalizedCrop, freeAngle, plain, whenGraded: lutTool.whenGraded,
-    editorStateRef, layersRef, stickerImageCache, frameToolRef,
-    commitLayers, setSelectedIds, setTool, pushToast, t, inTurn: frameTurns.take,
+    editorStateRef, editRef, layersRef, layoutRef, measure: layoutEnv.measure, blobs, stickerImageCache, frameToolRef,
+    command: documentCommand, setSelectedIds, setTool, pushToast, t, inTurn: frameTurns.take,
   });
 
   // e2e backdoor (editorTestApi.js): the handles are passed fresh each render.

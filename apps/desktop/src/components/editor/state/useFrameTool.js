@@ -1,22 +1,19 @@
-// Frame-preset state for the editor's Text tool (the unified canvas model —
-// docs/unified-canvas-plan.md). Keeps per-template preview thumbs, and turns a
-// template into editable LAYERS + canvas margins via generatePresetLayers. What
+// The Frame tool's templates: a thumbnail of each on this photo, this camera's logos,
+// and the user's own templates saved, renamed and deleted. A template is put on as an
+// instance of it in the edit's document (EditorOverlay, doc/frameCommands.js). What
 // they are made with (the EXIF, the profile, the logo registry …) is read by
-// useFrameResources. The old baked-frame pipeline (FrameStage / FramePanel) is
-// gone; rendering and export go through TextCanvas + saveImage.
+// useFrameResources.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { builtInBrandMarks, builtInModelMarks, cameraNamesFor, modelKeyFor, normalizeMake } from "../render/frameLogos";
 import { labelledExif, prepareLogoNeed, setBrandLogo } from "../render/brandLogos";
-import { renderFrame, collectLogoNeeds, geometry, buildFrameLayers, drawFrameBase, onPhotoPixels } from "../render/frameRender";
-import { effectiveCanvasPad, getContentDims, resolveCanvasPad } from "../imageMath";
+import { renderFrame, collectLogoNeeds } from "../render/frameRender";
+import { effectiveCanvasPad } from "../imageMath";
 import { measureTextWidthDOM } from "../textState";
 import {
-  USER_TEMPLATE_PREFIX, isUserTemplate, layersFromTemplate, logoElementOf, outputGeometry,
-  renderUserTemplate, resolveSource, templateFromLayers,
+  USER_TEMPLATE_PREFIX, logoElementOf, outputGeometry, renderUserTemplate, resolveSource, templateFromLayers,
 } from "../frameUserTemplates";
-import { builtinCanvas, builtinPresetLayers, userPresetLayers } from "./presetLayers";
 import { localFileUrl } from "../../../utils/format";
 import { nextTask } from "../../../utils/nextTask";
 import { inMemoryCopy } from "../render/inMemoryCopy";
@@ -24,12 +21,7 @@ import { releaseCanvasImage } from "../render/canvasHelpers";
 import { ensurePersonalLogos, isPersonalLogoRef, personalLogoKey } from "../render/personalLogos";
 import { prepareMockup } from "../render/mockupRender";
 import { mockupMatchFor, pickMockupId } from "../mockups";
-import { placeOnPhoto } from "./placeOnPhoto";
-import { cameraLabel, choicesOf, ensureFrameFontsLoaded } from "./useFrameResources";
-
-// Presets always generate at neutral knob settings (the old FramePanel's
-// text/margin/logo-color knobs retired with the baked pipeline).
-const ADJUST = { text: 1, margin: 1 };
+import { cameraLabel, ensureFrameFontsLoaded } from "./useFrameResources";
 
 // The thumbnails' photo: the content, a few times smaller than it is.
 const THUMB_WIDTH = 260;
@@ -43,12 +35,11 @@ function thumbPhoto(content) {
   return canvas;
 }
 
-// `plain` is the content as it is seen (usePlainPreview): what a template frames, and
-// what its text is coloured by. `whenGraded` waits until that is under the LUT chosen
-// (useLutTool). `resources` is useFrameResources's.
-export function useFrameTool({ active, transformedPreview, normalizedCrop, freeAngle = 0, plain, whenGraded, resources }) {
+// `plain` is the content as it is seen (usePlainPreview): what a thumbnail frames.
+// `resources` is useFrameResources's.
+export function useFrameTool({ active, transformedPreview, normalizedCrop, freeAngle = 0, plain, resources }) {
   const { layoutKey, ready: plainReady, layoutPlain } = plain;
-  const { exif, exifKey, profile, userTemplates, logos, loadLogos, loadUserData } = resources;
+  const { exif, exifKey, profile, userTemplates, logos, loadLogos } = resources;
 
   const [thumbs, setThumbs] = useState(new Map()); // templateId -> dataURL
   const [cellAspect, setCellAspect] = useState(0.8); // uniform thumb cell w/h, adapts to the photo
@@ -229,99 +220,6 @@ export function useFrameTool({ active, transformedPreview, normalizedCrop, freeA
     return () => { alive = false; clearTimeout(timer); };
   }, [active, plainReady, layoutKey, logos, exifKey, userTemplates, profile]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // A frame preset becomes editable LAYERS + canvas margins/background/scrim.
-  // Everything is computed on the CROPPED photo, matching the composed output
-  // basis (content + margins) that TextCanvas positions against and saveImage
-  // renders.
-  async function generatePresetLayers(asGiven) {
-    if (!transformedPreview) return null;
-    let lg = await loadLogos(); // waits out the registry IPC — no dropped logos
-    const { profile: currentProfile } = await loadUserData();
-    // Choices changed unannounced since the registry was read (a settings
-    // import): read it again before a template picks this camera's logo.
-    if (choicesOf(currentProfile) !== choicesOf(lg)) lg = await loadLogos({ fresh: true });
-    await ensureFrameFontsLoaded(); // box.cx is measured below — needs Outfit, not a fallback
-    const size = getContentDims(transformedPreview, normalizedCrop);
-    // A camera mockup: the photo's own camera (or the one asked for), its
-    // picture loaded for the preview.
-    const tpl = await prepareMockup(asGiven, labelledExif(exif, lg), size.width, size.height);
-    const presetId = tpl.id;
-    if (isUserTemplate(tpl)) {
-      return { ...placeLayers({ ...(await userTemplateLayers(tpl, lg, size, currentProfile)), presetId }), presetId };
-    }
-    await ensureLogos(lg, tpl, size.height || 1200);
-    const g = geometry(size, tpl, ADJUST);
-    const isOverlay = onPhotoPixels(tpl);
-
-    // Presets with text over photo pixels pick its color by the luminance
-    // behind it — draw the composed background (bg + photo + scrim) once so
-    // buildFrameLayers can sample it, restoring the baked pipeline's adaptive
-    // contrast. The photo as it is seen, under its LUT: waited for last, so
-    // that nothing changes between its being cut and its being sampled.
-    let sampleCtx = null;
-    if (isOverlay) {
-      await whenGraded();
-      const base = layoutPlain(transformedPreview, normalizedCrop, freeAngle);
-      const sample = document.createElement("canvas");
-      sample.width = g.outW;
-      sample.height = g.outH;
-      sampleCtx = sample.getContext("2d", { willReadFrequently: true });
-      drawFrameBase(sampleCtx, tpl, base, g);
-      releaseCanvasImage(base);
-    }
-
-    const built = buildFrameLayers(sampleCtx, {
-      template: tpl, exif: labelledExif(exif, lg), profile: currentProfile, geom: g, adjust: ADJUST, factor: g.wref / g.outW,
-      registry: lg.registry, logoImages: logoCacheRef.current,
-      logoColor: null, isOverlay,
-    });
-    const { layers, stickerImages } = builtinPresetLayers({
-      built, tpl, g, measure: measureTextWidthDOM, images: logoCacheRef.current, label: brandLabel(lg),
-    });
-    const canvas = builtinCanvas(tpl, g, Math.min(size.width, size.height));
-    return { ...placeLayers({ ...canvas, stickerImages, layers, presetId }), presetId };
-  }
-
-  // A user template's layers on this photo, as generatePresetLayers returns
-  // them before placing: margins, background, and layers in the output basis.
-  async function userTemplateLayers(tpl, lg, size, currentProfile) {
-    await ensureLogos(lg, userLogoTemplate(tpl), size.height || 1200);
-    const personal = await personalLogosOf(tpl);
-    const pad = { top: 0, right: 0, bottom: 0, left: 0, ...(tpl.canvas?.pad || {}) };
-    const bg = tpl.canvas?.bg || { color: "#ffffff" };
-    // A template saved before ratios and photo corners existed has neither
-    // key: undefined leaves the editor's own settings alone.
-    const aspect = tpl.canvas && "aspect" in tpl.canvas ? tpl.canvas.aspect ?? null : undefined;
-    const photo = tpl.canvas && "photo" in tpl.canvas ? tpl.canvas.photo ?? null : undefined;
-    const mockup = tpl.canvas?.mockup ? { ...tpl.canvas.mockup } : null;
-    const layoutPad = resolveCanvasPad({ pad, aspect, mockup }, size.width, size.height);
-    const stickerImages = new Map();
-    const geom = outputGeometry({ fullW: size.width, fullH: size.height, pad: layoutPad });
-    const layers = userPresetLayers(layersFromTemplate(tpl, {
-      geom, exif: labelledExif(exif, lg), profile: currentProfile, measure: measureTextWidthDOM,
-      logoFor: (ref) => {
-        const img = logoFor(lg, ref, personal);
-        if (img?.src) stickerImages.set(img.src, img);
-        return img;
-      },
-    }), { label: brandLabel(lg) });
-    return { pad, layoutPad, bg, aspect, photo, scrim: null, mockup, stickerImages, layers };
-  }
-
-  // Generated layers → STORED layers, plus the canvas treatment. `layoutPad`
-  // is the margin the layers were laid out in when a ratio widened it.
-  // `presetId`: the template, kept on each layer so the frame can be laid out
-  // again when the canvas changes shape (EditorOverlay.relayoutCanvas).
-  function placeLayers({ pad, layoutPad, bg, aspect, photo, scrim, mockup = null, stickerImages, layers, presetId = null }) {
-    // Layers are STORED in full-photo coords; the elements above were computed on
-    // the cropped base plus the margins (placeOnPhoto).
-    const placed = placeOnPhoto(layers, transformedPreview, normalizedCrop, layoutPad || pad);
-    return {
-      pad, bg, aspect, photo, scrim, mockup, stickerImages,
-      layers: placed.map((l) => (presetId ? { ...l, presetId } : l)),
-    };
-  }
-
   // The photo's camera has no mockup picture (a phone, a maker not here, no
   // EXIF): the Frame panel says so. { camera: its name or null } or null.
   const mockupMissing = useMemo(() => {
@@ -369,7 +267,6 @@ export function useFrameTool({ active, transformedPreview, normalizedCrop, freeA
   return {
     templates,
     thumbs, cellAspect,
-    generatePresetLayers,
     saveTemplate, renameTemplate, duplicateTemplate, deleteTemplate,
     // A token source ({camera_model}, an EXIF row, {author}) for this photo.
     resolveSource: (source) => resolveSource(source, labelledExif(exif, logos), profile),

@@ -161,7 +161,7 @@ export function useFrameResources({ active, needed = false, item, photoKey = ite
 
   // The watermark profile ({author}) and the user's own templates. Read on
   // every activation (Settings may have changed the name since); the promise
-  // lets generatePresetLayers wait for the first read.
+  // lets a template that is put on wait for the first read.
   const [profile, setProfile, profileRef] = useTracked({});
   const [userTemplates, setUserTemplates, userTemplatesRef] = useTracked([]);
   const userDataRef = useRef(null);

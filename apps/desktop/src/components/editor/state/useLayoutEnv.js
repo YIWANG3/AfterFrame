@@ -50,6 +50,8 @@ function sidOf(doc) {
  *   needed: something is laid out; doc, layout, missing: that, its layout (null when
  *     nothing is), and what it did without (doc/frameResources.js)
  *   env: what it was laid out with (null when nothing is)
+ *   measure: env.measure, also while nothing is laid out: what is put on the artboard is
+ *     pinned by the widths it will be laid out with
  *   measured(): how many widths were asked of the DOM so far
  *   settle({ limit, isWanted }) → Promise<boolean>: until what is laid out is as it will
  *     be (everything it needs come, or failed, and laid out with), true; false when that
@@ -275,6 +277,7 @@ export function useLayoutEnv({
     missing: made?.missing ?? null,
     env,
     version: store.env.version,
+    measure: store.env.measure,
     measured: () => store.measured,
     settle,
     prepare,
