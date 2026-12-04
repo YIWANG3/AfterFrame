@@ -54,6 +54,8 @@ function sidOf(doc) {
  *   settle({ limit, isWanted }) → Promise<boolean>: until what is laid out is as it will
  *     be (everything it needs come, or failed, and laid out with), true; false when that
  *     took longer than `limit` ms, or it is not wanted any more
+ *   prepare(make, { limit, isWanted }) → Promise<{ exif, pictures } | null>: until what a
+ *     command makes of the edit can be drawn whole (prepare's own comment)
  *   tryOn(make): for the tests, `make(doc, exif)` is laid out in place of the edit's
  *     document, a document made of it and the photo's EXIF; null, the edit's again. Until
  *     another photo is opened, or this one again
@@ -175,7 +177,7 @@ export function useLayoutEnv({
   // ── Waiting for it ─────────────────────────────────────────────────────────
   const committed = useRef(null);
   useLayoutEffect(() => {
-    committed.current = { laid, env, made, resources, plainReady, whenGraded };
+    committed.current = { laid, env, made, resources, plainReady, whenGraded, labelled, parts };
   });
 
   const settle = useCallback(async ({ limit = SETTLE_LIMIT_MS, isWanted = () => true } = {}) => {
@@ -208,6 +210,61 @@ export function useLayoutEnv({
     }
   }, [samples, store]);
 
+  /**
+   * Until what a command makes of the edit can be drawn whole, as a template always was
+   * once it was on: the photo's EXIF, the profile and the logos read, and rendered, and
+   * the pictures and fonts its frame asks for come, or failed. Laid out on the side, with
+   * what this render has: nothing of it is held, and it is no version. Late is no reason
+   * not to make it: it is drawn without what has not come, which comes later.
+   * @param {(exif: object) => object} make  the document, of the photo's EXIF as a frame
+   *   has it (its camera's name in the app)
+   * @param {object} options
+   *   limit: how long, in ms
+   *   isWanted: whether it is still worth waiting
+   * @returns {Promise<{ exif: object, pictures: Map } | null>} that EXIF, and the logos it
+   *   is drawn with by their src (a save draws them from the sticker cache); null when it is
+   *   not wanted any more
+   */
+  const prepare = useCallback(async (make, { limit = SETTLE_LIMIT_MS, isWanted = () => true } = {}) => {
+    const deadline = performance.now() + limit;
+    if (!committed.current) return null;
+    const { resources: asked } = committed.current;
+    await Promise.allSettled([asked.loadLogos(), asked.loadUserData()]);
+    for (;;) {
+      if (!isWanted()) return null;
+      const now = committed.current;
+      const remaining = deadline - performance.now();
+      if (now.resources.caughtUp() || remaining <= 0) break;
+      let timer;
+      await Promise.race([
+        now.resources.whenLoaded(),
+        new Promise((resolve) => { timer = setTimeout(resolve, remaining); }),
+      ]);
+      clearTimeout(timer);
+      await nextTask();
+    }
+    const { labelled: exif, parts: given, resources: { frame: had } } = committed.current;
+    const doc = make(exif);
+    const pictures = new Map();
+    const laidWith = Object.freeze({
+      ...given,
+      measure: store.env.measure,
+      version: store.env.version,
+      logoImage(need) {
+        const image = given.logoImage?.(need) ?? null;
+        if (image?.src) pictures.set(image.src, image);
+        return image;
+      },
+    });
+    // With a logo there, the layout can come to need it in another colour.
+    const left = () => {
+      const { missing } = had.during(() => withColors(doc, resolveArtboard(doc, laidWith), laidWith));
+      return had.pending(needsResources(doc, laidWith), missing);
+    };
+    await had.ready(left, { limit: Math.max(0, deadline - performance.now()), isWanted });
+    return isWanted() ? { exif, pictures } : null;
+  }, [store]);
+
   const tryOn = useCallback((make) => setTried(make ? { make, visit } : null), [visit]);
 
   return {
@@ -220,6 +277,7 @@ export function useLayoutEnv({
     version: store.env.version,
     measured: () => store.measured,
     settle,
+    prepare,
     tryOn,
     tried: trying?.make ?? null,
   };

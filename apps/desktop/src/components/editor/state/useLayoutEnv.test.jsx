@@ -387,3 +387,49 @@ describe("settle", () => {
     expect(ends).toEqual([["limit", false], ["wanted", false]]);
   });
 });
+
+describe("prepare", () => {
+  const FRAMED = docOf([TEXT], { needs: { logos: [{ key: "canon" }] } });
+
+  it("waits for the reads, rendered, and for what the document made of them needs, and gives its logos", async () => {
+    layouts.asks = (laidWith) => laidWith.logoImage({ key: "canon" });
+    await show();
+    env.resources.hold("logos", 1000);
+    const made = vi.fn(() => FRAMED);
+    let prepared;
+    env.prepare(made).then((given) => { prepared = given; });
+    // The reads, and a render of them, which comes as each act() ends.
+    for (let i = 0; i < 4; i++) await later(1);
+    // Of the photo's detail, with its camera's name in the app.
+    expect(made).toHaveBeenCalledTimes(1);
+    expect(made.mock.calls[0][0]).toMatchObject({ camera_model: "Canon EOS R5", camera_label: "R5" });
+    await later(990);
+    expect(prepared).toBe(undefined);
+    await later(10);
+    await later();
+    expect(prepared.exif).toBe(made.mock.calls[0][0]);
+    expect([...prepared.pictures.keys()]).toEqual(["logo canon"]);
+    expect(prepared.pictures.get("logo canon")).toBe(env.resources.frame.get("logos", { key: "canon" }));
+    // Laid out on the side: the edit's document is not, nor anything tried on.
+    expect(env.doc).toBe(null);
+    expect(layouts.made.every(({ doc }) => doc === FRAMED)).toBe(true);
+  });
+
+  it("is had once it is late, without what has not come, and is nothing once it is not wanted", async () => {
+    layouts.asks = (laidWith) => laidWith.logoImage({ key: "canon" });
+    await show();
+    env.resources.hold("logos", 1000);
+    const ends = [];
+    env.prepare(() => FRAMED, { limit: 500 }).then((given) => ends.push(["late", given && [...given.pictures.keys()]]));
+    let wanted = true;
+    env.prepare(() => FRAMED, { isWanted: () => wanted }).then((given) => ends.push(["wanted", given]));
+    for (let i = 0; i < 4; i++) await later(1);
+    await later(400);
+    wanted = false;
+    await later(200);
+    expect(ends).toEqual([["late", []]]);
+    await later(500);
+    await later();
+    expect(ends).toEqual([["late", []], ["wanted", null]]);
+  });
+});
