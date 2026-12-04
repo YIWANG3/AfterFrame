@@ -64,6 +64,9 @@ describe("what a save puts in the file", () => {
   it("takes a layer's number that ends in another digit for the same one", () => {
     const layer = text({ fontSize: 97, x: 0.3 });
     expect(same({ layers: [layer] }, { layers: [{ ...layer, fontSize: 96.99999999999999, x: 0.30000000000000004 }] })).toBe(true);
+    const [edge, large] = [{ ...layer, x: 0 }, { ...layer, fontSize: 30000 }];
+    expect(same({ layers: [edge] }, { layers: [{ ...edge, x: 1e-17 }] })).toBe(true);
+    expect(same({ layers: [large] }, { layers: [{ ...large, fontSize: 30000.00001 }] })).toBe(true);
     expect(same({ layers: [layer] }, { layers: [{ ...layer, fontSize: 97.00001 }] })).toBe(false);
     expect(same({ layers: [layer] }, { layers: [{ ...layer, x: 0.30000001 }] })).toBe(false);
     expect(same({ layers: [layer] }, { layers: [{ ...layer, x: NaN }] })).toBe(false);

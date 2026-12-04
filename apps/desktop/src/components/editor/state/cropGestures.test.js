@@ -416,7 +416,7 @@ describe("the box stays inside the photo", () => {
     expect(zooms).toEqual(zooms.map(() => MAX_IMAGE_ZOOM));
   });
 
-  it("on a photo with layers, straightened and then mirrored", () => {
+  it("on a photo in a frame, straightened and then mirrored", () => {
     for (const angle of [2, 5, 10, 20]) {
       for (const mirror of [FLIP_H, FLIP_V]) {
         const before = straighten({ crop: WHOLE, zoom: 1, angle: 0 }, angle, PHOTO);

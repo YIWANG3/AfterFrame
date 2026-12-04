@@ -804,6 +804,9 @@ test("copied, the photo turned, pasted: as large on the photo as the one it is a
   await press("90° R");
   await showText();
   const { layers: [original, pasted], displayLayers: shown } = await paste();
+  // The one it is a copy of is at its point of the photo, as large on it.
+  const { x, y } = placed(SPOT, true);
+  expect([original.x, original.y, original.fontSize]).toEqual([x, y, (112 * W) / H].map((value) => expect.closeTo(value, 6)));
   expect(pasted.fontSize).toBe(original.fontSize);
   const [a, b] = shown;
   expect([b.x - a.x, b.y - a.y].map((value) => Number(value.toFixed(6)))).toEqual([0.02, 0.02]);

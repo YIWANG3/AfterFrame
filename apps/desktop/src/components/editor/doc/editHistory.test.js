@@ -327,6 +327,34 @@ describe("a run of layer edits", () => {
   });
 });
 
+describe("a run of layer edits that is waiting", () => {
+  it.each([
+    ["the state", () => h.apply({ ...h.state, lut: LUT })],
+    ["a layer", () => h.applyLayers(withLayer(h.layers, "a", { y: 0.9 }))],
+  ])("goes on waiting while %s is changed and is no step yet", (_what, change) => {
+    h.commitLayers([text("a")]);
+    h.commitLayersCoalesced(withLayer(h.layers, "a", { x: 0.6 }), "a");
+    change();
+    expect([h.index, h.steps.length]).toEqual([1, 2]);
+    h.flushLayerCommit();
+    expect([h.index, h.steps.length]).toEqual([2, 3]);
+    expect(h.steps[2].doc).toBe(h.live.doc);
+  });
+});
+
+describe("a frame's text that says what the photo's data say", () => {
+  it("keeps its source while it is moved, and the words once it is retyped", () => {
+    const tokenSource = { content: "{camera_model}" };
+    h.commitLayers([framed(text("f", { text: "R5", tokenSource }))]);
+    h.commitLayers(withLayer(h.layers, "f", { x: 0.9 }));
+    expect(h.layers[0].tokenSource).toEqual(tokenSource);
+    h.commitLayers(withLayer(h.layers, "f", { text: "mine" }));
+    expect([h.layers[0].text, "tokenSource" in h.layers[0]]).toEqual(["mine", false]);
+    h.undo();
+    expect(h.layers[0].tokenSource).toEqual(tokenSource);
+  });
+});
+
 describe("the layers of the current step", () => {
   it("are its own, whatever is live by now", () => {
     h.commitLayers([text("a")]);
@@ -349,7 +377,7 @@ describe("the layers of the current step", () => {
   });
 
   // Its numbers are another place there.
-  it("are none to go by while the photo is at another angle than in it", () => {
+  it("are none to go by while the photo is on another geometry than in it", () => {
     h.commitLayers([text("a")]);
     h.apply(ANGLED);
     expect(h.headLayers).toBe(null);
@@ -357,6 +385,10 @@ describe("the layers of the current step", () => {
     expect(h.headLayers).toBe(h.layers);
     h.apply({ ...ANGLED, lut: LUT });
     expect(h.headLayers).toBe(h.layers);
+    h.apply({ ...ANGLED, quarterTurns: 1 });
+    expect(h.headLayers).toBe(null);
+    h.apply({ ...ANGLED, crop: { ...ANGLED.crop, cx: ANGLED.crop.cx + 0.01 } });
+    expect(h.headLayers).toBe(null);
   });
 });
 
@@ -433,6 +465,7 @@ describe("what is copied", () => {
   });
 
   it("is as it was shown on another photo, whatever its shape", () => {
+    h.applyLayers(withLayer(h.layers, "a", { x: 0.35 })); // no step yet
     const [layer] = h.layers;
     h.copyLayers(new Set(["a"]));
     h.recordGeometry(turnGeometry(geometryOf(h.live), 1));
@@ -719,6 +752,18 @@ describe("the mark that says the photo is edited", () => {
 });
 
 describe("the crop tool's zoom", () => {
+  // Last seen: also while what is on the photo, or its LUT, is another already.
+  it("that a layer or the LUT is changed at is the step's whose crop it is", () => {
+    h.record(ANGLED, { zoom: 2 });
+    view = { zoom: 5 };
+    h.commitLayers([text("a")]);
+    expect(h.steps.map(({ cropView }) => cropView.zoom)).toEqual([1, 5, 5]);
+    h.apply({ ...h.state, lut: LUT });
+    view = { zoom: 6 };
+    h.apply({ ...h.state, lut: { ...LUT, strength: 0.8 } });
+    expect(h.steps[2].cropView).toEqual({ zoom: 6 });
+  });
+
   it("is not a step's while the crop is another one", () => {
     h.record(ANGLED, { zoom: 2 });
     h.apply({ ...ANGLED, freeAngle: 8 }, { zoom: 5 });
