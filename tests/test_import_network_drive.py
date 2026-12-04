@@ -5,6 +5,7 @@ permission, or a name the drive lists and won't open) is left out and named
 in the result; the rest of the import goes on."""
 from __future__ import annotations
 
+import errno
 import os
 import shutil
 import sys
@@ -143,6 +144,31 @@ class UnreadableFileTest(unittest.TestCase):
         with mock.patch.object(reverse_lookup, "extract_image_candidate", read):
             with self.assertRaises(FileNotFoundError):
                 resolve_image_batch(self.connection, [self.folder], refresh=True)
+
+    def test_a_drive_that_dropped_off_the_network_still_ends_the_import(self):
+        # A dropped SMB mount answers every stat, the folder's too, with
+        # "Socket is not connected" (ENOTCONN), where an unmounted one says
+        # the folder is gone.
+        real_read, real_stat = reverse_lookup.extract_image_candidate, os.stat
+        dropped = []
+
+        def read(path, *args, **kwargs):
+            if Path(path).name == "IMG_1.jpg":
+                dropped.append(True)
+            if dropped:
+                raise OSError(errno.ENOTCONN, "Socket is not connected", str(path))
+            return real_read(path, *args, **kwargs)
+
+        def stat(path, *args, **kwargs):
+            if dropped and str(path).startswith(str(self.folder)):
+                raise OSError(errno.ENOTCONN, "Socket is not connected", str(path))
+            return real_stat(path, *args, **kwargs)
+
+        with mock.patch.object(reverse_lookup, "extract_image_candidate", read), mock.patch.object(os, "stat", stat):
+            with self.assertRaises(OSError) as raised:
+                resolve_image_batch(self.connection, [self.folder], refresh=True)
+        self.assertEqual(raised.exception.errno, errno.ENOTCONN)
+        self.assertEqual(raised.exception.filename, str(self.photos[1]))
 
     def test_the_paths_named_are_capped_and_the_count_is_not(self):
         for index in range(3, 25):

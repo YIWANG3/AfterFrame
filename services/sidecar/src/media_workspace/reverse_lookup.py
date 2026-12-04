@@ -804,8 +804,11 @@ def resolve_image_batch(
                     # gone since the walk, or a name a network drive lists
                     # and won't open (a decomposed "ã" over SMB). It is left
                     # out and named in the summary, and the import goes on.
-                    # A folder that went too (the drive was unmounted) ends it.
-                    if not image_dir.exists():
+                    # A folder that went too ends it: the drive was unmounted
+                    # or dropped off the network ("Socket is not connected"),
+                    # which os.path.exists answers False to, where
+                    # Path.exists would raise an error of its own.
+                    if not os.path.exists(image_dir):
                         raise
                     unreadable.append(str(path))
                     processed += 1
