@@ -295,33 +295,14 @@ test.describe("Camera mockup frame", () => {
     expect(texts.some((t) => /Canon/.test(t))).toBe(false);
   });
 
-  // A frame is laid out around the photo as it is cropped: a narrow strip of it on the
-  // camera's display, and then another camera, leave the signature under the camera.
-  test("a photo cropped to 3:1, and then another camera, keep the signature off the photo and on the artboard", async () => {
+  // A frame is laid out around the photo as it is cropped: a camera's frame, then a
+  // narrow strip of the photo on its display, then another camera, leave the signature
+  // under the camera. Its margins are in the camera's units, which the crop changes.
+  test("a camera's frame, the photo then cropped to 3:1, and then another camera keep the signature off the photo and on the artboard", async () => {
     await window.evaluate(() => window.__afterframeTest.closeEditor());
     const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 })
       .then((rows) => rows.find((r) => r.stem === "0Y1A6707-9"))); // Canon R6 Mark II, 2400×1600
     await openEditorOn(window, row, "frame");
-    await window.getByTestId("tool-crop").click();
-    await expect.poll(async () => (await state()).tool).toBe("crop");
-    await window.evaluate(() => window.__afterframeTest.setAspect("free"));
-    await window.evaluate(() => window.__afterframeTest.waitForRender());
-    // Half the height off the top: 3:2 to 3:1. The box stays in the middle as it is
-    // dragged, so its edge moves twice as far as the pointer.
-    const { cropRectRendered: box } = await state();
-    const handle = await window.locator('[data-crop-handle="n"]').boundingBox();
-    const from = { x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 };
-    await window.mouse.move(from.x, from.y);
-    await window.mouse.down();
-    await window.mouse.move(from.x, from.y + box.height / 4, { steps: 12 });
-    await window.mouse.up();
-    // About 3:1, as far as a pointer on the handle goes.
-    await expect.poll(async () => {
-      const { crop } = await state();
-      return Math.abs(Math.log((crop.w * 2400) / (crop.h * 1600) / 3));
-    }).toBeLessThan(0.12);
-    await window.getByTestId("crop-done").click();
-    await expect.poll(async () => (await state()).tool).toBe("frame");
 
     // Each element in fractions of the artboard: on it, and clear of the photo.
     const expectClear = async (label) => {
@@ -343,6 +324,33 @@ test.describe("Camera mockup frame", () => {
     await expect.poll(async () => (await state()).canvasMockup?.id).toBe("canon-eos-r6-ii");
     await expect(mockupCanvas("canon-eos-r6-ii")).toBeVisible();
     await expectClear("its own camera");
+    const { canvasPad: uncropped } = await state();
+
+    await window.getByTestId("tool-crop").click();
+    await expect.poll(async () => (await state()).tool).toBe("crop");
+    await window.evaluate(() => window.__afterframeTest.setAspect("free"));
+    await window.evaluate(() => window.__afterframeTest.waitForRender());
+    // Half the height off the top: 3:2 to 3:1. The box stays in the middle as it is
+    // dragged, so its edge moves twice as far as the pointer.
+    const { cropRectRendered: box } = await state();
+    const handle = await window.locator('[data-crop-handle="n"]').boundingBox();
+    const from = { x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 };
+    await window.mouse.move(from.x, from.y);
+    await window.mouse.down();
+    await window.mouse.move(from.x, from.y + box.height / 4, { steps: 12 });
+    await window.mouse.up();
+    // About 3:1, as far as a pointer on the handle goes.
+    await expect.poll(async () => {
+      const { crop } = await state();
+      return Math.abs(Math.log((crop.w * 2400) / (crop.h * 1600) / 3));
+    }).toBeLessThan(0.12);
+    await window.getByTestId("crop-done").click();
+    await expect.poll(async () => (await state()).tool).toBe("frame");
+    await expect(mockupCanvas("canon-eos-r6-ii")).toBeVisible();
+    await expectClear("cropped to 3:1");
+    // The photo's short side is shorter now: the same camera is more of it.
+    expect((await state()).canvasPad).not.toEqual(uncropped);
+
     await window.locator("[data-frame-mockup-camera]").selectOption("canon-eos-r1");
     await expect.poll(async () => (await state()).canvasMockup?.id).toBe("canon-eos-r1");
     await expect(mockupCanvas("canon-eos-r1")).toBeVisible();

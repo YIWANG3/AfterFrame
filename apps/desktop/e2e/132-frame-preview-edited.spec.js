@@ -189,8 +189,6 @@ async function addLogo() {
   await ctx.window.locator(`[data-my-logo="${logo.id}"] > button`).first().click();
   const mine = async () => (await state()).layers.filter((l) => l.logoRef?.source === "personal").map((l) => l.logoRef.color);
   await expect.poll(async () => (await mine()).length, { timeout: 10_000 }).toBe(1);
-  // Its colour is the layout's, by what is behind it once that is read.
-  await rendered();
   return (await mine())[0];
 }
 
@@ -605,12 +603,10 @@ test.describe("under a LUT", () => {
       await expect.poll(async () => (await modelText())?.fillColor).toBe("#1a1a1a"); // on white
       await ctx.window.locator('[data-bg-mode="blur"]').click();
       await expect.poll(async () => (await state()).canvasBg?.mode, { timeout: 10_000 }).toBe("blur");
-      await rendered(); // the colours are laid out once what is behind them is read
       const bar = (await modelText()).fillColor;
       const logoColor = await addLogo();
       await ctx.window.evaluate(() => window.__afterframeTest.applyFramePreset("blur-card"));
       await expect.poll(async () => (await state()).canvasPad?.top).toBeGreaterThan(0.01);
-      await rendered();
       const texts = [...new Set((await frameTexts()).map((l) => l.fillColor))];
       const marks = (await state()).layers.filter((l) => l.fromPreset && l.logoRef).map((l) => l.logoRef.color);
       return { bar, logo: logoColor, texts, marks };
@@ -636,7 +632,6 @@ test.describe("under a LUT", () => {
     }, cellOf("Invert"));
     await expect.poll(async () => (await state()).canvasBg?.mode).toBe("blur");
     expect((await lutState()).lut.name).toBe("Invert");
-    await rendered(); // the colours are laid out once what is behind them is read
     expect([...new Set((await frameTexts()).map((l) => l.fillColor))]).toEqual(["#141414"]);
   });
 

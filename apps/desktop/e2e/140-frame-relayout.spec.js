@@ -5,7 +5,9 @@
 // a colour, where one was dragged along the bar) and what is the user's own on the
 // artboard stay, and each of those is a step that one undo takes back. Another template
 // keeps the user's own and not what was changed of the one before; Clear keeps the user's
-// own too. A template's text goes by where it is laid out: dark on a white margin.
+// own too. A template put on fits the view, the same one again too; an undo or redo across
+// another lets go of what was selected of it; words still waiting are a step before it. A
+// template's text goes by where it is laid out: dark on a white margin.
 //
 // A save is of what the edit is drawn with: it waits for a logo, a font or the pixels a
 // colour is read from that are on their way, up to 10 seconds, and then writes them. One
@@ -61,6 +63,7 @@ const myLogo = () => window().locator(`[data-my-logo="${mine.id}"] > button`).fi
 const template = (id) => window().locator(`[data-frame-template="${id}"] > button`);
 const reset = () => window().getByRole("button", { name: "Reset", exact: true });
 const soft = () => window().getByRole("slider", { name: "Soft", exact: true });
+const position = () => window().getByRole("slider", { name: "Position", exact: true });
 const editable = () => window().locator('[contenteditable="plaintext-only"]');
 // A text as it is drawn on the stage, or edited there.
 const textBox = (id) => window().locator(`[data-editor-layer-wrapper="${id}"] > div`).first();
@@ -350,8 +353,16 @@ test("a crop, a turn, a mirror, a ratio, the margins and another camera lay the 
   // The words are a step as the colour is picked; the colour, still waiting for what
   // comes next, is one step with the drag that comes next (as on main).
   await expect.poll(async () => (await state()).historyIndex).toBe(applied + 2);
-  const logoNow = boxOf(await rendered(), "logo");
+  const dragged = await rendered();
+  const logoNow = boxOf(dragged, "logo");
   expect(logoNow.x).toBeLessThan(logoWas.x - 0.02);
+  // Where it is drawn along the bar: so far from the right of the EXIF line, which is
+  // pinned right with the logo's inset, in R (the photo's short side).
+  const right = (box) => box.x + box.w;
+  const gapOf = (s) => ((right(boxOf(s, "exif")) - right(boxOf(s, "logo"))) * s.outputRect.width)
+    / Math.min(s.outputContentRect.width, s.outputContentRect.height);
+  const gap = gapOf(dragged);
+  expect(gap).toBeGreaterThan(0);
   const { overrides } = frameIn(await documentNow());
   expect(Object.keys(overrides).sort()).toEqual(["logo", "model"]);
   expect(overrides.model.text).toBe("My R6");
@@ -382,6 +393,7 @@ test("a crop, a turn, a mirror, a ratio, the margins and another camera lay the 
     expect(boardIn(doc).size.pad, label).toEqual(kept.pad);
     expect(boardIn(doc).fill, label).toEqual(boardIn(framed).fill);
     expect(layerOf(s, "frame/model"), label).toMatchObject({ text: "My R6", fillColor: RED });
+    expect(gapOf(s), `${label}: the logo along the bar`).toBeCloseTo(gap, 2);
     expectInTheMargins(s, label);
     return s;
   };
@@ -504,6 +516,56 @@ test("another template keeps the user's own, not what was changed of the one bef
   expect(boardIn(next).size.aspect).toBeNull();
 });
 
+// ── 2, continued: what a template put on does besides ─────────────────────────
+
+test("a template put on fits the view, the same one too; an undo or redo across another lets go of its elements; words still waiting are a step before it", async () => {
+  test.setTimeout(90_000);
+  await open(photos.framed);
+  await step(() => call("applyFramePreset", "bar-full"));
+
+  // Zoomed in, and the same template again: the artboard is the same shape, and the view
+  // is fitted all the same.
+  const { outputRect: fitted } = await rendered();
+  const at = await viewport().boundingBox();
+  await window().mouse.move(at.x + fitted.x + fitted.width / 2, at.y + fitted.y + fitted.height / 2);
+  for (let i = 0; i < 3; i++) await window().mouse.wheel(0, -120);
+  await expect.poll(async () => (await state()).outputRect.width / fitted.width).toBeGreaterThan(1.2);
+  await template("bar-full").click();
+  await expect.poll(async () => {
+    const { outputRect: r } = await state();
+    return Math.max(...["x", "y", "width", "height"].map((key) => Math.abs(r[key] - fitted[key])));
+  }, { message: "fitted" }).toBeLessThan(1);
+
+  // Another template, its camera's name selected, and the step undone: the same id is
+  // the other template's line, so nothing stays selected. Redone, the same.
+  const before = await documentNow();
+  await step(() => template("bar-id").click());
+  const other = await documentNow();
+  for (const [move, doc] of [["undo", before], ["redo", other]]) {
+    await call("selectLayers", ["frame/model"]);
+    await expect.poll(async () => (await state()).selectedIds).toEqual(["frame/model"]);
+    await call(move);
+    await rendered();
+    expect(frameIn(await documentNow()).component, move).toBe(frameIn(doc).component);
+    expect((await state()).selectedIds, move).toEqual([]);
+  }
+
+  // Words typed, and another template at once: the words are a step of their own first,
+  // and one undo takes the template away and leaves them.
+  await call("selectLayers", ["frame/model"]);
+  await expect.poll(async () => (await state()).selectedIds).toEqual(["frame/model"]);
+  const { historyIndex } = await rendered();
+  await window().locator('[data-editor-section="Content"] textarea').fill("Typed");
+  await template("bar-full").click();
+  await expect.poll(async () => (await state()).historyIndex).toBe(historyIndex + 2);
+  await rendered();
+  await call("undo");
+  await rendered();
+  const typed = frameIn(await documentNow());
+  expect([typed.component, typed.overrides]).toEqual([frameIn(other).component, { model: { text: "Typed" } }]);
+  expect(layerOf(await state(), "frame/model").text).toBe("Typed");
+});
+
 // ── 3. A line emptied and written again ─────────────────────────────────────
 
 test("a line of the template emptied and written again is that line, the one under it as it was", async () => {
@@ -559,6 +621,12 @@ test("a template's text over the photo goes by where it is laid out: in a white 
   if (logo) expect(middle(logo).y).toBeCloseTo(0.86, 1);
   // On the template's black.
   expect(await inkOf("frame/exif"), "light on black").toBeGreaterThan(0.7);
+  // What is saved has the margins the preview has.
+  const saved = path.join(tmp, "with-a-margin.jpg");
+  await call("saveAs", saved);
+  const { width, height } = await sharp(fs.readFileSync(saved)).metadata();
+  expect(Math.abs(height - (width * s.outputRect.height) / s.outputRect.width), `${width}×${height}`).toBeLessThanOrEqual(1);
+  await dismissToasts();
 
   await window().locator('[data-bg-color="#ffffff"]').click();
   await expect.poll(async () => (await state()).canvasBg?.color).toBe("#ffffff");
@@ -650,6 +718,15 @@ test("the Text tool's Reset leaves the frame and the depth; the Frame tool's tak
   if (hasDepth) {
     await call("loadTestDepth", ramp);
     await expect(soft()).toBeVisible();
+    // A text on the artboard around the photo goes behind nothing: it has no place in
+    // the depth. The photo's has.
+    const { artboardLayers, attachedLayers } = await state();
+    for (const [id, count] of [[artboardLayers.find(({ kind }) => kind === "own").id, 0], [attachedLayers[0], 1]]) {
+      await call("selectLayers", [id]);
+      await expect.poll(async () => (await state()).selectedIds).toEqual([id]);
+      await expect(soft()).toBeVisible();
+      await expect(position()).toHaveCount(count);
+    }
   }
   const before = await documentNow();
   expect(photoIn(before).children).toHaveLength(1);
@@ -712,7 +789,10 @@ test.describe("a save and a camera logo on its way", () => {
 
     const round = await cameraLogo();
     expect(round.aspect).toBeCloseTo(1, 1);
-    expect(await darkAt(photo, round.box), "the round logo, dark on the white bar").toBe(true);
+    // The round logo, dark on the white bar: a circle of r 0.45 is about 0.64 of its box.
+    const { dark } = await shadesIn(photo, round.box);
+    expect(dark, "the round logo, dark on the white bar").toBeGreaterThan(0.5);
+    expect(dark, "the round logo, dark on the white bar").toBeLessThan(0.75);
     await expect(notReady()).toHaveCount(0);
   });
 
@@ -744,6 +824,8 @@ test.describe("a save and a camera logo on its way", () => {
     await expect.poll(async () => (await cameraLogo())?.aspect ?? 0, { timeout: 20_000 }).toBeCloseTo(4, 0);
     await call("undo"); // the margin: the round logo is where it was written, for what follows
     await expect.poll(async () => (await state()).canvasPad).toEqual(pad);
+    // The wide one drawn, the round one written: something new to overwrite with.
+    await expect(overwriteButton()).toBeEnabled();
     await dismissToasts();
   });
 
@@ -755,6 +837,8 @@ test.describe("a save and a camera logo on its way", () => {
       await expect.poll(async () => (await cameraLogo())?.aspect ?? 0).toBeCloseTo(1, 1);
       return (await cameraLogo()).box;
     })();
+    // Drawn as it was written: nothing new.
+    await expect(overwriteButton()).toBeDisabled();
     await call("waitForRender");
     expect(await darkAt(photo, roundBox)).toBe(true);
     const before = fs.readFileSync(photo);
