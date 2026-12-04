@@ -27,6 +27,14 @@ async function openPhoto(page, index = 0) {
   await page.waitForTimeout(250);
 }
 
+// Back, with so many layers open over the gallery: the entry in the history
+// comes a few milliseconds after the layer does, too soon for a person to be
+// before it, not for a spec.
+async function goBack(page, layers) {
+  await expect.poll(() => page.evaluate(() => window.history.state?.afterframeLayers || 0)).toBe(layers);
+  await page.goBack();
+}
+
 const title = (page) => lightbox(page).locator("[data-lightbox-control]").first();
 const scale = (page) => viewport(page).locator("img").first().evaluate((img) => {
   const match = /scale\(([\d.]+)\)/.exec(img.style.transform);
@@ -79,7 +87,7 @@ test.describe("a phone", () => {
 
     await page.getByTestId("drawer-open").tap();
     await expect(drawer(page)).toBeVisible();
-    await page.goBack();
+    await goBack(page, 1);
     await expect(drawer(page)).toBeHidden();
     await expect(page.getByTestId("gallery-title")).toHaveText("Rated");
   });
@@ -119,7 +127,7 @@ test.describe("a phone", () => {
 
     // The phone's own Back as well, and it does not leave the page.
     await openPhoto(page, 1);
-    await page.goBack();
+    await goBack(page, 1);
     await expect(lightbox(page)).toHaveCount(0);
     expect(page.url()).toContain("web.html");
     await expect(cards(page).first()).toBeVisible();
@@ -243,10 +251,10 @@ test.describe("a tablet held sideways", () => {
     await openPhoto(page);
     await lightbox(page).getByRole("button", { name: /^Edit/ }).tap();
     await expect(page.getByRole("button", { name: "Crop" }).first()).toBeVisible();
-    await page.goBack();
+    await goBack(page, 2);
     await expect(page.getByRole("button", { name: "Crop" })).toHaveCount(0);
     await expect(lightbox(page)).toBeVisible();
-    await page.goBack();
+    await goBack(page, 1);
     await expect(lightbox(page)).toHaveCount(0);
     await expect(cards(page).first()).toBeVisible();
   });
@@ -261,7 +269,7 @@ test.describe("a tablet held sideways", () => {
     await page.setViewportSize({ width: 820, height: 1180 });
     await expect(page.getByTestId("drawer-open")).toHaveAttribute("aria-expanded", "false");
     await openPhoto(page);
-    await page.goBack();
+    await goBack(page, 1);
     await expect(lightbox(page)).toHaveCount(0);
     await expect(cards(page).first()).toBeVisible();
   });

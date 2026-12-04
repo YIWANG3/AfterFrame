@@ -1,4 +1,4 @@
-// Small screens and fingers, for the try page (phoneLayoutOn.js). Anywhere else
+// Small screens and fingers, for the try page (web.html says so). Anywhere else
 // (the desktop app, the site's demos) every answer is false and nothing is
 // listened to.
 //
