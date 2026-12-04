@@ -59,11 +59,14 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   let problems = []; // [{ code, path }]
   let copied = []; // [{ layer, node, onBoard }]; the node of one on the photo there is, or null
   let kept = 0; // how many blobs the last pruning left
+  // What a drag took off the photo onto the artboard while it is open, which goes back
+  // onto it if it is dragged back: no document's, and another photo's is nothing of it.
+  const fromPhoto = new Map();
 
   const blankOf = (photo) => docFromLegacy({ editorState: BASE_STATE, layers: [] }, { ...photo, blobs, env: env() });
 
   function begin(photo) {
-    transition = createTransition({ s1: photo.s1, blobs, env });
+    transition = createTransition({ s1: photo.s1, blobs, env, fromPhoto });
     aspect = photo === NO_PHOTO ? null : photo.s1.w / photo.s1.h;
     blank = blankOf(photo);
   }
@@ -223,6 +226,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
       baseline = null;
       problems = [];
       copied = copied.map(({ layer, onBoard }) => ({ layer, node: null, onBoard })); // another photo gets the numbers
+      fromPhoto.clear();
       begin(NO_PHOTO);
       live = { doc: blank, transition };
       setSteps([], -1);

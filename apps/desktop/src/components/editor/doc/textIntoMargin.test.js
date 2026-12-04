@@ -1,0 +1,313 @@
+// A text, a sticker or handwriting dragged off the photo into a margin, and back onto it
+// (docs/edit-document.md, 13.3 item 8): whose it is, the photo's or the artboard's, and
+// that there and back in one drag is no step.
+
+import { describe, expect, it } from "vitest";
+import { docEquals } from "../../../../shared/editDocument.mjs";
+import { BASE_STATE } from "../state/editorStateModel";
+import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
+import { photoOf } from "./commands";
+import { componentFromBuiltin } from "./components";
+import { placedOf } from "./frameCommands";
+import { createEditHistory } from "./editHistory";
+import { EXIF, envOf } from "./testing/todaysFrame";
+
+const S1 = { w: 6000, h: 4000 }; // 3:2: the photo is 1.5 R wide and 1 R high
+const ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
+
+function opened({ template = "bar-full", pad = null, env = ENV } = {}) {
+  let view = { zoom: 1 };
+  const h = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => env });
+  h.setPhoto({ s1: S1, source: { assetId: 1, path: "/a.jpg" } });
+  h.setBaseline(BASE_STATE);
+  h.record(BASE_STATE);
+  if (template) h.applyTemplate(componentFromBuiltin({ id: template }), { exif: EXIF["Canon R5"] });
+  if (pad) h.record({ ...h.state, canvas: { ...h.state.canvas, pad: { ...h.state.canvas.pad, ...pad } } });
+  return h;
+}
+const text = (id, more) => createDefaultLayer({ id, text: "Text", x: 0.5, y: 0.5, fontSize: 40, fillColor: "#e04030", ...more });
+const sticker = (id, more) => createStickerLayer(
+  { stickerPath: `data:image/png;base64,${id}`, naturalWidth: 900, naturalHeight: 300, sourceLabel: "c" }, { id, x: 0.5, y: 0.5, scale: 0.1, ...more },
+);
+const added = (h, ...layers) => h.commitLayers([...h.layers, ...layers]);
+const layerOf = (h, id) => h.layers.find((layer) => layer.id === id);
+// As a drag has it: the layer elsewhere, live; and let go of.
+const drag = (h, id, at) => h.applyLayers(h.layers.map((layer) => (layer.id === id ? { ...layer, ...at } : layer)));
+const dropped = (h, id, at) => {
+  drag(h, id, at);
+  h.commitCurrent();
+};
+const attachedOf = (h, id) => photoOf(h.live.doc).children.find((node) => node.id === id);
+const placedIn = (h, id) => placedOf(h.live.doc).find((node) => node.id === id);
+const whose = (h, id) => (attachedOf(h, id) ? "photo" : placedIn(h, id) ? "board" : null);
+
+// Half the height of `text` above, in heights of the photo: 40 / 1920 of its width, 1.2 lines.
+const HALF = (40 * 1.2 / 1920) * 1.5 / 2;
+
+describe("a photo's text dragged towards a margin", () => {
+  it("is the photo's while any of it is on the photo, though its middle is not", () => {
+    const h = opened();
+    added(h, text("t"));
+    dropped(h, "t", { y: 1 + 0.9 * HALF });
+    expect(whose(h, "t")).toBe("photo");
+    expect(layerOf(h, "t").y).toBe(1 + 0.9 * HALF);
+  });
+
+  it("is the artboard's once none of it is: pinned where it is, as large, in front, as one step an undo takes back", () => {
+    const h = opened();
+    added(h, text("t", { zPosition: 0.4, rotation: 8 }));
+    const { index, live: { doc } } = h;
+    const was = layerOf(h, "t");
+    // How far down it reaches from its middle, turned: "Text" is 4 × 0.53 em wide.
+    const turn = (8 * Math.PI) / 180;
+    const reach = ((4 * 0.53 * 40) / 1920) * 1.5 / 2 * Math.sin(turn) + HALF * Math.cos(turn);
+    dropped(h, "t", { y: 1 + 1.1 * reach });
+    expect(whose(h, "t")).toBe("board");
+    expect(h.index).toBe(index + 1);
+    const node = placedIn(h, "t");
+    expect(node.place.of).toBe("parent");
+    expect(node.fontSize).toBeCloseTo(40 * 1.5, 9); // in R / 1920, and the photo is 1.5 R wide
+    expect(node.occlusion).toBeUndefined();
+    expect([node.autoColor, node.fillColor, node.rotation]).toEqual([false, "#e04030", 8]);
+    // Where it was let go of, and as it was but for its depth.
+    const now = layerOf(h, "t");
+    expect(now.y).toBeCloseTo(1 + 1.1 * reach, 12);
+    expect(now.x).toBeCloseTo(0.5, 12);
+    expect(now.fontSize).toBeCloseTo(40, 9);
+    expect(now.zPosition).toBe(1);
+    expect(h.layers.at(-1).id).toBe("t");
+    h.undo();
+    expect(h.live.doc).toBe(doc);
+    expect(layerOf(h, "t")).toBe(was);
+    h.redo();
+    expect(h.live.doc).toBe(h.steps[index + 1].doc);
+  });
+
+  // Turned at about 45° just past the photo's bottom-left corner, its long side along the
+  // corner's diagonal: off the photo by its corners, though the box around it is not.
+  it.each([40, 45, 50])("at %s° goes by the corners of what is drawn, not the box around it", (rotation) => {
+    const h = opened({ template: null, pad: { top: 0.3, right: 0.3, bottom: 0.3, left: 0.3 } });
+    const words = "Text text text text";
+    added(h, text("t", { text: words }));
+    const { box } = h.layoutOf(h.live.doc).photo;
+    // In R: 0.53 em a character, 1.2 lines, at 40 × 1.5 / 1920.
+    const em = (40 * 1.5) / 1920;
+    const [a, b] = [(words.length * 0.53 * em) / 2, (1.2 * em) / 2];
+    const turn = (rotation * Math.PI) / 180;
+    const [u, v] = [[Math.cos(turn), Math.sin(turn)], [-Math.sin(turn), Math.cos(turn)]];
+    const corner = [box.x, box.y + box.h];
+    const away = [-Math.SQRT1_2, Math.SQRT1_2];
+    // Off the corner along its diagonal, as far as its own side is from its middle.
+    const reach = b / Math.cos(((rotation - 45) * Math.PI) / 180);
+    const centreAt = (k) => corner.map((at, i) => at + k * reach * away[i]);
+    const asLayer = ([x, y]) => ({ x: (x - box.x) / box.w, y: (y - box.y) / box.h });
+    const corners = (c) => [[1, 1], [1, -1], [-1, -1], [-1, 1]].map(([i, j]) => [0, 1].map((k) => c[k] + i * a * u[k] + j * b * v[k]));
+    const off = centreAt(1.15);
+    // The box around it has the photo's corner in it.
+    const xs = corners(off).map(([x]) => x);
+    const ys = corners(off).map(([, y]) => y);
+    expect(Math.max(...xs) > box.x && Math.min(...ys) < box.y + box.h).toBe(true);
+    dropped(h, "t", { ...asLayer(centreAt(0.85)), rotation });
+    expect(whose(h, "t")).toBe("photo");
+    dropped(h, "t", { ...asLayer(off), rotation });
+    expect(whose(h, "t")).toBe("board");
+  });
+
+  it("by its words as they are drawn: in capitals, wider than they are typed", () => {
+    // A capital twice as wide as a small letter.
+    const measure = (words, { fontPx }) => [...(words || " ")].reduce((sum, char) => sum + fontPx * (char === char.toLowerCase() ? 0.4 : 0.8), 0);
+    const h = opened({ template: null, pad: { right: 0.5 }, env: { ...ENV, measure } });
+    added(h, text("t", { text: "abcd", textCase: "upper" }));
+    // Its left edge as typed, and as drawn, in widths of the photo.
+    const wide = (4 * 0.8 * 40) / 1920;
+    const narrow = (4 * 0.4 * 40) / 1920;
+    dropped(h, "t", { x: 1 + (narrow + wide) / 4 });
+    expect(whose(h, "t")).toBe("photo");
+    dropped(h, "t", { x: 1 + wide / 2 + 0.01 });
+    expect(whose(h, "t")).toBe("board");
+  });
+
+  it("is not taken off it by a write that does not move it, though all of it is in a margin", () => {
+    const h = opened();
+    added(h, text("o"));
+    // Put there, and not yet a step when another is dragged: a new one is the photo's.
+    h.applyLayers([...h.layers, text("t", { y: 1.08 })]);
+    drag(h, "o", { x: 0.4 });
+    h.commitCurrent();
+    expect(whose(h, "t")).toBe("photo");
+    h.commitLayers(h.layers.map((layer) => (layer.id === "t" ? { ...layer, fillColor: "#3060e0" } : layer)));
+    expect(whose(h, "t")).toBe("photo");
+  });
+
+  it("goes nowhere without margins, with a template or without one", () => {
+    for (const template of [null, "overlay-exif"]) {
+      const h = opened({ template });
+      added(h, text("t"));
+      dropped(h, "t", { x: 1.6, y: 1.7 });
+      expect(whose(h, "t")).toBe("photo");
+    }
+  });
+
+  it("goes as a sticker or handwriting does, and is put back on the photo as it was", () => {
+    const h = opened();
+    const handwriting = { ...sticker("hw"), handwriting: { rawPath: "/h/raw.png", text: "hi", fill: "#336699" } };
+    added(h, sticker("s"), handwriting);
+    const before = photoOf(h.live.doc).children;
+    for (const id of ["s", "hw"]) {
+      dropped(h, id, { y: 1.08 });
+      expect(whose(h, id)).toBe("board");
+      expect(placedIn(h, id).type).toBe("image");
+    }
+    expect(placedIn(h, "hw").generation).toEqual(attachedOfDoc(before, "hw").generation);
+    expect(placedIn(h, "hw").pixels).toEqual(attachedOfDoc(before, "hw").pixels);
+    expect(layerOf(h, "hw").stickerPath).toBe(handwriting.stickerPath);
+    for (const id of ["s", "hw"]) dropped(h, id, { y: 0.5 });
+    expect(photoOf(h.live.doc).children.map(({ id }) => id)).toEqual(["s", "hw"]);
+    expect(layerOf(h, "hw").handwriting).toEqual(handwriting.handwriting);
+  });
+
+  it("but not as words bound to the photo's data, a camera's logo, a wash or a template's element", () => {
+    const h = opened();
+    const logo = sticker("logo", { logoRef: { variant: "wordmark", kind: null, strict: false, color: "#141414", scope: "brand" } });
+    added(h, text("bound", { text: "Canon EOS R5", tokenSource: { content: "{camera_model}" } }), logo, createOverlayLayer({ id: "wash", sourceLabel: "w", edge: "left", coverage: 0.4 }));
+    for (const id of ["bound", "logo"]) {
+      dropped(h, id, { y: 1.08 });
+      expect(whose(h, id)).toBe("photo");
+    }
+    dropped(h, "frame/model", { x: 0.5, y: 0.5 });
+    expect(whose(h, "frame/model")).toBe(null);
+    expect(layerOf(h, "frame/model")).toMatchObject({ x: 0.5, y: 0.5 });
+    expect(whose(h, "wash")).toBe("photo");
+  });
+});
+
+const attachedOfDoc = (children, id) => children.find((node) => node.id === id);
+
+// One the drag took into a margin of 0.3 below the photo, that the margin, made 0.05,
+// has taken onto the photo: pinned to the artboard's bottom, it is wholly on the photo now.
+function overPhoto() {
+  const h = opened({ template: null, pad: { bottom: 0.3 } });
+  added(h, text("o", { x: 0.2 }), text("t"));
+  dropped(h, "t", { y: 1.15 });
+  expect(whose(h, "t")).toBe("board");
+  h.record({ ...h.state, canvas: { ...h.state.canvas, pad: { ...h.state.canvas.pad, bottom: 0.05 } } });
+  expect(layerOf(h, "t").y).toBeCloseTo(0.9, 9);
+  return h;
+}
+
+describe("a text the drag took into the margin, dragged back", () => {
+  it("is the photo's again once all of it is on the photo, as deep as it was", () => {
+    const h = opened();
+    added(h, text("t", { zPosition: 0.4 }));
+    dropped(h, "t", { y: 1.08 });
+    expect(placedIn(h, "t").occlusion).toBeUndefined();
+    dropped(h, "t", { y: 1 - 0.9 * HALF });
+    expect(whose(h, "t")).toBe("board");
+    dropped(h, "t", { y: 0.5 });
+    expect(whose(h, "t")).toBe("photo");
+    expect(attachedOf(h, "t").occlusion).toMatchObject({ z: 0.4 });
+    expect(layerOf(h, "t")).toMatchObject({ y: 0.5, zPosition: 0.4, fillColor: "#e04030" });
+  });
+
+  it("but one the user put on the artboard stays there", () => {
+    const h = opened();
+    h.commitLayers([...h.layers, text("own", { y: 1.08 })], { onBoard: ["own"] });
+    dropped(h, "own", { y: 0.5 });
+    expect(whose(h, "own")).toBe("board");
+  });
+
+  it("but not by a write that moves neither it nor anything of it", () => {
+    const h = overPhoto();
+    expect(whose(h, "t")).toBe("board");
+    h.commitLayers(h.layers.map((layer) => (layer.id === "o" ? { ...layer, x: 0.4 } : layer)));
+    h.commitLayers(h.layers.map((layer) => (layer.id === "t" ? { ...layer, fillColor: "#3060e0" } : layer)));
+    expect(whose(h, "t")).toBe("board");
+  });
+
+  it("and one of another opening of the photo stays there too", () => {
+    const h = opened();
+    added(h, text("t"));
+    dropped(h, "t", { y: 1.08 });
+    h.end();
+    h.setPhoto({ s1: S1, source: { assetId: 1, path: "/a.jpg" } });
+    h.setBaseline(BASE_STATE);
+    h.record(BASE_STATE);
+    h.applyTemplate(componentFromBuiltin({ id: "bar-full" }), { exif: EXIF["Canon R5"] });
+    h.commitLayers([...h.layers, text("t", { y: 1.08 })], { onBoard: ["t"] });
+    dropped(h, "t", { y: 0.5 });
+    expect(whose(h, "t")).toBe("board");
+  });
+});
+
+describe("there and back in one drag", () => {
+  const straightened = () => {
+    const h = opened();
+    h.record({ ...h.state, freeAngle: 7, crop: { cx: 0.47, cy: 0.51, w: 0.6, h: 0.6 } });
+    return h;
+  };
+
+  it.each([[0, 17], [11, 23.3], [-12.5, 31.7], [33, 40.2]])("is no step, at %s° and %s", (rotation, fontSize) => {
+    const h = straightened();
+    added(h, text("a"), text("t", { x: 0.437, y: 0.513, fontSize, rotation, tracking: 0.013 }), text("b"));
+    const { index, live: { doc } } = h;
+    const { x, y } = layerOf(h, "t");
+    for (let i = 1; i < 9; i += 1) drag(h, "t", { x: x + i * 0.013, y: y + i * 0.08 });
+    expect(whose(h, "t")).toBe("board");
+    for (let i = 8; i >= 0; i -= 1) drag(h, "t", { x: x + i * 0.013, y: y + i * 0.08 });
+    h.commitCurrent();
+    expect(h.index).toBe(index);
+    expect(docEquals(h.live.doc, doc)).toBe(true);
+    photoOf(doc).children.forEach((node, i) => expect(photoOf(h.live.doc).children[i]).toBe(node));
+  });
+
+  it("puts it back behind the subject as it was, and among the others where it was", () => {
+    const h = opened();
+    added(h, text("a"), text("t", { zPosition: 0.4 }), text("b"));
+    const { children } = photoOf(h.live.doc);
+    for (const y of [0.7, 1.06, 1.09, 0.8, 0.5]) drag(h, "t", { y });
+    h.commitCurrent();
+    expect(photoOf(h.live.doc).children.map(({ id }) => id)).toEqual(["a", "t", "b"]);
+    expect(photoOf(h.live.doc).children).toEqual(children);
+  });
+
+  it("from the artboard where the margins put it over the photo, a little and back, is no step", () => {
+    const h = overPhoto();
+    const { index, live: { doc } } = h;
+    const { y } = layerOf(h, "t");
+    drag(h, "t", { y: y - 0.02 });
+    expect(whose(h, "t")).toBe("photo");
+    drag(h, "t", { y });
+    h.commitCurrent();
+    expect(h.index).toBe(index);
+    expect(placedIn(h, "t")).toBe(placedOf(doc).find(({ id }) => id === "t"));
+  });
+
+  it("from the artboard puts it back above the one it was above", () => {
+    const h = opened();
+    added(h, text("t"));
+    dropped(h, "t", { y: 1.08 });
+    h.commitLayers([...h.layers, text("own", { x: 0.2, y: 1.08 })], { onBoard: ["own"] });
+    h.commitLayers([...h.layers.filter(({ id }) => id !== "t"), layerOf(h, "t")]);
+    const { index, live: { doc } } = h;
+    expect(placedOf(doc).map(({ id }) => id)).toEqual(["own", "t"]);
+    for (const y of [1.0, 0.6, 0.5, 0.9, 1.08]) drag(h, "t", { y });
+    h.commitCurrent();
+    expect(h.index).toBe(index);
+    expect(placedOf(h.live.doc)).toEqual(placedOf(doc));
+  });
+
+  it("from the artboard is no step either, and its node is the artboard's own where it was among the others", () => {
+    const h = opened();
+    added(h, text("t"));
+    dropped(h, "t", { y: 1.08 });
+    h.commitLayers([...h.layers, text("own", { x: 0.2, y: 1.08 })], { onBoard: ["own"] });
+    const { index, live: { doc } } = h;
+    const order = placedOf(doc).map(({ id }) => id);
+    expect(order).toEqual(["t", "own"]);
+    for (const y of [1.0, 0.6, 0.5, 0.9, 1.08]) drag(h, "t", { y });
+    h.commitCurrent();
+    expect(h.index).toBe(index);
+    expect(placedOf(h.live.doc).map(({ id }) => id)).toEqual(order);
+    expect(placedIn(h, "t")).toBe(placedOf(doc)[0]);
+  });
+});

@@ -13,12 +13,12 @@
 import { valueEquals, walkNodes } from "../../../../shared/editDocument.mjs";
 import { makeFrames } from "../../../../shared/editGeometry.mjs";
 import { isOverlayLayer } from "../layerStack";
-import { elementFields, layersOnBoard, placedFields } from "./boardLayers";
+import { apart, elementFields, layersOnBoard, placedFields, quadOfBox, quadOfLayer, within } from "./boardLayers";
 import { boardOf, photoOf, removeNode, sameItems, setBoardChildren, setNodeFields } from "./commands";
 import { addPlaced, componentOf, frameOf, orderPlaced, placedOf, replaceOnBoard, setHidden, setOverride } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import { FRAME_ID, withOwnIds } from "./legacy";
-import { boardOf as boardBox, placedFromLegacy } from "./legacyLayers";
+import { boardOf as boardBox, isOnPhoto, placedFromLegacy } from "./legacyLayers";
 
 // As many as a gesture goes back and forth between: the live document, the head, and the
 // live one with the head's own of something.
@@ -31,6 +31,11 @@ const NO_IDS = new Set();
 // Under a symbol, a copy of the layer ({ ...layer }) has it too, and neither JSON nor a
 // comparison of values (valueEquals) sees it.
 const TEMPLATES = Symbol("templates");
+// A text of the user's whose colour was picked (no `autoColor`), on its layer as TEMPLATES
+// is: a copy of it keeps that colour wherever it is pasted, as the text does (F5).
+const PICKED = Symbol("picked");
+// Pictures that are a camera's logo or the user's.
+const LOGOS = ["brand-logo", "personal-logo"];
 // What an element's id is, and its key.
 const ELEMENT = `${FRAME_ID}/`;
 const isElementId = (id) => typeof id === "string" && id.startsWith(ELEMENT);
@@ -42,7 +47,7 @@ const idsOf = (items) => items.map(({ id }) => id);
 
 // The same, but for the last digits, which a number loses on its way to the artboard and
 // back. One that is left out is the same as none.
-function near(a, b) {
+export function near(a, b) {
   if (typeof a === "number" && typeof b === "number") return Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b));
   if (!a || !b || typeof a !== "object" || typeof b !== "object") return valueEquals(a ?? null, b ?? null);
   return Object.keys({ ...a, ...b }).every((key) => near(a[key], b[key]));
@@ -74,8 +79,11 @@ const SAID_BY = {
  *   env: () => resolveArtboard's, as it is now. Its data (exif, profile, label, renditions)
  *     is another object when it is otherwise
  *   layOut: (doc, env) => resolveArtboard's, or with more to it (`colors`)
+ *   fromPhoto: Map, id → how deep it was (`occlusion.z`, 1 for in front), of what a drag
+ *     took off the photo onto the artboard while the photo is open. Kept up to date by
+ *     transition.js; it is not the document's (docs/edit-document.md, 13.3 item 8)
  */
-export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard }) {
+export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fromPhoto = new Map() }) {
   const framesOf = (doc) => makeFrames(photoOf(doc).geometry, { s1 });
 
   // ── Laying out ──────────────────────────────────────────────────────────────
@@ -121,7 +129,7 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard }) 
   const lastById = new Map(); // id → the layer it was read as last
   function sameLayer(layer) {
     const last = lastById.get(layer.id);
-    if (last && valueEquals(last, layer)) return last;
+    if (last && valueEquals(last, layer) && last[PICKED] === layer[PICKED]) return last;
     lastById.set(layer.id, layer);
     return layer;
   }
@@ -129,6 +137,8 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard }) 
   let reads = []; // { onPhoto, onBoard }, the last few, the newest first
   function readAnew(doc, layout) {
     const { onPhoto, onBoard } = layersOnBoard(doc, framesOf(doc), layout, blobs);
+    const picked = new Set(idsOf(placedOf(doc).filter((node) => node.type === "text" && node.autoColor === false)));
+    for (const layer of onBoard) if (picked.has(layer.id)) layer[PICKED] = true;
     const made = { onPhoto: onPhoto.map(sameLayer), onBoard: onBoard.map(sameLayer) };
     const isSame = (read) => ["onPhoto", "onBoard"].every((part) => sameItems(read[part], made[part]) === read[part]);
     const found = reads.find(isSame) ?? made;
@@ -178,6 +188,58 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard }) 
       if (has(photoOf(at).children)) return false;
     }
     return onBoard.has(id);
+  }
+
+  // ── Where a layer a drag moves belongs (docs/edit-document.md, 13.3 item 8) ──
+
+  // Texts, stickers and handwriting go between the photo and the artboard. A wash, words
+  // bound to the photo's data and a logo stay where they are, and so do elements.
+  const canMove = (node) => node.type !== "shape" && !node.bind && !LOGOS.includes(node.source?.kind);
+  const atPoint = (seen, layer) => !!seen && near(seen.x, layer.x) && near(seen.y, layer.y);
+
+  /**
+   * Of the layers a tool gives, those a move takes to the other side: id → "board" or
+   * "photo". Only what moved counts, never a crop, a turn or other margins.
+   * @param attachedLayer  (node) → the layer one attached to the photo reads as on it now
+   */
+  function parentsOf(doc, given, head, attachedLayer) {
+    const moves = new Map();
+    const attached = new Map(photoOf(doc).children.map((node) => [node.id, node]));
+    for (const layer of given) {
+      const node = attached.get(layer.id) ?? nodeIn(doc, layer.id);
+      if (!node || isElementId(layer.id) || isOverlayLayer(layer) || !canMove(node)) continue;
+      const isAttached = attached.has(layer.id);
+      const before = isAttached ? attachedLayer(node) : layerIn(doc, layer.id);
+      if (!before || (before.x === layer.x && before.y === layer.y)) continue;
+      const to = parentOf(doc, layer, head, { isAttached, attachedLayer });
+      if (to !== (isAttached ? "photo" : "board")) moves.set(layer.id, to);
+    }
+    return moves;
+  }
+
+  // Where the head has it, it is where the head has it: there and back is no step. Else
+  // one of the photo's is the artboard's once nothing of it is on the photo (by the corners
+  // of what is drawn: a turned one's box around it is larger), and one that came off the
+  // photo while it is open is the photo's again once all of it is on it. Without margins
+  // there is nowhere else to go.
+  function parentOf(doc, layer, head, { isAttached, attachedLayer }) {
+    const { id } = layer;
+    const headsAttached = head && photoOf(head).children.find((node) => node.id === id);
+    const headsPlaced = !headsAttached && head && nodeIn(head, id);
+    const wasAttached = headsAttached ? true : headsPlaced ? false : isAttached;
+    if (headsAttached && atPoint(attachedLayer(headsAttached), layer)) return "photo";
+    if (!wasAttached && !fromPhoto.has(id)) return "board";
+    if (headsPlaced && atPoint(isAttached ? layerIn(head, id) : asHeadsOf(doc, id, head), layer)) return "board";
+    // What has its middle on the photo is not all off it, and what has not is not all on
+    // it: neither needs the artboard laid out, which a drag on a bare photo never is.
+    const isCentreOn = isOnPhoto(layer, framesOf(doc), { hasMargins: true });
+    if (wasAttached === isCentreOn) return wasAttached ? "photo" : "board";
+    const layout = layoutOf(doc);
+    const box = layout.photo?.box;
+    if (!box || !Object.values(layout.pad).some((value) => value > 0)) return wasAttached ? "photo" : "board";
+    const quad = quadOfLayer(layer, contextOf(doc, layout));
+    if (wasAttached) return apart(quad, quadOfBox(box)) ? "board" : "photo";
+    return within(quad, box) ? "photo" : "board";
   }
 
   // ── Writing ─────────────────────────────────────────────────────────────────
@@ -285,13 +347,14 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard }) 
   }
 
   // A text the user puts on the artboard, a pasted copy too, goes by what is behind it until
-  // a colour is picked for it. A copy of an element's layer is a node of the user's own: it
-  // keeps nothing of which template that was of.
-  function add(doc, layer, head) {
+  // a colour is picked for it: a copy of one that has a colour picked has it too, and one a
+  // drag takes off the photo keeps the colour it had there. A copy of an element's layer is
+  // a node of the user's own: it keeps nothing of which template that was of.
+  function add(doc, layer, head, { offPhoto = false } = {}) {
     if (isOverlayLayer(layer)) throw new RangeError("A wash is the photo's");
-    const { [TEMPLATES]: _templates, ...own } = layer;
+    const { [TEMPLATES]: _templates, [PICKED]: picked, ...own } = layer;
     const node = placedFromLegacy(own, framesOf(doc), boardBox(layoutOf(doc)), { measure: env().measure, blobs });
-    return withHeads(addPlaced(doc, node.type === "text" ? { ...node, autoColor: true } : node), layer, head);
+    return withHeads(addPlaced(doc, node.type === "text" ? { ...node, autoColor: !picked && !offPhoto } : node), layer, head);
   }
 
   /**
@@ -305,8 +368,11 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard }) 
    * array of what is read of `doc` now (layerEdits), and one it read before an undo or a
    * redo takes back what that brought. One read with no template on, given once an undo
    * has put the template back, hides every element of it.
+   *
+   * `offPhoto`: the ids of those a drag takes off the photo onto the artboard (parentsOf),
+   * no longer on `doc`'s photo.
    */
-  function write(doc, given, head = null) {
+  function write(doc, given, head = null, { offPhoto = NO_IDS } = {}) {
     const was = new Map(layersOf(doc).map((layer) => [layer.id, layer]));
     const named = given.filter(({ id }) => isElementId(id));
     // Templates have elements by the same keys (model, lens, logo): those of another, which
@@ -339,13 +405,13 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard }) 
     for (const layer of own) {
       const before = was.get(layer.id);
       if (!before) {
-        if (!nodeIn(out, layer.id)) out = add(out, layer, head);
+        if (!nodeIn(out, layer.id)) out = add(out, layer, head, { offPhoto: offPhoto.has(layer.id) });
       } else if (!valueEquals(before, layer)) {
         out = setNodeFields(out, layer.id, placedFields(nodeIn(out, layer.id), before, layer, contextOf(doc, layoutOf(doc))));
         written.push(layer);
       }
     }
-    return inOrder(head ? backToHeads(out, written, { doc, head }) : out, idsOf(own), { doc, was, head });
+    return inOrder(head ? backToHeads(out, written, { doc, head }) : out, idsOf(own), { doc, was, head, offPhoto });
   }
 
   // What was written that is seen where the head has it again is the head's own again.
@@ -362,12 +428,13 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard }) 
   }
 
   // The user's own in the order they are given. One that was not read is again above what
-  // it was above.
-  function inOrder(out, given, { doc, was, head }) {
+  // it was above, and so is one of the head's that a drag took to the photo and back.
+  function inOrder(out, given, { doc, was, head, offPhoto }) {
     const unread = idsOf(placedOf(doc)).filter((id) => !was.has(id));
     const before = [...(head ? idsOf(placedOf(head)) : []), ...idsOf(placedOf(doc))];
-    let order = given.filter((id) => !unread.includes(id));
-    for (const id of unread) {
+    const again = [...unread, ...(head ? idsOf(placedOf(head)).filter((id) => offPhoto.has(id)) : [])];
+    let order = given.filter((id) => !again.includes(id));
+    for (const id of again) {
       const below = before.slice(0, before.indexOf(id)).reverse().find((other) => order.includes(other));
       const at = order.indexOf(below) + 1;
       order = [...order.slice(0, at), id, ...order.slice(at)];
@@ -375,7 +442,7 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard }) 
     return orderPlaced(out, order);
   }
 
-  return { layoutOf, read, owns, write };
+  return { layoutOf, read, owns, parentsOf, write };
 }
 
 const nodeIn = (doc, id) => placedOf(doc).find((node) => node.id === id);

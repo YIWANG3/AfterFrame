@@ -56,5 +56,7 @@ describe("the history over long edits", () => {
     expect(report.atCap).toBeGreaterThan(0);
     expect(report.blobs).toBeGreaterThan(1);
     expect(report.furthest).toBeLessThan(1e-9);
+    // Off the photo into a margin and back onto it, by a drag sure to.
+    expect([report.off, report.on, report.dragged].every((count) => count > 0)).toBe(true);
   });
 });

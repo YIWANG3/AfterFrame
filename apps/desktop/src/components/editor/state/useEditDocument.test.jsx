@@ -10,7 +10,7 @@ import { mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mj
 import { boardOf, featherOf, photoOf } from "../doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "../doc/components";
 import { createEditHistory } from "../doc/editHistory";
-import { frameOf } from "../doc/frameCommands";
+import { frameOf, placedOf } from "../doc/frameCommands";
 import { layoutKey } from "../doc/layout";
 import { EXIF, envOf, savedTemplate, stubbedDocument } from "../doc/testing/todaysFrame";
 import { FRAME_TEMPLATES } from "../frameTemplates";
@@ -305,7 +305,11 @@ function expectSame(plain, at) {
   if (historyIndex !== plain.index || history !== historyRef.current) fail("rendered position");
   for (const layers of [layersRef.current, editor.layers]) if (!valueEquals(layers, plain.layers)) fail("layers");
   for (const state of [editorStateRef.current, editor.editorState]) if (!valueEquals(state, plain.state)) fail("state");
-  if (!valueEquals(editor.layout, plain.layoutOf(plain.live.doc))) fail("layout");
+  // But for its key, which is of its document: the same pixels are named otherwise in each
+  // history (blobStore.js), and a sticker dragged into a margin is on the artboard.
+  const { key: _key, ...laidOut } = editor.layout;
+  const { key: _plainKey, ...asPlain } = plain.layoutOf(plain.live.doc);
+  if (!valueEquals(laidOut, asPlain)) fail("layout");
   if (!valueEquals(editor.geometryRef.current, photoOf(plain.live.doc).geometry)) fail("geometry");
   for (const feather of [editor.depthFeatherRef.current, editor.depthFeather]) if (feather !== plain.feather) fail("softness", `${feather}, expected ${plain.feather}`);
   const { zoom: expected } = plain.getCropView();
@@ -655,6 +659,30 @@ for (const strict of [false, true]) {
       expect(editor.getCopiedOnBoard()).toEqual(new Set(["own"]));
       editor.copyLayers(new Set([TEXT[0].id]));
       expect(editor.getCopiedOnBoard()).toEqual(new Set());
+    });
+
+    // What a drag took off the photo into a margin goes back onto it (docs/edit-document.md,
+    // 13.3 item 8): the session remembers it, whatever is rendered, until another photo.
+    it("remembers what a drag took off the photo, until another photo is open", () => {
+      const dropAt = (y) => (h) => {
+        h.applyLayers((now) => now.map((layer) => ({ ...layer, y })));
+        h.commitCurrent();
+      };
+      const placed = () => placedOf(editor.edit.doc).map(({ id }) => id);
+      const { id } = TEXT[0];
+      run((h) => h.record({ ...BASE_STATE, canvas: { ...BASE_STATE.canvas, pad: { top: 0, right: 0, bottom: 0.3, left: 0 } } }));
+      run((h) => h.commitLayers(() => TEXT));
+      run(dropAt(1.1));
+      expect(placed()).toEqual([id]);
+      mount(strict);
+      run(dropAt(0.5));
+      expect([placed(), photoOf(editor.edit.doc).children.map((node) => node.id)]).toEqual([[], [id]]);
+      run(dropAt(1.1));
+      open();
+      run((h) => h.record({ ...BASE_STATE, canvas: { ...BASE_STATE.canvas, pad: { top: 0, right: 0, bottom: 0.3, left: 0 } } }));
+      run((h) => h.commitLayers(() => [{ ...TEXT[0], y: 1.1 }], { onBoard: [id] }));
+      run(dropAt(0.5));
+      expect(placed()).toEqual([id]);
     });
   });
 
