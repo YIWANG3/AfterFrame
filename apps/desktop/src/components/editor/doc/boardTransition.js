@@ -173,19 +173,33 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard }) 
 
   const contextOf = (doc, layout) => ({ frames: framesOf(doc), layout, measure: env().measure, blobs });
 
-  // The document with the head's own instance, where that is of the same template, and the
-  // head's own nodes: where each of the head's would be seen here, as its photo may be on
-  // another geometry. None of them is laid out by another, so this is one layout for all.
+  // The document with the head's own nodes and, where the template is the same, the head's
+  // changes of its elements: where each of the head's would be seen here, as the photo may
+  // be on another geometry and the camera turned or hidden. The instance keeps this one's
+  // camera and whether it is shown, which size the artboard the user's own are pinned to,
+  // and the user's own do not lay each other out: so this is one layout for all of them.
   function asHeadsIn(doc, head) {
     const frame = frameOf(doc);
     const headFrame = frameOf(head);
     const heads = new Map(placedOf(head).map((node) => [node.id, node]));
     return setBoardChildren(doc, boardOf(doc).children.map((node) => {
       if (node !== frame) return heads.get(node.id) ?? node;
-      return headFrame?.component === frame.component ? headFrame : node;
+      return headFrame?.component === frame.component ? laidOutAs(headFrame, frame) : node;
     }));
   }
   const asHeadsOf = (doc, id, head) => layerIn(asHeadsIn(doc, head), id);
+
+  // The head's instance with the params (the camera) of `frame` and whether that is shown.
+  // The same object for as long as those are the same, so that a move is laid out once.
+  const madeOf = new WeakMap(); // the head's instance → { params, visible, made }
+  function laidOutAs(headFrame, { params, visible }) {
+    if (headFrame.params === params && headFrame.visible === visible) return headFrame;
+    const known = madeOf.get(headFrame);
+    if (known && known.params === params && known.visible === visible) return known.made;
+    const made = { ...headFrame, params, visible };
+    madeOf.set(headFrame, { params, visible, made });
+    return made;
+  }
 
   // An element of the template is as it is given. A field of it that is again as the head
   // has it is what the head has of it, which may be nothing: the template's own.
@@ -264,10 +278,16 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard }) 
   }
 
   /**
-   * The frame's layers are `given`: all of them that were read and are still there, and
-   * new ones (`owns`). What was not read, a logo this camera has none of, is neither
-   * changed nor taken away; and what is called like a template's and is none of it, as of
-   * a drag that went on over an undo, is nothing.
+   * The frame's layers are `given`: all of them that were read of `doc` and are still
+   * there, and new ones (`owns`). What was not read, a logo this camera has none of, is
+   * neither changed nor taken away. An element that is none of this template's, one it
+   * does not have or another template's by the same key, is nothing: there is nothing of
+   * this one it could change.
+   *
+   * All else is taken as it is given, as transition.js takes its own: a tool makes its
+   * array of what is read of `doc` now (layerEdits), and one it read before an undo or a
+   * redo takes back what that brought. One read with no template on, given once an undo
+   * has put the template back, hides every element of it.
    */
   function write(doc, given, head = null) {
     const was = new Map(layersOf(doc).map((layer) => [layer.id, layer]));

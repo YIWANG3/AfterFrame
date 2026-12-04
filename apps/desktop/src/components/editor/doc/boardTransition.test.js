@@ -4,8 +4,8 @@ import { affine, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { outputGeometry } from "../frameUserTemplates";
 import { swapLogo } from "../logoPlacement";
 import { createDefaultLayer, createOverlayLayer } from "../textState";
-import { boardOf, patchBoard, patchPhoto, photoOf, removeNode, setBoardChildren } from "./commands";
-import { applyTemplate, frameOf, placedOf } from "./frameCommands";
+import { boardOf, patchBoard, patchPhoto, photoOf, removeNode, setBoardChildren, setNodeFields } from "./commands";
+import { applyTemplate, frameOf, placedOf, removeFrame, setMockup } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import { PHOTO_ID } from "./photoDoc";
 import { CANON, UNKNOWN_CAMERA, builtin, framed, openBoard, ownLogo, ownSticker, ownText, userTemplate } from "./testing/boardEdit";
@@ -210,6 +210,22 @@ describe("layoutOf", () => {
     });
   });
 
+  it("is laid out once a move where the camera is turned and not yet a step", () => {
+    const edit = framed("camera-screen");
+    for (let i = 0; i < 3; i += 1) edit.add(ownText({ id: `o${i}`, x: 0.2 + i * 0.3, y: 1.05 }));
+    edit.set(setMockup(edit.doc, { rotation: 90 }, { exif: EXIF["Canon R5"] }));
+    const ids = ["frame/model", "o0", "o1"];
+    const move = () => edit.write(edit.layers.map((layer) => (ids.includes(layer.id) ? { ...layer, x: layer.x + 0.01 } : layer)));
+    move();
+    void edit.layers;
+    const before = edit.layouts;
+    for (let i = 0; i < 4; i += 1) {
+      move();
+      void edit.layers;
+    }
+    expect(edit.layouts - before).toBe(4);
+  });
+
   it("is kept for a few documents that go back and forth", () => {
     const edit = framed("bar-full");
     const docs = [0.2, 0.3, 0.4].map((bottom) => edit.margins({ bottom }).doc);
@@ -361,6 +377,35 @@ describe("write", () => {
       expectNoStep(edit, steps);
     },
   );
+
+  // Else what is given is what there is to be: the tools make it of what is read now
+  // (layerEdits), and an array held over an undo takes back what the undo brought.
+  describe("over the undo of a template taken away, with one's own kept", () => {
+    function cleared() {
+      const edit = framed("bar-full").add(ownText());
+      const { doc, steps } = edit;
+      const keys = edit.layers.filter(({ id }) => id.startsWith("frame/")).map(({ presetKey }) => presetKey);
+      const held = edit.run((now) => removeFrame(now, { keepPlaced: true })).layers;
+      expect(idsOf(held)).toEqual(["mine"]);
+      edit.undo();
+      expect(edit.doc).toBe(doc);
+      return { edit, steps, keys, held };
+    }
+
+    it("takes an array read before it as it is: it hides every element", () => {
+      const { edit, steps, keys, held } = cleared();
+      edit.write(held.map((layer) => ({ ...layer, x: 0.3 }))).commit();
+      expect(frameOf(edit.doc).hidden).toEqual(keys);
+      expect(edit.steps).toBe(steps + 1);
+    });
+
+    it("hides nothing of one read after it", () => {
+      const { edit, steps } = cleared();
+      edit.put("mine", { x: 0.3 }).commit();
+      expect(frameOf(edit.doc).hidden).toEqual([]);
+      expect(edit.steps).toBe(steps + 1);
+    });
+  });
 
   it("takes no wash that is new", () => {
     const edit = framed("bar-full");
@@ -568,6 +613,31 @@ describe("changed and changed back", () => {
     }
     edit.set(patchBoard(edit.doc, { size }));
     expectNoStep(edit, steps);
+  });
+
+  // The camera's size and whether it is shown size the artboard the user's own are pinned
+  // to; what is back is where the head's are seen on it as it is.
+  const camera = (patch) => (doc) => setMockup(doc, patch, { exif: EXIF["Canon R5"] });
+  const hidden = (doc) => setNodeFields(doc, frameOf(doc).id, { visible: false });
+  it.each([
+    ["turned", [camera({ rotation: 90 })], ["frame/model", "mine"]],
+    ["hidden", [hidden], ["mine"]],
+    ["turned, and then put under the photo", [camera({ rotation: 90 }), camera({ layout: "stack" })], ["frame/model", "mine"]],
+    ["turned, and then hidden", [camera({ rotation: 90 }), hidden], ["mine"]],
+  ])("nor where the camera was %s meanwhile", (_what, changes, ids) => {
+    const edit = framed("camera-screen").add(ownText({ x: 0.8, y: 1.05 }));
+    const { doc } = edit;
+    const sizes = [edit.board.layoutOf(doc).size];
+    for (const change of changes) {
+      sizes.push(edit.set(change(edit.doc)).board.layoutOf(edit.doc).size);
+      expect(sizes.at(-1)).not.toEqual(sizes.at(-2));
+      for (const id of ids) {
+        const { x, y } = edit.layer(id);
+        edit.put(id, { x: x + 0.1, y: y - 0.1 }).put(id, { x, y });
+      }
+      expect(nodeOf(edit, "mine")).toBe(placedOf(doc)[0]);
+      expect(overrides(edit)).toEqual(frameOf(doc).overrides);
+    }
   });
 
   it("one's own deleted and put back is no step", () => {
