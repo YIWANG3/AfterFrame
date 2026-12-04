@@ -5,8 +5,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { validateDoc } from "../../../shared/editDocument.mjs";
 import { geometryFromLegacy, makeFrames } from "../../../shared/editGeometry.mjs";
+import { boardOf, photoOf } from "./doc/commands";
+import { componentFromBuiltin } from "./doc/components";
 import { createEditHistory } from "./doc/editHistory";
-import { buildEditorTestApi } from "./editorTestApi";
+import { resolveArtboard } from "./doc/layout";
+import { frameOf } from "./doc/frameCommands";
+import { buildEditorTestApi, framedLike } from "./editorTestApi";
+import { FRAME_TEMPLATES } from "./frameTemplates";
 import { getBasePlacement } from "./imageMath";
 import { roiRectInS2n } from "./render/roiRaster";
 import { editOf, screenCrop } from "./state/cropGestures";
@@ -177,6 +182,35 @@ describe("the crop", () => {
     expect(opened({ resetItemRef: ref(6) }).getEditReady()).toBe(false);
   });
 
+  it("waitForRender waits for the frame that is laid out, and for a render after it", async () => {
+    const edit = { doc: {} };
+    const bag = { edit, editRef: ref(edit), cropView: {}, cropViewRef: ref(null) };
+    bag.cropViewRef.current = bag.cropView;
+    let settle;
+    const settles = [];
+    bag.layoutEnv = { settle: () => new Promise((resolve) => { settles.push(resolve); settle = resolve; }) };
+    let done = false;
+    const api = buildEditorTestApi({ lutTool: { testApi: {} }, stickerTool: { testApi: {} } }, () => bag);
+    const waited = api.waitForRender().then(() => { done = true; });
+    await new Promise((resolve) => { setTimeout(resolve, 30); });
+    expect([settles.length, done]).toEqual([1, false]);
+    const next = { doc: {} }; // what it was laid out with, rendered later
+    bag.editRef.current = next;
+    settle(true);
+    await new Promise((resolve) => { setTimeout(resolve, 30); });
+    expect(done).toBe(false);
+    bag.edit = next;
+    await waited;
+  });
+
+  it("waitForRender says so when the frame is not laid out in time", async () => {
+    const edit = { doc: {} };
+    const view = {};
+    const bag = { edit, editRef: ref(edit), cropView: view, cropViewRef: ref(view), layoutEnv: { settle: async () => false } };
+    const api = buildEditorTestApi({ lutTool: { testApi: {} }, stickerTool: { testApi: {} } }, () => bag);
+    await expect(api.waitForRender()).rejects.toThrow(/waitForRender: what the frame is laid out with/);
+  });
+
   it.each(["cropView", "edit"])("waitForRender waits for it to be rendered: %s", async (what) => {
     const [view, edit] = [{ zoom: 2 }, { doc: {} }];
     const bag = { edit, editRef: ref(edit), cropView: view, cropViewRef: ref(view) };
@@ -260,5 +294,108 @@ describe("the edit", () => {
     }
     expect(opened({ previewSource: null }).api.getFrames("preview")).toBe(null);
     expect(opened({ sourceImageRef: ref() }).api.getFrames("full")).toBe(null);
+  });
+});
+
+describe("a template laid out on a document of the photo", () => {
+  const CANON = { make: "Canon", camera_model: "Canon EOS R5" };
+  const STATE = { ...BASE_STATE, quarterTurns: 1, freeAngle: 3, crop: { cx: 0.4, cy: 0.55, w: 0.3, h: 0.5 }, lut: { id: "lut", strength: 0.5 } };
+  function live() {
+    let view = { zoom: 1 };
+    const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } });
+    edits.setPhoto({ s1: { w: 6000, h: 4000 }, source: { assetId: 7, path: "/a.jpg" } });
+    edits.setBaseline(BASE_STATE);
+    edits.record(STATE);
+    edits.commitLayers([createDefaultLayer({ id: "a", text: "mine" })]);
+    return edits.live.doc;
+  }
+  const template = (id) => componentFromBuiltin(FRAME_TEMPLATES.find((tpl) => tpl.id === id));
+
+  it("is of the photo as it is cut, turned and graded, with nothing of the edit's own on it", () => {
+    const doc = live();
+    const framed = framedLike(doc, template("bar-id"), { exif: CANON });
+    expect(validateDoc(framed)).toEqual([]);
+    const [was, now] = [photoOf(doc), photoOf(framed)];
+    expect(now.geometry).toEqual(was.geometry);
+    expect(now.adjustments).toEqual(was.adjustments);
+    expect(now.children).toEqual([]);
+    expect(Object.values(framed.sources).map(({ s1Aspect, path }) => [s1Aspect, path])).toEqual([[1.5, "/a.jpg"]]);
+    expect(boardOf(framed).children.map(({ type }) => type)).toEqual(["image", "instance"]);
+    expect(framed.components[frameOf(framed).component].id).toBe("bar-id");
+  });
+
+  it("has the margins and the background the user set, where given", () => {
+    const pad = { bottom: 0.3, left: 0.05 };
+    const framed = framedLike(live(), template("bar-id"), { exif: CANON, canvas: { pad, bg: { mode: "blur" } } });
+    expect(boardOf(framed).size.pad).toEqual({ top: 0, right: 0, bottom: 0.3, left: 0.05 });
+    expect(boardOf(framed).fill).toMatchObject({ kind: "derived", mode: "blur" });
+    const plain = framedLike(live(), template("bar-id"), { exif: CANON });
+    expect(boardOf(plain).fill).toMatchObject({ kind: "solid" });
+  });
+
+  it("has the sizes of what is read under its text", () => {
+    const layout = { photo: { box: {} }, size: { w: 2, h: 1.25 } };
+    const api = buildEditorTestApi({
+      lutTool: { testApi: {} }, stickerTool: { testApi: {} },
+      layoutEnv: { layout, version: 3, needed: true, tried: () => null },
+      transformedPreview: { width: 2200, height: 1400 }, normalizedCrop: { x: 0.1, y: 0.2, width: 0.5, height: 0.5 },
+      editorStateRef: ref({ freeAngle: 0 }),
+    });
+    // The cut: 1100 × 700, its short edge one R.
+    expect(api.getLayoutEnv()).toEqual({ version: 3, needed: true, tried: true, sampled: { content: [1100, 700], board: [1400, 875] } });
+    const nothing = buildEditorTestApi({ lutTool: { testApi: {} }, stickerTool: { testApi: {} }, layoutEnv: { layout: null, version: 0, needed: false, tried: null } });
+    expect(nothing.getLayoutEnv()).toEqual({ version: 0, needed: false, tried: false, sampled: null });
+  });
+
+  // The editor of `doc`, whose layout env lays out what it is given to try on at once,
+  // with `widths` more asked of the DOM.
+  function trying(doc, { widths = 3, settled = true } = {}) {
+    const env = { measure: (text, { fontPx }) => text.length * fontPx * 0.5, exif: { s1: CANON }, version: 4 };
+    let measured = 10;
+    const settles = [];
+    const bag = {
+      lutTool: { testApi: {} }, stickerTool: { testApi: {} }, blobs: null,
+      frameToolRef: ref({ templates: FRAME_TEMPLATES }),
+      sourceImageRef: ref({ naturalWidth: 6000, naturalHeight: 4000 }),
+      layoutEnv: {
+        measured: () => measured, tried: null, layout: null,
+        tryOn(make) {
+          const laid = make && make(doc, CANON);
+          measured += make ? widths : 0;
+          bag.layoutEnv = { ...bag.layoutEnv, tried: make, doc: laid, env, layout: make && resolveArtboard(laid, env) };
+        },
+        settle: async () => { settles.push(true); return settled; },
+      },
+    };
+    return { api: buildEditorTestApi(bag, () => bag), bag, settles };
+  }
+
+  it("layoutOfTemplate lays the template out in place of the edit's document, and says how it came out", async () => {
+    const { api, bag, settles } = trying(live());
+    const out = await api.layoutOfTemplate("bar-id");
+    expect(bag.layoutEnv.tried).toEqual(expect.any(Function));
+    expect([out.settled, out.version, out.measured, settles.length]).toEqual([true, 4, 3, 1]);
+    expect(new Set(out.layers.map((l) => l.presetId))).toEqual(new Set(["bar-id"]));
+    expect(out.layers.find((l) => l.type === "text" && l.text === "Canon EOS R5")).toMatchObject({ fillColor: expect.any(String), picture: false });
+    expect(out.canvas).toMatchObject({ bg: { mode: "solid", color: "#ffffff" }, mockup: null });
+    expect(out.canvas.pad.bottom).toBeGreaterThan(0);
+    // Once more, without waiting.
+    expect((await api.layoutOfTemplate("bar-id", { wait: false })).settled).toBe(null);
+    expect(settles).toHaveLength(1);
+    api.layOutTheEdit();
+    expect(bag.layoutEnv.tried).toBe(null);
+  });
+
+  it("layoutOfTemplate says so when there is no such template, or it was not laid out with everything", async () => {
+    await expect(trying(live()).api.layoutOfTemplate("no-such")).rejects.toThrow(/there is no template no-such/);
+    expect((await trying(live(), { settled: false }).api.layoutOfTemplate("bar-dark")).settled).toBe(false);
+  });
+
+  it("getFrameLayers is of the frame's layers alone, as layoutOfTemplate gives them", async () => {
+    const frame = { ...createDefaultLayer({ id: "f", text: "R5" }), fromPreset: true, presetId: "bar-id", presetKey: "model" };
+    const api = buildEditorTestApi({
+      lutTool: { testApi: {} }, stickerTool: { testApi: {} }, layersRef: ref([createDefaultLayer({ id: "mine", text: "mine" }), frame]),
+    });
+    expect(await api.getFrameLayers()).toEqual([expect.objectContaining({ id: "f", text: "R5", presetId: "bar-id", presetKey: "model", picture: false })]);
   });
 });

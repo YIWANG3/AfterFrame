@@ -10,9 +10,16 @@
 
 import { useEffect, useRef } from "react";
 import { nextTask } from "../../utils/nextTask";
+import { stickerSrc } from "../../utils/format";
 import { d4Dims, d4FromLegacy, makeFrames } from "../../../shared/editGeometry.mjs";
-import { photoOf } from "./doc/commands";
+import { boardOf, patchBoard, photoOf } from "./doc/commands";
+import { componentFromBuiltin, componentFromUserTemplate } from "./doc/components";
+import { applyTemplate } from "./doc/frameCommands";
+import { fillFromLegacy, legacyFromDoc } from "./doc/legacy";
+import { photoDoc } from "./doc/photoDoc";
+import { isUserTemplate } from "./frameUserTemplates";
 import { getSourceDimensions } from "./render/canvasHelpers";
+import { previewContentRect } from "./render/renderContent";
 import { getBasePlacement, getStageBounds } from "./imageMath";
 import { editOf, screenCrop } from "./state/cropGestures";
 import { resolveSplitOutputDir } from "./state/useSplitExport";
@@ -29,8 +36,19 @@ import { traceNextSave } from "./render/saveImage";
 // render can be what makes the edit (useSplitTool's region). Wait until the rendered
 // edit, and the crop tool's zoom, are the ones there are, on two checks in a row so a
 // commit made by an effect of that render is waited for too. A text layer's font and a
-// sticker's picture are waited for by the save itself.
+// sticker's picture are waited for by the save itself. A frame that is laid out
+// (useLayoutEnv) is waited for in between: what it needs loaded, the pixels under its
+// text read at once instead of once the edit has been still, and laid out with.
 async function renderCaughtUp(latest, caller, timeoutMs = 5000) {
+  await rendered(latest, caller, timeoutMs);
+  const layoutEnv = latest().layoutEnv;
+  if (layoutEnv && !(await layoutEnv.settle())) {
+    throw new Error(`${caller}: what the frame is laid out with had not come, or been laid out with, in time`);
+  }
+  await rendered(latest, caller, timeoutMs);
+}
+
+async function rendered(latest, caller, timeoutMs) {
   const caughtUp = () => {
     const h = latest();
     return h.edit === h.editRef.current && h.cropView === h.cropViewRef.current;
@@ -83,6 +101,79 @@ function cropOnStage({ editorStateRef, cropViewRef, baseSnapshotRef, previewSour
   const { w: width, h: height } = d4Dims(d4FromLegacy(state), previewSource.width, previewSource.height);
   const preview = { width, height };
   return screenCrop(editOf(state, cropViewRef.current), preview, getBasePlacement(viewportSize, preview));
+}
+
+// ── A template laid out on a document ────────────────────────────────────────
+
+/**
+ * A template on the photo of `live` as today's tools put one on a photo that has no frame:
+ * on a document of that photo alone, cropped, turned and graded as it is.
+ * @param {object} component  doc/components.js's
+ * @param {object} options
+ *   exif: the photo's, with the camera's name in the app
+ *   canvas: what of the canvas the user changed since ({ pad, bg } as editorState has them)
+ */
+export function framedLike(live, component, { exif, canvas = null } = {}) {
+  const photo = photoOf(live);
+  const source = live.sources[photo.source.sid];
+  let doc = applyTemplate(photoDoc({
+    s1: { w: source.s1Aspect, h: 1 },
+    source,
+    photo: { geometry: photo.geometry, adjustments: photo.adjustments },
+  }), component, { exif });
+  if (canvas?.pad) doc = patchBoard(doc, { size: { ...boardOf(doc).size, pad: { top: 0, right: 0, bottom: 0, left: 0, ...canvas.pad } } });
+  if (canvas?.bg) doc = patchBoard(doc, { fill: fillFromLegacy(canvas.bg) });
+  return doc;
+}
+
+// The mean colour of what a picture covers, [r, g, b]: a logo's, which is one colour or
+// tinted to one. Null when it cannot be read.
+async function inkOf(path) {
+  const image = new Image();
+  image.src = stickerSrc(path);
+  try {
+    await image.decode();
+  } catch {
+    return null;
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = Math.max(1, Math.round((64 * image.naturalHeight) / image.naturalWidth));
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+  const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const sum = [0, 0, 0];
+  let covered = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    for (const c of [0, 1, 2]) sum[c] += data[i + c] * data[i + 3];
+    covered += data[i + 3];
+  }
+  return covered ? sum.map((v) => Math.round(v / covered)) : null;
+}
+
+// A layer of a frame as the specs compare two of them: in the STORED basis (fractions
+// of the photo as it is turned; sizes in 1/1920 of its width). `picture`: a picture's is
+// there to draw.
+async function frameLayerOf(l, { ink = false } = {}) {
+  return {
+    id: l.id, type: l.type, presetId: l.presetId ?? null, presetKey: l.presetKey ?? null,
+    x: l.x ?? null, y: l.y ?? null, scale: l.scale ?? null, rotation: l.rotation ?? 0,
+    naturalWidth: l.naturalWidth ?? null, naturalHeight: l.naturalHeight ?? null,
+    text: l.text ?? null, fontFamily: l.fontFamily ?? null, fontSize: l.fontSize ?? null, fontWeight: l.fontWeight ?? null,
+    italic: !!l.italic, align: l.align ?? null, fillColor: l.fillColor ?? null, shadow: !!l.shadow, shadowColor: l.shadowColor ?? null,
+    logoRef: l.logoRef ?? null, picture: !!l.stickerPath,
+    ...(l.type === "overlay" ? { mode: l.mode, opacity: l.opacity, edge: l.edge, coverage: l.coverage, gradient: l.gradient ?? null } : null),
+    ...(ink && l.type === "sticker" && l.stickerPath ? { ink: await inkOf(l.stickerPath) } : null),
+  };
+}
+
+// Until `isThere(latest())`, a task at a time.
+async function until(latest, isThere, caller, timeoutMs = 5000) {
+  const deadline = performance.now() + timeoutMs;
+  while (!isThere(latest())) {
+    if (performance.now() > deadline) throw new Error(`${caller}: not rendered after ${timeoutMs} ms`);
+    await nextTask();
+  }
 }
 
 // `latest()` is the handles bag of the latest render, for a method that
@@ -255,6 +346,55 @@ export function buildEditorTestApi(h, latest) {
     selectLayers: (ids) => h.selectLayers(ids),
     undo: () => h.undo(),
     redo: () => h.redo(),
+    // A template laid out on a document of the photo (framedLike), in place of the edit's
+    // document, until another is or another photo is opened; nothing of it is an edit.
+    // `canvas`: margins and background as the user set them ({ pad, bg }); `wait`: until
+    // everything it needs has come and it is laid out with it (useLayoutEnv.settle);
+    // `ink`: with the colour of each picture. → { settled, version, measured: how many
+    // widths the DOM was asked for meanwhile, layers (frameLayerOf), canvas (as
+    // editorState has it) }
+    layoutOfTemplate: async (id, { canvas = null, wait = true, ink = false } = {}) => {
+      const tpl = h.frameToolRef.current?.templates?.find((x) => x.id === id);
+      if (!tpl) throw new Error(`layoutOfTemplate: there is no template ${id}`);
+      const component = isUserTemplate(tpl) ? componentFromUserTemplate(tpl) : componentFromBuiltin(tpl);
+      const before = h.layoutEnv.measured();
+      const make = (doc, exif) => framedLike(doc, component, { exif, canvas });
+      h.layoutEnv.tryOn(make);
+      await until(latest, (now) => now.layoutEnv.tried === make && !!now.layoutEnv.layout, "layoutOfTemplate");
+      const settled = wait ? await latest().layoutEnv.settle() : null;
+      const now = latest();
+      const { doc, layout, env } = now.layoutEnv;
+      const { width, height } = getSourceDimensions(now.sourceImageRef.current);
+      const read = legacyFromDoc(doc, { s1: { w: width, h: height }, blobs: now.blobs, layout });
+      return {
+        settled,
+        version: env.version,
+        measured: now.layoutEnv.measured() - before,
+        layers: await Promise.all(read.layers.map((l) => frameLayerOf(l, { ink }))),
+        canvas: read.state.canvas,
+      };
+    },
+    // The edit's document laid out again, as it was before layoutOfTemplate.
+    layOutTheEdit: () => h.layoutEnv.tryOn(null),
+    // The frame's layers of the edit (fromPreset) as layoutOfTemplate gives them.
+    getFrameLayers: ({ ink = false } = {}) => Promise.all(h.layersRef.current.filter((l) => l.fromPreset).map((l) => frameLayerOf(l, { ink }))),
+    // What a frame's resource of `kind` (logos, fonts, stickers, mockups) is asked for
+    // from now on comes `how` ms late, or fails ("fail"); null, as it comes again.
+    holdResource: (kind, how) => h.layoutEnv.resources.hold(kind, how),
+    // What a frame is laid out with: its version, and whether one is laid out. `sampled`:
+    // the sizes of the canvases what is under its text is read from (render/sampleBase.js),
+    // the photo as it is seen and the artboard, [w, h]; null where nothing is laid out.
+    getLayoutEnv: () => {
+      const { layout, version, needed, tried } = h.layoutEnv;
+      let sampled = null;
+      if (layout?.photo && h.transformedPreview) {
+        const { width, height } = previewContentRect(h.normalizedCrop, h.transformedPreview.width, h.transformedPreview.height, h.editorStateRef.current.freeAngle);
+        const content = [Math.max(1, Math.round(width)), Math.max(1, Math.round(height))];
+        const k = Math.min(...content);
+        sampled = { content, board: [Math.round(layout.size.w * k), Math.round(layout.size.h * k)] };
+      }
+      return { version, needed, tried: !!tried, sampled };
+    },
     // For a spec that needs what a render does between two backdoor calls:
     // getState()'s cropRectRendered and imageRect are the last render's
     // (130-turn-keeps-crop).

@@ -332,6 +332,28 @@ describe("a layer of the template the user changed", () => {
     }
   });
 
+  it("a shadow taken off, and black or white for a text that is neither by itself", () => {
+    const texts = (patch) => (layers) => layers.map((layer) => (layer.type === "text" ? { ...layer, ...patch } : layer));
+    const changesOf = (tpl, patch, options) => Object.values(framedIn(tpl, REAL, { change: texts(patch), ...options }).frame.overrides);
+    const white = { canvas: { bg: { mode: "solid", color: "#ffffff" } } };
+    // Where it has a shadow whenever it was laid out, one without is the user's.
+    for (const id of ["overlay-exif", "blur-card"]) {
+      const without = changesOf(builtin(id), { shadow: false }, { luminance: 0.1 });
+      expect(without.length, id).toBeGreaterThan(0);
+      for (const change of without) expect(change, id).toEqual({ shadow: false });
+    }
+    for (const change of changesOf(builtin("overlay-exif"), { shadow: false }, white)) expect(change).toEqual({ shadow: false });
+    expect(changesOf(builtin("blur-card"), { shadow: false }, white)).toEqual([]);
+    expect(changesOf(builtin("bar-id"), { shadow: true })).toContainEqual({ shadow: true });
+    // A template of the user's says itself what its texts are, on any background.
+    const mine = savedTemplate();
+    const blur = { canvas: { bg: { mode: "blur", blur: 40 } } };
+    const asIs = framedIn(mine, REAL, blur).frame;
+    expect(asIs.overrides).toEqual({});
+    for (const change of changesOf(mine, { shadow: true, fillColor: "#ffffff" }, blur)) expect(change.shadow).toBe(true);
+    expect(changesOf(mine, { fillColor: "#141414" }, blur)).toContainEqual({ fillColor: "#141414" });
+  });
+
   it("no pixels of the template's are kept for it", () => {
     const made = framedIn(builtin("border-stack"), REAL);
     expect(made.layout.resolved.frame.some((node) => node.src)).toBe(true);
