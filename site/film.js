@@ -97,11 +97,14 @@ const PILE = {
   '07': [.8, .625, .155, 0], '06': [.3, .085, .065, 1], '04': [.965, .5, .165, .5], '03': [.7, .075, .06, 1],
   '02': [.25, .84, .13, .5], '01': [.765, .86, .09, 1],
 };
+// Upright: over the words and under them, as at the end. y is how far down the
+// room there is over the words, or (from 1 on) the room under them; the three
+// past the edge have it as END_PILE_PHONE does.
 const PILE_PHONE = {
-  '14': [-.02, .5, .36, 1], '13': [.03, .94, .48, 1], '12': [.83, .56, .22, .5],
-  '11': [.08, .7, .25, 0], '10': [.93, .79, .25, 0], '09': [.5, .9, .15, 1], '08': [1.02, .945, .46, 1],
-  '07': [.74, .87, .25, 0], '06': [.36, .535, .14, 1], '04': [.95, .67, .26, .5], '03': [.56, .515, .14, 1],
-  '02': [.28, .86, .24, .5], '01': [.1, .805, .16, 1],
+  '14': [-.03, .015, .46, 1], '06': [.49, .1, .13, 1], '11': [.79, .34, .27, 0], '10': [.2, .7, .28, 0],
+  '01': [.485, .7, .17, .5], '12': [.885, 1, .17, .5], '09': [.64, .96, .11, 1],
+  '02': [.1, 1.2, .14, 1], '03': [.9, 1.12, .13, 1], '07': [.19, 1.92, .25, 0], '04': [.82, 1.98, .27, 0],
+  '13': [0, .985, .5, 1], '08': [1.02, .985, .46, 1],
 };
 
 const PEOPLE = ['breeze', 'suit', 'fan', 'shade'];
@@ -328,6 +331,7 @@ function cast(L) {
 }
 
 
+const HEAD_MID = .46;
 export function layout(W, H, m = {}) {
   const headH = m.headH || 290;
   const wide = W / H > 1, phone = !wide && W <= 720, short = wide && H < 560;
@@ -359,17 +363,21 @@ export function layout(W, H, m = {}) {
   const framed = { x: (W - fw) / 2, y: fy, w: fw, h: fh }, frameAt = { x: W / 2 - 218 * tk, y: fy + fh + bandOf(fw) + tgap, k: tk };
   const ik = Math.min(aw / 320, 1.3, (H - foot - solo.y - solo.h - 14) / 186), infoAt = { x: W / 2 - 160 * ik, y: solo.y + solo.h + 14, k: ik };
   const finW = Math.min(W - 2 * pad, ah * .84 * HERO_AR), fin = { x: (W - finW) / 2, y: cy - (finW / HERO_AR + bandOf(finW)) / 2, w: finW, h: finW / HERO_AR };
-  const headY = m.headY ?? (phone ? H * .05 : short ? 18 : Math.max(36, H * .065));
+  // Upright, the words are in the middle of it and the photos round them.
+  const headY = up ? H * HEAD_MID - headH / 2 : m.headY ?? (short ? 18 : Math.max(36, H * .065));
   const room = H - (headY + headH + 36) - 24;
-  const hw = up ? Math.min(W * .62, H * .42 * HERO_AR) : Math.min(W * .37, H * .46 * HERO_AR, Math.max(220, room * HERO_AR));
-  const hero = { x: W / 2 - hw / 2, y: Math.max(H * (up ? .7 : .72) - hw / HERO_AR / 2, headY + headH + (up ? H * .13 : 36)), w: hw, h: hw / HERO_AR };
+  // Upright: the room over the words, and under them to the bar.
+  const over = [H * .02, headY - 24], under = [headY + headH + 22, H - 62], unit = Math.min(W, H * .56);
+  const hw = up ? Math.min(unit * .46, (under[1] - under[0]) * .56 * HERO_AR) : Math.min(W * .37, H * .46 * HERO_AR, Math.max(220, room * HERO_AR));
+  const hero = { x: W / 2 - hw / 2, y: up ? lerp(under[0], under[1] - hw / HERO_AR, .07) : Math.max(H * .72 - hw / HERO_AR / 2, headY + headH + 36), w: hw, h: hw / HERO_AR };
   if (!up) hero.y = Math.min(hero.y, Math.max(headY + headH + 30, H - 40 - hero.h));
   const pile = {};
   for (const [id, [x, y, w, b = 0]] of Object.entries(up ? PILE_PHONE : PILE)) {
-    const pw = up ? w * Math.min(W, H * .6) : w * Math.min(W, H * 1.75);
-    const r = { x: x * W - pw / 2, y: y * H - pw * .375, w: pw, h: pw * .75, b }, near = b === 1 && w > .25;
-    if (up) r.y = Math.max(r.y, headY + headH + (near ? -10 : 16) + (y - .52) * H * .4);
-    else if (near) { /* past the edge, over everything */ } else if (r.y < headY + headH + 10) {
+    const [a, z] = y < 1.01 ? over : under;
+    const near = b === 1 && w > .25, pw = up ? w * unit * (near ? 1 : clamp((z - a) / 190, .74, 1)) : w * Math.min(W, H * 1.75);
+    const r = { x: x * W - pw / 2, y: y * H - pw * .375, w: pw, h: pw * .75, b };
+    if (near) { /* past the edge, over everything */ } else if (up) r.y = lerp(a, z - r.h, y < 1.01 ? y : y - 1);
+    else if (r.y < headY + headH + 10) {
       // Nothing behind the words: pushed out to its side.
       const half = (m.headW || 560) / 2 + 22;
       if (x < .5) r.x = Math.min(r.x, W / 2 - half - pw); else r.x = Math.max(r.x, W / 2 + half);
@@ -874,9 +882,11 @@ function start() {
       const to = E.grow[el.dataset.to], box = to.closest('.film-group'), r = inside(to, box, box.offsetWidth);
       return { from: el.dataset.from, to: el.dataset.to, w: el.offsetWidth, group: E.groups.indexOf(box), rowX: 0, rowY: r.y + 2, alias: el.textContent !== el.dataset.to };
     });
+    E.head.style.top = '';
     L = layout(pin.clientWidth, E.svh.offsetHeight, { endH: E.end.offsetHeight, sideW: E.orgSide.offsetWidth, barScroll: inside(E.lens, E.row, E.row.offsetWidth).x + 220 - LENS_X, headY: E.head.offsetTop, headH: E.head.offsetHeight, headW: E.head.offsetWidth > 560 ? 560 : E.head.offsetWidth, chips, tripRow: inside(E.trip, E.orgSide, E.orgSide.offsetWidth), tripCover: coverWas() });
     top = film.getBoundingClientRect().top + scrollY;
-    css(E.head, 'top', `${n(L.headY)}px`);
+    E.head.style.top = L.wide ? `${n(L.headY)}px` : `${HEAD_MID * 100}svh`;
+    E.head.style.translate = L.wide ? '-50%' : '-50% -50%';
     // Upright, the window is as tall as the stage has room for.
     film.style.setProperty('--win-h', `${L.winH}px`);
     film.style.setProperty('--gal-w', `${L.phone ? 494 : 664}px`);

@@ -126,6 +126,7 @@ html:not(.film-on) body { padding-bottom: 72px; }
 .film-head h1 { font-size: var(--t-display); }
 /* The last mark of a Chinese line is half blank: the same on the left centres it. */
 html[lang="zh-CN"] :is(.film-head h1, .film-end h2) { padding-left: .5em; }
+.film-head > p i { font-style: normal; }
 .film-head > p span { display: inline-block; }
 .film-head > p { margin: 20px auto 0; max-width: 30em; color: var(--muted); font-size: var(--t-lead); line-height: var(--lh-text); }
 .film-head .actions { justify-content: center; }
@@ -831,8 +832,21 @@ html:not(.film-on) .film-end { opacity: 1; }
   .film-group { width: 196px; }
   .film-group[data-g="0"] { height: 94px; } .film-group[data-g="1"] { height: 132px; } .film-group[data-g="2"] { height: 238px; }
 }
+@media (max-aspect-ratio: 1) {
+  .film-on .film-head { top: 46svh; translate: -50% -50%; }
+  .film-on .film-head > p { text-wrap: balance; }
+}
+@media (max-width: 720px) and (max-height: 700px) and (max-aspect-ratio: 1) {
+  .film-on .film-head .film-logo { margin-bottom: 8px; }
+  .film-on .film-head h1 { font-size: 34px; }
+  .film-on .film-head > p { margin-top: 8px; font-size: 15px; }
+  .film-on .film-head .actions { margin-top: 16px; gap: 0; }
+}
+/* A phone has room for one line under the title, and one button. */
 @media (max-width: 720px) and (max-aspect-ratio: 1) {
-  .film-head { top: 5svh; }
+  .film-on .film-head > p i { display: none; }
+  .film-on .film-head .actions { flex-direction: column; align-items: center; gap: 6px; }
+  .film-on .film-head .actions .secondary { min-height: 40px; background: none; box-shadow: none; color: var(--muted); }
   .film .lib :is(.lib-search, .lib-sort, .lib-tool--filter, .lib-tool--activity, .lib-tool--refresh) { display: none; }
   .film-end__links { display: flex; }
 }
