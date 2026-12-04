@@ -190,13 +190,22 @@ function legacyFromPlaced({ place: _place, width: _width, height: _height, child
 }
 
 /**
- * And of any of them where a document is laid out: a stored node with the words it
- * has on its photo, a template's with its logo's picture.
- * @param {object} layout  resolveArtboard's
+ * And of any of them where a document is laid out: a stored node with the words, the
+ * camera's logo and the colours it has on its photo, a template's with its logo's
+ * picture. One that has no logo there (null in `layout.logos`) is no layer.
+ * @param {object} layout  resolveArtboard's. It may have `colors`: { [nodeId]: what else the node is
+ *   shown with }, of its colours (and the `src` of a picture in them)
  */
-export function legacyFromNode({ element: _element, src, ...node }, frames, layout, { blobs } = {}) {
-  const text = layout.texts[node.id];
-  const said = text === undefined ? node : { ...node, text };
-  const layer = node.place ? legacyFromPlaced(said, frames, layout, { blobs }) : legacyFromAttached(said, frames, { blobs });
+export function legacyFromNode({ element: _element, src: ownSrc, ...stored }, frames, layout, { blobs } = {}) {
+  const text = layout.texts[stored.id];
+  const logo = layout.logos[stored.id];
+  const { src = logo?.src ?? ownSrc, ...colors } = layout.colors?.[stored.id] ?? {};
+  const node = {
+    ...stored,
+    ...(text === undefined ? null : { text }),
+    ...(logo ? { natural: logo.natural, height: logo.height } : null),
+    ...colors,
+  };
+  const layer = node.place ? legacyFromPlaced(node, frames, layout, { blobs }) : legacyFromAttached(node, frames, { blobs });
   return src ? { ...layer, stickerPath: src } : layer;
 }

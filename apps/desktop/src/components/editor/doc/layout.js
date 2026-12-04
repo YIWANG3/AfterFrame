@@ -10,6 +10,7 @@ import { LEAST, walkNodes } from "../../../../shared/editDocument.mjs";
 import { affine, makeFrames, placeBox, placeDriver, rasterize, stableHash } from "../../../../shared/editGeometry.mjs";
 import { aspectRatioOf, resolveCanvasPad } from "../imageMath";
 import { mockupById, resolveMockupSpec } from "../mockups";
+import { logoHeightFactor } from "../render/frameLogos";
 import { mockupBodyPad, mockupLayout, mockupOutputScale } from "../render/mockupLayout";
 import { isPersonalLogoRef, personalLogoKey } from "../render/personalLogos";
 import { boundWords, exifOf, inFont, logoImage, logoNeed, naturalSize } from "./bindings";
@@ -22,6 +23,9 @@ export { resolveInstance };
 
 const EDGES = ["top", "right", "bottom", "left"];
 const NO_MARGINS = Object.freeze({ top: 0, right: 0, bottom: 0, left: 0 });
+
+/** Is this background made from the photo? */
+export const isSampledFill = (fill) => fill?.kind === "derived";
 
 /**
  * @param {object} doc  as normalizeDoc gives it, and validateDoc has nothing against.
@@ -45,6 +49,9 @@ const NO_MARGINS = Object.freeze({ top: 0, right: 0, bottom: 0, left: 0 });
  *   boxes: { [nodeId]: { quad, matrix } }, resolved nodes' too; the matrix takes the unit square to the artboard
  *   resolved: { [instanceId]: nodes } (resolveInstance)
  *   texts: { [nodeId]: words } of the stored texts that have a binding
+ *   logos: { [nodeId]: { src, natural, height } | null } of the stored logos of a camera that are on the artboard: what
+ *     this photo's camera has, null where it has none and there is nothing. `src` is undefined until it is loaded: it is
+ *     as it is stored until then, and has no entry where the photo's EXIF or the logos are not at hand
  *   mockups: { [instanceId]: mockupLayout on the artboard, and its settled `spec` }
  *   driver, photo: the driver's id, and its { sid, box, toS1n, unit }: its content, M(artboard → S1n), and its width (S1) in R; null on a fixed artboard
  *   sids: { [imageId]: sid }, derivedFill: is the artboard's background made from the photo
@@ -55,9 +62,9 @@ export function resolveArtboard(doc, env) {
   const [board] = doc.artboards;
   const context = contextOf(doc, env);
   const base = context.isFixed ? fixed(context) : hug(board, context);
-  const layout = { ...base, ...context.ids, derivedFill: board.fill?.kind === "derived", key: layoutKey(doc, env) };
-  const { boxes, resolved, texts } = layOut(board, layout, context);
-  return { ...layout, boxes, resolved, texts, ...scaleOf(board, layout, context) };
+  const layout = { ...base, ...context.ids, derivedFill: isSampledFill(board.fill), key: layoutKey(doc, env) };
+  const { boxes, resolved, texts, logos } = layOut(board, layout, context);
+  return { ...layout, boxes, resolved, texts, logos, ...scaleOf(board, layout, context) };
 }
 
 // ── The artboard ─────────────────────────────────────────────────────────────
@@ -154,6 +161,7 @@ function layOut(board, layout, context) {
   const boxes = {};
   const resolved = {};
   const texts = {};
+  const logos = {};
   const artboard = { x: 0, y: 0, ...layout.size };
   const driver = layout.photo && context.find(layout.driver);
   const driverFrames = driver && context.framesOf(driver, placeDriver({ s3: context.framesOf(driver).s3, padTopLeft: layout.pad }));
@@ -167,7 +175,32 @@ function layOut(board, layout, context) {
     return { ...node, text: texts[node.id] };
   }
 
-  const sizeOf = (node) => nodeSize(node, { measure: env.measure, aspect: node.type === "image" ? context.aspectOf(node) : undefined });
+  const weightOf = (size) => logoHeightFactor(context.ratioOf(size));
+
+  // A camera's logo, as the photo's camera has it: the same weight, whatever its
+  // shape (logoPlacement.swapLogo). Null when it has none.
+  function withLogo(node) {
+    if (node.source?.kind !== "brand-logo") return node;
+    const sid = context.sidOf(node.source.bind);
+    if (!env.registry || !env.exif?.[sid]) return node;
+    const need = logoNeed(logoRefOfPicture(node), env, sid);
+    const image = logoImage(need, env);
+    const natural = naturalSize(image) ?? node.natural;
+    const height = node.height && node.height * (weightOf(natural) / weightOf(node.natural));
+    logos[node.id] = need && { src: image?.src, natural, height };
+    return logos[node.id] && { ...node, natural, height };
+  }
+
+  const sizeOf = (node, aspect = node.type === "image" ? context.aspectOf(node) : undefined) => nodeSize(node, { measure: env.measure, aspect });
+
+  // Another logo than the one it was put there as keeps the edge it is pinned to
+  // along the artboard, and its middle up and down.
+  function centreOf(stored, node, size, parent) {
+    const centre = placedCentre(node, size, parent);
+    if (node === stored) return centre;
+    const asStored = sizeOf(stored, context.aspectIn(stored, stored.natural));
+    return { ...centre, y: placedCentre(stored, asStored, parent).y };
+  }
 
   function placedBox(node, parent) {
     const size = sizeOf(node);
@@ -181,13 +214,16 @@ function layOut(board, layout, context) {
     return boxAbout({ x: x + w / 2, y: y + h / 2 }, { w, h }, shown.rotation);
   }
 
-  function imageBox(node, parent) {
-    const { s3 } = context.framesOf(node);
+  function imageBox(stored, parent) {
+    let node = stored;
     let frames = driverFrames;
+    const { s3 } = context.framesOf(node);
     if (node !== driver) {
       if (!node.place) return null; // a cell's photo: its box is the cell's (collage@1)
+      node = withLogo(stored);
+      if (!node) return null;
       const size = sizeOf(node);
-      const center = placedCentre(node, size, parent);
+      const center = centreOf(stored, node, size, parent);
       if (!(size.w >= LEAST)) return boxOfNothing(node, boxAbout(center, size, node.rotation));
       frames = context.framesOf(node, placeBox({ s3, center, width: size.w, rotation: node.rotation }));
     }
@@ -238,7 +274,7 @@ function layOut(board, layout, context) {
   }
 
   layOutAll(board.children, artboard);
-  return { boxes, resolved, texts };
+  return { boxes, resolved, texts, logos };
 }
 
 // ── What has to be loaded for it ─────────────────────────────────────────────
@@ -299,7 +335,7 @@ export function layoutKey(doc, env) {
     .map(([field, value]) => [field, field === "children" ? value.map(laidOut) : value]));
   const shapes = Object.fromEntries(Object.entries(doc.sources).map(([sid, source]) => [sid, source.s1Aspect]));
   return stableHash({
-    size: board.size, scale: board.export.scale, driver: board.driver, derivedFill: board.fill?.kind === "derived",
+    size: board.size, scale: board.export.scale, driver: board.driver, derivedFill: isSampledFill(board.fill),
     children: board.children.map(laidOut), components: doc.components, shapes,
     renditions: env.renditions ?? null, exif: env.exif ?? null, profile: env.profile ?? null, label: env.label ?? null, version: env.version ?? null,
   });
@@ -320,13 +356,16 @@ function contextOf(doc, env) {
   for (const node of nodes.values()) if (node.type === "image" && node.source?.kind === "source") sids[node.id] = node.source.sid;
   const sidOf = (from) => sids[(from ?? "driver") === "driver" ? board.driver : from];
 
+  // A shape of no size is a square.
+  const soundSize = (size) => (size?.w >= LEAST && size.h >= LEAST ? { w: size.w, h: size.h } : { w: 1, h: 1 });
+  const ratioOf = ({ w, h }) => w / h;
+
   // A photo's shape is its source's: the rendition it is shown in has pixels, and
   // their ratio is rounded. A logo's or a sticker's is its picture's.
   function shapeOf(node) {
     if (node.source?.kind === "source") return { w: doc.sources[node.source.sid].s1Aspect, h: 1 };
     const logoRef = logoRefOfPicture(node);
-    const size = (logoRef ? naturalSize(logoImage(logoNeed(logoRef, env, sidOf(node.source.bind)), env)) : env.pictureSize?.(node.source)) ?? node.natural;
-    return size?.w >= LEAST && size.h >= LEAST ? { w: size.w, h: size.h } : { w: 1, h: 1 };
+    return soundSize((logoRef ? naturalSize(logoImage(logoNeed(logoRef, env, sidOf(node.source.bind)), env)) : env.pictureSize?.(node.source)) ?? node.natural);
   }
   const framesOf = (node, place = null) => makeFrames(node.geometry, { s1: shapeOf(node), place });
   return {
@@ -346,9 +385,9 @@ function contextOf(doc, env) {
     find: (id) => nodes.get(id),
     component: (node) => doc.components[node.component],
     framesOf,
-    aspectOf(node) {
-      const { s3 } = framesOf(node);
-      return s3.w / s3.h;
-    },
+    aspectOf: (node) => ratioOf(framesOf(node).s3),
+    /** And of one in a shape of the given size, cropped like it. */
+    aspectIn: (node, size) => ratioOf(makeFrames(node.geometry, { s1: soundSize(size) }).s3),
+    ratioOf: (size) => ratioOf(soundSize(size)),
   };
 }

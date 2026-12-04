@@ -20,14 +20,16 @@ import { canvasActive, hasPad } from "../imageMath";
 import { isFrameLayer, isOverlayLayer } from "../layerStack";
 import { normalizeScrim } from "../render/canvasHelpers";
 import { BASE_STATE, cloneState } from "../state/editorStateModel";
+import { isLayer, layersOnBoard } from "./boardLayers";
 import { componentId } from "./components";
 import { resolveArtboard } from "./layout";
 import { changesOfFrame, componentOfFrame } from "./legacyFrame";
 import { DEPTH_MASK_ID, attachedFromLegacy, boardOf, isBehindSubject, isOnPhoto, legacyFromAttached, legacyFromNode, placedFromLegacy } from "./legacyLayers";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
 
+/** A template's instance on the artboard. */
+export const FRAME_ID = "frame";
 const LUT_ID = "lut";
-const FRAME_ID = "frame";
 const SCRIM_ID = "scrim";
 
 /**
@@ -186,40 +188,31 @@ function layersOfTransition({ children, legacyFrame: { layers, order, mockup, sc
 // to it, what is on the artboard. An old scrim is a wash like the others by now.
 function layersOfArtboard(doc, photo, frames, layout, blobs) {
   const [board] = doc.artboards;
-  const onPhoto = [];
-  const onBoard = [];
-  let mockup = null;
-  const layerOf = (node) => legacyFromNode(node, frames, layout ?? { texts: {} }, { blobs });
-  for (const node of board.children) {
-    if (node === photo || !node.visible) continue;
-    if (!layout) throw new RangeError("What is on the artboard is only where it is once it is laid out");
-    if (node.type === "instance") {
-      mockup = node.params.mockup ?? mockup;
-      for (const part of layout.resolved[node.id]) {
-        const layer = { ...layerOf(part), fromPreset: true, presetId: doc.components[node.component].id, presetKey: part.element };
-        (part.place ? onBoard : onPhoto).push(layer);
-      }
-    } else if (node.place && (node.type === "text" || (node.type === "image" && node.source.kind !== "source"))) {
-      onBoard.push(layerOf(node));
-    } else {
-      throw new RangeError(`Today's editor has nothing like ${node.id}`);
-    }
+  const others = board.children.filter((node) => node !== photo && node.visible);
+  if (others.length && !layout) throw new RangeError("What is on the artboard is only where it is once it is laid out");
+  for (const node of others) {
+    if (node.type !== "instance" && !isLayer(node)) throw new RangeError(`Today's editor has nothing like ${node.id}`);
   }
-  const attached = photo.children.filter((node) => node.visible).map(layerOf);
+  const { onPhoto, onBoard } = layout ? layersOnBoard(doc, frames, layout, blobs) : { onPhoto: [], onBoard: [] };
+  const attached = photo.children.filter((node) => node.visible)
+    .map((node) => legacyFromNode(node, frames, layout ?? { texts: {}, logos: {} }, { blobs }));
+  const mockup = others.map(({ params }) => params?.mockup).findLast(Boolean) ?? null;
   return { layers: [...onPhoto, ...attached, ...onBoard], mockup, scrim: null };
 }
 
 // Every layer by an id of its own: one that has none a document can have, or that
 // of a layer before it or of something else in the document (what starts with
-// `prefix` is), is named by its place in the array.
-export function withOwnIds(layers, reserved, prefix = null) {
+// `prefix` is), is named by its place in the array. A name it is given is none of
+// `avoid` either: the document's nodes that no layer is of keep theirs.
+export function withOwnIds(layers, reserved, prefix = null, avoid = []) {
   const given = new Set(layers.map((layer) => layer.id));
   const taken = new Set(reserved);
+  const others = new Set(avoid);
   return layers.map((layer, i) => {
     let { id } = layer;
     if (!isSoundId(id) || taken.has(id) || (prefix && id.startsWith(prefix))) {
       let n = i;
-      while (given.has(`legacy-${n}`) || taken.has(`legacy-${n}`)) n += 1;
+      while (given.has(`legacy-${n}`) || taken.has(`legacy-${n}`) || others.has(`legacy-${n}`)) n += 1;
       id = `legacy-${n}`;
     }
     taken.add(id);

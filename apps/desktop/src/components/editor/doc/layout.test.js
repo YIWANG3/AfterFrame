@@ -5,8 +5,9 @@ import { affine, d4FromLegacy, d4SwapsAxes, geometryFromLegacy, makeFrames, rast
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { outputGeometry, templateFromLayers } from "../frameUserTemplates";
 import { resolveCanvasPad } from "../imageMath";
+import { swapLogo } from "../logoPlacement";
 import { mockupById } from "../mockups";
-import { withBrandLogos } from "../render/frameLogos";
+import { logoHeightFactor, withBrandLogos } from "../render/frameLogos";
 import { mockupBodyPad, mockupLayout, mockupOutputScale } from "../render/mockupLayout";
 import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
@@ -495,7 +496,10 @@ describe("a node's box", () => {
       place: pin({ edge: "left", d: 0 }, { edge: "top", d: 0 }), natural: { w: 1, h: 1 },
     });
     const { aspect } = registry.byId.get("canon").variants[0];
-    expect(sizeOfBox(boxIn(logo).box)[0]).toBeCloseTo((0.1 * Math.round(aspect * 400)) / 400, 12);
+    // As heavy as the one it was put there as (logoPlacement.swapLogo).
+    const shape = Math.round(aspect * 400) / 400;
+    const height = (0.1 * logoHeightFactor(shape)) / logoHeightFactor(1);
+    expect(sizeOfBox(boxIn(logo).box)).toEqual([near(height * shape), near(height)]);
     const mine = createImageLayer({ ...logo, source: { kind: "personal-logo", key: "me" } });
     expect(sizeOfBox(boxIn(mine).box)).toEqual([near(0.3), near(0.1)]);
     // The driver's camera's, for one that names no photo.
@@ -627,6 +631,92 @@ describe("a text that says something of its photo", () => {
 
   it("and one that is typed is as it is", () => {
     expect(wordsIn(bound({ bind: null })).texts).toEqual({});
+  });
+});
+
+describe("a camera's logo of one's own", () => {
+  const STORED = { w: 480, h: 400 };
+  const WIDE = { src: "data:wide", naturalWidth: 1200, naturalHeight: 200 };
+  const AS_STORED = { src: "data:stored", naturalWidth: STORED.w, naturalHeight: STORED.h };
+  const logo = (patch) => createImageLayer({
+    id: "k", source: { kind: "brand-logo", logoRef: { variant: "wordmark", kind: null, strict: false }, bind: "driver" }, height: 0.08,
+    place: pin({ edge: "right", d: 0.1 }, { edge: "bottom", d: 0.05 }), natural: STORED, ...patch,
+  });
+  const laidOut = (nodes, more) => resolveArtboard(plain({ pad: PAD, artboardChildren: [nodes].flat() }), { ...env, logoImage: () => WIDE, ...more });
+  const heavy = 0.08 * (logoHeightFactor(6) / logoHeightFactor(1.2));
+
+  it.each([["left", 0.1], ["center", 0.02], ["right", 0.1]])("is the one its photo's camera has, as today's is swapped: as heavy, its %s kept, and its middle up and down", (edge, d) => {
+    const node = logo({ place: pin({ edge, d }, { edge: "bottom", d: 0.05 }) });
+    const [was, now] = [laidOut(node, { logoImage: () => AS_STORED }), laidOut(node)];
+    expect(now.logos).toEqual({ k: { src: "data:wide", natural: { w: 1200, h: 200 }, height: near(heavy) } });
+    // swapLogo is of a photo 6 wide and 4 high, so 4 to the R.
+    const layer = { x: ((centreOf(was, "k")[0] - PAD.left) * 4) / 6, scale: (sizeOfBox(was.boxes.k)[0] * 4) / 6, naturalWidth: STORED.w, naturalHeight: STORED.h };
+    const today = swapLogo({ layer, geom: outputGeometry({ fullW: 6, fullH: 4, pad: PAD }), aspect: 6 });
+    expect(sizeOfBox(now.boxes.k)).toEqual([near((today.scale * 6) / 4), near(heavy)]);
+    expect(centreOf(now, "k")).toEqual([near((today.x * 6) / 4 + PAD.left), near(centreOf(was, "k")[1])]);
+  });
+
+  it("is so when it is turned, by the edge it then has", () => {
+    const node = logo({ rotation: 90 });
+    const [was, now] = [laidOut(node, { logoImage: () => AS_STORED }), laidOut(node)];
+    const rightOf = ({ boxes: { k: { quad } } }) => Math.max(...quad.map(([x]) => x));
+    expect(rightOf(now)).toBeCloseTo(rightOf(was), 12);
+    expect(centreOf(now, "k")[1]).toBeCloseTo(centreOf(was, "k")[1], 12);
+    expect(sizeOfBox(now.boxes.k)).toEqual([near(6 * heavy), near(heavy)]);
+  });
+
+  it("is where and as big as it was put, to the last bit, while it is the same one", () => {
+    const node = logo({ rotation: 12, height: 0.0713 });
+    const { boxes, logos } = laidOut(node, { logoImage: () => AS_STORED });
+    expect(boxes).toEqual(laidOut(node, { registry: undefined }).boxes);
+    expect(logos).toEqual({ k: { src: "data:stored", natural: STORED, height: 0.0713 } });
+  });
+
+  it("is as it is stored while its picture is not loaded, and while the logos or the photo's EXIF are not at hand", () => {
+    const { boxes } = laidOut(logo(), { logoImage: () => AS_STORED });
+    const notLoaded = laidOut(logo(), { logoImage: () => null });
+    expect(notLoaded.boxes).toEqual(boxes);
+    expect(notLoaded.logos).toEqual({ k: { src: undefined, natural: STORED, height: 0.08 } });
+    for (const more of [{ registry: undefined }, { exif: undefined }, { exif: {} }]) {
+      const layout = laidOut(logo(), more);
+      expect(layout.boxes).toEqual(boxes);
+      expect(layout.logos).toEqual({});
+    }
+  });
+
+  it("is not there on a photo whose camera has none, nor in the group it is in", () => {
+    const none = { exif: { s1: { make: "Acme Optics", camera_model: "Acme One" } } };
+    expect(laidOut([logo(), text({ place: pin() })], none)).toMatchObject({ logos: { k: null }, boxes: { t: expect.anything() } });
+    expect(laidOut(logo(), none).boxes).not.toHaveProperty("k");
+    const group = createGroup({ id: "g", children: [logo(), text({ place: pin() })] });
+    expect(laidOut(group, none).boxes.g).toEqual(laidOut(createGroup({ id: "g", children: [text({ place: pin() })] })).boxes.g);
+    expect(laidOut(createGroup({ id: "g", children: [logo()] }), none).boxes).not.toHaveProperty("g");
+  });
+
+  it("is of the photo it names", () => {
+    const doc = plain({ artboardChildren: [createImageLayer({ id: "second", source: { kind: "source", sid: "s2" }, width: 0.5, place: pin() }), logo({ source: { ...logo().source, bind: "second" } })] });
+    doc.sources.s2 = { ...doc.sources.s1 };
+    const logosOf = (exif) => resolveArtboard(doc, { ...env, exif: { ...env.exif, s2: exif } }).logos;
+    expect(logosOf(EXIF["Sony α7C II"]).k.src).toMatch(/^data:logo,sony:/);
+    expect(logosOf({ make: "Acme Optics" })).toEqual({ k: null });
+  });
+
+  it("is of its crop's shape, and as wide as it is said to be", () => {
+    const cropped = logo({ geometry: geometryFromLegacy({ quarterTurns: 1 }) });
+    expect(sizeOfBox(laidOut(cropped).boxes.k)).toEqual([near(heavy / 6), near(heavy)]);
+    for (const node of [cropped, { ...cropped, rotation: 30 }]) {
+      expect(centreOf(laidOut(node), "k")[1]).toBeCloseTo(centreOf(laidOut(node, { registry: undefined }), "k")[1], 12);
+    }
+    const { height: _height, ...byWidth } = logo({ width: 0.3 });
+    expect(sizeOfBox(laidOut(byWidth).boxes.k)).toEqual([near(0.3), near(0.05)]);
+  });
+
+  it("is none of the logos of a template, of mine, or on the photo", () => {
+    const mine = logo({ source: { kind: "personal-logo", key: "me" } });
+    const { place: _place, ...onPhoto } = logo({ id: "on", scale: 0.1 });
+    const doc = plain({ pad: PAD, artboardChildren: [mine], children: [{ ...onPhoto, anchor: { u: 0.5, v: 0.5 }, occlusion: null }] });
+    expect(resolveArtboard(doc, env).logos).toEqual({});
+    expect(inTemplate("bar-full").layout.logos).toEqual({});
   });
 });
 

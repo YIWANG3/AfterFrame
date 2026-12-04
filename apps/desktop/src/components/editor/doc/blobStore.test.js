@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_GEOMETRY, createImageLayer, createTextLayer, deepFreeze, docEquals } from "../../../../shared/editDocument.mjs";
+import { DEFAULT_GEOMETRY, createImageLayer, createInstance, createTextLayer, deepFreeze, docEquals, findNode } from "../../../../shared/editDocument.mjs";
 import { makeFrames } from "../../../../shared/editGeometry.mjs";
+import { BASE_STATE } from "../state/editorStateModel";
 import { createStickerLayer } from "../textState";
 import { blobKeysOf, createBlobStore } from "./blobStore";
 import { addAttached, boardOf, photoOf, removeNode, setNodeFields } from "./commands";
+import { createEditHistory } from "./editHistory";
 import { attachedFromLegacy, legacyFromAttached } from "./legacyLayers";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
 
 const S1 = { w: 6000, h: 4000 };
 const FRAMES = makeFrames(DEFAULT_GEOMETRY, { s1: S1 });
+const PLACE = { h: { edge: "left", d: 0.1 }, v: { edge: "bottom", d: 0.1 }, of: "parent" };
 const pixels = (what) => `data:image/png;base64,${what}`;
 
 const sticker = (id, stickerPath, patch) => ({ ...createStickerLayer({ stickerPath, naturalWidth: 9, naturalHeight: 6, sourceLabel: id }, { x: 0.5, y: 0.5, scale: 0.1, ...patch }), id });
@@ -96,6 +99,23 @@ describe("blobKeysOf", () => {
     expect(blobKeysOf([{ ...sticker("logo", pixels("leica")), fromPreset: true }])).toEqual(new Set());
   });
 
+  it("finds those of an artboard: on the photo, beside it, and in what was changed of a template", () => {
+    const blobs = createBlobStore();
+    const blob = (what) => ({ kind: "blob", sha1: blobs.put(pixels(what)) });
+    const doc = photoDoc({
+      s1: S1,
+      photo: { children: [nodeOf(sticker("cut out", pixels("cat")), blobs)] },
+      artboard: {
+        children: [
+          createInstance({ id: "frame", component: "user:1@1", overrides: { l0: { source: blob("swapped") } } }),
+          createImageLayer({ id: "mine", source: { kind: "personal-logo", key: "me" }, pixels: blob("mine"), height: 0.1, place: PLACE }),
+          createTextLayer({ id: "line", text: "Line", place: PLACE }),
+        ],
+      },
+    });
+    expect(blobKeysOf(boardOf(doc).children)).toEqual(new Set(["cat", "swapped", "mine"].map((what) => blobs.put(pixels(what)))));
+  });
+
   it("is worked out once for a list", () => {
     const blobs = createBlobStore();
     let reads = 0;
@@ -115,11 +135,11 @@ describe("blobKeysOf", () => {
 describe("pruning by reachability", () => {
   function session() {
     const blobs = createBlobStore();
-    const base = photoDoc({ s1: S1, photo: {}, artboard: { legacyFrame: { layers: [], order: [], mockup: null, scrim: null } } });
+    const base = photoDoc({ s1: S1, photo: {}, artboard: { children: [createImageLayer({ id: "logo", source: { kind: "personal-logo", key: "me" }, height: 0.1, place: PLACE })] } });
     const at = { live: base, entries: [base] };
     const prune = () => {
       const docs = new Set([base, at.live, ...at.entries]);
-      blobs.prune(new Set([...docs].flatMap((doc) => [...blobKeysOf(photoOf(doc).children), ...blobKeysOf(boardOf(doc).legacyFrame.layers)])));
+      blobs.prune(new Set([...docs].flatMap((doc) => [...blobKeysOf(boardOf(doc).children)])));
     };
     const live = (doc) => { at.live = doc; prune(); };
     return {
@@ -187,6 +207,47 @@ describe("pruning by reachability", () => {
     expect(s.blobs.size()).toBe(6);
     s.dropOldest();
     expect(s.blobs.size()).toBe(5);
+  });
+
+  it("holds what is beside the photo, on the artboard, as long", () => {
+    const s = session();
+    const logoOf = (doc) => s.blobs.get(findNode(doc, "logo").node.pixels?.sha1);
+    for (const color of ["white", "gold"]) {
+      s.ink("logo", color);
+      s.push();
+    }
+    expect(s.blobs.size()).toBe(2);
+    s.remove("logo");
+    s.push();
+    s.goTo(2);
+    expect(s.at.entries.slice(1, 3).map(logoOf)).toEqual(["white", "gold"].map(pixels));
+    // Another edit, made where it was white: the gold one can not come back.
+    s.goTo(1);
+    s.add(handwriting("h", pixels("written")));
+    s.push(2);
+    expect(s.blobs.size()).toBe(2);
+    expect(logoOf(s.at.live)).toBe(pixels("white"));
+  });
+
+  // What the tools write has no node there yet, so it is put into the edit by hand.
+  it("is the editor's history's, of the whole artboard", () => {
+    let view = { zoom: 1 };
+    const h = createEditHistory({ get: () => view, set: (next) => { view = next; } });
+    h.setPhoto({ s1: S1 });
+    h.setBaseline(BASE_STATE);
+    const logoIs = (color) => {
+      const board = boardOf(h.live.doc);
+      const logo = createImageLayer({ id: "logo", source: { kind: "personal-logo", key: "me" }, pixels: { kind: "blob", sha1: h.blobs.put(pixels(color)) }, height: 0.1, place: PLACE });
+      h.live.doc = { ...h.live.doc, artboards: [{ ...board, children: [photoOf(h.live.doc), logo] }] };
+      h.commitCurrent();
+      return logo.pixels.sha1;
+    };
+    const [white, gold] = ["white", "gold"].map(logoIs);
+    expect(h.problems).toEqual([]);
+    expect([white, gold].map(h.blobs.get)).toEqual(["white", "gold"].map(pixels));
+    h.undo();
+    const black = logoIs("black");
+    expect([white, gold, black].map(h.blobs.get)).toEqual([pixels("white"), undefined, pixels("black")]);
   });
 
   it("lets a save read its layers before a later edit lets go of them", () => {

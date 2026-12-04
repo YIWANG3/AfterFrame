@@ -1,0 +1,199 @@
+// What is on the artboard as today's tools have it, layers ("v1" here): a template's
+// elements and what the user put there (docs/edit-document.md, 3.13). And what a change
+// of such a layer is in the document: fields of an element's override, or of a node.
+
+import { LAYER_SIZE_FIELDS, valueEquals } from "../../../../shared/editDocument.mjs";
+import { affine } from "../../../../shared/editGeometry.mjs";
+import { extent } from "../frameUserTemplates";
+import { layerSize, scaledSizes } from "../layerSizeFields";
+import { nodeSize, pinsAt } from "./boxes";
+import { boardOf as boardBox, centreOnBoard, legacyFromNode } from "./legacyLayers";
+import { logoPicture, pictureFromLegacy } from "./pictures";
+
+// ── Reading ──────────────────────────────────────────────────────────────────
+
+/**
+ * What is on an artboard, but for its photo and what is attached to that, as v1 layers in
+ * the order they are drawn: { onPhoto, onBoard }, what a template has on the photo, which
+ * is under what is attached to it, and what is over it. One that is not shown, and a logo
+ * this photo's camera has none of, is no layer, and neither is what today's tools have
+ * nothing like.
+ * @param {object} frames  makeFrames() of the photo, at any size
+ * @param {object} layout  resolveArtboard's
+ */
+export function layersOnBoard(doc, frames, layout, blobs) {
+  const onPhoto = [];
+  const onBoard = [];
+  for (const node of doc.artboards[0].children) {
+    if (!node.visible) continue;
+    if (node.type === "instance") {
+      const { id: presetId } = doc.components[node.component];
+      for (const part of layout.resolved[node.id]) {
+        const layer = { ...legacyFromNode(part, frames, layout, { blobs }), fromPreset: true, presetId, presetKey: part.element };
+        (part.place ? onBoard : onPhoto).push(layer);
+      }
+    } else if (isLayer(node) && layout.logos[node.id] !== null) {
+      onBoard.push(legacyFromNode(node, frames, layout, { blobs }));
+    }
+  }
+  return { onPhoto, onBoard };
+}
+
+/** Is this node of an artboard a text or a picture as today's editor has them? */
+export const isLayer = ({ type, place, source }) => !!place && (type === "text" || (type === "image" && source?.kind !== "source"));
+
+/** Is nothing of its box on the artboard? The box is of the words as they are typed: what
+ *  capitals, a background, an outline, a shadow or a glow draw past it is not counted. */
+export function isOffBoard(layout, id) {
+  const box = layout.boxes[id];
+  return !!box && apart(box.quad, affine.quad(affine.identity(), { x: 0, y: 0, ...layout.size }));
+}
+
+/** Whether two rectangles, each by its corners in order and turned as it may be, have no
+ *  point in common; a touch is none. */
+export function apart(a, b) {
+  return [...axesOf(a), ...axesOf(b)].some((axis) => {
+    const [one, other] = [spanAlong(a, axis), spanAlong(b, axis)];
+    const slack = 1e-9 * Math.hypot(...axis);
+    return one.end <= other.start + slack || other.end <= one.start + slack;
+  });
+}
+
+// The directions of its sides, by the longer one: words that were deleted have no width.
+function axesOf([[x0, y0], [x1, y1], , [x3, y3]]) {
+  const sides = [[x1 - x0, y1 - y0], [x3 - x0, y3 - y0]];
+  const [dx, dy] = Math.hypot(...sides[0]) > Math.hypot(...sides[1]) ? sides[0] : sides[1];
+  return dx || dy ? [[dx, dy], [-dy, dx]] : [];
+}
+
+function spanAlong(quad, [dx, dy]) {
+  const along = quad.map(([x, y]) => x * dx + y * dy);
+  return { start: Math.min(...along), end: Math.max(...along) };
+}
+
+// ── What is changed of a layer ───────────────────────────────────────────────
+//
+// Below, `was` and `now` are the layer before and after, and `ctx` is
+//   frames: makeFrames() of the photo, at any size
+//   layout: resolveArtboard's, that `was` was read from
+//   measure: a text's width, as resolveArtboard's env has it
+//   blobs: as in attachedFromLegacy
+
+const PICTURE = ["stickerPath", "logoRef", "handwriting", "naturalWidth", "naturalHeight"];
+// What is not a field of the node under the same name. A layer on the artboard is the
+// frame's and in front of the subject, and no write makes it otherwise.
+const NOT_A_FIELD = new Set([
+  "id", "type", "x", "y", "scale", "zPosition", "fromPreset", "presetId", "presetKey", "sourceLabel", "text", "tokenSource", ...PICTURE,
+]);
+
+/** Of a template's element: what its override has otherwise, undefined for what it has no
+ *  more. The place is only of the axes that changed (3.9). */
+export function elementFields(part, was, now, ctx) {
+  const changed = changedIn(was, now);
+  const fields = styleFields(part.type, changed, now, ctx);
+  if (part.type === "shape") return fields;
+  // Words of its own are in place of any it is bound to, so it has the one or the other.
+  if (isReworded(changed)) {
+    const { text, bind } = wordsOf(now, changed);
+    Object.assign(fields, bind ? { text: undefined, bind } : { text, bind: undefined });
+  }
+  // Which picture a sticker of it has is the template's to say, and which logo the user's.
+  if (now.logoRef && changed.has("logoRef")) Object.assign(fields, { tint: undefined, ...logoPicture(now.logoRef) });
+  if (changed.has("scale")) fields.height = sizeOf(now, ctx).h;
+  const place = changedPlace(part.place, changed, now, ctx);
+  return place ? { ...fields, place } : fields;
+}
+
+/** Of what the user put on the artboard: what its node has otherwise. */
+export function placedFields(node, was, now, ctx) {
+  const changed = changedIn(was, now);
+  const fields = styleFields(node.type, changed, now, ctx);
+  if (isReworded(changed)) Object.assign(fields, wordsOf(now, changed));
+  if (changed.has("fillColor")) fields.autoColor = false;
+  const isMoved = changed.has("x") || changed.has("y");
+  let isResized = isGrown(changed);
+  if (node.type === "image") {
+    const hasOther = PICTURE.some((key) => changed.has(key));
+    // A camera's logo that is another than it was put there as is stored as it is seen,
+    // once anything is done to it: its size is said of that one from here on. But not its
+    // colour, which may be the layout's.
+    const isAnother = !!ctx.layout.logos[node.id]?.src && !valueEquals(ctx.layout.logos[node.id].natural, node.natural);
+    const isRestored = isAnother && (isMoved || isResized || hasOther);
+    const picture = (hasOther || isRestored) && pictureFieldsOf(now, ctx.blobs);
+    if (hasOther) Object.assign(fields, picture);
+    else if (isRestored) Object.assign(fields, { pixels: picture.pixels, natural: picture.natural });
+    if (changed.has("scale") || isRestored) Object.assign(fields, { height: sizeOf(now, ctx).h, width: undefined });
+    isResized ||= isRestored;
+  }
+  const place = changedPlace(node.place, changed, now, { ...ctx, isResized });
+  return place ? { ...fields, place: { ...node.place, ...place } } : fields;
+}
+
+const changedIn = (was, now) => new Set(Object.keys({ ...was, ...now }).filter((key) => !valueEquals(was[key], now[key])));
+const isReworded = (changed) => changed.has("text") || changed.has("tokenSource");
+const isGrown = (changed) => ["scale", "fontSize", "rotation"].some((key) => changed.has(key));
+
+// A v1 size is against the turned photo's width, and one on the artboard is in R.
+const widthInR = ({ s2, s3 }) => s2.w / Math.min(s3.w, s3.h);
+
+function styleFields(type, changed, now, { frames }) {
+  const sizes = LAYER_SIZE_FIELDS[type] ?? [];
+  const fields = {};
+  for (const key of changed) {
+    if (NOT_A_FIELD.has(key)) continue;
+    fields[key] = sizes.includes(key) ? layerSize(now, key) * widthInR(frames) : now[key];
+  }
+  if (changed.has("sourceLabel")) fields.name = now.sourceLabel ?? null;
+  return fields;
+}
+
+// Words that were typed are the user's, and bound to nothing any more.
+function wordsOf({ text = "", tokenSource }, changed) {
+  const isBound = tokenSource && (changed.has("tokenSource") || !changed.has("text"));
+  return { text, bind: isBound ? { ...tokenSource, from: "driver", resolved: text } : null };
+}
+
+const NO_PICTURE = { tint: undefined, matte: undefined, generation: undefined, pixels: undefined };
+
+function pictureFieldsOf(layer, blobs) {
+  return { ...NO_PICTURE, ...pictureFromLegacy(layer, blobs), natural: { w: layer.naturalWidth ?? 0, h: layer.naturalHeight ?? 0 } };
+}
+
+// ── Where it is ──────────────────────────────────────────────────────────────
+
+// A layer's own size on the artboard, before it is turned.
+function sizeOf(layer, { frames, measure }) {
+  const sizes = scaledSizes(layer, widthInR(frames));
+  if (layer.type !== "sticker") return nodeSize({ ...layer, ...sizes, type: "text" }, { measure });
+  const { naturalWidth: w, naturalHeight: h } = layer;
+  return { w: sizes.scale, h: sizes.scale / (w > 0 && h > 0 ? w / h : 1) };
+}
+
+// The pins that change. Along an axis it was moved along it is pinned to what it is
+// nearest to there now. What was only made bigger, or turned, stays about its centre and
+// keeps the edge it is pinned to, at another distance. A distance from the middle (of the
+// artboard, or for a template's line of its band) is the same one: written down as it is
+// now, the line would no longer follow its template to a margin of another size.
+// Null for none; all of them for what had no place, an element on the photo.
+function changedPlace(before, changed, now, { frames, layout, measure, isResized = isGrown(changed) }) {
+  const moved = { h: changed.has("x"), v: changed.has("y") };
+  if (!moved.h && !moved.v && !isResized) return null;
+  const board = boardBox(layout);
+  const { x, y } = centreOnBoard(now, frames, board);
+  const size = sizeOf(now, { frames, measure });
+  const made = pinsAt({ x, y }, size, now.rotation, { x: 0, y: 0, w: board.w, h: board.h });
+  if (!before) return made;
+  const { ew, eh } = extent(size.w, size.h, now.rotation);
+  const pins = {
+    h: moved.h ? made.h : isResized && samePin(before.h, x - ew / 2, board.w - x - ew / 2),
+    v: moved.v ? made.v : isResized && samePin(before.v, y - eh / 2, board.h - y - eh / 2),
+  };
+  const axes = ["h", "v"].filter((axis) => pins[axis]);
+  return axes.length ? { ...Object.fromEntries(axes.map((axis) => [axis, pins[axis]])), of: "parent" } : null;
+}
+
+// The pin to the same edge, which is now this far from the artboard's start or its end.
+function samePin(pin, fromStart, fromEnd) {
+  if (pin.edge === "center") return null;
+  return { ...pin, d: pin.edge === "left" || pin.edge === "top" ? fromStart : fromEnd };
+}
