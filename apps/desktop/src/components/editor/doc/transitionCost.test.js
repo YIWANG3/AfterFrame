@@ -8,7 +8,9 @@ import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../t
 import { mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { carriedNodes, carryCrop } from "../state/cropGestures";
 import { photoOf } from "./commands";
+import { componentFromBuiltin } from "./components";
 import { createEditHistory } from "./editHistory";
+import { EXIF, envOf, measure } from "./testing/todaysFrame";
 
 const { calls, counted } = vi.hoisted(() => {
   const all = {};
@@ -22,6 +24,12 @@ const { calls, counted } = vi.hoisted(() => {
     return { ...real, ...Object.fromEntries(Object.entries(names).map(([name, as]) => [name, count(as, real[name])])) };
   };
   return { calls: all, counted: { count, module } };
+});
+// Layouts and the widths measured for them, apart: the tests above count conversions.
+const laid = vi.hoisted(() => ({ layouts: 0, measures: 0 }));
+vi.mock("./layout", async (original) => {
+  const real = await original();
+  return { ...real, resolveArtboard: (...args) => { laid.layouts += 1; return real.resolveArtboard(...args); } };
 });
 vi.mock("./legacyLayers", counted.module({ attachedFromLegacy: "written", legacyFromAttached: "read" }));
 vi.mock("./legacy", counted.module({
@@ -198,5 +206,60 @@ describe("what is made to every step", () => {
 
   it("of one of the same shape, is nothing", () => {
     expect(costOf(() => h.setPhoto({ s1: { w: 3024, h: 2012 } }))).toEqual({ docFromLegacy: 1 });
+  });
+});
+
+// What a gesture costs on a frame, in layouts and in the widths of text measured for them
+// (docs/edit-document.md, D4 plan 5.9): a template of four elements, twenty texts of the
+// user's own on the artboard, five on the photo. The widths a layout measures are its
+// elements' and one for each text of the user's.
+describe("a gesture on a frame", () => {
+  const OWN = 20;
+  let f;
+  const readFrame = () => [f.layers, f.state, f.layoutOf(f.live.doc)];
+  beforeEach(() => {
+    let view = { zoom: 1 };
+    const env = { ...envOf(EXIF["Canon R5"]), version: 1, measure: (...args) => { laid.measures += 1; return measure(...args); } };
+    f = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => env });
+    f.setPhoto({ s1: { w: 6048, h: 4024 } });
+    f.setBaseline(BASE_STATE);
+    f.record({ ...BASE_STATE, freeAngle: 5, crop: { cx: 0.5, cy: 0.5, w: 0.7, h: 0.7 } });
+    f.applyTemplate(componentFromBuiltin({ id: "bar-full" }));
+    f.commitLayers([
+      ...f.layers,
+      ...times(5, (i) => createDefaultLayer({ id: `t${i}`, text: `t${i}`, x: 0.2, y: 0.2 + i / 10 })),
+      ...times(OWN, (i) => createDefaultLayer({ id: `own${i}`, text: `own ${i}`, x: 0.2 + i / 40, y: 0.9, fromPreset: true })),
+    ]);
+    readFrame();
+  });
+  function costOn(write) {
+    Object.assign(laid, { layouts: 0, measures: 0 });
+    write();
+    readFrame();
+    return { ...laid };
+  }
+  const movedTo = (...ids) => f.layers.map((layer) => (ids.includes(layer.id) ? { ...layer, x: layer.x + 0.01 } : layer));
+
+  it("has what it is said to have", () => {
+    expect(f.layers.filter(({ presetKey }) => presetKey).map(({ id }) => id)).toEqual(["frame/model", "frame/lens", "frame/logo", "frame/exif"]);
+    expect(photoOf(f.live.doc).children).toHaveLength(5);
+  });
+
+  // [layouts, at most the widths measured, but the user's own], the fewest and the most layouts.
+  it.each([
+    ["a margin's slider", () => f.apply({ ...f.state, canvas: { ...f.state.canvas, pad: { ...f.state.canvas.pad, bottom: 0.2 } } }), [1, 1], 10],
+    ["a drag of the photo's text", () => f.applyLayers(movedTo("t3")), [0, 0], 2 - OWN],
+    ["a drag of an element", () => f.applyLayers(movedTo("frame/model")), [1, 1], 11],
+    ["a drag of the user's own", () => f.applyLayers(movedTo("own3")), [0, 1], 12],
+    ["a drag of the crop", () => f.apply({ ...f.state, crop: { ...f.state.crop, w: 0.6 } }), [1, 1], 10],
+    ["a LUT's slider", () => f.apply({ ...f.state, lut: { id: "a", name: "A", strength: 0.4 } }), [0, 0], -OWN],
+    ["a turn", () => f.recordGeometry(turnGeometry(photoOf(f.live.doc).geometry, 1)), [1, 1], 10],
+    ["another template", () => f.applyTemplate(componentFromBuiltin({ id: "bar-id" })), [1, 1], 10],
+    ["a read again", () => {}, [0, 0], -OWN],
+  ])("%s lays out as often as it is said to, and measures no more", (_what, write, [fewest, most], measures) => {
+    const { layouts, measures: measured } = costOn(write);
+    expect(layouts).toBeGreaterThanOrEqual(fewest);
+    expect(layouts).toBeLessThanOrEqual(most);
+    expect(measured).toBeLessThanOrEqual(measures + OWN);
   });
 });
