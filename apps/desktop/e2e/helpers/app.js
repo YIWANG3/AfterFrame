@@ -515,5 +515,5 @@ async function showFacet(window, id) {
 module.exports = {
   showFacet,
   launchApp, closeApp, collectCoverage, waitForEditor, openEditorOn, closeEditor, expectSoundDocument, mcpCall, callTool, callToolOk, importAndWait, waitForMcp, lacks, onMacOS14,
-  byImagePath, galleryCards, importThroughToolbar,
+  byImagePath, galleryCards, importThroughToolbar, restoreSeededMtimes,
 };
