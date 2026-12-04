@@ -33,6 +33,7 @@ function createSession({ cropViewRef, setCropView }, envRef) {
       geometryRef: { get current() { return photoOf(edits.live.doc).geometry; } },
       editorStateRef: { get current() { return edits.state; } },
       layersRef: { get current() { return edits.layers; } },
+      layoutRef: { get current() { return edits.layoutOf(edits.live.doc); } },
       depthFeatherRef: { get current() { return edits.feather; } },
       historyRef: { get current() { return edits.steps; } },
       historyIndexRef: { get current() { return edits.index; } },

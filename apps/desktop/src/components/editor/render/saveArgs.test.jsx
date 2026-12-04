@@ -25,15 +25,16 @@ function stubDocument() {
 // As EditorOverlay has it.
 function Host() {
   const {
-    editorState, editorStateRef, layers, layersRef, depthFeather, depthFeatherRef, ...edits
+    editorState, editorStateRef, layers, layersRef, depthFeather, depthFeatherRef, layout, layoutRef, ...edits
   } = useEditDocument(useEditorView());
   editor = {
     ...edits,
-    shown: savedEdit({ state: editorState, layers, depthFeather }),
+    layoutRef,
+    shown: savedEdit({ state: editorState, layers, depthFeather, layout }),
     buildSaveArgs: (savePath) => saveArgs({
       savePath, sourcePath: "/held/1/a.jpg", depthField: FIELD,
       state: editorStateRef.current, layers: layersRef.current, depthFeather: depthFeatherRef.current,
-      stickerImageCache, grader,
+      layout: layoutRef.current, stickerImageCache, grader,
     }),
   };
   return null;
@@ -102,11 +103,14 @@ describe("a save asked for in the tick of an edit", () => {
     expect(rest).toEqual({
       savePath: "/out/a.jpg", sourcePath: "/held/1/a.jpg", depthField: FIELD, depthFeather: 0.2,
       quarterTurns: 1, flipX: true, flipY: false, freeAngle: 7,
-      canvasPad: EDIT.canvas.pad, canvasBg: EDIT.canvas.bg, canvasScrim: null,
+      canvasPad: EDIT.canvas.pad, layoutPad: editor.layoutRef.current.pad, canvasBg: EDIT.canvas.bg, canvasScrim: null,
       canvasAspect: "4:5", canvasPhoto: EDIT.canvas.photo, canvasMockup: frameOf(editor.edit.doc).params.mockup,
       lut: LUT,
     });
     expect(rest.canvasMockup).toMatchObject(EDIT.canvas.mockup);
+    // The margins the preview is laid out with: the user's, out from the camera's body and
+    // widened to the ratio.
+    for (const edge of ["top", "right", "bottom", "left"]) expect(rest.layoutPad[edge]).toBeGreaterThan(EDIT.canvas.pad[edge]);
     for (const [side, value] of Object.entries({ x: 0.15, y: 0.35, width: 0.5, height: 0.4 })) expect(normalizedCrop[side]).toBeCloseTo(value, 12);
     expect(layers).toEqual(LAYERS.map((layer) => expect.objectContaining(layer)));
     expect(layers.map(isLayerRenderable)).toEqual([true, true, true]);

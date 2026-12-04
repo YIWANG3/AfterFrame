@@ -316,6 +316,24 @@ describe("a layer behind part of the photo", () => {
     expect(file.at(80, 50)).toEqual([255, 0, 0, 255]);
   });
 
+  // The preview's margins are the layout's (doc/layout.js), worked out on a photo of no
+  // pixels of its own. Worked out again on the file's, a ratio's came out otherwise: on a
+  // 16:9 canvas of a 15519 × 8736 crop by 5.8 px. So the file is given them.
+  it("has the margins it is given as they are laid out, in the content's short edges", async () => {
+    const layoutPad = { top: 0.25, right: 0.1, bottom: 0.5, left: 0.4 };
+    const margins = { depthField: null, layers: [], canvasPad: { top: 0.1, right: 0, bottom: 0, left: 0 }, canvasAspect: "1:1" };
+    await save({ ...margins, layoutPad });
+    // The photo's short edge is 60 px.
+    expect([file.width, file.height]).toEqual([90 + 0.5 * 60, 60 + 0.75 * 60]);
+    // The photo begins 24 px in and 15 down.
+    expect(file.at(25, 16)).toEqual([0, 0, 255, 255]);
+    expect(file.at(22, 16)).toEqual([255, 255, 255, 255]);
+    expect(file.at(25, 13)).toEqual([255, 255, 255, 255]);
+    // Else they are worked out here: the user's, widened to the ratio.
+    await save(margins);
+    expect([file.width, file.height]).toEqual([90, 90]);
+  });
+
   it("is drawn whole on a photo without a depth field", async () => {
     await save({ depthField: null });
     expect(file.at(80, 50)).toEqual([255, 0, 0, 255]);

@@ -27,6 +27,10 @@ const NO_MARGINS = Object.freeze({ top: 0, right: 0, bottom: 0, left: 0 });
 /** Is this background made from the photo? */
 export const isSampledFill = (fill) => fill?.kind === "derived";
 
+/** The camera's spec (canvas.mockup), as a layout has it settled; null without one. A
+ *  frame is one instance, and the camera is its. */
+export const cameraOf = (layout) => Object.values(layout.mockups)[0]?.spec ?? null;
+
 /**
  * @param {object} doc  as normalizeDoc gives it, and validateDoc has nothing against.
  *   One that is read-only (3.11) is laid out as far as it is known: a size of
