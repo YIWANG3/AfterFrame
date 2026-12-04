@@ -540,6 +540,50 @@ describe("the photo read before it is asked for", () => {
   });
 });
 
+// A template with text over the photo's pixels, about to be put on: its text is coloured
+// for them from the first layout on.
+describe("the artboard read before it is asked for", () => {
+  it("is what text over the photo's pixels is told by, and is not read again for that board", async () => {
+    const s = store();
+    s.light = 0.9;
+    expect(s.base.sampleBase(RECT)).toBeNull();
+    await s.base.readPicture({ board: overlay(), photoKey: "p1", cut: s.cut });
+    expect([s.copied, s.changes]).toEqual([[[1500, 1000]], 1]);
+    expect(s.base.sampleBase(RECT)).toBeCloseTo(0.9, 2);
+    // The board laid out asks for nothing more, nor is it read again.
+    s.update(overlay());
+    expect(s.base.isBehind()).toBe(false);
+    await s.later(1000);
+    await s.base.readPicture({ board: overlay(), photoKey: "p1", cut: s.cut });
+    expect(s.copied.length).toBe(1);
+    // Another board is.
+    await s.base.readPicture({ board: overlay(0.3), photoKey: "p1", cut: s.cut });
+    expect(s.copied.map(([, h]) => h)).toEqual([1000, 1300]);
+  });
+
+  it("of a background of the photo's colours, reads the photo for them first", async () => {
+    const s = store();
+    const board = boardOf(framed(template("overlay-exif"), SIZE, { bg: COLORS }));
+    expect(board.reads.picture).toBe(true);
+    await s.base.readPicture({ board, photoKey: "p1", cut: s.cut });
+    expect([s.copied.length, s.changes]).toEqual([2, 2]);
+    s.update(board);
+    expect(s.base.isBehind()).toBe(false);
+  });
+
+  it("is let go of where another photo is open by the time it is read", async () => {
+    const s = store();
+    let go;
+    s.hold = new Promise((resolve) => { go = resolve; });
+    const reading = s.base.readPicture({ board: overlay(), photoKey: "p1", cut: s.cut });
+    await s.later(0);
+    s.base.clear();
+    go();
+    await reading;
+    expect([s.base.sampleBase(RECT), s.changes, s.last.width]).toEqual([null, 0, 0]);
+  });
+});
+
 describe("what waits for them", () => {
   it("has them read at once", async () => {
     const s = store();

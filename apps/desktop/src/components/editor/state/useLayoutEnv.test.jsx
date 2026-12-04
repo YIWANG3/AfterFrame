@@ -66,7 +66,7 @@ vi.mock("../doc/layout", () => ({
 }));
 vi.mock("../doc/frameColors", () => ({ withColors: (doc, layout) => ({ ...layout, colors: {} }) }));
 vi.mock("../doc/sampledBoard", () => ({ sampledBoard: (doc) => doc.sampled ?? null }));
-const sampling = vi.hoisted(() => ({ updates: [], clears: 0, behind: false, settles: 0, photos: [] }));
+const sampling = vi.hoisted(() => ({ updates: [], clears: 0, behind: false, settles: 0, photos: [], pictures: [] }));
 vi.mock("../render/sampleBase", () => ({
   createSampleBase: ({ onChange }) => {
     sampling.onChange = onChange;
@@ -75,6 +75,7 @@ vi.mock("../render/sampleBase", () => ({
       isBehind: () => sampling.behind,
       settle: async () => { sampling.settles += 1; sampling.behind = false; },
       readPhoto: async ({ photoKey, cut }) => { sampling.photos.push([photoKey, cut()]); },
+      readPicture: async ({ board, photoKey, cut }) => { sampling.pictures.push([board, photoKey, cut()]); },
       sampleBase: () => null,
       marginLight: () => null,
       clear: () => { sampling.clears += 1; },
@@ -133,7 +134,7 @@ beforeEach(() => {
   faces.splice(0, faces.length, { status: "loaded" });
   page.says = 0;
   stores.length = 0;
-  Object.assign(sampling, { updates: [], clears: 0, behind: false, settles: 0, photos: [] });
+  Object.assign(sampling, { updates: [], clears: 0, behind: false, settles: 0, photos: [], pictures: [] });
   strict = false;
   root = createRoot(stubDocument());
   props = {
@@ -444,6 +445,26 @@ describe("the photo read before a background made from it", () => {
     env.prepare(() => docOf([TEXT], { sampled: { reads: { picture: true, photo: false } } })).then((given) => { prepared = given; });
     for (let i = 0; i < 4; i++) await later(1);
     expect([sampling.photos, !!prepared]).toEqual([[], true]);
+  });
+
+  // Text over the photo's pixels is black or white by the artboard under it: read before
+  // the template is put on, it has its colour from the first layout on.
+  it.each([
+    ["on a background of its own", { picture: true, photo: false }, []],
+    ["on a background made from the photo", { picture: true, photo: true }, ["under the LUT"]],
+  ])("by prepare, the artboard under a template's text %s, once the photo is under its LUT", async (_where, reads, photos) => {
+    await show({ doc: docOf(), ...grading() });
+    await later();
+    const board = { reads, bg: { mode: "blur" } };
+    let prepared;
+    env.prepare(() => docOf([TEXT], { sampled: board })).then((given) => { prepared = given; });
+    for (let i = 0; i < 4; i++) await later(1);
+    expect([sampling.pictures, prepared]).toEqual([[], undefined]);
+    await grade("under the LUT");
+    for (let i = 0; i < 4; i++) await later(1);
+    expect(sampling.photos.map(([key]) => key)).toEqual(photos);
+    expect(sampling.pictures.map(([given, key]) => [given, key])).toEqual([[board, "under the LUT"]]);
+    expect(prepared).toMatchObject({ pictures: new Map() });
   });
 
   it("for a background, where something is laid out on it, once the photo is under its LUT", async () => {

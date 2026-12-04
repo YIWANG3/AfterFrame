@@ -278,8 +278,9 @@ export function useLayoutEnv({
   }, [samples, store]);
 
   // Until the photo as it is seen, under its LUT, is read: true; false when that took
-  // longer than until `deadline`, or it is not wanted any more.
-  const readPhotoBy = useCallback(async (deadline, isWanted) => {
+  // longer than until `deadline`, or it is not wanted any more. With `board` (sampledBoard's)
+  // what it reads: the photo, and the artboard as it is under a template's text.
+  const readPhotoBy = useCallback(async (deadline, isWanted, board = null) => {
     for (;;) {
       if (!isWanted()) return false;
       const now = committed.current;
@@ -292,7 +293,8 @@ export function useLayoutEnv({
       await nextTask();
     }
     const { plainKey: photoKey, cut: cutNow } = committed.current;
-    await samples.readPhoto({ photoKey, cut: cutNow });
+    if (!board || board.reads.photo) await samples.readPhoto({ photoKey, cut: cutNow });
+    if (board?.reads.picture) await samples.readPicture({ board, photoKey, cut: cutNow });
     return isWanted();
   }, [samples]);
 
@@ -356,10 +358,11 @@ export function useLayoutEnv({
         return image;
       },
     });
-    // On a background made from the photo, the photo is read first: the frame's colours,
-    // and the logos it asks for in them, are of it from the first layout on.
+    // What its colours are told by is read first: the photo, for a background made from
+    // it, and the artboard, for text over the photo's pixels. The frame's colours, and the
+    // logos it asks for in them, are of them from the first layout on.
     const { made: drawn } = had.during(() => sampledBoard(doc, resolveArtboard(doc, laidWith)));
-    if (drawn?.reads.photo) await readPhotoBy(deadline, isWanted);
+    if (drawn) await readPhotoBy(deadline, isWanted, drawn);
     // With a logo there, the layout can come to need it in another colour.
     const left = () => {
       const { missing } = had.during(() => layOutColoured(doc, laidWith));
