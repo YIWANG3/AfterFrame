@@ -2,13 +2,15 @@
 // and mirrors, and the crop. The margins with their background, the split and the LUT stay
 // as they are: they used to go with it, the LUT apart. It is one step, and none where there
 // is nothing to reset. A scroll or a zoom that is not recorded yet is a step before it.
+//
+// The text panel's Reset is of what is on the photo, and the frame panel's of the frame.
 
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, closeEditor, openEditorOn, lacks } = require("./helpers/app");
+const { launchApp, closeApp, closeEditor, openEditorOn, expectSoundDocument, lacks } = require("./helpers/app");
 
 const W = 1200;
 const H = 800;
@@ -18,6 +20,7 @@ const OPENED = { aspectKey: "free", freeAngle: 0, quarterTurns: 0, flipX: false,
 let ctx;
 let tmp;
 let fixturePath;
+let camera; // the same picture with a camera, for the frame's texts, as the catalog has it
 const state = () => ctx.window.evaluate(() => window.__afterframeTest.getState());
 const split = () => ctx.window.evaluate(() => window.__afterframeTest.getSplitState());
 const lutState = () => ctx.window.evaluate(() => window.__afterframeTest.getLutState());
@@ -122,7 +125,10 @@ test.beforeAll(async () => {
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) pixels.set([20 + (215 * x) / W, 20 + (215 * y) / H, 128], (y * W + x) * 3);
   }
-  await sharp(pixels, { raw: { width: W, height: H, channels: 3 } }).jpeg({ quality: 95 }).toFile(fixturePath);
+  const picture = sharp(pixels, { raw: { width: W, height: H, channels: 3 } }).jpeg({ quality: 95 });
+  await picture.clone().toFile(fixturePath);
+  const cameraPath = path.join(tmp, "camera.jpg");
+  await picture.clone().withExif({ IFD0: { Make: "Canon", Model: "Canon EOS R6m2" } }).toFile(cameraPath);
   ctx = await launchApp({ testName: "crop-reset" });
   // In the catalog, so the editor may read it (it opens by path).
   await ctx.window.evaluate((p) => window.mediaWorkspace.quickRegister(p, null), fixturePath);
@@ -130,6 +136,11 @@ test.beforeAll(async () => {
     () => ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p).then((d) => d?.asset_id || null), fixturePath),
     { timeout: 10_000 },
   ).toBeTruthy();
+  await ctx.window.evaluate((p) => window.mediaWorkspace.quickRegister(p, null), cameraPath);
+  await expect.poll(async () => {
+    camera = await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), cameraPath);
+    return camera?.image_metadata?.camera_model;
+  }, { timeout: 20_000 }).toBeTruthy();
   if (lacks("lut")) return;
   const pack = path.join(tmp, "Reset Pack");
   fs.mkdirSync(pack);
@@ -308,4 +319,103 @@ test("a zoom by an arrow key still held down is a step of its own, which the und
   await ctx.window.evaluate(() => window.__afterframeTest.undo());
   const before = await rendered();
   expect([before.crop, before.imageZoom, before.historyIndex]).toEqual([cropped.crop, cropped.imageZoom, cropped.historyIndex]);
+});
+
+// ── The text and the frame panel's ───────────────────────────────────────────
+
+const call = (name, ...args) => ctx.window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
+const furthest = (a, b) => {
+  expect(a.size).toEqual(b.size);
+  let most = 0;
+  for (let i = 0; i < a.pixels.length; i++) most = Math.max(most, Math.abs(a.pixels[i] - b.pixels[i]));
+  return most;
+};
+// What of the frame is not a layer.
+const canvasOf = ({ canvasPad, canvasBg, canvasAspect, canvasPhoto, canvasMockup }) => ({ canvasPad, canvasBg, canvasAspect, canvasPhoto, canvasMockup });
+const ofFrame = (layer) => layer.fromPreset;
+
+async function openWithCamera() {
+  await closeEditor(ctx.window);
+  await openEditorOn(ctx.window, camera, "text");
+  await expect.poll(async () => (await state()).tool).toBe("text");
+}
+
+// A wash, a sticker and a text.
+async function putOnPhoto() {
+  const data = await sharp({ create: { width: 64, height: 64, channels: 4, background: "#ff0000" } }).png().toBuffer();
+  await step(() => call("setTestLayers", [
+    { id: "wash", type: "overlay", sourceLabel: "wash", mode: "solid", color: "#000000", opacity: 60, edge: "right", coverage: 0.2 },
+    {
+      id: "sticker", type: "sticker", stickerPath: `data:image/png;base64,${data.toString("base64")}`,
+      naturalWidth: 64, naturalHeight: 64, scale: 0.2, x: 0.3, y: 0.4, rotation: 0, opacity: 100,
+    },
+  ]));
+  const put = await step(() => call("addTextLayer", "On the photo"));
+  await call("selectLayers", []);
+  return put;
+}
+
+// The bar has the camera's name and its logo on it.
+async function applyBar() {
+  const framed = await step(() => call("applyFramePreset", "bar-id"));
+  expect(framed.tool).toBe("frame");
+  expect(framed.layers.filter(ofFrame).map((layer) => layer.presetKey)).toEqual(expect.arrayContaining(["model", "logo"]));
+  expect(framed.canvasPad.bottom).toBeGreaterThan(0.05);
+  return framed;
+}
+
+// Pressed with nothing left to reset, it is no step. One undo brings back what there was.
+async function expectOneStep(before, after, file) {
+  await button("Reset").click();
+  const again = await rendered();
+  expect([again.historyIndex, again.historyLength]).toEqual([after.historyIndex, after.historyLength]);
+  await call("undo");
+  const undone = await rendered();
+  expect([undone.historyIndex, undone.layers, canvasOf(undone)]).toEqual([before.historyIndex, before.layers, canvasOf(before)]);
+  expect(furthest(await save(`${file.name}-undone.png`), file)).toBeLessThan(4);
+  await call("redo");
+  const redone = await rendered();
+  expect([redone.layers, canvasOf(redone)]).toEqual([after.layers, canvasOf(after)]);
+  await expectSoundDocument(ctx.window);
+}
+
+test("the text panel's Reset takes the texts, stickers and washes off the photo, and leaves the frame", async () => {
+  await openWithCamera();
+  await applyBar();
+  const frameAlone = await save("frame-alone.png");
+  await call("undo");
+  await rendered();
+
+  await putOnPhoto();
+  const before = await applyBar();
+  expect(before.layers.filter((layer) => !ofFrame(layer)).map(({ type }) => type)).toEqual(["overlay", "sticker", "text"]);
+  const both = { name: "text", ...(await save("text.png")) };
+  expect(furthest(both, frameAlone)).toBeGreaterThan(60);
+  await pickTool("text");
+
+  const after = await step(() => button("Reset").click());
+  expect(after.layers).toEqual(before.layers.filter(ofFrame));
+  expect([canvasOf(after), after.tool]).toEqual([canvasOf(before), "text"]);
+  // The bar, the camera's name and its logo are in the file as they were.
+  expect(furthest(await save("text-reset.png"), frameAlone)).toBeLessThan(4);
+  await expect(edited()).toHaveCount(1);
+  await expectOneStep(before, after, both);
+});
+
+test("the frame panel's Reset takes the frame away, and leaves what is on the photo", async () => {
+  await openWithCamera();
+  const bare = await putOnPhoto();
+  const photoAlone = await save("photo-alone.png");
+  expect(photoAlone.size).toEqual([W, H]);
+
+  const before = await applyBar();
+  const both = { name: "frame", ...(await save("frame.png")) };
+  expect(both.size[1]).toBeGreaterThan(H + 40);
+
+  const after = await step(() => button("Reset").click());
+  expect(after.layers).toEqual(bare.layers);
+  expect([canvasOf(after), after.tool]).toEqual([canvasOf(bare), "frame"]);
+  // Neither the bar nor anything on it is in the file.
+  expect(furthest(await save("frame-reset.png"), photoAlone)).toBeLessThan(4);
+  await expectOneStep(before, after, both);
 });

@@ -1,8 +1,9 @@
 // How softly a layer goes behind something near (the depth section's Soft) is part of the
 // photo's edit: one drag of the slider is one step, undo brings back what it did to the
-// mask, on screen and in the saved file, the panel's Reset puts it back, and another photo
-// begins at the default. And "Edited", beside the photo's name, goes by all that Undo takes
-// back, layers and softness included, but for turns and mirrors that end where they began.
+// mask, on screen and in the saved file, the text panel's Reset puts it back where there is
+// no depth any more, and another photo begins at the default. And "Edited", beside the
+// photo's name, goes by all that Undo takes back, layers and softness included, but for
+// turns and mirrors that end where they began.
 //
 // The depth is a test's own (loadTestDepth), so no model is needed: far on the left, near
 // on the right, with a red sticker half way in that covers all of a grey photo. It shows
@@ -29,6 +30,7 @@ const state = () => hook("getState");
 const edited = () => window.getByText("Edited", { exact: true });
 const overwrite = () => window.locator("[data-layer='editor']").getByRole("button", { name: "Overwrite", exact: true });
 const soft = () => window.getByRole("slider", { name: "Soft", exact: true });
+const reset = () => window.getByRole("button", { name: "Reset", exact: true });
 
 const sticker = () => ({
   id: LAYER, type: "sticker", stickerPath: red, naturalWidth: 64, naturalHeight: 64,
@@ -290,15 +292,41 @@ test.describe("the softness", () => {
     await expect(edited()).toHaveCount(0);
   });
 
-  // The depth goes too, and the slider with it: nothing is left to see of the softness.
-  test("goes with the layers at the panel's Reset, and comes back with them", async () => {
+  // The depth stays, and the slider with it.
+  test("stays when the text panel's Reset takes the layers, which come back as soft", async () => {
     await openWithDepth();
     await putBehind();
     await step(() => dragSoft(30));
     await expect(overwrite()).toBeEnabled();
-    const { layers } = await step(() => window.getByRole("button", { name: "Reset", exact: true }).click());
+    const { layers } = await step(() => reset().click());
     expect(layers).toEqual([]);
+    await expect(soft()).toHaveValue("30");
+    await expect(edited()).toBeVisible();
+    // With nothing behind the subject the file would be the same.
+    await expect(overwrite()).toBeDisabled();
+    // Pressed again, it is no step.
+    const { historyIndex, historyLength } = await rendered();
+    await reset().click();
+    expect(await rendered()).toMatchObject({ historyIndex, historyLength });
+
+    await hook("undo");
+    expect((await rendered()).layers.map(({ id }) => id)).toEqual([LAYER]);
+    await expect(soft()).toHaveValue("30");
+    await expect(overwrite()).toBeEnabled();
+    await drawn();
+    expect(wrongBy(through(await maskOf()), 30)).toBeLessThan(0.12);
+  });
+
+  // With the depth, the slider has gone: nothing is left to see of the softness.
+  test("goes with the layers at the text panel's Reset once the depth is cleared, and comes back with them", async () => {
+    await openWithDepth();
+    await putBehind();
+    await step(() => dragSoft(30));
+    await window.locator('[data-editor-section="Scene Depth"]').getByRole("button", { name: "Clear", exact: true }).click();
     await expect(soft()).toHaveCount(0);
+    await expect(edited()).toBeVisible();
+    const { layers } = await step(() => reset().click());
+    expect(layers).toEqual([]);
     await expect(edited()).toHaveCount(0);
     await expect(overwrite()).toBeDisabled();
 
@@ -309,6 +337,21 @@ test.describe("the softness", () => {
     // The depth is none of the edit's.
     await hook("loadTestDepth", ramp);
     await expect(soft()).toHaveValue("30");
+  });
+
+  test("stays at the frame panel's Reset, with the layer and the depth", async () => {
+    await openWithDepth();
+    await putBehind();
+    const before = await step(() => dragSoft(30));
+    const framed = await step(() => hook("applyFramePreset", "bar-id"));
+    expect(framed.tool).toBe("frame");
+    expect(framed.canvasPad.bottom).toBeGreaterThan(0.05);
+    const after = await step(() => reset().click());
+    expect([after.layers, after.canvasPad]).toEqual([before.layers, before.canvasPad]);
+    await hook("setTool", "text");
+    await expect(soft()).toHaveValue("30");
+    await drawn();
+    expect(wrongBy(through(await maskOf()), 30)).toBeLessThan(0.12);
   });
 
   // Last, as it changes the photo's file.

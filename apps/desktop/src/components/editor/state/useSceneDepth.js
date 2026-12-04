@@ -188,13 +188,9 @@ export function useSceneDepth({ open, itemKey, sourcePath, rendition, photoChang
     setMessage(text ? { itemKey: latest.current.itemKey, text } : null);
   }
 
-  // The photo has no field any more, until one is made again.
+  // The photo has no field any more, until one is made again, nor an error.
   function clear() {
     setDismissed({ itemKey: latest.current.itemKey });
-  }
-
-  function clearAll() {
-    clear();
     setMessage(null);
     const { keyNow: shown } = latest.current;
     store.evict((key, entry) => key === shown && entry.status === "error");
@@ -211,7 +207,6 @@ export function useSceneDepth({ open, itemKey, sourcePath, rendition, photoChang
     mapVisible, setMapVisible,
     compute,
     clear,
-    clearAll,
     adoptField,
     setError,
   };

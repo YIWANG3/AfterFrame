@@ -351,7 +351,7 @@ describe.each([["", false], [" in StrictMode", true]])("useSceneDepth%s", (_, st
     await settled();
     expect(shown(host)).toBe(null);
     expect(host.result.error).toBe("exit 1");
-    host.result.clearAll();
+    host.result.clear();
     expect(host.result.error).toBe(null);
   });
 
@@ -558,14 +558,14 @@ describe.each([["", false], [" in StrictMode", true]])("useSceneDepth%s", (_, st
     expect(host.result).toMatchObject({ generating: false, error: "Empty result" });
   });
 
-  it("drops the picker's error when a field is asked for, or all is cleared, and has a late one on the photo there is", async () => {
+  it("drops the picker's error when a field is asked for, or it is cleared, and has a late one on the photo there is", async () => {
     const host = await opened();
     host.result.setError("Path not found");
     void host.result.compute();
     expect(host.result.error).toBe(null);
     await generated("a.png");
     host.result.setError("Path not found");
-    host.result.clearAll();
+    host.result.clear();
     expect(host.result.error).toBe(null);
     const { setError } = host.result;
     host.render(B);
@@ -574,12 +574,12 @@ describe.each([["", false], [" in StrictMode", true]])("useSceneDepth%s", (_, st
     expect(host.result.error).toBe("Path not found");
   });
 
-  it("goes on working one out when all is cleared, and has it when asked again", async () => {
+  it("goes on working one out when it is cleared, and has it when asked again", async () => {
     const host = await withField();
     void host.result.compute({ force: true });
     await answer("lookup");
     const slow = nextAsk("inference");
-    host.result.clearAll();
+    host.result.clear();
     expect(host.result).toMatchObject({ field: null, generating: true });
     slow.resolve(answerTo(A.sourcePath, { outputPath: "/maps/again.png" }));
     await settled();

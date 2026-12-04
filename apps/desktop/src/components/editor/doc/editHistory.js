@@ -10,7 +10,7 @@ import { DEFAULT_FEATHER, docEquals, validateDoc, valueEquals } from "../../../.
 import { dropEditedSources } from "../frameUserTemplates";
 import { BASE_STATE, cropEquals } from "../state/editorStateModel";
 import { blobKeysOf, createBlobStore } from "./blobStore";
-import { boardOf, featherOf, mapAttached, patchBoard, patchFeather, photoOf, setGeometry } from "./commands";
+import { boardOf, featherOf, mapAttached, patchBoard, patchFeather, photoOf, removeNode, setGeometry } from "./commands";
 import { docFromLegacy } from "./legacy";
 import { createTransition } from "./transition";
 
@@ -246,11 +246,13 @@ export function createEditHistory(cropView) {
       applyLayers(layers);
       push();
     },
-    /** The panels' Reset: no layers, and the softness a photo begins with, as one step. */
-    clearLayers() {
+    /** The text panel's Reset: nothing is on the photo, as one step. The frame's layers
+     *  stay, and with `keepFeather` the softness; else it is the one a photo begins with. */
+    resetPhotoLayers({ keepFeather }) {
       flushLayerCommit();
-      applyLayers([]);
-      setLive(patchFeather(live.doc, DEFAULT_FEATHER));
+      stashView();
+      const doc = photoOf(live.doc).children.reduce((left, { id }) => removeNode(left, id), live.doc);
+      setLive(patchFeather(doc, keepFeather ? featherOf(doc) : DEFAULT_FEATHER));
       push();
     },
     /** `signature`: the layer, and what of it. */

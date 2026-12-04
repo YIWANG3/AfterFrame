@@ -188,7 +188,10 @@ function operations(chance, plain) {
     undo: () => both((h) => h.undo()),
     redo: () => both((h) => h.redo()),
     flush: () => both((h) => h.flushLayerCommit()),
-    cleared: () => both((h) => h.clearLayers()),
+    photoLayersReset() {
+      const keepFeather = pick([true, false]);
+      both((h) => h.resetPhotoLayers({ keepFeather }));
+    },
     wait() {
       act(() => vi.advanceTimersByTime(351));
       if (timed) plain.flushLayerCommit();
@@ -228,7 +231,7 @@ function operations(chance, plain) {
 
 const USUAL = [
   "record", "record", "commitLayers", "commitLayers", "coalesced", "coalesced", "softened", "live", "liveLayers", "recordStale",
-  "dragged", "turned", "zoomed", "commitCurrent", "undo", "undo", "redo", "wait", "flush", "burst", "cleared",
+  "dragged", "turned", "zoomed", "commitCurrent", "undo", "undo", "redo", "wait", "flush", "burst", "photoLayersReset",
 ];
 
 function expectSame(plain, at) {
@@ -789,11 +792,14 @@ for (const strict of [false, true]) {
       expect([at(), editor.depthFeather]).toEqual([[1, 2], 0.3]);
     });
 
-    it("goes with the layers that are cleared, and is rendered", () => {
+    it.each([
+      ["goes", false, [DEFAULT_FEATHER, false]],
+      ["stays", true, [0.3, true]],
+    ])("%s at the text panel's Reset, and is rendered", (_what, keepFeather, left) => {
       run((h) => h.commitLayers(() => TEXT));
       run(softened(0.3));
-      run((h) => h.clearLayers());
-      expect([at(), editor.layers, editor.depthFeather, editor.edited]).toEqual([[3, 4], [], DEFAULT_FEATHER, false]);
+      run((h) => h.resetPhotoLayers({ keepFeather }));
+      expect([at(), editor.layers, editor.depthFeather, editor.edited]).toEqual([[3, 4], [], ...left]);
       run((h) => h.undo());
       expect([editor.layers, editor.depthFeather, editor.edited]).toEqual([TEXT, 0.3, true]);
     });

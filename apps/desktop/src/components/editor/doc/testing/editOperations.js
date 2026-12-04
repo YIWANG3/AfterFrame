@@ -317,7 +317,13 @@ function operations(chance, { history, view, photo, clip }) {
       for (const value of [0.11, 0.25, feather]) soften(value);
       commit();
     },
-    cleared: () => history.clearLayers(),
+    // The text panel's Reset.
+    photoLayersReset() {
+      const frame = history.layers.filter(({ fromPreset }) => fromPreset);
+      history.resetPhotoLayers({ keepFeather: random() < 0.5 });
+      const { layers: left } = history;
+      if (left.length !== frame.length || left.some((layer, i) => layer !== frame[i])) throw new Error("other layers are left than the frame's");
+    },
     // While it waits, layers go behind the subject or come in front again.
     softenedInARun() {
       soften();
@@ -422,7 +428,7 @@ function operations(chance, { history, view, photo, clip }) {
 const SAME_NODES = new Set(["geometry", "turnedByCommand", "ruler", "rulerBack", "pan", "zoomingDrag", "reset", "staleState", "burst"]);
 const SAME_LAYERS = new Set(["state", "liveState", "wheel", "commit", "unsaid", "splitMade", "splitDragged", "softened", "softenedAndBack", "copied"]);
 const SAME_STATE = new Set([
-  "softened", "softenedAndBack", "cleared", "drag", "dragBack", "waited", "layers", "coalesced", "twoRuns", "staleLayers", "staleLive",
+  "softened", "softenedAndBack", "photoLayersReset", "drag", "dragBack", "waited", "layers", "coalesced", "twoRuns", "staleLayers", "staleLive",
   "clearedAndBack", "behindAndBack", "copied", "pasted",
 ]);
 // What is no step, where nothing was waiting to be one.
