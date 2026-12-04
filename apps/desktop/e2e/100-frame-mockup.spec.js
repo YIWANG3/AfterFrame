@@ -297,7 +297,9 @@ test.describe("Camera mockup frame", () => {
 
   // A frame is laid out around the photo as it is cropped: a camera's frame, then a
   // narrow strip of the photo on its display, then another camera, leave the signature
-  // under the camera. Its margins are in the camera's units, which the crop changes.
+  // under the camera. Its margins are in the camera's units: a photo wider than the
+  // camera's display fills it by its height, so on this crop the camera, and they, are
+  // as they were.
   test("a camera's frame, the photo then cropped to 3:1, and then another camera keep the signature off the photo and on the artboard", async () => {
     await window.evaluate(() => window.__afterframeTest.closeEditor());
     const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 })
@@ -348,8 +350,8 @@ test.describe("Camera mockup frame", () => {
     await expect.poll(async () => (await state()).tool).toBe("frame");
     await expect(mockupCanvas("canon-eos-r6-ii")).toBeVisible();
     await expectClear("cropped to 3:1");
-    // The photo's short side is shorter now: the same camera is more of it.
-    expect((await state()).canvasPad).not.toEqual(uncropped);
+    // Its short side is what the camera goes by, as before the crop: the margins in R too.
+    expect((await state()).canvasPad).toEqual(uncropped);
 
     await window.locator("[data-frame-mockup-camera]").selectOption("canon-eos-r1");
     await expect.poll(async () => (await state()).canvasMockup?.id).toBe("canon-eos-r1");

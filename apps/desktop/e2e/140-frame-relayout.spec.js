@@ -789,10 +789,11 @@ test.describe("a save and a camera logo on its way", () => {
 
     const round = await cameraLogo();
     expect(round.aspect).toBeCloseTo(1, 1);
-    // The round logo, dark on the white bar: a circle of r 0.45 is about 0.64 of its box.
+    // The round logo, dark on the white bar. Its transparent margin is trimmed when it is
+    // added, so the circle fills its box: π/4, about 0.785 of it, less its soft edge.
     const { dark } = await shadesIn(photo, round.box);
-    expect(dark, "the round logo, dark on the white bar").toBeGreaterThan(0.5);
-    expect(dark, "the round logo, dark on the white bar").toBeLessThan(0.75);
+    expect(dark, "the round logo, dark on the white bar").toBeGreaterThan(0.68);
+    expect(dark, "the round logo, dark on the white bar").toBeLessThan(0.82);
     await expect(notReady()).toHaveCount(0);
   });
 
