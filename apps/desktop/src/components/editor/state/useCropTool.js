@@ -9,17 +9,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import { getBasePlacement } from "../imageMath";
-import { isFrameLayer } from "../layerStack";
-import {
-  aspectCrop, centredTurnEdit, editOf, panCrop, resizeCrop, straighten, turnEdit, turnedSize, zoomCrop,
-} from "./cropGestures";
+import { aspectCrop, editOf, panCrop, resizeCrop, straighten, turnEdit, turnedSize, zoomCrop } from "./cropGestures";
 import { cloneState, stateEquals } from "./editorStateModel";
 import { useViewportWheel } from "./useViewportWheel";
 
 export function useCropTool({
   open, previewSource, transformedPreview, viewportSize, placement,
   viewportRef, editorStateRef, cropViewRef, setCropView, pointFromClient,
-  apply, record, recordGeometry, commitCurrent, geometryRef, layersRef, view,
+  apply, record, recordGeometry, commitCurrent, geometryRef, view,
 }) {
   const pointerStateRef = useRef(null);
   const angleDragStartRef = useRef(null);
@@ -35,16 +32,13 @@ export function useCropTool({
   }
 
   // `change`: the geometry → the turned or mirrored one. Of the edit there is when the
-  // button is pressed, not of the one that is rendered: two presses are two turns.
+  // button is pressed, not of the one that is rendered: two presses are two turns. The
+  // crop goes with the photo, in a frame too: the frame is laid out again around it.
   function commitTurn(change) {
     if (!previewSource) return;
     flushWheelCommit(); // a pending wheel pan, which the turn keeps, is its own step (F8)
     const geometry = geometryRef.current;
-    const turned = change(geometry);
-    // The frame's layers do not follow a turn yet (centredTurnEdit); the photo's do.
-    const to = layersRef.current.some(isFrameLayer)
-      ? centredTurnEdit(geometry, turned, previewSource)
-      : turnEdit({ geometry, zoom: cropViewRef.current.zoom }, turned, previewSource, viewportSize);
+    const to = turnEdit({ geometry, zoom: cropViewRef.current.zoom }, change(geometry), previewSource, viewportSize);
     recordGeometry(to.geometry, { zoom: to.zoom });
   }
 

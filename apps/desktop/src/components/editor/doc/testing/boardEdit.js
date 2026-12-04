@@ -41,7 +41,7 @@ export function openBoard({ s1 = S1, exif = EXIF["Canon R5"], env: more, layOut 
     if (wrong.length) throw new Error(JSON.stringify(wrong));
     return deepFreeze(doc);
   }
-  let live = checked(docFromLegacy({ editorState: BASE_STATE, layers: [] }, { s1, blobs, frame: "instance", env }));
+  let live = checked(docFromLegacy({ editorState: BASE_STATE, layers: [] }, { s1, blobs, env }));
   let steps = [live];
   const head = () => steps[steps.length - 1];
   const layersOf = ({ onPhoto, onBoard }) => [...onPhoto, ...onBoard];

@@ -70,16 +70,3 @@ export function orderLayers(stored, ids) {
   const next = stored.map((layer) => (named.has(layer.id) ? layers.get(left.shift()) : layer));
   return next.every((layer, i) => layer === stored[i]) ? stored : next;
 }
-
-/** Layers with other fields, as they are stored.
- *  @param {Map} changes  id → the fields, or what gives them for the layer as it is;
- *    null takes the layer out */
-export function changeLayers(stored, changes) {
-  if (!stored.some(({ id }) => changes.has(id))) return stored;
-  return stored.flatMap((layer) => {
-    if (!changes.has(layer.id)) return [layer];
-    const change = changes.get(layer.id);
-    const fields = typeof change === "function" ? change(layer) : change;
-    return fields ? [{ ...layer, ...fields }] : [];
-  });
-}

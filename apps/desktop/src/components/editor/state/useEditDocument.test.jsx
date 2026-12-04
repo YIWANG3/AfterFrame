@@ -2,24 +2,31 @@
 // (doc/editHistory.js), over long runs of what the tools do.
 
 import { env } from "node:process";
-import { act, StrictMode, useEffect } from "react";
+import { act, StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_FEATHER, valueEquals } from "../../../../shared/editDocument.mjs";
 import { mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
-import { featherOf, photoOf } from "../doc/commands";
+import { boardOf, featherOf, photoOf } from "../doc/commands";
+import { componentFromBuiltin, componentFromUserTemplate } from "../doc/components";
 import { createEditHistory } from "../doc/editHistory";
+import { frameOf } from "../doc/frameCommands";
+import { layoutKey } from "../doc/layout";
+import { EXIF, envOf, savedTemplate, stubbedDocument } from "../doc/testing/todaysFrame";
+import { FRAME_TEMPLATES } from "../frameTemplates";
 import { layersFromDisplay, layersToDisplay } from "../imageMath";
 import { patchLayers, removeLayers } from "../layerEdits";
+import { MOCKUPS } from "../mockups";
 import { createDefaultLayer, createStickerLayer } from "../textState";
 import { BASE_STATE, withGeometryOf } from "./editorStateModel";
 import { useEditDocument } from "./useEditDocument";
 import { useEditorView } from "./useEditorView";
 
-// Just enough of a document for a component that draws nothing.
+// Just enough of a document for a component that draws nothing, and a canvas that
+// measures a frame's words.
 function stubDocument() {
   const on = { addEventListener: () => {}, removeEventListener: () => {} };
-  const document = { ...on, nodeType: 9 };
+  const document = { ...on, nodeType: 9, createElement: stubbedDocument().createElement };
   vi.stubGlobal("document", document);
   vi.stubGlobal("window", { ...on, document, HTMLIFrameElement: class {} });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -29,9 +36,12 @@ function stubDocument() {
 let root;
 let editor; // what the hooks returned last
 let rendered; // how often they came to the screen
+let firstEnv; // what the edit is laid out with when the host comes
+let giveEnv; // and another, from then on
 beforeEach(() => {
   vi.useFakeTimers();
   rendered = 0;
+  firstEnv = null;
   root = createRoot(stubDocument());
 });
 afterEach(() => {
@@ -40,9 +50,14 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+// As EditorOverlay has it: the env is useLayoutEnv's, made of the edit further down.
 function Host() {
   const view = useEditorView();
-  editor = { ...view, ...useEditDocument(view) };
+  const envRef = useRef(null);
+  const [given, setGiven] = useState(() => firstEnv);
+  editor = { ...view, ...useEditDocument(view, { envRef }) };
+  envRef.current = given;
+  giveEnv = (next) => act(() => setGiven(next));
   useEffect(() => {
     rendered += 1;
   });
@@ -114,12 +129,25 @@ function editsFrom({ random, pick }) {
   return { layers, state, view, zoom };
 }
 
-// The history by itself, with a zoom beside it.
+// The history by itself, with a zoom beside it, and what it is laid out with.
 function plainHistory() {
   let cropView = { zoom: 1 };
+  let given = null;
   const setCropView = (next) => { cropView = next; };
-  return Object.assign(createEditHistory({ get: () => cropView, set: setCropView }), { getCropView: () => cropView, setCropView });
+  const history = createEditHistory({ get: () => cropView, set: setCropView }, { env: () => given });
+  return Object.assign(history, {
+    getCropView: () => cropView, setCropView,
+    setEnv: (next) => { given = next; },
+  });
 }
+
+// What useLayoutEnv gives: another frozen object, of a higher version, for anything else.
+let versions = 0;
+const laidOutWith = (exif, more) => Object.freeze({ ...envOf(exif), ...more, version: (versions += 1) });
+const TEMPLATES = [
+  ...FRAME_TEMPLATES.map(componentFromBuiltin),
+  componentFromUserTemplate({ ...savedTemplate({ aspect: "4:5" }), id: "user:2" }),
+];
 
 // Each of these does one thing to the hook and the same to the plain history.
 function operations(chance, plain) {
@@ -212,6 +240,35 @@ function operations(chance, plain) {
       const s1 = pick(RENDITIONS);
       both((h) => h.setPhoto(photo(s1)));
     },
+    // A template on, of the photo's EXIF as the env has it or another.
+    template(component = pick(TEMPLATES)) {
+      const options = chance.random() < 0.5 ? [] : [{ exif: pick(Object.values(EXIF)) }];
+      both((h) => h.applyTemplate(component, ...options));
+    },
+    noTemplate: () => both((h) => h.removeFrame()),
+    camera() {
+      const patch = pick([{ id: pick(MOCKUPS).id }, { fit: pick(["fill", "contain"]) }, { rotation: pick([0, 90, "auto"]) }, { layout: pick(["screen", "stack"]) }]);
+      both((h) => h.setMockup(patch));
+    },
+    // A slider of the camera's, on its way or let go of.
+    cameraSlider() {
+      const patch = pick([{ radius: pick([0, 12, 40, 100]) }, { exposure: pick([-100, -30, 0, 55]) }]);
+      const live = chance.random() < 0.7;
+      both((h) => h.setMockup(patch, { live }));
+    },
+    // Another env: a picture or the EXIF came, a font loaded, or nothing is laid out.
+    surroundings() {
+      const { edit, history, historyIndex } = editor;
+      const next = pick([
+        () => null,
+        () => laidOutWith(pick(Object.values(EXIF))),
+        () => laidOutWith(EXIF["Canon R5"], { measure: (text, { fontPx }) => [...(text || " ")].length * fontPx * 0.6 }),
+        () => laidOutWith(EXIF["Sony α7C II"], { logoImage: () => null }),
+      ])();
+      giveEnv(next);
+      plain.setEnv(next);
+      if (editor.edit !== edit || editor.history !== history || editor.historyIndex !== historyIndex) throw new Error("another env is an edit");
+    },
     open() {
       const base = { ...BASE_STATE, split: { ...BASE_STATE.split, aspectKey: "1:1" } };
       const s1 = pick(RENDITIONS);
@@ -244,6 +301,7 @@ function expectSame(plain, at) {
   if (historyIndex !== plain.index || history !== historyRef.current) fail("rendered position");
   for (const layers of [layersRef.current, editor.layers]) if (!valueEquals(layers, plain.layers)) fail("layers");
   for (const state of [editorStateRef.current, editor.editorState]) if (!valueEquals(state, plain.state)) fail("state");
+  if (!valueEquals(editor.layout, plain.layoutOf(plain.live.doc))) fail("layout");
   if (!valueEquals(editor.geometryRef.current, photoOf(plain.live.doc).geometry)) fail("geometry");
   for (const feather of [editor.depthFeatherRef.current, editor.depthFeather]) if (feather !== plain.feather) fail("softness", `${feather}, expected ${plain.feather}`);
   const { zoom: expected } = plain.getCropView();
@@ -260,9 +318,9 @@ function expectSameEntries(plain, at) {
   if (!valueEquals(editor.baseSnapshotRef.current, plain.stateOf(plain.baseline))) throw new Error(`${at}: baseline`);
 }
 
-// Two runs of it; EDIT_FUZZ_RUNS=12 makes more.
-const RUNS = Number(env.EDIT_FUZZ_RUNS) || 2;
-const STEPS = 1000;
+// Four runs of it, each short enough for a slow machine; EDIT_FUZZ_RUNS=24 makes more.
+const RUNS = Number(env.EDIT_FUZZ_RUNS) || 4;
+const STEPS = 500;
 
 describe("the history, step by step as it is without React", () => {
   for (const strict of [false, true]) {
@@ -284,6 +342,38 @@ describe("the history, step by step as it is without React", () => {
         }
         expectSameEntries(plain, "the end");
         expect(atCap).toBeGreaterThan(0); // or the cap was not reached
+      });
+    }
+  }
+});
+
+// What the Frame tool does besides, and what it is laid out with. Shorter: each step lays
+// a frame out.
+const FRAMED = [...USUAL, "template", "template", "noTemplate", "camera", "cameraSlider", "surroundings", "surroundings"];
+const FRAMED_STEPS = 150;
+const CAMERA = componentFromBuiltin({ id: "camera-screen" });
+
+describe("the history with a frame, step by step as it is without React", () => {
+  for (const strict of [false, true]) {
+    for (let seed = 1; seed <= RUNS; seed += 1) {
+      it(`run ${seed}${strict ? ", in StrictMode" : ""}`, () => {
+        const chance = randomFrom(seed * 104729);
+        const plain = plainHistory();
+        const run = operations(chance, plain);
+        mount(strict);
+        run.open();
+        run.surroundings();
+        // A camera at least once, whatever comes after.
+        run.template(CAMERA);
+        run.camera();
+        expectSame(plain, "a camera");
+        for (let i = 0; i < FRAMED_STEPS; i += 1) {
+          const name = chance.random() < 0.04 ? chance.pick(["mapped", "photo"]) : chance.pick(FRAMED);
+          run[name]();
+          expectSame(plain, `step ${i}, ${name}`);
+          if (i % 25 === 0) expectSameEntries(plain, `step ${i}, ${name}`);
+        }
+        expectSameEntries(plain, "the end");
       });
     }
   }
@@ -504,7 +594,8 @@ for (const strict of [false, true]) {
       expect([editor.editorState, editor.layers, editor.historyIndex]).toEqual([ANGLED, TEXT, 2]);
       expect(editor.history).toBe(editor.historyRef.current);
       expect(editor.edit).toBe(editor.editRef.current);
-      expect(refs).toHaveLength(9);
+      expect(editor.layoutRef.current).toEqual(editor.layout);
+      expect(refs).toHaveLength(10);
       for (const key of refs) expect(editor[key]).toBe(before[key]);
     });
 
@@ -850,6 +941,121 @@ for (const strict of [false, true]) {
     });
   });
 
+  // ── What the artboard is laid out with ───────────────────────────────────
+
+  const BAR = componentFromBuiltin({ id: "bar-id" });
+  const CANON = laidOutWith(EXIF["Canon R5"]);
+  // The same edit on the history by itself, laid out with this env.
+  const byItself = (laidOut, edit) => {
+    const plain = plainHistory();
+    plain.setEnv(laidOut);
+    plain.setPhoto(photo(S1));
+    plain.setBaseline(BASE_STATE);
+    plain.record(BASE_STATE);
+    edit(plain);
+    return plain;
+  };
+  const framed = (h) => h.applyTemplate(BAR, { exif: EXIF["Canon R5"] });
+  const wordsOf = (layers) => layers.filter(({ type }) => type === "text").map(({ text }) => text);
+  // Without what is attached to the photo there is nothing that one lays out otherwise.
+  const keyOf = (laidOut) => layoutKey(editor.edit.doc, laidOut);
+
+  describe(`what the artboard is laid out with${strict ? " (StrictMode)" : ""}`, () => {
+    beforeEach(() => {
+      mount(strict);
+      open();
+    });
+
+    it("is given further down the render, and the edit is read again with it at once: no edit, and no step", () => {
+      run(framed);
+      const { edit, history, historyIndex, layers } = editor;
+      expect(wordsOf(layers)).not.toContain(EXIF["Canon R5"].camera_model); // nothing known of the photo
+      const before = rendered;
+      giveEnv(CANON);
+      expect(rendered - before).toBeLessThanOrEqual(2);
+      expect([editor.edit, editor.history, editor.historyIndex]).toEqual([edit, history, historyIndex]);
+      expect(editor.edit).toBe(edit);
+      const plain = byItself(CANON, framed);
+      expect(editor.layers).toEqual(plain.layers);
+      expect(editor.layersRef.current).toEqual(plain.layers);
+      expect(wordsOf(editor.layers)).toContain(EXIF["Canon R5"].camera_model);
+      expect(editor.layout).toEqual(plain.layoutOf(plain.live.doc));
+      expect(editor.layout.key).toBe(keyOf(CANON));
+      // The same env is no render.
+      const now = rendered;
+      giveEnv(CANON);
+      expect(rendered).toBe(now);
+    });
+
+    it("is what the edit goes on being laid out with, and another one is no step", () => {
+      giveEnv(CANON);
+      run(framed);
+      const model = (layers) => layers.find(({ presetKey }) => presetKey === "model");
+      run((h) => h.commitLayers((now) => now.map((layer) => (layer === model(now) ? { ...layer, y: layer.y + 0.01 } : layer))));
+      const at2 = at();
+      const ricoh = laidOutWith(EXIF["Ricoh GR"]);
+      giveEnv(ricoh);
+      expect(at()).toEqual(at2);
+      const plain = byItself(CANON, (h) => {
+        framed(h);
+        h.commitLayers(h.layers.map((layer) => (layer === model(h.layers) ? { ...layer, y: layer.y + 0.01 } : layer)));
+        h.setEnv(ricoh);
+      });
+      expect(editor.layers).toEqual(plain.layers);
+      expect(model(editor.layers).text).toBe(model(plain.layers).text);
+      expect(model(editor.layers).text).not.toBe(EXIF["Canon R5"].camera_model);
+      run((h) => h.undo());
+      plain.undo();
+      expect([at(), editor.layers, editor.layout]).toEqual([[1, 3], plain.layers, plain.layoutOf(plain.live.doc)]);
+      // Nothing laid out: nothing is known of the photo.
+      giveEnv(null);
+      expect(editor.layout.key).toBe(layoutKey(editor.edit.doc, { version: 0 }));
+    });
+
+    it("is where the frame's commands take the photo's EXIF from", () => {
+      const cameraOf = () => frameOf(editor.edit.doc).params.mockup.id;
+      const iPhone = laidOutWith(EXIF.iPhone);
+      giveEnv(iPhone);
+      run((h) => h.applyTemplate(CAMERA));
+      expect(cameraOf()).toBe(frameOf(byItself(null, (h) => h.applyTemplate(CAMERA, { exif: EXIF.iPhone })).live.doc).params.mockup.id);
+      const theIPhones = cameraOf();
+      giveEnv(CANON);
+      run((h) => h.applyTemplate(CAMERA));
+      expect(cameraOf()).not.toBe(theIPhones);
+      expect(at()).toEqual([2, 3]);
+    });
+
+    it("is the layout of the photo alone where there is no frame", () => {
+      expect(editor.layout.size.w / editor.layout.size.h).toBeCloseTo(S1.w / S1.h, 12);
+      expect(editor.layout.pad).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
+      run(framed);
+      expect(editor.layout.pad.bottom).toBeGreaterThan(0);
+      run((h) => h.removeFrame());
+      expect([at(), editor.layout.pad.bottom]).toEqual([[2, 3], 0]);
+    });
+  });
+
+  describe(`what the artboard is laid out with, when the host comes${strict ? " (StrictMode)" : ""}`, () => {
+    beforeEach(() => {
+      firstEnv = CANON;
+      mount(strict);
+      open();
+    });
+
+    // StrictMode runs the effects twice: neither is another step, nor takes the env away.
+    it("is there from the first render on, and stays through every render after", () => {
+      expect(editor.layout.key).toBe(keyOf(CANON));
+      run(framed);
+      expect(at()).toEqual([1, 2]);
+      const { layout, layers } = editor;
+      expect(layers).toEqual(byItself(CANON, framed).layers);
+      expect(layout.key).toBe(keyOf(CANON));
+      mount(strict);
+      expect([at(), editor.layout, editor.layers]).toEqual([[1, 2], layout, layers]);
+      expect(editor.layout).toBe(layout);
+    });
+  });
+
   describe(`a photo${strict ? " (StrictMode)" : ""}`, () => {
     beforeEach(() => mount(strict));
 
@@ -894,6 +1100,26 @@ for (const strict of [false, true]) {
         expect(editor.edit).toBe(editor.editRef.current);
         // What the tools read of where a layer is goes by that shape.
         expect(Math.abs(editor.layers[0].x - layers[0].x) < 1e-9).toBe(s1.w / s1.h === S1.w / S1.h);
+      }
+    });
+
+    it("in another rendition keeps what is on the artboard as it is: it is in R", () => {
+      giveEnv(CANON);
+      open();
+      run(framed);
+      run((h) => h.commitLayers((now) => [
+        ...now.map((layer) => (layer.presetKey === "lens" ? { ...layer, text: "Mine" } : layer)),
+        { ...createDefaultLayer({ text: "own", x: 0.5, y: 1.05, fontSize: 30 }), id: "own", fromPreset: true },
+      ]));
+      const onBoard = ({ doc }) => [doc.components, ...boardOf(doc).children.filter((node) => node !== photoOf(doc))];
+      const before = [editor.edit, ...editor.history].map(onBoard);
+      expect(before.at(-1)).toHaveLength(3); // the components, the frame and the user's own
+      expect(frameOf(editor.edit.doc).overrides).toEqual({ lens: { text: "Mine" } });
+      for (const s1 of [OTHER_SHAPE, RENDITIONS[1], S1]) {
+        run((h) => h.setPhoto(photo(s1)));
+        const after = [editor.edit, ...editor.history].map(onBoard);
+        expect(after.every((parts, i) => parts.every((part, j) => part === before[i][j]))).toBe(true);
+        expect(at()).toEqual([2, 3]);
       }
     });
   });

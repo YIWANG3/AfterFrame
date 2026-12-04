@@ -94,6 +94,22 @@ it("another margin, ratio, angle or crop moves what is shown of it", () => {
   }
 });
 
+it("has the output in the margins it is given, as laid out", () => {
+  const ratio = { ...STATE, canvas: { ...STATE.canvas, aspect: "9:16" } };
+  show({ kind: "artboard", editorState: ratio });
+  measure(SIZE);
+  const placement = getBasePlacement(SIZE, PREVIEW);
+  show({ kind: "artboard", editorState: ratio, pad: PAD });
+  const { cropRect, outputView } = result;
+  const short = Math.min(cropRect.width, cropRect.height);
+  expect(outputView.rect).toEqual({
+    x: cropRect.x - 0.1 * short, y: cropRect.y - 0.1 * short, width: cropRect.width + 0.2 * short, height: cropRect.height + 0.2 * short,
+  });
+  expect(outputView).toEqual(placeEdit({ ...ratio, pad: PAD }, 1, PREVIEW, placement).outputView);
+  show({ kind: "artboard", editorState: ratio, pad: null });
+  expect(result.outputView).toEqual(placeEdit(ratio, 1, PREVIEW, placement).outputView);
+});
+
 describe("the crop's fractions are the same ones", () => {
   it("for another margin, LUT or turn with the same crop; and others for another crop or angle", () => {
     show();

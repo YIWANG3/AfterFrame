@@ -4,8 +4,9 @@
 // Also converts client coords to viewport-relative points for pointer handlers.
 //
 // Inputs are the cross-cutting derived values it reads: `transformedPreview`
-// (photo + rotation/flip, owned by EditorOverlay), `editorState`, and how the edit
-// is looked at: the `kind` of view (editorView.js) and the crop tool's `cropZoom`.
+// (photo + rotation/flip, owned by EditorOverlay), `editorState`, how the edit is
+// looked at: the `kind` of view (editorView.js) and the crop tool's `cropZoom`, and
+// `pad`, the margins as the document's layout has them, which the file is saved with.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getBasePlacement, getNormalizedCrop } from "../imageMath";
@@ -13,7 +14,7 @@ import { placeEdit, zoomFor } from "./editorView";
 
 const NOWHERE = { cropRect: null, imageRect: null, outputView: null };
 
-export function useEditorViewport({ open, transformedPreview, editorState, kind, cropZoom }) {
+export function useEditorViewport({ open, transformedPreview, editorState, kind, cropZoom, pad = null }) {
   const viewportRef = useRef(null);
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
 
@@ -51,8 +52,8 @@ export function useEditorViewport({ open, transformedPreview, editorState, kind,
   // and LUT show. The crop itself without margins.
   const zoom = zoomFor(kind, cropZoom);
   const { cropRect, imageRect, outputView } = useMemo(
-    () => (placement ? placeEdit({ crop: { cx, cy, w, h }, freeAngle, canvas }, zoom, transformedPreview, placement) : NOWHERE),
-    [placement, transformedPreview, cx, cy, w, h, freeAngle, canvas, zoom],
+    () => (placement ? placeEdit({ crop: { cx, cy, w, h }, freeAngle, canvas, pad }, zoom, transformedPreview, placement) : NOWHERE),
+    [placement, transformedPreview, cx, cy, w, h, freeAngle, canvas, pad, zoom],
   );
 
   function pointFromClient(clientX, clientY) {

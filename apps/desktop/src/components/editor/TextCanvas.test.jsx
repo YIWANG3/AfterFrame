@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../testing/hookHost";
-import TextCanvas from "./TextCanvas";
+import TextCanvas, { editBoxPlace } from "./TextCanvas";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../testing/hookHost")).hooks }));
 
@@ -70,6 +70,34 @@ describe("what a gesture changes", () => {
     canvas.render({ layers: [{ ...text, fontSize: 123 }] });
     props.onEditBlur("Kyoto");
     expect(onPatch.mock.calls).toEqual([[{ t: { text: "Kyoto" } }]]);
+  });
+});
+
+describe("the box of a text that is edited", () => {
+  const layerEl = (canvas) => elementsOf(canvas.tree).find((e) => e.props.layer?.id === "t").props;
+
+  it("goes by the edge the layer is pinned to, and its width, as editing began", () => {
+    const pinnedSide = vi.fn(() => "right");
+    const canvas = hookHost(TextCanvas, {
+      tool: "frame", layers: [text], selectedIds: new Set(), imageRect, onSelectionChange() {}, onPatch() {}, pinnedSide,
+    });
+    expect(layerEl(canvas).editFrom).toBe(null);
+    layerEl(canvas).onDoubleClick(240);
+    canvas.render();
+    expect(pinnedSide.mock.calls).toEqual([["t"]]);
+    expect([layerEl(canvas).isEditing, layerEl(canvas).editFrom]).toEqual([true, { pinned: "right", width: 240 }]);
+    // Asked once: what it is pinned to now is no matter while it is edited.
+    canvas.render({ layers: [{ ...text, text: "Kyoto" }] });
+    expect(pinnedSide).toHaveBeenCalledTimes(1);
+  });
+
+  it("grows from that edge, and from its middle where it is pinned to its middle or turned", () => {
+    expect(editBoxPlace({ px: 500, pinned: "left", width: 240 })).toEqual({ left: 380, transform: "translate(0, -50%)", transformOrigin: "left center" });
+    expect(editBoxPlace({ px: 500, pinned: "right", width: 240 })).toEqual({ left: 620, transform: "translate(-100%, -50%)", transformOrigin: "right center" });
+    const middle = { left: 500, transform: "translate(-50%, -50%) rotate(0deg)", transformOrigin: undefined };
+    for (const pinned of ["center", null]) expect(editBoxPlace({ px: 500, pinned, width: 240 })).toEqual(middle);
+    expect(editBoxPlace({ px: 500 })).toEqual(middle);
+    expect(editBoxPlace({ px: 500, rotation: 12, pinned: "left", width: 240 })).toEqual({ ...middle, transform: "translate(-50%, -50%) rotate(12deg)" });
   });
 });
 

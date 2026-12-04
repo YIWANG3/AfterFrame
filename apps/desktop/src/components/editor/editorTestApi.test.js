@@ -9,8 +9,9 @@ import { boardOf, photoOf } from "./doc/commands";
 import { componentFromBuiltin } from "./doc/components";
 import { createEditHistory } from "./doc/editHistory";
 import { resolveArtboard } from "./doc/layout";
-import { frameOf } from "./doc/frameCommands";
-import { buildEditorTestApi, framedLike } from "./editorTestApi";
+import { frameOf, setHidden } from "./doc/frameCommands";
+import { UNKNOWN_CAMERA, openBoard, ownText } from "./doc/testing/boardEdit";
+import { artboardLayersOf, buildEditorTestApi, framedLike, withUnseen } from "./editorTestApi";
 import { FRAME_TEMPLATES } from "./frameTemplates";
 import { getBasePlacement } from "./imageMath";
 import { roiRectInS2n } from "./render/roiRaster";
@@ -397,5 +398,75 @@ describe("a template laid out on a document of the photo", () => {
       lutTool: { testApi: {} }, stickerTool: { testApi: {} }, layersRef: ref([createDefaultLayer({ id: "mine", text: "mine" }), frame]),
     });
     expect(await api.getFrameLayers()).toEqual([expect.objectContaining({ id: "f", text: "R5", presetId: "bar-id", presetKey: "model", picture: false })]);
+  });
+});
+
+describe("what the specs read and write of the layers", () => {
+  const text = (id) => createDefaultLayer({ id, text: id });
+  // The editor with these layers, as getState and setTestLayers see them.
+  function opened({ layers, itemKey = 7, edit = null }) {
+    const handles = {
+      lutTool: { testApi: {} }, stickerTool: { testApi: {} }, itemKey,
+      editorStateRef: ref(BASE_STATE), cropViewRef: ref({ zoom: 1 }), baseSnapshotRef: ref(), viewportSize: { width: 0, height: 0 },
+      layers, displayLayers: [], selectedIds: [], historyRef: ref([]), historyIndexRef: ref(-1),
+      editRef: edit && { get current() { return { doc: edit.doc }; } }, layoutRef: edit && { get current() { return edit.board.layoutOf(edit.doc); } },
+      commitLayers: (change) => { handles.layers = change(handles.layers); },
+    };
+    return { handles, api: buildEditorTestApi(handles, () => handles) };
+  }
+  const ids = ({ layers }) => layers.map(({ id }) => id);
+
+  it("an array that is written is all there is, before any was read", () => {
+    const { handles, api } = opened({ layers: [text("a"), text("b")] });
+    api.setTestLayers([text("b"), text("c")]);
+    expect(ids(handles)).toEqual(["b", "c"]);
+  });
+
+  it("missing from it is what was read and is not in it: what came since stays where it is", () => {
+    const { handles, api } = opened({ layers: [text("a"), text("b"), text("c")] });
+    expect(api.getState().layers.map(({ id }) => id)).toEqual(["a", "b", "c"]);
+    // A logo whose picture came later, after "a", and one at the start.
+    handles.layers = [text("first"), text("a"), text("logo"), text("b"), text("c")];
+    api.setTestLayers([text("a"), text("c"), text("new")]);
+    expect(ids(handles)).toEqual(["first", "a", "logo", "c", "new"]);
+  });
+
+  it("what was read of another photo is not what is missing on this one", () => {
+    const { handles, api } = opened({ layers: [text("a")] });
+    api.getState();
+    handles.itemKey = 8;
+    handles.layers = [text("a"), text("logo")];
+    api.setTestLayers([text("a")]);
+    expect(ids(handles)).toEqual(["a"]);
+  });
+
+  it("withUnseen keeps a run of them in their order, and writes the array where nothing came", () => {
+    const now = ["x", "a", "y", "z"].map(text);
+    expect(withUnseen(["a"].map(text), now, new Set(["a"])).map(({ id }) => id)).toEqual(["x", "a", "y", "z"]);
+    const next = [text("a")];
+    expect(withUnseen(next, [text("a"), text("b")], new Set(["a", "b"]))).toBe(next);
+  });
+
+  it("are what is on the artboard, element by element and then the user's own, where each is on it", () => {
+    const edit = openBoard().template(componentFromBuiltin({ id: "bar-id" })).add(ownText());
+    edit.run((doc) => setHidden(doc, "lens", true));
+    const { api } = opened({ layers: edit.layers, edit });
+    const { artboardLayers, attachedLayers } = api.getState();
+    expect(artboardLayers.map(({ id, kind, element }) => [id, kind, element])).toEqual([
+      ["frame/model", "element", "model"], ["frame/logo", "element", "logo"], ["mine", "own", null],
+    ]);
+    const { size, photo } = edit.board.layoutOf(edit.doc);
+    const under = (photo.box.y + photo.box.h) / size.h; // the photo's bottom
+    for (const { box } of artboardLayers) {
+      expect([box.x > 0, box.y > under, box.x + box.w < 1, box.y + box.h < 1]).toEqual([true, true, true, true]);
+    }
+    expect(attachedLayers).toEqual([]);
+    edit.attach(createDefaultLayer({ id: "on it", text: "on it", x: 0.5, y: 0.5 }));
+    expect(api.getState().attachedLayers).toEqual(["on it"]);
+  });
+
+  it("are not a logo the camera has none of", () => {
+    const edit = openBoard({ exif: UNKNOWN_CAMERA }).template(componentFromBuiltin({ id: "bar-id" }));
+    expect(artboardLayersOf(edit.doc, edit.board.layoutOf(edit.doc)).map(({ id }) => id)).toEqual(["frame/model", "frame/lens"]);
   });
 });

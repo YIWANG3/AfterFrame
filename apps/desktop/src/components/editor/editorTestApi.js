@@ -11,7 +11,8 @@
 import { useEffect, useRef } from "react";
 import { nextTask } from "../../utils/nextTask";
 import { stickerSrc } from "../../utils/format";
-import { d4Dims, d4FromLegacy, makeFrames } from "../../../shared/editGeometry.mjs";
+import { affine, d4Dims, d4FromLegacy, makeFrames } from "../../../shared/editGeometry.mjs";
+import { isLayer } from "./doc/boardLayers";
 import { boardOf, patchBoard, photoOf } from "./doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./doc/components";
 import { applyTemplate } from "./doc/frameCommands";
@@ -87,6 +88,49 @@ function pixelAt(canvas, fx, fy) {
 // ArtboardCanvas's drawn(), else null.
 function seenArtboard(artboard) {
   return artboard && isSeen(artboard.canvas) ? artboard.drawn() : null;
+}
+
+// ── What is on the artboard ──────────────────────────────────────────────────
+
+/**
+ * What is drawn on the artboard of `doc` as `layout` (the history's) has it, in the order
+ * it is drawn: a template's elements (`kind` "element", `element` its key), then what
+ * the user put there ("own"). `box`: where it is, in fractions of the artboard, of its
+ * box as it is turned. A logo the camera has none of is not drawn, and not here.
+ */
+export function artboardLayersOf(doc, layout) {
+  const entry = (kind, id, element) => {
+    const { x, y, w, h } = affine.bbox(layout.boxes[id].quad);
+    const { w: W, h: H } = layout.size;
+    return { id, kind, element, box: { x: x / W, y: y / H, w: w / W, h: h / H } };
+  };
+  return boardOf(doc).children.flatMap((node) => {
+    if (!node.visible) return [];
+    if (node.type === "instance") {
+      return (layout.resolved[node.id] ?? []).filter(({ id }) => layout.boxes[id]).map(({ id, element }) => entry("element", id, element));
+    }
+    return isLayer(node) && layout.logos[node.id] !== null && layout.boxes[node.id] ? [entry("own", node.id, null)] : [];
+  });
+}
+
+/**
+ * The layers a spec writes (setTestLayers), with those that came after it was last given
+ * them (getState: `given`, their ids) kept where they are: a logo whose picture came
+ * later is not taken away by an array that never had it. Before any were given, the
+ * array is all there is.
+ */
+export function withUnseen(next, now, given) {
+  const ids = new Set(next.map(({ id }) => id));
+  const unseen = given ? now.filter(({ id }) => !ids.has(id) && !given.has(id)) : [];
+  if (!unseen.length) return next;
+  const out = [...next];
+  for (const layer of unseen) {
+    // After what is before it now, of what is written.
+    const before = now.slice(0, now.indexOf(layer)).findLast(({ id }) => ids.has(id));
+    out.splice(before ? out.findIndex(({ id }) => id === before.id) + 1 : 0, 0, layer);
+    ids.add(layer.id);
+  }
+  return out;
 }
 
 // The crop as it is now (of the refs, which an edit is in at once) in the stage's
@@ -177,8 +221,9 @@ async function until(latest, isThere, caller, timeoutMs = 5000) {
 }
 
 // `latest()` is the handles bag of the latest render, for a method that
-// awaits: its own `h` is the one of the render it was called in.
-export function buildEditorTestApi(h, latest) {
+// awaits: its own `h` is the one of the render it was called in. `given`: what getState
+// gave last, kept over renders ({ itemKey, ids }).
+export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null }) {
   return {
     // The save runs the latest executeSave (executeSaveRef) once the render
     // has caught up with the edits before it (renderCaughtUp).
@@ -220,7 +265,11 @@ export function buildEditorTestApi(h, latest) {
       return [...sample.getContext("2d").getImageData(0, 0, 1, 1).data];
     },
     addTextLayer: (text) => h.addTextLayer(text),
-    setTestLayers: (next) => h.commitLayers(() => next),
+    // By id: an element of the template's (frame/<key>) is written as what the user
+    // changed of it, one not there is deleted; a new one of the frame's (fromPreset) is the
+    // user's own on the artboard, any other is the photo's (boardTransition.write).
+    // Missing is what getState gave and the array has not (withUnseen).
+    setTestLayers: (next) => h.commitLayers((now) => withUnseen(next, now, given.itemKey === h.itemKey ? given.ids : null)),
     // A depth field (a file's path or a data URL) as the photo's, as if it had been
     // worked out.
     loadTestDepth: (path) => h.adoptDepthField(path),
@@ -242,6 +291,9 @@ export function buildEditorTestApi(h, latest) {
     getState: () => {
       const s = h.editorStateRef.current;
       const { cropRect, imageZoom, imageOffsetX, imageOffsetY } = cropOnStage(h);
+      Object.assign(given, { itemKey: h.itemKey, ids: new Set(h.layers.map(({ id }) => id)) });
+      const doc = h.editRef?.current.doc;
+      const layout = h.layoutRef?.current;
       return {
         tool: h.tool,
         aspectKey: s.aspectKey,
@@ -259,8 +311,11 @@ export function buildEditorTestApi(h, latest) {
         // that shows it. And it is the crop tool's: in Text, Frame and LUT this
         // one, and imageRect, are at zoom 1.
         cropRectRendered: h.cropRect,
-        // `layers` is the STORED (full-photo) basis; `displayLayers` is the
-        // derived current-basis position shown on screen.
+        // `layers` is the STORED (full-photo) basis, in the order they are drawn; a
+        // template's elements are of the frame (fromPreset) and say which they are
+        // (presetId, presetKey), the user's own on the artboard are of the frame, what is
+        // attached to the photo is not. `displayLayers` is the derived current-basis
+        // position shown on screen, in the same order.
         layers: h.layers.map((l) => ({
           id: l.id, type: l.type, x: l.x, y: l.y, scale: l.scale,
           naturalWidth: l.naturalWidth, naturalHeight: l.naturalHeight,
@@ -287,6 +342,10 @@ export function buildEditorTestApi(h, latest) {
           } : {}),
         })),
         displayLayers: h.displayLayers.map((l) => ({ id: l.id, x: l.x, y: l.y })),
+        // The ids of what is attached to the photo, and what is on the artboard
+        // (artboardLayersOf).
+        attachedLayers: doc ? photoOf(doc).children.map(({ id }) => id) : [],
+        artboardLayers: doc && layout ? artboardLayersOf(doc, layout) : [],
         selectedIds: [...h.selectedIds],
         historyIndex: h.historyIndexRef.current,
         historyLength: h.historyRef.current.length,
@@ -480,8 +539,9 @@ export function buildEditorTestApi(h, latest) {
 export function useEditorTestApi(open, handles) {
   const handlesRef = useRef(handles);
   handlesRef.current = handles;
+  const givenRef = useRef({ itemKey: null, ids: null });
   const testApiRef = useRef(null);
-  testApiRef.current = buildEditorTestApi(handles, () => handlesRef.current);
+  testApiRef.current = buildEditorTestApi(handles, () => handlesRef.current, givenRef.current);
 
   useEffect(() => {
     if (!open) return undefined;

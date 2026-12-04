@@ -20,10 +20,13 @@ import { depthMaskForView, depthPlacement, drawDepthField } from "./editor/rende
 import { paintRoi, roiRectInS2n } from "./editor/render/roiRaster";
 import ArtboardCanvas from "./editor/components/ArtboardCanvas";
 import { mockupHidesPhoto, mockupRotation } from "./editor/render/mockupLayout";
-import { templateLayoutUnit } from "./editor/render/frameRender";
 import { isUserTemplate } from "./editor/frameUserTemplates";
-import { createOverlayLayer } from "./editor/textState";
-import { addLayers, changeLayers, orderLayers, patchLayers } from "./editor/layerEdits";
+import { photoOf } from "./editor/doc/commands";
+import { componentFromBuiltin, componentFromUserTemplate } from "./editor/doc/components";
+import { applyTemplate as withTemplate, frameOf, placedOf, setMockup as withMockup } from "./editor/doc/frameCommands";
+import { cameraOf } from "./editor/doc/layout";
+import { FRAME_ID } from "./editor/doc/legacy";
+import { addLayers, orderLayers, patchLayers } from "./editor/layerEdits";
 import { isFrameLayer } from "./editor/layerStack";
 import EditorHeader from "./editor/components/EditorHeader";
 import EditorLoading from "./editor/components/EditorLoading";
@@ -86,7 +89,6 @@ import {
   canvasActive,
   canvasMockupAsset,
   canvasShapeEquals,
-  effectiveCanvasPad,
   getContentDims,
   hasPad,
   layersToDisplay,
@@ -98,8 +100,6 @@ import {
 
 const SPLIT_DIR_PREF = "split.outputDir";
 const SPLIT_SUBFOLDER_PREF = "split.subfolder";
-// What a frame template may set on the canvas besides margins and background.
-const PRESET_CANVAS_KEYS = ["aspect", "photo"];
 
 // Whether a remembered folder is still there (an unplugged drive, a deleted
 // folder: back to the original's folder).
@@ -108,6 +108,10 @@ async function dirExists(dir) {
   const found = await api.statDirs([dir]).catch(() => []);
   return !!found?.includes(dir);
 }
+
+// The canvas as it is laid out (doc/layout.js): the margins with the camera's body and
+// the ratio's in them, and the camera as settled. What says whether there is an artboard.
+const outputCanvasOf = (canvas, layout) => ({ ...canvas, pad: layout.pad, mockup: cameraOf(layout) });
 
 // What a photo is opened with: all of it, and nothing on it. An edit that differs from
 // it is Edited, and the crop panel's Reset goes back to its geometry.
@@ -138,20 +142,26 @@ export default function EditorOverlay({
   // How the edit is looked at, which is no part of it.
   const editorView = useEditorView();
   const { cropView, cropViewRef, setCropView, artboardView, setArtboardView, stepWithView } = editorView;
+  // What the edit's artboard is laid out with: useLayoutEnv's, below, as it is made of
+  // the edit.
+  const layoutEnvRef = useRef(null);
+  const layoutSettleRef = useRef(null); // its settle(), for the saves
   // Unified undo/redo: ONE timeline over the transform state, the layer stack and the
   // depth's softness, so Cmd+Z and every panel Undo button reverse the same last action.
   const {
     edit, editRef, geometryRef, edited: editIsEdited,
     editorState, editorStateRef,
     layers, layersRef,
+    layout: editLayout, layoutRef,
     depthFeather, depthFeatherRef, setDepthFeather,
     history, historyIndex, historyRef, historyIndexRef, baseSnapshotRef,
     end: endEdit, seed: seedEdit, setPhoto: setEditedPhoto, getProblems: getDocumentProblems, blobs,
     copyLayers, getCopiedLayers,
     mapHistory, apply: applyState, applyLayers, record: recordState, recordGeometry, commitCurrent,
     commitLayers, commitLayersCoalesced, resetPhotoLayers, flushLayerCommit,
+    applyTemplate, removeFrame, setMockup, command: documentCommand,
     undo: rawHandleUndo, redo: rawHandleRedo,
-  } = useEditDocument(editorView);
+  } = useEditDocument(editorView, { envRef: layoutEnvRef });
   const [spacePressed, setSpacePressed] = useState(false);
   const [viewPanning, setViewPanning] = useState(false); // for the cursor, and what waits for its end
   const [tool, setTool] = useState("crop");
@@ -332,27 +342,20 @@ export default function EditorOverlay({
     recordState(nextState);
   }
 
-  // A canvas change that can leave the frame's text or logo unreadable (the
-  // background): what would not read is recoloured in the same history step.
-  // `patchOf` gives the change of the canvas there is when it is made.
-  function recordCanvasReadable(patchOf) {
+  // A canvas setting (the background, the ratio) in turn with the frame's changes that
+  // wait: one asked for before it does not land on it. `patchOf` gives the change of the
+  // canvas there is when it is made. The frame is laid out again on it, in colours that
+  // read on it, and that is no part of the step. On a background made from the photo,
+  // once the photo as it is seen is read: those colours are there from the first frame.
+  function recordCanvasInTurn(patchOf) {
     return frameTurns.take(async (dropped) => {
       const { canvas } = editorStateRef.current;
-      const adapted = await adaptFrameColors(currentLayerHead, { ...canvas, ...patchOf(canvas) });
-      if (dropped()) return;
-      bgLiveRef.current = false;
-      const now = editorStateRef.current;
-      const patch = patchOf(now.canvas);
-      if (!adapted) {
-        recordCanvas(patch);
-        return;
+      if (bgUsesPhoto({ ...canvas, ...patchOf(canvas) }.bg)) {
+        await layoutEnv.readPhoto({ isWanted: () => !dropped() });
+        if (dropped()) return;
       }
-      const nextState = { ...now, canvas: { ...now.canvas, ...patch } };
-      if (!canvasShapeEquals(now.canvas, nextState.canvas)) resetViewToFit(nextState);
-      flushLayerCommit(); // a text that was just typed is a step of its own
-      applyState(nextState);
-      applyLayers((stored) => changeLayers(stored, adapted));
-      commitCurrent();
+      bgLiveRef.current = false;
+      recordCanvas(patchOf(editorStateRef.current.canvas));
     });
   }
 
@@ -391,11 +394,14 @@ export default function EditorOverlay({
 
   // The artboard view isn't in the history: an undo or redo that crossed a
   // border or crop change fits it again so the output stays centered (review F5).
+  // One that crossed a template's change lets go of its elements, as the change did.
   function stepHistory(step) {
     dropFrameChanges();
     flushWheelCommit?.(); // land a pending wheel pan as its own step first (F8)
     flushZoomSlider();
+    const template = frameOf(editRef.current.doc)?.component;
     stepWithView(step, editorStateRef, getFitTransformForState);
+    if (frameOf(editRef.current.doc)?.component !== template) letGoOfFrameElements();
   }
   const handleUndo = () => stepHistory(rawHandleUndo);
   const handleRedo = () => stepHistory(rawHandleRedo);
@@ -476,10 +482,22 @@ export default function EditorOverlay({
     return buildTransformedCanvas(previewSource, previewSource.width, previewSource.height, discreteRotationDeg, flipX, flipY);
   }, [previewSource, discreteRotationDeg, flipX, flipY]);
 
+  // The margins as the document is laid out: the user's, out from the camera's body when
+  // the photo plays back on one, widened to the canvas ratio. The file is saved with the
+  // same ones (saveArgs.js). The same object while they are the same.
+  const { top: padTop, right: padRight, bottom: padBottom, left: padLeft } = editLayout.pad;
+  const layoutPad = useMemo(
+    () => ({ top: padTop, right: padRight, bottom: padBottom, left: padLeft }),
+    [padTop, padRight, padBottom, padLeft],
+  );
+  // The camera the photo plays back on, when the frame has one, as the layout settled it.
+  const camera = cameraOf(editLayout);
+  const mockupAsset = canvasMockupAsset({ mockup: camera });
+
   // Viewport geometry (ref, measured size, placement, crop and image rect,
   // normalized crop, composed output view, coord mapping).
   const { viewportRef, viewportSize, placement, cropRect, imageRect, normalizedCrop, outputView, pointFromClient } =
-    useEditorViewport({ open, transformedPreview, editorState, kind: view, cropZoom: cropView.zoom });
+    useEditorViewport({ open, transformedPreview, editorState, kind: view, cropZoom: cropView.zoom, pad: layoutPad });
 
   const carriedCrop = useCarriedCrop({ previewSource, editorStateRef, apply: applyState, mapHistory });
 
@@ -504,11 +522,6 @@ export default function EditorOverlay({
     if (baseSnapshotRef.current && sourceImage) setEditedPhoto(editedPhoto());
   }, [sourceImage]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // The margins as laid out: the user's, widened to the canvas ratio.
-  const layoutPad = useMemo(
-    () => effectiveCanvasPad(editorState.canvas, transformedPreview, normalizedCrop),
-    [editorState.canvas, transformedPreview, normalizedCrop],
-  );
   // Layers are STORED in full-photo coords; the panels edit in the current
   // display basis. Derive display layers on render, and write back what is
   // edited, field by field (layerEdits) — a pure, drift-free boundary (a field
@@ -536,6 +549,18 @@ export default function EditorOverlay({
 
   const baseView = baseViewFor(view, outputView);
 
+  // What of the layers is attached to the photo, by id: the rest is on the artboard
+  // around it, where no depth goes over it.
+  const attachedIds = useMemo(() => new Set(photoOf(edit.doc).children.map(({ id }) => id)), [edit.doc]);
+  // The edge a layer on the artboard is pinned to across, as laid out: what its box grows
+  // from as it is edited (TextCanvas). Null for one on the photo.
+  function pinnedSide(id) {
+    const frame = frameOf(edit.doc);
+    const node = (frame && editLayout.resolved?.[frame.id]?.find((part) => part.id === id))
+      ?? placedOf(edit.doc).find((own) => own.id === id);
+    return node?.place?.h?.edge ?? null;
+  }
+
   // Crop / transform tool — pointer interactions + commit ops. Owns
   // activeInteraction (cursor) and the in-flight pointer/angle drag state.
   // The wheel works in every tool but Split. A sideways one in the crop tool pans the
@@ -551,7 +576,7 @@ export default function EditorOverlay({
   } = useCropTool({
     open: open && tool !== "split", previewSource, transformedPreview, viewportSize, placement,
     viewportRef, editorStateRef, cropViewRef, setCropView, pointFromClient,
-    apply: applyState, record: recordState, recordGeometry, commitCurrent, geometryRef, layersRef,
+    apply: applyState, record: recordState, recordGeometry, commitCurrent, geometryRef,
     view: { kind: view, pan: panView, zoom: zoomView },
   });
 
@@ -579,8 +604,6 @@ export default function EditorOverlay({
   const photoCursor = !beginPan ? "default" : panning && !spacePressed ? "grabbing" : "grab";
   const onPhotoDoubleClick = movesView(view) ? () => resetViewToFit() : undefined;
 
-  // The camera the photo plays back on, when the frame has one.
-  const mockupAsset = canvasMockupAsset(editorState.canvas);
   useArtboardFit({
     kind: view, hasPicture: !!transformedPreview, viewportSize, turned: quarterTurns % 2 === 1,
     editorState, editorStateRef, fit: resetViewToFit,
@@ -596,7 +619,7 @@ export default function EditorOverlay({
     : null;
   const windowView = isWindowView(view) ? screenOutputView : null;
   // In a frame the photo is drawn with it, by the artboard.
-  const framed = showsFrame(view, editorState.canvas);
+  const framed = showsFrame(view, outputCanvasOf(editorState.canvas, editLayout));
   // The draw effects below key on presence, not identity: imageRect is another
   // object with every zoom and pan, and windowView flips with the tool, which mounts
   // another canvas, as the frame does, coming or going. They draw before the
@@ -747,6 +770,7 @@ export default function EditorOverlay({
     state: editorStateRef.current,
     layers: layersRef.current,
     depthFeather: depthFeatherRef.current,
+    layout: layoutRef.current,
     stickerImageCache,
     grader: lutTool.grader,
   });
@@ -757,13 +781,15 @@ export default function EditorOverlay({
     saveBasePath,
     sourceVersion,
     original,
-    shownEdit: { ...savedEdit({ state: editorState, layers, depthFeather }), depthField },
+    shownEdit: { ...savedEdit({ state: editorState, layers, depthFeather, layout: editLayout }), depthField },
     buildSaveArgs,
     canSave: () => loadState === "ready" && !!normalizedCrop,
     onSaveComplete,
     pushToast,
     t,
     joinFolder: folderJoin.joinFolder,
+    // What the edit is drawn with comes first (useLayoutEnv, below).
+    settle: (options) => layoutSettleRef.current(options),
   });
 
   // P1 split works on the plain photo: layers and canvas margins need the
@@ -771,12 +797,12 @@ export default function EditorOverlay({
   const splitBlockedBy = (currentLayers, canvas) => (
     currentLayers.length > 0 || canvasActive(canvas) || canvas?.scrim ? t("split.layersBlocked") : null
   );
-  const splitBlockedReason = splitBlockedBy(layers, editorState.canvas);
+  const splitBlockedReason = splitBlockedBy(layers, outputCanvasOf(editorState.canvas, editLayout));
   const splitExport = useSplitExport({
     saveBasePath, sourcePath: pixelPath, original, sourceImageRef, editorStateRef,
     getGrader: lutTool.grader,
     getPanels: (state) => splitToolRef.current.panelsOf(state),
-    getBlockedReason: () => splitBlockedBy(currentLayerHead(), editorStateRef.current.canvas),
+    getBlockedReason: () => splitBlockedBy(currentLayerHead(), outputCanvasOf(editorStateRef.current.canvas, layoutRef.current)),
     pushToast, t,
     // No path: App refreshes the gallery; the split hook raises its own toast.
     onSaveComplete: () => onSaveComplete?.(),
@@ -801,23 +827,23 @@ export default function EditorOverlay({
     setSplitDirSeen(dir);
   }
 
-  // What a frame is made with (the EXIF, the profile, the logos …), and the layout of
-  // the document's frame with it. Read only: no tool takes the layout yet.
+  // What a frame is made with (the EXIF, the profile, the logos …). The history lays the
+  // edit out with it (layoutEnvRef, set as soon as it is known), once: that layout is the
+  // one waited for and read pixels for.
   const layoutEnv = useLayoutEnv({
     open, item, itemKey, active: tool === "frame", doc: edit.doc, sourceImage, blobs,
     plain, whenGraded: lutTool.whenGraded, transformedPreview, normalizedCrop, freeAngle,
+    envRef: layoutEnvRef, layoutOf: edit.transition.layoutOf,
   });
+  layoutSettleRef.current = layoutEnv.settle;
 
-  // Frame presets — their own module so EditorOverlay stays the orchestrator.
-  // Presets are generated on the cropped/transformed photo and applied as
-  // editable layers + canvas margins (unified canvas model).
+  // The Frame tool's templates, their thumbnails on this photo and the camera's logos.
   const frameTool = useFrameTool({
     active: tool === "frame",
     transformedPreview,
     normalizedCrop,
     freeAngle,
     plain,
-    whenGraded: lutTool.whenGraded,
     resources: layoutEnv.resources,
   });
   // Fresh handle to the frame tool for the e2e backdoor (frameTool is a new
@@ -825,167 +851,85 @@ export default function EditorOverlay({
   const frameToolRef = useRef(null);
   frameToolRef.current = frameTool;
 
-  // The ratio and the photo's corners and shadow as the last template set
-  // them. A template that says nothing about one keeps the user's own, but
-  // not another template's: from a 9:16 story to an info bar, the story's
-  // ratio goes. Compared by value, so a slider moved since makes it the user's.
-  const presetCanvasRef = useRef({});
-  function keptCanvas(res, key) {
-    if (res[key] !== undefined) return res[key];
-    const cur = editorStateRef.current.canvas?.[key] ?? null;
-    const fromPreset = presetCanvasRef.current;
-    if (key in fromPreset && JSON.stringify(fromPreset[key] ?? null) === JSON.stringify(cur)) return null;
-    return cur;
+  // A template's elements have the same ids in every template, so one still selected
+  // once another template is there would be that one's (a Delete would take its line away).
+  function letGoOfFrameElements() {
+    setSelectedIds((ids) => {
+      const kept = [...ids].filter((id) => !id.startsWith(`${FRAME_ID}/`));
+      return kept.length === ids.size ? ids : new Set(kept);
+    });
   }
 
-  // Apply a frame preset (`res` from generatePresetLayers) or clear it (res=null)
-  // as ONE atomic history entry: set canvas margins/bg/scrim AND replace the
-  // preset's layers (keeping the user's own, re-expressed into the new basis)
-  // together, so a single undo reverses the whole preset. The crop
-  // stays untouched — the composed output view wraps the CROPPED photo. Sets
-  // layerBasisRef so the basis-sync effect treats the fresh head as current.
-  // `relayout`: the same template laid out again on a changed canvas: what the
-  // template itself set (presetCanvasRef) stays as it was.
-  function setCanvasPreset(res, { relayout = false } = {}) {
-    const s = editorStateRef.current;
-    const nextPad = res ? res.pad : { top: 0, right: 0, bottom: 0, left: 0 };
-    const nextState = res
-      ? { ...s, canvas: { pad: res.pad, bg: res.bg, scrim: null, aspect: keptCanvas(res, "aspect"), photo: keptCanvas(res, "photo"), mockup: res.mockup ?? null } }
-      : { ...s, canvas: { ...s.canvas, pad: nextPad, bg: null, scrim: null, aspect: null, photo: null, mockup: null } };
-    if (!relayout) {
-      presetCanvasRef.current = res
-        ? Object.fromEntries(PRESET_CANVAS_KEYS.filter((k) => res[k] !== undefined).map((k) => [k, res[k]]))
-        : {};
-    }
-    // Layers are full-photo coords, basis-independent — the user's own layers
-    // stay put; the preset's generated layers already arrive in full-photo coords.
-    // Re-applying a preset REPLACES the previous preset's layers (don't stack).
-    if (res?.stickerImages) {
-      for (const [src, img] of res.stickerImages) stickerImageCache.set(src, img);
-    }
-    // Apply state + layers live, then commit a single combined (atomic) entry.
-    const presetOverlay = res?.scrim
-      ? createOverlayLayer({ ...res.scrim, sourceLabel: t("text.overlayLayer"), fromPreset: true, presetId: res.presetId, presetKey: "scrim" })
-      : null;
-    applyState(nextState);
-    // The preset scrim used to be canvas metadata beneath every layer. Keep
-    // that visual order, but represent it as a normal editable stack item.
-    applyLayers((now) => {
-      const kept = now.filter((l) => !isFrameLayer(l));
-      return res ? [...(presetOverlay ? [presetOverlay] : []), ...kept, ...res.layers] : kept;
-    });
-    commitCurrent();
-    resetViewToFit(nextState);
+  // A command of the frame's, as one step: the view fitted again where the output has
+  // another shape. `put`: a template put on or taken away, which fits the view whatever
+  // its shape, lets go of the elements that were selected and turns the Frame tool on.
+  function changeFrame(command, { put = false } = {}) {
+    const before = editorStateRef.current;
+    command();
+    const after = editorStateRef.current;
+    if (put || !canvasShapeEquals(before.canvas, after.canvas)) resetViewToFit(after);
+    if (!put) return;
+    letGoOfFrameElements();
     setTool("frame");
   }
 
-  // A template's layers with its colours changed where they would not read on
-  // the background it is laid out on (a saved template's dark text on a dark
-  // blurred photo, a built-in's dark ink on the black the user picked), so
-  // they land in the same step as the template.
-  async function withReadableColors(res) {
-    const adapted = await adaptFrameColors(() => res.layers, {
-      pad: res.pad, bg: res.bg, aspect: keptCanvas(res, "aspect"), photo: keptCanvas(res, "photo"), mockup: res.mockup ?? null,
-    });
-    return adapted ? { ...res, layers: changeLayers(res.layers, adapted) } : res;
-  }
-
-  function applyFramePreset(tpl) {
+  // A command of the frame's once what it makes of the edit there is then can be drawn
+  // whole (useLayoutEnv.prepare), with the photo's EXIF as a frame has it. The logos'
+  // pictures go first where a save draws them from. In turn with the frame's other
+  // changes, and nothing once it is dropped.
+  // `made(doc, exif)`: the document; `command(exif)`: the step that makes it.
+  function frameCommand(made, command, options) {
     return frameTurns.take(async (dropped) => {
-      const res = await frameToolRef.current?.generatePresetLayers?.(tpl);
-      if (!res || dropped()) return;
-      const readable = await withReadableColors(res);
-      if (!dropped()) setCanvasPreset(readable);
+      const ready = await layoutEnv.prepare((exif) => made(editRef.current.doc, exif), { isWanted: () => !dropped() });
+      if (!ready || dropped()) return;
+      for (const [src, picture] of ready.pictures) stickerImageCache.set(src, picture);
+      changeFrame(() => command(ready.exif), options);
     });
   }
 
+  // A template on, in place of the one there is: what the user put on the artboard stays.
+  function applyFramePreset(tpl) {
+    const component = isUserTemplate(tpl) ? componentFromUserTemplate(tpl) : componentFromBuiltin(tpl);
+    return frameCommand(
+      (doc, exif) => withTemplate(doc, component, { exif }),
+      (exif) => applyTemplate(component, { exif }),
+      { put: true },
+    );
+  }
+
+  // The template taken away, with its margins and background, at once: what still waits
+  // to change the frame is not wanted any more. What the user put on the artboard stays.
   function clearFramePreset() {
     dropFrameChanges();
-    setCanvasPreset(null);
+    changeFrame(() => removeFrame(), { put: true });
   }
 
-  // The template whose layers the frame has now, by the id they carry (so
-  // after an undo it is the one on screen); null when it has none. A built-in's
-  // scrim on its own is none: with the rest deleted (or nothing to show on a
-  // photo without EXIF), another ratio leaves it as the user has it, rather
-  // than lay the whole template out again.
-  function currentPreset() {
-    const id = currentLayerHead().find((l) => l.fromPreset && l.presetId && l.presetKey !== "scrim")?.presetId;
-    return id ? frameToolRef.current?.templates?.find((t) => t.id === id) || null : null;
-  }
-
-  // The canvas changing shape under a template (another ratio, camera, fit,
-  // way of holding it): its text and logos are laid out again on the new
-  // canvas, with the margins, background and photo style as they are now, so
-  // nothing is left off it, in colours that read on that background. Edits
-  // made to those layers go with the old layout. Without a template, just
-  // the change (`patchOf` as in recordCanvasReadable).
-  const relayoutCanvas = (patchOf) => frameTurns.take(async (dropped) => {
-    const s = editorStateRef.current;
-    const patch = patchOf(s.canvas);
-    if (!patch) return;
-    const tpl = currentPreset();
-    if (!tpl || !contentDims) {
-      recordCanvas(patch);
-      return;
-    }
-    const canvas = { ...s.canvas, ...patch };
-    // The margins back in the template's unit: a built-in's layout reference
-    // as laid out now (its camera's, when it has one), a saved template's the
-    // photo's short edge.
-    const unit = isUserTemplate(tpl) ? 1 : templateLayoutUnit(
-      { ...tpl, canvas: { ...tpl.canvas, mockup: s.canvas?.mockup ?? undefined } },
-      contentDims.width, contentDims.height,
-    );
-    const pad = Object.fromEntries(Object.entries(s.canvas?.pad || {}).map(([edge, v]) => [edge, (v || 0) / unit]));
-    const res = await frameToolRef.current?.generatePresetLayers?.({
-      ...tpl,
-      canvas: {
-        ...tpl.canvas, pad, aspect: canvas.aspect ?? null, photo: canvas.photo ?? null,
-        ...(canvas.bg ? { bg: canvas.bg } : {}),
-        ...(tpl.canvas?.mockup && canvas.mockup ? { mockup: canvas.mockup } : {}),
-      },
-    });
-    if (dropped()) return;
-    if (!res) {
-      recordCanvas(patch);
-      return;
-    }
-    const readable = await withReadableColors(res);
-    if (!dropped()) setCanvasPreset(readable, { relayout: true });
-  });
-
-  // Another camera or way of holding it: laid out again. The display's
-  // corners, the camera's exposure and reflection move nothing: just the
-  // change (`live` mid-drag, recorded on release).
+  // The camera. Its display's corners, its exposure and its reflection move nothing: a
+  // slider shows them on its way (`live`), and is a step once it is let go of. Another
+  // camera, or another way of holding it, is laid out again, as a template is.
   function changeMockup(patch, { live = false } = {}) {
-    const s = editorStateRef.current;
-    const cur = s.canvas?.mockup;
-    if (!cur) return;
-    const mockup = { ...cur, ...patch };
+    if (!frameOf(editRef.current.doc)?.params.mockup) return;
     if (Object.keys(patch).every((key) => key === "exposure" || key === "reflection" || key === "radius")) {
-      const next = { ...s, canvas: { ...s.canvas, mockup } };
-      if (live) applyState(next);
-      else recordState(next);
+      setMockup(patch, { live });
       return;
     }
-    relayoutCanvas((now) => now.mockup && { mockup: { ...now.mockup, ...patch } });
+    frameCommand((doc, exif) => withMockup(doc, patch, { exif }), (exif) => setMockup(patch, { exif }));
   }
 
   const {
-    placePersonalLogo, placeCameraLogo, chooseCameraLogo, addFrameText, saveFrameTemplate, adaptFrameColors,
+    placePersonalLogo, placeCameraLogo, chooseCameraLogo, addFrameText, saveFrameTemplate,
     logoDropActive, handleLogoDrop, handleLogoDragOver, handleLogoDragLeave,
   } = useFramePlacement({
     transformedPreview, normalizedCrop, freeAngle, plain, whenGraded: lutTool.whenGraded,
-    editorStateRef, layersRef, stickerImageCache, frameToolRef,
-    commitLayers, setSelectedIds, setTool, pushToast, t, inTurn: frameTurns.take,
+    editorStateRef, editRef, layersRef, layoutRef, measure: layoutEnv.measure, blobs, stickerImageCache, frameToolRef,
+    command: documentCommand, setSelectedIds, setTool, pushToast, t, inTurn: frameTurns.take,
   });
 
   // e2e backdoor (editorTestApi.js): the handles are passed fresh each render.
   useEditorTestApi(open, {
     executeSaveRef, previewSource, resetItemRef, itemKey, baseSnapshotRef, sourceImageRef,
     addTextLayer, commitLayers, adoptDepthField, layers, tool, setTool,
-    edit, editRef, getDocumentProblems,
+    edit, editRef, layoutRef, getDocumentProblems,
     editorState, editorStateRef, layersRef, cropView, cropViewRef, setCropView, artboardView,
     cropRect, displayLayers, selectedIds, historyIndexRef, historyRef,
     imageRect, screenOutputRect, screenOutputView, viewTransform: shownTransform, placement, viewportSize,
@@ -1217,7 +1161,7 @@ export default function EditorOverlay({
                     contentDims={contentDims}
                     bg={editorState.canvas?.bg}
                     photoStyle={editorState.canvas?.photo}
-                    mockup={mockupAsset ? editorState.canvas.mockup : null}
+                    mockup={mockupAsset ? camera : null}
                     plain={plain}
                   />
                 )}
@@ -1280,7 +1224,7 @@ export default function EditorOverlay({
                           height: `${windowView.photoRect.height}px`,
                           opacity: 0.7,
                           // On a camera's "screen" the photo is not there to lie over.
-                          visibility: mockupAsset && mockupHidesPhoto(editorState.canvas.mockup) ? "hidden" : undefined,
+                          visibility: mockupAsset && mockupHidesPhoto(camera) ? "hidden" : undefined,
                         }}
                       />
                     )}
@@ -1347,6 +1291,7 @@ export default function EditorOverlay({
                   onPatch={patchLayersLive}
                   onLayersCommit={commitCurrent}
                   isLocked={(layer) => isFrameLayer(layer) !== (tool === "frame")}
+                  pinnedSide={pinnedSide}
                   tool={tool}
                   depthField={depthField}
                   depthFeather={depthFeather}
@@ -1440,6 +1385,7 @@ export default function EditorOverlay({
                 canRedo={historyIndex >= 0 && historyIndex < history.length - 1}
                 onDeleteLayer={handleDeleteLayer}
                 hasSceneDepth={!!depthField}
+                isAttached={(id) => attachedIds.has(id)}
                 depthGenerating={depthGenerating}
                 depthError={depthError}
                 onComputeDepth={rendition ? handleComputeDepth : null}
@@ -1490,7 +1436,7 @@ export default function EditorOverlay({
                     applyState({ ...s, canvas: { ...s.canvas, bg: nextBg } });
                     return;
                   }
-                  recordCanvasReadable((canvas) => {
+                  recordCanvasInTurn((canvas) => {
                     const patch = { bg: nextBg };
                     // A background made from the photo needs room to show: with
                     // no margin of the user's own yet, give it one, and the photo
@@ -1504,12 +1450,12 @@ export default function EditorOverlay({
                     return patch;
                   });
                 }}
-                onCanvasAspect={(aspect) => relayoutCanvas(() => ({ aspect }))}
+                onCanvasAspect={(aspect) => recordCanvasInTurn(() => ({ aspect }))}
                 onCanvasPhoto={applyCanvasPhoto}
                 onCanvasPhotoCommit={() => recordState(editorStateRef.current)}
-                canvasMockup={mockupAsset ? editorState.canvas.mockup : null}
+                canvasMockup={mockupAsset ? camera : null}
                 mockupRotation={mockupAsset && contentDims
-                  ? mockupRotation(mockupAsset, editorState.canvas.mockup, contentDims.width, contentDims.height)
+                  ? mockupRotation(mockupAsset, camera, contentDims.width, contentDims.height)
                   : 0}
                 onCanvasMockup={changeMockup}
                 mockupMissing={frameTool.mockupMissing}

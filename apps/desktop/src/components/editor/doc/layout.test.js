@@ -5,7 +5,6 @@ import { affine, d4FromLegacy, d4SwapsAxes, geometryFromLegacy, makeFrames, rast
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { outputGeometry, templateFromLayers } from "../frameUserTemplates";
 import { resolveCanvasPad } from "../imageMath";
-import { swapLogo } from "../logoPlacement";
 import { mockupById } from "../mockups";
 import { logoHeightFactor, withBrandLogos } from "../render/frameLogos";
 import { mockupBodyPad, mockupLayout, mockupOutputScale } from "../render/mockupLayout";
@@ -21,7 +20,7 @@ import { PHOTO_ID, photoDoc } from "./photoDoc";
 import { sampledBoard } from "./sampledBoard";
 import {
   EXIF, LABEL, MOCKUP_CHOICES, SCREEN, SHAPES, differences, envOf, inR, logoOfNeed, measure, registry, s1Of, savedTemplate, stubbedDocument,
-  todaysBuiltin, todaysUser, withMockup,
+  swapLogo, todaysBuiltin, todaysUser, withMockup,
 } from "./testing/todaysFrame";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
@@ -483,7 +482,7 @@ describe("a node's box", () => {
     const s1 = { w: 6000, h: 4000 };
     const ofAgent = docFromAgentRecipe({ canvas: { pad: { bottom: 0.3 } }, layers: [{ type: "sticker", path: "/a.png", x: 0.5, y: 1.1, scale: 0 }] }, { s1, measure });
     const sticker = createStickerLayer({ stickerPath: "/a.png", naturalWidth: 3, naturalHeight: 2 }, { id: "layer-0", x: 0.5, y: 1.1, scale: 0 });
-    const ofToday = docFromLegacy({ editorState: { canvas: { ...BASE_STATE.canvas, pad: { top: 0, right: 0, bottom: 0.3, left: 0 } } }, layers: [sticker] }, { normalizedCrop: null, s1, frame: "instance", env });
+    const ofToday = docFromLegacy({ editorState: { canvas: { ...BASE_STATE.canvas, pad: { top: 0, right: 0, bottom: 0.3, left: 0 } } }, layers: [sticker] }, { normalizedCrop: null, s1, env });
     for (const doc of [ofAgent, ofToday]) {
       expect(doc.artboards[0].children[1]).toMatchObject({ id: "layer-0", height: 0 });
       expect(validateDoc(doc, { transition: true, forWrite: true })).toEqual([]);
@@ -498,7 +497,7 @@ describe("a node's box", () => {
       place: pin({ edge: "left", d: 0 }, { edge: "top", d: 0 }), natural: { w: 1, h: 1 },
     });
     const { aspect } = registry.byId.get("canon").variants[0];
-    // As heavy as the one it was put there as (logoPlacement.swapLogo).
+    // As heavy as the one it was put there as (today's swapLogo, testing/todaysFrame.js).
     const shape = Math.round(aspect * 400) / 400;
     const height = (0.1 * logoHeightFactor(shape)) / logoHeightFactor(1);
     expect(sizeOfBox(boxIn(logo).box)).toEqual([near(height * shape), near(height)]);

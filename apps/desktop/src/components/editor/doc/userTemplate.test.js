@@ -21,7 +21,7 @@ const given = { id: "user:2", name: "Saved", measure, exif: CANON };
 // A frame as the editor has it, saved by way of its document.
 function saveOf({ canvas, layers }, s1, { userTemplates = [], normalizedCrop = null, geometry = {}, exif = CANON } = {}) {
   const env = envOf(exif);
-  const doc = docFromLegacy({ editorState: { ...geometry, canvas: { ...BASE_STATE.canvas, ...canvas } }, layers }, { normalizedCrop, s1, blobs, frame: "instance", env, userTemplates });
+  const doc = docFromLegacy({ editorState: { ...geometry, canvas: { ...BASE_STATE.canvas, ...canvas } }, layers }, { normalizedCrop, s1, blobs, env, userTemplates });
   return userTemplateFromArtboard(doc, resolveArtboard(doc, env), { ...given, exif });
 }
 

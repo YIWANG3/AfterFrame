@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
-  cropFits, d4Compose, d4MapNorm, d4SwapsAxes, FLIP_X, FLIP_Y, geometryFromLegacy, makeFrames, mirrorGeometry, rotatedBounds,
+  cropFits, d4Compose, d4MapNorm, d4SwapsAxes, FLIP_X, FLIP_Y, geometryFromLegacy, makeFrames, mirrorGeometry,
   TURN_CCW, TURN_CW, turnGeometry,
 } from "../../../../shared/editGeometry.mjs";
 import { ASPECT_PRESETS, createCenteredCrop, getAspectRatio, MIN_CROP_SIZE } from "../cropMath";
 import { getBasePlacement, getImageRect, getNormalizedCrop, getStageBounds, MAX_IMAGE_ZOOM } from "../imageMath";
-import { centredTurnEdit, panCrop, screenCrop, straighten, turnEdit, zoomCrop } from "./cropGestures";
+import { panCrop, screenCrop, straighten, turnEdit, zoomCrop } from "./cropGestures";
 import { BASE_STATE } from "./editorStateModel";
 
 const VIEWPORT = { width: 1440, height: 860 };
@@ -59,7 +59,6 @@ const MIRRORS = ["flipH", "flipV"];
 const press = (name, edit, photo, viewport = VIEWPORT) => (
   turnEdit(edit, BUTTONS[name].turn(edit.geometry), photo, viewport)
 );
-const pressCentred = (name, { geometry }, photo) => centredTurnEdit(geometry, BUTTONS[name].turn(geometry), photo);
 
 function expectBox(actual, expected, digits = 9) {
   for (const key of ["x", "y", "width", "height"]) expect(actual[key], key).toBeCloseTo(expected[key], digits);
@@ -442,65 +441,6 @@ describe("turnEdit", () => {
         const { geometry, zoom } = cropped(BOXES["off centre"], { orient, aspect: "4:3" });
         const turned = turn(geometry);
         expect(turnEdit({ geometry, zoom }, turned, LANDSCAPE, VIEWPORT).geometry, name).toBe(turned);
-      }
-    }
-  });
-});
-
-// What a turn does to a photo in a frame, whose layers do not follow it yet.
-describe("centredTurnEdit", () => {
-  // The size of buildTransformedCanvas's picture, which the crop is of.
-  const turnedSize = ({ q }, { width, height }) => {
-    const { width: w, height: h } = rotatedBounds(width, height, q * 90);
-    return { width: w, height: h };
-  };
-
-  it("puts the crop back to a centred one for the ratio, as large as the photo, and the zoom", () => {
-    const ratios = [...["free", "1:1", "3:2", "original"].map((aspect) => ({ aspect, customAspect: null })),
-      { aspect: "custom", customAspect: { w: 1, h: 2.35 } }];
-    for (const photo of Object.values(PHOTOS)) {
-      for (const orient of ORIENTATIONS) {
-        for (const [name, { seen }] of Object.entries(BUTTONS)) {
-          for (const ratio of ratios) {
-            const before = cropped({ x: 0.3, y: 0.1, width: 0.4, height: 0.5 }, { orient, ...ratio, zoom: 2 });
-            const { geometry: { crop, ...rest }, zoom } = pressCentred(name, before, photo);
-            const { crop: _, ...was } = before.geometry;
-            const turned = d4Compose(seen, orient);
-            const size = turnedSize(turned, photo);
-            const box = createCenteredCrop(
-              size.width, size.height, getAspectRatio(ratio.aspect, size.width / size.height, ratio.customAspect), 0, 0,
-            );
-            const label = `${name} ${JSON.stringify(orient)} ${ratio.aspect}`;
-            expect(rest, label).toEqual({ ...was, orient: turned });
-            expect(zoom, label).toBe(1);
-            expect([crop.cx, crop.cy], label).toEqual([0.5, 0.5]);
-            expect(crop.w, label).toBeCloseTo(box.width / size.width, 12);
-            expect(crop.h, label).toBeCloseTo(box.height / size.height, 12);
-          }
-        }
-      }
-    }
-  });
-
-  it("puts the angle back on a turn; a mirror has it the other way", () => {
-    for (const angle of [12, -30]) {
-      for (const orient of ORIENTATIONS) {
-        const before = cropped(BOXES["off centre"], { orient, angle });
-        for (const name of ["left", "right"]) expect(pressCentred(name, before, LANDSCAPE).geometry.angle).toBe(0);
-        for (const name of MIRRORS) expect(pressCentred(name, before, LANDSCAPE).geometry.angle).toBe(-angle);
-      }
-    }
-  });
-
-  // Not held, the entry would have transparent corners: what was seen was clamped
-  // a render later, and the entry never.
-  it("holds the crop of a straightened photo inside it, mirrored or turned", () => {
-    for (const photo of Object.values(PHOTOS)) {
-      for (const angle of [2, 5, 10, 20, -5, -45]) {
-        for (const orient of ORIENTATIONS) {
-          const before = cropped({ x: 0.3, y: 0.1, width: 0.4, height: 0.5 }, { orient, angle, aspect: "3:2", zoom: 2 });
-          for (const name of [...MIRRORS, "left"]) expectHeld(pressCentred(name, before, photo), photo);
-        }
       }
     }
   });

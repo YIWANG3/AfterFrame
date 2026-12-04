@@ -2,15 +2,19 @@
 // and what it keeps, where a run of layer edits ends, and whose the crop tool's zoom is.
 // (Any order of edits: editHistory.sequences.test.js.)
 
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_FEATHER, deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
 import { d4FromLegacy, d4ToLegacy, mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { carriedNodes, carryCrop } from "../state/cropGestures";
-import { BASE_STATE } from "../state/editorStateModel";
+import { BASE_STATE, cloneState } from "../state/editorStateModel";
+import { resolveTokens } from "../render/frameRender";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { boardOf, featherOf, patchPhoto, photoOf } from "./commands";
+import { componentFromBuiltin } from "./components";
+import { componentOf, frameOf, unitOf } from "./frameCommands";
 import { createEditHistory, sameView } from "./editHistory";
 import { docFromLegacy, legacyFromDoc } from "./legacy";
+import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
 
 const S1 = { w: 6048, h: 4024 };
 const OTHER_SHAPE = { w: 1620, h: 1080 };
@@ -21,7 +25,11 @@ const pixels = (what) => `data:image/png;base64,${what}`;
 const text = (id, patch) => createDefaultLayer({ id, text: id, x: 0.3, y: 0.4, glow: true, ...patch });
 const sticker = (id, stickerPath) => createStickerLayer({ stickerPath, naturalWidth: 9, naturalHeight: 6, sourceLabel: "c" }, { id, x: 0.3, y: 0.4, scale: 0.2 });
 const wash = (id) => createOverlayLayer({ id, sourceLabel: "w", edge: "left", coverage: 0.4 });
+// One of the frame's that the user put there: on the artboard.
 const framed = (layer) => ({ ...layer, fromPreset: true, presetId: "p", presetKey: "k" });
+const builtin = (id) => componentFromBuiltin({ id });
+// What the blank documents are made with: none of it is known.
+const NO_ENV = { measure: () => 0 };
 const withLayer = (layers, id, patch) => layers.map((layer) => (layer.id === id ? { ...layer, ...patch } : layer));
 
 let view;
@@ -64,7 +72,7 @@ function carryTo(s1, from = S1) {
   const carry = (state) => carryCrop(state, was, is, true);
   const live = carry(h.state);
   h.mapHistory(carry, carriedNodes(was, is, true));
-  h.apply(live, { stash: false });
+  h.apply(live, { stash: false, carried: true });
 }
 
 describe("the beginning", () => {
@@ -72,10 +80,24 @@ describe("the beginning", () => {
     expect(h.state).toEqual(BASE_STATE);
     expect(h.layers).toEqual([]);
     for (const doc of everyDoc()) {
-      expect(doc).toEqual(docFromLegacy({ editorState: BASE_STATE, layers: [] }, { s1: S1, source: { assetId: 1, path: "/a.jpg" }, blobs: h.blobs, frame: "legacy" }));
+      expect(doc).toEqual(docFromLegacy({ editorState: BASE_STATE, layers: [] }, { s1: S1, source: { assetId: 1, path: "/a.jpg" }, blobs: h.blobs, env: NO_ENV }));
     }
     expect(h.steps).toHaveLength(1);
     expect(h.index).toBe(0);
+  });
+
+  it("where nothing is laid out (an env of null) is as where nobody says what it is", () => {
+    const nothing = createEditHistory({ get: () => view, set: () => {} }, { env: () => null });
+    nothing.setPhoto({ s1: S1, source: { assetId: 1, path: "/a.jpg" } });
+    nothing.record(BASE_STATE);
+    for (const edits of [h, nothing]) {
+      edits.applyTemplate(builtin("bar-id"), { exif: EXIF["Canon R5"] });
+      edits.commitLayers([...edits.layers, { ...text("own", { align: "left" }), fromPreset: true }]);
+    }
+    expect(h.layers.map(({ id }) => id)).toContain("own");
+    expect(nothing.live.doc).toEqual(h.live.doc);
+    expect(nothing.layers).toEqual(h.layers);
+    expect(nothing.layoutOf(nothing.live.doc)).toEqual(h.layoutOf(h.live.doc));
   });
 
   it("without a photo has no step and no baseline, and leaves the zoom alone", () => {
@@ -147,7 +169,7 @@ describe("another rendition of the photo", () => {
         expect(Object.values(doc.sources).map(({ path, s1Aspect }) => [path, s1Aspect])).toEqual([["/b.jpg", 1.5]]);
       }
       expect(h.layers[0].x).not.toBe(0.6);
-      const { layers, state } = legacyFromDoc(h.live.doc, { s1: OTHER_SHAPE, blobs: h.blobs });
+      const { layers, state } = legacyFromDoc(h.live.doc, { s1: OTHER_SHAPE, blobs: h.blobs, layout: h.layoutOf(h.live.doc) });
       expect(state).toEqual(h.state);
       layers.forEach((layer, i) => {
         if (layer.type === "overlay") return; // it has no place of its own
@@ -340,6 +362,22 @@ describe("a run of layer edits that is waiting", () => {
     expect([h.index, h.steps.length]).toEqual([2, 3]);
     expect(h.steps[2].doc).toBe(h.live.doc);
   });
+
+  // 9.2 #16: one undo takes the command back, and leaves what was typed.
+  it.each([
+    ["a template put on", false, () => h.applyTemplate(builtin("camera-screen"), { exif: EXIF["Canon R5"] })],
+    ["another camera", true, () => h.setMockup({ id: "sony-a7-iv" }, { exif: EXIF["Canon R5"] })],
+    ["the template taken away", true, () => h.removeFrame()],
+  ])("is a step of its own before %s", (_what, isFramed, command) => {
+    h.commitLayers([text("a")]);
+    if (isFramed) h.applyTemplate(builtin("camera-screen"), { exif: EXIF["Canon R5"] });
+    const frame = frameOf(h.live.doc);
+    h.commitLayersCoalesced(withLayer(h.layers, "a", { text: "ab" }), "a:text");
+    command();
+    h.undo();
+    expect(frameOf(h.live.doc)).toBe(frame);
+    expect(h.layers.find(({ id }) => id === "a").text).toBe("ab");
+  });
 });
 
 describe("a frame's text that says what the photo's data say", () => {
@@ -510,6 +548,26 @@ describe("what is copied", () => {
   });
 });
 
+describe("what is pasted on another photo", () => {
+  beforeAll(() => vi.stubGlobal("document", stubbedDocument()));
+  afterAll(() => vi.unstubAllGlobals());
+
+  it("says what that photo's data say, for words bound to them (9.2 #11)", () => {
+    let env = { ...envOf(EXIF["Canon R5"]), version: 1 };
+    h = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => env });
+    open();
+    h.commitLayers([framed(text("m", { text: "Canon EOS R5", tokenSource: { content: "{camera_model}" } }))]);
+    h.copyLayers(new Set(["m"]));
+    h.end();
+    env = { ...envOf(EXIF["Ricoh GR"]), version: 2 };
+    open(OTHER_SHAPE, "/b.jpg");
+    h.commitLayers([...h.layers, ...h.copiedLayers.map((layer) => ({ ...layer, id: "pasted" }))]);
+    const pasted = h.layers.find(({ id }) => id === "pasted");
+    expect([pasted.text, pasted.tokenSource]).toEqual([resolveTokens("{camera_model}", EXIF["Ricoh GR"]), { content: "{camera_model}" }]);
+    expect(pasted.text).not.toBe("Canon EOS R5");
+  });
+});
+
 describe("the depth's softness", () => {
   const behind = () => text("a", { zPosition: 0.4 });
 
@@ -584,13 +642,15 @@ describe("the depth's softness", () => {
     const canvas = { ...BASE_STATE.canvas, pad: { top: 0, right: 0, bottom: 0.5, left: 0 }, bg: { mode: "solid", color: "#ffffff" }, aspect: "4:5" };
     // What it leaves alone.
     const restOf = ({ doc }) => {
-      const { children: _photo, legacyFrame: { order: _order, ...frame }, ...board } = boardOf(doc);
+      const { children: [, ...onBoard], ...board } = boardOf(doc);
       const { children: _attached, masks: _masks, ...photo } = photoOf(doc);
-      return { ...board, ...frame, ...photo };
+      return { ...board, ...onBoard, ...photo };
     };
+    // A template whose wash is on the photo, and what the user put on the artboard.
     beforeEach(() => {
+      h.applyTemplate(builtin("overlay-exif"));
       h.record({ ...ANGLED, canvas, lut: LUT });
-      h.commitLayers([framed(wash("scrim")), behind(), sticker("s", pixels("s")), framed(text("f")), wash("w"), framed(sticker("logo", pixels("l")))]);
+      h.commitLayers([...h.layers, behind(), sticker("s", pixels("s")), framed(text("f")), wash("w"), framed(sticker("logo", pixels("l")))]);
       h.setFeather(0.3);
     });
 
@@ -600,8 +660,8 @@ describe("the depth's softness", () => {
     ])("%s, in the step that takes what is on the photo", (_what, keepFeather, feather) => {
       const { layers, live: before } = h;
       h.resetPhotoLayers({ keepFeather }); // the softness was no step yet
-      expect([h.index, h.steps.length, h.feather]).toEqual([4, 5, feather]);
-      expect(h.layers.map(({ id }) => id)).toEqual(["scrim", "f", "logo"]);
+      expect([h.index, h.steps.length, h.feather]).toEqual([5, 6, feather]);
+      expect(h.layers.map(({ id }) => id)).toEqual(["frame/scrim", "f", "logo"]);
       expect(childrenOf(h.live)).toEqual([]);
       expect(masksOf(h.live).map((mask) => mask.feather)).toEqual(keepFeather ? [0.3] : []);
       const [was, is] = [before, h.live].map(restOf);
@@ -619,23 +679,23 @@ describe("the depth's softness", () => {
       h.resetPhotoLayers({ keepFeather: true });
       for (let i = 0; i < 2; i += 1) {
         h.resetPhotoLayers({ keepFeather: true });
-        expect([h.feather, h.index]).toEqual([0.3, 4]);
+        expect([h.feather, h.index]).toEqual([0.3, 5]);
       }
       for (let i = 0; i < 2; i += 1) {
         h.resetPhotoLayers({ keepFeather: false });
-        expect([h.feather, h.index]).toEqual([DEFAULT_FEATHER, 5]);
+        expect([h.feather, h.index]).toEqual([DEFAULT_FEATHER, 6]);
       }
       // What can be done again stays.
       h.undo();
       h.resetPhotoLayers({ keepFeather: true });
-      expect([h.index, h.steps.length]).toEqual([4, 6]);
+      expect([h.index, h.steps.length]).toEqual([5, 7]);
     });
 
     it("is undone apart from what was being done", () => {
       h.commitLayersCoalesced(withLayer(h.layers, "a", { x: 0.6 }), "a:x");
       h.resetPhotoLayers({ keepFeather: true });
       h.undo();
-      expect([h.index, h.layers.find(({ id }) => id === "a").x]).toEqual([4, 0.6]);
+      expect([h.index, h.layers.find(({ id }) => id === "a").x]).toEqual([5, 0.6]);
     });
 
     it("is undone to the zoom its crop was last seen at", () => {
@@ -645,10 +705,12 @@ describe("the depth's softness", () => {
       expect(h.steps.slice(-2).map(({ cropView }) => cropView.zoom)).toEqual([5, 5]);
     });
 
-    it("keeps its mask for a layer of the frame's that is behind the subject", () => {
+    // What is on the artboard is in front of the subject, whatever it was given as.
+    it("keeps no mask for a layer of the frame's", () => {
       h.commitLayers([...h.layers, framed(text("g", { zPosition: 0.2 }))]);
+      expect(h.layers.find(({ id }) => id === "g").zPosition).toBe(1);
       h.resetPhotoLayers({ keepFeather: false });
-      expect([h.feather, masksOf(h.live).length, h.problems]).toEqual([DEFAULT_FEATHER, 1, []]);
+      expect([h.feather, masksOf(h.live).length, h.problems]).toEqual([DEFAULT_FEATHER, 0, []]);
     });
   });
 
@@ -753,8 +815,9 @@ describe("the mark that says the photo is edited", () => {
     ["a background", () => h.record(canvasWith({ bg: { mode: "solid", color: "#ffffff" } }))],
     ["the canvas's ratio", () => h.record(canvasWith({ aspect: "4:5" }))],
     ["the photo's corners", () => h.record(canvasWith({ photo: { radius: 12, shadow: 0 } }))],
-    ["a camera around it", () => h.record(canvasWith({ mockup: { id: "m", fit: "cover", rotation: 0 } }))],
-    ["an old frame's scrim", () => h.record(canvasWith({ scrim: { mode: "solid", color: "#000", opacity: 50, edge: "top", coverage: 0.2 } }))],
+    ["a template", () => h.applyTemplate(builtin("bar-id"))],
+    ["a camera around it", () => h.applyTemplate(builtin("camera-screen-plain"))],
+    ["a template's wash on the photo", () => h.applyTemplate(builtin("overlay-exif"))],
     ["the softness", () => h.setFeather(0.3)],
     ["a LUT", () => h.record({ ...BASE_STATE, lut: LUT })],
     ["a crop", () => h.record({ ...BASE_STATE, crop: { cx: 0.5, cy: 0.5, w: 0.9, h: 1 } })],
@@ -790,6 +853,10 @@ describe("the mark that says the photo is edited", () => {
     ["a layer put in and taken out", () => {
       h.commitLayers([text("a", { zPosition: 0.4 }), framed(text("f"))]);
       h.commitLayers([]);
+    }],
+    ["a template put on and taken away", () => {
+      h.applyTemplate(builtin("camera-screen"));
+      h.removeFrame();
     }],
     ["what is on the photo and a softness, reset without a depth", () => {
       h.commitLayers([text("a", { zPosition: 0.4 }), sticker("s", "/s.png"), wash("w")]);
@@ -853,6 +920,102 @@ describe("the crop tool's zoom", () => {
     h.commitCurrent();
     h.undo();
     expect([h.state, view]).toEqual([ANGLED, { zoom: 2 }]);
+  });
+});
+
+describe("a camera's slider", () => {
+  const camera = () => frameOf(h.live.doc).params.mockup;
+
+  it("shows the camera on its way, and is one step at its release", () => {
+    h.applyTemplate(builtin("camera-screen"), { exif: EXIF["Canon R5"] });
+    const [at, was] = [h.index, camera()];
+    for (const radius of [4, 9, 13]) h.setMockup({ radius }, { live: true });
+    expect([h.index, camera().radius, camera().id]).toEqual([at, 13, was.id]);
+    h.setMockup({ radius: 13 });
+    expect(h.index).toBe(at + 1);
+    h.undo();
+    expect(camera()).toEqual(was);
+  });
+
+  it("on its way is a step of its own once something else is done", () => {
+    h.applyTemplate(builtin("camera-screen"), { exif: EXIF["Canon R5"] });
+    const at = h.index;
+    h.setMockup({ exposure: 40 }, { live: true });
+    h.commitCurrent();
+    h.setMockup({ reflection: !camera().reflection });
+    expect(h.index).toBe(at + 2);
+    h.undo();
+    expect(camera()).toMatchObject({ exposure: 40 });
+  });
+});
+
+// Its margins are so many of the camera's units (9.2 #2), whatever the photo is cut to.
+describe("a frame around a camera", () => {
+  beforeAll(() => vi.stubGlobal("document", stubbedDocument()));
+  afterAll(() => vi.unstubAllGlobals());
+  const ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
+  const unitIn = (doc) => unitOf(doc, componentOf(doc), frameOf(doc).params.mockup);
+  const inUnits = (doc) => Object.fromEntries(Object.entries(boardOf(doc).size.pad).map(([edge, value]) => [edge, value / unitIn(doc)]));
+  const expectInUnits = (doc, units) => {
+    for (const [edge, value] of Object.entries(inUnits(doc))) expect(value, edge).toBeCloseTo(units[edge], 9);
+  };
+  function framed(s1 = S1) {
+    h = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => ENV });
+    open(s1);
+    h.applyTemplate(builtin("camera-screen"), { exif: EXIF["Canon R5"] });
+  }
+  // As the crop tool drags: the state it began with, with another crop on every move.
+  const drag = (crops) => {
+    const state = cloneState(h.state);
+    crops.forEach((crop, i) => h.apply({ ...state, crop: { cx: 0.5, cy: 0.5, ...crop } }, { stash: i === 0 }));
+  };
+
+  it("has them in the camera's units while the crop is dragged to other shapes, and after", () => {
+    framed();
+    const units = inUnits(h.live.doc);
+    drag([{ w: 1, h: 0.8 }, { w: 1, h: 0.5 }, { w: 1, h: 0.3 }]);
+    expect(boardOf(h.live.doc).size.pad).not.toEqual(boardOf(h.steps[h.index].doc).size.pad);
+    expectInUnits(h.live.doc, units);
+    h.commitCurrent();
+    expectInUnits(h.live.doc, units);
+  });
+
+  it("dragged there and back is no step, with the very margins of the step", () => {
+    framed();
+    h.commitLayers([text("a")]);
+    const { index, live: { doc } } = h;
+    drag([{ w: 1, h: 0.8 }, { w: 0.6, h: 0.5 }, { w: 0.9, h: 0.3 }, { w: 1, h: 1 }]);
+    h.commitCurrent();
+    expect(h.index).toBe(index);
+    expect(docEquals(h.live.doc, doc)).toBe(true);
+    expect(boardOf(h.live.doc).size.pad).toBe(boardOf(doc).size.pad);
+  });
+
+  it("with margins of the user's is still around the camera", () => {
+    framed();
+    const { state } = h;
+    h.record({ ...state, canvas: { ...state.canvas, pad: { ...state.canvas.pad, bottom: 0.9 } } });
+    expect(boardOf(h.live.doc).size.pad.bottom).toBe(0.9);
+    expect(boardOf(h.live.doc).size.target).toBe(frameOf(h.live.doc).id);
+    expect(photoOf(h.live.doc).geometry).toBe(photoOf(h.steps[h.index - 1].doc).geometry);
+  });
+
+  // The same of the picture is cut: the camera's unit is what it was (useCarriedCrop,
+  // then the rendition, in the editor's order).
+  it.each([
+    ["a 1:1 JPEG, its 3:2 RAW", { w: 4000, h: 4000 }, { w: 6000, h: 4000 }],
+    ["a 4:3 JPEG, its 3:2 RAW", { w: 5328, h: 4000 }, { w: 6000, h: 4000 }],
+    ["a 3:2 JPEG, a 16:9 render", { w: 6000, h: 4000 }, { w: 6000, h: 3376 }],
+  ])("over %s keeps its margins, in every step", (_what, from, to) => {
+    framed(from);
+    const [pad, unit] = [boardOf(h.live.doc).size.pad, unitIn(h.live.doc)];
+    carryTo(to, from);
+    h.setPhoto({ s1: to, source: { assetId: 1, path: "/a.jpg" } });
+    expect(unitIn(h.live.doc)).toBeCloseTo(unit, 9);
+    expect(boardOf(h.live.doc).size.pad).toEqual(pad);
+    h.undo();
+    h.redo();
+    expect(boardOf(h.live.doc).size.pad).toEqual(pad);
   });
 });
 
@@ -1201,7 +1364,7 @@ describe("what is the same is the same object", () => {
 });
 
 describe("the orientation, the angle and the box", () => {
-  const docOf = (patch) => docFromLegacy({ editorState: { ...ANGLED, ...patch }, layers: [] }, { s1: S1, blobs: h.blobs, frame: "legacy" });
+  const docOf = (patch) => docFromLegacy({ editorState: { ...ANGLED, ...patch }, layers: [] }, { s1: S1, blobs: h.blobs, env: NO_ENV });
 
   it("are what one zoom is of", () => {
     const doc = docOf();

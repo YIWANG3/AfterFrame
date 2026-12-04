@@ -61,7 +61,7 @@ function applied(tpl, { view, base }, { exif = CANON, luminance = null } = {}) {
 function documentOf({ canvas = bareCanvas, layers = [], state = {}, depth = null }, { s1, view, base }, { exif = CANON, env = envOf(exif), userTemplates = [], blobs = blobStore() } = {}) {
   const editorState = { ...cloneState(BASE_STATE), ...state, canvas };
   const doc = docFromLegacy({ editorState, layers, depth }, {
-    normalizedCrop: view.crop, s1, blobs, frame: "instance", env, userTemplates, layoutShort: Math.min(base.width, base.height),
+    normalizedCrop: view.crop, s1, blobs, env, userTemplates, layoutShort: Math.min(base.width, base.height),
   });
   const [board] = doc.artboards;
   const layout = resolveArtboard(doc, env);
@@ -531,10 +531,6 @@ describe("what is not the template's", () => {
     expect(made.photo.children.map(({ id }) => id)).toEqual(["legacy-0", "legacy-1", "legacy-2", "legacy-3", "legacy-4", "legacy-5", "frames/mine"]);
     expect(validateDoc(made.doc, { transition: true })).toEqual([]);
     expect(made.back().layers.map(({ text }) => text)).toEqual(ids.map(() => "Tokyo"));
-    // While the frame is still layers, no template makes nodes of those names.
-    const doc = docFromLegacy({ editorState: cloneState(BASE_STATE), layers }, { normalizedCrop: null, s1: REAL.s1, frame: "legacy" });
-    expect(doc.artboards[0].children[0].children.map(({ id }) => id)).toEqual(["legacy-0", "legacy-1", "legacy-2", "legacy-3", "frame/model", "frame/anything", "frames/mine"]);
-    expect(validateDoc(doc, { transition: true })).toEqual([]);
   });
 
   it("not that of the element it once was, which may be shown again", () => {
@@ -637,7 +633,7 @@ describe("the rest of the edit", () => {
     const { state, layers, normalizedCrop } = legacyFromDoc(example, { s1, blobs, layout: resolveArtboard(example, env) });
     expect(layers.map(({ id, presetKey }) => presetKey ?? id)).toEqual(["t1", "k1", "model", "logo", "sig"]);
     expect(state.split).toEqual(BASE_STATE.split); // it has none
-    const again = docFromLegacy({ editorState: state, layers, depth: { feather: 0.08 } }, { normalizedCrop, s1, blobs, frame: "instance", env });
+    const again = docFromLegacy({ editorState: state, layers, depth: { feather: 0.08 } }, { normalizedCrop, s1, blobs, env });
 
     const [was, now] = [example, again].map(({ artboards: [board], components }) => {
       const [photo, frame, sig] = board.children;

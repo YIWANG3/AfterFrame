@@ -79,6 +79,9 @@ export async function saveEditedImage(ctx) {
     flipY,
     normalizedCrop,
     canvasPad,
+    // The margins as the preview has them laid out, in the content's short edges: the
+    // user's, the camera's body, the ratio's. Else they are worked out here.
+    layoutPad = null,
     canvasBg,
     canvasScrim,
     canvasAspect = null,
@@ -179,9 +182,11 @@ export async function saveEditedImage(ctx) {
 
   if (padActive) {
     const short = Math.min(contentSrc.width, contentSrc.height);
-    // The user's margins, widened to the canvas ratio when one is set.
+    // The user's margins, widened to the canvas ratio when one is set. Those the preview is
+    // laid out with where it says: worked out on the file's pixels, a ratio's can come out
+    // half a pixel or more otherwise.
     const userPad = { top: 0, right: 0, bottom: 0, left: 0, ...(canvasPad || {}) };
-    const pad = resolveCanvasPad({ pad: userPad, aspect: canvasAspect, mockup: canvasMockup }, contentSrc.width, contentSrc.height);
+    const pad = layoutPad ?? resolveCanvasPad({ pad: userPad, aspect: canvasAspect, mockup: canvasMockup }, contentSrc.width, contentSrc.height);
     const dims = getOutputDimensions({ width: fullW, height: fullH }, pad, normalizedCrop);
     if (mockupAsset) outScale = mockupOutputScale(mockupAsset, canvasMockup, contentSrc.width, contentSrc.height);
     compW = Math.max(1, Math.round(dims.width * outScale));

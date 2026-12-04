@@ -7,10 +7,10 @@ import {
 import { createCenteredCrop, getAspectRatio, MAX_FREE_ANGLE, MIN_CROP_SIZE, symmetricResize } from "../cropMath";
 import { getBasePlacement, getImageRect, MAX_IMAGE_ZOOM, MIN_IMAGE_ZOOM } from "../imageMath";
 import {
-  aspectCrop, carriedNodes, carryCrop, centredTurnEdit, cropFromScreen, edgeOf, minZoomOf, panCrop, resizeCrop, screenCrop,
+  aspectCrop, carriedNodes, carryCrop, cropFromScreen, edgeOf, minZoomOf, panCrop, resizeCrop, screenCrop,
   straighten, turnEdit, wheelZoom, zoomCrop,
 } from "./cropGestures";
-import { centreCrop, clampImagePlacement, getMinZoomForCrop, getNormalizedCrop, transformCrop } from "./cropPixels.reference";
+import { clampImagePlacement, getMinZoomForCrop, getNormalizedCrop, transformCrop } from "./cropPixels.reference";
 import { BASE_STATE } from "./editorStateModel";
 
 const WINDOWS = [{ width: 1440, height: 860 }, { width: 1100, height: 700 }, { width: 2000, height: 1200 }];
@@ -48,7 +48,7 @@ const TURNS = [
   (geometry) => turnGeometry(geometry, -1), (geometry) => turnGeometry(geometry, 1),
   (geometry) => mirrorGeometry(geometry, "h"), (geometry) => mirrorGeometry(geometry, "v"),
 ];
-const [, RIGHT, FLIP_H, FLIP_V] = TURNS;
+const [, RIGHT, FLIP_H] = TURNS;
 // What the ones in pixels are told of a turn: the orientation and the angle after it.
 const patchOf = ({ orient, angle }) => ({ ...d4ToLegacy(orient), freeAngle: angle });
 // How far the turned box is from the photo's nearest edge, in the preview's px.
@@ -349,7 +349,7 @@ describe("the box stays inside the photo", () => {
   // Every gesture, turn and mirror, the window another one at every step.
   function run(seed, steps) {
     const chance = randomFrom(seed);
-    const { random, between, pick } = chance;
+    const { between, pick } = chance;
     const source = pick(PHOTOS);
     let geometry = geometryFromLegacy(BASE_STATE);
     let zoom = 1;
@@ -384,9 +384,7 @@ describe("the box stays inside the photo", () => {
         zoom = out.zoom;
       } else {
         const turned = pick(turns[name])(geometry);
-        ({ geometry, zoom } = random() < 0.5
-          ? centredTurnEdit(geometry, turned, source)
-          : turnEdit({ geometry, zoom }, turned, source, window));
+        ({ geometry, zoom } = turnEdit({ geometry, zoom }, turned, source, window));
       }
       const at = `seed ${seed}, step ${i}, ${name}`;
       const now = turnedTo(geometry.orient, source);
@@ -414,24 +412,6 @@ describe("the box stays inside the photo", () => {
     const zooms = [17.28, 17.35, 17.45, 17.78, 17.85, 17.89]
       .map((zoom) => turnEdit({ geometry, zoom }, RIGHT(geometry), { width: 2200, height: 1467 }, { width: 1440, height: 860 }).zoom);
     expect(zooms).toEqual(zooms.map(() => MAX_IMAGE_ZOOM));
-  });
-
-  it("on a photo in a frame, straightened and then mirrored", () => {
-    for (const angle of [2, 5, 10, 20]) {
-      for (const mirror of [FLIP_H, FLIP_V]) {
-        const before = straighten({ crop: WHOLE, zoom: 1, angle: 0 }, angle, PHOTO);
-        const geometry = upright(before);
-        const after = centredTurnEdit(geometry, mirror(geometry), PHOTO);
-        const edit = { crop: after.geometry.crop, zoom: after.zoom, angle: after.geometry.angle };
-        expect(edit.angle).toBe(-angle);
-        expect(fits(edit, PHOTO)).toBe(true);
-        expect(clearance(edit, PHOTO)).toBeGreaterThan(1.5 - 1e-6);
-        // As large as it was once the crop tool had put it right.
-        const px = { ...BASE_STATE, ...screenCrop(before, PHOTO, PLACED) };
-        const then = clampImagePlacement(centreCrop(px, patchOf(after.geometry), PHOTO, WINDOWS[0]), PHOTO, PLACED);
-        expect(apart(edit.crop, cropFromScreen(then, PHOTO, PLACED), PHOTO)).toBeLessThan(4);
-      }
-    }
   });
 
   it("zoomed in as far as it goes: the box gives way", () => {
@@ -549,19 +529,6 @@ describe("turns and mirrors", () => {
     }
   });
 
-  it("with the crop put back at an angle, at the zoom it takes", () => {
-    for (const source of PHOTOS) for (const angle of [2, 10, 25]) for (const aspect of ["free", "1:1"]) {
-      const geometry = { ...upright({ crop: { cx: 0.4, cy: 0.5, w: 0.3, h: 0.2 }, angle }), aspect };
-      const placement = getBasePlacement(WINDOWS[0], source);
-      const state = { ...BASE_STATE, ...patchOf(geometry), aspectKey: aspect, cropRect: { x: 1, y: 1, width: 9, height: 9 } };
-      const mirrored = centredTurnEdit(geometry, FLIP_H(geometry), source);
-      const then = clampImagePlacement(centreCrop(state, patchOf(mirrored.geometry), source, WINDOWS[0]), source, placement);
-      // But for the room kept at the edge: 2 px of the screen then, 1.5 of the preview now.
-      expect(Math.abs(mirrored.zoom / then.imageZoom - 1)).toBeLessThan(0.02);
-      expect(mirrored.zoom).toBeGreaterThan(1.01);
-    }
-  });
-
   it("stop at 45°, as the ruler does", () => {
     const start = { crop: WHOLE, zoom: 1, angle: 0 };
     for (const sign of [1, -1]) expect(straighten(start, sign * 60, PHOTO)).toEqual(straighten(start, sign * MAX_FREE_ANGLE, PHOTO));
@@ -580,18 +547,6 @@ describe("turns and mirrors", () => {
     }
   });
 
-  it("with the crop put back, as it was in pixels", () => {
-    for (const source of PHOTOS) for (const orient of ORIENTATIONS) for (const aspect of RATIOS) for (const turn of TURNS) {
-      const geometry = { ...upright({ crop: { cx: 0.4, cy: 0.5, w: 0.3, h: 0.2 }, angle: 0 }), orient, aspect };
-      const now = centredTurnEdit(geometry, turn(geometry), source);
-      const state = { ...BASE_STATE, ...patchOf(geometry), aspectKey: aspect, cropRect: { x: 1, y: 1, width: 9, height: 9 } };
-      const then = centreCrop(state, patchOf(now.geometry), source, WINDOWS[0]);
-      const size = turnedTo(now.geometry.orient, source);
-      expect(now.zoom).toBe(1);
-      expect(now.geometry.aspect).toBe(then.aspectKey);
-      expect(apart(now.geometry.crop, cropFromScreen(then, size, getBasePlacement(WINDOWS[0], size)), size)).toBeLessThan(1e-9);
-    }
-  });
 });
 
 describe("another rendition of the photo", () => {

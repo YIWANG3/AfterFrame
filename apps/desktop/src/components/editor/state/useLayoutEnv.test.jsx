@@ -15,11 +15,16 @@ vi.mock("../../../api", () => ({ default: {
   listFrameTemplates: async () => [],
 } }));
 const REGISTRY = { base: { byId: new Map() }, registry: { byId: new Map() }, svgs: {} };
+// What a read of the logos gives (REGISTRY unless said), and who is told of another choice.
+const reads = vi.hoisted(() => ({ registry: null, listeners: new Set() }));
 vi.mock("../render/brandLogos", () => ({
-  loadLogoRegistry: async () => REGISTRY,
+  loadLogoRegistry: async () => reads.registry ?? REGISTRY,
   labelledExif: (exif, logos) => (logos ? { ...exif, camera_label: "R5" } : exif),
   prepareLogoNeed: async (need) => ({ src: `logo ${need.key}`, naturalWidth: 3, naturalHeight: 1 }),
-  subscribeBrandLogos: () => () => {},
+  subscribeBrandLogos: (listener) => {
+    reads.listeners.add(listener);
+    return () => reads.listeners.delete(listener);
+  },
 }));
 vi.mock("./useFrameResources", async (original) => ({ ...(await original()), cameraLabel: () => "Canon" }));
 // The page's fonts: loading a text's makes those that were not loaded, and the page says
@@ -61,7 +66,7 @@ vi.mock("../doc/layout", () => ({
 }));
 vi.mock("../doc/frameColors", () => ({ withColors: (doc, layout) => ({ ...layout, colors: {} }) }));
 vi.mock("../doc/sampledBoard", () => ({ sampledBoard: (doc) => doc.sampled ?? null }));
-const sampling = vi.hoisted(() => ({ updates: [], clears: 0, behind: false, settles: 0 }));
+const sampling = vi.hoisted(() => ({ updates: [], clears: 0, behind: false, settles: 0, photos: [], pictures: [] }));
 vi.mock("../render/sampleBase", () => ({
   createSampleBase: ({ onChange }) => {
     sampling.onChange = onChange;
@@ -69,6 +74,8 @@ vi.mock("../render/sampleBase", () => ({
       update: (next) => sampling.updates.push(next),
       isBehind: () => sampling.behind,
       settle: async () => { sampling.settles += 1; sampling.behind = false; },
+      readPhoto: async ({ photoKey, cut }) => { sampling.photos.push([photoKey, cut()]); },
+      readPicture: async ({ board, photoKey, cut }) => { sampling.pictures.push([board, photoKey, cut()]); },
       sampleBase: () => null,
       marginLight: () => null,
       clear: () => { sampling.clears += 1; },
@@ -127,7 +134,7 @@ beforeEach(() => {
   faces.splice(0, faces.length, { status: "loaded" });
   page.says = 0;
   stores.length = 0;
-  Object.assign(sampling, { updates: [], clears: 0, behind: false, settles: 0 });
+  Object.assign(sampling, { updates: [], clears: 0, behind: false, settles: 0, photos: [], pictures: [] });
   strict = false;
   root = createRoot(stubDocument());
   props = {
@@ -350,6 +357,145 @@ describe("the pixels under its text", () => {
   });
 });
 
+// As the editor has it: the history lays the edit out (layoutOf), with the env this hook
+// gives it as soon as it is known (envRef). Its layout is by what is not attached to the
+// photo, nor its LUT: here a document's `frame`.
+describe("the edit's layout, the history's", () => {
+  const SAMPLED = { reads: { picture: true, photo: false } };
+  let envRef, layoutOf, laidWith;
+  beforeEach(() => {
+    envRef = { current: null };
+    laidWith = [];
+    const kept = new Map();
+    layoutOf = vi.fn((doc) => {
+      laidWith.push(envRef.current);
+      const key = `${doc.frame} ${envRef.current?.version}`;
+      if (!kept.has(key)) kept.set(key, { photo: { box: { x: 0, y: 0, w: 1.5, h: 1 } }, size: { w: 1.5, h: 1.2 }, colors: {}, key });
+      return kept.get(key);
+    });
+  });
+  const framed = (more) => docOf([TEXT], { frame: "bar", sampled: SAMPLED, ...more });
+
+  it("is laid out once, with the env of the render, and not again for a drag of what is attached or of a LUT", async () => {
+    await show({ doc: framed(), envRef, layoutOf });
+    await later();
+    expect(envRef.current).toBe(env.env);
+    expect(laidWith.at(-1)).toBe(env.env);
+    expect(env.layout).toBe(layoutOf.mock.results.at(-1).value);
+    const { layout } = env;
+    const updates = sampling.updates.length;
+    for (let i = 1; i <= 5; i++) await show({ doc: framed({ attached: i }) });
+    for (let i = 1; i <= 5; i++) await show({ doc: framed({ lut: i / 10 }) });
+    expect(env.layout).toBe(layout);
+    expect(layouts.made).toEqual([]);
+    // Nor is what is under its text asked for again.
+    expect(sampling.updates.slice(updates)).toEqual([]);
+    expect(sampling.updates.at(-1).board).toBe(SAMPLED);
+  });
+
+  it("is waited for by settle with what it did without, laid out on the side", async () => {
+    layouts.asks = (laidWithEnv) => laidWithEnv.logoImage({ key: "canon" });
+    await show({ doc: framed({ needs: { logos: [] } }), envRef, layoutOf });
+    await later();
+    env.resources.hold("logos", 1000);
+    let settled;
+    env.settle().then((done) => { settled = done; });
+    await later(10);
+    expect(layouts.made.map(({ doc }) => doc)).toEqual([props.doc]);
+    expect(settled).toBe(undefined);
+    await later(990);
+    for (let i = 0; i < 4; i++) await later(1);
+    expect(settled).toBe(true);
+  });
+});
+
+// A background made from the photo: the photo as it is seen is read before it is put on,
+// so the frame's colours on it are there from its first frame.
+describe("the photo read before a background made from it", () => {
+  const ON_BLUR = { reads: { picture: false, photo: true } };
+  let grade;
+  const grading = () => {
+    let go;
+    const graded = new Promise((resolve) => { go = resolve; });
+    grade = async (layoutKey) => {
+      go();
+      await show({ plain: { ...props.plain, ready: true, layoutKey } });
+    };
+    return { whenGraded: () => graded, plain: { ...props.plain, ready: false } };
+  };
+
+  it("by prepare, once the photo is under its LUT, before the logos are waited for", async () => {
+    await show({ doc: docOf(), ...grading() });
+    await later();
+    let prepared;
+    env.prepare(() => docOf([TEXT], { sampled: ON_BLUR })).then((given) => { prepared = given; });
+    for (let i = 0; i < 4; i++) await later(1);
+    expect([sampling.photos, prepared]).toEqual([[], undefined]);
+    await grade("under the LUT");
+    for (let i = 0; i < 4; i++) await later(1);
+    expect(sampling.photos.map(([key]) => key)).toEqual(["under the LUT"]);
+    expect(prepared).toMatchObject({ pictures: new Map() });
+    expect(props.plain.layoutPlain).toHaveBeenCalledWith(props.transformedPreview, null, 0);
+  });
+
+  it("by prepare not for a frame on a background of its own", async () => {
+    await show({ doc: docOf() });
+    await later();
+    let prepared;
+    env.prepare(() => docOf([TEXT], { sampled: { reads: { picture: true, photo: false } } })).then((given) => { prepared = given; });
+    for (let i = 0; i < 4; i++) await later(1);
+    expect([sampling.photos, !!prepared]).toEqual([[], true]);
+  });
+
+  // Text over the photo's pixels is black or white by the artboard under it: read before
+  // the template is put on, it has its colour from the first layout on.
+  it.each([
+    ["on a background of its own", { picture: true, photo: false }, []],
+    ["on a background made from the photo", { picture: true, photo: true }, ["under the LUT"]],
+  ])("by prepare, the artboard under a template's text %s, once the photo is under its LUT", async (_where, reads, photos) => {
+    await show({ doc: docOf(), ...grading() });
+    await later();
+    const board = { reads, bg: { mode: "blur" } };
+    let prepared;
+    env.prepare(() => docOf([TEXT], { sampled: board })).then((given) => { prepared = given; });
+    for (let i = 0; i < 4; i++) await later(1);
+    expect([sampling.pictures, prepared]).toEqual([[], undefined]);
+    await grade("under the LUT");
+    for (let i = 0; i < 4; i++) await later(1);
+    expect(sampling.photos.map(([key]) => key)).toEqual(photos);
+    expect(sampling.pictures.map(([given, key]) => [given, key])).toEqual([[board, "under the LUT"]]);
+    expect(prepared).toMatchObject({ pictures: new Map() });
+  });
+
+  it("for a background, where something is laid out on it, once the photo is under its LUT", async () => {
+    await show({ doc: docOf() });
+    await later();
+    expect(await env.readPhoto()).toBe(true);
+    expect(sampling.photos).toEqual([]);
+    await show({ doc: docOf([TEXT]), ...grading() });
+    await later();
+    let read;
+    env.readPhoto().then((done) => { read = done; });
+    for (let i = 0; i < 4; i++) await later(1);
+    expect(read).toBe(undefined);
+    await grade("under the LUT");
+    for (let i = 0; i < 4; i++) await later(1);
+    expect([read, sampling.photos.map(([key]) => key)]).toEqual([true, ["under the LUT"]]);
+  });
+
+  it("for a background, not once it is not wanted", async () => {
+    await show({ doc: docOf([TEXT]), ...grading() });
+    await later();
+    let wanted = true;
+    let read;
+    env.readPhoto({ isWanted: () => wanted }).then((done) => { read = done; });
+    wanted = false;
+    await grade("under the LUT");
+    for (let i = 0; i < 4; i++) await later(1);
+    expect([read, sampling.photos]).toEqual([false, []]);
+  });
+});
+
 describe("settle", () => {
   it("waits for what the layout needs, laid out with, and for the pixels it reads", async () => {
     layouts.asks = (laidWith) => laidWith.logoImage({ key: "canon" });
@@ -385,5 +531,123 @@ describe("settle", () => {
     await later(500);
     await later();
     expect(ends).toEqual([["limit", false], ["wanted", false]]);
+  });
+});
+
+describe("prepare", () => {
+  const FRAMED = docOf([TEXT], { needs: { logos: [{ key: "canon" }] } });
+
+  it("waits for the reads, rendered, and for what the document made of them needs, and gives its logos", async () => {
+    layouts.asks = (laidWith) => laidWith.logoImage({ key: "canon" });
+    await show();
+    env.resources.hold("logos", 1000);
+    const made = vi.fn(() => FRAMED);
+    let prepared;
+    env.prepare(made).then((given) => { prepared = given; });
+    // The reads, and a render of them, which comes as each act() ends.
+    for (let i = 0; i < 4; i++) await later(1);
+    // Of the photo's detail, with its camera's name in the app.
+    expect(made).toHaveBeenCalledTimes(1);
+    expect(made.mock.calls[0][0]).toMatchObject({ camera_model: "Canon EOS R5", camera_label: "R5" });
+    await later(990);
+    expect(prepared).toBe(undefined);
+    await later(10);
+    await later();
+    expect(prepared.exif).toBe(made.mock.calls[0][0]);
+    expect([...prepared.pictures.keys()]).toEqual(["logo canon"]);
+    expect(prepared.pictures.get("logo canon")).toBe(env.resources.frame.get("logos", { key: "canon" }));
+    // Laid out on the side: the edit's document is not, nor anything tried on.
+    expect(env.doc).toBe(null);
+    expect(layouts.made.every(({ doc }) => doc === FRAMED)).toBe(true);
+  });
+
+  it("is had once it is late, without what has not come, and is nothing once it is not wanted", async () => {
+    layouts.asks = (laidWith) => laidWith.logoImage({ key: "canon" });
+    await show();
+    env.resources.hold("logos", 1000);
+    const ends = [];
+    env.prepare(() => FRAMED, { limit: 500 }).then((given) => ends.push(["late", given && [...given.pictures.keys()]]));
+    let wanted = true;
+    env.prepare(() => FRAMED, { isWanted: () => wanted }).then((given) => ends.push(["wanted", given]));
+    for (let i = 0; i < 4; i++) await later(1);
+    await later(400);
+    wanted = false;
+    await later(200);
+    expect(ends).toEqual([["late", []]]);
+    await later(500);
+    await later();
+    expect(ends).toEqual([["late", []], ["wanted", null]]);
+  });
+});
+
+describe("logos read again", () => {
+  // The brand given another logo: the frame asks for that one.
+  const CHOSEN = { ...REGISTRY, registry: { byId: new Map(), chosen: "mine" } };
+  const asksForTheChoice = (laidWith) => laidWith.logoImage({ key: laidWith.registry?.chosen ?? "canon" });
+  async function choose(registry = CHOSEN) {
+    reads.registry = registry;
+    await act(async () => { [...reads.listeners].forEach((listener) => listener()); });
+  }
+  afterEach(() => { reads.registry = null; });
+
+  it("are laid out with once the logo they draw is there, the one before until then; a save and a command wait for it", async () => {
+    layouts.asks = asksForTheChoice;
+    await show({ doc: docOf([TEXT]) });
+    await later();
+    expect(env.env.registry).toBe(REGISTRY.registry);
+    env.resources.hold("logos", 1000);
+    await choose();
+    await later();
+    expect(env.resources.logos).toBe(CHOSEN);
+    expect(env.env.registry).toBe(REGISTRY.registry);
+    let settled;
+    env.settle().then((done) => { settled = done; });
+    const made = vi.fn(() => docOf([TEXT]));
+    env.prepare(made);
+    await later(990);
+    expect([env.env.registry, settled, made.mock.calls.length]).toEqual([REGISTRY.registry, undefined, 0]);
+    await later(10);
+    for (let i = 0; i < 4; i++) await later(1);
+    expect(env.env.registry).toBe(CHOSEN.registry);
+    expect(env.resources.frame.get("logos", { key: "mine" })).toMatchObject({ src: "logo mine" });
+    expect([settled, made.mock.calls.length]).toEqual([true, 1]);
+  });
+
+  it("are laid out with after as long as a save waits, however often the edit changes meanwhile", async () => {
+    layouts.asks = asksForTheChoice;
+    await show({ doc: docOf([TEXT]) });
+    await later();
+    env.resources.hold("logos", 30_000);
+    await choose();
+    await later();
+    for (let second = 1; second < 10; second++) {
+      await later(1000);
+      await show({ doc: docOf([{ ...TEXT, second }]) });
+      expect(env.env.registry, `at ${second} s`).toBe(REGISTRY.registry);
+    }
+    await later(1000);
+    for (let i = 0; i < 4; i++) await later(1);
+    expect(env.env.registry).toBe(CHOSEN.registry);
+  });
+
+  it("are laid out with at once where nothing is, and once the logo failed", async () => {
+    layouts.asks = asksForTheChoice;
+    await show({ doc: docOf([TEXT]) });
+    await later();
+    await show({ doc: docOf() });
+    env.resources.hold("logos", 1000);
+    await choose();
+    await later();
+    expect([env.resources.logos, env.env]).toEqual([CHOSEN, null]);
+    await show({ doc: docOf([TEXT]) });
+    expect(env.env.registry).toBe(CHOSEN.registry);
+    await later(1000);
+
+    const BROKEN = { ...REGISTRY, registry: { byId: new Map(), chosen: "broken" } };
+    env.resources.hold("logos", "fail");
+    await choose(BROKEN);
+    for (let i = 0; i < 4; i++) await later(1);
+    expect(env.env.registry).toBe(BROKEN.registry);
+    expect(env.resources.frame.get("logos", { key: "broken" })).toBe(null);
   });
 });

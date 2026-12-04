@@ -611,12 +611,13 @@ test.describe("under a LUT", () => {
       const marks = (await state()).layers.filter((l) => l.fromPreset && l.logoRef).map((l) => l.logoRef.color);
       return { bar, logo: logoColor, texts, marks };
     };
+    // My logo is mine: it stays on when the template is changed, after the template's.
     await open(dark);
-    expect(await onBlur()).toEqual({ bar: "#f4f4f4", logo: "#ffffff", texts: ["#ffffff"], marks: ["#f4f4f4"] });
+    expect(await onBlur()).toEqual({ bar: "#f4f4f4", logo: "#ffffff", texts: ["#ffffff"], marks: ["#f4f4f4", "#ffffff"] });
 
     await open(dark);
     await gradeBy("Invert");
-    expect(await onBlur()).toEqual({ bar: "#1a1a1a", logo: "#141414", texts: ["#141414"], marks: ["#141414"] });
+    expect(await onBlur()).toEqual({ bar: "#1a1a1a", logo: "#141414", texts: ["#141414"], marks: ["#141414", "#141414"] });
   });
 
   test("a template applied as a LUT is chosen is coloured for the photo under that LUT", async () => {

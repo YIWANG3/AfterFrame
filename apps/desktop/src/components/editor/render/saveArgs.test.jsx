@@ -3,6 +3,8 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { componentFromBuiltin } from "../doc/components";
+import { frameOf } from "../doc/frameCommands";
 import { BASE_STATE } from "../state/editorStateModel";
 import { UNEDITED, outputOf, sameOutput } from "../state/savedOutput";
 import { useEditDocument } from "../state/useEditDocument";
@@ -23,15 +25,16 @@ function stubDocument() {
 // As EditorOverlay has it.
 function Host() {
   const {
-    editorState, editorStateRef, layers, layersRef, depthFeather, depthFeatherRef, ...edits
+    editorState, editorStateRef, layers, layersRef, depthFeather, depthFeatherRef, layout, layoutRef, ...edits
   } = useEditDocument(useEditorView());
   editor = {
     ...edits,
-    shown: savedEdit({ state: editorState, layers, depthFeather }),
+    layoutRef,
+    shown: savedEdit({ state: editorState, layers, depthFeather, layout }),
     buildSaveArgs: (savePath) => saveArgs({
       savePath, sourcePath: "/held/1/a.jpg", depthField: FIELD,
       state: editorStateRef.current, layers: layersRef.current, depthFeather: depthFeatherRef.current,
-      stickerImageCache, grader,
+      layout: layoutRef.current, stickerImageCache, grader,
     }),
   };
   return null;
@@ -48,10 +51,11 @@ const EDIT = {
     scrim: { position: "bottom", opacity: 0.5 },
     aspect: "4:5",
     photo: { radius: 12, shadow: 30 },
-    mockup: { id: "r5m2", fit: "contain", rotation: 0, reflection: 0, exposure: 0, radius: 0 },
+    mockup: { id: "sony-a7-iv", fit: "contain", rotation: 0, reflection: false, exposure: 0, radius: 0 },
   },
   lut: LUT,
 };
+const CAMERA = componentFromBuiltin({ id: "camera-screen-plain" });
 const LAYERS = [
   { ...createDefaultLayer({ text: "t", x: 0.3, y: 0.4 }), id: "t" },
   { ...createStickerLayer({ stickerPath: "data:s", naturalWidth: 9, naturalHeight: 6 }, { x: 0.5, y: 0.5, scale: 0.1 }), id: "s" },
@@ -76,9 +80,13 @@ afterEach(() => {
 
 // Finding F21: a save took what had been rendered.
 describe("a save asked for in the tick of an edit", () => {
+  // The camera is the template's, put on by its commands: the state's says nothing of it.
+  // An old frame's scrim is that template's element, drawn as a layer (legacy.js).
   function editAndAsk() {
     let args;
     act(() => {
+      editor.applyTemplate(CAMERA);
+      editor.setMockup(EDIT.canvas.mockup);
       editor.record(EDIT);
       editor.commitLayers(() => LAYERS);
       editor.setDepthFeather(0.2);
@@ -95,10 +103,14 @@ describe("a save asked for in the tick of an edit", () => {
     expect(rest).toEqual({
       savePath: "/out/a.jpg", sourcePath: "/held/1/a.jpg", depthField: FIELD, depthFeather: 0.2,
       quarterTurns: 1, flipX: true, flipY: false, freeAngle: 7,
-      canvasPad: EDIT.canvas.pad, canvasBg: EDIT.canvas.bg, canvasScrim: EDIT.canvas.scrim,
-      canvasAspect: "4:5", canvasPhoto: EDIT.canvas.photo, canvasMockup: EDIT.canvas.mockup,
-      lut: LUT,
+      canvasPad: EDIT.canvas.pad, layoutPad: editor.layoutRef.current.pad, canvasBg: EDIT.canvas.bg, canvasScrim: null,
+      canvasAspect: "4:5", canvasPhoto: EDIT.canvas.photo, canvasMockup: frameOf(editor.edit.doc).params.mockup,
+      lut: LUT, offBoard: [], // nothing of the user's is wholly off the artboard
     });
+    expect(rest.canvasMockup).toMatchObject(EDIT.canvas.mockup);
+    // The margins the preview is laid out with: the user's, out from the camera's body and
+    // widened to the ratio.
+    for (const edge of ["top", "right", "bottom", "left"]) expect(rest.layoutPad[edge]).toBeGreaterThan(EDIT.canvas.pad[edge]);
     for (const [side, value] of Object.entries({ x: 0.15, y: 0.35, width: 0.5, height: 0.4 })) expect(normalizedCrop[side]).toBeCloseTo(value, 12);
     expect(layers).toEqual(LAYERS.map((layer) => expect.objectContaining(layer)));
     expect(layers.map(isLayerRenderable)).toEqual([true, true, true]);
@@ -160,8 +172,13 @@ describe("what goes into the file", () => {
     }],
     ["a margin", canvasWith({ pad: { top: 0.1, right: 0, bottom: 0, left: 0 } })],
     ["the canvas's ratio", canvasWith({ aspect: "4:5" })],
-    ["a camera around it", canvasWith({ mockup: { id: "sony-a7-iv", fit: "fill", rotation: "auto", layout: "screen" } })],
-    ["an old frame's scrim", canvasWith({ scrim: EDIT.canvas.scrim })],
+    // Without the template's margins and background: the camera alone.
+    ["a camera around it", () => {
+      const stateNow = () => editor.editRef.current.transition.state(editor.editRef.current.doc);
+      editor.applyTemplate(CAMERA);
+      editor.record({ ...stateNow(), canvas: BASE_STATE.canvas });
+      expect(stateNow().canvas).toEqual({ ...BASE_STATE.canvas, mockup: expect.objectContaining({ layout: "screen" }) });
+    }],
     ["a LUT", () => editor.record({ ...BASE_STATE, lut: LUT })],
     ["a crop", () => editor.record({ ...BASE_STATE, crop: EDIT.crop })],
     ["an angle", () => editor.record({ ...BASE_STATE, freeAngle: 7, crop: EDIT.crop })],

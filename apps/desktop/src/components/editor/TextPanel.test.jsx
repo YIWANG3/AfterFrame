@@ -16,6 +16,8 @@ import { PaintRow } from "./text/PaintRow";
 import StickerLayerInspector from "./text/StickerLayerInspector";
 import StickerPickerModal from "./text/StickerPickerModal";
 import TextPanel from "./TextPanel";
+import api from "../../api";
+import { SliderRow } from "../../ui";
 
 vi.mock("react", async (original) => ({
   ...(await original()), ...(await import("../../testing/hookHost")).hooks, useEffectEvent: (fn) => fn,
@@ -247,7 +249,33 @@ describe("the layer list", () => {
     panelWrites().onAdd([text("new")]);
     drop({ ...list, onOrder }, "c", "a");
     expect(onOrder.mock.calls).toEqual([[["c", "a", "b"]]]);
-    expect(edits.layers.map(({ id }) => id)).toEqual(["c", "f1", "a", "f2", "b", "new"]);
+    // The frame's are on the artboard, over all of the photo's, in their own order.
+    expect(edits.layers.map(({ id }) => id)).toEqual(["c", "a", "b", "new", "f1", "f2"]);
+  });
+});
+
+describe("where a layer is in the photo's depth", () => {
+  const depth = { ...panelWrites(), hasSceneDepth: true };
+  const onTheArtboard = (...ids) => (id) => !ids.includes(id);
+
+  it("is set for a sticker on the photo, and not for one on the artboard around it", () => {
+    expect(panel(["h"], depth)(StickerLayerInspector).hasSceneDepth).toBe(true);
+    expect(panel(["h"], { ...depth, isAttached: onTheArtboard("h") })(StickerLayerInspector).hasSceneDepth).toBe(false);
+  });
+
+  it("is set for a text on the photo, and not for one on the artboard around it", () => {
+    Object.assign(api, { has: () => true, can: () => true });
+    try {
+      const sliders = (props) => {
+        const find = hookHost(TextPanel, { layers: view.toDisplay(edits.layers), selectedIds: new Set(["a"]), onSelectionChange() {}, ...props });
+        return elementsOf(find.tree).filter((el) => el.type === SliderRow).map((el) => el.props.label);
+      };
+      expect(sliders(depth)).toContain("text.position");
+      expect(sliders({ ...depth, isAttached: onTheArtboard("a") })).not.toContain("text.position");
+      expect(sliders({ ...depth, isAttached: onTheArtboard("a") })).toContain("text.soft");
+    } finally {
+      Object.assign(api, { has: () => false, can: () => false });
+    }
   });
 });
 

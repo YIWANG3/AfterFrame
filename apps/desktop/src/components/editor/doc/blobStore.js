@@ -48,8 +48,7 @@ const known = new WeakMap(); // array of nodes → its keys
  * The keys a list of nodes uses, wherever there is a source: a node's own, what it
  * is drawn from for now, its other versions, its children's. Worked out once for a
  * list, as a document never writes in one; the Set is kept too, so copy it before
- * adding to it. The frame's layers in `legacyFrame` have their pixels in them and
- * no keys.
+ * adding to it.
  */
 export function blobKeysOf(nodes) {
   let keys = known.get(nodes);

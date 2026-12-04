@@ -2,7 +2,8 @@
 // the file already holds it. Not the editor's state: a photo turned twice and
 // mirrored both ways is the photo as it was, and the split region, the crop's
 // ratio or a margin's colour without a margin change nothing in the file.
-// `outputOf` takes what saveEditedImage is called with, and the LUT.
+// `outputOf` takes what saveEditedImage is called with, and the LUT: what is drawn, not
+// the document, so a logo or an author's name that is another is another output.
 
 import { d4FromLegacy } from "../../../../shared/editGeometry.mjs";
 import { canvasActive } from "../imageMath";
@@ -29,10 +30,13 @@ function fieldId(field) {
 export function outputOf({
   quarterTurns = 0, flipX = false, flipY = false, freeAngle = 0, normalizedCrop = null,
   canvasPad = null, canvasBg = null, canvasScrim = null, canvasAspect = null, canvasPhoto = null, canvasMockup = null,
-  layers = [], isLayerRenderable = () => true, depthField = null, depthFeather = null, lut = null,
+  layers = [], isLayerRenderable = () => true, offBoard = [], depthField = null, depthFeather = null, lut = null,
 } = {}) {
+  // A template is on the artboard whether or not it draws anything: what counts is what does,
+  // a margin, a ratio, a camera, or one of its elements.
   const framed = canvasActive({ pad: canvasPad, aspect: canvasAspect, mockup: canvasMockup });
-  const drawn = layers.filter(isLayerRenderable);
+  // What is wholly off the artboard is not seen (saveArgs.savedEdit).
+  const drawn = layers.filter((layer) => isLayerRenderable(layer) && !offBoard.includes(layer.id));
   const behind = depthField && drawn.some((layer) => layer.zPosition != null && layer.zPosition < 1);
   return {
     turn: d4FromLegacy({ quarterTurns, flipX, flipY }),

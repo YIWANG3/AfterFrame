@@ -562,3 +562,68 @@ test("in a narrow window a long name makes room for the buttons", async () => {
     }, { size, minimum });
   }
 });
+
+// The author's name in a frame is the profile's: another name there is something new to
+// overwrite with, as another camera logo is (140-frame-relayout), and what the next
+// overwrite writes.
+test("a frame with the author's name, the name changed in the profile, is something new to overwrite with", async () => {
+  test.setTimeout(120_000);
+  await closeEditor(window());
+  await dismissToasts();
+  const file = path.join(dir, "signed.jpg");
+  await sharp({ create: { width: W, height: H, channels: 3, background: { r: 120, g: 120, b: 120 } } }).jpeg({ quality: 95 }).toFile(file);
+  await window().evaluate((p) => window.mediaWorkspace.quickRegister(p, null), file);
+  let detail;
+  await expect.poll(async () => {
+    detail = await window().evaluate((p) => window.mediaWorkspace.getAssetDetail(p), file);
+    return !!detail?.asset_id;
+  }, { timeout: 20_000 }).toBe(true);
+
+  const setAuthor = (author) => window().evaluate((name) => window.mediaWorkspace.saveWatermarkProfile({ author: name }), author);
+  // The name as the frame has it, where it is drawn: { text, box } in fractions of the artboard.
+  const signature = async () => {
+    await window().evaluate(() => window.__afterframeTest.waitForRender());
+    const s = await state();
+    const own = s.artboardLayers.find(({ kind }) => kind === "own");
+    return own ? { text: s.layers.find((l) => l.id === own.id)?.text, box: own.box } : null;
+  };
+  // How much of `box` is another shade in one picture than in the other.
+  const changedIn = async (a, b, box) => {
+    const [pa, pb] = await Promise.all([a, b].map((data) => sharp(data).greyscale().raw().toBuffer({ resolveWithObject: true })));
+    expect([pb.info.width, pb.info.height]).toEqual([pa.info.width, pa.info.height]);
+    const { width, height } = pa.info;
+    const [x0, x1] = [box.x, box.x + box.w].map((f) => Math.round(f * width));
+    const [y0, y1] = [box.y, box.y + box.h].map((f) => Math.round(f * height));
+    let changed = 0;
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (Math.abs(pa.data[y * width + x] - pb.data[y * width + x]) > 60) changed++;
+    return changed / ((x1 - x0) * (y1 - y0));
+  };
+
+  await setAuthor("Ada Lovelace");
+  try {
+    await openEditorOn(window(), detail, "frame");
+    await window().evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
+    await window().locator('[data-token="author"]').click();
+    await expect.poll(async () => (await signature())?.text).toBe("Ada Lovelace");
+    await overwriteButton().click();
+    await question().getByRole("button", { name: "Overwrite" }).click();
+    await expectSaved();
+    const first = fs.readFileSync(file);
+    await dismissToasts();
+
+    // The profile is read again as the Frame tool is taken up again.
+    await setAuthor("Grace Hopper");
+    await window().getByTestId("tool-text").click();
+    await window().getByTestId("tool-frame").click();
+    await expect.poll(async () => (await signature())?.text).toBe("Grace Hopper");
+    await expect(overwriteButton()).toBeEnabled();
+    const { box } = await signature();
+    await overwriteButton().click();
+    await expectSaved();
+    expect(await changedIn(first, fs.readFileSync(file), box)).toBeGreaterThan(0.01);
+    await dismissToasts();
+    await closeEditor(window());
+  } finally {
+    await setAuthor("");
+  }
+});

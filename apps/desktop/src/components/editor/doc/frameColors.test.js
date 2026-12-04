@@ -1,24 +1,18 @@
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-
-vi.mock("../../../api", () => ({ default: { has: () => false } }));
-vi.mock("../textState", async (original) => ({ ...(await original()), measureTextWidthDOM: (...args) => measure(...args) }));
-
 import { createGroup, createImageLayer, createInstance, createTextLayer, validateDoc } from "../../../../shared/editDocument.mjs";
 import { affine, stableHash } from "../../../../shared/editGeometry.mjs";
 import { FRAME_TEMPLATES } from "../frameTemplates";
-import { changeLayers } from "../layerEdits";
 import { bgUsesPhoto } from "../render/frameBackdrop";
 import { marginLightOn } from "../render/sampleBase";
-import { useFramePlacement } from "../state/useFramePlacement";
 import { logoImage, logoNeed } from "./bindings";
 import { componentFromBuiltin, componentFromUserTemplate, componentId } from "./components";
 import { withColors } from "./frameColors";
 import { resolveArtboard } from "./layout";
 import { fillFromLegacy, legacyFromDoc } from "./legacy";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
-import { EXIF, SHAPES, differences, envOf, measure, s1Of, savedTemplate, stubbedDocument, todaysBuiltin } from "./testing/todaysFrame";
+import {
+  EXIF, SHAPES, changeLayers, differences, envOf, measure, s1Of, savedTemplate, stubbedDocument, todaysBuiltin, todaysFrameColors,
+} from "./testing/todaysFrame";
 import { userTemplateFromArtboard } from "./userTemplate";
 
 // A canvas that is drawn on a picture knows how light that is where it is taken from:
@@ -79,22 +73,11 @@ const colorsOfLayers = (layers) => Object.fromEntries(layers.filter(({ type }) =
   presetKey, type === "text" ? { fillColor, shadow, shadowColor } : { color: logoRef.color, src: stickerPath },
 ]));
 
-// The editor's own adaptFrameColors.
+// The editor's own colours of today (its adaptFrameColors).
 async function adapted(layers, canvas, { view, env }) {
-  let hook;
-  const Host = () => {
-    hook = useFramePlacement({
-      transformedPreview: view, normalizedCrop: null, freeAngle: 0,
-      plain: { layoutPlain: () => pictureOf(view), palette: () => PALETTE },
-      whenGraded: async () => {},
-      editorStateRef: { current: { canvas } }, layersRef: { current: layers }, stickerImageCache: new Map(),
-      frameToolRef: { current: { brandLogoFor: async (ref) => logoImage(logoNeed(ref, env, "s1"), env) } },
-      commitLayers: () => {}, setSelectedIds: () => {}, setTool: () => {}, pushToast: () => {}, t: (key) => key, inTurn: () => {},
-    });
-    return null;
-  };
-  renderToStaticMarkup(createElement(Host));
-  const changes = await hook.adaptFrameColors(() => layers, canvas);
+  const changes = await todaysFrameColors(layers, canvas, {
+    view, layoutPlain: () => pictureOf(view), palette: () => PALETTE, brandLogoFor: async (ref) => logoImage(logoNeed(ref, env, "s1"), env),
+  });
   return changes ? changeLayers(layers, changes) : layers;
 }
 

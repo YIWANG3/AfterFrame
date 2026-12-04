@@ -41,7 +41,7 @@ beforeEach(() => {
 // The editor around the hook: what is edited are its layers, `edit.layers` those
 // that nothing has rendered yet.
 function mount(patch = {}, strict = false) {
-  return effectHost(({ item, layers, edit = { layers }, ready, sourcePath }) => {
+  return effectHost(({ item, layers, edit = { layers }, ready, sourcePath, settle }) => {
     const original = useHeldOriginal(item?.asset_id ?? null);
     const saveBasePath = item?.image_path ?? null;
     return {
@@ -52,6 +52,7 @@ function mount(patch = {}, strict = false) {
         buildSaveArgs: (savePath) => ({ savePath, sourcePath: original.copyPath || sourcePath || saveBasePath, layers: edit.layers }),
         canSave: () => ready,
         t: (key, values) => (values?.name ? `${key} ${values.name}` : key),
+        settle,
       }),
     };
   }, { item: photo, layers: [], ready: true, ...patch }, { strict });
@@ -429,5 +430,112 @@ describe("Save As", () => {
     pick(photo.image_path);
     await pressed;
     expect(saveEditedImage).toHaveBeenCalledTimes(1);
+  });
+});
+
+// What the edit is drawn with (a logo, a font, the EXIF) comes, or fails, before anything
+// is written or told new (useLayoutEnv.settle).
+describe("a save waits for what the edit is drawn with", () => {
+  let waits; // what settle() was asked, and how each ends
+  const settle = vi.fn(({ limit, isWanted }) => new Promise((resolve) => {
+    waits.push({ limit, end: (done = true) => resolve(done && isWanted()) });
+  }));
+  const end = async (done) => {
+    await settled();
+    waits.shift().end(done);
+    await settled();
+  };
+  beforeEach(() => {
+    waits = [];
+    settle.mockClear();
+  });
+
+  it("and writes the edit as it is once that has come, for ten seconds at most", async () => {
+    const edit = { layers: [] };
+    const host = mount({ edit, settle });
+    const pressed = host.result.handleSaveAs();
+    edit.layers = [layer("logo")]; // what came
+    await end();
+    await pressed;
+    expect(waits).toEqual([]);
+    expect(settle.mock.calls[0][0].limit).toBe(10_000);
+    expect(saveEditedImage.mock.calls.map(([args]) => args.layers)).toEqual([[layer("logo")]]);
+  });
+
+  it("before it tells whether the photo has anything new, and again once Overwrite is agreed to", async () => {
+    const edit = { layers: [layer("one")] };
+    const host = mount({ edit, layers: edit.layers, settle });
+    let pressed = host.result.handleOverwrite();
+    await end();
+    edit.layers = [layer("two")]; // while it asks
+    await end();
+    await pressed;
+    expect(saveEditedImage.mock.calls.map(([args]) => args.layers)).toEqual([[layer("two")]]);
+    // A logo on its way is no change: once it is there, there is nothing to write.
+    edit.layers = [];
+    pressed = host.result.handleOverwrite();
+    edit.layers = [layer("two")];
+    await end();
+    await pressed;
+    expect([saveEditedImage.mock.calls.length, confirm.mock.calls.length, waits]).toEqual([1, 1, []]);
+  });
+
+  it.each([["Save As", "handleSaveAs"], ["Overwrite", "handleOverwrite"]])("%s writes nothing, and says so, when it takes too long", async (_what, press) => {
+    const host = mount({ layers: [layer("one")], settle });
+    const pressed = host.result[press]();
+    await end(false);
+    await pressed;
+    expect([saveEditedImage.mock.calls, confirm.mock.calls, api.holdOriginal.mock.calls]).toEqual([[], [], []]);
+    expect(pushToast.mock.calls.map(([toast]) => toast.title)).toEqual(["overlay.saveNotReady"]);
+    expect(host.result).toMatchObject({ saving: null, hasChanges: true });
+  });
+
+  it.each([["Save As", "handleSaveAs"], ["Overwrite", "handleOverwrite"]])("%s writes nothing, and says nothing, once another photo is open", async (_what, press) => {
+    const host = mount({ layers: [layer("one")], settle });
+    const pressed = host.result[press]();
+    host.render({ item: { ...photo, asset_id: "b", image_path: "/photos/b.jpg" } });
+    await end();
+    await pressed;
+    expect([saveEditedImage.mock.calls, confirm.mock.calls, pushToast.mock.calls]).toEqual([[], [], []]);
+  });
+
+  it("shows Overwrite saving while it waits, before it asks and after", async () => {
+    const host = mount({ layers: [layer("one")], settle });
+    const pressed = host.result.handleOverwrite();
+    await settled();
+    expect([host.result.saving, confirm.mock.calls.length]).toEqual(["overwrite", 0]);
+    await end();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(host.result.saving).toBe("overwrite"); // the wait after the question
+    await end();
+    await pressed;
+    expect([host.result.saving, saveEditedImage.mock.calls.length]).toEqual([null, 1]);
+  });
+
+  // Not once what it waits for comes, which may be long after.
+  it.each([["Save As", "handleSaveAs"], ["Overwrite", "handleOverwrite"]])("%s on one photo lets go once another is open: a save there is made", async (_what, press) => {
+    const host = mount({ layers: [layer("one")], settle });
+    const first = host.result[press]();
+    await settled();
+    host.render({ item: { ...photo, asset_id: "b", image_path: "/photos/b.jpg" }, layers: [layer("b")] });
+    await new Promise((resolve) => { setTimeout(resolve, 150); });
+    await first;
+    expect(host.result.saving).toBe(null);
+    const second = host.result[press]();
+    await settled();
+    expect(waits).toHaveLength(2);
+    for (const wait of waits.splice(1)) wait.end();
+    await settled();
+    // Overwrite asks, and waits again once agreed to.
+    for (const wait of waits.splice(1)) wait.end();
+    await second;
+    expect(saveEditedImage.mock.calls.map(([args]) => args.savePath)).toEqual([press === "handleSaveAs" ? "/out/copy.jpg" : "/photos/b.jpg"]);
+    waits.shift().end();
+  });
+
+  it("writes what there is where something failed to come: settled is settled", async () => {
+    const host = mount({ layers: [layer("without its logo")], settle: async () => true });
+    await host.result.handleOverwrite();
+    expect(saveEditedImage.mock.calls.map(([args]) => args.layers)).toEqual([[layer("without its logo")]]);
   });
 });

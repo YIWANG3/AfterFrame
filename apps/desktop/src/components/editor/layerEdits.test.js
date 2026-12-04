@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createEditHistory } from "./doc/editHistory";
 import { layersFromDisplay, layersToDisplay } from "./imageMath";
-import { addLayers, changeLayers, orderLayers, patchLayers, removeLayers } from "./layerEdits";
+import { addLayers, orderLayers, patchLayers, removeLayers } from "./layerEdits";
 import { BASE_STATE } from "./state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "./textState";
 
@@ -154,23 +154,6 @@ describe("an order", () => {
     const stored = of("a", "b", "c");
     for (const ids of [["a", "b", "c"], ["a", "c"], ["b"], ["gone"], []]) expect(orderLayers(stored, ids)).toBe(stored);
     expect(orderLayers(stored, ["b", "a"])[2]).toBe(stored[2]);
-  });
-});
-
-describe("a change of layers as they are stored", () => {
-  it("is of some fields, or takes the layer out", () => {
-    const next = changeLayers(STORED, new Map([["t", { fillColor: "#f4f4f4" }], ["s", null], ["gone", { x: 1 }]]));
-    expect(next).toEqual([{ ...TEXT, fillColor: "#f4f4f4" }, WASH]);
-    expect(next[1]).toBe(WASH);
-  });
-
-  it("that is a function gets the layer as it is by then, and can take it out", () => {
-    const changes = new Map([["t", ({ x }) => ({ x: x + 1 })], ["s", () => null]]);
-    expect(changeLayers(STORED, changes)).toEqual([{ ...TEXT, x: TEXT.x + 1 }, WASH]);
-  });
-
-  it("of none there is, is the same array", () => {
-    for (const changes of [new Map(), new Map([["gone", null]])]) expect(changeLayers(STORED, changes)).toBe(STORED);
   });
 });
 

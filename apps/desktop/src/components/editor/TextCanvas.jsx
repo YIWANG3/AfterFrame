@@ -130,6 +130,31 @@ const EditableDiv = memo(function EditableDiv({ initialText, style, onDone, onCa
 
 const ACCENT = "rgb(210, 160, 90)";
 
+/**
+ * Where a text's box is while it is edited: grown from the edge it is pinned to across, so
+ * that edge stays where it is as the words get longer or shorter, and where the layout
+ * puts the box once they are in. One turned at an angle, or pinned to its middle, grows
+ * from its middle.
+ * @param {object} of
+ *   px: the middle of the box as editing began
+ *   rotation: its angle
+ *   pinned: "left" | "right" | "center" | null, the edge
+ *   width: the box's, as editing began
+ * @returns {{ left: number, transform: string, transformOrigin?: string }} all three
+ *   together: the translate alone would move the box by half its width
+ */
+export function editBoxPlace({ px, rotation = 0, pinned = null, width = 0 }) {
+  if ((pinned === "left" || pinned === "right") && !rotation && width > 0) {
+    const fromLeft = pinned === "left";
+    return {
+      left: fromLeft ? px - width / 2 : px + width / 2,
+      transform: `translate(${fromLeft ? "0" : "-100%"}, -50%)`,
+      transformOrigin: `${pinned} center`,
+    };
+  }
+  return { left: px, transform: `translate(-50%, -50%) rotate(${rotation}deg)`, transformOrigin: undefined };
+}
+
 export default function TextCanvas({
   layers,
   selectedIds,
@@ -153,10 +178,15 @@ export default function TextCanvas({
   // Layers another tool owns (the frame's, seen from the Text tool, and the
   // photo's, from the Frame tool) are shown but cannot be picked or dragged.
   isLocked = null,
+  // The edge a layer on the artboard is pinned to across, by id ("left", "right",
+  // "center"); null for one on the photo. What its box grows from as it is edited.
+  pinnedSide = null,
 }) {
   const dragRef = useRef(null);
   const containerRef = useRef(null);
   const [editingId, setEditingId] = useState(null);
+  // The edited box's edge and width as editing began: { pinned, width }.
+  const [editFrom, setEditFrom] = useState(null);
   const [guides, setGuides] = useState({ x: null, y: null }); // alignment guide-line fractions, or null
 
   const handleBgPointerDown = useCallback((e) => {
@@ -287,10 +317,13 @@ export default function TextCanvas({
     window.addEventListener("pointerup", onUp);
   }, [layers, selectedIds, imageRect, onSelectionChange, onPatch, onLayersCommit, editingId]);
 
-  const handleDoubleClick = useCallback((layerId) => {
+  // `width`: the box's, measured as it is double-clicked, before the words are in an
+  // editor of their own.
+  const handleDoubleClick = useCallback((layerId, width = 0) => {
     setEditingId(layerId);
+    setEditFrom({ pinned: pinnedSide?.(layerId) ?? null, width });
     onSelectionChange(new Set([layerId]));
-  }, [onSelectionChange]);
+  }, [onSelectionChange, pinnedSide]);
 
   const handleEditBlur = useCallback((layerId, newText) => {
     setEditingId(null);
@@ -436,8 +469,9 @@ export default function TextCanvas({
                 py={py}
                 isSelected={isSelected}
                 isEditing={editingId === layer.id}
+                editFrom={editingId === layer.id ? editFrom : null}
                 onDragStart={(e, type) => startDrag(e, layer.id, type)}
-                onDoubleClick={() => handleDoubleClick(layer.id)}
+                onDoubleClick={(width) => handleDoubleClick(layer.id, width)}
                 onEditBlur={(text) => handleEditBlur(layer.id, text)}
                 onSelect={onSelect}
               />
@@ -480,7 +514,9 @@ function OverlayLayerEl({ layer, rect }) {
   );
 }
 
-function TextLayerEl({ layer, fontSize, scale, px, py, isSelected, isEditing, onDragStart, onDoubleClick, onEditBlur, onSelect }) {
+function TextLayerEl({ layer, fontSize, scale, px, py, isSelected, isEditing, editFrom = null, onDragStart, onDoubleClick, onEditBlur, onSelect }) {
+  const boxRef = useRef(null);
+  const place = editBoxPlace({ px, rotation: layer.rotation || 0, ...(isEditing ? editFrom : null) });
   const fontStyle = layer.italic ? "italic" : "normal";
   const fontWeight = layer.fontWeight ?? (layer.bold ? 700 : 400);
 
@@ -560,11 +596,13 @@ function TextLayerEl({ layer, fontSize, scale, px, py, isSelected, isEditing, on
 
   return (
     <div
+      ref={boxRef}
       style={{
         position: "absolute",
-        left: `${px}px`,
+        left: `${place.left}px`,
         top: `${py}px`,
-        transform: `translate(-50%, -50%) rotate(${layer.rotation || 0}deg)`,
+        transform: place.transform,
+        transformOrigin: place.transformOrigin,
         cursor: isEditing ? "text" : "move",
         userSelect: isEditing ? "text" : "none",
         zIndex: isSelected ? 2 : 1,
@@ -579,7 +617,7 @@ function TextLayerEl({ layer, fontSize, scale, px, py, isSelected, isEditing, on
       }}
       onDoubleClick={(e) => {
         e.stopPropagation();
-        onDoubleClick();
+        onDoubleClick(boxRef.current?.offsetWidth ?? 0);
       }}
     >
       {/* Background */}

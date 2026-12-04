@@ -102,9 +102,10 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard }) 
     const parts = partsOf(doc);
     const isKnown = (item) => !!item && sameItems(item.parts, parts) === item.parts;
     const known = byDoc.get(doc);
-    if (isKnown(known)) return known.layout;
-    const hit = laidOut.find(isKnown) ?? { parts, layout: layOut(withoutAttached(doc), env()) };
-    laidOut = [hit, ...laidOut.filter((item) => item !== hit)].slice(0, KEPT);
+    // One known by its document is the newest again: the next document, which shares its
+    // parts, is laid out as it is (a command right after a read).
+    const hit = (isKnown(known) ? known : laidOut.find(isKnown)) ?? { parts, layout: layOut(withoutAttached(doc), env()) };
+    if (laidOut[0] !== hit) laidOut = [hit, ...laidOut.filter((item) => item !== hit)].slice(0, KEPT);
     byDoc.set(doc, hit);
     return hit.layout;
   }

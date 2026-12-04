@@ -5,7 +5,6 @@ import {
 import {
   addAttached, boardOf, featherOf, mapAttached, patchBoard, patchFeather, patchPhoto, photoOf, removeNode, reorderChildren, setGeometry, setNodeFields,
 } from "./commands";
-import { legacyFromDoc } from "./legacy";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
 
 const S1 = { w: 6000, h: 4000 };
@@ -16,22 +15,23 @@ const anchor = (u = 0.5, v = 0.5) => ({ u, v });
 const text = (id, patch) => createTextLayer({ id, text: id, fontSize: 60, anchor: anchor(), ...patch });
 const picture = (id) => createImageLayer({ id, source: { kind: "file", path: `/${id}.png` }, natural: { w: 9, h: 6 }, scale: 0.2, anchor: anchor(0.2, 0.3) });
 const wash = (id) => createShapeLayer({ id, mode: "solid", color: "#000000", gradient: null, edge: "bottom", coverage: 1 });
-const frameLayer = (id) => ({ id, type: "text", text: id, x: 0.5, y: 1.05, fontSize: 40, rotation: 0, zPosition: 1, fromPreset: true });
+const place = { h: { edge: "left", d: 0 }, v: { edge: "top", d: 0 }, of: "parent" };
+// One of the user's own on the artboard, pinned to its edges.
+const placed = (id) => createTextLayer({ id, text: id, fontSize: 40, place: { ...place, v: { edge: "bottom", d: 0.05 } } });
 
-// Frozen through and through: a command that wrote in it would throw. `frame`:
-// the ids of the frame's layers; `order`: of them all, as docFromLegacy has it.
-function edit({ attached = [], frame = [], order = [...attached.map(({ id }) => id), ...frame], ...options } = {}) {
+// Frozen through and through: a command that wrote in it would throw. `own`: the ids
+// of the user's own on the artboard.
+function edit({ attached = [], own = [], ...options } = {}) {
   return deepFreeze(photoDoc({
     s1: S1,
     photo: { children: attached },
-    artboard: { legacyFrame: { layers: frame.map(frameLayer), order, mockup: null, scrim: null } },
+    artboard: { children: own.map(placed) },
     ...options,
   }));
 }
-// A scrim of the frame's under everything, and a line of its between the photo's.
-const framed = () => edit({ attached: [text("a"), picture("b"), wash("c")], frame: ["f", "g"], order: ["f", "a", "g", "b", "c"] });
-// The final form: no frame layers, a node on the artboard, a group.
-const place = { h: { edge: "left", d: 0 }, v: { edge: "top", d: 0 }, of: "parent" };
+// Words and a picture on the photo, a wash over it, and two lines on the artboard.
+const framed = () => edit({ attached: [text("a"), picture("b"), wash("c")], own: ["f", "g"] });
+// A node on the artboard in a group.
 const final = () => deepFreeze(photoDoc({
   s1: S1,
   photo: { children: [text("a"), picture("b")] },
@@ -67,9 +67,13 @@ function withSecond(doc) {
 
 const idsOf = (items) => items.map(({ id }) => id);
 const attachedIds = (doc) => idsOf(photoOf(doc).children);
-const orderIds = (doc) => boardOf(doc).legacyFrame.order;
-const read = (doc) => idsOf(legacyFromDoc(doc, { s1: S1, blobs: { get: () => "data:" } }).layers);
+const ownOf = (doc) => boardOf(doc).children.filter((item) => item.id !== PHOTO_ID);
 const node = (doc, id) => findNode(doc, id)?.node;
+// What is on the artboard is the very nodes it was.
+const expectOwnKept = (doc, next) => {
+  expect(idsOf(ownOf(next))).toEqual(idsOf(ownOf(doc)));
+  ownOf(doc).forEach((item, i) => expect(ownOf(next)[i]).toBe(item));
+};
 
 // What two documents do not share, as paths: a node by its id.
 function changesIn(before, after, path = "") {
@@ -83,7 +87,6 @@ function changesIn(before, after, path = "") {
 const PATH = ["", "artboards", "artboards.artboard"];
 const PHOTO = [...PATH, "artboards.artboard.children", "artboards.artboard.children.photo"];
 const CHILDREN = [...PHOTO, "artboards.artboard.children.photo.children"];
-const ORDER = ["artboards.artboard.legacyFrame", "artboards.artboard.legacyFrame.order"];
 
 // Exactly these parts are other ones, and the rest the same objects.
 function expectChanges(before, after, paths) {
@@ -106,7 +109,7 @@ describe("the slots", () => {
     const other = createImageLayer({ id: "photo2", source: { kind: "source", sid: "s1" }, width: 1, place });
     const under = deepFreeze({ ...doc, artboards: [{ ...boardOf(doc), children: [wash("w"), other, ...boardOf(doc).children] }] });
     expect(photoOf(under)).toBe(photoOf(doc));
-    expect(patchPhoto(under, { name: "x" }).artboards[0].children).toEqual([wash("w"), other, { ...photoOf(doc), name: "x" }]);
+    expect(patchPhoto(under, { name: "x" }).artboards[0].children).toEqual([wash("w"), other, { ...photoOf(doc), name: "x" }, ...ownOf(doc)]);
   });
 
   it("are not the photo's where the artboard hugs none", () => {
@@ -168,9 +171,9 @@ describe("the slots", () => {
     expect(photoOf(patchPhoto(doc, { masks })).masks).toBe(masks);
   });
 
-  it("are taken away by undefined, as the frame's layers will be", () => {
+  it("are taken away by undefined", () => {
     const doc = framed();
-    expect("legacyFrame" in boardOf(patchBoard(doc, { legacyFrame: undefined }))).toBe(false);
+    expect("slices" in boardOf(patchBoard(doc, { slices: undefined }))).toBe(false);
     expect("style" in photoOf(patchPhoto(doc, { style: undefined }))).toBe(false);
   });
 });
@@ -180,15 +183,10 @@ describe("the depth's softness", () => {
   const mask = (feather, model = null) => ({ id: "depth", kind: "depth", v: 1, feather, model });
   const masksOf = (doc) => photoOf(doc).masks;
   const withMasks = (doc, masks) => deepFreeze(patchPhoto(doc, { masks }));
-  // With something behind the subject: text, a wash, a layer of the frame's.
+  // With something behind the subject: text, a wash. Nothing on the artboard is.
   const isBehind = {
-    text: () => edit({ attached: [text("a", behind), picture("b")] }),
+    text: () => edit({ attached: [text("a", behind), picture("b")], own: ["f"] }),
     wash: () => edit({ attached: [text("a"), { ...wash("c"), ...behind }] }),
-    frame() {
-      const doc = edit({ attached: [text("a")], frame: ["f"] });
-      const { legacyFrame } = boardOf(doc);
-      return deepFreeze(patchBoard(doc, { legacyFrame: { ...legacyFrame, layers: [{ ...legacyFrame.layers[0], zPosition: 0 }] } }));
-    },
   };
 
   it("is the default without a depth mask, and the mask's with one", () => {
@@ -295,7 +293,7 @@ describe("mapAttached", () => {
     expect(seen).toEqual(photoOf(doc).children);
     expect(node(next, "b").anchor).toEqual(anchor(0.9, 0.9));
     for (const id of ["a", "c"]) expect(node(next, id)).toBe(node(doc, id));
-    expect(boardOf(next).legacyFrame).toBe(boardOf(doc).legacyFrame);
+    expectOwnKept(doc, next);
     expect(photoOf(next).geometry).toBe(photoOf(doc).geometry);
     expectSound(next);
   });
@@ -320,20 +318,19 @@ describe("mapAttached", () => {
 
 describe("addAttached", () => {
   it.each([
-    [0, ["n", "a", "b", "c"], ["f", "n", "a", "g", "b", "c"]],
-    [1, ["a", "n", "b", "c"], ["f", "a", "n", "g", "b", "c"]],
-    [2, ["a", "b", "n", "c"], ["f", "a", "g", "b", "n", "c"]],
-    [3, ["a", "b", "c", "n"], ["f", "a", "g", "b", "c", "n"]],
-    [undefined, ["a", "b", "c", "n"], ["f", "a", "g", "b", "c", "n"]],
-  ])("puts a node among the children and in the order, at %s", (index, children, order) => {
+    [0, ["n", "a", "b", "c"]],
+    [1, ["a", "n", "b", "c"]],
+    [2, ["a", "b", "n", "c"]],
+    [3, ["a", "b", "c", "n"]],
+    [undefined, ["a", "b", "c", "n"]],
+  ])("puts a node among the children, at %s, and leaves the artboard's", (index, children) => {
     const doc = framed();
     const added = text("n");
     const next = addAttached(doc, { layerId: PHOTO_ID, node: added, index });
     expect(node(next, "n")).toBe(added);
     expect(attachedIds(next)).toEqual(children);
-    expect(orderIds(next)).toEqual(order);
-    expect(read(next)).toEqual(order);
-    expectChanges(doc, next, [...CHILDREN, "artboards.artboard.children.photo.children.n", ...ORDER]);
+    expectOwnKept(doc, next);
+    expectChanges(doc, next, [...CHILDREN, "artboards.artboard.children.photo.children.n"]);
     expectSound(next);
   });
 
@@ -343,48 +340,34 @@ describe("addAttached", () => {
     expectSound(next);
   });
 
-  it("is an insertion in the array, where there is nothing of the frame's", () => {
+  it("is an insertion in the array, where there is nothing on the artboard", () => {
     const given = [text("a"), picture("b"), wash("c")];
     for (let index = 0; index <= given.length; index += 1) {
       const next = addAttached(edit({ attached: given }), { layerId: PHOTO_ID, node: text("n"), index });
       const expected = ["a", "b", "c"];
       expected.splice(index, 0, "n");
-      expect(read(next)).toEqual(expected);
       expect(attachedIds(next)).toEqual(expected);
     }
   });
 
-  it("goes over the frame's layers, when it is the first on the photo", () => {
-    const next = addAttached(edit({ frame: ["f", "g"] }), { layerId: PHOTO_ID, node: text("n") });
-    expect(read(next)).toEqual(["f", "g", "n"]);
+  it("is the first on the photo, under what is on the artboard", () => {
+    const doc = edit({ own: ["f", "g"] });
+    const next = addAttached(doc, { layerId: PHOTO_ID, node: text("n") });
+    expect(idsOf(boardOf(next).children)).toEqual([PHOTO_ID, "f", "g"]);
+    expect(attachedIds(next)).toEqual(["n"]);
+    expectOwnKept(doc, next);
   });
 
-  it("goes by the order as it is read, where that is behind", () => {
-    const given = { attached: [text("a"), text("b")], frame: ["f", "g"] };
-    // "a" is not in it, so it is read after what is; the frame has a layer more,
-    // and one fewer.
-    const doc = edit({ ...given, order: ["gone", "f", "b"] });
-    expect(read(doc)).toEqual(["f", "b", "a", "g"]);
-    const next = addAttached(doc, { layerId: PHOTO_ID, node: text("n"), index: 1 });
-    expect(read(next)).toEqual(["f", "b", "a", "n", "g"]);
-    expect(orderIds(next)).toEqual(read(next));
-  });
-
-  it("needs no order in the final form, and has none for another photo", () => {
+  it("is a node of the photo in a group too, and of another photo", () => {
     const doc = final();
     const next = addAttached(doc, { layerId: PHOTO_ID, node: text("n"), index: 1 });
     expect(attachedIds(next)).toEqual(["a", "n", "b"]);
-    expect("legacyFrame" in boardOf(next)).toBe(false);
     expectSound(next);
-
-    const bare = patchBoard(framed(), { legacyFrame: null });
-    expect(boardOf(addAttached(bare, { layerId: PHOTO_ID, node: text("n") })).legacyFrame).toBe(null);
 
     const other = createImageLayer({ id: "photo2", source: { kind: "source", sid: "s1" }, width: 1, place });
     const two = deepFreeze({ ...framed(), artboards: [{ ...boardOf(framed()), children: [...boardOf(framed()).children, other] }] });
     const on = addAttached(two, { layerId: "photo2", node: text("n") });
     expect(idsOf(node(on, "photo2").children)).toEqual(["n"]);
-    expect(boardOf(on).legacyFrame).toBe(boardOf(two).legacyFrame);
     expect(photoOf(on)).toBe(photoOf(two));
   });
 
@@ -419,13 +402,21 @@ describe("addAttached", () => {
 // ── removeNode ───────────────────────────────────────────────────────────────
 
 describe("removeNode", () => {
-  it("takes a node from the children and the order", () => {
+  it("takes a node from the children", () => {
     const doc = framed();
     const next = removeNode(doc, "b");
     expect(attachedIds(next)).toEqual(["a", "c"]);
-    expect(orderIds(next)).toEqual(["f", "a", "g", "c"]);
-    expect(read(next)).toEqual(["f", "a", "g", "c"]);
-    expectChanges(doc, next, [...CHILDREN, "artboards.artboard.children.photo.children.b", ...ORDER]);
+    expectOwnKept(doc, next);
+    expectChanges(doc, next, [...CHILDREN, "artboards.artboard.children.photo.children.b"]);
+    expectSound(next);
+  });
+
+  it("takes one of the artboard's", () => {
+    const doc = framed();
+    const next = removeNode(doc, "f");
+    expect(idsOf(boardOf(next).children)).toEqual([PHOTO_ID, "g"]);
+    expect(photoOf(next)).toBe(photoOf(doc));
+    expectChanges(doc, next, [...PATH, "artboards.artboard.children", "artboards.artboard.children.f"]);
     expectSound(next);
   });
 
@@ -435,11 +426,6 @@ describe("removeNode", () => {
     const next = removeNode(doc, "x");
     expect(idsOf(node(next, "g").children)).toEqual(["y"]);
     expect(photoOf(next)).toBe(photoOf(doc));
-    expect("legacyFrame" in boardOf(next)).toBe(false);
-
-    const bare = deepFreeze(patchBoard(framed(), { legacyFrame: null }));
-    expect(attachedIds(removeNode(bare, "b"))).toEqual(["a", "c"]);
-    expect(boardOf(removeNode(bare, "b")).legacyFrame).toBe(null);
   });
 
   it("takes an instance once nothing is hugged but the photo, and leaves the photo", () => {
@@ -465,8 +451,8 @@ describe("removeNode", () => {
     }
   });
 
-  it("refuses what is not there, the frame's layers and the photo", () => {
-    for (const id of ["nobody", undefined, "f", "artboard", PHOTO_ID]) expect(() => removeNode(framed(), id), `${id}`).toThrow(RangeError);
+  it("refuses what is not there, and the photo", () => {
+    for (const id of ["nobody", undefined, "artboard", PHOTO_ID]) expect(() => removeNode(framed(), id), `${id}`).toThrow(RangeError);
   });
 
   it("refuses what is referred to: what is hugged, and what an instance shows", () => {
@@ -533,7 +519,7 @@ describe("setNodeFields", () => {
 
   it("refuses a node that is not there, and what is for another command", () => {
     const doc = framed();
-    for (const id of ["nobody", undefined, "f", "artboard"]) expect(() => setNodeFields(doc, id, { name: "x" }), `${id}`).toThrow(RangeError);
+    for (const id of ["nobody", undefined, "frame/model", "artboard"]) expect(() => setNodeFields(doc, id, { name: "x" }), `${id}`).toThrow(RangeError);
     for (const fields of [{ id: "z" }, { id: undefined }, { type: "image" }, { children: [] }]) {
       expect(() => setNodeFields(doc, "a", fields), JSON.stringify(fields)).toThrow(RangeError);
     }
@@ -548,67 +534,28 @@ describe("reorderChildren", () => {
   it("changes nothing when they are in this order", () => {
     const doc = framed();
     expect(reorderChildren(doc, PHOTO_ID, ["a", "b", "c"])).toBe(doc);
-    expect(reorderChildren(doc, PHOTO_ID, ["a", "b", "c"], ["f", "a", "g", "b", "c"])).toBe(doc);
     expect(reorderChildren(doc, "a", [])).toBe(doc);
-    // Nor when the stored order is behind, but reads as this one.
-    for (const order of [[], ["f"], ["a"], ["gone", "f", "a"]]) {
-      const behind = edit({ attached: [text("a"), text("b")], frame: ["f"], order });
-      expect(reorderChildren(behind, PHOTO_ID, ["a", "b"]), order.join()).toBe(behind);
-    }
   });
 
-  it("puts right a stored order that reads as another one than the children's", () => {
-    for (const [order, expected] of [[["b"], ["a", "b", "f"]], [["b", "f", "a"], ["a", "f", "b"]], [["f", "b", "a"], ["f", "a", "b"]]]) {
-      const doc = edit({ attached: [text("a"), text("b")], frame: ["f"], order });
-      const next = reorderChildren(doc, PHOTO_ID, ["a", "b"]);
-      expect(read(next)).toEqual(expected);
-      expect(orderIds(next)).toEqual(expected);
-      expectChanges(doc, next, [...PATH, ...ORDER]);
-      expect(reorderChildren(next, PHOTO_ID, ["a", "b"])).toBe(next);
-    }
-  });
-
-  it("changes the children and the order, the frame's keeping their places in it", () => {
+  it("changes the children, and leaves what is on the artboard", () => {
     const doc = framed();
     const next = reorderChildren(doc, PHOTO_ID, Object.freeze(["c", "a", "b"]));
     expect(attachedIds(next)).toEqual(["c", "a", "b"]);
-    expect(orderIds(next)).toEqual(["f", "c", "g", "a", "b"]);
-    expect(read(next)).toEqual(["f", "c", "g", "a", "b"]);
-    expectChanges(doc, next, [...CHILDREN, ...ORDER]);
+    expectOwnKept(doc, next);
+    expectChanges(doc, next, CHILDREN);
     expectSound(next);
-  });
-
-  it("changes both to what is given", () => {
-    const doc = framed();
-    const next = reorderChildren(doc, PHOTO_ID, ["b", "a", "c"], ["b", "f", "a", "c", "g"]);
-    expect(attachedIds(next)).toEqual(["b", "a", "c"]);
-    expect(read(next)).toEqual(["b", "f", "a", "c", "g"]);
-    expectChanges(doc, next, [...CHILDREN, ...ORDER]);
-    // The frame's layers only: the children are the list they were.
-    const frameOnly = reorderChildren(doc, PHOTO_ID, ["a", "b", "c"], ["g", "a", "b", "c", "f"]);
-    expectChanges(doc, frameOnly, [...PATH, ...ORDER]);
-    expect(read(frameOnly)).toEqual(["g", "a", "b", "c", "f"]);
   });
 
   it("gives back the document when the order before is put back", () => {
     const doc = framed();
-    const next = reorderChildren(doc, PHOTO_ID, ["c", "b", "a"], ["c", "g", "b", "a", "f"]);
+    const next = reorderChildren(doc, PHOTO_ID, ["c", "b", "a"]);
     expect(docEquals(next, doc)).toBe(false);
-    const back = reorderChildren(next, PHOTO_ID, attachedIds(doc), orderIds(doc));
+    const back = reorderChildren(next, PHOTO_ID, attachedIds(doc));
     expect(docEquals(back, doc)).toBe(true);
     expect(photoOf(back).children.map((item, i) => item === photoOf(doc).children[i])).toEqual([true, true, true]);
-    expect(docEquals(reorderChildren(reorderChildren(doc, PHOTO_ID, ["c", "b", "a"]), PHOTO_ID, ["a", "b", "c"]), doc)).toBe(true);
   });
 
-  it("brings an order that was behind up to what there is", () => {
-    const doc = edit({ attached: [text("a"), text("b")], frame: ["f"], order: ["gone", "b"] });
-    expect(read(doc)).toEqual(["b", "a", "f"]);
-    const next = reorderChildren(doc, PHOTO_ID, ["b", "a"]);
-    expect(orderIds(next)).toEqual(["b", "a", "f"]);
-    expect(orderIds(reorderChildren(doc, PHOTO_ID, ["a", "b"], ["f", "a", "b"]))).toEqual(["f", "a", "b"]);
-  });
-
-  it("reaches a group, and needs no order in the final form", () => {
+  it("reaches a group", () => {
     const doc = final();
     const next = reorderChildren(doc, "g", ["y", "x"]);
     expect(idsOf(node(next, "g").children)).toEqual(["y", "x"]);
@@ -617,16 +564,10 @@ describe("reorderChildren", () => {
 
   it("refuses what is not an order of them", () => {
     const doc = framed();
-    const put = (ids, order, parent = PHOTO_ID) => () => reorderChildren(doc, parent, ids, order);
-    for (const parent of ["nobody", undefined, "f", "artboard"]) expect(put([], null, parent), `${parent}`).toThrow(RangeError);
+    const put = (ids, parent = PHOTO_ID) => () => reorderChildren(doc, parent, ids);
+    for (const parent of ["nobody", undefined, "artboard"]) expect(put([], parent), `${parent}`).toThrow(RangeError);
     for (const ids of [[], ["a", "b"], ["a", "b", "b"], ["a", "b", "z"], ["a", "b", "c", "f"], ["a", "b", "c", "c"]]) expect(put(ids), ids.join()).toThrow(RangeError);
-    const ids = ["b", "a", "c"];
-    for (const order of [[], ids, ["f", "g", ...ids, "z"], ["f", "f", ...ids], ["f", "g", "g", ...ids], ["f", "a", "g", "b", "c"]]) {
-      expect(put(ids, order), order.join()).toThrow(RangeError);
-    }
-    expect(() => reorderChildren(final(), PHOTO_ID, ["b", "a"], ["b", "a"])).toThrow(RangeError);
-    expect(() => reorderChildren(doc, "a", [], [])).toThrow(RangeError);
-    expect(() => reorderChildren(doc, "a", [], ["a", "b", "c", "f", "g"])).toThrow(RangeError);
+    expect(() => reorderChildren(doc, "a", ["a"])).toThrow(RangeError);
   });
 });
 
@@ -649,7 +590,8 @@ it("no command is for a node of another artboard", () => {
   }
 });
 
-// What the panels do: an array of the photo's layers and the frame's.
+// What the panels do: an array of the photo's layers and the document. What is on the
+// artboard is over all of them, and none of this.
 describe("an array of layers and the document", () => {
   function randomFrom(seed) {
     let state = seed;
@@ -661,35 +603,31 @@ describe("an array of layers and the document", () => {
 
   it.each([1, 2, 3])("stay in step through a random edit (%i)", (seed) => {
     const random = randomFrom(seed);
-    let doc = framed();
-    let array = read(doc);
+    const first = framed();
+    let doc = first;
+    let array = attachedIds(doc);
     let count = 0;
-    const onPhoto = () => array.filter((id) => !["f", "g"].includes(id));
     for (let step = 0; step < 120; step += 1) {
-      const what = onPhoto().length < 2 ? 0 : random(4);
-      const at = random(array.length);
+      const what = array.length < 2 ? 0 : random(4);
+      const at = random(array.length + 1);
       if (what === 0) {
-        // Inserted anywhere, among the frame's layers too.
         count += 1;
         const id = `n${count}`;
         array = [...array.slice(0, at), id, ...array.slice(at)];
-        doc = addAttached(doc, { layerId: PHOTO_ID, node: text(id), index: onPhoto().indexOf(id) });
-        doc = reorderChildren(doc, PHOTO_ID, onPhoto(), array);
+        doc = addAttached(doc, { layerId: PHOTO_ID, node: text(id), index: at });
       } else if (what === 1) {
-        const id = onPhoto()[random(onPhoto().length)];
+        const id = array[random(array.length)];
         array = array.filter((item) => item !== id);
         doc = removeNode(doc, id);
       } else if (what === 2) {
         array = [...array.slice(at), ...array.slice(0, at)];
-        doc = reorderChildren(doc, PHOTO_ID, onPhoto(), array);
+        doc = reorderChildren(doc, PHOTO_ID, array);
       } else {
-        const id = onPhoto()[random(onPhoto().length)];
-        doc = setNodeFields(doc, id, { opacity: random(100) });
+        doc = setNodeFields(doc, array[random(array.length)], { opacity: random(100) });
       }
       deepFreeze(doc);
-      expect(read(doc)).toEqual(array);
-      expect(attachedIds(doc)).toEqual(onPhoto());
-      expect(orderIds(doc)).toEqual(array);
+      expect(attachedIds(doc)).toEqual(array);
+      expectOwnKept(first, doc);
     }
     expectSound(doc);
   });

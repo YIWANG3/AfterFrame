@@ -10,6 +10,7 @@ import { templateLayoutUnit } from "../render/frameRender";
 import { boardOf, isTaken, patchBoard, patchPhoto, photoOf, removeNode, setBoardChildren, setNodeFields } from "./commands";
 import { componentId, templateOfComponent } from "./components";
 import { FRAME_ID, fillFromLegacy } from "./legacy";
+import { cameraLogoKeys } from "./resolveInstance";
 
 const EDGES = ["top", "right", "bottom", "left"];
 const NO_MARGINS = Object.freeze({ top: 0, right: 0, bottom: 0, left: 0 });
@@ -202,6 +203,15 @@ export function withCameraPad(out, doc, { head = null, exif } = {}) {
 }
 
 const nearPads = (a, b) => EDGES.every((edge) => Math.abs(a[edge] - b[edge]) <= 1e-9);
+
+/** Whether there is a camera's logo on the artboard: one of the template's elements that
+ *  is not deleted, or one of the user's own, whether or not the photo's camera has a
+ *  picture for it now. */
+export function hasCameraLogo(doc) {
+  const frame = frameOf(doc);
+  const ofTemplate = frame?.visible && cameraLogoKeys(frame, componentOf(doc, frame)).some((key) => !frame.hidden.includes(key));
+  return !!ofTemplate || placedOf(doc).some(({ source }) => source?.kind === "brand-logo");
+}
 
 // ── The template's elements ──────────────────────────────────────────────────
 

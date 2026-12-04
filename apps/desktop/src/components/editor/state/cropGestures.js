@@ -218,21 +218,6 @@ export function turnEdit({ geometry, zoom }, turned, source, viewport) {
   return { geometry: to.crop === turned.crop ? turned : { ...turned, crop: to.crop }, zoom: to.zoom };
 }
 
-// The same for a photo in a frame. The frame's layers do not follow a turn yet (D4), and
-// one over a kept crop could end up outside it and missing from the saved file. So the
-// crop is put back to a centred one, as large as the photo, and the zoom with it; a turn
-// puts the angle back too, and leaves the ratio alone.
-export function centredTurnEdit(geometry, turned, source) {
-  const mirrored = turned.orient.flop !== geometry.orient.flop;
-  const { angle, aspect, customAspect } = mirrored ? turned : { ...geometry, angle: 0 };
-  const preview = sizeOf(turned.orient, source);
-  const ratio = getAspectRatio(aspect, preview.width / preview.height, customAspect);
-  const box = createCenteredCrop(preview.width, preview.height, ratio, 0, 0);
-  const crop = cropFromScreen({ cropRect: box, imageZoom: 1, imageOffsetX: 0, imageOffsetY: 0 }, preview, HOME);
-  const to = settle({ crop, zoom: 1, angle }, preview);
-  return { geometry: { ...turned, angle, aspect, customAspect, crop: to.crop }, zoom: to.zoom };
-}
-
 // ── Another rendition of the photo ───────────────────────────────────────────
 
 // How the fractions of one picture, as [x, y] factors from its middle, are another's, the

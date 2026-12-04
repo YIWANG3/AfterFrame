@@ -48,11 +48,12 @@ export function zoomFor(kind, cropZoom) {
 }
 
 // The edit on the stage at that zoom, before the view transform: the crop box, the
-// photo under it, and the two in their margins (imageMath.getOutputView).
-export function placeEdit({ crop, freeAngle, canvas }, zoom, preview, placement) {
+// photo under it, and the two in their margins (imageMath.getOutputView). `pad`: the
+// margins as laid out, where they are known.
+export function placeEdit({ crop, freeAngle, canvas, pad = null }, zoom, preview, placement) {
   const px = screenCrop({ crop, zoom, angle: freeAngle }, preview, placement);
   const on = { cropRect: px.cropRect, imageRect: getImageRect(px, preview, placement) };
-  return { ...on, outputView: getOutputView(canvas, preview, getNormalizedCrop({ crop, freeAngle }), on) };
+  return { ...on, outputView: getOutputView(canvas, preview, getNormalizedCrop({ crop, freeAngle }), on, pad) };
 }
 
 // The output view as the kind shows it, before the view transform; `rect` is what

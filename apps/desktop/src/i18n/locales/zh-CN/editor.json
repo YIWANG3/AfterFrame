@@ -27,6 +27,7 @@
     "addToFolder": "保存后加入「{{name}}」",
     "saveFailed": "保存失败",
     "saveFailedMsg": "图像保存失败",
+    "saveNotReady": "还有资源没加载完，没有保存。请稍后再试。",
     "edited": "已编辑",
     "scale": "缩放",
     "imageScale": "图像缩放",

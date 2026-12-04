@@ -23,6 +23,10 @@ const react = vi.hoisted(() => {
         dirty = true;
       }];
     },
+    useReducer(reduce, initial) {
+      const [value, set] = hooks.useState(initial);
+      return [value, (action) => set(reduce(value, action))];
+    },
     useRef: (initial) => slot(() => ({ current: initial })),
     useMemo(make, deps) {
       const own = slot(() => ({ deps: null, value: null }));
@@ -53,7 +57,7 @@ vi.mock("react", async (original) => ({ ...(await original()), ...react.hooks })
 
 import { turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { getBasePlacement, getNormalizedCrop } from "../imageMath";
-import { carryCrop, centredTurnEdit, cropFromScreen, panCrop, screenCrop } from "./cropGestures";
+import { carryCrop, cropFromScreen, panCrop, screenCrop, turnEdit } from "./cropGestures";
 import { BASE_STATE } from "./editorStateModel";
 import { useCarriedCrop } from "./useCarriedCrop";
 import { useEditDocument } from "./useEditDocument";
@@ -146,7 +150,7 @@ function openEditor(photo = PHOTO, viewport = VIEWPORT) {
     record: (patch) => run((e) => e.record({ ...e.editorStateRef.current, ...patch })),
     // A quarter turn, which leaves the whole of the turned photo in the crop box.
     turn: () => run(({ geometryRef: { current: geometry }, recordGeometry }) => (
-      recordGeometry(centredTurnEdit(geometry, turnGeometry(geometry, 1), photo).geometry)
+      recordGeometry(turnEdit({ geometry, zoom: 1 }, turnGeometry(geometry, 1), photo, viewport).geometry)
     )),
     // What a click on a layer that does not move it ends with.
     commitCurrent: () => run((e) => e.commitCurrent()),

@@ -326,10 +326,11 @@ test("text is hidden the same way as a sticker", async () => {
 });
 
 test("the mask goes along when the view is moved, and is not made again", async () => {
-  // The frame's, which the Text tool lets the pointer through, or the drag would
-  // move the sticker.
-  await fresh({ layers: [sticker({ fromPreset: true })] });
+  // The photo's, as one on the artboard is never behind the photo's subject: in the
+  // Frame tool, which lets the pointer through it, or the drag would move the sticker.
+  await fresh();
   await inCrop(() => straighten(12));
+  await setTool("frame");
   const { mask: before } = await check("before moving the view");
   const wrapper = window.locator(`[data-editor-layer-wrapper='${LAYER}']`);
   const from = await wrapper.boundingBox();

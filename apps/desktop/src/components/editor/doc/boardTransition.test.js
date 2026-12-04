@@ -2,14 +2,13 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { docEquals } from "../../../../shared/editDocument.mjs";
 import { affine, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { outputGeometry } from "../frameUserTemplates";
-import { swapLogo } from "../logoPlacement";
 import { createDefaultLayer, createOverlayLayer } from "../textState";
 import { boardOf, patchBoard, patchPhoto, photoOf, removeNode, setBoardChildren, setNodeFields } from "./commands";
 import { applyTemplate, frameOf, placedOf, removeFrame, setMockup } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import { PHOTO_ID } from "./photoDoc";
 import { CANON, UNKNOWN_CAMERA, builtin, framed, openBoard, ownLogo, ownSticker, ownText, userTemplate } from "./testing/boardEdit";
-import { EXIF, stubbedDocument } from "./testing/todaysFrame";
+import { EXIF, stubbedDocument, swapLogo } from "./testing/todaysFrame";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
 afterAll(() => vi.unstubAllGlobals());
@@ -232,6 +231,17 @@ describe("layoutOf", () => {
     docs.forEach(edit.board.read);
     const before = edit.layouts;
     for (let i = 0; i < 5; i += 1) docs.forEach((doc) => edit.board.read({ ...doc }));
+    expect(edit.layouts).toBe(before);
+  });
+
+  it("is the newest again when its document is read again, so what a command makes of it next is not laid out anew", () => {
+    const edit = framed("bar-full");
+    const { doc } = edit;
+    edit.board.read(doc);
+    for (let i = 1; i <= 8; i += 1) edit.board.read(edit.margins({ bottom: 0.1 + i * 0.01 }).doc);
+    edit.board.read(doc);
+    const before = edit.layouts;
+    edit.board.read({ ...doc });
     expect(edit.layouts).toBe(before);
   });
 });

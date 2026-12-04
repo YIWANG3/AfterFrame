@@ -10,7 +10,8 @@ import { DEFAULT_FEATHER, docEquals, validateDoc, valueEquals } from "../../../.
 import { dropEditedSources } from "../frameUserTemplates";
 import { BASE_STATE, cropEquals } from "../state/editorStateModel";
 import { blobKeysOf, createBlobStore } from "./blobStore";
-import { boardOf, featherOf, mapAttached, patchBoard, patchFeather, photoOf, removeNode, setGeometry } from "./commands";
+import { boardOf, featherOf, mapAttached, patchBoard, patchFeather, photoOf, removeNode } from "./commands";
+import { applyTemplate, removeFrame, setMockup } from "./frameCommands";
 import { docFromLegacy } from "./legacy";
 import { createTransition } from "./transition";
 
@@ -20,6 +21,10 @@ const MAX_PROBLEMS = 20;
 
 // As long as nothing is turned or straightened, nothing depends on the photo's size.
 const NO_PHOTO = { s1: { w: 1, h: 1 }, source: null };
+
+// What the artboard is laid out with where nobody says: nothing is known of the photo,
+// and a text is as wide as nothing.
+const NO_ENV = Object.freeze({ measure: () => 0, version: 0 });
 
 /** Whether the crop tool's zoom is of both documents: the same orientation, angle and
  *  box, be the ratio's name, the margins or the LUT what they may. Asked on every
@@ -35,8 +40,13 @@ const sameGeometry = (a, b) => valueEquals(photoOf(a).geometry, photoOf(b).geome
 /**
  * @param {{ get: () => { zoom }, set: (view: { zoom }) => void }} cropView  where the
  *   crop tool's zoom is (useEditorView)
+ * @param {object} options
+ *   env: () => what the artboard is laid out with now (doc/layout.js), as in
+ *     createBoardLayers. Null while nothing is laid out (useLayoutEnv's): then it is
+ *     as where nobody says. A change of it is no edit and no step
  */
-export function createEditHistory(cropView) {
+export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) {
+  const env = () => given() ?? NO_ENV;
   const blobs = createBlobStore();
   let transition; // of the photo there is
   let aspect; // its shape, w / h; null without one
@@ -50,10 +60,10 @@ export function createEditHistory(cropView) {
   let copied = []; // [{ layer, node }]; the node of one on the photo there is, or null
   let kept = 0; // how many blobs the last pruning left
 
-  const blankOf = (photo) => docFromLegacy({ editorState: BASE_STATE, layers: [] }, { ...photo, blobs, frame: "legacy" });
+  const blankOf = (photo) => docFromLegacy({ editorState: BASE_STATE, layers: [] }, { ...photo, blobs, env: env() });
 
   function begin(photo) {
-    transition = createTransition({ s1: photo.s1, blobs });
+    transition = createTransition({ s1: photo.s1, blobs, env });
     aspect = photo === NO_PHOTO ? null : photo.s1.w / photo.s1.h;
     blank = blankOf(photo);
   }
@@ -63,6 +73,8 @@ export function createEditHistory(cropView) {
   const head = () => steps[index];
   const stateOf = ({ doc }) => transition.state(doc);
   const layersOf = ({ doc }) => transition.layers(doc);
+  // The photo's EXIF, as the layout has it.
+  const exifOf = () => env().exif?.[photoOf(live.doc).source.sid];
 
   function zoomTo({ zoom }) {
     if (zoom !== cropView.get().zoom) cropView.set({ zoom });
@@ -98,7 +110,8 @@ export function createEditHistory(cropView) {
   }
 
   // What is wrong with a document is a bug of ours. It is an edit all the same, and
-  // undoing is the way out of it: so it is kept for who asks, not thrown.
+  // undoing is the way out of it: so it is kept for who asks, not thrown. The split is
+  // still today's (`transition`).
   function check(doc) {
     for (const { code, path } of validateDoc(doc, { transition: true })) {
       const known = problems.some((problem) => problem.code === code && problem.path === path);
@@ -118,10 +131,11 @@ export function createEditHistory(cropView) {
   // Live: no step (what a drag shows on its way). `zoom`: the crop tool's, for what
   // changes it along with the crop. `stash`: false for a drag that has gone on. One can
   // change the zoom and not the crop on its way, and the step it began on is to keep
-  // the zoom it began at.
-  function apply(state, { zoom = cropView.get().zoom, stash = true } = {}) {
+  // the zoom it began at. `carried`: the crop carried over to another rendition
+  // (transition.writeState).
+  function apply(state, { zoom = cropView.get().zoom, stash = true, carried = false } = {}) {
     if (stash) stashView();
-    setLive(transition.writeState(live.doc, state, head()?.doc));
+    setLive(transition.writeState(live.doc, state, head()?.doc, { carried }));
     zoomTo({ zoom });
   }
 
@@ -147,6 +161,14 @@ export function createEditHistory(cropView) {
 
   function commitCurrent() {
     flushLayerCommit();
+    push();
+  }
+
+  // What a command makes of the document, as a step of its own.
+  function command(make) {
+    flushLayerCommit();
+    stashView();
+    setLive(make(live.doc));
     push();
   }
 
@@ -237,7 +259,7 @@ export function createEditHistory(cropView) {
     recordGeometry(geometry, { zoom = cropView.get().zoom } = {}) {
       flushLayerCommit();
       stashView();
-      setLive(setGeometry(live.doc, geometry));
+      setLive(transition.writeGeometry(live.doc, geometry, head()?.doc));
       zoomTo({ zoom });
       push();
     },
@@ -246,6 +268,28 @@ export function createEditHistory(cropView) {
       applyLayers(layers);
       push();
     },
+    /** What a command of the document's makes of it (doc/commands.js …), as a step. */
+    command,
+    /** A template on, in place of the one there is (frameCommands.applyTemplate). `exif`:
+     *  the photo's, by default as the layout has it. */
+    applyTemplate: (component, { exif = exifOf() } = {}) => command((doc) => applyTemplate(doc, component, { exif })),
+    /** The template taken away, with its margins and background. What the user put on
+     *  the artboard stays. */
+    removeFrame: () => command((doc) => removeFrame(doc, { keepPlaced: true })),
+    /** Another camera around the photo, or another way it is held (frameCommands.setMockup).
+     *  `live`: what a slider shows on its way (the display's corners, the exposure), no step:
+     *  its release is, or whatever is done next. */
+    setMockup(patch, { exif = exifOf(), live: onItsWay = false } = {}) {
+      const make = (doc) => setMockup(doc, patch, { exif });
+      if (!onItsWay) {
+        command(make);
+        return;
+      }
+      stashView();
+      setLive(make(live.doc));
+    },
+    /** Where everything on a document's artboard is (boardTransition.layoutOf). */
+    layoutOf: (doc) => transition.layoutOf(doc),
     /** The text panel's Reset: nothing is on the photo, as one step. The frame's layers
      *  stay, and with `keepFeather` the softness; else it is the one a photo begins with. */
     resetPhotoLayers({ keepFeather }) {
@@ -285,7 +329,7 @@ export function createEditHistory(cropView) {
      */
     mapHistory(map, mapNode = (node) => node) {
       const mapped = (at, before) => {
-        return { ...at, doc: transition.writeState(mapAttached(at.doc, mapNode, before), map(stateOf(at)), before) };
+        return { ...at, doc: transition.writeState(mapAttached(at.doc, mapNode, before), map(stateOf(at)), before, { carried: true }) };
       };
       baseline = baseline && mapped(baseline, null);
       // Each with the one before it at hand: what they share, they go on sharing.

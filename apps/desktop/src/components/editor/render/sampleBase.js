@@ -197,12 +197,63 @@ export function createSampleBase({ onChange = () => {} } = {}) {
     if (kept.length) onChange();
   }
 
+  // What is read at once for `kind` under `key`, kept unless another photo is open by
+  // then or it was read meanwhile.
+  async function readNow(kind, key, reading) {
+    if (read[kind]?.key === key) return;
+    const born = life;
+    const found = { key, ...(await reading()) };
+    if (born !== life || read[kind]?.key === key) {
+      releaseCanvasImage(found.canvas);
+      return;
+    }
+    releaseCanvasImage(read[kind]?.canvas);
+    read[kind] = found;
+    onChange();
+  }
+
+  async function readPhoto({ photoKey, cut }) {
+    await readNow("photo", photoKey, async () => {
+      const photo = attempt(cut);
+      const canvas = await copyOf(photo);
+      releaseCanvasImage(photo);
+      return { canvas };
+    });
+  }
+
   return {
     update,
     isBehind,
     /** Until it is not behind: what waits for the edit to be still is read at once. */
     async settle() {
       while (isBehind()) await begin();
+    },
+    /**
+     * The photo as it is seen (`photoKey`, `cut` as update's), read at once where it is not
+     * yet, whoever asks for it now: for a background made from it that is about to be laid
+     * out, whose first layout is then coloured for it.
+     */
+    readPhoto,
+    /**
+     * The artboard `board` (update's) as it is under a template's text, read at once where
+     * it is not yet: for a frame about to be put on, whose text over the photo's pixels is
+     * then coloured for them from its first layout on.
+     */
+    async readPicture({ board, photoKey, cut }) {
+      const key = keysOf({ board, photoKey }).picture;
+      if (!key) return;
+      // A background of the photo's colours is drawn with them.
+      if (board.bg?.mode === "palette") await readPhoto({ photoKey, cut });
+      await readNow("picture", key, async () => {
+        const photo = attempt(cut);
+        const shown = read.photo?.key === photoKey ? read.photo.canvas : null;
+        const palette = board.bg?.mode === "palette" && shown ? photoPalette(shown) : undefined;
+        const drawn = photo?.width ? attempt(() => drawnBoard(board, photo, palette)) : null;
+        const found = { canvas: await copyOf(drawn), k: photo && pxPerR(photo) };
+        releaseCanvasImage(drawn);
+        releaseCanvasImage(photo);
+        return found;
+      });
     },
     /** How light the artboard is in a rectangle { x, y, w, h } of it (R). */
     sampleBase({ x, y, w, h }) {

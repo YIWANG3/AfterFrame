@@ -51,7 +51,7 @@ export function outputGeometry({ fullW, fullH, crop = null, pad = null }) {
 }
 
 // A built-in template element → what its layer came from, stamped on the
-// layers generatePresetLayers makes so a save can keep it.
+// layers made of it so a save can keep it.
 export function tokenSourceOf(el) {
   if (el?.type === "exif") return { exif: { fields: [...(el.fields || [])], labeled: !!el.labeled, ...(el.sep ? { sep: el.sep } : {}) } };
   if (el?.type === "text" && /\{\w+\}/.test(String(el.content || ""))) return { content: el.content };
@@ -217,8 +217,8 @@ export function templateFromLayers({ id, name, layers, geom, pad, bg, aspect = n
 
 /**
  * A user template on a photo → layers in the OUTPUT basis (positions as output
- * fractions, sizes relative to the output width): what generatePresetLayers
- * builds before it stores them. Each carries its saved layer's place in the
+ * fractions, sizes relative to the output width), as the thumbnails and an
+ * agent's apply_frame draw them. Each carries its saved layer's place in the
  * template ("l0", "l1", …) as its presetKey, as a built-in's carry their
  * element's key: one that resolves to nothing is left out, the others keep
  * theirs.

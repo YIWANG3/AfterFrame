@@ -2,7 +2,7 @@
 // whatever was done (testing/editOperations.js).
 
 import { env } from "node:process";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { valueEquals } from "../../../../shared/editDocument.mjs";
 import { newReport, runEdit, STEPS } from "./testing/editOperations";
 
@@ -37,6 +37,10 @@ function walk({ history }, fail) {
 describe("the history over long edits", () => {
   const report = newReport();
   let ops = [];
+  // An edit of its own first, which no test waits for: the first one run is the slowest.
+  beforeAll(() => {
+    runEdit(7, newReport());
+  });
 
   it.each(Array.from({ length: EDITS }, (_, i) => [i + 1]))("edit %i", (n) => {
     const before = report.steps;

@@ -1,4 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setHidden } from "../doc/frameCommands";
+import { framed, openBoard, ownText } from "../doc/testing/boardEdit";
+import { EXIF, envOf, logoOfNeed, stubbedDocument } from "../doc/testing/todaysFrame";
+import { createTransition } from "../doc/transition";
+import { savedEdit } from "../render/saveArgs";
 import { UNEDITED, outputOf, sameOutput } from "./savedOutput";
 
 const CAMERA = { id: "sony-a7-iv", fit: "fill", rotation: "auto", layout: "screen" };
@@ -92,5 +97,46 @@ describe("what a save puts in the file", () => {
     expect(same({ layers, depthField }, { layers, depthField: field() })).toBe(false);
     expect(same({ layers, depthField }, { layers, depthField, depthFeather: 0.6 })).toBe(false);
     expect(same({ depthField }, { depthField, depthFeather: 0.6 })).toBe(true);
+  });
+});
+
+// What is drawn of a document (render/saveArgs.savedEdit), not the document: what is not
+// seen does not count, and a picture that is another does.
+describe("what a save of a document puts in the file", () => {
+  const s1 = { w: 6000, h: 4000 };
+  let env;
+  beforeEach(() => {
+    vi.stubGlobal("document", stubbedDocument());
+    env = { ...envOf(EXIF["Canon R5"]), version: 1 };
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  const outputOfDoc = (edit, transition = createTransition({ s1, blobs: edit.blobs, env: () => env })) => {
+    const { doc } = edit;
+    return outputOf(savedEdit({ state: transition.state(doc), layers: transition.layers(doc), depthFeather: 0.3, layout: transition.layoutOf(doc) }));
+  };
+
+  it("is the photo's own picture once every element of a template over the photo is deleted", () => {
+    const edit = framed("overlay-exif");
+    expect(sameOutput(outputOfDoc(edit), UNEDITED)).toBe(false);
+    for (const key of ["scrim", "logo", "exif"]) edit.run((doc) => setHidden(doc, key, true));
+    expect(sameOutput(outputOfDoc(edit), UNEDITED)).toBe(true);
+  });
+
+  it("is the same with what the user moved wholly off the artboard, and not with what is partly on it", () => {
+    const edit = openBoard().margins({ bottom: 0.3 });
+    const margins = outputOfDoc(edit);
+    expect(sameOutput(outputOfDoc(edit.add(ownText({ y: 3 }))), margins)).toBe(true);
+    expect(sameOutput(outputOfDoc(edit.change("mine", { y: 1.3 })), margins)).toBe(false);
+  });
+
+  it("is another when the camera's logo is another, which the document is not", () => {
+    const edit = framed("bar-id");
+    const transition = createTransition({ s1, blobs: edit.blobs, env: () => env });
+    const before = outputOfDoc(edit, transition);
+    const doc = edit.doc;
+    env = { ...env, version: 2, logoImage: (need) => ({ ...logoOfNeed(need), src: "data:another" }) };
+    expect(edit.doc).toBe(doc);
+    expect(sameOutput(outputOfDoc(edit, transition), before)).toBe(false);
+    expect(sameOutput(outputOfDoc(edit, transition), outputOfDoc(edit, transition))).toBe(true);
   });
 });

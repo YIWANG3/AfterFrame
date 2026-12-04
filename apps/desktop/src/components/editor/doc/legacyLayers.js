@@ -124,17 +124,22 @@ export function centreOnBoard(layer, frames, { left, top }) {
  *   measure: a text's width, as resolveArtboard's env has it
  *   blobs, index: as in attachedFromLegacy
  */
-export function placedFromLegacy(layer, frames, board, { measure, blobs, index } = {}) {
-  const { scale, ...fields } = nodeFields(layer, index);
-  const k = turnedWidthInR(frames);
-  const { scale: width, ...sizes } = scaledSizes(layer, k);
+export function placedFromLegacy(layer, frames, board, ctx = {}) {
+  const sized = { ...layer, ...scaledSizes(layer, turnedWidthInR(frames)) };
+  return placedAt(sized, centreOnBoard(layer, frames, board), board, ctx);
+}
+
+/**
+ * The same of a v1 text or sticker made for the artboard: its sizes in R/1920 already, and a
+ * sticker's `scale` in R. A node with its centre at `centre` (R) of the artboard { w, h }.
+ */
+export function placedAt(layer, centre, { w, h }, { measure, blobs, index } = {}) {
+  const { scale: width, ...fields } = nodeFields(layer, index);
   const node = isStickerLayer(layer) ? { ...pictureFields(fields, blobs), type: "image" } : { ...textFields(fields), type: "text" };
   const aspect = node.natural?.w && node.natural.h ? node.natural.w / node.natural.h : 1;
-  const size = nodeSize({ ...node, ...sizes, width }, { measure, aspect });
-  const place = pinsAt(centreOnBoard(layer, frames, board), size, layer.rotation, { x: 0, y: 0, w: board.w, h: board.h });
-  return node.type === "image"
-    ? createImageLayer({ ...node, ...sizes, place, height: size.h })
-    : createTextLayer({ ...node, ...sizes, place });
+  const size = nodeSize({ ...node, width }, { measure, aspect });
+  const place = pinsAt(centre, size, layer.rotation, { x: 0, y: 0, w, h });
+  return node.type === "image" ? createImageLayer({ ...node, place, height: size.h }) : createTextLayer({ ...node, place });
 }
 
 // ── And back ─────────────────────────────────────────────────────────────────

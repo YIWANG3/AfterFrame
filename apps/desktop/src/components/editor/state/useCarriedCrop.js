@@ -29,7 +29,7 @@ export function useCarriedCrop({ previewSource, editorStateRef, apply, mapHistor
     mapHistory(carry, carriedNodes(last, to, isFirst));
     const state = editorStateRef.current;
     const carried = carry(state);
-    if (carried !== state) apply(carried);
+    if (carried !== state) apply(carried, { carried: true });
   }, [previewSource]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return {
