@@ -549,38 +549,38 @@ test("with a layer on a straightened photo a mirror keeps the crop, inside the p
   await expectStaysInside(at);
 });
 
-// A frame's layers do not follow a turn yet, so in one a kept crop could leave them outside
-// the picture and the saved file: the crop is put back to a centred one, as it was before
-// turns kept it.
-test("with a layer of a frame a turn puts the crop back to a centred one", async () => {
+// A frame's layers are on the artboard, which is laid out again around the turned
+// photo, so the crop and the angle are kept in a frame too.
+test("with a layer of a frame a turn keeps the crop", async () => {
   const before = await cropOffCentre();
   await addFrameLayer();
   const turned = await press("90° R");
-  expectBox(box(turned), { x: 0, y: 0, width: 1, height: 1 }, "turned, in a frame");
+  expectBox(box(turned), mapped(box(before), SEEN["90° R"]), "turned, in a frame");
   await ctx.window.evaluate(() => window.__afterframeTest.undo());
   expectBox(box(await rendered()), box(before), "undone");
 });
 
-test("with a layer of a frame a turn of a straightened photo puts the angle back to 0 as well, and leaves the ratio", async () => {
+test("with a layer of a frame a turn of a straightened photo keeps the angle as well, and swaps the ratio", async () => {
   await ctx.window.evaluate(() => window.__afterframeTest.setAspect("2.35:1"));
   const before = await straighten(50);
   const { layers, historyIndex } = await addFrameLayer();
   const turned = await press("90° R");
-  expect([turned.freeAngle, turned.aspectKey, turned.historyIndex]).toEqual([0, "2.35:1", historyIndex + 1]);
-  const { x, y, width, height } = box(turned);
-  expect([x + width / 2, y + height / 2, width].map((value) => Number(value.toFixed(6)))).toEqual([0.5, 0.5, 1]);
-  expect(turned.layers).toEqual(layers);
+  expect([turned.freeAngle, turned.aspectKey, turned.historyIndex]).toEqual([before.freeAngle, "custom", historyIndex + 1]);
+  expect(await ratioOf()).toEqual(UPRIGHT_CINEMA);
+  expectBox(box(turned), mapped(box(before), SEEN["90° R"]), "turned, in a frame");
+  // The frame's text stays where it is on the artboard: in the middle.
+  const middles = (all) => all.map(({ id, x, y }) => ({ id, x, y }));
+  expect(middles(turned.layers)).toEqual(middles(layers).map(({ id, x, y }) => ({ id, x: expect.closeTo(x, 6), y: expect.closeTo(y, 6) })));
   await ctx.window.evaluate(() => window.__afterframeTest.undo());
   const undone = await rendered();
-  expect([undone.freeAngle, undone.crop, undone.layers]).toEqual([before.freeAngle, before.crop, layers]);
+  expect([undone.freeAngle, undone.aspectKey, undone.crop, undone.layers]).toEqual([before.freeAngle, "2.35:1", before.crop, layers]);
 });
 
-// The centred box of a straightened photo is made to fit it in the same step.
-test("with a layer of a frame a mirror of a straightened photo leaves the crop centred inside the photo, in one step", async () => {
+test("with a layer of a frame a mirror of a straightened photo keeps the crop, inside the photo and in one step", async () => {
   await cropOffCentre();
   expect((await straighten(80)).freeAngle).toBeGreaterThan(11); // about 12°
-  const at = await mirrorOnce(await addFrameLayer());
-  expect(at.crop.cx).toBeCloseTo(0.5, 9);
-  expect(at.crop.cy).toBeCloseTo(0.5, 9);
+  const before = await addFrameLayer();
+  const at = await mirrorOnce(before);
+  expectBox(box(await rendered()), mapped(box(before), SEEN["left-right"]), "mirrored, in a frame");
   await expectStaysInside(at);
 });

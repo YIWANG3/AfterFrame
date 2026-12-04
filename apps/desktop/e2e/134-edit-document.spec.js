@@ -127,7 +127,8 @@ test("the photo as it is opened, and every step of its edit, is a document; undo
   ]);
   expect(opened.artboards).toHaveLength(1);
   expect(opened.artboards[0].children).toHaveLength(1);
-  expect(opened.artboards[0].legacyFrame).toEqual({ layers: [], order: [], mockup: null, scrim: null });
+  expect(opened.artboards[0]).not.toHaveProperty("legacyFrame");
+  expect(opened.components).toEqual({});
   expect(photoIn(opened)).toMatchObject({
     geometry: { orient: { q: 0, flop: false }, angle: 0, crop: WHOLE, aspect: "free" }, adjustments: [], children: [],
   });
@@ -165,7 +166,8 @@ test("the photo as it is opened, and every step of its edit, is a document; undo
     expect(photoIn(graded).adjustments).toMatchObject([{ kind: "lut", enabled: true, strength: 1, lut: { name: "Invert" } }]);
   }
 
-  // The frame's layers are the frame's, in the order they are in among the others.
+  // The frame is an instance of the template, next to the photo; its layers are the
+  // template's elements, after what is on the photo.
   await pickTool("frame");
   const framed = await took(() => call("applyFramePreset", "bar-id"));
   const { layers, canvasPad } = await state();
@@ -173,8 +175,15 @@ test("the photo as it is opened, and every step of its edit, is a document; undo
   expect(ofFrame.length).toBeGreaterThan(0);
   expect(framed.artboards[0].size.pad).toEqual(canvasPad);
   expect(canvasPad.bottom).toBeGreaterThan(0.05);
-  expect(framed.artboards[0].legacyFrame.layers.map((layer) => layer.id)).toEqual(ofFrame);
-  expect(framed.artboards[0].legacyFrame.order).toEqual(layers.map((layer) => layer.id));
+  const [, frame, ...placed] = framed.artboards[0].children;
+  expect(frame).toMatchObject({
+    id: "frame", type: "instance", component: expect.any(String),
+    slots: { photo: framed.artboards[0].driver }, overrides: {}, hidden: [],
+  });
+  expect(placed).toEqual([]);
+  expect(Object.keys(framed.components)).toEqual([frame.component]);
+  for (const id of ofFrame) expect(id.startsWith("frame/"), id).toBe(true);
+  expect(layers.map((layer) => layer.id)).toEqual([text.id, ...ofFrame]);
   expect(photoIn(framed).children.map((node) => node.id)).toEqual([text.id]);
 
   for (let i = documents.length - 2; i >= 0; i--) {

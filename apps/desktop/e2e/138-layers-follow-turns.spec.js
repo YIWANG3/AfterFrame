@@ -3,9 +3,8 @@
 // angle and the crop panel's Reset, on screen and in the file, and they are upright
 // however the photo lies. They used to stay where they were on the output, which was
 // somewhere else on the picture, and a quarter turn made them another size.
-// A photo with layers keeps its crop in a turn too. One in a frame does not yet: the
-// frame's own layers stay where they are on the content (D4 lays them out again), so the
-// crop is put back to a centred one, and what is on the photo follows it there as well.
+// A photo with layers keeps its crop in a turn too, in a frame as well: the frame is laid
+// out again by its template around the photo as it now lies.
 //
 // The photo is grey, with a red dot under the sticker and a green one under the text. The
 // sticker is four squares, which look like none of their turns and mirrors. How far from
@@ -568,32 +567,36 @@ async function framePlaces() {
   return { places, width, height };
 }
 
-function expectSamePlaces(now, was) {
-  expect(Object.keys(now.places)).toEqual(Object.keys(was.places));
-  for (const [id, [x, y]] of Object.entries(now.places)) {
-    const [wasX, wasY] = was.places[id];
-    const off = Math.hypot((x - wasX) * now.width, (y - wasY) * now.height);
-    expect(off, `${id} at ${x}, ${y} of the content, which was at ${wasX}, ${wasY}`).toBeLessThan(2);
-  }
+// The frame's layers as its template lays them out on the photo as it is, of a document
+// of its own (layoutOfTemplate): the edit's, laid out again afterwards.
+async function templateOnThePhoto(id) {
+  const { layers } = await hook("layoutOfTemplate", id);
+  await hook("layOutTheEdit");
+  await rendered();
+  return layers.filter((layer) => layer.id.startsWith("frame/"));
 }
 
-test("in a frame a turn leaves the frame's layers where they are on the content, and those on the photo follow it", async () => {
+// Every one of the frame's layers in the bar under the content, across it.
+const inTheBar = ({ places }) => Object.values(places).every(([x, y]) => x > 0 && x < 1 && y > 1);
+
+test("in a frame a turn lays the frame out again on the turned photo, and those on the photo follow it", async () => {
   await put(sticker(), text());
-  const framed = await frameIt();
+  await frameIt();
   const was = await check("framed");
-  const places = await framePlaces();
+  expect(inTheBar(await framePlaces())).toBe(true);
 
   await pickTool("crop");
   const turned = await press("90° R");
   expectBox(box(turned), { x: 0, y: 0, width: 1, height: 1 }, "turned");
-  expect(frameLayers(turned)).toEqual(frameLayers(framed));
-  expect(turned.canvasPad).toEqual(framed.canvasPad);
   await showText();
   await check("framed, turned", was);
-  expectSamePlaces(await framePlaces(), places);
+  const laidOut = await hook("getFrameLayers");
+  expect(laidOut.length).toBeGreaterThan(0);
+  expect(laidOut).toEqual(await templateOnThePhoto("bar-id"));
+  expect(inTheBar(await framePlaces())).toBe(true);
 });
 
-test("in a frame a turn of a crop puts it back to a centred one, the angle to 0, and what is on the photo follows it there", async () => {
+test("in a frame a turn and a mirror keep the crop and the angle, and what is on the photo follows them", async () => {
   await put(sticker(), text());
   await pickTool("crop");
   const cropped = await cropOffCentre();
@@ -603,9 +606,7 @@ test("in a frame a turn of a crop puts it back to a centred one, the angle to 0,
   const framed = await pickTool("crop");
   expectBox(box(framed), box(cropped), "framed");
   const turned = await press("90° R");
-  expectBox(box(turned), { x: 0, y: 0, width: 1, height: 1 }, "turned");
-  expect(turned.imageZoom).toBe(1);
-  expect(frameLayers(turned)).toEqual(frameLayers(framed));
+  expectBox(box(turned), mapped(box(cropped), SEEN["90° R"]), "turned");
   await showText();
   await check("cropped, framed, turned", was);
 
@@ -614,19 +615,17 @@ test("in a frame a turn of a crop puts it back to a centred one, the angle to 0,
   expectBox(box(undone), box(cropped), "undone");
   expect(undone.layers).toEqual(framed.layers);
 
-  // A mirror keeps the angle, the other way round; both have the crop centred.
+  // A turn keeps the angle, a mirror the other way round; both keep the crop on the photo.
   const straightened = await straighten(-8);
   const onPhoto = async () => {
     const { artboards: [board] } = await hook("getDocument");
     return board.children.find(({ id }) => id === board.driver).children;
   };
   const on = await onPhoto();
-  for (const [name, angle] of [["90° L", 0], ["Flip H", -straightened.freeAngle]]) {
+  for (const [name, angle] of [["90° L", straightened.freeAngle], ["Flip H", -straightened.freeAngle]]) {
     const s = await press(name);
     expect(s.freeAngle, name).toBe(angle);
-    const b = box(s);
-    expect([b.x + b.width / 2, b.y + b.height / 2].map((value) => Number(value.toFixed(6))), name).toEqual([0.5, 0.5]);
-    expect(frameLayers(s), name).toEqual(frameLayers(straightened));
+    expectBox(box(s), mapped(box(straightened), SEEN[name]), name);
     expect(await onPhoto(), name).toEqual(on);
     const back = await undo();
     expect([back.freeAngle, back.crop], name).toEqual([straightened.freeAngle, straightened.crop]);

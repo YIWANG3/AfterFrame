@@ -342,12 +342,20 @@ test.describe("Camera mockup frame", () => {
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("blur-story"));
     await expect.poll(async () => (await state()).canvasAspect).toBe("9:16");
     const presetIds = async () => (await state()).layers.filter((l) => l.fromPreset).map((l) => l.id);
+    const placesOf = async () => {
+      const ids = new Set(await presetIds());
+      return (await state()).displayLayers.filter((d) => ids.has(d.id)).map((d) => `${d.id} ${d.x} ${d.y}`).join();
+    };
     const before = await presetIds();
     expect(before.length).toBeGreaterThan(0);
+    const placedBefore = await placesOf();
     await window.locator("[data-frame-aspect]").getByRole("button", { name: "1:1" }).click();
     await expect.poll(async () => (await state()).canvasAspect).toBe("1:1");
-    // Laid out again on the square canvas: every preset layer on it.
-    await expect.poll(async () => (await presetIds()).join()).not.toBe(before.join());
+    // Laid out again on the square canvas, the same elements of the template: every
+    // one of them on it.
+    await expect.poll(placesOf).not.toBe(placedBefore);
+    await window.evaluate(() => window.__afterframeTest.waitForRender());
+    expect(await presetIds()).toEqual(before);
     const s = await state();
     const ids = new Set(await presetIds());
     for (const l of s.displayLayers.filter((d) => ids.has(d.id))) {
