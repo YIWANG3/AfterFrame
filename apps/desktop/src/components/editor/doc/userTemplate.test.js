@@ -1,12 +1,16 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createImageLayer, createTextLayer } from "../../../../shared/editDocument.mjs";
+import { affine } from "../../../../shared/editGeometry.mjs";
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { outputGeometry, templateFromLayers } from "../frameUserTemplates";
 import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
-import { componentFromUserTemplate } from "./components";
+import { addAttached, patchBoard, photoOf } from "./commands";
+import { componentFromBuiltin, componentFromUserTemplate } from "./components";
+import { withColors } from "./frameColors";
+import { addPlaced, applyTemplate, placedOf, setHidden } from "./frameCommands";
 import { resolveArtboard } from "./layout";
-import { docFromLegacy } from "./legacy";
+import { docFromLegacy, fillFromLegacy } from "./legacy";
 import { photoDoc } from "./photoDoc";
 import { EXIF, SHAPES, differences, envOf, measure, s1Of, savedTemplate, stubbedDocument, todaysBuiltin, todaysUser } from "./testing/todaysFrame";
 import { userTemplateFromArtboard } from "./userTemplate";
@@ -170,5 +174,136 @@ describe("a template saved of a document", () => {
     const tpl = FRAME_TEMPLATES.find((item) => item.id === "overlay-exif");
     const { canvas, layers } = todaysBuiltin(tpl, { view: { width: s1.w, height: s1.h, crop: null }, base: { width: s1.w, height: s1.h }, exif: CANON });
     expect(saveOf({ canvas, layers: [own, ...layers] }, s1).template.layers.filter((layer) => layer.type === "overlay")).toHaveLength(1);
+  });
+});
+
+// ── As it is seen ────────────────────────────────────────────────────────────
+
+// A ground, and how light the photo is where it is looked at: a light photo on black and
+// a dark one on white, so that what is over the photo and what is beside it are not
+// coloured alike; a background made of the photo is as light as the photo.
+const GROUNDS = [
+  ["black", { mode: "solid", color: "#000000" }, 0.9],
+  ["white", { mode: "solid", color: "#ffffff" }, 0.1],
+  ["the photo blurred, dark", { mode: "blur", blur: 40 }, 0.1],
+  ["the photo's colours, light", { mode: "palette" }, 0.9],
+];
+const PHOTOS = [["3:2", { w: 6000, h: 4000 }, CANON], ["2:3", { w: 4000, h: 6000 }, EXIF.iPhone]];
+
+// A photo's edit with a template put on it, then on a ground, and what else is done to it:
+// its document, and its layout with the colours the app gives, as the editor has them.
+function onGround(component, { s1, exif, bg, light, change = (doc) => doc }) {
+  const env = envOf(exif, { sampleBase: () => light, marginLight: () => light });
+  const blank = docFromLegacy({ editorState: BASE_STATE, layers: [] }, { s1, blobs, env });
+  const doc = change(patchBoard(applyTemplate(blank, component, { exif }), { fill: fillFromLegacy(bg) }));
+  return { doc, layout: withColors(doc, resolveArtboard(doc, env), env) };
+}
+
+// What is on the artboard, in the order a template keeps it (legacy.js): a template's
+// elements over the photo, those beside it, the user's own. A wash has no colour of the
+// app's: it is left out. Each as it is drawn.
+function drawn({ doc, layout }) {
+  const parts = layout.resolved.frame ?? [];
+  const own = placedOf(doc).filter(({ id }) => layout.logos[id] !== null).map((node) => ({ ...node, ...layout.colors[node.id] }));
+  return [...parts.filter(({ place }) => !place), ...parts.filter(({ place }) => place), ...own]
+    .filter(({ type }) => type !== "shape")
+    .map((node) => ({ ...node, src: node.src ?? layout.logos[node.id]?.src }));
+}
+
+// What a thing is drawn in: a text's colour and its shadow's, a picture's tint and the
+// picture that is in it.
+const inkOf = (node) => (node.type === "text"
+  ? { fillColor: node.fillColor, shadowColor: node.shadow ? node.shadowColor : null }
+  : { tint: node.tint?.color ?? null, src: node.src ?? null });
+// And what a template keeps of it.
+const keptInk = (layers) => layers.filter(({ type }) => type !== "overlay").map((layer) => (layer.type === "text"
+  ? { fillColor: layer.fillColor, shadowColor: layer.shadow ? layer.shadowColor : null }
+  : { tint: layer.logoRef?.color ?? null }));
+const withoutPicture = ({ src: _src, ...ink }) => ink;
+
+// Where a thing is drawn: its box on the artboard, not turned.
+const boxOn = ({ layout }, { id }) => affine.bbox(layout.boxes[id].quad);
+
+describe("a template saved of what is seen", () => {
+  it.each(FRAME_TEMPLATES.map((tpl) => [tpl.id]))("keeps the colours it is drawn in, on black, on white and on the photo's own, and puts them on again: %s", (id) => {
+    for (const [shape, s1, exif] of PHOTOS) {
+      for (const [ground, bg, light] of GROUNDS) {
+        const where = `${shape}, ${ground}`;
+        const at = { s1, exif, bg, light };
+        const was = onGround(componentFromBuiltin({ id }), at);
+        const seen = drawn(was);
+        const { template, skipped } = userTemplateFromArtboard(was.doc, was.layout, { ...given, exif });
+        expect(skipped, where).toBe(0);
+        expect(keptInk(template.layers), where).toEqual(seen.map(inkOf).map(withoutPicture));
+
+        // Put on the same photo, on the same ground: the same things where they were, in
+        // the same colours and pictures.
+        const again = onGround(componentFromUserTemplate(template), at);
+        const now = drawn(again);
+        expect(now.map(inkOf), where).toEqual(seen.map(inkOf));
+        expect(differences(now.map((node) => boxOn(again, node)), seen.map((node) => boxOn(was, node))), where).toEqual([]);
+      }
+    }
+  });
+
+  // The user's own, a line of the photo's that went into the margin (D4e: then a node of
+  // the artboard) included: whatever is on the artboard, by where it is in the document.
+  it("is what is on the artboard, as it is drawn; not what is on the photo, nor what was deleted", () => {
+    const UNDER = { h: { edge: "left", d: 0.1 }, v: { edge: "bottom", d: 0.05 }, of: "parent" };
+    const own = [
+      createTextLayer({ id: "mine", text: "Mine", fontFamily: "Inter", fontSize: 30, fillColor: "#1a1a1a", autoColor: true, place: UNDER }),
+      createTextLayer({ id: "tokyo", text: "Tokyo", fontFamily: "Inter", fontSize: 40, fillColor: "#ff3300", place: { ...UNDER, h: { edge: "center", d: 0 } } }),
+      createImageLayer({
+        id: "cam", source: { kind: "brand-logo", logoRef: { variant: "wordmark", kind: null, strict: false }, bind: "driver" },
+        natural: { w: 300, h: 100 }, height: 0.05, place: { ...UNDER, h: { edge: "right", d: 0.3 } },
+      }),
+    ];
+    const change = (doc) => {
+      const framed = own.reduce(addPlaced, setHidden(doc, "lens", true));
+      const node = createTextLayer({ id: "on-it", text: "On it", fontFamily: "Inter", fontSize: 40, anchor: { u: 0.5, v: 0.5 } });
+      return addAttached(framed, { layerId: photoOf(framed).id, node });
+    };
+    const was = onGround(componentFromBuiltin({ id: "bar-id" }), { s1: { w: 6000, h: 4000 }, exif: CANON, bg: { mode: "solid", color: "#000000" }, light: 0.9, change });
+    const { template, skipped } = userTemplateFromArtboard(was.doc, was.layout, given);
+    expect(skipped).toBe(0);
+    const texts = template.layers.filter(({ type }) => type === "text");
+    expect(texts.map(({ text, tokenSource }) => tokenSource?.content ?? text)).toEqual(["{camera_model}", "Mine", "Tokyo"]);
+    expect(texts.map(({ fillColor }) => fillColor)).toEqual(["#f4f4f4", "#f4f4f4", "#ff3300"]);
+    expect(template.layers.filter(({ type }) => type === "sticker").map(({ logoRef }) => logoRef.color)).toEqual(["#ffffff", "#ffffff"]);
+    expect(keptInk(template.layers)).toEqual(drawn(was).map(inkOf).map(withoutPicture));
+    expect(JSON.stringify(template)).not.toMatch(/On it|RF50mm/);
+  });
+});
+
+// Templates the app saved before keep working: those already in the file, and those of
+// today's edit, which are written as before.
+describe("a template saved before", () => {
+  // As the file has one from before every size was kept (the glow, a sticker's shadow).
+  const fromBefore = () => {
+    const tpl = structuredClone(savedTemplate());
+    for (const layer of tpl.layers) {
+      if (!layer.sizeS) continue;
+      delete layer.sizeS.glowBlur;
+      if (layer.type === "sticker") delete layer.sizeS;
+    }
+    return tpl;
+  };
+
+  it.each([["as it is saved now", savedTemplate()], ["from before", fromBefore()]])("is put on as it was, and saved again of that it is where it was and in the colours it is drawn in: %s", (_name, old) => {
+    for (const [ground, bg, light] of [GROUNDS[0], GROUNDS[1]]) {
+      const at = { s1: { w: 6000, h: 4000 }, exif: CANON, bg, light };
+      const was = onGround(componentFromUserTemplate(old), at);
+      const { template } = userTemplateFromArtboard(was.doc, was.layout, given);
+      // The same kind of file.
+      expect(Object.keys(template).sort(), ground).toEqual(Object.keys(old).sort());
+      expect(Object.keys(template.canvas).sort(), ground).toEqual(Object.keys(old.canvas).sort());
+      expect(template.layers.map(({ type }) => type), ground).toEqual(old.layers.map(({ type }) => type));
+      for (const [i, layer] of template.layers.entries()) {
+        expect(Object.keys(layer).filter((key) => !(key in old.layers[i])), `${ground}, ${i}`).toEqual(layer.type === "sticker" && !old.layers[i].sizeS ? ["sizeS"] : []);
+      }
+      const again = onGround(componentFromUserTemplate(template), at);
+      expect(drawn(again).map(inkOf), ground).toEqual(drawn(was).map(inkOf));
+      expect(differences(drawn(again).map((node) => boxOn(again, node)), drawn(was).map((node) => boxOn(was, node))), ground).toEqual([]);
+    }
   });
 });

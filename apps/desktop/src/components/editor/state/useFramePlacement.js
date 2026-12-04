@@ -253,17 +253,12 @@ export function useFramePlacement({
     if (!event.currentTarget.contains(event.relatedTarget)) setLogoDropActive(false);
   }
 
-  // "Save as template": the look as it stands (margins, background, every
-  // layer) becomes one of the user's frame templates.
+  // "Save as template": the frame as it is seen (its margins, background, ratio and
+  // camera, and everything on the artboard in the colours it is drawn in) becomes one of
+  // the user's frame templates. What is attached to the photo stays with the photo.
   async function saveFrameTemplate(name) {
-    const s = editorStateRef.current;
     try {
-      // Only the frame: what is attached to the photo stays with the photo.
-      const attached = new Set(photoOf(editRef.current.doc).children.map(({ id }) => id));
-      const res = await frameToolRef.current?.saveTemplate?.(name, {
-        layers: layersRef.current.filter(({ id }) => !attached.has(id)), pad: s.canvas?.pad || {}, bg: s.canvas?.bg || null,
-        aspect: s.canvas?.aspect ?? null, photo: s.canvas?.photo ?? null, mockup: s.canvas?.mockup ?? null,
-      });
+      const res = await frameToolRef.current?.saveTemplate?.(name, { doc: editRef.current.doc, layout: layoutRef.current, measure });
       if (!res) return;
       pushToast?.({
         title: t("border.templateSaved"),

@@ -9,18 +9,16 @@ import { FRAME_TEMPLATES } from "../frameTemplates";
 import { builtInBrandMarks, builtInModelMarks, cameraNamesFor, modelKeyFor, normalizeMake } from "../render/frameLogos";
 import { labelledExif, prepareLogoNeed, setBrandLogo } from "../render/brandLogos";
 import { renderFrame, collectLogoNeeds } from "../render/frameRender";
-import { effectiveCanvasPad } from "../imageMath";
 import { measureTextWidthDOM } from "../textState";
-import {
-  USER_TEMPLATE_PREFIX, logoElementOf, outputGeometry, renderUserTemplate, resolveSource, templateFromLayers,
-} from "../frameUserTemplates";
+import { USER_TEMPLATE_PREFIX, logoElementOf, renderUserTemplate, resolveSource } from "../frameUserTemplates";
 import { localFileUrl } from "../../../utils/format";
 import { nextTask } from "../../../utils/nextTask";
 import { inMemoryCopy } from "../render/inMemoryCopy";
 import { releaseCanvasImage } from "../render/canvasHelpers";
 import { ensurePersonalLogos, isPersonalLogoRef, personalLogoKey } from "../render/personalLogos";
 import { prepareMockup } from "../render/mockupRender";
-import { mockupMatchFor, pickMockupId } from "../mockups";
+import { mockupMatchFor } from "../mockups";
+import { userTemplateFromArtboard } from "../doc/userTemplate";
 import { cameraLabel, ensureFrameFontsLoaded } from "./useFrameResources";
 
 // The thumbnails' photo: the content, a few times smaller than it is.
@@ -232,24 +230,14 @@ export function useFrameTool({ active, transformedPreview, normalizedCrop, freeA
   const templates = useMemo(() => [...userTemplates, ...FRAME_TEMPLATES], [userTemplates]);
 
   const persistTemplates = resources.saveUserTemplates;
-  // The editor's current look as a new template. `layers` are the STORED
-  // layers; pad/bg the canvas. Returns how many layers could not be kept.
-  async function saveTemplate(name, { layers, pad, bg, aspect = null, photo = null, mockup = null }) {
+  // What is on the artboard as it is seen, as a new template (doc/userTemplate.js): the
+  // edit's document and its layout with the colours the app gives (useEditDocument's),
+  // and what the layout measures text with (useLayoutEnv's). Returns how many layers
+  // could not be kept.
+  async function saveTemplate(name, { doc, layout, measure }) {
     if (!transformedPreview) return null;
-    // Layers are pinned to the edges of the canvas as laid out (a ratio
-    // widens the margins, a camera's body too); the template keeps the user's
-    // margins, ratio and camera.
-    const geom = outputGeometry({
-      fullW: transformedPreview.width || transformedPreview.naturalWidth,
-      fullH: transformedPreview.height || transformedPreview.naturalHeight,
-      crop: normalizedCrop, pad: effectiveCanvasPad({ pad, aspect, mockup }, transformedPreview, normalizedCrop),
-    });
-    // The photo's own camera is saved as "auto", so the template gives each
-    // photo its own camera; a camera picked by hand stays that camera.
-    const own = mockup && pickMockupId(labelledExif(exif, logos), { portrait: geom.contentH > geom.contentW * 1.02 });
-    const savedMockup = mockup ? { ...mockup, id: mockup.id === own ? "auto" : mockup.id } : null;
     const id = `${USER_TEMPLATE_PREFIX}${crypto.randomUUID()}`;
-    const { template, skipped } = templateFromLayers({ id, name, layers, geom, pad, bg, aspect, photo, mockup: savedMockup, measure: measureTextWidthDOM });
+    const { template, skipped } = userTemplateFromArtboard(doc, layout, { id, name, measure, exif: labelledExif(exif, logos) });
     await persistTemplates([template, ...userTemplates]);
     return { template, skipped };
   }

@@ -487,18 +487,18 @@ describe("what is placed while a change of the frame waits", () => {
 });
 
 describe("Save as template", () => {
-  // The template's elements, its wash on the photo too, and the user's own on the artboard.
-  it("is of the frame: what is not attached to the photo", async () => {
+  // What is kept of it, and how, is doc/userTemplate.js's: the hook gives it the artboard
+  // as it is seen, not the layers the tools have.
+  it("is of the edit's document as it is laid out, with what text is measured with there", async () => {
     await open({ template: "overlay-exif" });
-    const attached = createDefaultLayer({ id: "on it", text: "on it", x: 0.5, y: 0.5 });
-    edit.attach(attached).add(ownLogo());
+    edit.attach(createDefaultLayer({ id: "on it", text: "on it", x: 0.5, y: 0.5 })).add(ownLogo());
     const saveTemplate = vi.fn(async () => null);
     props.frameToolRef.current = { saveTemplate };
-    await show({ layersRef: { get current() { return [attached, ...edit.layers]; } } });
+    await show({ layersRef: { get current() { throw new Error("the layers are not what is saved"); } } });
     await act(() => hook.saveFrameTemplate("Mine"));
-    const [[name, { layers }]] = saveTemplate.mock.calls;
-    expect(name).toBe("Mine");
-    expect(layers).toEqual(edit.layers);
-    expect(layers.map(({ id }) => id)).toEqual(expect.arrayContaining(["frame/scrim", "cam"]));
+    expect(saveTemplate.mock.calls).toEqual([["Mine", { doc: edit.doc, layout: layout(), measure }]]);
+    const [[, given]] = saveTemplate.mock.calls;
+    expect(given.doc).toBe(edit.doc);
+    expect(given.layout).toBe(layout());
   });
 });

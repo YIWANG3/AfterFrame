@@ -3,8 +3,9 @@ import { FRAME_TEMPLATES } from "./frameTemplates";
 import tables from "./fixtures/frameTemplates.json";
 
 // Every template's elements by key, in order. A key is never renamed or given
-// to another element: what is kept by key (a layer's presetKey) would come
-// apart. Adding or taking one out is a new version of the template.
+// to another element: what is kept by key (an instance's overrides and hidden
+// ones, a v1 layer's presetKey) would come apart. Adding or taking one out is a
+// new version of the template.
 const KEYS = {
   "bar-id": ["model", "lens", "logo"],
   "bar-dark": ["model", "lens", "logo"],
