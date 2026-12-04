@@ -13,10 +13,12 @@ import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { docFromAgentRecipe } from "./agentRecipe";
 import { componentFromBuiltin, componentFromUserTemplate, componentId } from "./components";
+import { withColors } from "./frameColors";
 import { layoutKey, needsResources, resolveArtboard, resolveInstance } from "./layout";
 import { docFromLegacy } from "./legacy";
 import { legacyFromAttached } from "./legacyLayers";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
+import { sampledBoard } from "./sampledBoard";
 import {
   EXIF, LABEL, MOCKUP_CHOICES, SCREEN, SHAPES, differences, envOf, inR, logoOfNeed, measure, registry, s1Of, savedTemplate, stubbedDocument,
   todaysBuiltin, todaysUser, withMockup,
@@ -1276,6 +1278,7 @@ describe("a document that is sound", () => {
     renditions: { s1: { w: 4000, h: 6000 } },
     measure: (words, font) => measure(words, font) + 0 * `${font.weight} "${font.family}"`.length,
   });
+  const lit = { ...world, marginLight: ({ x, y, w, h }) => Math.min(1, Math.max(0, x + y + w + h)) };
 
   // Every member, at every place.
   function* changedOnce(value) {
@@ -1312,6 +1315,8 @@ describe("a document that is sound", () => {
       try {
         const layout = resolveArtboard(read, world);
         needsResources(read, world);
+        withColors(read, layout, lit);
+        sampledBoard(read, layout);
         if (validateDoc(read, { forWrite: true }).length) continue;
         written += 1;
         wrong.push(...unlaid(layout).map((key) => `${what}: ${key}`));
