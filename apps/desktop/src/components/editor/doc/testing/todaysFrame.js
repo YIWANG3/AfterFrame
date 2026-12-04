@@ -10,7 +10,7 @@ import { layerSize, sizeFieldsOf } from "../../layerSizeFields";
 import { isFrameLayer } from "../../layerStack";
 import { layerBoxes, readableLogoColor, readableTextColor } from "../../logoPlacement";
 import { releaseCanvasImage } from "../../render/canvasHelpers";
-import { buildLogoRegistry } from "../../render/frameLogos";
+import { buildLogoRegistry, logoHeightFactor } from "../../render/frameLogos";
 import { buildFrameLayers, collectLogoNeeds, geometry, onPhotoPixels } from "../../render/frameRender";
 import { withMockupFor } from "../../render/mockupRender";
 import { isPersonalLogoRef } from "../../render/personalLogos";
@@ -338,4 +338,37 @@ export function differences(actual, expected, path = "") {
     return [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((key) => differences(a[key], b[key], path ? `${path}.${key}` : key));
   }
   return Object.is(actual, expected) ? [] : [`${path}: ${JSON.stringify(actual)}, not ${JSON.stringify(expected)}`];
+}
+
+/**
+ * Where today's Frame panel put a camera logo given another picture (its brand's logo was
+ * changed): as heavy (heights scaled by logoHeightFactor of each shape, as templates size
+ * marks), holding the end nearer its side of the output, else its centre.
+ * @param {object} args
+ *   layer: the stored sticker layer; geom: outputGeometry() of the photo; aspect: the new
+ *   picture's width / height
+ * @returns {{ x: number, scale: number }} stored x and scale
+ */
+export function swapLogo({ layer, geom, aspect }) {
+  const g = geom;
+  const oldW = (layer.scale ?? 0.4) * g.fullW;
+  const oldAspect = layer.naturalWidth && layer.naturalHeight ? layer.naturalWidth / layer.naturalHeight : 1;
+  const height = (oldW / oldAspect) * (logoHeightFactor(aspect) / logoHeightFactor(oldAspect));
+  const width = height * aspect;
+  const cx = layer.x * g.fullW - g.cropX + g.left;
+  let nextCx = cx;
+  if (cx < g.outW * 0.4) nextCx = cx - oldW / 2 + width / 2;
+  else if (cx > g.outW * 0.6) nextCx = cx + oldW / 2 - width / 2;
+  return { x: (nextCx - g.left + g.cropX) / g.fullW, scale: width / g.fullW };
+}
+
+/** Stored layers with the fields `changes` (id → fields; null takes the layer out) gives
+ *  them, as today's Frame panel wrote todaysFrameColors' answer. */
+export function changeLayers(stored, changes) {
+  if (!stored.some(({ id }) => changes.has(id))) return stored;
+  return stored.flatMap((layer) => {
+    if (!changes.has(layer.id)) return [layer];
+    const fields = changes.get(layer.id);
+    return fields ? [{ ...layer, ...fields }] : [];
+  });
 }

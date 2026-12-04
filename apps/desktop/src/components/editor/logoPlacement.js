@@ -9,7 +9,7 @@
 // insets (0.05 of 1.5 × the short edge). Everything is in output pixels
 // (frameUserTemplates.outputGeometry).
 
-import { LOGO_SCALE, logoHeightFactor } from "./render/frameLogos";
+import { LOGO_SCALE } from "./render/frameLogos";
 import { parseCssColor } from "./render/canvasHelpers";
 
 const INSET = 0.075; // of the short edge: the built-in bars' 0.05 × 1.5
@@ -156,29 +156,6 @@ export function placeText({ geom, pad, widthAt, occupied = [], scale = 1 }) {
   const cy = band ? band.y + band.h / 2 : g.top + g.contentH - inset - height / 2;
   const spot = slide({ from: 1, left, right, cy, width, height, occupied, gap: GAP * g.short });
   return { ...spot, fontPx, region: edge || "photo" };
-}
-
-/**
- * A logo layer given another image (its brand's logo was changed): the same
- * visual weight (heights scaled by logoHeightFactor of each shape, as
- * templates size marks) and the same end held, the one nearer its side of
- * the output (a bar's left or right end), else its centre.
- * @param {object} args.layer  the STORED sticker layer
- * @param {object} args.geom   outputGeometry() of the photo being edited
- * @param {number} args.aspect the new image's width / height
- * @returns {{ x: number, scale: number }} stored x and scale
- */
-export function swapLogo({ layer, geom, aspect }) {
-  const g = geom;
-  const oldW = (layer.scale ?? 0.4) * g.fullW;
-  const oldAspect = layer.naturalWidth && layer.naturalHeight ? layer.naturalWidth / layer.naturalHeight : 1;
-  const height = (oldW / oldAspect) * (logoHeightFactor(aspect) / logoHeightFactor(oldAspect));
-  const width = height * aspect;
-  const cx = layer.x * g.fullW - g.cropX + g.left;
-  let nextCx = cx;
-  if (cx < g.outW * 0.4) nextCx = cx - oldW / 2 + width / 2;
-  else if (cx > g.outW * 0.6) nextCx = cx + oldW / 2 - width / 2;
-  return { x: (nextCx - g.left + g.cropX) / g.fullW, scale: width / g.fullW };
 }
 
 /** Where a spot of the output (px of `geom`, its centre and size) is on `plain`, the

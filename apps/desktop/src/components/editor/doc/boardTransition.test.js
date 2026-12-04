@@ -2,14 +2,13 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { docEquals } from "../../../../shared/editDocument.mjs";
 import { affine, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { outputGeometry } from "../frameUserTemplates";
-import { swapLogo } from "../logoPlacement";
 import { createDefaultLayer, createOverlayLayer } from "../textState";
 import { boardOf, patchBoard, patchPhoto, photoOf, removeNode, setBoardChildren, setNodeFields } from "./commands";
 import { applyTemplate, frameOf, placedOf, removeFrame, setMockup } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import { PHOTO_ID } from "./photoDoc";
 import { CANON, UNKNOWN_CAMERA, builtin, framed, openBoard, ownLogo, ownSticker, ownText, userTemplate } from "./testing/boardEdit";
-import { EXIF, stubbedDocument } from "./testing/todaysFrame";
+import { EXIF, stubbedDocument, swapLogo } from "./testing/todaysFrame";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
 afterAll(() => vi.unstubAllGlobals());

@@ -2,7 +2,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createGroup, createImageLayer, createInstance, createTextLayer, validateDoc } from "../../../../shared/editDocument.mjs";
 import { affine, stableHash } from "../../../../shared/editGeometry.mjs";
 import { FRAME_TEMPLATES } from "../frameTemplates";
-import { changeLayers } from "../layerEdits";
 import { bgUsesPhoto } from "../render/frameBackdrop";
 import { marginLightOn } from "../render/sampleBase";
 import { logoImage, logoNeed } from "./bindings";
@@ -12,7 +11,7 @@ import { resolveArtboard } from "./layout";
 import { fillFromLegacy, legacyFromDoc } from "./legacy";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
 import {
-  EXIF, SHAPES, differences, envOf, measure, s1Of, savedTemplate, stubbedDocument, todaysBuiltin, todaysFrameColors,
+  EXIF, SHAPES, changeLayers, differences, envOf, measure, s1Of, savedTemplate, stubbedDocument, todaysBuiltin, todaysFrameColors,
 } from "./testing/todaysFrame";
 import { userTemplateFromArtboard } from "./userTemplate";
 

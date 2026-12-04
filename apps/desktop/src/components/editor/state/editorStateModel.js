@@ -95,7 +95,7 @@ export function photoStyleEquals(a, b) {
 // emit their wash as an overlay layer and set scrim to null, so nothing in the
 // current app produces a non-null scrim. The plumbing (equals/clone/save) is
 // kept deliberately so any state that still carries one keeps rendering.
-export function scrimEquals(a, b) {
+function scrimEquals(a, b) {
   if (!a || !b) return (a ?? null) === (b ?? null);
   return a.mode === b.mode && a.color === b.color && a.opacity === b.opacity &&
     a.edge === b.edge && a.coverage === b.coverage &&
@@ -103,7 +103,7 @@ export function scrimEquals(a, b) {
     gradientEquals(a.gradient ?? null, b.gradient ?? null);
 }
 
-export function mockupEquals(a, b) {
+function mockupEquals(a, b) {
   if (!a || !b) return (a ?? null) === (b ?? null);
   return a.id === b.id && a.fit === b.fit && a.rotation === b.rotation &&
     (a.layout || "screen") === (b.layout || "screen") && !!a.reflection === !!b.reflection &&

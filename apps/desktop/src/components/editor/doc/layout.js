@@ -182,7 +182,7 @@ function layOut(board, layout, context) {
   const weightOf = (size) => logoHeightFactor(context.ratioOf(size));
 
   // A camera's logo, as the photo's camera has it: the same weight, whatever its
-  // shape (logoPlacement.swapLogo). Null when it has none.
+  // shape, as the Frame panel always kept it. Null when it has none.
   function withLogo(node) {
     if (node.source?.kind !== "brand-logo") return node;
     const sid = context.sidOf(node.source.bind);

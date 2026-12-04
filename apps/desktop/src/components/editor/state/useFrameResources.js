@@ -18,7 +18,7 @@ import { STICKER_DEADLINE_MS, loadSticker } from "../render/stickerPictures";
 
 // The choices a registry was read with (or a profile holds): logos per brand
 // and model, and the user's camera names.
-export const choicesOf = (p) => JSON.stringify([p?.brandLogos || {}, p?.cameraNames || {}]);
+const choicesOf = (p) => JSON.stringify([p?.brandLogos || {}, p?.cameraNames || {}]);
 
 // Canvas measureText silently substitutes a system fallback until the bundled
 // @font-face (Outfit, font-display: swap) has actually loaded. buildFrameLayers
