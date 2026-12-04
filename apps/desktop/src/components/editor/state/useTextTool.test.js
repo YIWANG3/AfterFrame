@@ -47,6 +47,8 @@ const copyLayers = (ids) => {
   if (chosen.length) copied = chosen;
 };
 const getCopiedLayers = () => copied;
+// Of which of it was on the artboard: none, unless a test says so.
+const getCopiedOnBoard = () => new Set();
 
 beforeEach(() => {
   layers = [];
@@ -55,7 +57,7 @@ beforeEach(() => {
   layersRef.current = layers;
   basis = { current: null };
   show(null);
-  host = hookHost(useTextTool, { layers, layersRef, commit, copyLayers, getCopiedLayers, displayBasisRef: basis });
+  host = hookHost(useTextTool, { layers, layersRef, commit, copyLayers, getCopiedLayers, getCopiedOnBoard, displayBasisRef: basis });
 });
 
 function add(text = "Hello") {
@@ -254,7 +256,7 @@ describe("a paste", () => {
     expect(options).toEqual({ onBoard: [pasted.id] });
   });
 
-  it("is on the photo where nothing says where it was", () => {
+  it("is on the photo where none of what was copied was on the artboard", () => {
     copy(add());
     paste();
     expect(options).toEqual({ onBoard: [] });

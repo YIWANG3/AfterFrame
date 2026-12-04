@@ -18,9 +18,11 @@ vi.mock("../../../api", () => {
     },
   } };
 });
+// The name the logos give the photo's camera (frameLogos.labelExif), if any.
+const labels = vi.hoisted(() => ({ camera: null }));
 vi.mock("../render/brandLogos", () => ({
   loadLogoRegistry: async () => ({ base: { byId: new Map(), match: {} }, registry: { byId: new Map(), match: {} }, svgs: {} }),
-  labelledExif: (exif) => exif,
+  labelledExif: (exif, logos) => (logos && labels.camera ? { ...exif, camera_label: labels.camera } : exif),
   prepareLogoNeed: async () => null,
   setBrandLogo: async () => {},
   subscribeBrandLogos: () => () => {},
@@ -43,10 +45,12 @@ vi.mock("../render/frameRender", async (original) => ({
 import { withColors } from "../doc/frameColors";
 import { resolveArtboard } from "../doc/layout";
 import { fillFromLegacy } from "../doc/legacy";
+import { setMockup } from "../doc/frameCommands";
 import { framed } from "../doc/testing/boardEdit";
 import { EXIF, envOf, measure } from "../doc/testing/todaysFrame";
 import { userTemplateFromArtboard } from "../doc/userTemplate";
 import { FRAME_TEMPLATES } from "../frameTemplates";
+import { GENERIC_MOCKUPS, MOCKUPS } from "../mockups";
 import { recorder } from "../render/testing/recordingContext";
 import { useFrameResources } from "./useFrameResources";
 import { useFrameTool } from "./useFrameTool";
@@ -87,6 +91,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   drawn.thumbs.length = 0;
   files.saved.length = 0;
+  labels.camera = null;
   plains = [];
   root = createRoot(stubDocument());
   props = {
@@ -187,6 +192,24 @@ describe("Save as template", () => {
     expect(template.layers.filter(({ type }) => type === "text").map(({ fillColor }) => fillColor)).toEqual(drawn);
     expect(files.saved).toEqual([[template]]);
     expect(tool.templates[0]).toEqual(template);
+  });
+
+  // The photo's EXIF names no camera there is a picture of; the name the logos give it does.
+  it("saves the photo's own camera, by the name the logos give it, as the next photo's own", async () => {
+    await show();
+    await later(300);
+    const camera = MOCKUPS.find(({ id }) => !Object.values(GENERIC_MOCKUPS).includes(id));
+    const edit = framed("camera-screen").run((doc) => setMockup(doc, { id: camera.id }));
+    const env = envOf(EXIF["Canon R5"]);
+    const shown = { doc: edit.doc, layout: resolveArtboard(edit.doc, env), measure };
+    const saved = async () => {
+      let made;
+      await act(async () => { made = await tool.saveTemplate("Mine", shown); });
+      return made.template.canvas.mockup.id;
+    };
+    expect(await saved()).toBe(camera.id);
+    labels.camera = camera.name;
+    expect(await saved()).toBe("auto");
   });
 
   it("is nothing without a picture", async () => {

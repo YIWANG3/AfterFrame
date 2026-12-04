@@ -24,8 +24,9 @@ function pastePositions(copied) {
 
 // `displayBasisRef`: { toDisplay, fromDisplay, contentCentre }, stored layers ⇄ the output on
 // screen, as of the last render (the editor derives it after this hook). `getCopiedOnBoard`:
-// the ids of the copied layers that were on the artboard (editHistory.copiedOnBoard).
-export function useTextTool({ layers, layersRef, commit, copyLayers, getCopiedLayers, getCopiedOnBoard = () => new Set(), displayBasisRef }) {
+// the ids of the copied layers that were on the artboard (editHistory.copiedOnBoard). It has
+// no default: without it every paste would land on the photo, and nothing would say so.
+export function useTextTool({ layers, layersRef, commit, copyLayers, getCopiedLayers, getCopiedOnBoard, displayBasisRef }) {
   const [selectedIds, setSelectedIds] = useState(new Set());
   // The stack can lose layers without going through deleteLayer — undo of an
   // add, a preset swap — and a selection pointing at a vanished id kept the

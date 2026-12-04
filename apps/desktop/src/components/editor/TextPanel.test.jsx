@@ -291,17 +291,30 @@ describe("what each tool lists", () => {
       const onOrder = vi.fn();
       const host = hookHost(LayerList, { layers: LAYERS.slice(2), selectedIds: new Set(), onSelect() {}, onOrder, onDelete() {}, canOrder: where.isPlaced });
       const row = (id) => elementsOf(host.tree).find((el) => el.props["data-layer-row"] === id).props;
-      const event = {
+      const event = () => ({
         dataTransfer: { setData() {} }, preventDefault: vi.fn(), clientY: 9,
         currentTarget: { getBoundingClientRect: () => ({ top: 0, height: 10 }) },
-      };
+      });
+      // The line a drop would go at.
+      const hasDropLine = () => elementsOf(host.tree).some((el) => String(el.props.className ?? "").includes("h-0.5"));
       expect(["frame/model", "frame/lens", "own"].map((id) => row(id).draggable)).toEqual([false, false, true]);
-      row("frame/model").onDragStart(event);
-      expect(event.preventDefault).toHaveBeenCalledTimes(1);
-      row("own").onDragStart(event);
-      row("frame/model").onDragOver(event);
+      const refused = event();
+      row("frame/model").onDragStart(refused);
+      expect(refused.preventDefault).toHaveBeenCalledTimes(1);
+      row("own").onDragStart(event());
+      // Over a template's row a drop is not taken (no preventDefault), and no line is drawn.
+      const overTemplate = event();
+      row("frame/model").onDragOver(overTemplate);
+      expect(overTemplate.preventDefault).not.toHaveBeenCalled();
       host.render();
-      row("frame/model").onDrop(event);
+      expect(hasDropLine()).toBe(false);
+      // Over one of the user's own it is, and the line is drawn.
+      const overOwn = event();
+      row("own").onDragOver(overOwn);
+      expect(overOwn.preventDefault).toHaveBeenCalledTimes(1);
+      host.render();
+      expect(hasDropLine()).toBe(true);
+      row("frame/model").onDrop(event());
       expect(onOrder).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();

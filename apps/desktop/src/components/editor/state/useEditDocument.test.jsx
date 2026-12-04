@@ -643,6 +643,19 @@ for (const strict of [false, true]) {
       run((h) => h.end());
       expect(editor.getCopiedLayers()).toEqual([{ ...TEXT[0], x: 0.3 }]);
     });
+
+    // Where a paste goes (useTextTool.pasteClipboard): where what it is a copy of was.
+    it("says which of what was copied was on the artboard", () => {
+      const own = createDefaultLayer({ id: "own", text: "own", x: 0.5, y: 0.5, fontSize: 40 });
+      run((h) => h.commitLayers(() => [...TEXT, own], { onBoard: ["own"] }));
+      expect(photoOf(editor.edit.doc).children.map(({ id }) => id)).toEqual([TEXT[0].id]);
+      editor.copyLayers(new Set(["own"]));
+      expect(editor.getCopiedOnBoard()).toEqual(new Set(["own"]));
+      editor.copyLayers(new Set([TEXT[0].id, "own"]));
+      expect(editor.getCopiedOnBoard()).toEqual(new Set(["own"]));
+      editor.copyLayers(new Set([TEXT[0].id]));
+      expect(editor.getCopiedOnBoard()).toEqual(new Set());
+    });
   });
 
   describe(`a change of the layers${strict ? " (StrictMode)" : ""}`, () => {
