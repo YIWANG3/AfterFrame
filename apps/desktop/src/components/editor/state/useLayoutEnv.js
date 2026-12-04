@@ -2,8 +2,9 @@
 // the layout of its frame, with the colours the app gives it (doc/frameColors.js). Laid
 // out while the editor is open, where the artboard has anything on it but the photo;
 // nothing of it is held once nothing is. The edit's history lays its document out with
-// the same env (useEditDocument). The test backdoor lays a template out on a document of
-// its own (tryOn) to hold it against the frame today's tools make.
+// the same env (useEditDocument), and that layout is the one waited for and read pixels
+// for here: the edit is laid out once. The test backdoor lays a template out on a
+// document of its own (tryOn) to hold it against the frame today's tools make.
 //
 // Nothing of it is in a document. The env's `version` goes up when anything of it would
 // answer otherwise (a picture came, the pixels under a frame's text were read, fonts
@@ -30,6 +31,8 @@ const SETTLE_LIMIT_MS = 10_000;
 
 const NOTHING = Promise.resolve();
 
+const layOutColoured = (doc, env) => withColors(doc, resolveArtboard(doc, env), env);
+
 // What to wait for until the logos read are the ones laid out; null when they are.
 const untilShown = (at, holdingRef) => (at.logos === at.resources.logos ? null : holdingRef.current ?? NOTHING);
 
@@ -48,6 +51,11 @@ function sidOf(doc) {
  *   blobs: the edit's blob store
  *   plain: usePlainPreview's; whenGraded: useLutTool's
  *   transformedPreview, normalizedCrop, freeAngle: the photo as it is turned, and the edit
+ *   envRef: { current }, set to `env` as soon as it is known in a render: the edit's
+ *     history lays its document out with it (useEditDocument)
+ *   layoutOf(doc): the history's layout of the edit's document, with its colours, without
+ *     what is attached to the photo (useEditDocument's `layout`). Without it, the edit is
+ *     laid out here
  * @returns {object}
  *   resources: useFrameResources's, for the Frame tool
  *   needed: something is laid out; doc, layout, missing: that, its layout (null when
@@ -61,6 +69,8 @@ function sidOf(doc) {
  *     took longer than `limit` ms, or it is not wanted any more
  *   prepare(make, { limit, isWanted }) → Promise<{ exif, pictures } | null>: until what a
  *     command makes of the edit can be drawn whole (prepare's own comment)
+ *   readPhoto({ limit, isWanted }) → Promise<boolean>: until the photo as it is seen is
+ *     read, for a background made from it that is about to be put on (readPhoto's comment)
  *   tryOn(make): for the tests, `make(doc, exif)` is laid out in place of the edit's
  *     document, a document made of it and the photo's EXIF; null, the edit's again. Until
  *     another photo is opened, or this one again
@@ -68,7 +78,7 @@ function sidOf(doc) {
  */
 export function useLayoutEnv({
   open, item, itemKey, active, doc, sourceImage, blobs = null, plain, whenGraded,
-  transformedPreview, normalizedCrop, freeAngle = 0,
+  transformedPreview, normalizedCrop, freeAngle = 0, envRef = null, layoutOf = null,
 }) {
   // Another photo, and the same one opened again: nothing is known of it. The editor
   // stays mounted while it is closed, so a time it is open is counted.
@@ -149,51 +159,60 @@ export function useLayoutEnv({
   // Rendered again with it only while something is laid out. Of the parts of this render,
   // so that nothing is laid out with those of the last.
   const env = useSyncExternalStore(store.subscribe, () => (needed ? store.envWith(parts) : null));
+  if (envRef) envRef.current = env;
   // Nor are they held once nothing is: they have the last photo's pictures.
   useEffect(() => {
     if (!needed) store.envWith({});
   }, [needed, store]);
 
   // ── The layout ─────────────────────────────────────────────────────────────
+  // The edit's is the history's, the same object over a drag of what is attached to the
+  // photo or of a LUT's slider. What it did without (doc/frameResources.js) is known of one
+  // laid out here only: settle() lays the edit out on the side for it.
   const made = useMemo(() => {
     if (!laid || !env) return null;
-    const { made: { raw, layout }, missing } = frame.during(() => {
-      const plainLayout = resolveArtboard(laid, env);
-      return { raw: plainLayout, layout: withColors(laid, plainLayout, env) };
-    });
-    return { raw, layout, missing };
-  }, [laid, env, frame]);
+    if (!trying && layoutOf) return { layout: layoutOf(laid), missing: null };
+    const { made: layout, missing } = frame.during(() => layOutColoured(laid, env));
+    return { layout, missing };
+  }, [laid, env, frame, trying, layoutOf]);
+  const layout = made?.layout ?? null;
 
   // What it needs and nobody has asked for yet (a font) is asked for.
   useEffect(() => {
-    if (made) frame.pending(needsResources(laid, env), made.missing);
+    if (made) frame.pending(needsResources(laid, env), made.missing ?? []);
   }, [frame, laid, env, made]);
 
   // The pixels under its text, read once the edit is still, of the photo as it is seen
-  // under its LUT: until that is, what was read last. Not of the colours given: they
-  // have no say in what is under them.
+  // under its LUT: until that is, what was read last. The colours given have no say in
+  // what is under them. What is drawn of the board is of the layout alone (the photo's
+  // style and what is visible are parts of it): it is not drawn again for a drag of what
+  // is attached to the photo.
   const { ready: plainReady, layoutKey: plainKey, layoutPlain } = plain;
+  const board = useMemo(() => layout && sampledBoard(laid, layout), [layout]); // eslint-disable-line react-hooks/exhaustive-deps
+  const cut = () => layoutPlain(transformedPreview, normalizedCrop, freeAngle);
   const sampledPhotoRef = useRef(null);
   useLayoutEffect(() => {
     if (sampledPhotoRef.current !== photoKey) {
       samples.clear();
       sampledPhotoRef.current = photoKey;
     }
-    if (!made) {
+    if (!layout) {
       samples.update(null);
       return;
     }
     if (!plainReady) return;
-    const board = sampledBoard(laid, made.raw);
-    samples.update(board && { board, photoKey: plainKey, cut: () => layoutPlain(transformedPreview, normalizedCrop, freeAngle) });
-  }, [samples, photoKey, laid, made, plainReady, plainKey, layoutPlain, transformedPreview, normalizedCrop, freeAngle]);
+    samples.update(board && { board, photoKey: plainKey, cut });
+  }, [samples, photoKey, layout, board, plainReady, plainKey, layoutPlain, transformedPreview, normalizedCrop, freeAngle]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => samples.clear(), [samples]);
 
   // The logos read again, laid out with once what the frame draws with them has come, or
-  // failed, or took as long as a save waits. A layout on the side, as prepare's.
+  // failed, or took as long as a save waits. A layout on the side, as prepare's. Each edit
+  // looks again, but the time is counted from the read: edits do not hold it off.
   const holdingRef = useRef(null);
+  const holdEndsRef = useRef(null); // { read, at }
   useEffect(() => {
     if (logos === read) return undefined;
+    if (holdEndsRef.current?.read !== read) holdEndsRef.current = { read, at: performance.now() + SETTLE_LIMIT_MS };
     let alive = true;
     const show = () => {
       if (alive) setShown((was) => (was.read === read ? { logos: read, read } : was));
@@ -206,10 +225,11 @@ export function useLayoutEnv({
     }
     const nextEnv = Object.freeze({ ...partsWith(read, exifAs), measure: store.env.measure, version: store.env.version });
     const left = () => {
-      const { missing } = frame.during(() => withColors(next, resolveArtboard(next, nextEnv), nextEnv));
+      const { missing } = frame.during(() => layOutColoured(next, nextEnv));
       return frame.pending(needsResources(next, nextEnv), missing);
     };
-    const holding = frame.ready(left, { limit: SETTLE_LIMIT_MS, isWanted: () => alive }).then(show);
+    const limit = Math.max(0, holdEndsRef.current.at - performance.now());
+    const holding = frame.ready(left, { limit, isWanted: () => alive }).then(show);
     holdingRef.current = holding;
     return () => {
       alive = false;
@@ -220,7 +240,7 @@ export function useLayoutEnv({
   // ── Waiting for it ─────────────────────────────────────────────────────────
   const committed = useRef(null);
   useLayoutEffect(() => {
-    committed.current = { laid, env, made, resources, plainReady, whenGraded, labelled, parts, logos };
+    committed.current = { laid, env, made, resources, plainReady, plainKey, cut, whenGraded, labelled, parts, logos };
   });
 
   const settle = useCallback(async ({ limit = SETTLE_LIMIT_MS, isWanted = () => true } = {}) => {
@@ -235,7 +255,9 @@ export function useLayoutEnv({
       const holding = untilShown(now, holdingRef);
       if (holding) waits.push(holding);
       // What it needs, and what came of it rendered: looked at again as soon as any came.
-      const left = now.resources.frame.pending(needsResources(now.laid, now.env), now.made.missing);
+      const { frame: had } = now.resources;
+      const missing = now.made.missing ?? had.during(() => layOutColoured(now.laid, now.env)).missing;
+      const left = had.pending(needsResources(now.laid, now.env), missing);
       if (left.length) waits.push(Promise.race(left.map(({ settling }) => settling)));
       if (now.resources.frame.isTelling() || now.env !== store.env) waits.push(NOTHING);
       if (typeof document !== "undefined" && document.fonts?.status === "loading") waits.push(document.fonts.ready);
@@ -254,6 +276,38 @@ export function useLayoutEnv({
       await nextTask();
     }
   }, [samples, store]);
+
+  // Until the photo as it is seen, under its LUT, is read: true; false when that took
+  // longer than until `deadline`, or it is not wanted any more.
+  const readPhotoBy = useCallback(async (deadline, isWanted) => {
+    for (;;) {
+      if (!isWanted()) return false;
+      const now = committed.current;
+      if (now.plainReady) break;
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) return false;
+      let timer;
+      await Promise.race([now.whenGraded(), new Promise((resolve) => { timer = setTimeout(resolve, remaining); })]);
+      clearTimeout(timer);
+      await nextTask();
+    }
+    const { plainKey: photoKey, cut: cutNow } = committed.current;
+    await samples.readPhoto({ photoKey, cut: cutNow });
+    return isWanted();
+  }, [samples]);
+
+  /**
+   * Until the photo as it is seen is read, for a background made from it that is about to
+   * be put on: the first layout on it has the colours of the frame's text and logos, as
+   * the Frame panel always gave them before it made the change. Nothing where nothing is
+   * laid out.
+   * @param {object} options  limit (ms), isWanted, as prepare's
+   * @returns {Promise<boolean>} false when it is not wanted any more, or took too long
+   */
+  const readPhoto = useCallback(async ({ limit = SETTLE_LIMIT_MS, isWanted = () => true } = {}) => {
+    if (!committed.current?.laid) return isWanted();
+    return readPhotoBy(performance.now() + limit, isWanted);
+  }, [readPhotoBy]);
 
   /**
    * Until what a command makes of the edit can be drawn whole, as a template always was
@@ -302,14 +356,18 @@ export function useLayoutEnv({
         return image;
       },
     });
+    // On a background made from the photo, the photo is read first: the frame's colours,
+    // and the logos it asks for in them, are of it from the first layout on.
+    const { made: drawn } = had.during(() => sampledBoard(doc, resolveArtboard(doc, laidWith)));
+    if (drawn?.reads.photo) await readPhotoBy(deadline, isWanted);
     // With a logo there, the layout can come to need it in another colour.
     const left = () => {
-      const { missing } = had.during(() => withColors(doc, resolveArtboard(doc, laidWith), laidWith));
+      const { missing } = had.during(() => layOutColoured(doc, laidWith));
       return had.pending(needsResources(doc, laidWith), missing);
     };
     await had.ready(left, { limit: Math.max(0, deadline - performance.now()), isWanted });
     return isWanted() ? { exif, pictures } : null;
-  }, [store]);
+  }, [store, readPhotoBy]);
 
   const tryOn = useCallback((make) => setTried(make ? { make, visit } : null), [visit]);
 
@@ -317,7 +375,7 @@ export function useLayoutEnv({
     resources,
     needed,
     doc: laid,
-    layout: made?.layout ?? null,
+    layout,
     missing: made?.missing ?? null,
     env,
     version: store.env.version,
@@ -325,6 +383,7 @@ export function useLayoutEnv({
     measured: () => store.measured,
     settle,
     prepare,
+    readPhoto,
     tryOn,
     tried: trying?.make ?? null,
   };

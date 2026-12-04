@@ -345,9 +345,15 @@ export default function EditorOverlay({
   // A canvas setting (the background, the ratio) in turn with the frame's changes that
   // wait: one asked for before it does not land on it. `patchOf` gives the change of the
   // canvas there is when it is made. The frame is laid out again on it, in colours that
-  // read on it, and that is no part of the step.
+  // read on it, and that is no part of the step. On a background made from the photo,
+  // once the photo as it is seen is read: those colours are there from the first frame.
   function recordCanvasInTurn(patchOf) {
-    return frameTurns.take(() => {
+    return frameTurns.take(async (dropped) => {
+      const { canvas } = editorStateRef.current;
+      if (bgUsesPhoto({ ...canvas, ...patchOf(canvas) }.bg)) {
+        await layoutEnv.readPhoto({ isWanted: () => !dropped() });
+        if (dropped()) return;
+      }
       bgLiveRef.current = false;
       recordCanvas(patchOf(editorStateRef.current.canvas));
     });
@@ -818,13 +824,14 @@ export default function EditorOverlay({
     setSplitDirSeen(dir);
   }
 
-  // What a frame is made with (the EXIF, the profile, the logos …), and the layout of
-  // the document's frame with it. The history lays the edit out with the same env.
+  // What a frame is made with (the EXIF, the profile, the logos …). The history lays the
+  // edit out with it (layoutEnvRef, set as soon as it is known), once: that layout is the
+  // one waited for and read pixels for.
   const layoutEnv = useLayoutEnv({
     open, item, itemKey, active: tool === "frame", doc: edit.doc, sourceImage, blobs,
     plain, whenGraded: lutTool.whenGraded, transformedPreview, normalizedCrop, freeAngle,
+    envRef: layoutEnvRef, layoutOf: edit.transition.layoutOf,
   });
-  layoutEnvRef.current = layoutEnv.env;
   layoutSettleRef.current = layoutEnv.settle;
 
   // The Frame tool's templates, their thumbnails on this photo and the camera's logos.

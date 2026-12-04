@@ -502,6 +502,44 @@ describe("the pixels", () => {
   });
 });
 
+// A background made from the photo, about to be laid out: its margins are coloured for it
+// from the first layout on.
+describe("the photo read before it is asked for", () => {
+  const BLUR_DOC = () => framed(template("bar-id"), SIZE, { bg: BLUR });
+  it("is what a margin made from it is told by, and is not read again for that margin", async () => {
+    const s = store();
+    s.update(overlay());
+    await s.later(0);
+    s.light = 0.8;
+    await s.base.readPhoto({ photoKey: "p1", cut: s.cut });
+    expect([s.copied, s.changes]).toEqual([[[1500, 1000], [1500, 1000]], 2]);
+    const doc = BLUR_DOC();
+    const layout = resolveArtboard(doc, env);
+    expect(s.base.marginLight(RECT, { fill: doc.artboards[0].fill, layout })).toBeCloseTo(0.8 * 0.94, 9);
+    // The margin laid out on it asks for nothing more.
+    s.update(sampledBoard(doc, layout));
+    expect(s.base.isBehind()).toBe(false);
+    await s.later(1000);
+    expect(s.copied.length).toBe(2);
+    // Nor is it read again for the same photo.
+    await s.base.readPhoto({ photoKey: "p1", cut: s.cut });
+    expect(s.copied.length).toBe(2);
+  });
+
+  it("is let go of where another photo is open by the time it is read", async () => {
+    const s = store();
+    let go;
+    s.hold = new Promise((resolve) => { go = resolve; });
+    const reading = s.base.readPhoto({ photoKey: "p1", cut: s.cut });
+    await s.later(0);
+    s.base.clear();
+    go();
+    await reading;
+    const doc = BLUR_DOC();
+    expect([s.base.marginLight(RECT, { fill: doc.artboards[0].fill, layout: resolveArtboard(doc, env) }), s.changes, s.last.width]).toEqual([null, 0, 0]);
+  });
+});
+
 describe("what waits for them", () => {
   it("has them read at once", async () => {
     const s = store();

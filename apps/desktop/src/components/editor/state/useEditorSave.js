@@ -36,6 +36,8 @@ const previewsOf = (record) => [
 
 // How long a save waits for what the edit is drawn with: a logo, a font, the EXIF.
 const SETTLE_LIMIT_MS = 10_000;
+// How soon a save that waits lets go once another photo is open.
+const LEFT_POLL_MS = 100;
 
 // The Mac's dialogs may answer in other code points than the name was read in.
 const sameFile = (a, b) => a === b || (api.platform === "darwin" && a.normalize("NFC") === b.normalize("NFC"));
@@ -67,10 +69,23 @@ export function useEditorSave({
   }
 
   // Until what the edit of the photo `on` is drawn with has come, or failed: then true.
-  // False when another photo is open by then, or it took too long, which is said.
+  // False when another photo is open by then, or it took too long, which is said. settle()
+  // looks at isWanted only when something it waits for comes: another photo ends the wait
+  // here at once, or a save on it would be dropped as one at a time with this one.
   async function ready(on) {
     const wait = settleRef.current;
-    const settled = !wait || await wait({ limit: SETTLE_LIMIT_MS, isWanted: () => original.isOpen(on) });
+    let poll;
+    const left = new Promise((resolve) => {
+      poll = setInterval(() => {
+        if (!original.isOpen(on)) resolve(false);
+      }, LEFT_POLL_MS);
+    });
+    let settled;
+    try {
+      settled = !wait || await Promise.race([wait({ limit: SETTLE_LIMIT_MS, isWanted: () => original.isOpen(on) }), left]);
+    } finally {
+      clearInterval(poll);
+    }
     if (!original.isOpen(on)) return false;
     if (!settled) say(t("overlay.saveNotReady"));
     return settled;
@@ -115,10 +130,17 @@ export function useEditorSave({
 
   async function overwrite() {
     // The photo it was pressed on. Whether there is anything new to write is told once
-    // what is drawn has come: a logo on its way is no change, nor its absence one.
+    // what is drawn has come: a logo on its way is no change, nor its absence one. The
+    // wait shows as the save it is for, as Save As's does.
     const pressed = original.stay;
-    if (!(await ready(pressed))) return;
-    if (!isNew(buildArgsRef.current(saveBasePath), pressed)) return;
+    setSaving("overwrite");
+    let worth;
+    try {
+      worth = (await ready(pressed)) && isNew(buildArgsRef.current(saveBasePath), pressed);
+    } finally {
+      setSaving(null);
+    }
+    if (!worth) return;
     if (!pressed.written) {
       const agreed = await confirm({
         title: t("overlay.overwriteConfirmTitle", { name: fileName(saveBasePath) }),
@@ -129,12 +151,12 @@ export function useEditorSave({
       });
       if (!agreed) return;
     }
-    // Closed while it asked, or on another photo: nothing of it goes over this one. What
-    // was edited meanwhile is waited for too.
-    if (!(await ready(pressed))) return;
-    const args = buildArgsRef.current(saveBasePath);
-    const output = outputOf(args);
     await save("overwrite", async () => {
+      // Closed while it asked, or on another photo: nothing of it goes over this one. What
+      // was edited meanwhile is waited for too.
+      if (!(await ready(pressed))) return;
+      const args = buildArgsRef.current(saveBasePath);
+      const output = outputOf(args);
       const saved = await original.overwrite(pressed, saveBasePath, sourceVersion, (held) => saveEditedImage({
         ...args, sourcePath: held.path, overwriteId: held.id, downsampledLabel: t("overlay.overwriteTooLarge"),
         // Every edit undone: the file as it was, not another encoding of it.

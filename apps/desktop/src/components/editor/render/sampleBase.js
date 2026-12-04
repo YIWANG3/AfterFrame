@@ -204,6 +204,25 @@ export function createSampleBase({ onChange = () => {} } = {}) {
     async settle() {
       while (isBehind()) await begin();
     },
+    /**
+     * The photo as it is seen (`photoKey`, `cut` as update's), read at once where it is not
+     * yet, whoever asks for it now: for a background made from it that is about to be laid
+     * out, whose first layout is then coloured for it.
+     */
+    async readPhoto({ photoKey, cut }) {
+      if (read.photo?.key === photoKey) return;
+      const born = life;
+      const photo = attempt(cut);
+      const found = { key: photoKey, canvas: await copyOf(photo) };
+      releaseCanvasImage(photo);
+      if (born !== life || read.photo?.key === photoKey) {
+        releaseCanvasImage(found.canvas);
+        return;
+      }
+      releaseCanvasImage(read.photo?.canvas);
+      read.photo = found;
+      onChange();
+    },
     /** How light the artboard is in a rectangle { x, y, w, h } of it (R). */
     sampleBase({ x, y, w, h }) {
       const { canvas, k } = read.picture ?? {};

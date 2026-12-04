@@ -499,6 +499,40 @@ describe("a save waits for what the edit is drawn with", () => {
     expect([saveEditedImage.mock.calls, confirm.mock.calls, pushToast.mock.calls]).toEqual([[], [], []]);
   });
 
+  it("shows Overwrite saving while it waits, before it asks and after", async () => {
+    const host = mount({ layers: [layer("one")], settle });
+    const pressed = host.result.handleOverwrite();
+    await settled();
+    expect([host.result.saving, confirm.mock.calls.length]).toEqual(["overwrite", 0]);
+    await end();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(host.result.saving).toBe("overwrite"); // the wait after the question
+    await end();
+    await pressed;
+    expect([host.result.saving, saveEditedImage.mock.calls.length]).toEqual([null, 1]);
+  });
+
+  // Not once what it waits for comes, which may be long after.
+  it.each([["Save As", "handleSaveAs"], ["Overwrite", "handleOverwrite"]])("%s on one photo lets go once another is open: a save there is made", async (_what, press) => {
+    const host = mount({ layers: [layer("one")], settle });
+    const first = host.result[press]();
+    await settled();
+    host.render({ item: { ...photo, asset_id: "b", image_path: "/photos/b.jpg" }, layers: [layer("b")] });
+    await new Promise((resolve) => { setTimeout(resolve, 150); });
+    await first;
+    expect(host.result.saving).toBe(null);
+    const second = host.result[press]();
+    await settled();
+    expect(waits).toHaveLength(2);
+    for (const wait of waits.splice(1)) wait.end();
+    await settled();
+    // Overwrite asks, and waits again once agreed to.
+    for (const wait of waits.splice(1)) wait.end();
+    await second;
+    expect(saveEditedImage.mock.calls.map(([args]) => args.savePath)).toEqual([press === "handleSaveAs" ? "/out/copy.jpg" : "/photos/b.jpg"]);
+    waits.shift().end();
+  });
+
   it("writes what there is where something failed to come: settled is settled", async () => {
     const host = mount({ layers: [layer("without its logo")], settle: async () => true });
     await host.result.handleOverwrite();
