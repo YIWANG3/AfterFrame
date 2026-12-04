@@ -85,7 +85,6 @@ import {
   canvasActive,
   canvasMockupAsset,
   canvasShapeEquals,
-  displayScale,
   effectiveCanvasPad,
   getContentDims,
   hasPad,
@@ -93,6 +92,7 @@ import {
   layersFromDisplay,
   IDENTITY_VIEW_TRANSFORM,
   padEquals,
+  styleBasisOf,
 } from "./editor/imageMath";
 
 const SPLIT_DIR_PREF = "split.outputDir";
@@ -1502,7 +1502,7 @@ export default function EditorOverlay({
                   : 0}
                 onCanvasMockup={changeMockup}
                 mockupMissing={frameTool.mockupMissing}
-                styleBasis={displayScale(transformedPreview, normalizedCrop, layoutPad)}
+                styleBasis={styleBasisOf(transformedPreview, normalizedCrop, layoutPad)}
               />
             ) : tool === "split" ? (
               <SplitPanel

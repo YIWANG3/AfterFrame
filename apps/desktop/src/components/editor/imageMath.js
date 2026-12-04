@@ -332,6 +332,14 @@ export function displayScale(transformedPreview, crop, pad) {
   return basisWidth(transformedPreview, STORAGE_BASIS.crop, STORAGE_BASIS.pad) / basisWidth(transformedPreview, crop, pad);
 }
 
+// All that the sizes the panels show depend on, to tell one that was changed from the
+// same one in other numbers: the scale, and the photo's own size, which way up it is.
+export function styleBasisOf(transformedPreview, crop, pad) {
+  if (!transformedPreview) return "";
+  const { width, height } = transformedPreview;
+  return [width, height, displayScale(transformedPreview, crop, pad)].join();
+}
+
 // STORAGE (full-photo) → the live display basis (the output: the crop, plus the
 // margins). For TextCanvas / TextPanel.
 export function layersToDisplay(layers, transformedPreview, crop, pad) {

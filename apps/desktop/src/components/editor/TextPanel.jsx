@@ -127,8 +127,8 @@ export default function TextPanel({
   mockupRotation = 0,
   mockupMissing = null,
   onCanvasMockup,
-  // What the sizes on this panel are shown against (imageMath.displayScale).
-  styleBasis = 1,
+  // What the sizes on this panel are shown against (imageMath.styleBasisOf).
+  styleBasis = "",
 }) {
   const { t } = useTranslation("editor");
   const frameMode = mode === "frame";

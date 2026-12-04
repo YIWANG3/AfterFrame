@@ -3,7 +3,7 @@ import { createCenteredCrop } from "./cropMath";
 import {
   aspectRatioOf, CANVAS_ASPECTS, canvasShapeEquals, displayScale, fitViewTransformToStage,
   getBasePlacement, getContentDims, getNormalizedCrop, getOutputDimensions, getStageBounds, IDENTITY_VIEW_TRANSFORM,
-  layersFromDisplay, layersToDisplay, outputShapeEquals, padEquals, resolveCanvasPad, transformOutputView,
+  layersFromDisplay, layersToDisplay, outputShapeEquals, padEquals, resolveCanvasPad, styleBasisOf, transformOutputView,
 } from "./imageMath";
 import { LAYER_SIZE_FIELDS } from "./layerSizeFields";
 import { contentRect } from "./render/renderContent";
@@ -99,6 +99,23 @@ describe("a layer's sizes against the output it is laid out on", () => {
     expect(displayScale(preview, crop, pad)).toBeCloseTo(K, 9);
     expect(displayScale(preview, { x: 0, y: 0, width: 0.5, height: 1 }, null)).toBe(2);
     expect(displayScale(null, crop, pad)).toBe(1);
+  });
+
+  it("styleBasisOf is another wherever a layer of one size can be shown at another", () => {
+    const half = { x: 0, y: 0, width: 0.5, height: 1 };
+    const basis = styleBasisOf(preview, half, pad);
+    expect(styleBasisOf({ ...preview }, { ...half, x: 0.3 }, { ...pad })).toBe(basis); // panned
+    // Cropped, with a margin at the side, turned, and in another rendition of another shape.
+    const others = [
+      [preview, crop, pad], [preview, half, null], [preview, null, null], [{ width: 1000, height: 2000 }, half, null],
+      [{ width: 2000, height: 1500 }, half, null], [{ width: 3000, height: 1000 }, half, null],
+    ].map((of) => styleBasisOf(...of));
+    expect(new Set([basis, ...others]).size).toBe(1 + others.length);
+    // The whole of a photo that is turned has the same scale, and its layers other numbers.
+    const turned = { width: 1000, height: 2000 };
+    expect(displayScale(turned, null, null)).toBe(displayScale(preview, null, null));
+    expect(styleBasisOf(turned, null, null)).not.toBe(styleBasisOf(preview, null, null));
+    expect(styleBasisOf(null, crop, pad)).toBe("");
   });
 
   it("a layer without a glow radius gets the one it is drawn with", () => {
