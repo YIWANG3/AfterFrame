@@ -275,8 +275,18 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     /** The template taken away, with its margins and background. What the user put on
      *  the artboard stays. */
     removeFrame: () => command((doc) => removeFrame(doc, { keepPlaced: true })),
-    /** Another camera around the photo, or another way it is held (frameCommands.setMockup). */
-    setMockup: (patch, { exif = exifOf() } = {}) => command((doc) => setMockup(doc, patch, { exif })),
+    /** Another camera around the photo, or another way it is held (frameCommands.setMockup).
+     *  `live`: what a slider shows on its way (the display's corners, the exposure), no step:
+     *  its release is, or whatever is done next. */
+    setMockup(patch, { exif = exifOf(), live: onItsWay = false } = {}) {
+      const make = (doc) => setMockup(doc, patch, { exif });
+      if (!onItsWay) {
+        command(make);
+        return;
+      }
+      stashView();
+      setLive(make(live.doc));
+    },
     /** Where everything on a document's artboard is (boardTransition.layoutOf). */
     layoutOf: (doc) => transition.layoutOf(doc),
     /** The text panel's Reset: nothing is on the photo, as one step. The frame's layers

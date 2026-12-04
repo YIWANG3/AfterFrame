@@ -250,6 +250,12 @@ function operations(chance, plain) {
       const patch = pick([{ id: pick(MOCKUPS).id }, { fit: pick(["fill", "contain"]) }, { rotation: pick([0, 90, "auto"]) }, { layout: pick(["screen", "stack"]) }]);
       both((h) => h.setMockup(patch));
     },
+    // A slider of the camera's, on its way or let go of.
+    cameraSlider() {
+      const patch = pick([{ radius: pick([0, 12, 40, 100]) }, { exposure: pick([-100, -30, 0, 55]) }]);
+      const live = chance.random() < 0.7;
+      both((h) => h.setMockup(patch, { live }));
+    },
     // Another env: a picture or the EXIF came, a font loaded, or nothing is laid out.
     surroundings() {
       const { edit, history, historyIndex } = editor;
@@ -343,7 +349,7 @@ describe("the history, step by step as it is without React", () => {
 
 // What the Frame tool does besides, and what it is laid out with. Shorter: each step lays
 // a frame out.
-const FRAMED = [...USUAL, "template", "template", "noTemplate", "camera", "surroundings", "surroundings"];
+const FRAMED = [...USUAL, "template", "template", "noTemplate", "camera", "cameraSlider", "surroundings", "surroundings"];
 const FRAMED_STEPS = 150;
 const CAMERA = componentFromBuiltin({ id: "camera-screen" });
 
@@ -588,7 +594,8 @@ for (const strict of [false, true]) {
       expect([editor.editorState, editor.layers, editor.historyIndex]).toEqual([ANGLED, TEXT, 2]);
       expect(editor.history).toBe(editor.historyRef.current);
       expect(editor.edit).toBe(editor.editRef.current);
-      expect(refs).toHaveLength(9);
+      expect(editor.layoutRef.current).toEqual(editor.layout);
+      expect(refs).toHaveLength(10);
       for (const key of refs) expect(editor[key]).toBe(before[key]);
     });
 

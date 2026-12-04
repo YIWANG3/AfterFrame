@@ -11,6 +11,7 @@ import { resolveTokens } from "../render/frameRender";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { boardOf, featherOf, patchPhoto, photoOf } from "./commands";
 import { componentFromBuiltin } from "./components";
+import { frameOf } from "./frameCommands";
 import { createEditHistory, sameView } from "./editHistory";
 import { docFromLegacy, legacyFromDoc } from "./legacy";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
@@ -903,6 +904,32 @@ describe("the crop tool's zoom", () => {
     h.commitCurrent();
     h.undo();
     expect([h.state, view]).toEqual([ANGLED, { zoom: 2 }]);
+  });
+});
+
+describe("a camera's slider", () => {
+  const camera = () => frameOf(h.live.doc).params.mockup;
+
+  it("shows the camera on its way, and is one step at its release", () => {
+    h.applyTemplate(builtin("camera-screen"), { exif: EXIF["Canon R5"] });
+    const [at, was] = [h.index, camera()];
+    for (const radius of [4, 9, 13]) h.setMockup({ radius }, { live: true });
+    expect([h.index, camera().radius, camera().id]).toEqual([at, 13, was.id]);
+    h.setMockup({ radius: 13 });
+    expect(h.index).toBe(at + 1);
+    h.undo();
+    expect(camera()).toEqual(was);
+  });
+
+  it("on its way is a step of its own once something else is done", () => {
+    h.applyTemplate(builtin("camera-screen"), { exif: EXIF["Canon R5"] });
+    const at = h.index;
+    h.setMockup({ exposure: 40 }, { live: true });
+    h.commitCurrent();
+    h.setMockup({ reflection: !camera().reflection });
+    expect(h.index).toBe(at + 2);
+    h.undo();
+    expect(camera()).toMatchObject({ exposure: 40 });
   });
 });
 
