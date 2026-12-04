@@ -3,6 +3,8 @@
 // actual output pixels/dimensions (sharp-decoded from disk).
 
 const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, mcpCall, callToolOk, waitForMcp, galleryCards } = require("./helpers/app");
 
@@ -14,9 +16,237 @@ async function imageMeta(filePath) {
 
 let ctx;
 let photoIds; // stable id set from the seeded catalog
+let tmp; // the photos made for the pixel tests
+
+// ── Where things are in the saved file ───────────────────────────────────────
+// The pixel tests below look at what a render puts where: an edit's crop, margins,
+// caption and scrim, and a frame's text. Their photos are made here, so every pixel of
+// one is known, and where things have to be is worked out from the request and the
+// photo's size, as render/saveImage.js and render/frameRender.js lay them out today. A
+// guard for the render plan (R2 in docs/edit-document.md) and for frames laid out by the
+// document (D4): neither is to move them. Of a text nothing is asked but where the app's
+// own fonts have its letters, so it holds on macOS and Windows alike.
+
+// Both ways up: an edit's text is sized by the photo's width and its margins by the
+// crop's short edge, and a frame is measured by the photo's short edge; the height of
+// one and the width of the other. An edit's photo is big enough for its caption's strokes
+// to cover whole pixels across and down; a frame's comes to a canvas of whole pixels,
+// with no half pixel to round. The tall portrait's square canvas is 2183 wide against a
+// unit of 1500, so text sized by the canvas's width (as frameTemplates.js's header says)
+// would be off by far more than a rasteriser rounds; the 3:2 landscape's canvas is as
+// wide as the unit, so it cannot tell the two apart.
+const SHAPES = { landscape: { width: 2250, height: 1500 }, portrait: { width: 1500, height: 2250 } };
+const FRAME_SHAPES = { landscape: { width: 1500, height: 1000 }, portrait: { width: 1000, height: 2000 } };
+const WHITE = [255, 255, 255];
+
+// 100 px cells, each its own colour, every channel 150 to 245: a crop a pixel off shows
+// at the cells' edges, and one whole cells off in their colours. Nothing of the photo is
+// white, as the margins are, or as dark as the caption.
+const CELL = 100;
+function gridPixel(x, y) {
+  const column = Math.floor(x / CELL);
+  const row = Math.floor(y / CELL);
+  return [150 + ((column * 37) % 96), 150 + ((row * 53) % 96), 150 + (((column + row) * 29) % 96)];
+}
+
+// The photo in the catalog, as MCP finds it: its asset id. With `camera`, once the
+// catalog has read the camera from it.
+async function catalogued(file, { camera = false } = {}) {
+  await ctx.window.evaluate((p) => window.mediaWorkspace.quickRegister(p, null), file);
+  let detail = null;
+  await expect.poll(async () => {
+    detail = await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), file);
+    return !!detail?.asset_id && (!camera || !!detail.image_metadata?.camera_model);
+  }, { timeout: 20_000 }).toBe(true);
+  return detail.asset_id;
+}
+
+// The grid as a PNG, which loses nothing. Once for each shape: a second file of the same
+// pixels would be a duplicate of the first in the catalog.
+const grids = {};
+function gridPhoto(shape) {
+  grids[shape] ??= (async () => {
+    const sharp = require("sharp");
+    const { width, height } = SHAPES[shape];
+    const pixels = Buffer.alloc(width * height * 3);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) pixels.set(gridPixel(x, y), (y * width + x) * 3);
+    }
+    const file = path.join(tmp, `grid-${shape}.png`);
+    await sharp(pixels, { raw: { width, height, channels: 3 } }).png().toFile(file);
+    return catalogued(file);
+  })();
+  return grids[shape];
+}
+
+// A flat grey photo taken with a camera, as e2e/139 has it, which names no lens.
+async function cameraPhoto(shape) {
+  const sharp = require("sharp");
+  const { width, height } = FRAME_SHAPES[shape];
+  const file = path.join(tmp, `camera-${shape}.jpg`);
+  await sharp({ create: { width, height, channels: 3, background: { r: 128, g: 128, b: 128 } } })
+    .withExif({ IFD0: { Make: "Canon", Model: "Canon EOS R6m2" } })
+    .jpeg({ quality: 95 })
+    .toFile(file);
+  return catalogued(file, { camera: true });
+}
+
+// A saved file's pixels: at(x, y) => [r, g, b].
+async function pixelsOf(file) {
+  const sharp = require("sharp");
+  const { data, info } = await sharp(file).removeAlpha().toColourspace("srgb").raw().toBuffer({ resolveWithObject: true });
+  const at = (x, y) => {
+    const i = (y * info.width + x) * info.channels;
+    return [data[i], data[i + 1], data[i + 2]];
+  };
+  return { width: info.width, height: info.height, at };
+}
+
+// The box of the pixels of `area` that `is` takes, the lightest of them, and the
+// commonest: a text's colour where its letters cover whole pixels.
+function boxOf({ at }, area, is) {
+  const box = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity, lightest: null, commonest: null };
+  const counts = new Map();
+  let most = 0;
+  for (let y = area.top; y < area.bottom; y++) {
+    for (let x = area.left; x < area.right; x++) {
+      const pixel = at(x, y);
+      if (!is(pixel)) continue;
+      box.left = Math.min(box.left, x);
+      box.top = Math.min(box.top, y);
+      box.right = Math.max(box.right, x + 1);
+      box.bottom = Math.max(box.bottom, y + 1);
+      if (!box.lightest || pixel[0] + pixel[1] + pixel[2] > box.lightest[0] + box.lightest[1] + box.lightest[2]) box.lightest = pixel;
+      const key = pixel.join();
+      const count = (counts.get(key) || 0) + 1;
+      counts.set(key, count);
+      if (count > most) {
+        most = count;
+        box.commonest = pixel;
+      }
+    }
+  }
+  return box;
+}
+
+const grown = (box, by) => ({ left: box.left - by, top: box.top - by, right: box.right + by, bottom: box.bottom + by });
+
+// The first few pixels of `area`, but for those in `skip`, more than `levels` from
+// `expected(x, y)`.
+function offPixels({ at }, area, expected, { levels = 0, skip = null } = {}) {
+  const off = [];
+  for (let y = area.top; y < area.bottom && off.length < 5; y++) {
+    for (let x = area.left; x < area.right && off.length < 5; x++) {
+      if (skip && x >= skip.left && x < skip.right && y >= skip.top && y < skip.bottom) continue;
+      const pixel = at(x, y);
+      const want = expected(x, y);
+      if (pixel.some((v, i) => Math.abs(v - want[i]) > levels)) off.push(`${x}, ${y}: ${pixel}, not ${want.map((v) => +v.toFixed(1))}`);
+    }
+  }
+  return off;
+}
+
+// The margins of a file around `photo`, each side.
+const marginsOf = ({ width, height }, photo) => ({
+  above: { left: 0, top: 0, right: width, bottom: photo.top },
+  below: { left: 0, top: photo.bottom, right: width, bottom: height },
+  left: { left: 0, top: photo.top, right: photo.left, bottom: photo.bottom },
+  right: { left: photo.right, top: photo.top, right: width, bottom: photo.bottom },
+});
+
+// The request of the edit_asset test above, as a PNG, with a caption of capitals: of
+// those the font says where the ink is, whatever system draws them. Off the middle
+// across: with this crop and these margins, the middle of the photo, of the crop and of
+// the file are one pixel, so a place taken as a fraction of the wrong one would pass.
+const EDIT = {
+  geometry: { crop: { x: 0.1, y: 0.1, w: 0.8, h: 0.8 } },
+  canvas: { pad: { top: 0.05, right: 0.05, bottom: 0.18, left: 0.05 }, bg: "#ffffff" },
+  format: "png",
+};
+const CAPTION = { type: "text", text: "AFTERFRAME", x: 0.35, y: 0.93, size: 0.05, color: "#222222" };
+
+// Where an edit puts things (render/saveImage.js): the crop, in the photo's pixels, with
+// the margins, of the crop's short edge, around it; whole pixels for these photos. A
+// layer's place is a fraction of the whole photo, before the crop, and its size one of
+// the photo's width (doc/agentRecipe.js): `at` is where a place lands in the file, and
+// `source` what of the photo is at a pixel of it.
+function edited({ width, height }) {
+  const { crop } = EDIT.geometry;
+  const cut = { left: crop.x * width, top: crop.y * height, width: crop.w * width, height: crop.h * height };
+  const short = Math.min(cut.width, cut.height);
+  const pad = Object.fromEntries(Object.entries(EDIT.canvas.pad).map(([side, margin]) => [side, margin * short]));
+  const photo = { left: pad.left, top: pad.top, right: pad.left + cut.width, bottom: pad.top + cut.height };
+  return {
+    photo,
+    width: photo.right + pad.right,
+    height: photo.bottom + pad.bottom,
+    at: (x, y) => ({ x: photo.left + x * width - cut.left, y: photo.top + y * height - cut.top }),
+    source: (x, y) => gridPixel(x - photo.left + cut.left, y - photo.top + cut.top),
+  };
+}
+
+// Where a line of AFTERFRAME has its ink in a text's default font (Plus Jakarta Sans 400,
+// by its outlines; it comes with the app), in fractions of the size. A canvas puts the
+// line's middle at the place asked for and its foot 0.324 below that: half the font's
+// ascent less its descent, the two scaled to add up to the size. The capitals stand on
+// the foot and are 0.745 tall; A starts 0.011 in, E ends 0.044 short of the line's end.
+const CAPITALS = { across: (0.011 - 0.044) / 2, down: 0.324 - 0.745 / 2, tall: 0.745 };
+// How far the ink may be off: 3 px, for what a rasteriser rounds (the line's foot, each
+// edge of the ink as half its tone finds it, a hinting of the capitals' height). The size
+// is 75 or 112 px.
+const PX = 3;
+// How far past that box a text's edges may tint the pixels around it: its edges' own tones
+// and the filter that draws it at a part of a pixel.
+const FRINGE = 4;
+
+function expectCapitalsAt(ink, { x, y }, em, name) {
+  const its = `${name}, ${ink.left}..${ink.right} across and ${ink.top}..${ink.bottom} down`;
+  expect(ink.commonest, `${name}: no ink`).not.toBeNull();
+  const across = x + CAPITALS.across * em;
+  const down = y + CAPITALS.down * em;
+  expect(Math.abs((ink.left + ink.right) / 2 - across), `${its}: its middle across at ${across}`).toBeLessThan(PX);
+  expect(Math.abs((ink.top + ink.bottom) / 2 - down), `${its}: its middle down at ${down}`).toBeLessThan(PX);
+  expect(Math.abs(ink.bottom - ink.top - CAPITALS.tall * em), `${its}: ${CAPITALS.tall * em} px tall`).toBeLessThan(PX);
+}
+
+// The scrim edit_asset passes on in `canvas`, the editor's own (render/canvasHelpers.js
+// drawScrim): here a flat colour, 40% of it, over the bottom half of the photo.
+const SCRIM = { mode: "solid", color: "#102030", opacity: 40, edge: "bottom", coverage: 0.5 };
+const SCRIM_RGB = [0x10, 0x20, 0x30];
+// White, on the photo under the scrim: drawn after it, it stays white.
+const ON_PHOTO = { type: "text", text: "AFTERFRAME", x: 0.35, y: 0.8, size: 0.05, color: "#ffffff" };
+
+// bar-id as apply_frame lays it out with the options below (render/frameRender.js
+// geometry and resolveAnchor, imageMath.resolveCanvasPad): its unit is 1.5 short edges of
+// the photo, its bar a margin of 0.122 of that under the photo, and 1:1 widens the
+// margins on the narrow axis, half each side. The camera's name is the bar's one line
+// (the photo names no lens): 0.024 in size, 0.05 in from the left, its middle on the bar's.
+const BAR_OPTIONS = { template: "bar-id", background: "#000000", ratio: "1:1", photo_corner: 20 };
+function barId({ width, height }) {
+  const unit = 1.5 * Math.min(width, height);
+  const pad = { top: 0, right: 0, bottom: 0.122 * unit, left: 0 };
+  const wider = width - (height + pad.bottom);
+  if (wider > 0) {
+    pad.top += wider / 2;
+    pad.bottom += wider / 2;
+  } else {
+    pad.left -= wider / 2;
+    pad.right -= wider / 2;
+  }
+  const outW = Math.round(width + pad.left + pad.right);
+  const outH = Math.round(height + pad.top + pad.bottom);
+  return { width: outW, height: outH, barTop: outH - pad.bottom, line: { x: 0.05 * unit, y: outH - pad.bottom / 2 }, em: 0.024 * unit };
+}
+// Where the camera's name has its ink in the frame's font (Outfit 400; it comes with the
+// app), in its size, as e2e/139 has it from the font's outlines for the same name: it
+// starts 0.05 right of where it is pinned, its middle 0.06 above the line's, 0.72 tall.
+// Off by 0.1 of its size at most, 3.6 px, as there.
+const CAMERA_NAME = { right: 0.05, down: -0.06, tall: 0.72 };
+const NAME_OFF = 0.1;
 
 test.describe("MCP render bridge tools", () => {
   test.beforeAll(async () => {
+    tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "af-mcp-render-")));
     ctx = await launchApp({ testName: "mcp-render" });
     await waitForMcp(ctx.mcpPort);
     // The render bridge registers when the React app mounts — later than the
@@ -28,6 +258,7 @@ test.describe("MCP render bridge tools", () => {
   });
   test.afterAll(async () => {
     if (ctx) await closeApp(ctx.app, ctx.userDataDir);
+    if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
   });
 
   test("get_editor_capabilities enumerates frames, fonts, collage layouts", async () => {
@@ -116,6 +347,55 @@ test.describe("MCP render bridge tools", () => {
     expect(derived.version_kind).toBe("derived");
   });
 
+  for (const [shape, size] of Object.entries(SHAPES)) {
+    test(`edit_asset, in the file: the crop asked for, white margins, the caption where asked in its colour: ${shape}`, async () => {
+      const out = await callToolOk(ctx.mcpPort, "edit_asset", { asset_id: await gridPhoto(shape), ...EDIT, layers: [CAPTION] });
+      const saved = await pixelsOf(out.path);
+      const edit = edited(size);
+      expect([saved.width, saved.height]).toEqual([edit.width, edit.height]);
+
+      // Darker than anything of the photo, and half way from the caption's colour to white.
+      const ink = boxOf(saved, { left: 0, top: 0, right: saved.width, bottom: saved.height }, (p) => Math.max(...p) < 140);
+      expectCapitalsAt(ink, edit.at(CAPTION.x, CAPTION.y), CAPTION.size * size.width, "the caption's ink");
+      // A level for a colour conversion on the way.
+      expect(ink.commonest.every((v) => Math.abs(v - 0x22) <= 1), `the caption's colour, ${ink.commonest}`).toBe(true);
+
+      // Of the photo, the part asked for, pixel for pixel; and the margins white. The
+      // caption's edges are its own.
+      const skip = grown(ink, FRINGE);
+      expect(offPixels(saved, edit.photo, edit.source, { levels: 1, skip }), "the photo").toEqual([]);
+      for (const [side, strip] of Object.entries(marginsOf(saved, edit.photo))) {
+        expect(offPixels(saved, strip, () => WHITE, { skip }), `the margin, ${side}`).toEqual([]);
+      }
+    });
+  }
+
+  test("edit_asset, in the file: a scrim is over the photo, under the text on it, and not over the margins", async () => {
+    const size = SHAPES.landscape;
+    const out = await callToolOk(ctx.mcpPort, "edit_asset", {
+      asset_id: await gridPhoto("landscape"), ...EDIT, canvas: { ...EDIT.canvas, scrim: SCRIM }, layers: [ON_PHOTO],
+    });
+    const saved = await pixelsOf(out.path);
+    const edit = edited(size);
+    expect([saved.width, saved.height]).toEqual([edit.width, edit.height]);
+    const scrimTop = edit.photo.top + (1 - SCRIM.coverage) * (edit.photo.bottom - edit.photo.top);
+    const clear = { ...edit.photo, bottom: scrimTop };
+    const under = { ...edit.photo, top: scrimTop };
+
+    // Nothing of the photo under the scrim is near white, the text is: the scrim is under it.
+    const text = boxOf(saved, under, (p) => Math.min(...p) >= 200);
+    expectCapitalsAt(text, edit.at(ON_PHOTO.x, ON_PHOTO.y), ON_PHOTO.size * size.width, "the text on the photo");
+    expect(text.lightest, "the text on the photo, over the scrim").toEqual(WHITE);
+
+    const opacity = SCRIM.opacity / 100;
+    const scrimmed = (x, y) => edit.source(x, y).map((v, i) => v * (1 - opacity) + SCRIM_RGB[i] * opacity);
+    expect(offPixels(saved, clear, edit.source, { levels: 1 }), "the photo above the scrim").toEqual([]);
+    expect(offPixels(saved, under, scrimmed, { levels: 1, skip: grown(text, FRINGE) }), "the photo under the scrim").toEqual([]);
+    for (const [side, strip] of Object.entries(marginsOf(saved, edit.photo))) {
+      expect(offPixels(saved, strip, () => WHITE), `the margin, ${side}`).toEqual([]);
+    }
+  });
+
   test("apply_frame: EXIF watermark template renders with margins and registers", async () => {
     const caps = await callToolOk(ctx.mcpPort, "get_editor_capabilities", {});
     const template = caps.frame_templates[0].id;
@@ -169,6 +449,34 @@ test.describe("MCP render bridge tools", () => {
     const { data } = await sharp(result.path).extract({ left: 2, top: 2, width: 4, height: 4 }).raw().toBuffer({ resolveWithObject: true });
     expect(Math.max(...data)).toBeLessThan(24);
   });
+
+  for (const [shape, size] of Object.entries(FRAME_SHAPES)) {
+    test(`apply_frame options, in the file: bar-id's camera name, light on the black asked for, at the bar's left on its middle: ${shape}`, async () => {
+      const out = await callToolOk(ctx.mcpPort, "apply_frame", { asset_ids: [await cameraPhoto(shape)], ...BAR_OPTIONS });
+      const result = out.results[0];
+      expect(result.error, JSON.stringify(out)).toBeUndefined();
+      const saved = await pixelsOf(result.path);
+      const bar = barId(size);
+      expect([saved.width, saved.height]).toEqual([bar.width, bar.height]);
+
+      // In the bar's left half, under the photo's edge, only the name is light: the logo
+      // is at the right. A JPEG, whose edges blur a little: what is light is half way to
+      // the name's colour.
+      const area = { left: 0, top: Math.ceil(bar.barTop) + 2, right: Math.floor(bar.width / 2), bottom: bar.height };
+      const ink = boxOf(saved, area, (p) => Math.min(...p) >= 150);
+      const its = `the camera's name, ${ink.left}..${ink.right} across and ${ink.top}..${ink.bottom} down`;
+      expect(ink.lightest, "no light camera name in the bar").not.toBeNull();
+      const across = bar.line.x + CAMERA_NAME.right * bar.em;
+      const down = bar.line.y + CAMERA_NAME.down * bar.em;
+      expect(Math.abs(ink.left - across), `${its}: from ${across}`).toBeLessThan(NAME_OFF * bar.em);
+      expect(Math.abs((ink.top + ink.bottom) / 2 - down), `${its}: its middle at ${down}`).toBeLessThan(NAME_OFF * bar.em);
+      expect(Math.abs(ink.bottom - ink.top - CAMERA_NAME.tall * bar.em), `${its}: ${CAMERA_NAME.tall * bar.em} px tall`).toBeLessThan(NAME_OFF * bar.em);
+      // The template's dark ink made the light one for black (#f4f4f4), not the grey of a
+      // second line (#b8b8b8). The JPEG rings at the letters' edges: the name's 244 has
+      // its lightest at 253 to 255, the grey's 184 at up to about 196. Half way between.
+      expect(Math.min(...ink.lightest), `${its}: its lightest, ${ink.lightest}`).toBeGreaterThanOrEqual(225);
+    });
+  }
 
   test("apply_frame options: a mockup shows the camera asked for, and only a mockup takes one", async () => {
     const caps = await callToolOk(ctx.mcpPort, "get_editor_capabilities", {});
