@@ -785,16 +785,31 @@ describe("a template's nodes", () => {
     }
   });
 
-  it("over a background made from the photo are black or white by it; over another, as designed", () => {
+  it("over a background made from the photo are black or white by it, when it is the template's own", () => {
     const asked = [];
     const sampleBase = (rect) => { asked.push(rect); return 0.9; };
-    const { doc, nodes } = inTemplate("bar-full", {}, { sampleBase });
-    expect(asked).toEqual([]);
-    expect(nodes.model).toMatchObject({ shadow: false });
-    doc.artboards[0].fill = { kind: "derived", from: PHOTO_ID, mode: "blur", blur: 40 };
-    const [model] = resolveArtboard(doc, { ...env, sampleBase }).resolved.frame;
-    expect(model).toMatchObject({ fillColor: "#141414", shadow: true, shadowColor: "#ffffff", autoColor: false });
+    const blur = { kind: "derived", from: PHOTO_ID, mode: "blur", blur: 40 };
+    const textOn = (id, fill) => {
+      asked.length = 0;
+      const { doc } = inTemplate(id);
+      if (fill) doc.artboards[0].fill = fill;
+      return resolveArtboard(doc, { ...env, sampleBase }).resolved.frame.find(({ type }) => type === "text");
+    };
+    expect(textOn("blur-card")).toMatchObject({ fillColor: "#141414", shadow: true, shadowColor: "#ffffff", autoColor: false });
     expect(asked.length).toBeGreaterThan(0);
+    expect(textOn("palette-card", blur)).toMatchObject({ fillColor: "#141414", shadow: true, shadowColor: "#ffffff", autoColor: false });
+    // On another kind it is as designed, with the shadow it has on its own.
+    expect(textOn("blur-card", { kind: "solid", color: "#ffffff" })).toMatchObject({ fillColor: "#f4f4f4", shadow: true, shadowColor: "#000000", autoColor: true });
+    expect(asked).toEqual([]);
+    // And of a template designed for another, on one made from the photo.
+    for (const fill of [undefined, blur]) {
+      expect(textOn("bar-full", fill)).toMatchObject({ fillColor: "#1a1a1a", shadow: false, shadowColor: "#000000", autoColor: true });
+      expect(asked).toEqual([]);
+    }
+    // One over the photo is, on any.
+    for (const fill of [undefined, blur, { kind: "solid", color: "#ffffff" }]) {
+      expect(textOn("overlay-exif", fill)).toMatchObject({ fillColor: "#141414", shadow: true, shadowColor: "#ffffff", autoColor: false });
+    }
   });
 
   it("are the driver's: a frame of another photo is not laid out", () => {

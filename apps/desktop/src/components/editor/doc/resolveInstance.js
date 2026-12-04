@@ -16,6 +16,7 @@ import { affine } from "../../../../shared/editGeometry.mjs";
 import { FRAME_FONTS } from "../frameTemplates";
 import { extent, logoRefOf, tokenSourceOf } from "../frameUserTemplates";
 import { layerSize, scaledSizes, sizeFieldsOf } from "../layerSizeFields";
+import { bgUsesPhoto } from "../render/frameBackdrop";
 import { logoHeightFor } from "../render/frameLogos";
 import { coveredFieldsFromLogoVariants, fitLogoBounds, formatExif, layoutRef, resolveTokens } from "../render/frameRender";
 import { withMockupFor } from "../render/mockupRender";
@@ -104,11 +105,20 @@ export function instanceNeeds(node, component, { driver, sids }, env) {
 
 // ── Built-in templates ───────────────────────────────────────────────────────
 
+/**
+ * Is a built-in template's text over the photo's pixels: on the photo, or on a
+ * background made from it? One the user chose for a template that has another is not
+ * meant: its text keeps the template's colour, as far as that reads (frameColors).
+ */
+export function isOverPhoto({ family, canvas }, derivedFill) {
+  return family === "overlay" || (derivedFill && bgUsesPhoto(canvas.bg));
+}
+
 function resolveBuiltin(ctx) {
   const { template, layout, photo, camera } = ctx;
   const { size } = layout;
   const elements = elementsOf(template);
-  const overPhoto = template.family === "overlay" || layout.derivedFill;
+  const overPhoto = isOverPhoto(template, layout.derivedFill);
   // Every fraction in a template is of this.
   const unit = Math.max(layoutRef(photo.box.w, photo.box.h), camera ? layoutRef(camera.width, camera.height) : 0);
 
@@ -225,13 +235,14 @@ const fontLook = (style) => ({
 });
 
 function builtinText(style, words, { at, unit, ctx, family, overPhoto }) {
-  const { env, layout: { size } } = ctx;
+  const { env, template, layout: { size } } = ctx;
   const look = fontLook(style);
   const fontSize = (style.size || 0.02) * unit; // R
   const shown = textIn(words, family ?? look.fontFamily, env);
   const colors = overPhoto
     ? overPhotoColors({ x: at.x - 0.17 * size.w, y: at.y - 0.8 * fontSize, w: 0.34 * size.w, h: 1.6 * fontSize }, env)
-    : { fillColor: style.color || "#141414", shadow: false, shadowColor: "#000000" };
+    // The shadow of one made for such a background stays when the background is changed.
+    : { fillColor: style.color || "#141414", shadow: bgUsesPhoto(template.canvas.bg), shadowColor: "#000000" };
   const layer = createDefaultLayer({
     ...look,
     tracking: style.tracking ?? 0,

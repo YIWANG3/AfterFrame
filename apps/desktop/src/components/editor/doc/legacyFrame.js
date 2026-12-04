@@ -7,7 +7,7 @@
 // not against what it made when it was put on: nothing is recorded of a frame
 // that only was.
 
-import { LAYER_SIZE_FIELDS } from "../../../../shared/editDocument.mjs";
+import { BUILTIN_FRAME_FORMAT, LAYER_SIZE_FIELDS } from "../../../../shared/editDocument.mjs";
 import { affine, stableHash } from "../../../../shared/editGeometry.mjs";
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { isFrameLayer, isOverlayLayer, isStickerLayer } from "../layerStack";
@@ -93,14 +93,14 @@ export function changesOfFrame(layers, component, { instance, layoutWith, design
     }
     made = madeWith(overrides);
   }
-  // Over a background made from the photo a text is black or white with a shadow,
-  // over another it has the template's colour. Where the background is another kind
-  // than the template's own, a layer has the one, the other or some of each, and the
-  // user none of it.
+  // Where the background is another kind than the template's own, a layer has what the
+  // app gives it on the one, on the other or some of each, and the user none of it.
   const designed = madeWith(overrides, { fill: designFill });
   round(made, (layer, here, key) => {
-    const there = styleChange(asNode(layer, designed.get(key).layout), designed.get(key), slack);
-    return Object.fromEntries(Object.entries(styleChange(asNode(layer, here.layout), here, slack)).filter(([field]) => field in there));
+    const there = designed.get(key);
+    const sampled = [here, there].map(({ layout }) => wasSampled(component, layout.derivedFill));
+    const changeThere = styleChange(asNode(layer, there.layout), there, slack, sampled);
+    return Object.fromEntries(Object.entries(styleChange(asNode(layer, here.layout), here, slack, sampled)).filter(([field]) => field in changeThere));
   });
   const last = madeWith(overrides);
   round(last, (layer, made, key) => {
@@ -155,21 +155,30 @@ const NOT_STYLE = new Set([
   "id", "name", "type", "place", "text", "bind", "autoColor", "source", "tint", "matte", "generation", "pixels", "natural",
 ]);
 
-function styleChange(node, { node: { type, autoColor, shadowColor }, asNode: made }, slack) {
+function styleChange(node, { node: { type, shadowColor }, asNode: made }, slack, sampled) {
   const sizes = new Set([...(LAYER_SIZE_FIELDS[type] ?? []), "height"]);
   const same = (field, value) => {
     if (sizes.has(field)) return Math.abs(value - made[field]) <= slack * Math.max(Math.abs(value), Math.abs(made[field]));
-    if (field === "fillColor") return textColors(made.fillColor, autoColor).has(value);
+    if (field === "fillColor") return textColors(made.fillColor, sampled.includes(true)).has(value);
+    // It is given a shadow, or none, when it is laid out, whatever the background is then.
+    if (field === "shadow" && type === "text" && sampled[0] !== sampled[1]) return true;
     if (field === "shadowColor" && type === "text") return [shadowColor, "#000000", "#ffffff"].includes(value);
     return stableHash(value) === stableHash(made[field]);
   };
   return Object.fromEntries(Object.entries(node).filter(([field, value]) => value != null && !NOT_STYLE.has(field) && !same(field, value)));
 }
 
-// The colours the app gives a text by itself: for what is behind it on the photo
-// (no autoColor), and in the margin as often as that changes (adaptFrameColors).
-function textColors(made, autoColor) {
-  return reachable(autoColor ? [made] : [made, "#ffffff", "#141414"], readableTextColor);
+// The colours the app gives a text by itself: in the margin as often as what is
+// behind it changes (adaptFrameColors), and black or white where it was sampled.
+function textColors(made, isSampled) {
+  return reachable(isSampled ? [made, "#ffffff", "#141414"] : [made], readableTextColor);
+}
+
+// Today a text of this template that is laid out on such a background (made from the
+// photo, or not) is black or white by the pixels behind it, with a shadow of the other
+// (frameRender.onPhotoPixels).
+function wasSampled({ format, def }, derivedFill) {
+  return format === BUILTIN_FRAME_FORMAT && (def.family === "overlay" || derivedFill);
 }
 
 const LIGHTS = Array.from({ length: 11 }, (_, i) => i / 10);
