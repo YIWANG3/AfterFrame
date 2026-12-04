@@ -9,7 +9,9 @@
 // saves; they go by the edit itself.
 // `joinFolder` puts a saved copy in the folder the editor was opened from,
 // when that box is ticked. `original` is useHeldOriginal's, `sourceVersion`
-// useEditorImage's.
+// useEditorImage's. `settle({ limit, isWanted })` (useLayoutEnv's) waits until what
+// the edit is drawn with has come, or failed: a save writes nothing before, nor is it
+// told whether there is anything new to write.
 
 import api from "../../../api";
 import { useRef, useState } from "react";
@@ -32,18 +34,22 @@ const previewsOf = (record) => [
   record?.preview_path, record?.preview_hd_path, record?.image_preview_path, record?.image_preview_hd_path,
 ];
 
+// How long a save waits for what the edit is drawn with: a logo, a font, the EXIF.
+const SETTLE_LIMIT_MS = 10_000;
+
 // The Mac's dialogs may answer in other code points than the name was read in.
 const sameFile = (a, b) => a === b || (api.platform === "darwin" && a.normalize("NFC") === b.normalize("NFC"));
 
 export function useEditorSave({
   item, saveBasePath, sourceVersion, original, shownEdit, buildSaveArgs, canSave,
-  onSaveComplete, pushToast, t, joinFolder,
+  onSaveComplete, pushToast, t, joinFolder, settle = null,
 }) {
   const [saving, setSaving] = useState(null); // "saveAs" | "overwrite"
   // Latest-value refs so the async callbacks don't capture stale closures.
   const buildArgsRef = useRef(buildSaveArgs); buildArgsRef.current = buildSaveArgs;
   const canSaveRef = useRef(canSave); canSaveRef.current = canSave;
   const joinFolderRef = useRef(joinFolder); joinFolderRef.current = joinFolder;
+  const settleRef = useRef(settle); settleRef.current = settle;
   // From the press to the end of the save, its dialog included: Return on a
   // button left focused behind the confirmation presses it again.
   const busyRef = useRef(false);
@@ -53,11 +59,21 @@ export function useEditorSave({
   const canOverwrite = offersOverwrite && overwriteTarget(item) !== null;
   const { stay } = original;
   // Does a save of this edit put anything in the file that it doesn't have?
-  const isNew = (edit) => !sameOutput(outputOf(edit), stay.written ?? UNEDITED);
+  const isNew = (edit, on = stay) => !sameOutput(outputOf(edit), on.written ?? UNEDITED);
   const hasChanges = isNew(shownEdit);
 
   function say(title, message) {
     pushToast?.({ title, message, ttl: 20_000 });
+  }
+
+  // Until what the edit of the photo `on` is drawn with has come, or failed: then true.
+  // False when another photo is open by then, or it took too long, which is said.
+  async function ready(on) {
+    const wait = settleRef.current;
+    const settled = !wait || await wait({ limit: SETTLE_LIMIT_MS, isWanted: () => original.isOpen(on) });
+    if (!original.isOpen(on)) return false;
+    if (!settled) say(t("overlay.saveNotReady"));
+    return settled;
   }
 
   async function save(kind, write) {
@@ -83,6 +99,8 @@ export function useEditorSave({
   }
 
   const executeSave = (savePath) => save("saveAs", async () => {
+    // Of the edit as it is once that has come, not as it was pressed on.
+    if (!(await ready(original.stay))) return;
     const args = buildArgsRef.current(savePath);
     const saved = await original.using(saveEditedImage({
       ...args,
@@ -96,8 +114,12 @@ export function useEditorSave({
   executeSaveRef.current = executeSave;
 
   async function overwrite() {
-    if (!isNew(buildArgsRef.current(saveBasePath))) return;
-    if (!stay.written) {
+    // The photo it was pressed on. Whether there is anything new to write is told once
+    // what is drawn has come: a logo on its way is no change, nor its absence one.
+    const pressed = original.stay;
+    if (!(await ready(pressed))) return;
+    if (!isNew(buildArgsRef.current(saveBasePath), pressed)) return;
+    if (!pressed.written) {
       const agreed = await confirm({
         title: t("overlay.overwriteConfirmTitle", { name: fileName(saveBasePath) }),
         message: t("overlay.overwriteConfirmMessage"),
@@ -107,17 +129,18 @@ export function useEditorSave({
       });
       if (!agreed) return;
     }
-    // Closed while it asked, or on another photo: nothing of it goes over this one.
-    if (!original.isOpen(stay)) return;
+    // Closed while it asked, or on another photo: nothing of it goes over this one. What
+    // was edited meanwhile is waited for too.
+    if (!(await ready(pressed))) return;
     const args = buildArgsRef.current(saveBasePath);
     const output = outputOf(args);
     await save("overwrite", async () => {
-      const saved = await original.overwrite(stay, saveBasePath, sourceVersion, (held) => saveEditedImage({
+      const saved = await original.overwrite(pressed, saveBasePath, sourceVersion, (held) => saveEditedImage({
         ...args, sourcePath: held.path, overwriteId: held.id, downsampledLabel: t("overlay.overwriteTooLarge"),
         // Every edit undone: the file as it was, not another encoding of it.
         restoreOriginal: sameOutput(output, UNEDITED),
       }));
-      stay.written = output;
+      pressed.written = output;
       // Before anything loads the photo again.
       const detail = saved.assetId ? await api.getAssetDetailById(saved.assetId).catch(() => null) : null;
       filesReplaced([saveBasePath, ...previewsOf(item), ...previewsOf(detail)]);

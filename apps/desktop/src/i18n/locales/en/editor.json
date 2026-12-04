@@ -27,6 +27,7 @@
     "addToFolder": "Add to “{{name}}”",
     "saveFailed": "Save failed",
     "saveFailedMsg": "Failed to save image",
+    "saveNotReady": "Not saved: something the photo is shown with hasn’t loaded yet. Try again in a moment.",
     "edited": "Edited",
     "scale": "Scale",
     "imageScale": "Image scale",

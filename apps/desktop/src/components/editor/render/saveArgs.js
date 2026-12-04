@@ -2,12 +2,20 @@
 // rendered can be a step behind the edit, and while a save waits (for a font, a
 // picture, a copy of the photo) the edit goes on.
 
+import { isOffBoard } from "../doc/boardLayers";
+import { FRAME_ID } from "../doc/legacy";
 import { cameraOf } from "../doc/layout";
 import { getNormalizedCrop } from "../imageMath";
 import { isOverlayLayer, isStickerLayer, isTextLayer } from "../layerStack";
 import { layerDrawer } from "./drawLayers";
 
 const isLayerRenderable = (layer) => isTextLayer(layer) || isStickerLayer(layer) || isOverlayLayer(layer);
+
+// What the user put on the artboard and moved wholly off it: nothing of it is drawn. A
+// template's element is the template's, wherever it is.
+const offBoardOf = (layout, layers) => layers
+  .filter(({ id }) => isOffBoard(layout, id) && !id.startsWith(`${FRAME_ID}/`))
+  .map(({ id }) => id);
 
 /** What of an edit goes into the file, by the names saveEditedImage and outputOf
  *  (savedOutput.js) have for it. `layout`: the document's (doc/layout.js), whose margins
@@ -29,6 +37,7 @@ export function savedEdit({ state, layers, depthFeather, layout = null }) {
     canvasMockup: layout ? cameraOf(layout) : canvas.mockup,
     layers,
     isLayerRenderable,
+    offBoard: layout ? offBoardOf(layout, layers) : [],
     depthFeather,
     lut,
   };

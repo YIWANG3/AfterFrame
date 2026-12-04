@@ -4,6 +4,9 @@ import { photoPoint } from "../../../testing/photoPoint";
 import { SoftCanvas } from "../../../testing/softCanvas";
 import { photoOf } from "../doc/commands";
 import { createEditHistory } from "../doc/editHistory";
+import { resolveArtboard } from "../doc/layout";
+import { photoDoc } from "../doc/photoDoc";
+import { EXIF, envOf } from "../doc/testing/todaysFrame";
 import { turnEdit } from "../state/cropGestures";
 import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createStickerLayer } from "../textState";
@@ -430,5 +433,38 @@ describe("layers on a photo that is turned", () => {
       expect(layer.rotation).toBe(20);
       expect(layer.size).toBeCloseTo(before[i].size, 9);
     });
+  });
+});
+
+// The margins of a ratio, as the preview lays them out (doc/layout.js) and as the file
+// would have them worked out on its own pixels: on a 16:9 canvas of a crop 15519 × 8736,
+// none, and 5.8 px a side. The file is the preview's.
+describe("a canvas ratio on a big photo", () => {
+  const S1 = { w: 15519, h: 8736 };
+  let written;
+  beforeEach(() => {
+    const ctx = new Proxy({}, { get: (target, key) => target[key] ?? (() => ({})), set: (target, key, value) => { target[key] = value; return true; } });
+    // Canvases of no pixels: only what size each is.
+    vi.stubGlobal("document", { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) });
+    encodeCanvas.mockImplementation(async ({ width, height }) => {
+      written = [width, height];
+      return new Uint8Array();
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  const save = (patch) => saveEditedImage(edit({
+    savePath: "/out/photo_edited.png", sourceImage: { width: S1.w, height: S1.h }, transformedPreview: {},
+    quarterTurns: 0, flipX: false, normalizedCrop: null, canvasAspect: "16:9", canvasBg: { mode: "solid", color: "#ffffff" },
+    drawLayersToCtx: () => {}, ...patch,
+  }));
+
+  it("has the margins the preview is laid out with", async () => {
+    const { pad } = resolveArtboard(photoDoc({ s1: S1, size: { aspect: "16:9" } }), envOf(EXIF["Canon R5"]));
+    expect(pad).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
+    await save({ layoutPad: pad });
+    expect(written).toEqual([S1.w, S1.h]);
+    // Worked out on the file's pixels.
+    await save({});
+    expect(written).toEqual([S1.w + 12, S1.h]);
   });
 });

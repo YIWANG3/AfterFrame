@@ -145,6 +145,7 @@ export default function EditorOverlay({
   // What the edit's artboard is laid out with: useLayoutEnv's, below, as it is made of
   // the edit.
   const layoutEnvRef = useRef(null);
+  const layoutSettleRef = useRef(null); // its settle(), for the saves
   // Unified undo/redo: ONE timeline over the transform state, the layer stack and the
   // depth's softness, so Cmd+Z and every panel Undo button reverse the same last action.
   const {
@@ -778,6 +779,8 @@ export default function EditorOverlay({
     pushToast,
     t,
     joinFolder: folderJoin.joinFolder,
+    // What the edit is drawn with comes first (useLayoutEnv, below).
+    settle: (options) => layoutSettleRef.current(options),
   });
 
   // P1 split works on the plain photo: layers and canvas margins need the
@@ -822,6 +825,7 @@ export default function EditorOverlay({
     plain, whenGraded: lutTool.whenGraded, transformedPreview, normalizedCrop, freeAngle,
   });
   layoutEnvRef.current = layoutEnv.env;
+  layoutSettleRef.current = layoutEnv.settle;
 
   // The Frame tool's templates, their thumbnails on this photo and the camera's logos.
   const frameTool = useFrameTool({

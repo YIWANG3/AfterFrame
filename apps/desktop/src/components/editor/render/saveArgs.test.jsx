@@ -105,7 +105,7 @@ describe("a save asked for in the tick of an edit", () => {
       quarterTurns: 1, flipX: true, flipY: false, freeAngle: 7,
       canvasPad: EDIT.canvas.pad, layoutPad: editor.layoutRef.current.pad, canvasBg: EDIT.canvas.bg, canvasScrim: null,
       canvasAspect: "4:5", canvasPhoto: EDIT.canvas.photo, canvasMockup: frameOf(editor.edit.doc).params.mockup,
-      lut: LUT,
+      lut: LUT, offBoard: [], // nothing of the user's is wholly off the artboard
     });
     expect(rest.canvasMockup).toMatchObject(EDIT.canvas.mockup);
     // The margins the preview is laid out with: the user's, out from the camera's body and
