@@ -22,7 +22,7 @@ function pastePositions(copied) {
   return copied.map(({ x, y }) => ({ x: x + dx, y: y + dy }));
 }
 
-// `displayBasisRef`: { toDisplay, fromDisplay }, stored layers ⇄ the output on
+// `displayBasisRef`: { toDisplay, fromDisplay, contentCentre }, stored layers ⇄ the output on
 // screen, as of the last render (the editor derives it after this hook).
 export function useTextTool({ layers, layersRef, commit, displayBasisRef }) {
   const [selectedIds, setSelectedIds] = useState(new Set());
@@ -61,11 +61,17 @@ export function useTextTool({ layers, layersRef, commit, displayBasisRef }) {
     setSelectedIds(new Set());
   }
 
+  // A new text: in the middle of what the crop keeps of the photo, which is not the
+  // output's where the margins differ, at the size it has on the output.
+  function addText(layer) {
+    const view = displayBasisRef.current;
+    commit((now) => addLayers(now, [layer], view, view.contentCentre));
+    setSelectedIds(new Set([layer.id]));
+  }
+
   function addTextLayer(text) {
-    // In the middle of the output, at the size it has there.
-    const nl = createDefaultLayer({ text: text || "Test Text", x: 0.5, y: 0.5 });
-    commit((now) => addLayers(now, [nl], displayBasisRef.current));
-    setSelectedIds(new Set([nl.id]));
+    const nl = createDefaultLayer({ text: text || "Test Text" });
+    addText(nl);
     // Post-add count so callers (e2e) don't wait for a re-render.
     return { id: nl.id, count: layersRef.current.length };
   }
@@ -97,7 +103,7 @@ export function useTextTool({ layers, layersRef, commit, displayBasisRef }) {
 
   return {
     selectedIds, setSelectedIds,
-    moveLayer, deleteLayer, selectLayers, clearSelection, addTextLayer,
+    moveLayer, deleteLayer, selectLayers, clearSelection, addText, addTextLayer,
     copySelection, pasteClipboard, deleteSelection,
   };
 }

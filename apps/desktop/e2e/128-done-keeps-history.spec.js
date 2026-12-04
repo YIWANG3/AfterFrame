@@ -1234,20 +1234,30 @@ test.describe("the Sticker tool", () => {
 
 // ── What is put on it ────────────────────────────────────────────────────────
 
+// The layer that `how` adds, as it is stored.
+async function added(how) {
+  const before = (await state()).layers.length;
+  await how();
+  await expect.poll(async () => (await state()).layers.length).toBe(before + 1);
+  return (await rendered()).layers.at(-1);
+}
+const textByButton = () => ctx.window.getByTitle("Add text layer", { exact: true }).click();
+const textByApi = () => ctx.window.evaluate(() => window.__afterframeTest.addTextLayer("By the test"));
+async function textByPreset() {
+  await ctx.window.evaluate(() => window.__afterframeTest.selectLayers([]));
+  await expect.poll(async () => (await state()).selectedIds).toEqual([]);
+  await ctx.window.getByRole("button", { name: /Noir$/ }).click();
+}
+const fontSizeField = () => ctx.window.locator('[data-editor-section="Font"] input[type="number"]').first();
+
 test("a new text lands in the middle of the crop, as large against it as on a whole photo", async () => {
   await open(photos.columns);
   const width = cropWidth(await cropTo(0.5));
   await pickTool("text");
   await expectFitted();
 
-  const add = async (how) => {
-    const before = (await state()).layers.length;
-    await how();
-    await expect.poll(async () => (await state()).layers.length).toBe(before + 1);
-    return (await rendered()).layers.at(-1);
-  };
-  const byButton = await add(() => ctx.window.getByTitle("Add text layer", { exact: true }).click());
-  const byApi = await add(() => ctx.window.evaluate(() => window.__afterframeTest.addTextLayer("By the test")));
+  const byButton = await added(textByButton);
+  const byApi = await added(textByApi);
   for (const layer of [byButton, byApi]) {
     expect(layer.x).toBeCloseTo(width / 2, 3);
     expect(Math.abs(layer.x - 0.25)).toBeLessThan(0.006);
@@ -1261,7 +1271,81 @@ test("a new text lands in the middle of the crop, as large against it as on a wh
   }
   // The panel says 120, as it would on a whole photo.
   await ctx.window.evaluate((id) => window.__afterframeTest.selectLayers([id]), byButton.id);
-  await expect(ctx.window.locator('[data-editor-section="Font"] input[type="number"]').first()).toHaveValue("120");
+  await expect(fontSizeField()).toHaveValue("120");
+});
+
+// Around the output of the text tool, which is fitted to the stage with them.
+async function setMargins(pad) {
+  const margins = { top: 0, right: 0, bottom: 0, left: 0, ...pad };
+  await ctx.window.evaluate((m) => window.__afterframeTest.setPad(m), margins);
+  await expect.poll(async () => (await state()).canvasPad).toEqual(margins);
+  return expectFitted();
+}
+
+// The layer is seen in the middle of what the crop keeps of the photo, which with these
+// margins is not the output's.
+async function expectInThePhoto(id) {
+  const { outputRect, outputContentRect } = await rendered();
+  const at = await viewport().boundingBox();
+  const box = await wrapper(id).locator("div").first().boundingBox();
+  const offMiddle = (r) => Math.hypot(
+    box.x + box.width / 2 - (at.x + r.x + r.width / 2), box.y + box.height / 2 - (at.y + r.y + r.height / 2),
+  );
+  expect(offMiddle(outputContentRect)).toBeLessThan(3);
+  expect(offMiddle(outputRect)).toBeGreaterThan(20);
+}
+
+test("with a margin below it a new text lands in the middle of the photo, however it is added", async () => {
+  await open(photos.columns);
+  await pickTool("text");
+  await setMargins({ bottom: 0.3 });
+  for (const how of [textByButton, textByPreset, textByApi]) {
+    const { historyIndex } = await state();
+    const layer = await added(how);
+    expect([layer.x, layer.y]).toEqual([0.5, 0.5]);
+    await expectInThePhoto(layer.id);
+    const s = await state();
+    expect(s.selectedIds).toEqual([layer.id]);
+    expect(s.historyIndex).toBe(historyIndex + 1);
+  }
+});
+
+test("with margins around a crop that is off centre a new text lands in the crop's middle, as large against the output as ever", async () => {
+  await open(photos.columns);
+  await cropTo(0.5);
+  await pickTool("text");
+  const { crop } = await setMargins({ left: 0.4, bottom: 0.3 });
+  expect(Math.abs(crop.cx - 0.25)).toBeLessThan(0.006);
+  const layer = await added(textByButton);
+  expect(layer.x).toBeCloseTo(crop.cx, 9);
+  expect(layer.y).toBeCloseTo(crop.cy, 9);
+  await expectInThePhoto(layer.id);
+  await expect(fontSizeField()).toHaveValue("120");
+});
+
+test("with margins around a straightened crop a new text lands in the crop's middle, on screen and in the file", async () => {
+  await open(photos.large);
+  await cropTo(0.5);
+  await cropToHeight(0.6);
+  await dragBy(await middle(), -40, -25); // off the photo's edges
+  await straighten();
+  await pickTool("text");
+  const s = await setMargins({ left: 0.4, bottom: 0.3 });
+  expect(Math.hypot(s.crop.cx - 0.5, s.crop.cy - 0.5)).toBeGreaterThan(0.02);
+  const layer = await added(textByButton);
+  expect(layer.x).toBeCloseTo(s.crop.cx, 9);
+  expect(layer.y).toBeCloseTo(s.crop.cy, 9);
+  await expectInThePhoto(layer.id);
+
+  // White on grey there; the margins are white too.
+  const { outputRect: out, outputContentRect: content } = await state();
+  const x0 = (content.x - out.x) / out.width, x1 = x0 + content.width / out.width;
+  const y0 = (content.y - out.y) / out.height, y1 = y0 + content.height / out.height;
+  const saved = await save("text-in-margins.jpg");
+  const ink = find(saved.at, ([r, g, b]) => Math.min(r, g, b) > 200, { x0: x0 + 0.02, x1: x1 - 0.02, y0: y0 + 0.02, y1: y1 - 0.02 });
+  expect(ink.count).toBeGreaterThan(50);
+  expect(Math.abs(ink.x - (x0 + x1) / 2)).toBeLessThan(0.03);
+  expect(Math.abs(ink.y - (y0 + y1) / 2)).toBeLessThan(0.03);
 });
 
 test("a pasted text stays on the output: beside the copied one, or in the middle of another crop", async () => {

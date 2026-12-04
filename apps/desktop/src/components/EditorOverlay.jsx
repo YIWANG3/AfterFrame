@@ -173,7 +173,7 @@ export default function EditorOverlay({
   // history via commitLayers).
   const {
     selectedIds, setSelectedIds,
-    moveLayer: handleMoveLayer, deleteLayer: handleDeleteLayer,
+    moveLayer: handleMoveLayer, deleteLayer: handleDeleteLayer, addText,
     addTextLayer, selectLayers, copySelection, pasteClipboard, deleteSelection,
   } = useTextTool({ layers, layersRef, commit: commitLayers, displayBasisRef });
   // RAW originals (.cr3/.3fr/…) can't be decoded by the renderer or sharp, so
@@ -520,7 +520,10 @@ export default function EditorOverlay({
   );
   const toDisplay = (stored) => layersToDisplay(stored, transformedPreview, normalizedCrop, layoutPad);
   const fromDisplay = (shown) => layersFromDisplay(shown, transformedPreview, normalizedCrop, layoutPad);
-  displayBasisRef.current = { toDisplay, fromDisplay };
+  // The middle of what the crop keeps, as a layer's place is stored: an angle turns the
+  // photo about it.
+  const contentCentre = { x: editorState.crop.cx, y: editorState.crop.cy };
+  displayBasisRef.current = { toDisplay, fromDisplay, contentCentre };
   // What the panels and the canvas change, by id, in the numbers they show: those of
   // the latest render by the time it is written, whichever one they were made in.
   const patching = (write) => (patches, ...rest) => (
@@ -1419,6 +1422,7 @@ export default function EditorOverlay({
                 selectedIds={selectedIds}
                 onPatch={commitPatch}
                 onPatchCoalesced={coalescePatch}
+                onAddText={addText}
                 onAdd={addShownLayers}
                 onOrder={(ids) => commitLayers((now) => orderLayers(now, ids))}
                 onSelectionChange={setSelectedIds}

@@ -116,6 +116,15 @@ describe("new layers", () => {
     expect(next[3]).toEqual(layersFromDisplay([added], PREVIEW, CROP, PAD)[0]);
     expect(next[3].x).toBeCloseTo(TEXT.x, 9);
   });
+
+  it("or at a point as it is stored, to the bit, as large as they are displayed", () => {
+    const added = { ...shownText, id: "n" };
+    const at = { x: 0.1 + 0.2, y: 0.7 };
+    const [, , , layer] = addLayers(STORED, [added], view, at);
+    expect(layer).toEqual({ ...layersFromDisplay([added], PREVIEW, CROP, PAD)[0], ...at });
+    expect(addLayers(STORED, [added], viewOf(null, null), at)[3]).toEqual({ ...added, ...at });
+    expect(added).toEqual({ ...shownText, id: "n" });
+  });
 });
 
 describe("removed layers", () => {

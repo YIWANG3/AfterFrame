@@ -2,7 +2,7 @@
 // modal → run-text-image-job (sidecar renders text locally) → luminance matte
 // → colorize → sticker layer on the canvas. No network, no API keys. Then its colour
 // picked again, which waits for the generation to be read: what is done to the layers
-// meanwhile stays.
+// meanwhile stays. And where it lands, with margins.
 
 const path = require("node:path");
 const fs = require("node:fs");
@@ -221,6 +221,25 @@ test.describe("AI handwriting sticker (mock provider)", () => {
     await expect.poll(ids).toContain(sticker);
     expect((await state(window)).historyIndex).toBe(step);
     expect(await inkOf(window, sticker)).toBe(white);
+    await expectSoundDocument(window);
+  });
+
+  test("with a margin below the photo it lands in the middle of the output, a new text in the photo's", async () => {
+    await window.evaluate(() => window.__afterframeTest.setPad({ bottom: 0.3 }));
+    await expect.poll(async () => (await state(window)).canvasPad?.bottom).toBe(0.3);
+    const sticker = await addHandwriting(window, "星垂平野");
+    const before = await layerCount(window);
+    await window.getByTitle("Add text layer", { exact: true }).click();
+    await expect.poll(() => layerCount(window)).toBe(before + 1);
+    await rendered(window);
+    const { layers, displayLayers } = await state(window);
+    const { id: text } = layers.at(-1);
+    const shown = (id) => displayLayers.find((l) => l.id === id);
+    // The photo is the upper 1 / 1.3 of the output: its short edge is its height.
+    expect(shown(sticker).x).toBeCloseTo(0.5, 9);
+    expect(shown(sticker).y).toBeCloseTo(0.5, 9);
+    expect(shown(text).x).toBeCloseTo(0.5, 9);
+    expect(shown(text).y).toBeCloseTo(0.5 / 1.3, 9);
     await expectSoundDocument(window);
   });
 });
