@@ -128,6 +128,27 @@ describe("a template saved of a document", () => {
     }
   });
 
+  it("a camera's logo is in it as this photo has it, and one the camera has none of is not", () => {
+    const source = { kind: "brand-logo", logoRef: { variant: "wordmark", kind: null, strict: false }, bind: "driver" };
+    const doc = photoDoc({
+      s1: { w: 3, h: 2 },
+      artboard: { children: [createImageLayer({ id: "logo", source, natural: { w: 480, h: 400 }, height: 0.08, place: { h: { edge: "left", d: 0.1 }, v: { edge: "bottom", d: 0.05 }, of: "parent" } })] },
+      size: { pad: { bottom: 0.3 } },
+    });
+    const savedOn = (exif) => {
+      const layout = resolveArtboard(doc, envOf(exif));
+      return { layout, saved: userTemplateFromArtboard(doc, layout, { ...given, exif }) };
+    };
+    const { layout, saved } = savedOn(CANON);
+    expect(layout.logos.logo.height).not.toBeCloseTo(0.08, 3);
+    const bottom = layout.size.h - layout.boxes.logo.quad[2][1];
+    expect(saved.template.layers).toEqual([expect.objectContaining({
+      type: "sticker", logoRef: expect.objectContaining(source.logoRef), heightS: expect.closeTo(layout.logos.logo.height, 9),
+      pin: { h: { edge: "left", d: expect.closeTo(0.1, 9) }, v: { edge: "bottom", d: expect.closeTo(bottom, 9) } },
+    })]);
+    expect(savedOn({ make: "Acme Optics" }).saved).toMatchObject({ skipped: 0, template: { layers: [] } });
+  });
+
   it("a camera chosen by hand stays that camera", () => {
     const tpl = FRAME_TEMPLATES.find((item) => item.id === "camera-screen");
     // The photo's own, and the general ones for a photo whose camera has none.

@@ -4,9 +4,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { hookHost } from "../../../testing/hookHost";
 import { getNormalizedCrop, layersFromDisplay, layersToDisplay } from "../imageMath";
-import { applyPreset, createDefaultLayer, PRESETS } from "../textState";
+import { applyPreset, createDefaultLayer, createStickerLayer, PRESETS } from "../textState";
 import { useTextTool } from "./useTextTool";
-import { createStickerLayer } from "../textState";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/hookHost")).hooks }));
 

@@ -23,7 +23,7 @@ import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../t
 import { boundWords, exifFields, exifOf, inFont, logoImage, logoNeed, naturalSize, profileOf } from "./bindings";
 import { PX_PER_R, nodeSize, placedCentre } from "./boxes";
 import { scaledNodeSizes } from "./nodeSizes";
-import { logoPicture, logoRefOfPicture, pictureFromLegacy } from "./pictures";
+import { logoPicture, logoRefOfPicture, pictureFromTemplate } from "./pictures";
 
 const RESOLVERS = new Map([[BUILTIN_FRAME_FORMAT, resolveBuiltin], [USER_FRAME_FORMAT, resolveUser]]);
 const BANDS = ["top", "right", "bottom", "left"];
@@ -41,7 +41,7 @@ const overrideOf = ({ overrides }, key) => (Object.hasOwn(overrides, key) ? over
  * @param {object} node       the instance
  * @param {object} component  the document's copy of its template
  * @param {object} layout     resolveArtboard's, as far as the instances: without
- *   boxes, texts and resolved
+ *   boxes, texts, logos and resolved
  * @param {object} env        resolveArtboard's
  * @returns {object[]} in drawing order; `element` is the key, the id the instance's and the key
  */
@@ -96,7 +96,7 @@ export function instanceNeeds(node, component, { driver, sids }, env) {
       if (saved.type === "overlay") return;
       if (saved.type !== "sticker") text(saved, userWords(saved, override, ctx), override);
       else if (saved.logoRef) logo(logoPicture(saved.logoRef), override);
-      else needs.stickers.push(pictureFromLegacy(saved).source);
+      else needs.stickers.push(pictureFromTemplate(saved).source);
     });
   }
   return needs;
@@ -124,7 +124,9 @@ function resolveBuiltin(ctx) {
     if (el.type === "logo") return null;
     return wordsOf(ctx.overrideOf(el.key), tokenSourceOf(el), elementWords(el, ctx, covered), ctx);
   });
-  const stacks = stackGroups(elements, (i) => !!words[i]?.text);
+  // A line the user emptied keeps its place: what is typed next is this line's.
+  const isSaid = (i) => !!words[i]?.text || !!words[i]?.typed;
+  const stacks = stackGroups(elements, isSaid);
 
   const nodes = elements.flatMap((el, i) => {
     const own = solo && el.soloAnchor ? { ...el.anchor, ...el.soloAnchor } : el.anchor;
@@ -132,7 +134,7 @@ function resolveBuiltin(ctx) {
     const at = anchorPoint(anchor, layout, unit);
     let node = null;
     if (logos[i]?.image?.src) node = builtinLogo(el, logos[i], { at, anchor, unit, ctx });
-    else if (words[i]?.text) node = builtinText(stacks.get(i)?.style ?? el.style ?? {}, words[i], { at, unit, ctx, family: ctx.overrideOf(el.key)?.fontFamily, overPhoto });
+    else if (isSaid(i)) node = builtinText(stacks.get(i)?.style ?? el.style ?? {}, words[i], { at, unit, ctx, family: ctx.overrideOf(el.key)?.fontFamily, overPhoto });
     return node ? [{ element: el.key, onPhoto: !BANDS.includes(anchor.region), node: pinned(node, at.align, size) }] : [];
   });
   const scrim = template.canvas.scrim ? [{ element: "scrim", node: washFrom(createOverlayLayer(template.canvas.scrim), null) }] : [];
@@ -149,7 +151,7 @@ function elementWords(el, { env, photo }, covered) {
 // Elements of a group are centred as one about the anchor they share, without the
 // lines the photo has no words for. One left alone that is not the group's first
 // takes the first's look.
-function stackGroups(elements, hasWords) {
+function stackGroups(elements, isSaid) {
   const groups = new Map();
   elements.forEach((el, i) => {
     if (!el.group || el.type === "logo") return;
@@ -158,7 +160,7 @@ function stackGroups(elements, hasWords) {
   });
   const stacks = new Map();
   for (const members of groups.values()) {
-    const lines = members.filter(hasWords);
+    const lines = members.filter(isSaid);
     const promoted = lines.length === 1 && lines[0] !== members[0];
     const styleOf = (i) => (promoted ? { ...elements[i].style, ...elements[members[0]].style } : elements[i].style);
     const heights = lines.map((i) => (styleOf(i)?.size || 0.02) * 1.6);
@@ -303,7 +305,8 @@ function userWords({ tokenSource = null, text }, override, ctx) {
 function userText(saved, name, ctx, override) {
   const { tokenSource: _token, text: _text, ...look } = saved;
   const words = userWords(saved, override, ctx);
-  if (!words.text) return null;
+  // Emptied by the user it is still there, to be typed in.
+  if (!words.text && override?.text == null) return null;
   return { ...textNode(createDefaultLayer(look), textIn(words, override?.fontFamily ?? look.fontFamily, ctx.env), { ...ctx, autoColor: true }), name };
 }
 
@@ -316,7 +319,7 @@ function userSticker({ logoRef, stickerPath, naturalWidth, naturalHeight, handwr
   }
   return {
     ...pictureNode(layer, ctx),
-    ...pictureFromLegacy({ stickerPath, handwriting }),
+    ...pictureFromTemplate({ stickerPath, handwriting }),
     natural: { w: naturalWidth ?? 0, h: naturalHeight ?? 0 },
     name,
     height,
@@ -400,20 +403,25 @@ function logoOf(picture, override, ctx, style) {
 // user's already; and the shape that picture has.
 const NOT_OVER = new Set(["id", "type", "element", "text", "bind", "source", "tint", "natural", "geometry"]);
 
-// Like the node, a change is in the artboard's lengths, wherever the node goes. A
-// wash covers the photo and goes nowhere.
+// Like the node, a change is in the artboard's lengths, wherever the node goes.
+// Along an axis its place does not say, the node goes on following its template.
+// A wash covers the photo and goes nowhere.
 function withOverride(node, override) {
   const { place, ...patch } = stripped(override);
   return {
     ...node,
     ...patch,
-    ...(place && node.type !== "shape" ? { place } : null),
+    ...(place && node.type !== "shape" ? { place: { ...node.place, ...notNull(place) } } : null),
     ...(node.type === "text" && patch.fillColor !== undefined ? { autoColor: false } : null),
   };
 }
 
 function stripped(override) {
-  return Object.fromEntries(Object.entries(override ?? {}).filter(([field, value]) => value != null && !NOT_OVER.has(field)));
+  return Object.fromEntries(Object.entries(notNull(override)).filter(([field]) => !NOT_OVER.has(field)));
+}
+
+function notNull(fields) {
+  return Object.fromEntries(Object.entries(fields ?? {}).filter(([, value]) => value != null));
 }
 
 // An artboard node attached to the instance's photo, where it is.

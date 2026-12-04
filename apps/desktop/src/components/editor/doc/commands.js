@@ -91,6 +91,12 @@ export function patchPhoto(doc, patch) {
   return editNode(doc, photoOf(doc).id, (photo) => withFields(photo, patch, Object.is));
 }
 
+/** The artboard with these nodes on it, in this order. */
+export function setBoardChildren(doc, nodes) {
+  const board = boardOf(doc);
+  return withBoard(doc, patched(board, { children: sameItems(board.children, nodes) }));
+}
+
 /** Sets the photo's geometry to this very object, unless the one there is equal. What is
  *  attached to the photo stays at its points of it. */
 export function setGeometry(doc, geometry) {
@@ -159,9 +165,9 @@ function isPermutation(ids, of) {
 
 // ── Nodes ────────────────────────────────────────────────────────────────────
 
-// Any node's, a frame layer's, and what starts as an instance's do, which what it
-// resolves to is called by ("frame/model").
-function isTaken(doc, id) {
+/** Any node's, a frame layer's, and what starts as an instance's do, which what it
+ *  resolves to is called by ("frame/model"). */
+export function isTaken(doc, id) {
   let taken = !!boardOf(doc).legacyFrame?.layers.some((layer) => layer.id === id);
   walkNodes(doc, (node) => { taken ||= node.id === id || (node.type === "instance" && id.startsWith(`${node.id}/`)); });
   return taken;

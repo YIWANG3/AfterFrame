@@ -81,8 +81,9 @@ export function changesOfFrame(layers, component, { instance, layoutWith, design
     }
   };
   round(first, (layer, made) => contentChange(layer, made.node));
-  // Without words, or said by another logo now, there is no such element: the layer
-  // is not the template's any more, and the others are as they are without its change.
+  // Bound to what this photo has no words for, or said by another logo now, there is
+  // no such element: the layer is not the template's any more, and the others are as
+  // they are without its change.
   const goneFrom = (made) => [...own.keys()].filter((key) => !made.has(key));
   let made = madeWith(overrides);
   for (let gone = goneFrom(made); gone.length; gone = goneFrom(made)) {

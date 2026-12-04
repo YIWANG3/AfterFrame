@@ -3,19 +3,28 @@
 // made from; what was drawn stays beside it as `pixels`, for as long as today's
 // renderers draw from that (the way back reads it).
 
+import { HANDWRITING_MATTE } from "../../../../shared/editDocument.mjs";
 import { isPersonalLogoRef } from "../render/personalLogos";
 
-// What matteHandwriting (render/handwritingMatte.js) has always been called with.
-const HANDWRITING_MATTE = { kind: "luminance", noiseCut: 18, gain: 1.1, alphaFloor: 8 };
+export function pictureFromLegacy(layer, blobs) {
+  const { stickerPath } = layer;
+  const isPixels = typeof stickerPath === "string" && stickerPath.startsWith("data:");
+  return pictureOf(layer, isPixels ? { kind: "blob", sha1: blobs.put(stickerPath) } : fileRef(stickerPath));
+}
 
-export function pictureFromLegacy({ stickerPath, logoRef, handwriting }, blobs) {
-  const pixels = pixelsRef(stickerPath, blobs);
+/** A template's. What it has as a data: URL (the app saves none, but the file can be
+ *  edited) is in the document with the template, and no blob of it: it stays a URL. */
+export function pictureFromTemplate(saved) {
+  return pictureOf(saved, fileRef(saved.stickerPath));
+}
+
+function pictureOf({ logoRef, handwriting }, pixels) {
   if (handwriting) {
     const { fill, refImagePath, ...made } = handwriting;
     return {
       source: { kind: "file", path: made.rawPath },
       pixels,
-      matte: { ...HANDWRITING_MATTE },
+      matte: { kind: "luminance", ...HANDWRITING_MATTE },
       ...(fill ? { tint: { fill } } : null),
       generation: { kind: "handwriting", ...made, ...(refImagePath === undefined ? null : { refImage: refImagePath }) },
     };
@@ -54,8 +63,7 @@ export function pictureToLegacy({ source, pixels = source, tint, generation }, b
 // A sticker of the library is kept under its hash (features/sticker/electron/
 // stickers.js); any other path is a file. The path stays with it: there is
 // nothing to look an id up in yet.
-function pixelsRef(stickerPath, blobs) {
-  if (typeof stickerPath === "string" && stickerPath.startsWith("data:")) return { kind: "blob", sha1: blobs.put(stickerPath) };
+function fileRef(stickerPath) {
   const inLibrary = /(?:^|[\\/])([0-9a-f]{40})\.png$/.exec(stickerPath || "");
   return inLibrary ? { kind: "library", id: inLibrary[1], path: stickerPath } : { kind: "file", path: stickerPath };
 }
