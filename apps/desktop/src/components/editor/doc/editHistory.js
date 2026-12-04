@@ -6,11 +6,11 @@
 // no step, but a crop that an undo brings back at the zoom of another one would be a
 // box larger than the window.
 
-import { DEFAULT_FEATHER, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
+import { DEFAULT_FEATHER, docEquals, validateDoc, valueEquals } from "../../../../shared/editDocument.mjs";
 import { dropEditedSources } from "../frameUserTemplates";
 import { BASE_STATE, cropEquals } from "../state/editorStateModel";
 import { blobKeysOf, createBlobStore } from "./blobStore";
-import { featherOf, patchFeather, patchPhoto, photoOf } from "./commands";
+import { boardOf, featherOf, mapAttached, patchBoard, patchFeather, photoOf, setGeometry } from "./commands";
 import { docFromLegacy } from "./legacy";
 import { createTransition } from "./transition";
 
@@ -30,6 +30,8 @@ export function sameView(a, b) {
     || (from.angle === to.angle && from.orient.q === to.orient.q && from.orient.flop === to.orient.flop && cropEquals(from.crop, to.crop));
 }
 
+const sameGeometry = (a, b) => valueEquals(photoOf(a).geometry, photoOf(b).geometry);
+
 /**
  * @param {{ get: () => { zoom }, set: (view: { zoom }) => void }} cropView  where the
  *   crop tool's zoom is (useEditorView)
@@ -45,6 +47,7 @@ export function createEditHistory(cropView) {
   let baseline = null; // { doc }
   let pending = null; // the signature of a run of edits that is no step yet
   let problems = []; // [{ code, path }]
+  let copied = []; // [{ layer, node }]; the node of one on the photo there is, or null
   let kept = 0; // how many blobs the last pruning left
 
   const blankOf = (photo) => docFromLegacy({ editorState: BASE_STATE, layers: [] }, { ...photo, blobs, frame: "legacy" });
@@ -160,23 +163,19 @@ export function createEditHistory(cropView) {
     zoomTo(view);
   }
 
-  // Every step written again, each with the one before it at hand: they go on sharing
-  // what they share.
-  function rewriteSteps(rewrite) {
-    let before = null;
-    setSteps(steps.map((at) => {
-      const next = rewrite(at, before);
-      before = next.doc;
-      return next;
-    }), index);
-  }
-
   return {
     get live() { return live; },
     get state() { return stateOf(live); },
     get layers() { return layersOf(live); },
-    /** Those of the current step; null without one. */
-    get headLayers() { return index < 0 ? null : layersOf(head()); },
+    /** Those of the current step. Null without one, and while the photo is on another
+     *  geometry than in it: the same numbers are another place there. */
+    get headLayers() {
+      return index >= 0 && sameGeometry(head().doc, live.doc) ? layersOf(head()) : null;
+    },
+    /** What was copied last (copyLayers), as layers of the photo as it is now. */
+    get copiedLayers() {
+      return copied.map(({ layer, node }) => (node ? transition.read(live.doc, node) : layer));
+    },
     get feather() { return featherOf(live.doc); },
     get steps() { return steps; },
     get index() { return index; },
@@ -195,6 +194,7 @@ export function createEditHistory(cropView) {
       pending = null;
       baseline = null;
       problems = [];
+      copied = copied.map(({ layer }) => ({ layer, node: null })); // another photo gets the numbers
       begin(NO_PHOTO);
       live = { doc: blank, transition };
       setSteps([], -1);
@@ -202,32 +202,24 @@ export function createEditHistory(cropView) {
     },
 
     /**
-     * The photo there is, or another rendition of it: no step. What its documents say
-     * of where things are depends on its shape: for another one they are written again,
-     * and today's state and layers stay what they were.
+     * The photo there is, or another rendition of it: no step, and the documents go on
+     * saying what they said. (Of another shape, the crop and the layers are elsewhere on
+     * the picture then: that is the caller's to make right, by mapHistory.)
      * @param {object} photo  s1 and source, as in docFromLegacy
      */
     setPhoto(photo) {
-      if (photo.s1.w / photo.s1.h === aspect) {
-        const { sources } = blankOf(photo);
-        const of = (at) => ({ ...at, doc: { ...at.doc, sources } });
-        blank = { ...blank, sources };
-        live = of(live);
-        baseline = baseline && of(baseline);
-        steps = steps.map(of);
-        return;
-      }
-      const was = transition;
-      begin(photo);
-      // Each over the one before it, as it was made: what they share, they go on sharing.
-      // The masks, which are of no shape, are neither in the state nor in the layers.
-      const again = (at, over) => {
-        const doc = transition.writeLayers(transition.writeState(over, was.state(at.doc)), was.layers(at.doc));
-        return { ...at, doc: patchPhoto(doc, { masks: photoOf(at.doc).masks }) };
+      // What the layers read as depends on its shape.
+      if (photo.s1.w / photo.s1.h !== aspect) begin(photo);
+      const { sources, ...opened } = blankOf(photo);
+      const of = (at) => {
+        // Once there is a name it stays, whichever rendition comes.
+        const named = patchBoard(at.doc, { name: boardOf(at.doc).name ?? boardOf(opened).name });
+        return { ...at, doc: { ...named, sources } };
       };
-      baseline = baseline && again(baseline, blank);
-      rewriteSteps((at, before) => again(at, before ?? blank));
-      live = { ...again(live, head()?.doc ?? blank), transition };
+      blank = of({ doc: blank }).doc;
+      live = { ...of(live), transition };
+      baseline = baseline && of(baseline);
+      steps = steps.map(of);
     },
 
     setBaseline(state) {
@@ -241,12 +233,11 @@ export function createEditHistory(cropView) {
       apply(state, view);
       push();
     },
-    /** Another geometry of the photo, as a command makes it (turnGeometry …), as a step.
-     *  The v1 layers are the same ones, as after any write of the state. */
+    /** Another geometry of the photo, as a command makes it (turnGeometry …), as a step. */
     recordGeometry(geometry, { zoom = cropView.get().zoom } = {}) {
       flushLayerCommit();
       stashView();
-      setLive(transition.setGeometry(live.doc, geometry, head()?.doc));
+      setLive(setGeometry(live.doc, geometry));
       zoomTo({ zoom });
       push();
     },
@@ -274,12 +265,36 @@ export function createEditHistory(cropView) {
     undo: () => step(-1),
     redo: () => step(1),
 
-    /** What is not an edit, made to every step and to the baseline. The live state is
-     *  the caller's to apply. */
-    mapHistory(map) {
-      const mapped = (at, before) => ({ ...at, doc: transition.writeState(at.doc, map(stateOf(at)), before) });
+    /** Copies these of the layers, if there are any: texts, as the pixels of a picture are
+     *  not kept for it. On the photo there is they stay at their points of it, whatever is
+     *  done to it, or to them, meanwhile. */
+    copyLayers(ids) {
+      const nodes = new Map(photoOf(live.doc).children.map((node) => [node.id, node]));
+      const chosen = layersOf(live).filter(({ id }) => ids.has(id));
+      if (chosen.length) copied = chosen.map((layer) => ({ layer, node: nodes.get(layer.id) ?? null }));
+    },
+
+    /**
+     * What is not an edit, made to every step and to the baseline. The live state is the
+     * caller's to apply.
+     * @param {(state: object) => object} map
+     * @param {(node: object) => object} mapNode  of what is attached to the photo: the
+     *   live one's and the copied ones' too
+     */
+    mapHistory(map, mapNode = (node) => node) {
+      const mapped = (at, before) => {
+        return { ...at, doc: transition.writeState(mapAttached(at.doc, mapNode, before), map(stateOf(at)), before) };
+      };
       baseline = baseline && mapped(baseline, null);
-      rewriteSteps(mapped);
+      // Each with the one before it at hand: what they share, they go on sharing.
+      let before = null;
+      setSteps(steps.map((at) => {
+        const next = mapped(at, before);
+        before = next.doc;
+        return next;
+      }), index);
+      setLive(mapAttached(live.doc, mapNode, head()?.doc));
+      copied = copied.map(({ layer, node }) => ({ layer, node: node && mapNode(node) }));
     },
   };
 }

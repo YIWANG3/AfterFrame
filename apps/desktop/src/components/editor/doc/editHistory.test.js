@@ -1,11 +1,11 @@
-// What of the history the comparison with today's (historyEquivalence.test.js) does not
-// see: the photo it is of, its beginning and its end, what it shares and what it keeps.
-// And some of today's rules by themselves: where a run of layer edits ends, and whose
-// the crop tool's zoom is.
+// The history by itself: the photo it is of, its beginning and its end, what it shares
+// and what it keeps, where a run of layer edits ends, and whose the crop tool's zoom is.
+// (Any order of edits: editHistory.sequences.test.js.)
 
 import { beforeEach, describe, expect, it } from "vitest";
 import { DEFAULT_FEATHER, deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
 import { d4FromLegacy, d4ToLegacy, mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
+import { carriedNodes, carryCrop } from "../state/cropGestures";
 import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { boardOf, featherOf, patchPhoto, photoOf } from "./commands";
@@ -51,11 +51,21 @@ beforeEach(() => {
 const everyDoc = () => [h.live, ...h.steps, h.baseline].map(({ doc }) => doc);
 const masksOf = ({ doc }) => photoOf(doc).masks;
 const softness = ({ doc }) => featherOf(doc);
+const childrenOf = ({ doc }) => photoOf(doc).children;
+const geometryOf = ({ doc }) => photoOf(doc).geometry;
 const nodeOf = (doc, id) => photoOf(doc).children.find((node) => node.id === id);
-// All today's tools read of it.
-const read = () => [
-  h.layers, h.state, h.index, h.stateOf(h.baseline), h.steps.map((step) => [h.layersOf(step), h.stateOf(step), step.cropView]),
+// What another rendition of the photo leaves alone.
+const said = () => [
+  h.index, ...[h.live, ...h.steps, h.baseline].map(({ doc }) => ({ ...boardOf(doc), name: null })), ...h.steps.map(({ cropView }) => cropView),
 ];
+// What carries what is on the photo to a rendition of another shape (useCarriedCrop).
+function carryTo(s1, from = S1) {
+  const [was, is] = [from, s1].map(({ w, h: height }) => ({ width: w / 4, height: height / 4 }));
+  const carry = (state) => carryCrop(state, was, is, true);
+  const live = carry(h.state);
+  h.mapHistory(carry, carriedNodes(was, is, true));
+  h.apply(live, { stash: false });
+}
 
 describe("the beginning", () => {
   it("is a photo nothing was done to", () => {
@@ -128,15 +138,15 @@ describe("another rendition of the photo", () => {
       h.undo();
     });
 
-    it("leaves what the tools read what it was, in documents of that shape", () => {
-      const before = structuredClone(read());
+    it("is only another source too, and the tools read the documents on it", () => {
+      const before = [h.live, ...h.steps, h.baseline].map(({ doc }) => photoOf(doc));
       h.setPhoto({ s1: OTHER_SHAPE, source: { assetId: 1, path: "/b.jpg" } });
-      expect(read()).toEqual(before);
+      expect(everyDoc().map(photoOf).every((photo, i) => photo === before[i])).toBe(true);
       for (const doc of everyDoc()) {
         expect(validateDoc(doc, { transition: true })).toEqual([]);
         expect(Object.values(doc.sources).map(({ path, s1Aspect }) => [path, s1Aspect])).toEqual([["/b.jpg", 1.5]]);
       }
-      // As the documents have it themselves.
+      expect(h.layers[0].x).not.toBe(0.6);
       const { layers, state } = legacyFromDoc(h.live.doc, { s1: OTHER_SHAPE, blobs: h.blobs });
       expect(state).toEqual(h.state);
       layers.forEach((layer, i) => {
@@ -148,14 +158,13 @@ describe("another rendition of the photo", () => {
 
     it("is no step, and the way back and on is there", () => {
       h.setPhoto({ s1: OTHER_SHAPE });
-      expect(h.live.doc).toBe(h.steps[3].doc);
       h.commitCurrent();
       expect([h.index, h.steps.length]).toEqual([3, 5]);
       h.redo();
       expect(h.state.lut.strength).toBe(0.8);
       h.undo();
       h.undo();
-      expect(h.layers[0].x).toBe(0.3);
+      expect(h.live.doc).toBe(h.steps[2].doc);
     });
 
     it("leaves the steps sharing what they share", () => {
@@ -180,20 +189,26 @@ describe("another rendition of the photo", () => {
     });
 
     it("there and back moves no number", () => {
-      const before = structuredClone(read());
-      for (let i = 1; i <= 20; i += 1) h.setPhoto({ s1: i % 2 ? OTHER_SHAPE : S1 });
-      expect(read()).toEqual(before);
+      const before = said();
+      const { layers } = h;
+      for (let i = 1; i <= 20; i += 1) {
+        h.setPhoto({ s1: i % 2 ? OTHER_SHAPE : S1 });
+        expect(said()).toEqual(before);
+      }
+      const places = (of) => of.map(({ x, y }) => [x, y].map((value) => Number(value?.toFixed(12))));
+      expect(places(h.layers)).toEqual(places(layers));
     });
 
     it("keeps an edit that is no step yet", () => {
       h.applyLayers(withLayer(h.layers, "a", { x: 0.7 }));
+      const moved = nodeOf(h.live.doc, "a");
       h.setPhoto({ s1: OTHER_SHAPE });
-      expect(h.layers[0].x).toBe(0.7);
+      expect(nodeOf(h.live.doc, "a")).toBe(moved);
       expect([h.index, h.steps.length]).toEqual([3, 5]);
       h.commitCurrent();
       expect([h.index, h.steps.length]).toEqual([4, 5]);
       h.undo();
-      expect(h.layers[0].x).toBe(0.6);
+      expect(nodeOf(h.live.doc, "a")).toBe(nodeOf(h.steps[3].doc, "a"));
     });
 
     it("goes on with a run of layer edits that is going on", () => {
@@ -203,10 +218,9 @@ describe("another rendition of the photo", () => {
       h.flushLayerCommit();
       expect(h.index).toBe(4);
       h.undo();
-      expect(h.layers[0].x).toBe(0.6);
+      expect(h.live.doc).toBe(h.steps[3].doc);
     });
 
-    // It is in neither the state nor the layers, which the documents are written again from.
     it("keeps the softness of every step, with the mask it is of", () => {
       h.setFeather(0.3);
       h.commitLayers(withLayer(h.layers, "a", { zPosition: 0.4 }));
@@ -232,12 +246,6 @@ describe("another rendition of the photo", () => {
     });
 
     it("comes to the same before and after its crop is carried over", () => {
-      const carry = (state) => ({ ...state, crop: { ...state.crop, h: state.crop.h * 0.98 } });
-      const carryAll = () => {
-        const live = carry(h.state);
-        h.mapHistory(carry);
-        h.apply(live, { stash: false });
-      };
       const result = (...writes) => {
         create();
         open();
@@ -245,10 +253,38 @@ describe("another rendition of the photo", () => {
         h.commitLayers([text("a"), wash("w")]);
         h.setFeather(0.3);
         for (const write of writes) write();
-        return [read(), everyDoc().map((doc) => [photoOf(doc).geometry, photoOf(doc).masks])];
+        return [said(), h.layers];
       };
-      const toOther = () => h.setPhoto({ s1: OTHER_SHAPE });
-      expect(result(carryAll, toOther)).toEqual(result(toOther, carryAll));
+      const toOther = () => h.setPhoto({ s1: { w: 6000, h: 3376 } });
+      const carried = () => carryTo({ w: 6000, h: 3376 });
+      expect(result(carried, toOther)).toEqual(result(toOther, carried));
+    });
+  });
+
+  describe("of another shape, carried over to it", () => {
+    const SHAPES = [
+      [{ w: 6000, h: 3376 }, { w: 6000, h: 4000 }], [{ w: 3376, h: 6000 }, { w: 4000, h: 6000 }], [{ w: 4000, h: 4000 }, { w: 6000, h: 4000 }],
+    ];
+    const cases = SHAPES.flatMap(([from, to]) => [0, 1].flatMap((quarterTurns) => [0, 8].map((freeAngle) => [from, to, quarterTurns, freeAngle])));
+
+    it.each(cases)("%j to %j, turned %i, at %i°: what is on it is on the same of the picture, as large", (from, to, quarterTurns, freeAngle) => {
+      create();
+      open(from);
+      h.record({ ...h.state, quarterTurns, freeAngle, crop: ANGLED.crop });
+      h.commitLayers([text("a")]);
+      h.commitLayers([...h.layers, text("b")]);
+      const was = nodeOf(h.live.doc, "a");
+      carryTo(to, from);
+      h.setPhoto({ s1: to });
+      const now = nodeOf(h.live.doc, "a");
+      const k = Math.min(to.w / from.w, to.h / from.h);
+      expect((now.anchor.u - 0.5) * to.w).toBeCloseTo((was.anchor.u - 0.5) * from.w * k, 6);
+      expect((now.anchor.v - 0.5) * to.h).toBeCloseTo((was.anchor.v - 0.5) * from.h * k, 6);
+      expect(now.fontSize * to.w).toBeCloseTo(was.fontSize * from.w * k, 6);
+      // The steps go on sharing it, and it is none.
+      expect(nodeOf(h.steps[2].doc, "a")).toBe(now);
+      h.commitCurrent();
+      expect(h.steps).toHaveLength(4);
     });
   });
 });
@@ -310,6 +346,101 @@ describe("the layers of the current step", () => {
   it("are none where there is no step", () => {
     h.end();
     expect(h.headLayers).toBe(null);
+  });
+
+  // Its numbers are another place there.
+  it("are none to go by while the photo is at another angle than in it", () => {
+    h.commitLayers([text("a")]);
+    h.apply(ANGLED);
+    expect(h.headLayers).toBe(null);
+    h.commitCurrent();
+    expect(h.headLayers).toBe(h.layers);
+    h.apply({ ...ANGLED, lut: LUT });
+    expect(h.headLayers).toBe(h.layers);
+  });
+});
+
+describe("a layer's numbers", () => {
+  // To the bit: the width is the same on the way there and back.
+  it.each([[6000, 4000, 25], [6016, 4016, 20], [6016, 4016, 97]])("are the sizes they were given, at any angle of one crop (%i × %i, %i)", (w, height, fontSize) => {
+    create();
+    open({ w, h: height });
+    h.recordGeometry(turnGeometry(geometryOf(h.live), 1));
+    h.record({ ...h.state, freeAngle: 3, crop: ANGLED.crop });
+    h.commitLayers([text("a", { fontSize })]);
+    const { layers } = h;
+    h.record({ ...h.state, freeAngle: 3.1 });
+    expect(h.layers[0].fontSize).toBe(fontSize);
+    expect(h.layers[0].x).not.toBe(layers[0].x);
+    h.undo();
+    expect(h.layers).toEqual(layers);
+  });
+
+  // Where it is, not which way up: a text stays upright.
+  it("are another place on a photo that is turned, and the same object on one turned back", () => {
+    h.commitLayers([text("a", { rotation: 20 })]);
+    const [layer] = h.layers;
+    const place = () => [h.layers[0].x, h.layers[0].y, h.layers[0].rotation].map((value) => Number(value.toFixed(12)));
+    const geometry = () => geometryOf(h.live);
+    h.recordGeometry(turnGeometry(geometry(), 1));
+    expect(place()).toEqual([0.6, 0.3, 20]);
+    h.recordGeometry(mirrorGeometry(geometry(), "h"));
+    expect(place()).toEqual([0.4, 0.3, 20]);
+    h.recordGeometry(mirrorGeometry(geometry(), "h"));
+    h.recordGeometry(turnGeometry(geometry(), -1));
+    expect(h.layers[0]).toBe(layer);
+  });
+});
+
+describe("what is copied", () => {
+  beforeEach(() => {
+    h.record(ANGLED);
+    h.commitLayers([text("a"), text("b", { x: 0.7 })]);
+  });
+
+  it("is to the bit what it was, whatever is done to it or to the layer it is of", () => {
+    const [layer] = h.layers;
+    h.copyLayers(new Set(["a"]));
+    h.commitLayers(withLayer(h.layers, "a", { x: 0.9, text: "other" }));
+    expect(h.copiedLayers).toEqual([layer]);
+    h.commitLayers([]);
+    for (let i = 0; i < 3; i += 1) h.undo();
+    expect([h.layers, h.copiedLayers]).toEqual([[], [layer]]);
+  });
+
+  it("is in the order the layers are in, and nothing copied leaves what was", () => {
+    const { layers } = h;
+    h.copyLayers(new Set(["b", "a"]));
+    expect(h.copiedLayers).toEqual(layers);
+    h.copyLayers(new Set(["gone"]));
+    h.copyLayers(new Set());
+    expect(h.copiedLayers).toEqual(layers);
+  });
+
+  it("stays at its point of a photo that is turned and straightened meanwhile", () => {
+    h.copyLayers(new Set(["a"]));
+    h.recordGeometry(turnGeometry(geometryOf(h.live), 1));
+    h.record({ ...h.state, freeAngle: -4 });
+    expect(h.copiedLayers).toEqual([h.layers[0]]);
+    expect(h.copiedLayers[0].x).not.toBeCloseTo(0.3, 2);
+  });
+
+  it("goes with the photo to another rendition of it", () => {
+    h.copyLayers(new Set(["a"]));
+    carryTo({ w: 6000, h: 3376 });
+    h.setPhoto({ s1: { w: 6000, h: 3376 } });
+    expect(h.copiedLayers).toEqual([h.layers[0]]);
+  });
+
+  it("is as it was shown on another photo, whatever its shape", () => {
+    const [layer] = h.layers;
+    h.copyLayers(new Set(["a"]));
+    h.recordGeometry(turnGeometry(geometryOf(h.live), 1));
+    h.end();
+    open({ w: 3000, h: 3000 }, "/b.jpg");
+    expect(h.copiedLayers).toEqual([layer]);
+    h.record({ ...ANGLED, quarterTurns: 1 });
+    expect(h.copiedLayers).toEqual([layer]);
   });
 });
 
@@ -633,14 +764,15 @@ describe("another geometry as a command", () => {
     expect([h.index, h.state]).toEqual([9, first]);
   });
 
-  // The v1 layers are of the screen, and are not turned here.
+  // The layers are of the photo, and turn with it as they are.
   it("leaves everything else the same objects", () => {
     h.record({ ...ANGLED, lut: LUT, canvas: { ...BASE_STATE.canvas, aspect: "4:5" }, split: { ...BASE_STATE.split, count: 3 } });
     h.commitLayers([text("a"), sticker("s", "/s.png"), wash("w"), framed(text("f"))]);
-    const { state, layers } = h;
+    const { state } = h;
+    const children = childrenOf(h.live);
     turn();
     mirror("h");
-    expect(h.layers).toBe(layers);
+    expect(childrenOf(h.live)).toBe(children);
     for (const slot of ["canvas", "split", "lut"]) expect(h.state[slot], slot).toBe(state[slot]);
     expect(h.problems).toEqual([]);
   });
@@ -651,7 +783,7 @@ describe("another geometry as a command", () => {
     turn();
     h.setFeather(0.3);
     mirror("h");
-    const at = () => [h.layers[0].x, h.feather, h.state.quarterTurns, h.state.flipX];
+    const at = () => [nodeOf(h.live.doc, "a").anchor.u, h.feather, h.state.quarterTurns, h.state.flipX];
     expect([h.index, at()]).toEqual([5, [0.6, 0.3, 3, true]]);
     const back = [1, 2, 3, 4].map(() => {
       h.undo();
@@ -665,9 +797,10 @@ describe("another geometry as a command", () => {
   it("back to the step's geometry is no step, with its nodes", () => {
     h.commitLayers([text("a"), text("b")]);
     const { doc } = h.live;
-    h.applyLayers(withLayer(h.layers, "a", { x: 0.9 }));
     h.apply({ ...h.state, quarterTurns: 3 });
-    h.applyLayers(withLayer(h.layers, "a", { x: 0.3 }));
+    const { x } = h.layers[0];
+    h.applyLayers(withLayer(h.layers, "a", { x: 0.9 }));
+    h.applyLayers(withLayer(h.layers, "a", { x }));
     turn();
     expect(h.index).toBe(1);
     for (const id of ["a", "b"]) expect(nodeOf(h.live.doc, id)).toBe(nodeOf(doc, id));
@@ -725,12 +858,12 @@ describe("what is made to every step", () => {
     h.commitLayers([text("a")]);
     h.undo();
     const { live } = h;
-    const layers = structuredClone(h.steps.map(h.layersOf));
+    const children = h.steps.map(childrenOf);
     const now = { quarterTurns: 3, flipX: true, aspectKey: "custom", customAspect: { w: 1, h: 2.35 } };
     h.mapHistory((state) => ({ ...state, ...now }));
     expect(h.steps.map(h.stateOf)).toEqual([BASE_STATE, ANGLED, ANGLED].map((state) => ({ ...state, ...now })));
     expect(h.stateOf(h.baseline)).toEqual({ ...BASE_STATE, ...now });
-    expect(h.steps.map(h.layersOf)).toEqual(layers);
+    expect(h.steps.map(childrenOf).every((own, i) => own === children[i])).toBe(true);
     expect(h.steps.map(({ cropView }) => cropView.zoom)).toEqual([1, 2, 2]);
     expect(h.index).toBe(1);
     expect(h.live).toBe(live);
@@ -869,9 +1002,10 @@ describe("what is the same is the same object", () => {
   it("a layer put back is the step's own node, also at an angle in between", () => {
     h.commitLayers([text("a"), text("b")]);
     const { doc } = h.live;
-    h.applyLayers(withLayer(h.layers, "a", { x: 0.9 }));
     h.apply({ ...h.state, freeAngle: 3 });
-    h.applyLayers(withLayer(h.layers, "a", { x: 0.3 }));
+    const { x } = h.layers[0];
+    h.applyLayers(withLayer(h.layers, "a", { x: 0.9 }));
+    h.applyLayers(withLayer(h.layers, "a", { x }));
     h.apply({ ...h.state, freeAngle: 0 });
     expect(nodeOf(h.live.doc, "a")).toBe(nodeOf(doc, "a"));
     h.commitCurrent();
@@ -901,13 +1035,28 @@ describe("what is the same is the same object", () => {
     h.record(ANGLED);
     h.commitLayers([text("a"), text("b")]);
     h.commitLayers(withLayer(h.layers, "a", { x: 0.6 }));
-    const before = structuredClone(h.layers);
+    const before = h.steps.map(childrenOf);
     h.mapHistory((state) => ({ ...state, crop: { ...state.crop, cx: 0.45 } }));
-    const docs = h.steps.map(({ doc }) => doc);
-    expect(nodeOf(docs[3], "b")).toBe(nodeOf(docs[2], "b"));
-    expect(nodeOf(docs[3], "a")).not.toBe(nodeOf(docs[2], "a"));
-    expect(h.layersOf(h.steps[3])).toEqual(before);
+    expect(h.steps.map(childrenOf).every((own, i) => own === before[i])).toBe(true);
     expect(h.stateOf(h.baseline).crop.cx).toBe(0.45);
+  });
+
+  it("and what is made to every node is the same node in all of them", () => {
+    h.commitLayers([text("a"), text("b")]);
+    h.commitLayers(withLayer(h.layers, "a", { x: 0.6 }));
+    h.record({ ...h.state, lut: LUT });
+    h.applyLayers(withLayer(h.layers, "b", { x: 0.9 })); // no step yet
+    h.mapHistory((state) => state, carriedNodes({ width: 1500, height: 1000 }, { width: 1500, height: 844 }, true));
+    const docs = [...h.steps, h.live].map(({ doc }) => doc);
+    expect(nodeOf(docs[2], "b")).toBe(nodeOf(docs[1], "b"));
+    expect(nodeOf(docs[2], "a")).not.toBe(nodeOf(docs[1], "a"));
+    expect(photoOf(docs[3]).children).toBe(photoOf(docs[2]).children);
+    expect(nodeOf(docs[4], "a")).toBe(nodeOf(docs[3], "a"));
+    expect(nodeOf(docs[4], "b")).not.toBe(nodeOf(docs[3], "b"));
+    h.applyLayers(h.layersOf(h.steps[3]));
+    expect(h.live.doc).toEqual(h.steps[3].doc);
+    h.commitCurrent();
+    expect(h.index).toBe(3);
   });
 
   it("nothing is written into", () => {

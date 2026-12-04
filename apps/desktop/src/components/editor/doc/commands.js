@@ -91,16 +91,22 @@ export function patchPhoto(doc, patch) {
   return editNode(doc, photoOf(doc).id, (photo) => withFields(photo, patch, Object.is));
 }
 
+/** Sets the photo's geometry to this very object, unless the one there is equal. What is
+ *  attached to the photo stays at its points of it. */
+export function setGeometry(doc, geometry) {
+  return valueEquals(photoOf(doc).geometry, geometry) ? doc : patchPhoto(doc, { geometry });
+}
+
 /**
- * Sets the photo's geometry to this very object, unless the one there is equal.
- * @param {(node: object) => object} rebase  what becomes of each node attached to
- *   the photo, in the same step. Without it they stay at their points of the photo
+ * What is attached to the photo, each made what `map` makes of it.
+ * @param {object} like  a document whose array of them it is, where that has the same
  */
-export function setGeometry(doc, geometry, rebase = (node) => node) {
-  const { id, geometry: before, children } = photoOf(doc);
-  if (valueEquals(before, geometry)) return doc;
-  const moved = sameItems(children, children.map((node) => rebase(node)));
-  return editNode(doc, id, (photo) => ({ ...photo, geometry, children: moved }));
+export function mapAttached(doc, map, like = null) {
+  const { id, children } = photoOf(doc);
+  const mapped = sameItems(children, children.map(map));
+  if (mapped === children) return doc;
+  const next = like ? sameItems(photoOf(like).children, mapped) : mapped;
+  return editNode(doc, id, (photo) => ({ ...photo, children: next }));
 }
 
 // ── The depth mask ───────────────────────────────────────────────────────────

@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { makeFrames, mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { photoPoint } from "../../../testing/photoPoint";
 import { SoftCanvas } from "../../../testing/softCanvas";
+import { photoOf } from "../doc/commands";
+import { createEditHistory } from "../doc/editHistory";
+import { turnEdit } from "../state/cropGestures";
+import { BASE_STATE } from "../state/editorStateModel";
+import { createDefaultLayer, createStickerLayer } from "../textState";
+import { savedEdit } from "./saveArgs";
 
 const api = vi.hoisted(() => ({
   has: vi.fn(() => true),
@@ -314,5 +321,96 @@ describe("a layer behind part of the photo", () => {
     expect(file.at(80, 50)).toEqual([255, 0, 0, 255]);
     await save();
     expect(file.at(80, 50)).toEqual([0, 0, 255, 255]);
+  });
+});
+
+// The crop panel's buttons, then the whole save: the photo's red mark in the file, and
+// where the layers that were put on it are drawn.
+describe("layers on a photo that is turned", () => {
+  const S1 = { w: 120, h: 80 };
+  const MARK = { u: 0.3, v: 0.45 };
+  const BUTTONS = {
+    R: (from) => turnGeometry(from, 1), L: (from) => turnGeometry(from, -1), H: (from) => mirrorGeometry(from, "h"), V: (from) => mirrorGeometry(from, "v"),
+  };
+
+  beforeEach(() => {
+    encodeCanvas.mockImplementation(async () => new Uint8Array());
+    vi.stubGlobal("document", { createElement: () => new SoftCanvas() });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  function photoWithMark() {
+    const photo = new SoftCanvas(S1.w, S1.h);
+    const ctx = photo.getContext("2d");
+    ctx.fillStyle = "#0000ff";
+    ctx.fillRect(0, 0, S1.w, S1.h);
+    ctx.fillStyle = "#ff0000";
+    ctx.fillRect(MARK.u * S1.w - 3, MARK.v * S1.h - 3, 6, 6);
+    return photo;
+  }
+
+  function middleOfRed(canvas) {
+    let [n, sumX, sumY] = [0, 0, 0];
+    for (let y = 0; y < canvas.height; y += 1) {
+      for (let x = 0; x < canvas.width; x += 1) {
+        const [red, green] = canvas.at(x, y);
+        if (red < 8 || green > 0) continue;
+        n += red;
+        sumX += red * (x + 0.5);
+        sumY += red * (y + 0.5);
+      }
+    }
+    return [sumX / n, sumY / n];
+  }
+
+  // How far from the mark each layer is, and how large and which way up, in px of the file.
+  async function save(history, canvas) {
+    let mark = null;
+    const drawn = [];
+    await saveEditedImage({
+      savePath: "/out/photo_edited.png", sourcePath: "/photos/photo.jpg", sourceImage: photoWithMark(), transformedPreview: {},
+      ...savedEdit({ state: { ...history.state, canvas: { ...history.state.canvas, ...canvas } }, layers: history.layers, depthFeather: history.feather }),
+      isLayerRenderable: () => true,
+      drawLayersToCtx(ctx, width, height, [{ x, y, rotation, scale, fontSize }]) {
+        mark ??= middleOfRed(ctx.canvas);
+        drawn.push({
+          off: Math.hypot(x * width - mark[0], y * height - mark[1]), rotation, size: (scale ?? fontSize / 1920) * width,
+        });
+      },
+    });
+    return drawn;
+  }
+
+  const cases = [
+    ["whole", { cx: 0.5, cy: 0.5, w: 1, h: 1 }, 0, null],
+    ["cropped, with margins", { cx: 0.35, cy: 0.5, w: 0.5, h: 0.6 }, 0, { pad: { top: 0.1, right: 0.05, bottom: 0.3, left: 0.125 } }],
+    ["straightened", { cx: 0.4, cy: 0.5, w: 0.5, h: 0.5 }, 12, null],
+  ].flatMap(([name, crop, freeAngle, canvas]) => ["R", "LV", "RHR", "HVRL"].map((keys) => [name, keys, { crop, freeAngle, canvas }]));
+
+  it.each(cases)("%s, by %s: are on the same of it, upright and as large", async (_name, keys, { crop, freeAngle, canvas }) => {
+    const history = createEditHistory({ get: () => ({ zoom: 1 }), set: () => {} });
+    history.setPhoto({ s1: S1, source: null });
+    history.record({ ...BASE_STATE, crop, freeAngle });
+    const { P, s2, s3, crop: box } = makeFrames(photoOf(history.live.doc).geometry, { s1: S1 });
+    const [x, y] = P("S1n", "S3")([MARK.u, MARK.v]);
+    const at = { x: (x - s3.w / 2 + box.cx) / s2.w, y: (y - s3.h / 2 + box.cy) / s2.h, rotation: 20 };
+    history.commitLayers([
+      createDefaultLayer({ text: "A", fontSize: 80, ...at }),
+      createStickerLayer({ stickerPath: "/s.png", naturalWidth: 9, naturalHeight: 6 }, { scale: 0.2, ...at }),
+    ]);
+    const before = await save(history, canvas);
+    for (const key of keys) {
+      const { geometry } = photoOf(history.live.doc);
+      const to = turnEdit({ geometry, zoom: 1 }, BUTTONS[key](geometry), { width: S1.w, height: S1.h }, { width: 900, height: 700 });
+      history.recordGeometry(to.geometry, { zoom: to.zoom });
+    }
+    const after = await save(history, canvas);
+    expect([before.length, after.length]).toEqual([2, 2]);
+    after.forEach((layer, i) => {
+      // Straightened, the cut is off by its rounding, turned or not.
+      expect(layer.off).toBeLessThan(freeAngle ? 0.5 : 0.01);
+      expect(layer.rotation).toBe(20);
+      expect(layer.size).toBeCloseTo(before[i].size, 9);
+    });
   });
 });

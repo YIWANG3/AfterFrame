@@ -7,8 +7,7 @@ import { formatExif, resolveTokens } from "../render/frameRender";
 import { BASE_STATE, stateEquals } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { docFromLegacy, legacyFromDoc } from "./legacy";
-import { layersEqual } from "./legacyHistory.reference";
-import { attachedFromLegacy, legacyFromAttached, rebaseAttached } from "./legacyLayers";
+import { attachedFromLegacy, legacyFromAttached } from "./legacyLayers";
 
 const S1 = { w: 6000, h: 4000 };
 const SHA = "3f9c0e6a51d27b8894c3fe20ad517c96b0e4d2f1";
@@ -135,14 +134,14 @@ describe("a layer on the photo, as a node attached to it, and back", () => {
     expect(attachedFromLegacy(LAYERS.text, framesFor({ quarterTurns: 2 })).fontSize).toBe(220);
   });
 
-  it("two layers that both came back are the same to the history, whose comparison is by the keys' order too", () => {
+  it("two layers that both came back are the same, their keys' order too", () => {
     const blobs = blobStore();
     for (const crop of CROPS) {
       const frames = framesFor({}, 0, crop);
       const back = (layer) => legacyFromAttached(attachedFromLegacy(layer, frames, { blobs }), frames, { blobs });
       const once = Object.values(LAYERS).map(back);
-      expect(layersEqual(once, once.map(back))).toBe(true);
-      expect(layersEqual(once, once.map((layer) => back({ ...layer, x: layer.x + Number.EPSILON })))).toBe(false);
+      expect(JSON.stringify(once.map(back))).toBe(JSON.stringify(once));
+      expect(JSON.stringify(once.map((layer) => back({ ...layer, x: layer.x + Number.EPSILON })))).not.toBe(JSON.stringify(once));
     }
   });
 
@@ -214,54 +213,6 @@ describe("what a layer's fields become", () => {
     const wash = node(LAYERS.wash);
     expect(wash).toMatchObject({ type: "shape", shape: "wash", rotation: 0, opacity: 70, edge: "left", coverage: 0.4, name: "蒙层" });
     expect(wash).not.toHaveProperty("anchor");
-  });
-});
-
-describe("keeping today's positions when the geometry changes", () => {
-  const all = Object.values(LAYERS);
-  const places = (layer) => ({ x: layer.x, y: layer.y, scale: layer.scale, fontSize: layer.fontSize, glowBlur: layer.glowBlur, shadowY: layer.shadowY });
-
-  it.each([
-    ["mirrored, straightened and cropped", framesFor({ flipX: true }, 5, CROPS[1])],
-    ["turned", framesFor({ quarterTurns: 1 })],
-    ["turned, mirrored, straightened and cropped", framesFor({ quarterTurns: 3, flipY: true }, -20, CROPS[2])],
-  ])("turned, mirrored, straightened, cropped: every layer reads back where it was on a photo that was %s", (_name, before) => {
-    const blobs = blobStore();
-    const nodes = all.map((layer) => attachedFromLegacy(layer, before, { blobs }));
-    eachGeometry((after, at) => {
-      rebaseAttached(nodes, before, after).forEach((node, i) => {
-        near(places(legacyFromAttached(node, after, { blobs })), places(all[i]), 1e-9, JSON.stringify(at));
-      });
-    });
-  });
-
-  it("a straightened photo's crop moved along one side only moves them too", () => {
-    const blobs = blobStore();
-    const at = (x, y) => framesFor({}, 7, { x, y, width: 0.5, height: 0.5 });
-    const nodes = all.map((layer) => attachedFromLegacy(layer, at(0.1, 0.2), { blobs }));
-    for (const after of [at(0.2, 0.2), at(0.1, 0.3)]) {
-      rebaseAttached(nodes, at(0.1, 0.2), after).forEach((node, i) => {
-        near(places(legacyFromAttached(node, after, { blobs })), places(all[i]), 1e-9);
-      });
-    }
-  });
-
-  it("a wash, and everything else about a layer, stays as it is", () => {
-    const node = { ...attachedFromLegacy(LAYERS.text, UPRIGHT), later: 1 };
-    const wash = attachedFromLegacy(LAYERS.wash, UPRIGHT);
-    const [text, same] = rebaseAttached([node, wash], UPRIGHT, framesFor({ quarterTurns: 1 }));
-    expect(same).toBe(wash);
-    expect(text).toMatchObject({ id: node.id, text: "TOKYO", later: 1, occlusion: null });
-  });
-
-  it("nothing is touched by a change that does not move them", () => {
-    const nodes = all.map((layer) => attachedFromLegacy(layer, UPRIGHT, { blobs: blobStore() }));
-    // Without an angle the box's size and place say nothing.
-    expect(rebaseAttached(nodes, UPRIGHT, framesFor({}, 0, CROPS[1]))).toBe(nodes);
-    // Turned about the same centre, whatever the box's size.
-    const wide = framesFor({}, 7, { x: 0.1, y: 0.1, width: 0.6, height: 0.6 });
-    const narrow = framesFor({}, 7, { x: 0.2, y: 0.2, width: 0.4, height: 0.4 });
-    expect(rebaseAttached(nodes, wide, narrow)).toBe(nodes);
   });
 });
 

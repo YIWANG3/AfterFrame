@@ -13,7 +13,6 @@ import { affine, d4Invert, d4MapNorm } from "../../../../shared/editGeometry.mjs
 import { scaledSizes } from "../layerSizeFields";
 import { isOverlayLayer, isStickerLayer } from "../layerStack";
 import { nodeSize, pinsAt } from "./boxes";
-import { scaledNodeSizes } from "./nodeSizes";
 import { pictureFromLegacy, pictureToLegacy } from "./pictures";
 
 export const DEPTH_MASK_ID = "depth";
@@ -200,25 +199,4 @@ export function legacyFromNode({ element: _element, src, ...node }, frames, layo
   const said = text === undefined ? node : { ...node, text };
   const layer = node.place ? legacyFromPlaced(said, frames, layout, { blobs }) : legacyFromAttached(said, frames, { blobs });
   return src ? { ...layer, stickerPath: src } : layer;
-}
-
-// ── The geometry changing under them ─────────────────────────────────────────
-
-// What of a geometry a v1 position depends on.
-const basisOf = ({ orient, angle, crop }) => [orient.q, orient.flop, angle, ...(angle ? [crop.cx, crop.cy] : [])].join();
-
-/**
- * Attached nodes with the anchors and sizes that give the same v1 layers on
- * another geometry: a turn, an angle or a crop moves the photo under a v1 layer,
- * which stays where it is in the turned photo. The same array when none moves.
- * @param {object[]} nodes
- * @param {object} before, after  makeFrames() of the photo, at the same size
- */
-export function rebaseAttached(nodes, before, after) {
-  if (basisOf(before) === basisOf(after)) return nodes;
-  const k = turnedWidth(after) / turnedWidth(before);
-  return nodes.map((node) => {
-    if (!node.anchor) return node; // a wash covers the photo, whichever way up
-    return { ...node, anchor: anchorAt(positionOf(node.anchor, before), after), ...(k === 1 ? null : scaledNodeSizes(node, k)) };
-  });
 }

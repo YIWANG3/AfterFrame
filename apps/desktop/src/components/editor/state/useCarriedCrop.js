@@ -1,10 +1,11 @@
 // A photo's other rendition (the LUT tool's own render of a RAW, in place of the
 // camera's JPEG) can be of another shape, and fractions of the one are not those of
 // the other: the crop of the state, of every step and of Reset's baseline goes on
-// over the same of the picture (cropGestures.carryCrop). No step of its own.
+// over the same of the picture (cropGestures.carryCrop), and so does what is attached
+// to the photo (carriedNodes). No step of its own.
 
 import { useLayoutEffect, useRef } from "react";
-import { carryCrop } from "./cropGestures";
+import { carriedNodes, carryCrop } from "./cropGestures";
 
 const sizeOf = ({ width, height }) => ({ width, height });
 const sameSize = (a, b) => a.width === b.width && a.height === b.height;
@@ -22,9 +23,10 @@ export function useCarriedCrop({ previewSource, editorStateRef, apply, mapHistor
     const to = sizeOf(previewSource);
     if (sameSize(last, to)) return;
     sizesRef.current = { first, last: to };
+    const isFirst = sameSize(last, first);
     // Every state by its own turns, which are none of the preview's.
-    const carry = (state) => carryCrop(state, last, to, sameSize(last, first));
-    mapHistory(carry);
+    const carry = (state) => carryCrop(state, last, to, isFirst);
+    mapHistory(carry, carriedNodes(last, to, isFirst));
     const state = editorStateRef.current;
     const carried = carry(state);
     if (carried !== state) apply(carried);

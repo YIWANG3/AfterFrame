@@ -6,7 +6,7 @@ import { act, StrictMode, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_FEATHER } from "../../../../shared/editDocument.mjs";
-import { featherOf } from "../doc/commands";
+import { featherOf, photoOf as photoNodeOf } from "../doc/commands";
 import { carryCrop } from "./cropGestures";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { BASE_STATE } from "./editorStateModel";
@@ -56,9 +56,9 @@ function Editor({ previewSource }) {
   const { editorStateRef, apply, mapHistory, baseSnapshotRef, setPhoto } = edits;
   const carried = useCarriedCrop({
     previewSource, editorStateRef, apply,
-    mapHistory: (map) => {
+    mapHistory: (...maps) => {
       mapped += 1;
-      mapHistory(map);
+      mapHistory(...maps);
     },
   });
   useLayoutEffect(() => {
@@ -163,37 +163,78 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
     expect(steps()[1]).toEqual(carryCrop(SMALL, RENDER, EMBEDDED, true));
   });
 
-  // Where a layer is in the document depends on the crop, the angle and the photo's
-  // shape, and all of them change here: the numbers the text tool has for it do not.
-  it("leaves the layers where they are on the canvas, of every step and of an edit that is none yet", () => {
+  // Where on the picture what is attached to the photo is, from its middle, and how large:
+  // in px of the embedded JPEG, of which there are `px` to one of this rendition.
+  function onPicture({ doc }, { width, height }, px = 1) {
+    return photoNodeOf(doc).children.map(({ id, anchor, fontSize, scale, glowBlur }) => ({
+      id,
+      ...(anchor && { x: ((anchor.u - 0.5) * width) / px, y: ((anchor.v - 0.5) * height) / px }),
+      ...Object.fromEntries(Object.entries({ fontSize, scale, glowBlur }).filter(([, size]) => size).map(([key, size]) => [key, (size * width) / px])),
+    }));
+  }
+  const close = (nodes) => nodes.map((node) => Object.fromEntries(Object.entries(node).map(([key, value]) => [key, key === "id" ? value : expect.closeTo(value, 6)])));
+
+  it("leaves the layers on the same of the picture, as large, of every step and of an edit that is none yet", () => {
     open(EMBEDDED, [SQUARE]);
     act(() => result.commitLayers(() => LAYERS));
     act(() => result.record(SMALL));
     act(() => result.record({ ...TURNED, freeAngle: 8 }));
     act(() => result.undo());
-    const dragged = LAYERS.map((layer) => (layer.id === "t" ? { ...layer, x: 0.35 } : layer));
-    act(() => result.applyLayers(() => dragged));
-    const read = () => result.history.map((entry) => readOf(entry).layers);
-    const before = read();
-    expect(before).toEqual([[], [], LAYERS, LAYERS, LAYERS]);
+    act(() => result.applyLayers((now) => now.map((layer) => (layer.id === "t" ? { ...layer, x: 0.35 } : layer))));
+    const all = () => [...result.history, result.edit];
+    const before = all().map((edit) => onPicture(edit, EMBEDDED));
+    expect(before.map((nodes) => nodes.length)).toEqual([0, 0, 3, 3, 3, 3]);
     let carried = SMALL;
     let from = EMBEDDED;
+    let px;
     for (const to of [RENDER, LARGER, RENDER, EMBEDDED]) {
       show(null);
       show(to);
       carried = carryCrop(carried, from, to, from === EMBEDDED);
       from = to;
-      expect(read()).toEqual(before);
-      expect([result.layers, result.layersRef.current]).toEqual([dragged, dragged]);
+      // As much larger as the crop is.
+      px = (carried.crop.w * to.width) / (SMALL.crop.w * EMBEDDED.width);
+      expect(all().map((edit) => onPicture(edit, to, px))).toEqual(before.map(close));
+      expect(result.layersRef.current).toBe(result.layers);
+      // The wash, and the frame's, are as they were.
+      for (const edit of all().slice(2)) expect(readOf(edit).layers.slice(2)).toEqual(LAYERS.slice(2));
       expect(result.editorState).toEqual(carried);
       expect(new Set(shapes())).toEqual(new Set([shapeOf(to)]));
       expect(result.edit).toBe(result.editRef.current);
       expect(at()).toEqual([3, 5]);
+      // The steps go on sharing what nothing was done to in between.
+      const [, , cropped, small, turned] = result.history.map(({ doc }) => photoNodeOf(doc).children);
+      expect([small, turned]).toEqual([cropped, cropped]);
+      expect([small === cropped, turned === cropped]).toEqual([true, true]);
     }
+    const { layers } = result;
     act(() => result.commitCurrent());
-    expect([at(), readOf(result.history[4])]).toEqual([[4, 5], { state: result.editorState, layers: dragged }]);
+    expect([at(), readOf(result.history[4])]).toEqual([[4, 5], { state: result.editorState, layers }]);
     act(() => result.undo());
-    expect(result.layers).toEqual(LAYERS);
+    expect(onPicture(result.edit, EMBEDDED, px)).toEqual(close(before[3]));
+  });
+
+  // As the tools read them: of a photo on its side the width is the picture's height.
+  it("leaves the layers of a photo on its side on the same of the picture too", () => {
+    open(EMBEDDED, [TURNED]);
+    act(() => result.commitLayers(() => LAYERS));
+    show(RENDER);
+    const taller = EMBEDDED.height / RENDER.height;
+    expect(result.layers[0]).toMatchObject({
+      x: expect.closeTo(0.5 + (0.3 - 0.5) * taller, 12), y: expect.closeTo(0.4, 12),
+      fontSize: expect.closeTo(LAYERS[0].fontSize * taller, 9), rotation: 10,
+    });
+    expect(result.layers[1].scale).toBeCloseTo(0.2 * taller, 12);
+    expect(result.layers.slice(2)).toEqual(LAYERS.slice(2));
+  });
+
+  it("of nearly the same shape leaves the layers at their points of the photo, as it does the crop", () => {
+    open(EMBEDDED, [SQUARE]);
+    act(() => result.commitLayers(() => LAYERS));
+    const nodes = photoNodeOf(result.edit.doc).children;
+    show({ width: 2200, height: 1243 });
+    expect(photoNodeOf(result.edit.doc).children).toBe(nodes);
+    expect([result.layers, result.editorState]).toEqual([LAYERS, SQUARE]);
   });
 
   it("leaves the depth's softness, of every step and of a drag of it that goes on", () => {
@@ -219,10 +260,12 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
     open(EMBEDDED, [SMALL]);
     act(() => result.commitLayers(() => LAYERS));
     show(RENDER);
+    const { layers } = result;
     act(() => result.commitCurrent());
     expect(at()).toEqual([2, 3]);
     act(() => result.undo());
     act(() => result.redo());
-    expect([at(), result.layers, result.editorState]).toEqual([[2, 3], LAYERS, carryCrop(SMALL, EMBEDDED, RENDER, true)]);
+    expect([at(), result.editorState]).toEqual([[2, 3], carryCrop(SMALL, EMBEDDED, RENDER, true)]);
+    expect(result.layers).toBe(layers);
   });
 });

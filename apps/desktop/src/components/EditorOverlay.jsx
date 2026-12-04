@@ -146,6 +146,7 @@ export default function EditorOverlay({
     depthFeather, depthFeatherRef, setDepthFeather,
     history, historyIndex, historyRef, historyIndexRef, baseSnapshotRef,
     end: endEdit, seed: seedEdit, setPhoto: setEditedPhoto, getProblems: getDocumentProblems,
+    copyLayers, getCopiedLayers,
     mapHistory, apply: applyState, applyLayers, record: recordState, recordGeometry, commitCurrent,
     commitLayers, commitLayersCoalesced, clearLayers, flushLayerCommit,
     undo: rawHandleUndo, redo: rawHandleRedo,
@@ -175,7 +176,7 @@ export default function EditorOverlay({
     selectedIds, setSelectedIds,
     moveLayer: handleMoveLayer, deleteLayer: handleDeleteLayer,
     addTextLayer, selectLayers, copySelection, pasteClipboard, deleteSelection,
-  } = useTextTool({ layers, layersRef, commit: commitLayers, displayBasisRef });
+  } = useTextTool({ layers, layersRef, commit: commitLayers, copyLayers, getCopiedLayers, displayBasisRef });
   // RAW originals (.cr3/.3fr/…) can't be decoded by the renderer or sharp, so
   // edit from the HD preview: the camera's embedded JPEG, made when first
   // needed (one the lightbox already made is reused). Where that JPEG is

@@ -14,7 +14,9 @@ vi.mock("./useViewportWheel", () => ({
 }));
 
 import { geometryFromLegacy, mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
+import { photoOf as photoNodeOf } from "../doc/commands";
 import { getBasePlacement } from "../imageMath";
+import { isFrameLayer } from "../layerStack";
 import {
   carryCrop, centredTurnEdit, editOf, minZoomOf, panCrop, resizeCrop, screenCrop, straighten, turnedSize, turnEdit, zoomCrop,
 } from "./cropGestures";
@@ -86,11 +88,22 @@ describe("commitTurn", () => {
     expect([calls[1].zoom, calls[1].geometry.crop.cx]).toEqual([2, 0.4]);
   });
 
-  it("puts the crop back to a centred one when the photo has a layer, which does not follow a turn yet", () => {
-    for (const layer of [{ type: "text" }, { type: "sticker" }, { type: "overlay" }, { type: "text", fromPreset: true }]) {
-      for (const change of [RIGHT, FLIP_H]) {
+  it("keeps the crop of a photo that has layers, which follow it", () => {
+    for (const layer of [{ type: "text" }, { type: "sticker" }, { type: "overlay" }]) {
+      for (const change of [LEFT, FLIP_H]) {
         calls.length = 0;
         CropTool({ layersRef: { current: [layer] } }).commitTurn(change);
+        expect(calls).toEqual(["wheel", turnOf(from, change)]);
+      }
+    }
+  });
+
+  it("puts the crop back to a centred one when there are a frame's layers, which do not yet", () => {
+    const [own, frames] = [{ type: "text" }, { type: "text", fromPreset: true }];
+    for (const layers of [[frames], [own, frames], [frames, own]]) {
+      for (const change of [RIGHT, FLIP_H]) {
+        calls.length = 0;
+        CropTool({ layersRef: { current: layers } }).commitTurn(change);
         expect(calls).toEqual(["wheel", centredTurnEdit(from.geometry, change(from.geometry), previewSource)]);
         expect(calls[1]).not.toEqual(turnOf(from, change));
       }
@@ -626,15 +639,37 @@ for (const mode of ["plain", "StrictMode"]) {
       expect(result.editorState).toEqual(state);
     });
 
-    // With layers: editHistory.test.js, "leaves everything else the same objects".
     it("leave the rest of the edit alone", () => {
       open({ lut: { id: "a", name: "A", strength: 0.5 } });
-      const { editorState: before, layers } = result;
-      for (const change of [RIGHT, FLIP_H]) {
-        act(() => result.commitTurn(change));
-        for (const slot of ["lut", "canvas", "split"]) expect(result.editorState[slot]).toBe(before[slot]);
-        expect(result.layers).toBe(layers);
+      const text = { id: "t1", type: "text", text: "Hi", x: 0.5, y: 0.3, fontSize: 60 };
+      const frames = { id: "f1", type: "text", text: "Hi", x: 0.5, y: 0.9, fontSize: 60, fromPreset: true };
+      const attached = () => photoNodeOf(result.editRef.current.doc).children;
+      for (const layers of [[], [text], [text, frames]]) {
+        act(() => result.commitLayers(() => layers));
+        const before = result.editorState;
+        const [nodes, framesBefore] = [attached(), result.layers.filter(isFrameLayer)];
+        for (const change of [RIGHT, FLIP_H]) {
+          act(() => result.commitTurn(change));
+          for (const slot of ["lut", "canvas", "split"]) expect(result.editorState[slot]).toBe(before[slot]);
+          expect(attached()).toBe(nodes);
+          expect(result.layers.filter(isFrameLayer)).toEqual(framesBefore);
+        }
       }
+    });
+
+    it("take the layers along, where they are on the photo and as large against it", () => {
+      open({ crop: { cx: 0.46, cy: 0.47, w: 0.4, h: 0.5 } });
+      act(() => result.commitLayers(() => [{ id: "t1", type: "text", text: "Hi", x: 0.5, y: 0.4, fontSize: 60, rotation: 10 }]));
+      const { crop } = result.editorState;
+      act(() => result.commitTurn(RIGHT));
+      const [text] = result.layers;
+      expect(text).toMatchObject({ x: expect.closeTo(0.6, 12), y: 0.5, rotation: 10 });
+      expect(text.fontSize * previewSource.height).toBeCloseTo(60 * previewSource.width, 6);
+      expect(result.editorState.crop).toEqual({ cx: expect.closeTo(1 - crop.cy, 12), cy: expect.closeTo(crop.cx, 12), w: crop.h, h: crop.w });
+      act(() => result.commitTurn(FLIP_H));
+      expect(result.layers).toEqual([{ ...text, x: expect.closeTo(0.4, 12) }]);
+      act(() => result.undo());
+      expect(result.layers).toEqual([text]);
     });
 
     // No preset is 1:2.35.

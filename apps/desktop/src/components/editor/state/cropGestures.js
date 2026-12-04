@@ -15,6 +15,7 @@ import {
 } from "../../../../shared/editGeometry.mjs";
 import { clamp } from "../../../utils/math";
 import { createCenteredCrop, getAspectRatio, MAX_FREE_ANGLE, MIN_CROP_SIZE, MIN_FREE_ANGLE, symmetricResize } from "../cropMath";
+import { scaledNodeSizes } from "../doc/nodeSizes";
 import { getBasePlacement, MAX_IMAGE_ZOOM, MIN_IMAGE_ZOOM } from "../imageMath";
 import { cropEquals } from "./editorStateModel";
 
@@ -217,10 +218,10 @@ export function turnEdit({ geometry, zoom }, turned, source, viewport) {
   return { geometry: to.crop === turned.crop ? turned : { ...turned, crop: to.crop }, zoom: to.zoom };
 }
 
-// The same for a photo that has layers. Those do not follow a turn yet (F9, D3), and
+// The same for a photo in a frame. The frame's layers do not follow a turn yet (D4), and
 // one over a kept crop could end up outside it and missing from the saved file. So the
-// crop is put back to a centred one, as large as the photo, and the zoom with it; a
-// turn puts the angle back too, and leaves the ratio alone.
+// crop is put back to a centred one, as large as the photo, and the zoom with it; a turn
+// puts the angle back too, and leaves the ratio alone.
 export function centredTurnEdit(geometry, turned, source) {
   const mirrored = turned.orient.flop !== geometry.orient.flop;
   const { angle, aspect, customAspect } = mirrored ? turned : { ...geometry, angle: 0 };
@@ -234,27 +235,53 @@ export function centredTurnEdit(geometry, turned, source) {
 
 // ── Another rendition of the photo ───────────────────────────────────────────
 
+// How the fractions of one picture, as [x, y] factors from its middle, are another's, the
+// middle of one on the middle of the other; null where they are as good as the same shape,
+// and the fractions are the same ones. `first`: `from` is the rendition the photo was
+// opened with, all of which is in the others; that makes the way back the same way.
+function shapeChange(from, to, first) {
+  const shape = (from.width / from.height) / (to.width / to.height);
+  if (Math.max(shape, 1 / shape) < 1.005) return null;
+  // Px of `to` to a px of `from`.
+  const scale = first
+    ? Math.min(to.width / from.width, to.height / from.height)
+    : 1 / Math.min(from.width / to.width, from.height / to.height);
+  return [(from.width * scale) / to.width, (from.height * scale) / to.height];
+}
+
 // The state with its crop over the same of the picture in another rendition of it,
 // whose preview is `to` and not `from` (neither turned): a RAW's own render can be of
 // another shape than the camera's JPEG, and fractions of the one are not those of the
-// other. `first`: `from` is the one the photo was opened with, all of which is in the
-// others; that makes the way back the same way.
+// other.
 export function carryCrop(state, from, to, first) {
   const was = turnedSize(state, from);
   const preview = turnedSize(state, to);
   const { cx, cy, w, h } = state.crop;
+  const change = shapeChange(was, preview, first);
   let { crop } = state;
-  // As good as the same shape, the fractions are the same ones. At an angle they can
-  // still reach past the edge of it.
-  if (Math.abs((was.width / was.height) / (preview.width / preview.height) - 1) >= 0.005) {
-    // Px of `to` to a px of `from`, the middle of one on the middle of the other.
-    const scale = first
-      ? Math.min(preview.width / was.width, preview.height / was.height)
-      : 1 / Math.min(was.width / preview.width, was.height / preview.height);
-    const x = (was.width * scale) / preview.width;
-    const y = (was.height * scale) / preview.height;
+  if (change) {
+    const [x, y] = change;
     crop = { cx: 0.5 + (cx - 0.5) * x, cy: 0.5 + (cy - 0.5) * y, w: w * x, h: h * y };
   }
+  // Of the same shape too: at an angle it can still reach past the edge.
   crop = settle({ crop, zoom: 1, angle: state.freeAngle }, preview).crop;
   return crop === state.crop ? state : { ...state, crop };
+}
+
+// And what is attached to the photo, with it: a function of a node, which is made another
+// only once, so that the steps go on sharing it.
+export function carriedNodes(from, to, first) {
+  const change = shapeChange(from, to, first);
+  if (!change) return (node) => node;
+  const [x, y] = change;
+  const made = new WeakMap();
+  return (node) => {
+    if (!node.anchor) return node; // a wash covers the photo, whatever its shape
+    if (!made.has(node)) {
+      const { u, v } = node.anchor;
+      const anchor = { u: 0.5 + (u - 0.5) * x, v: 0.5 + (v - 0.5) * y };
+      made.set(node, { ...node, ...scaledNodeSizes(node, x), anchor });
+    }
+    return made.get(node);
+  };
 }

@@ -4,6 +4,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { hookHost } from "../../../testing/hookHost";
 import { layersFromDisplay, layersToDisplay } from "../imageMath";
+import { createStickerLayer } from "../textState";
 import { useTextTool } from "./useTextTool";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/hookHost")).hooks }));
@@ -29,13 +30,21 @@ const commit = (change) => {
   host.render({ layers });
 };
 const shown = (layer) => basis.current.toDisplay([layer])[0];
+// The history's clipboard, of a photo nothing is done to.
+let copied;
+const copyLayers = (ids) => {
+  const chosen = layers.filter(({ id }) => ids.has(id));
+  if (chosen.length) copied = chosen;
+};
+const getCopiedLayers = () => copied;
 
 beforeEach(() => {
   layers = [];
+  copied = [];
   layersRef.current = layers;
   basis = { current: null };
   show(null);
-  host = hookHost(useTextTool, { layers, layersRef, commit, displayBasisRef: basis });
+  host = hookHost(useTextTool, { layers, layersRef, commit, copyLayers, getCopiedLayers, displayBasisRef: basis });
 });
 
 function add(text = "Hello") {
@@ -146,6 +155,24 @@ describe("a pasted text", () => {
   it("pastes nothing when nothing was copied", () => {
     host.tree.pasteClipboard();
     expect(layers).toEqual([]);
+  });
+
+  it("is one of a text: of a sticker that is selected too there is no copy", () => {
+    const text = add();
+    const sticker = createStickerLayer({ stickerPath: "/l/cat.png", naturalWidth: 9, naturalHeight: 6 }, { id: "s" });
+    commit((now) => [...now, sticker]);
+    host.tree.selectLayers([text.id, "s"]);
+    host.render();
+    host.tree.copySelection();
+    paste();
+    expect(layers.map(({ type }) => type)).toEqual(["text", "sticker", "text"]);
+  });
+
+  // What was copied can be on another place of the photo by now (editHistory.js).
+  it("is beside where the copied one is by the time it is pasted", () => {
+    copy(add());
+    copied = [{ ...copied[0], x: 0.2, y: 0.7, fontSize: 180 }];
+    expect(paste()).toMatchObject({ x: expect.closeTo(0.22, 9), y: expect.closeTo(0.72, 9), fontSize: 180 });
   });
 });
 

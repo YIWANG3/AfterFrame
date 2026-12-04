@@ -16,12 +16,12 @@ import { isFrameLayer } from "../layerStack";
 import { bgEquals, cloneState, cropEquals, lutEquals, mockupEquals, padEquals, photoStyleEquals, scrimEquals } from "../state/editorStateModel";
 import {
   addAttached, boardOf, featherOf, orderOf, patchBoard, patchFeather, patchPhoto, photoOf, removeNode, reorderChildren, sameItems,
-  setGeometry as putGeometry, setNodeFields,
+  setGeometry, setNodeFields,
 } from "./commands";
 import {
   adjustmentsFromLegacy, canvasToLegacy, fillFromLegacy, lutToLegacy, slicesFromLegacy, slicesToLegacy, withOwnIds,
 } from "./legacy";
-import { attachedFromLegacy, legacyFromAttached, rebaseAttached } from "./legacyLayers";
+import { attachedFromLegacy, legacyFromAttached } from "./legacyLayers";
 
 const NONE = {};
 
@@ -113,7 +113,8 @@ function withFrameLayers(doc, given, head) {
 export function createTransition({ s1, blobs }) {
   // ── What of a geometry a v1 layer's numbers depend on ───────────────────────
 
-  const bases = new WeakMap(); // geometry → { key, frames }
+  // geometry → { key, frames, k }: k is the turned photo's width, in widths of the photo.
+  const bases = new WeakMap();
   function basisOf(geometry) {
     let basis = bases.get(geometry);
     if (!basis) {
@@ -121,9 +122,9 @@ export function createTransition({ s1, blobs }) {
       const { cx, cy } = angle ? crop : { cx: 0.5, cy: 0.5 };
       // Without the crop's own size, whose only say in it would be in the last digit.
       const frames = makeFrames({ ...geometry, crop: { cx, cy, w: 1, h: 1 } }, { s1 });
-      // The centre in pixels, as rebaseAttached goes by it: two that are a last bit apart
-      // can be on the same ones, and then no node moves.
-      basis = { key: [orient.q, orient.flop, angle, frames.crop.cx, frames.crop.cy].join(), frames };
+      // The centre in pixels: two that are a last bit apart can be on the same ones.
+      const key = [orient.q, orient.flop, angle, frames.crop.cx, frames.crop.cy].join();
+      basis = { key, frames, k: frames.s2.w / frames.s1.w };
       bases.set(geometry, basis);
     }
     return basis;
@@ -131,27 +132,28 @@ export function createTransition({ s1, blobs }) {
   // A wash covers the photo, whichever way up.
   const keyOf = (node, basis) => (node.anchor ? basis.key : "");
 
-  // node → { layer, home: { node, basis }, key }. `home` is the node as it was last
-  // written, and on which basis: each change of the geometry is worked out from there,
-  // so what they round off never adds up, and back on that basis it is that node.
+  // node → { written, read }, so that on one basis a node always reads the same.
+  //   written  { key, k, layer }: the layer as a tool gave it, on the basis it gave it on.
+  //            Null for a node no tool wrote
+  //   read     { key, layer }: as it reads on the last other basis it was asked for on
   const seen = new WeakMap();
-  function remember(node, basis, layer, home = { node, basis }) {
-    const memo = { layer, home, key: keyOf(node, basis) };
-    seen.set(node, memo);
-    return memo;
+  function remember(node, basis, layer) {
+    seen.set(node, { written: { key: keyOf(node, basis), k: basis.k, layer }, read: null });
   }
-  function memoOf(node, basis) {
+  function layerOf(node, basis) {
+    if (!seen.has(node)) seen.set(node, { written: null, read: null });
     const memo = seen.get(node);
-    if (memo && memo.key === keyOf(node, basis)) return memo;
-    return remember(node, basis, legacyFromAttached(node, basis.frames, { blobs }));
-  }
-
-  // The head's nodes by id, but those that read otherwise on this basis.
-  function nodesOfHead(head, basis) {
-    if (!head) return new Map();
-    const { geometry, children } = photoOf(head);
-    const own = basisOf(geometry);
-    return new Map(children.filter((node) => keyOf(node, own) === keyOf(node, basis)).map((node) => [node.id, node]));
+    const { written } = memo;
+    const key = keyOf(node, basis);
+    if (written?.key === key) return written.layer;
+    if (memo.read?.key !== key) {
+      const layer = legacyFromAttached(node, basis.frames, { blobs });
+      // The sizes go by the turned photo's width alone. On one as wide they are the numbers
+      // that were given, to the bit: the 97 a tool gave is no 96.99999999999999 once the
+      // photo is straightened.
+      memo.read = { key, layer: written?.k === basis.k ? { ...written.layer, x: layer.x, y: layer.y } : layer };
+    }
+    return memo.read.layer;
   }
 
   // ── Reading ─────────────────────────────────────────────────────────────────
@@ -170,12 +172,15 @@ export function createTransition({ s1, blobs }) {
     const memo = arrayOf(doc);
     if (memo.key !== basis.key) {
       const own = boardOf(doc).legacyFrame.layers.map((layer) => [layer.id, layer]);
-      const byId = new Map([...children.map((node) => [node.id, memoOf(node, basis).layer]), ...own]);
+      const byId = new Map([...children.map((node) => [node.id, layerOf(node, basis)]), ...own]);
       memo.key = basis.key;
       memo.array = sameItems(memo.array, orderOf(doc).map((id) => byId.get(id)));
     }
     return memo.array;
   }
+
+  /** The v1 layer of one attached node, in this document or not, on its photo. */
+  const read = (doc, node) => layerOf(node, basisOf(photoOf(doc).geometry));
 
   const canvasFor = memoizedBy();
   const splitFor = memoizedBy();
@@ -206,25 +211,6 @@ export function createTransition({ s1, blobs }) {
 
   // `head` below is the document of the history's current entry, if there is one yet.
 
-  /** Another geometry. The v1 layers are the same ones, in the same array: what is
-   *  attached moves on the photo, to stay where it is in the turned one. */
-  function setGeometry(doc, geometry, head = null) {
-    const array = layers(doc);
-    const [from, to] = [basisOf(photoOf(doc).geometry), basisOf(geometry)];
-    const before = from.key === to.key ? null : nodesOfHead(head, to);
-    const next = putGeometry(doc, geometry, (node) => {
-      if (keyOf(node, from) === keyOf(node, to)) return node;
-      const { layer, home } = memoOf(node, from);
-      const own = before.get(node.id);
-      if (own && valueEquals(memoOf(own, to).layer, layer)) return own;
-      const [moved] = rebaseAttached([home.node], home.basis.frames, to.frames);
-      remember(moved, to, layer, home);
-      return moved;
-    });
-    Object.assign(arrayOf(next), { key: to.key, array });
-    return next;
-  }
-
   function geometryOf(given, { geometry }, head) {
     const read = geometryFromLegacy(given);
     const made = cropEquals(read.crop, geometry.crop) ? { ...read, crop: geometry.crop } : read;
@@ -234,7 +220,7 @@ export function createTransition({ s1, blobs }) {
 
   /** The v1 state is `given`. */
   function writeState(doc, given, head = null) {
-    const out = setGeometry(doc, geometryOf(given, photoOf(doc), head), head);
+    const out = setGeometry(doc, geometryOf(given, photoOf(doc), head));
     const was = slotsOf(doc);
     if (given.canvas === was.canvas && given.split === was.split && given.lut === was.lut) return out;
 
@@ -275,7 +261,8 @@ export function createTransition({ s1, blobs }) {
     const attached = named.filter((layer) => !isFrameLayer(layer));
     const ids = attached.map(({ id }) => id);
     const live = new Map(photo.children.map((node) => [node.id, node]));
-    const before = nodesOfHead(head, basis);
+    // Wherever the head has the photo turned: its nodes are read on the basis there is now.
+    const before = new Map(head ? photoOf(head).children.map((node) => [node.id, node]) : []);
 
     let out = doc;
     const kept = new Set(ids);
@@ -284,11 +271,11 @@ export function createTransition({ s1, blobs }) {
     out = withFrameLayers(out, named.filter(isFrameLayer), head);
     for (const layer of attached) {
       const node = live.get(layer.id);
-      const was = node && memoOf(node, basis).layer;
+      const was = node && layerOf(node, basis);
       if (was === layer) continue;
       const own = before.get(layer.id);
       // The head's, of a layer taken out and put back too.
-      if (own && own !== node && valueEquals(memoOf(own, basis).layer, layer)) {
+      if (own && own !== node && valueEquals(layerOf(own, basis), layer)) {
         out = putNode(out, own);
         continue;
       }
@@ -306,5 +293,5 @@ export function createTransition({ s1, blobs }) {
     return out === doc ? doc : patchFeather(out, featherOf(out));
   }
 
-  return { layers, state, setGeometry, writeLayers, writeState };
+  return { layers, read, state, writeLayers, writeState };
 }

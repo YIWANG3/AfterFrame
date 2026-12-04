@@ -71,9 +71,9 @@ function refitFactor({ width, height }, imageZoom, viewportSize) {
 }
 
 // The state with a turn or mirror (`patch`) applied and the crop put back to a
-// centred one, as large as the photo, with the zoom and the pan. For a photo
-// that has layers: those do not follow a turn yet (F9, D3), and one over a kept
-// crop could end up outside it and missing from the saved file.
+// centred one, as large as the photo, with the zoom and the pan. For a photo in a
+// frame: its layers do not follow a turn yet (D4), and one over a kept crop could
+// end up outside it and missing from the saved file.
 export function centreCrop(state, patch, sourceSize, viewportSize) {
   const next = { ...state, ...patch, imageZoom: 1, imageOffsetX: 0, imageOffsetY: 0 };
   const { size, placement } = turnedPhoto(next, sourceSize, viewportSize);

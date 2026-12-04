@@ -1,14 +1,14 @@
-// The editor's history, on React itself: held step by step to the plain model of
-// it (doc/legacyHistory.reference.js), over long runs of what the tools do.
+// The editor's history, on React itself: held step by step to the history without it
+// (doc/editHistory.js), over long runs of what the tools do.
 
 import { env } from "node:process";
 import { act, StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_FEATHER, valueEquals } from "../../../../shared/editDocument.mjs";
-import { geometryFromLegacy, mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
+import { mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { featherOf, photoOf } from "../doc/commands";
-import { legacyHistory } from "../doc/legacyHistory.reference";
+import { createEditHistory } from "../doc/editHistory";
 import { layersFromDisplay, layersToDisplay } from "../imageMath";
 import { patchLayers, removeLayers } from "../layerEdits";
 import { createDefaultLayer, createStickerLayer } from "../textState";
@@ -114,28 +114,36 @@ function editsFrom({ random, pick }) {
   return { layers, state, view, zoom };
 }
 
-// Each of these does one thing to the hook and the same to the model.
-function operations(chance, model) {
+// The history by itself, with a zoom beside it.
+function plainHistory() {
+  let cropView = { zoom: 1 };
+  const setCropView = (next) => { cropView = next; };
+  return Object.assign(createEditHistory({ get: () => cropView, set: setCropView }), { getCropView: () => cropView, setCropView });
+}
+
+// Each of these does one thing to the hook and the same to the plain history.
+function operations(chance, plain) {
   const { pick } = chance;
   const edits = editsFrom(chance);
-  let stale = model.state; // what a closure from a while ago would still write
+  let stale = plain.state; // what a closure from a while ago would still write
+  let timed = false; // whether the hook has a timer, to end a run of layer edits by
   const both = (run) => {
     act(() => run(editor, (layers) => () => layers)); // written by a function of those there are
-    run(model, (layers) => layers);
+    run(plain, (layers) => layers);
   };
   const ops = {
     record() {
-      const next = edits.state(model.state);
+      const next = edits.state(plain.state);
       const view = edits.view();
       both((h) => h.record(next, view));
     },
     live() {
-      const next = edits.state(model.state);
+      const next = edits.state(plain.state);
       const view = edits.view();
       both((h) => h.apply(next, view));
     },
     dragged() {
-      const next = edits.state(model.state);
+      const next = edits.state(plain.state);
       const view = { zoom: edits.zoom(), stash: pick([true, false]) };
       both((h) => h.apply(next, view));
     },
@@ -143,36 +151,38 @@ function operations(chance, model) {
     turned() {
       const turn = pick([(from) => turnGeometry(from, 1), (from) => turnGeometry(from, -1), (from) => mirrorGeometry(from, "h"), (from) => mirrorGeometry(from, "v")]);
       const view = edits.view();
-      model.recordGeometry(turn(geometryFromLegacy(model.state)), view);
+      plain.recordGeometry(turn(photoOf(plain.live.doc).geometry), view);
       act(() => editor.recordGeometry(turn(editor.geometryRef.current), view));
     },
     zoomed() {
       const zoom = edits.zoom();
       act(() => editor.setCropView({ zoom }));
-      model.setZoom(zoom);
+      plain.setCropView({ zoom });
     },
     recordStale() {
       const next = edits.state(stale);
-      stale = model.state;
+      stale = plain.state;
       both((h) => h.record(next));
     },
     commitLayers() {
-      const next = edits.layers(model.layers);
+      const next = edits.layers(plain.layers);
       both((h, as) => h.commitLayers(as(next)));
     },
     liveLayers() {
-      const next = edits.layers(model.layers);
+      const next = edits.layers(plain.layers);
       both((h, as) => h.applyLayers(as(next)));
     },
     coalesced() {
-      const next = edits.layers(model.layers);
+      const next = edits.layers(plain.layers);
       const signature = pick(["a", "b"]);
       both((h, as) => h.commitLayersCoalesced(as(next), signature));
+      timed = true;
     },
     softened() {
       const feather = pick([DEFAULT_FEATHER, DEFAULT_FEATHER, 0, 0.2, 0.3]);
       act(() => editor.setDepthFeather(feather));
-      model.setFeather(feather);
+      plain.setFeather(feather);
+      timed = false;
     },
     commitCurrent: () => both((h) => h.commitCurrent()),
     undo: () => both((h) => h.undo()),
@@ -181,21 +191,23 @@ function operations(chance, model) {
     cleared: () => both((h) => h.clearLayers()),
     wait() {
       act(() => vi.advanceTimersByTime(351));
-      if (model.pending !== "feather") model.flushLayerCommit();
+      if (timed) plain.flushLayerCommit();
+      timed = false;
     },
     burst() {
       for (let i = 0; i < 6; i += 1) ops.record();
     },
     mapped() {
       const map = (state) => ({ ...state, crop: { ...state.crop, cy: 1 - state.crop.cy, h: state.crop.h / 2 } });
-      const live = map(model.state);
-      both((h) => h.mapHistory(map));
+      const mapNode = pick([undefined, () => (node) => (node.anchor ? { ...node, anchor: { u: node.anchor.u, v: 1 - node.anchor.v } } : node)]);
+      const live = map(plain.state);
+      both((h) => h.mapHistory(map, mapNode?.()));
       both((h) => h.apply(live));
     },
-    // Another rendition of the photo, which the model knows nothing of.
+    // Another rendition of the photo.
     photo() {
       const s1 = pick(RENDITIONS);
-      act(() => editor.setPhoto(photo(s1)));
+      both((h) => h.setPhoto(photo(s1)));
     },
     open() {
       const base = { ...BASE_STATE, split: { ...BASE_STATE.split, aspectKey: "1:1" } };
@@ -204,7 +216,10 @@ function operations(chance, model) {
         editor.end();
         editor.seed(base, photo(s1));
       });
-      model.open(base);
+      plain.end();
+      plain.setPhoto(photo(s1));
+      plain.setBaseline(base);
+      plain.record(base, { zoom: 1 });
       stale = base;
     },
   };
@@ -216,41 +231,43 @@ const USUAL = [
   "dragged", "turned", "zoomed", "commitCurrent", "undo", "undo", "redo", "wait", "flush", "burst", "cleared",
 ];
 
-function expectSame(model, at) {
+function expectSame(plain, at) {
   const fail = (what, detail) => { throw new Error(`${at}: ${what} ${detail ?? ""}`); };
   const { historyRef, historyIndexRef, history, historyIndex, layersRef, editorStateRef, cropViewRef, cropView } = editor;
   if (editor.edit !== editor.editRef.current) fail("rendered edit");
-  if (historyIndexRef.current !== model.index || historyRef.current.length !== model.entries.length) {
-    fail("position", `${[historyIndexRef.current, historyRef.current.length]}, expected ${[model.index, model.entries.length]}`);
+  if (historyIndexRef.current !== plain.index || historyRef.current.length !== plain.steps.length) {
+    fail("position", `${[historyIndexRef.current, historyRef.current.length]}, expected ${[plain.index, plain.steps.length]}`);
   }
-  if (historyIndex !== model.index || history !== historyRef.current) fail("rendered position");
-  for (const layers of [layersRef.current, editor.layers]) if (!valueEquals(layers, model.layers)) fail("layers");
-  for (const state of [editorStateRef.current, editor.editorState]) if (!valueEquals(state, model.state)) fail("state");
-  if (!valueEquals(editor.geometryRef.current, geometryFromLegacy(model.state))) fail("geometry");
-  for (const feather of [editor.depthFeatherRef.current, editor.depthFeather]) if (feather !== model.feather) fail("softness", `${feather}, expected ${model.feather}`);
-  for (const { zoom } of [cropViewRef.current, cropView]) if (zoom !== model.zoom) fail("zoom", `${zoom}, expected ${model.zoom}`);
+  if (historyIndex !== plain.index || history !== historyRef.current) fail("rendered position");
+  for (const layers of [layersRef.current, editor.layers]) if (!valueEquals(layers, plain.layers)) fail("layers");
+  for (const state of [editorStateRef.current, editor.editorState]) if (!valueEquals(state, plain.state)) fail("state");
+  if (!valueEquals(editor.geometryRef.current, photoOf(plain.live.doc).geometry)) fail("geometry");
+  for (const feather of [editor.depthFeatherRef.current, editor.depthFeather]) if (feather !== plain.feather) fail("softness", `${feather}, expected ${plain.feather}`);
+  const { zoom: expected } = plain.getCropView();
+  for (const { zoom } of [cropViewRef.current, cropView]) if (zoom !== expected) fail("zoom", `${zoom}, expected ${expected}`);
 }
 
-function expectSameEntries(model, at) {
+function expectSameEntries(plain, at) {
   editor.historyRef.current.forEach((entry, i) => {
-    const { zoom, ...expected } = model.entries[i];
+    const step = plain.steps[i];
+    const expected = { state: plain.stateOf(step), layers: plain.layersOf(step), feather: featherOf(step.doc) };
     if (!valueEquals(readOf(entry), expected)) throw new Error(`${at}: entry ${i}`);
-    if (entry.cropView.zoom !== zoom) throw new Error(`${at}: the zoom of entry ${i}`);
+    if (entry.cropView.zoom !== step.cropView.zoom) throw new Error(`${at}: the zoom of entry ${i}`);
   });
-  if (!valueEquals(editor.baseSnapshotRef.current, model.base)) throw new Error(`${at}: baseline`);
+  if (!valueEquals(editor.baseSnapshotRef.current, plain.stateOf(plain.baseline))) throw new Error(`${at}: baseline`);
 }
 
 // Two runs of it; EDIT_FUZZ_RUNS=12 makes more.
 const RUNS = Number(env.EDIT_FUZZ_RUNS) || 2;
 const STEPS = 1000;
 
-describe("the history, step by step as its model", () => {
+describe("the history, step by step as it is without React", () => {
   for (const strict of [false, true]) {
     for (let seed = 1; seed <= RUNS; seed += 1) {
       it(`run ${seed}${strict ? ", in StrictMode" : ""}`, () => {
         const chance = randomFrom(seed * 7919);
-        const model = legacyHistory();
-        const run = operations(chance, model);
+        const plain = plainHistory();
+        const run = operations(chance, plain);
         mount(strict);
         run.open();
         let atCap = 0;
@@ -258,11 +275,11 @@ describe("the history, step by step as its model", () => {
           // Now and then something an edit is not.
           const name = chance.random() < 0.04 ? chance.pick(["mapped", "photo"]) : chance.random() < 0.002 ? "open" : chance.pick(USUAL);
           run[name]();
-          expectSame(model, `step ${i}, ${name}`);
-          if (i % 25 === 0) expectSameEntries(model, `step ${i}, ${name}`);
-          if (model.entries.length === 80) atCap += 1;
+          expectSame(plain, `step ${i}, ${name}`);
+          if (i % 25 === 0) expectSameEntries(plain, `step ${i}, ${name}`);
+          if (plain.steps.length === 80) atCap += 1;
         }
-        expectSameEntries(model, "the end");
+        expectSameEntries(plain, "the end");
         expect(atCap).toBeGreaterThan(0); // or the cap was not reached
       });
     }
@@ -409,6 +426,9 @@ describe("the geometry put back to what the photo was opened with", () => {
     run((h) => h.record(BASE_STATE));
     run((h) => h.commitLayers(() => TEXT));
     run((h) => h.record(EDITED));
+    const { layers } = editor;
+    const nodes = () => photoOf(editor.edit.doc).children;
+    const before = nodes();
     zoomTo(3);
     const reset = { ...BASE_STATE, canvas: EDITED.canvas, split: EDITED.split, lut: EDITED.lut };
     run((h) => h.record(withGeometryOf(h.editorStateRef.current, BASE_STATE), { zoom: 1 }));
@@ -418,7 +438,8 @@ describe("the geometry put back to what the photo was opened with", () => {
     run((h) => h.undo());
     expect([at(), zoomNow()]).toEqual([[2, 4], 3]);
     expect(editor.editorState).toEqual(EDITED);
-    expect(editor.layers).toEqual(TEXT);
+    expect(editor.layers).toEqual(layers);
+    expect(nodes()).toBe(before);
     run((h) => h.redo());
     expect([at(), zoomNow()]).toEqual([[3, 4], 1]);
     expect(editor.editorState).toEqual(reset);
@@ -445,7 +466,7 @@ describe("what is not an edit, made to the history", () => {
   });
 });
 
-// ── What the model has none of ───────────────────────────────────────────────
+// ── What the history by itself has none of ───────────────────────────────────────────────
 
 for (const strict of [false, true]) {
   const [S1, , OTHER_SHAPE] = RENDITIONS;
@@ -488,7 +509,8 @@ for (const strict of [false, true]) {
       run((h) => h.record(ANGLED));
       run((h) => h.commitLayers(() => TEXT));
       const { edit, layers, editorState } = editor;
-      const before = rendered;
+      const nodes = () => photoOf(editor.edit.doc).children;
+      const [before, attached] = [rendered, nodes()];
       run((h) => {
         h.apply({ ...editorState });
         h.applyLayers(() => layers.map((layer) => ({ ...layer })));
@@ -501,10 +523,27 @@ for (const strict of [false, true]) {
       expect(rendered).toBe(before);
       run((h) => h.record({ ...ANGLED, flipX: true }));
       expect(editor.edit).not.toBe(edit);
-      expect(editor.layers).toBe(layers);
+      expect(nodes()).toBe(attached);
       run((h) => h.undo());
       expect(editor.editorState).toBe(editorState);
+      expect(editor.layers.map((layer, i) => layer === layers[i])).toEqual([true]);
       expect(rendered).toBe(before + 2);
+    });
+
+    it("is what was copied too, at once and wherever the photo is by then, which renders nothing", () => {
+      run((h) => h.commitLayers(() => TEXT));
+      const before = rendered;
+      act(() => {
+        editor.commitLayers((now) => now.map((layer) => ({ ...layer, x: 0.3 })));
+        editor.copyLayers(new Set([TEXT[0].id]));
+        expect(editor.getCopiedLayers()).toEqual([{ ...TEXT[0], x: 0.3 }]);
+      });
+      expect(rendered).toBe(before + 1);
+      run((h) => h.recordGeometry(turnGeometry(h.geometryRef.current, 1)));
+      expect(editor.getCopiedLayers()).toEqual(editor.layers);
+      expect(editor.layers[0].y).toBeCloseTo(0.3, 12);
+      run((h) => h.end());
+      expect(editor.getCopiedLayers()).toEqual([{ ...TEXT[0], x: 0.3 }]);
     });
   });
 
@@ -838,19 +877,18 @@ for (const strict of [false, true]) {
       run((h) => h.commitLayers(() => [{ ...TEXT[0], x: 0.1 }]));
       run((h) => h.record({ ...ANGLED, quarterTurns: 1, freeAngle: 12 }, { zoom: 2 }));
       run((h) => h.undo());
-      const read = () => [at(), editor.editorState, editor.layers, editor.cropView, editor.history.map(readOf), editor.baseSnapshotRef.current];
-      const before = read();
+      const read = () => [at(), editor.editorState, editor.cropView, editor.history.map((step) => readOf(step).state), editor.baseSnapshotRef.current];
+      const nodes = () => [editor.edit, ...editor.history].map(({ doc }) => photoOf(doc).children);
+      const [before, attached, { layers }] = [read(), nodes(), editor];
       for (const s1 of [...RENDITIONS, S1]) {
         run((h) => h.setPhoto(photo(s1)));
         expect(read()).toEqual(before);
+        expect(nodes().every((own, i) => own === attached[i])).toBe(true);
         for (const step of [editor.edit, ...editor.history]) expect(imagesOf(step)).toEqual([["/a.jpg", s1.w / s1.h]]);
         expect(editor.edit).toBe(editor.editRef.current);
+        // What the tools read of where a layer is goes by that shape.
+        expect(Math.abs(editor.layers[0].x - layers[0].x) < 1e-9).toBe(s1.w / s1.h === S1.w / S1.h);
       }
-      // What a step says of where a layer is goes by that shape: the steps were written again.
-      const nodes = (doc) => photoOf(doc).children;
-      const { doc } = editor.edit;
-      run((h) => h.setPhoto(photo(OTHER_SHAPE)));
-      expect(nodes(editor.edit.doc)).not.toEqual(nodes(doc));
     });
   });
 }
