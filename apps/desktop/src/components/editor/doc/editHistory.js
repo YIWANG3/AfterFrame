@@ -131,10 +131,11 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   // Live: no step (what a drag shows on its way). `zoom`: the crop tool's, for what
   // changes it along with the crop. `stash`: false for a drag that has gone on. One can
   // change the zoom and not the crop on its way, and the step it began on is to keep
-  // the zoom it began at.
-  function apply(state, { zoom = cropView.get().zoom, stash = true } = {}) {
+  // the zoom it began at. `carried`: the crop carried over to another rendition
+  // (transition.writeState).
+  function apply(state, { zoom = cropView.get().zoom, stash = true, carried = false } = {}) {
     if (stash) stashView();
-    setLive(transition.writeState(live.doc, state, head()?.doc));
+    setLive(transition.writeState(live.doc, state, head()?.doc, { carried }));
     zoomTo({ zoom });
   }
 
@@ -328,7 +329,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
      */
     mapHistory(map, mapNode = (node) => node) {
       const mapped = (at, before) => {
-        return { ...at, doc: transition.writeState(mapAttached(at.doc, mapNode, before), map(stateOf(at)), before) };
+        return { ...at, doc: transition.writeState(mapAttached(at.doc, mapNode, before), map(stateOf(at)), before, { carried: true }) };
       };
       baseline = baseline && mapped(baseline, null);
       // Each with the one before it at hand: what they share, they go on sharing.

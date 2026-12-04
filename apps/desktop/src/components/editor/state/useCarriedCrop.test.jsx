@@ -44,9 +44,10 @@ function stubDocument() {
   return { ...on, nodeType: 1, nodeName: "DIV", tagName: "DIV", namespaceURI: "http://www.w3.org/1999/xhtml", ownerDocument: document };
 }
 
-let root, result, mapped, commits;
+let root, result, mapped, applied, commits;
 beforeEach(() => {
   mapped = 0;
+  applied = [];
   commits = [];
   root = createRoot(stubDocument());
 });
@@ -62,7 +63,11 @@ function Editor({ previewSource }) {
   const edits = useEditDocument(useEditorView());
   const { editorStateRef, apply, mapHistory, baseSnapshotRef, setPhoto } = edits;
   const carried = useCarriedCrop({
-    previewSource, editorStateRef, apply,
+    previewSource, editorStateRef,
+    apply: (...args) => {
+      applied.push(args);
+      apply(...args);
+    },
     mapHistory: (...maps) => {
       mapped += 1;
       mapHistory(...maps);
@@ -115,6 +120,8 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
     expect(expected[2].crop.w).toBeLessThan(0.9); // its sides are the other way round
     expect(expected[1].crop.h).toBeLessThan(0.9);
     expect(steps()).toEqual(expected);
+    // As a carry, which cuts the same of the picture: a camera's margins stay as they are.
+    expect(applied).toEqual([[expected[2], { carried: true }]]);
     expect(result.editorState).toEqual(expected[2]);
     expect(result.editorStateRef.current).toEqual(expected[2]);
     expect(result.baseSnapshotRef.current).toEqual(expected[0]);

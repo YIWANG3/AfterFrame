@@ -8,13 +8,13 @@ import { geometryFromLegacy, mirrorGeometry, turnGeometry } from "../../../../..
 import { FRAME_TEMPLATES } from "../../frameTemplates";
 import { MOCKUPS } from "../../mockups";
 import { carriedNodes, carryCrop } from "../../state/cropGestures";
-import { BASE_STATE, withGeometryOf } from "../../state/editorStateModel";
+import { BASE_STATE, cloneState, withGeometryOf } from "../../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../../textState";
 import { blobKeysOf } from "../blobStore";
 import { photoOf } from "../commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "../components";
 import { createEditHistory } from "../editHistory";
-import { componentOf, frameOf, placedOf } from "../frameCommands";
+import { componentOf, frameOf, placedOf, unitOf } from "../frameCommands";
 import { legacyFromDoc } from "../legacy";
 import { isBehindSubject } from "../legacyLayers";
 import { createTransition, layOutColoured } from "../transition";
@@ -208,7 +208,7 @@ function operations(chance, { history, view, photo, clip, env }) {
     const carry = (state) => carryCrop(state, from, to, first);
     const live = carry(history.state);
     history.mapHistory(carry, carriedNodes(from, to, first));
-    apply(live);
+    apply(live, { carried: true });
     clip.nodes = null;
   };
   const showRendition = (s1) => {
@@ -345,6 +345,25 @@ function operations(chance, { history, view, photo, clip, env }) {
       const from = history.state;
       for (let i = 1; i < 4; i += 1) apply({ ...from, crop: { ...from.crop, cx: from.crop.cx + i * 0.01 * by } }, { stash: i === 1 });
       commit();
+    },
+    // The crop tool's drag of a side: the state it began with, a copy of it, with a crop
+    // of another shape on every move. No state is the live one.
+    cropDrag() {
+      const from = cloneState(history.state);
+      for (let i = 0; i < 2 + Math.floor(random() * 2); i += 1) {
+        apply({ ...from, crop: { ...from.crop, w: 0.2 + random() * 0.8, h: 0.2 + random() * 0.8 } }, { stash: i === 0 });
+      }
+      commit();
+    },
+    // And back to where it began: no step, and the step's own margins.
+    cropDragBack() {
+      commit();
+      const { doc } = history.live;
+      const from = cloneState(history.state);
+      for (let i = 0; i < 3; i += 1) apply({ ...from, crop: { ...from.crop, w: 0.2 + random() * 0.8, h: 0.2 + random() * 0.8 } }, { stash: i === 0 });
+      apply(cloneState(from), { stash: false });
+      commit();
+      if (doc.artboards[0].size.pad !== history.live.doc.artboards[0].size.pad) throw new Error("a crop dragged there and back has other margins");
     },
     // The box that cannot grow any more: the drag zooms, and the crop is the same.
     zoomingDrag() {
@@ -521,18 +540,29 @@ function operations(chance, { history, view, photo, clip, env }) {
 
 // What leaves what is attached to the photo alone, whichever way up it is, and what leaves
 // the tools the same array of layers, and the same state.
-const SAME_NODES = new Set(["geometry", "turnedByCommand", "ruler", "rulerBack", "pan", "zoomingDrag", "reset", "staleState", "burst"]);
+const SAME_NODES = new Set(["geometry", "turnedByCommand", "ruler", "rulerBack", "pan", "cropDrag", "cropDragBack", "zoomingDrag", "reset", "staleState", "burst"]);
 const SAME_LAYERS = new Set(["state", "liveState", "wheel", "commit", "unsaid", "splitMade", "splitDragged", "softened", "softenedAndBack", "copied"]);
 const SAME_STATE = new Set([
   "softened", "softenedAndBack", "photoLayersReset", "drag", "dragBack", "waited", "layers", "coalesced", "twoRuns", "staleLayers", "staleLive",
   "clearedAndBack", "behindAndBack", "copied", "pasted",
 ]);
 // What leaves one's own on the artboard alone, and what is changed of the template.
-const SAME_OWN = new Set(["template", "noTemplate", "camera", "surroundings", "geometry", "turnedByCommand", "ruler", "rulerBack", "pan", "zoomingDrag", "reset", "burst", "state", "liveState", "softened"]);
-const SAME_CHANGES = new Set(["camera", "surroundings", "geometry", "turnedByCommand", "ruler", "rulerBack", "pan", "zoomingDrag", "reset", "burst", "state", "liveState", "softened"]);
+const SAME_OWN = new Set([
+  "template", "noTemplate", "camera", "surroundings", "geometry", "turnedByCommand", "ruler", "rulerBack", "pan", "cropDrag", "cropDragBack", "zoomingDrag",
+  "reset", "burst", "state", "liveState", "softened",
+]);
+const SAME_CHANGES = new Set([
+  "camera", "surroundings", "geometry", "turnedByCommand", "ruler", "rulerBack", "pan", "cropDrag", "cropDragBack", "zoomingDrag", "reset", "burst",
+  "state", "liveState", "softened",
+]);
+// What changes the photo's geometry and nothing else: a frame around a camera has as many
+// of its units of margin after it (9.2 #2). And what carries the crop over to another
+// rendition, which cuts the same of the picture: the very margins there were.
+const UNITS_KEPT = new Set(["geometry", "turnedByCommand", "ruler", "rulerBack", "pan", "cropDrag", "cropDragBack", "zoomingDrag", "burst", "reset"]);
+const PAD_KEPT = new Set(["carried", "rendition"]);
 // What is no step, where nothing was waiting to be one.
 const NO_STEP = new Set([
-  "dragBack", "rulerBack", "clearedAndBack", "behindAndBack", "softenedAndBack", "movedAndBackAtAnAngle", "clearedAndBackTurned", "unsaid",
+  "dragBack", "rulerBack", "cropDragBack", "clearedAndBack", "behindAndBack", "softenedAndBack", "movedAndBackAtAnAngle", "clearedAndBackTurned", "unsaid",
   "commit", "waited", "wheel", "copied", "carried", "rendition",
 ]);
 
@@ -592,7 +622,7 @@ function expectSound({ history, photo, clip, env }, report, fail) {
   const anew = createTransition({ s1: photo.s1, blobs: history.blobs, env: () => env });
   const far = farApart(anew.layers(live.doc), layers);
   if (far) fail(`read anew${far}`);
-  // The margins of a frame around a camera are the same of its units, whatever the photo is cut to.
+  // An artboard around a camera is around one.
   const frame = frameOf(live.doc);
   if (frame && live.doc.artboards[0].size.target === frame.id && !frame.params.mockup) fail("an artboard around a camera that is none");
   same("converted state", { ...whole.state, canvas: { ...whole.state.canvas, scrim: null } }, { ...state, canvas: { ...state.canvas, scrim: null } });
@@ -621,6 +651,20 @@ function expectSound({ history, photo, clip, env }, report, fail) {
   if ([...keys].some((key) => !history.blobs.get(key))) fail("pixels that are gone");
   if (history.blobs.size() > keys.size + 1) fail(`${history.blobs.size()} blobs kept of ${keys.size}`);
   report.blobs = Math.max(report.blobs, keys.size);
+}
+
+// The margins of a frame around a camera, from `was` to `now`, by what `name` is.
+function expectCameraMargins(name, was, now, fail) {
+  const frame = frameOf(was);
+  if (!frame?.params.mockup || frameOf(now) !== frame || now.components !== was.components) return;
+  const [before, after] = [was, now].map((doc) => doc.artboards[0].size.pad);
+  if (PAD_KEPT.has(name) && !valueEquals(after, before)) fail(`other margins over another rendition: ${difference(after, before)}`);
+  if (!UNITS_KEPT.has(name)) return;
+  const [unitWas, unitNow] = [was, now].map((doc) => unitOf(doc, componentOf(doc), frame.params.mockup));
+  for (const edge of ["top", "right", "bottom", "left"]) {
+    const [a, b] = [before[edge] / unitWas, after[edge] / unitNow];
+    if (Math.abs(a - b) > 1e-9 * Math.max(1, a)) fail(`the ${edge} margin is ${b} of the camera's units, not ${a}`);
+  }
 }
 
 // ── One long edit ────────────────────────────────────────────────────────────
@@ -655,6 +699,7 @@ export function runEdit(seed, report) {
     deepFreeze(doc);
     ops[name]();
     expectSound(sides, report, fail);
+    expectCameraMargins(name, doc, history.live.doc, fail);
     if (SAME_OWN.has(name) && !(placedOf(history.live.doc).length === placedOf(doc).length && placedOf(doc).every((node, n) => node === placedOf(history.live.doc)[n]))) fail("one's own on the artboard are other nodes");
     if (SAME_CHANGES.has(name) && frameOf(doc) && frameOf(history.live.doc)?.overrides !== frameOf(doc).overrides) fail("the changes of the template are others");
     if (SAME_NODES.has(name) && photoOf(history.live.doc).children !== photoOf(doc).children) fail("the layers are other nodes");

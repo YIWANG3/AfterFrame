@@ -222,14 +222,18 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured }) {
   }
 
   // The margins of a frame around a camera, on the photo's geometry in `out`.
-  const cameraPad = (out, doc, head) => withCameraPad(out, doc, { head, exif: exifOf(doc) });
+  const cameraPadOf = (out, doc, head) => withCameraPad(out, doc, { head, exif: exifOf(doc) });
 
   /** The photo on another geometry, as a command makes it (turnGeometry …). */
-  const writeGeometry = (doc, geometry, head = null) => cameraPad(setGeometry(doc, geometry), doc, head);
+  const writeGeometry = (doc, geometry, head = null) => cameraPadOf(setGeometry(doc, geometry), doc, head);
 
   /** The v1 state is `given`. Its camera and old scrim are not written: the template's
-   *  commands change those. */
-  function writeState(doc, given, head = null) {
+   *  commands change those. `carried`: the crop carried over to another rendition of the
+   *  photo (useCarriedCrop), which cuts the same of the picture: the camera's margins stay
+   *  as they are. The document still has the old rendition's shape, so a unit worked out
+   *  now would be neither's. */
+  function writeState(doc, given, head = null, { carried = false } = {}) {
+    const cameraPad = carried ? (out) => out : cameraPadOf;
     const out = setGeometry(doc, geometryOf(given, photoOf(doc), head));
     const was = slotsOf(doc);
     if (given.canvas === was.canvas && given.split === was.split && given.lut === was.lut) return cameraPad(out, doc, head);

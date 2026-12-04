@@ -6,12 +6,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { DEFAULT_FEATHER, deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
 import { d4FromLegacy, d4ToLegacy, mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { carriedNodes, carryCrop } from "../state/cropGestures";
-import { BASE_STATE } from "../state/editorStateModel";
+import { BASE_STATE, cloneState } from "../state/editorStateModel";
 import { resolveTokens } from "../render/frameRender";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { boardOf, featherOf, patchPhoto, photoOf } from "./commands";
 import { componentFromBuiltin } from "./components";
-import { frameOf } from "./frameCommands";
+import { componentOf, frameOf, unitOf } from "./frameCommands";
 import { createEditHistory, sameView } from "./editHistory";
 import { docFromLegacy, legacyFromDoc } from "./legacy";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
@@ -72,7 +72,7 @@ function carryTo(s1, from = S1) {
   const carry = (state) => carryCrop(state, was, is, true);
   const live = carry(h.state);
   h.mapHistory(carry, carriedNodes(was, is, true));
-  h.apply(live, { stash: false });
+  h.apply(live, { stash: false, carried: true });
 }
 
 describe("the beginning", () => {
@@ -361,6 +361,22 @@ describe("a run of layer edits that is waiting", () => {
     h.flushLayerCommit();
     expect([h.index, h.steps.length]).toEqual([2, 3]);
     expect(h.steps[2].doc).toBe(h.live.doc);
+  });
+
+  // 9.2 #16: one undo takes the command back, and leaves what was typed.
+  it.each([
+    ["a template put on", false, () => h.applyTemplate(builtin("camera-screen"), { exif: EXIF["Canon R5"] })],
+    ["another camera", true, () => h.setMockup({ id: "sony-a7-iv" }, { exif: EXIF["Canon R5"] })],
+    ["the template taken away", true, () => h.removeFrame()],
+  ])("is a step of its own before %s", (_what, isFramed, command) => {
+    h.commitLayers([text("a")]);
+    if (isFramed) h.applyTemplate(builtin("camera-screen"), { exif: EXIF["Canon R5"] });
+    const frame = frameOf(h.live.doc);
+    h.commitLayersCoalesced(withLayer(h.layers, "a", { text: "ab" }), "a:text");
+    command();
+    h.undo();
+    expect(frameOf(h.live.doc)).toBe(frame);
+    expect(h.layers.find(({ id }) => id === "a").text).toBe("ab");
   });
 });
 
@@ -930,6 +946,76 @@ describe("a camera's slider", () => {
     expect(h.index).toBe(at + 2);
     h.undo();
     expect(camera()).toMatchObject({ exposure: 40 });
+  });
+});
+
+// Its margins are so many of the camera's units (9.2 #2), whatever the photo is cut to.
+describe("a frame around a camera", () => {
+  beforeAll(() => vi.stubGlobal("document", stubbedDocument()));
+  afterAll(() => vi.unstubAllGlobals());
+  const ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
+  const unitIn = (doc) => unitOf(doc, componentOf(doc), frameOf(doc).params.mockup);
+  const inUnits = (doc) => Object.fromEntries(Object.entries(boardOf(doc).size.pad).map(([edge, value]) => [edge, value / unitIn(doc)]));
+  const expectInUnits = (doc, units) => {
+    for (const [edge, value] of Object.entries(inUnits(doc))) expect(value, edge).toBeCloseTo(units[edge], 9);
+  };
+  function framed(s1 = S1) {
+    h = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => ENV });
+    open(s1);
+    h.applyTemplate(builtin("camera-screen"), { exif: EXIF["Canon R5"] });
+  }
+  // As the crop tool drags: the state it began with, with another crop on every move.
+  const drag = (crops) => {
+    const state = cloneState(h.state);
+    crops.forEach((crop, i) => h.apply({ ...state, crop: { cx: 0.5, cy: 0.5, ...crop } }, { stash: i === 0 }));
+  };
+
+  it("has them in the camera's units while the crop is dragged to other shapes, and after", () => {
+    framed();
+    const units = inUnits(h.live.doc);
+    drag([{ w: 1, h: 0.8 }, { w: 1, h: 0.5 }, { w: 1, h: 0.3 }]);
+    expect(boardOf(h.live.doc).size.pad).not.toEqual(boardOf(h.steps[h.index].doc).size.pad);
+    expectInUnits(h.live.doc, units);
+    h.commitCurrent();
+    expectInUnits(h.live.doc, units);
+  });
+
+  it("dragged there and back is no step, with the very margins of the step", () => {
+    framed();
+    h.commitLayers([text("a")]);
+    const { index, live: { doc } } = h;
+    drag([{ w: 1, h: 0.8 }, { w: 0.6, h: 0.5 }, { w: 0.9, h: 0.3 }, { w: 1, h: 1 }]);
+    h.commitCurrent();
+    expect(h.index).toBe(index);
+    expect(docEquals(h.live.doc, doc)).toBe(true);
+    expect(boardOf(h.live.doc).size.pad).toBe(boardOf(doc).size.pad);
+  });
+
+  it("with margins of the user's is still around the camera", () => {
+    framed();
+    const { state } = h;
+    h.record({ ...state, canvas: { ...state.canvas, pad: { ...state.canvas.pad, bottom: 0.9 } } });
+    expect(boardOf(h.live.doc).size.pad.bottom).toBe(0.9);
+    expect(boardOf(h.live.doc).size.target).toBe(frameOf(h.live.doc).id);
+    expect(photoOf(h.live.doc).geometry).toBe(photoOf(h.steps[h.index - 1].doc).geometry);
+  });
+
+  // The same of the picture is cut: the camera's unit is what it was (useCarriedCrop,
+  // then the rendition, in the editor's order).
+  it.each([
+    ["a 1:1 JPEG, its 3:2 RAW", { w: 4000, h: 4000 }, { w: 6000, h: 4000 }],
+    ["a 4:3 JPEG, its 3:2 RAW", { w: 5328, h: 4000 }, { w: 6000, h: 4000 }],
+    ["a 3:2 JPEG, a 16:9 render", { w: 6000, h: 4000 }, { w: 6000, h: 3376 }],
+  ])("over %s keeps its margins, in every step", (_what, from, to) => {
+    framed(from);
+    const [pad, unit] = [boardOf(h.live.doc).size.pad, unitIn(h.live.doc)];
+    carryTo(to, from);
+    h.setPhoto({ s1: to, source: { assetId: 1, path: "/a.jpg" } });
+    expect(unitIn(h.live.doc)).toBeCloseTo(unit, 9);
+    expect(boardOf(h.live.doc).size.pad).toEqual(pad);
+    h.undo();
+    h.redo();
+    expect(boardOf(h.live.doc).size.pad).toEqual(pad);
   });
 });
 

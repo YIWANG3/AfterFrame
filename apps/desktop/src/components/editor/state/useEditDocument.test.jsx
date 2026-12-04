@@ -318,9 +318,9 @@ function expectSameEntries(plain, at) {
   if (!valueEquals(editor.baseSnapshotRef.current, plain.stateOf(plain.baseline))) throw new Error(`${at}: baseline`);
 }
 
-// Two runs of it; EDIT_FUZZ_RUNS=12 makes more.
-const RUNS = Number(env.EDIT_FUZZ_RUNS) || 2;
-const STEPS = 1000;
+// Four runs of it, each short enough for a slow machine; EDIT_FUZZ_RUNS=24 makes more.
+const RUNS = Number(env.EDIT_FUZZ_RUNS) || 4;
+const STEPS = 500;
 
 describe("the history, step by step as it is without React", () => {
   for (const strict of [false, true]) {
