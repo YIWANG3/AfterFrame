@@ -9,6 +9,7 @@ import { mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mj
 import { carriedNodes, carryCrop } from "../state/cropGestures";
 import { photoOf } from "./commands";
 import { componentFromBuiltin } from "./components";
+import { placedOf } from "./frameCommands";
 import { createEditHistory } from "./editHistory";
 import { EXIF, envOf, measure } from "./testing/todaysFrame";
 
@@ -54,8 +55,10 @@ const FIFTY = [
     { stickerPath: i < 5 ? pixels(i) : `/l/${i}.png`, naturalWidth: 900, naturalHeight: 600, sourceLabel: "c" }, { id: `s${i}`, x: 0.3, y: 0.4, scale: 0.2 },
   )),
   ...times(5, (i) => createOverlayLayer({ id: `o${i}`, sourceLabel: "w", edge: "left", coverage: 0.4 })),
-  ...times(5, (i) => ({ ...createDefaultLayer({ id: `f${i}`, text: `f${i}` }), fromPreset: true, presetId: "p", presetKey: `k${i}` })),
+  ...times(5, (i) => createDefaultLayer({ id: `f${i}`, text: `f${i}` })),
 ];
+// Those of the frame's: put on the artboard as the user's own.
+const ON_BOARD = { onBoard: times(5, (i) => `f${i}`) };
 const ANCHORED = 40; // what of them reads otherwise on a photo that is straightened
 
 let h;
@@ -67,7 +70,7 @@ beforeEach(() => {
   h.setPhoto({ s1: { w: 6048, h: 4024 } });
   h.setBaseline(BASE_STATE);
   h.record({ ...BASE_STATE, freeAngle: 5, crop: { cx: 0.5, cy: 0.5, w: 0.7, h: 0.7 } });
-  h.commitLayers(FIFTY);
+  h.commitLayers(FIFTY, ON_BOARD);
   read();
 });
 
@@ -135,7 +138,7 @@ describe("a pointer move", () => {
   // Of what is on the photo. What is on the artboard is laid out on a crop or a margin, and
   // a layout has a key (layoutKey).
   it("makes no text of anything, a hundred times", () => {
-    h.commitLayers(h.layers.filter((layer) => !layer.fromPreset));
+    h.commitLayers(h.layers.filter(({ id }) => !ON_BOARD.onBoard.includes(id)));
     read();
     const stringify = vi.spyOn(JSON, "stringify");
     for (let i = 0; i < 100; i += 1) {
@@ -228,8 +231,8 @@ describe("a gesture on a frame", () => {
     f.commitLayers([
       ...f.layers,
       ...times(5, (i) => createDefaultLayer({ id: `t${i}`, text: `t${i}`, x: 0.2, y: 0.2 + i / 10 })),
-      ...times(OWN, (i) => createDefaultLayer({ id: `own${i}`, text: `own ${i}`, x: 0.2 + i / 40, y: 0.9, fromPreset: true })),
-    ]);
+      ...times(OWN, (i) => createDefaultLayer({ id: `own${i}`, text: `own ${i}`, x: 0.2 + i / 40, y: 0.9 })),
+    ], { onBoard: times(OWN, (i) => `own${i}`) });
     readFrame();
   });
   function costOn(write) {
@@ -241,7 +244,8 @@ describe("a gesture on a frame", () => {
   const movedTo = (...ids) => f.layers.map((layer) => (ids.includes(layer.id) ? { ...layer, x: layer.x + 0.01 } : layer));
 
   it("has what it is said to have", () => {
-    expect(f.layers.filter(({ presetKey }) => presetKey).map(({ id }) => id)).toEqual(["frame/model", "frame/lens", "frame/logo", "frame/exif"]);
+    expect(f.layers.filter(({ id }) => id.startsWith("frame/")).map(({ id }) => id)).toEqual(["frame/model", "frame/lens", "frame/logo", "frame/exif"]);
+    expect(placedOf(f.live.doc)).toHaveLength(OWN);
     expect(photoOf(f.live.doc).children).toHaveLength(5);
   });
 

@@ -3,7 +3,7 @@ import { createGroup, createImageLayer, createTextLayer } from "../../../../shar
 import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { apart, elementFields, isLayer, isOffBoard, layersOnBoard, placedFields } from "./boardLayers";
 import { boardOf, photoOf, setBoardChildren, setNodeFields } from "./commands";
-import { placedOf } from "./frameCommands";
+import { componentOf, placedOf } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import { CANON, UNKNOWN_CAMERA, builtin, framed, openBoard, ownLogo, ownSticker, ownText, userTemplate } from "./testing/boardEdit";
 import { measure, stubbedDocument } from "./testing/todaysFrame";
@@ -27,12 +27,13 @@ describe("layersOnBoard", () => {
     expect(readOf(openBoard())).toEqual({ onPhoto: [], onBoard: [] });
   });
 
-  it("has a template's elements by what they are of it", () => {
+  // An element's id is its instance's and its key; that it is the template's is where its
+  // node is, and a layer says nothing of it.
+  it("has a template's elements by their ids", () => {
     const { onPhoto, onBoard } = readOf(framed("bar-id"));
     expect(onPhoto).toEqual([]);
-    expect(onBoard.map(({ id, fromPreset, presetId, presetKey }) => [id, fromPreset, presetId, presetKey])).toEqual(
-      ["model", "lens", "logo"].map((key) => [`frame/${key}`, true, "bar-id", key]),
-    );
+    expect(idsOf(onBoard)).toEqual(["model", "lens", "logo"].map((key) => `frame/${key}`));
+    expect(onBoard.filter((layer) => ["fromPreset", "presetId", "presetKey"].some((key) => key in layer))).toEqual([]);
   });
 
   it("tells what it has on the photo from what it has in the margins", () => {
@@ -198,8 +199,8 @@ describe("what is changed of a template's element", () => {
     expect(changed(framed("overlay-exif"), "scrim", { opacity: 30, color: "#112233", x: 0.1 })).toEqual({ opacity: 30, color: "#112233" });
   });
 
-  it("is in front of the subject, and the frame's, whatever it is given as", () => {
-    expect(ofBar("model", { zPosition: 0.2, fromPreset: false, presetId: "other", presetKey: "other" })).toEqual({});
+  it("is in front of the subject, whatever it is given as", () => {
+    expect(ofBar("model", { zPosition: 0.2 })).toEqual({});
     expect(changed(framed("overlay-exif"), "scrim", { zPosition: 0.2 })).toEqual({});
   });
 
@@ -365,6 +366,7 @@ describe("a layer that is read of an artboard", () => {
 
   it("of a template that is no document's any more is the one there is", () => {
     const edit = framed("bar-full").template(builtin("bar-id"));
-    expect(new Set(readOf(edit).onBoard.map(({ presetId }) => presetId))).toEqual(new Set(["bar-id"]));
+    expect(componentOf(edit.doc).id).toBe("bar-id");
+    expect(readOf(edit).onBoard).toEqual(readOf(framed("bar-id")).onBoard);
   });
 });

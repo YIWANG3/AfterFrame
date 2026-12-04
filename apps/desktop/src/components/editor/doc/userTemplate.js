@@ -5,10 +5,10 @@
 
 import { makeFrames } from "../../../../shared/editGeometry.mjs";
 import { outputGeometry, templateFromLayers } from "../frameUserTemplates";
-import { isFrameLayer } from "../layerStack";
 import { pickMockupId } from "../mockups";
 import { PX_PER_R } from "./boxes";
 import { legacyFromDoc } from "./legacy";
+import { isOfFrame } from "./legacyLayers";
 
 // Pixels that are only in the document cannot travel in a template: it says how
 // many it left out.
@@ -37,5 +37,5 @@ export function userTemplateFromArtboard(doc, layout, { id, name, measure, exif 
   const geom = outputGeometry({ fullW: s2.w, fullH: s2.h, crop: normalizedCrop, pad: layout.pad });
   const own = canvas.mockup && pickMockupId(exif, { portrait: s3.h > s3.w * 1.02 });
   const mockup = canvas.mockup && { ...canvas.mockup, id: canvas.mockup.id === own ? "auto" : canvas.mockup.id };
-  return templateFromLayers({ id, name, layers: layers.filter(isFrameLayer), geom, ...canvas, mockup, measure });
+  return templateFromLayers({ id, name, layers: layers.filter(isOfFrame), geom, ...canvas, mockup, measure });
 }

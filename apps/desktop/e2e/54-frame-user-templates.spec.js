@@ -23,6 +23,8 @@ const rowFor = (stem) => window.evaluate(
 );
 const editorState = () => window.evaluate(() => window.__afterframeTest.getState());
 const templates = () => window.evaluate(() => window.mediaWorkspace.listFrameTemplates());
+// The Text tool's line under its list: how many the Frame tool lists.
+const inFrameTool = (count) => `${count} ${count === 1 ? "item" : "items"} in the margin, in the Frame tool`;
 
 // The frame tool on the photo `stem`; its browse row comes back.
 async function openFrameToolOn(stem) {
@@ -95,18 +97,48 @@ test("the Frame and Text tools each list their own layers; the frame changes, th
   // Each of its layers knows its place in the template.
   expect((await editorState()).layers.filter((l) => l.fromPreset).map((l) => [l.presetId, l.presetKey]))
     .toEqual(tpl.layers.map((_, i) => [tpl.id, `l${i}`]));
-  // The Text tool points at the frame's items instead of listing them, and
-  // leaves them alone on the canvas (shown, not pickable); its own stay live.
+  // The Text tool points at the frame's items instead of listing them: it lists what is
+  // on the photo, and says how many the Frame tool lists.
   await window.evaluate(() => window.__afterframeTest.setTool("text"));
-  await expect(window.locator("[data-frame-layers-hint]")).toBeVisible();
-  const photoText = (await editorState()).layers.find((l) => l.text === "On the photo");
-  await expect(window.locator("[data-editor-layer-wrapper][data-locked]").first()).toBeAttached();
-  await expect(window.locator(`[data-editor-layer-wrapper="${photoText.id}"]`)).not.toHaveAttribute("data-locked", "true");
+  const { layers } = await editorState();
+  const photoText = layers.find((l) => l.text === "On the photo");
+  await expect(window.locator("[data-frame-layers-hint]")).toHaveText(inFrameTool(layers.filter((l) => l.fromPreset).length));
+  await expect(window.locator(`[data-layer-row="${photoText.id}"]`)).toBeVisible();
+  await expect(window.locator("[data-layer-row]")).toHaveCount(layers.filter((l) => !l.fromPreset).length);
   // Another template, then no frame at all: the photo's text is still there.
   await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-dark"));
   await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toContain("On the photo");
   await window.evaluate(() => window.__afterframeTest.clearFramePreset());
   await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toEqual(["On the photo"]);
+  await closeEditor(window);
+});
+
+// Either tool edits what is in the frame: in the Text tool a click selects a frame's text
+// as it does one of the photo's. Its row is the Frame tool's.
+test("in the Text tool a click on a frame's text selects it; the Frame tool lists it", async () => {
+  await openFrameToolOn(LANDSCAPE);
+  await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
+  await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toContain("Canon EOS R6 Mark II");
+  await window.evaluate(() => window.__afterframeTest.setTool("text"));
+  await window.evaluate(() => window.__afterframeTest.selectLayers([]));
+  await expect.poll(async () => (await editorState()).selectedIds).toEqual([]);
+  const before = await editorState();
+  const model = before.layers.find((l) => l.text === "Canon EOS R6 Mark II");
+  expect([model.fromPreset, model.presetKey]).toEqual([true, "model"]);
+
+  await window.locator(`[data-editor-layer-wrapper="${model.id}"]`).locator("div").first().click();
+  await expect.poll(async () => (await editorState()).selectedIds).toEqual([model.id]);
+  // A click is no edit.
+  const after = await editorState();
+  expect([after.historyIndex, after.historyLength]).toEqual([before.historyIndex, before.historyLength]);
+  // The Text tool has no row of it, and says how many the Frame tool lists.
+  await expect(window.locator(`[data-layer-row="${model.id}"]`)).toHaveCount(0);
+  await expect(window.locator("[data-frame-layers-hint]")).toHaveText(inFrameTool(after.layers.filter((l) => l.fromPreset).length));
+
+  // In the Frame tool it is listed, and still selected.
+  await window.evaluate(() => window.__afterframeTest.setTool("frame"));
+  await expect(window.locator(`[data-layer-row="${model.id}"]`)).toBeVisible();
+  expect((await editorState()).selectedIds).toEqual([model.id]);
   await closeEditor(window);
 });
 

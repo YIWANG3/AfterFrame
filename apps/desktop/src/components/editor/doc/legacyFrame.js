@@ -10,10 +10,10 @@
 import { BUILTIN_FRAME_FORMAT, LAYER_SIZE_FIELDS } from "../../../../shared/editDocument.mjs";
 import { affine, stableHash } from "../../../../shared/editGeometry.mjs";
 import { FRAME_TEMPLATES } from "../frameTemplates";
-import { isFrameLayer, isOverlayLayer, isStickerLayer } from "../layerStack";
+import { isOverlayLayer, isStickerLayer } from "../layerStack";
 import { readableLogoColor, readableTextColor } from "../logoPlacement";
 import { componentFromBuiltin, componentFromUserTemplate } from "./components";
-import { attachedFromLegacy, boardOf, centreOnBoard, isBehindSubject, legacyFromNode, placedFromLegacy } from "./legacyLayers";
+import { attachedFromLegacy, boardOf, centreOnBoard, isBehindSubject, isOfFrame, legacyFromNode, placedFromLegacy } from "./legacyLayers";
 import { logoPicture } from "./pictures";
 
 /**
@@ -21,7 +21,7 @@ import { logoPicture } from "./pictures";
  * any the plain one. Null when there is none, or none that is still there.
  */
 export function componentOfFrame(layers, { mockup }, userTemplates) {
-  const named = layers.filter((layer) => isFrameLayer(layer) && layer.presetId && layer.presetKey);
+  const named = layers.filter((layer) => isOfFrame(layer) && layer.presetId && layer.presetKey);
   const ids = [...named.filter((layer) => layer.presetKey !== "scrim"), ...named].map((layer) => layer.presetId);
   if (mockup) ids.push(mockup.layout === "stack" ? "camera-screen-stack-plain" : "camera-screen-plain");
   for (const id of ids) {
@@ -67,7 +67,7 @@ export function changesOfFrame(layers, component, { instance, layoutWith, design
   const first = madeWith({});
   const own = new Map();
   for (const layer of layers) {
-    const made = isFrameLayer(layer) && layer.presetId === component.id ? first.get(layer.presetKey) : null;
+    const made = isOfFrame(layer) && layer.presetId === component.id ? first.get(layer.presetKey) : null;
     if (made && !own.has(layer.presetKey) && mayBe(layer, made.layer)) own.set(layer.presetKey, layer);
   }
 

@@ -91,14 +91,18 @@ function randomFrom(seed) {
 // changed part new and the rest as it was read.
 function editsFrom({ random, pick }) {
   let made = 0;
+  // The ids of the user's own on the artboard: a write puts one there (`onBoard`).
+  const toBoard = new Set();
   const layer = () => {
     made += 1;
     if (random() < 0.5) {
       return { ...createStickerLayer({ stickerPath: "data:x", naturalWidth: 9, naturalHeight: 6, sourceLabel: "c" }, { x: random(), y: random(), scale: 0.1 }), id: `s${made}` };
     }
-    const frameText = random() < 0.4 ? { fromPreset: true, tokenSource: { template: "{camera_model}" } } : null;
+    const frameText = random() < 0.4 ? { tokenSource: { template: "{camera_model}" } } : null;
+    if (frameText) toBoard.add(`t${made}`);
     return { ...createDefaultLayer({ text: "t", x: random(), y: random(), fontSize: 40, ...frameText }), id: `t${made}` };
   };
+  const written = (given) => ({ onBoard: given.filter(({ id }) => toBoard.has(id)).map(({ id }) => id) });
   const layers = (now) => {
     if (!now.length) return [layer()];
     const last = now.length - 1;
@@ -126,7 +130,7 @@ function editsFrom({ random, pick }) {
   // What some of them say the crop tool's zoom is from then on.
   const zoom = () => pick([1, 1.5, 2.2, 8]);
   const view = () => pick([undefined, undefined, { zoom: zoom() }]);
-  return { layers, state, view, zoom };
+  return { layers, written, state, view, zoom };
 }
 
 // The history by itself, with a zoom beside it, and what it is laid out with.
@@ -194,16 +198,16 @@ function operations(chance, plain) {
     },
     commitLayers() {
       const next = edits.layers(plain.layers);
-      both((h, as) => h.commitLayers(as(next)));
+      both((h, as) => h.commitLayers(as(next), edits.written(next)));
     },
     liveLayers() {
       const next = edits.layers(plain.layers);
-      both((h, as) => h.applyLayers(as(next)));
+      both((h, as) => h.applyLayers(as(next), edits.written(next)));
     },
     coalesced() {
       const next = edits.layers(plain.layers);
       const signature = pick(["a", "b"]);
-      both((h, as) => h.commitLayersCoalesced(as(next), signature));
+      both((h, as) => h.commitLayersCoalesced(as(next), signature, edits.written(next)));
       timed = true;
     },
     softened() {
@@ -990,7 +994,7 @@ for (const strict of [false, true]) {
     it("is what the edit goes on being laid out with, and another one is no step", () => {
       giveEnv(CANON);
       run(framed);
-      const model = (layers) => layers.find(({ presetKey }) => presetKey === "model");
+      const model = (layers) => layers.find(({ id }) => id === "frame/model");
       run((h) => h.commitLayers((now) => now.map((layer) => (layer === model(now) ? { ...layer, y: layer.y + 0.01 } : layer))));
       const at2 = at();
       const ricoh = laidOutWith(EXIF["Ricoh GR"]);
@@ -1108,9 +1112,9 @@ for (const strict of [false, true]) {
       open();
       run(framed);
       run((h) => h.commitLayers((now) => [
-        ...now.map((layer) => (layer.presetKey === "lens" ? { ...layer, text: "Mine" } : layer)),
-        { ...createDefaultLayer({ text: "own", x: 0.5, y: 1.05, fontSize: 30 }), id: "own", fromPreset: true },
-      ]));
+        ...now.map((layer) => (layer.id === "frame/lens" ? { ...layer, text: "Mine" } : layer)),
+        { ...createDefaultLayer({ text: "own", x: 0.5, y: 1.05, fontSize: 30 }), id: "own" },
+      ], { onBoard: ["own"] }));
       const onBoard = ({ doc }) => [doc.components, ...boardOf(doc).children.filter((node) => node !== photoOf(doc))];
       const before = [editor.edit, ...editor.history].map(onBoard);
       expect(before.at(-1)).toHaveLength(3); // the components, the frame and the user's own

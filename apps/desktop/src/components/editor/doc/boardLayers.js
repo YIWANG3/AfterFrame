@@ -17,7 +17,8 @@ import { logoPicture, pictureFromLegacy } from "./pictures";
  * the order they are drawn: { onPhoto, onBoard }, what a template has on the photo, which
  * is under what is attached to it, and what is over it. One that is not shown, and a logo
  * this photo's camera has none of, is no layer, and neither is what today's tools have
- * nothing like.
+ * nothing like. Whose a layer is, the template's or the user's, is where its node is: an
+ * element's id is its instance's and its key (`frame/model`).
  * @param {object} frames  makeFrames() of the photo, at any size
  * @param {object} layout  resolveArtboard's
  */
@@ -27,11 +28,7 @@ export function layersOnBoard(doc, frames, layout, blobs) {
   for (const node of doc.artboards[0].children) {
     if (!node.visible) continue;
     if (node.type === "instance") {
-      const { id: presetId } = doc.components[node.component];
-      for (const part of layout.resolved[node.id]) {
-        const layer = { ...legacyFromNode(part, frames, layout, { blobs }), fromPreset: true, presetId, presetKey: part.element };
-        (part.place ? onBoard : onPhoto).push(layer);
-      }
+      for (const part of layout.resolved[node.id]) (part.place ? onBoard : onPhoto).push(legacyFromNode(part, frames, layout, { blobs }));
     } else if (isLayer(node) && layout.logos[node.id] !== null) {
       onBoard.push(legacyFromNode(node, frames, layout, { blobs }));
     }
@@ -80,10 +77,10 @@ function spanAlong(quad, [dx, dy]) {
 //   blobs: as in attachedFromLegacy
 
 const PICTURE = ["stickerPath", "logoRef", "handwriting", "naturalWidth", "naturalHeight"];
-// What is not a field of the node under the same name. A layer on the artboard is the
-// frame's and in front of the subject, and no write makes it otherwise.
+// What is not a field of the node under the same name. A layer on the artboard is in
+// front of the subject, and no write makes it otherwise.
 const NOT_A_FIELD = new Set([
-  "id", "type", "x", "y", "scale", "zPosition", "fromPreset", "presetId", "presetKey", "sourceLabel", "text", "tokenSource", ...PICTURE,
+  "id", "type", "x", "y", "scale", "zPosition", "sourceLabel", "text", "tokenSource", ...PICTURE,
 ]);
 
 /** Of a template's element: what its override has otherwise, undefined for what it has no

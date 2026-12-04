@@ -1,12 +1,13 @@
 // The layer list: one row per layer, top of the stack first, dragged to
-// reorder, with a delete button.
+// reorder, with a delete button. Only rows `canOrder` says yes to are dragged,
+// and dropped among: a template's keep the order it has them in.
 
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Trash2, Type, GripVertical, Cannabis, Blend } from "lucide-react";
 import { isStickerLayer, isOverlayLayer, layerLabel } from "../layerStack";
 
-export default function LayerList({ layers, selectedIds, onSelect, onOrder, onDelete }) {
+export default function LayerList({ layers, selectedIds, onSelect, onOrder, onDelete, canOrder = () => true }) {
   const { t } = useTranslation("editor");
   const dragSrcIdRef = useRef(null);
   const [overInfo, setOverInfo] = useState(null); // { id, position: 'above'|'below' } in display order
@@ -36,7 +37,7 @@ export default function LayerList({ layers, selectedIds, onSelect, onOrder, onDe
     window.addEventListener("drop", cleanup);
   }
   function onDragOver(e, id) {
-    if (!dragSrcIdRef.current) return;
+    if (!dragSrcIdRef.current || !canOrder(id)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = "move";
     const rect = e.currentTarget.getBoundingClientRect();
@@ -52,7 +53,7 @@ export default function LayerList({ layers, selectedIds, onSelect, onOrder, onDe
     const sourceId = dragSrcIdRef.current;
     setOverInfo(null);
     dragSrcIdRef.current = null;
-    if (!sourceId || sourceId === targetId) return;
+    if (!sourceId || sourceId === targetId || !canOrder(targetId)) return;
     const sourceIdx = layers.findIndex((l) => l.id === sourceId);
     const targetIdx = layers.findIndex((l) => l.id === targetId);
     if (sourceIdx < 0 || targetIdx < 0) return;
@@ -72,27 +73,29 @@ export default function LayerList({ layers, selectedIds, onSelect, onOrder, onDe
         const TypeIcon = isOverlayLayer(l) ? Blend : (isStickerLayer(l) ? Cannabis : Type);
         const showLineAbove = overInfo?.id === l.id && overInfo.position === "above";
         const showLineBelow = overInfo?.id === l.id && overInfo.position === "below";
+        const orders = canOrder(l.id);
         return (
           <div key={l.id} className="relative">
             {showLineAbove && <div className="pointer-events-none absolute left-2 right-2 top-0 h-0.5 bg-[rgb(var(--accent-color))]" />}
             <div
               data-layer-row={l.id}
-              draggable={true}
-              onDragStart={(e) => startDrag(e, l.id)}
+              draggable={orders}
+              onDragStart={(e) => (orders ? startDrag(e, l.id) : e.preventDefault())}
               onDragEnd={endDrag}
               onDragOver={(e) => onDragOver(e, l.id)}
               onDragLeave={(e) => {
                 if (!e.currentTarget.contains(e.relatedTarget)) setOverInfo((prev) => (prev?.id === l.id ? null : prev));
               }}
               onDrop={(e) => onDrop(e, l.id)}
-              style={{ cursor: "grab" }}
+              style={{ cursor: orders ? "grab" : "default" }}
               className={[
-                "group flex items-center gap-2 rounded-md px-2 py-1.5 transition-colors active:cursor-grabbing",
+                "group flex items-center gap-2 rounded-md px-2 py-1.5 transition-colors",
+                orders && "active:cursor-grabbing",
                 isSelected ? "bg-[rgb(var(--accent-color)/0.06)]" : "hover:bg-hover",
-              ].join(" ")}
+              ].filter(Boolean).join(" ")}
               onClick={(e) => onSelect(l.id, e)}
             >
-              <GripVertical className="h-3.5 w-3.5 flex-shrink-0 text-muted2" />
+              <GripVertical className={`h-3.5 w-3.5 flex-shrink-0 text-muted2${orders ? "" : " invisible"}`} />
               <TypeIcon className={["h-3.5 w-3.5 flex-shrink-0", isSelected ? "text-[rgb(var(--accent-color))]" : "text-muted2"].join(" ")} />
               <span className={["flex-1 truncate text-[11px]", isSelected ? "text-text" : "text-muted"].join(" ")}>{layerLabel(l)}</span>
               <button

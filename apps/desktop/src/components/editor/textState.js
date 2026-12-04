@@ -307,18 +307,15 @@ export function createStickerLayer({ stickerPath, naturalWidth, naturalHeight, s
 //
 // `overrides` may also be a template scrim in the legacy edge shape
 // ({ edge, from, to, height } with rgba strings) — normalizeScrim converts it.
-// Besides its own fields it keeps where a frame layer came from (fromPreset,
-// presetId, presetKey).
+// It has its own fields and no others: whose it is, the photo's or the frame's, is
+// where its node is in the document.
 export function createOverlayLayer(overrides = {}) {
-  const { id, type, sourceLabel, fromPreset, presetId, presetKey, ...scrim } = overrides || {};
+  const { id, type, sourceLabel, ...scrim } = overrides || {};
   const normalized = normalizeScrim(scrim);
   return {
     id: id || `overlay-${nextId++}`,
     type: type || "overlay",
     sourceLabel: sourceLabel || "Overlay",
-    ...(fromPreset != null ? { fromPreset } : {}),
-    ...(presetId != null ? { presetId } : {}),
-    ...(presetKey != null ? { presetKey } : {}),
     mode: normalized.mode,
     color: normalized.color,
     opacity: normalized.opacity,

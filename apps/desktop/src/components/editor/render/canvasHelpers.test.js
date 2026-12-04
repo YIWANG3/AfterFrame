@@ -87,9 +87,8 @@ describe("overlay / scrim model", () => {
   });
   it("renders the same CSS for a template scrim and its layer form", () => {
     const tpl = { edge: "bottom", from: "rgba(0,0,0,0)", to: "rgba(0,0,0,0.5)", height: 0.32 };
-    const layer = createOverlayLayer({ ...tpl, fromPreset: true });
+    const layer = createOverlayLayer(tpl);
     expect(layer.type).toBe("overlay");
-    expect(layer.fromPreset).toBe(true);
     expect(layer.kind).toBeUndefined();
     expect(layer.coverage).toBe(0.32);
     expect(scrimToCss(layer)).toBe(scrimToCss(tpl));

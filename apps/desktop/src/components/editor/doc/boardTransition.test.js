@@ -250,29 +250,39 @@ describe("layoutOf", () => {
 
 describe("owns", () => {
   const edit = () => framed("bar-full").add(ownText(), ownLogo()).attach(onPhoto());
-  const own = { id: "new", fromPreset: true, type: "text" };
+  const own = { id: "new", type: "text" };
 
+  // [what, the layer, the ids of those to be put on the artboard, whether it is the artboard's]
   it.each([
-    ["an element", { id: "frame/model", type: "text" }, true],
-    ["an element of no template", { id: "frame/nothing", type: "text" }, true],
-    ["a wash of the template", { id: "frame/scrim", type: "overlay" }, true],
-    ["what is on the artboard", { id: "mine", type: "text" }, true],
-    ["what is attached to the photo", { id: "t", type: "text", fromPreset: true }, false],
-    ["something new of the frame's", own, true],
-    ["something new", { ...own, fromPreset: undefined }, false],
-    ["a wash of one's own", { ...own, type: "overlay" }, false],
-    ["without an id, of the frame's", { ...own, id: undefined }, true],
-  ])("%s", (_what, layer, expected) => {
+    ["an element", { id: "frame/model", type: "text" }, [], true],
+    ["an element of no template", { id: "frame/nothing", type: "text" }, [], true],
+    ["a wash of the template", { id: "frame/scrim", type: "overlay" }, [], true],
+    ["what is on the artboard", { id: "mine", type: "text" }, [], true],
+    ["what is attached to the photo", { id: "t", type: "text" }, [], false],
+    ["what is attached to the photo, put on the artboard", { id: "t", type: "text" }, ["t"], false],
+    ["something new put on the artboard", own, ["new"], true],
+    ["something new", own, [], false],
+    ["something new, another put on the artboard", own, ["other"], false],
+    ["a wash of one's own put on the artboard", { ...own, type: "overlay" }, ["new"], false],
+    ["without an id", { ...own, id: undefined }, ["new"], false],
+  ])("%s", (_what, layer, onBoard, expected) => {
     const { doc, board: { owns } } = edit();
-    expect(owns(doc, layer)).toBe(expected);
-    expect(owns(doc, layer, doc)).toBe(expected);
+    expect(owns(doc, layer, null, new Set(onBoard))).toBe(expected);
+    expect(owns(doc, layer, doc, new Set(onBoard))).toBe(expected);
+  });
+
+  it("goes by where a node is, and by nothing a layer says of itself", () => {
+    const { doc, board: { owns } } = edit();
+    expect(owns(doc, { id: "new", type: "text", fromPreset: true })).toBe(false);
+    expect(owns(doc, { id: "t", type: "text", fromPreset: true, presetKey: "model" })).toBe(false);
+    expect(owns(doc, { id: "mine", type: "text", fromPreset: false })).toBe(true);
   });
 
   it("what was on the artboard, or the photo, at the current step is so still", () => {
     const { doc, board: { owns } } = edit();
     const without = removeNode(removeNode(doc, "mine"), "t");
     expect(owns(without, { id: "mine", type: "text" }, doc)).toBe(true);
-    expect(owns(without, { id: "t", type: "text", fromPreset: true }, doc)).toBe(false);
+    expect(owns(without, { id: "t", type: "text" }, doc, new Set(["t"]))).toBe(false);
     expect(owns(without, { id: "mine", type: "text" })).toBe(false);
   });
 
@@ -287,7 +297,7 @@ describe("owns", () => {
   it("a logo of one's own that is not shown is the artboard's", () => {
     const logoless = edit().surroundings({ exif: { s1: UNKNOWN_CAMERA } });
     expect(logoless.layer("cam")).toBe(undefined);
-    expect(logoless.board.owns(logoless.doc, ownLogo({ fromPreset: undefined }))).toBe(true);
+    expect(logoless.board.owns(logoless.doc, ownLogo())).toBe(true);
   });
 });
 
@@ -394,7 +404,7 @@ describe("write", () => {
     function cleared() {
       const edit = framed("bar-full").add(ownText());
       const { doc, steps } = edit;
-      const keys = edit.layers.filter(({ id }) => id.startsWith("frame/")).map(({ presetKey }) => presetKey);
+      const keys = edit.layers.filter(({ id }) => id.startsWith("frame/")).map(({ id }) => id.slice("frame/".length));
       const held = edit.run((now) => removeFrame(now, { keepPlaced: true })).layers;
       expect(idsOf(held)).toEqual(["mine"]);
       edit.undo();
@@ -746,10 +756,10 @@ describe("the words of a template's line", () => {
 });
 
 describe("one's own", () => {
-  it("new ones are over the others, and go by the background if they are the frame's", () => {
-    const edit = framed("bar-full").add(ownText({ id: "a" }), ownText({ id: "b", fromPreset: undefined }), ownSticker());
+  it("new ones are over the others, and a text goes by the background", () => {
+    const edit = framed("bar-full").add(ownText({ id: "a" }), ownText({ id: "b" }), ownSticker());
     expect(idsOf(placedOf(edit.doc))).toEqual(["a", "b", "cat"]);
-    expect(placedOf(edit.doc).map(({ autoColor }) => autoColor)).toEqual([true, false, undefined]);
+    expect(placedOf(edit.doc).map(({ autoColor }) => autoColor)).toEqual([true, true, undefined]);
   });
 
   it("only what is changed of one is written", () => {

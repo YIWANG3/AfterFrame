@@ -114,18 +114,18 @@ export const framed = (id, options) => openBoard(options).template(builtin(id));
 
 // ── What the user puts on the artboard ───────────────────────────────────────
 
-export const ownText = (more) => createDefaultLayer({ id: "mine", text: "Mine", x: 0.5, y: 1.06, fontSize: 20, fillColor: "#1a1a1a", fromPreset: true, ...more });
+export const ownText = (more) => createDefaultLayer({ id: "mine", text: "Mine", x: 0.5, y: 1.06, fontSize: 20, fillColor: "#1a1a1a", ...more });
 
 export const CANON = Object.freeze({ src: "data:canon", naturalWidth: 480, naturalHeight: 400 });
 const PICTURE = { stickerPath: CANON.src, naturalWidth: CANON.naturalWidth, naturalHeight: CANON.naturalHeight, sourceLabel: "Canon" };
 
 /** The camera's logo. */
 export const ownLogo = (more) => createStickerLayer(PICTURE, {
-  id: "cam", x: 0.9, y: 1.08, scale: 0.05, logoRef: { variant: "wordmark", kind: null, strict: false, color: "#141414", scope: "brand" }, fromPreset: true, ...more,
+  id: "cam", x: 0.9, y: 1.08, scale: 0.05, logoRef: { variant: "wordmark", kind: null, strict: false, color: "#141414", scope: "brand" }, ...more,
 });
 
 export const ownSticker = (more) => createStickerLayer(
-  { stickerPath: "data:cat", naturalWidth: 900, naturalHeight: 300, sourceLabel: "Cat" }, { id: "cat", x: 0.2, y: 1.06, scale: 0.05, fromPreset: true, ...more },
+  { stickerPath: "data:cat", naturalWidth: 900, naturalHeight: 300, sourceLabel: "Cat" }, { id: "cat", x: 0.2, y: 1.06, scale: 0.05, ...more },
 );
 
 /** A camera the logos have nothing of. */

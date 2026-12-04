@@ -57,7 +57,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   let baseline = null; // { doc }
   let pending = null; // the signature of a run of edits that is no step yet
   let problems = []; // [{ code, path }]
-  let copied = []; // [{ layer, node }]; the node of one on the photo there is, or null
+  let copied = []; // [{ layer, node, onBoard }]; the node of one on the photo there is, or null
   let kept = 0; // how many blobs the last pruning left
 
   const blankOf = (photo) => docFromLegacy({ editorState: BASE_STATE, layers: [] }, { ...photo, blobs, env: env() });
@@ -140,9 +140,10 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   }
 
   // A frame text the user retyped stops being "{camera_model}": it keeps the words.
-  function applyLayers(layers) {
+  // `options`: as transition.writeLayers's, which new layers go on the artboard.
+  function applyLayers(layers, options) {
     stashView();
-    setLive(transition.writeLayers(live.doc, dropEditedSources(layers, layersOf(live)), head()?.doc));
+    setLive(transition.writeLayers(live.doc, dropEditedSources(layers, layersOf(live)), head()?.doc, options));
   }
 
   // A run of edits that is waiting becomes a step of its own.
@@ -198,6 +199,11 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     get copiedLayers() {
       return copied.map(({ layer, node }) => (node ? transition.read(live.doc, node) : layer));
     },
+    /** The ids of what was copied last that was on the artboard, not on the photo: a copy
+     *  of it goes there too. */
+    get copiedOnBoard() {
+      return new Set(copied.filter(({ onBoard }) => onBoard).map(({ layer }) => layer.id));
+    },
     get feather() { return featherOf(live.doc); },
     get steps() { return steps; },
     get index() { return index; },
@@ -216,7 +222,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
       pending = null;
       baseline = null;
       problems = [];
-      copied = copied.map(({ layer }) => ({ layer, node: null })); // another photo gets the numbers
+      copied = copied.map(({ layer, onBoard }) => ({ layer, node: null, onBoard })); // another photo gets the numbers
       begin(NO_PHOTO);
       live = { doc: blank, transition };
       setSteps([], -1);
@@ -263,9 +269,9 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
       zoomTo({ zoom });
       push();
     },
-    commitLayers(layers) {
+    commitLayers(layers, options) {
       flushLayerCommit();
-      applyLayers(layers);
+      applyLayers(layers, options);
       push();
     },
     /** What a command of the document's makes of it (doc/commands.js …), as a step. */
@@ -300,7 +306,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
       push();
     },
     /** `signature`: the layer, and what of it. */
-    commitLayersCoalesced: (layers, signature) => coalesce(signature, () => applyLayers(layers)),
+    commitLayersCoalesced: (layers, signature, options) => coalesce(signature, () => applyLayers(layers, options)),
     /** How softly what is behind the subject goes behind it. */
     setFeather: (feather) => coalesce("feather", () => {
       stashView();
@@ -313,11 +319,12 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
 
     /** Copies these of the layers, if there are any: texts, as the pixels of a picture are
      *  not kept for it. On the photo there is they stay at their points of it, whatever is
-     *  done to it, or to them, meanwhile. */
+     *  done to it, or to them, meanwhile. Each remembers whether it was on the photo or on
+     *  the artboard (copiedOnBoard). */
     copyLayers(ids) {
       const nodes = new Map(photoOf(live.doc).children.map((node) => [node.id, node]));
       const chosen = layersOf(live).filter(({ id }) => ids.has(id));
-      if (chosen.length) copied = chosen.map((layer) => ({ layer, node: nodes.get(layer.id) ?? null }));
+      if (chosen.length) copied = chosen.map((layer) => ({ layer, node: nodes.get(layer.id) ?? null, onBoard: !nodes.has(layer.id) }));
     },
 
     /**
@@ -340,7 +347,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
         return next;
       }), index);
       setLive(mapAttached(live.doc, mapNode, head()?.doc));
-      copied = copied.map(({ layer, node }) => ({ layer, node: node && mapNode(node) }));
+      copied = copied.map(({ layer, node, onBoard }) => ({ layer, node: node && mapNode(node), onBoard }));
     },
   };
 }

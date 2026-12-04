@@ -28,8 +28,12 @@ const handwriting = (id, stickerPath, patch) => sticker(id, stickerPath, {
   handwriting: { rawPath: "/raw.png", text: "东京", prompt: "", styleId: "brush", refImagePath: null, provider: "gemini", model: "m", fill: FILL }, ...patch,
 });
 const bound = (id, patch) => text(id, { tokenSource: { content: "{camera_model}" }, ...patch });
-// One the user put on the artboard: a node of its own there, pinned to its edges.
+// One the user put on the artboard, as a v1 layer says so (docFromLegacy): a node of its
+// own there, pinned to its edges. The editor's layers say nothing of it (onBoardIn), and
+// a new one is put there by its id (writeLayers' `onBoard`).
 const framed = (layer) => ({ ...layer, fromPreset: true });
+const isFramed = (layer) => !!layer.fromPreset;
+const unframed = ({ fromPreset: _framed, ...layer }) => layer;
 
 const ONE_OF_EACH = [
   text("t"), bound("b"), sticker("cat", pixels("cat")), sticker("file", "/cat.png"), sticker("lib", `/stickers/${SHA}.png`),
@@ -76,6 +80,7 @@ function open({ state = {}, layers = [], attached = [], ...edit } = {}) {
   const T = { ...raw, setGeometry: checked(setGeometry), writeLayers: checked(raw.writeLayers), writeState: checked(raw.writeState) };
   const made = deepFreeze(docFromLegacy({ editorState: stateWith(state), layers, ...edit }, { s1: S1, blobs, env: ENV }));
   const read = raw.layers(made);
+  const isOnBoard = onBoardIn(made);
   const doc = attached.length ? T.writeLayers(made, [...read.filter((layer) => !isOnBoard(layer)), ...attached, ...read.filter(isOnBoard)]) : made;
   return { blobs, doc, raw, T };
 }
@@ -83,7 +88,14 @@ function open({ state = {}, layers = [], attached = [], ...edit } = {}) {
 const idsOf = (items) => items.map(({ id }) => id);
 const nodeOf = (doc, id) => photoOf(doc).children.find((node) => node.id === id);
 const ownOf = (doc, id) => placedOf(doc).find((node) => node.id === id);
-const isOnBoard = (layer) => !!layer.fromPreset;
+// Whether a layer read of `doc` is on its artboard: an element of its template's, or one
+// of the user's own there. That is where its node is.
+function onBoardIn(doc) {
+  const own = new Set(idsOf(placedOf(doc)));
+  return ({ id }) => own.has(id) || id.startsWith("frame/");
+}
+// What a v1 layer says of whose it is, which the editor has of where its node is.
+const roleless = ({ fromPreset: _framed, presetId: _template, presetKey: _key, ...layer }) => layer;
 const cloneLayers = (layers) => layers.map((layer) => ({ ...layer }));
 const withLayer = (layers, id, patch) => layers.map((layer) => (layer.id === id ? { ...layer, ...patch } : layer));
 const changedKeys = (before, after) => Object.keys({ ...before, ...after }).filter((key) => before[key] !== after[key]).sort();
@@ -100,13 +112,15 @@ function farApart(actual, expected, eps, path = "") {
 }
 
 // What is on the artboard is laid out anew for it, colours and all, as a tool reads it:
-// what is attached to the photo is as it is stored, its words too.
+// what is attached to the photo is as it is stored, its words too. The conversion's v1
+// layers say which are the frame's, and they are those on the artboard.
 function expectAsConverted(T, doc, blobs) {
   const photo = photoOf(doc);
   const bare = setBoardChildren(doc, boardOf(doc).children.map((node) => (node === photo ? { ...photo, children: [] } : node)));
   const layout = layOutColoured(bare, ENV);
   const whole = legacyFromDoc(doc, { s1: S1, blobs, layout });
-  expect(farApart(T.layers(doc), whole.layers, 2e-9)).toBe(null);
+  expect(farApart(T.layers(doc), whole.layers.map(roleless), 2e-9)).toBe(null);
+  expect(whole.layers.map(isFramed)).toEqual(T.layers(doc).map(onBoardIn(doc)));
   expect(T.state(doc)).toEqual(whole.state);
 }
 
@@ -130,8 +144,9 @@ describe("reading", () => {
   // What is on the artboard is where its pins put it, which is all but the last bits.
   it("is what was put in, to the last bit, where the photo is not turned", () => {
     const { T, doc } = open({ state: { crop: { cx: 0.5, cy: 0.4, w: 0.45, h: 0.5 } }, layers });
+    const isOnBoard = onBoardIn(doc);
     expect(T.layers(doc).filter((layer) => !isOnBoard(layer))).toEqual(ONE_OF_EACH);
-    expect(farApart(T.layers(doc).filter(isOnBoard), layers.filter(isOnBoard), 1e-12)).toBe(null);
+    expect(farApart(T.layers(doc).filter(isOnBoard), layers.filter(isFramed).map(unframed), 1e-12)).toBe(null);
   });
 
   it("gives the same objects for the same document", () => {
@@ -338,11 +353,14 @@ describe("the numbers a tool gave", () => {
 describe("the array as a whole", () => {
   const start = () => open({ layers: [framed(text("f1")), text("a"), sticker("b", pixels("cat")), framed(text("f2")), wash("c")] });
   // What is the photo's is read in the order it is given, and what is the artboard's over
-  // it in the order it is given. A new one on the artboard is where its pins put it.
-  const inOrder = (given) => [...given.filter((layer) => !isOnBoard(layer)), ...given.filter(isOnBoard)];
-  const expectWritten = (T, doc, given) => {
-    const out = T.writeLayers(doc, given);
-    expect(farApart(T.layers(out), inOrder(given), 1e-12)).toBe(null);
+  // it in the order it is given: what is there now, and new ones of `onBoard`. A new one
+  // on the artboard is where its pins put it.
+  const sidesOf = (doc, onBoard) => (layer) => onBoardIn(doc)(layer) || onBoard.includes(layer.id);
+  const inOrder = (given, isOnBoard) => [...given.filter((layer) => !isOnBoard(layer)), ...given.filter(isOnBoard)];
+  const expectWritten = (T, doc, given, onBoard = []) => {
+    const isOnBoard = sidesOf(doc, onBoard);
+    const out = T.writeLayers(doc, given, null, { onBoard });
+    expect(farApart(T.layers(out), inOrder(given, isOnBoard), 1e-12)).toBe(null);
     expect(idsOf(photoOf(out).children)).toEqual(idsOf(given.filter((layer) => !isOnBoard(layer))));
     expect(idsOf(placedOf(out))).toEqual(idsOf(given.filter(isOnBoard)));
     return out;
@@ -353,7 +371,7 @@ describe("the array as a whole", () => {
     const [a, b, c, f1, f2] = T.layers(doc);
     for (const given of [[a, b, c, f1, f2], [c, f2, b, a, f1], [f2, a, b, f1, c], [b, f1, a, f2, c]]) {
       const out = expectWritten(T, doc, given);
-      T.layers(out).forEach((layer, i) => expect(layer).toBe(inOrder(given)[i]));
+      T.layers(out).forEach((layer, i) => expect(layer).toBe(inOrder(given, onBoardIn(doc))[i]));
       for (const node of photoOf(doc).children) expect(nodeOf(out, node.id)).toBe(node);
       for (const node of placedOf(doc)) expect(ownOf(out, node.id)).toBe(node);
       // Only the artboard's moved: the photo is left alone.
@@ -363,11 +381,12 @@ describe("the array as a whole", () => {
 
   it("one more, at either end and between", () => {
     const { T, doc } = start();
-    for (const layer of [text("new"), sticker("new", pixels("dog")), wash("new"), framed(text("new"))]) {
+    // The last on the artboard, as the user's own.
+    for (const [layer, onBoard] of [[text("new"), []], [sticker("new", pixels("dog")), []], [wash("new"), []], [text("new"), ["new"]]]) {
       for (let at = 0; at <= 5; at += 1) {
         const given = T.layers(doc).slice();
         given.splice(at, 0, layer);
-        const out = expectWritten(T, doc, given);
+        const out = expectWritten(T, doc, given, onBoard);
         for (const node of photoOf(doc).children) expect(nodeOf(out, node.id)).toBe(node);
       }
     }
@@ -380,7 +399,7 @@ describe("the array as a whole", () => {
     const none = expectWritten(T, doc, []);
     expect(boardOf(none).children).toEqual([photoOf(none)]);
     expect(photoOf(none).children).toEqual([]);
-    expect(docEquals(expectWritten(T, none, layers.map((layer) => ({ ...layer }))), doc)).toBe(true);
+    expect(docEquals(expectWritten(T, none, layers.map((layer) => ({ ...layer })), idsOf(placedOf(doc))), doc)).toBe(true);
   });
 
   it("a layer of another kind under an id that is taken", () => {
@@ -392,10 +411,11 @@ describe("the array as a whole", () => {
 
   it("every layer has an id a document can have, and keeps it", () => {
     const { T, doc } = open();
-    const given = [text("ok"), text(undefined), text(""), text("ok"), text("toString"), text(PHOTO_ID), framed(text("ok")), framed(text("frame/model"))];
-    const out = T.writeLayers(doc, given);
+    const given = [text("ok"), text(undefined), text(""), text("ok"), text("toString"), text(PHOTO_ID), text("mine"), text("mine"), text("frame/model")];
+    const out = T.writeLayers(doc, given, null, { onBoard: ["mine"] });
     // A template's element that there is none of is nothing.
-    expect(idsOf(T.layers(out))).toEqual(["ok", "legacy-1", "legacy-2", "legacy-3", "legacy-4", "legacy-5", "legacy-0"]);
+    expect(idsOf(T.layers(out))).toEqual(["ok", "legacy-1", "legacy-2", "legacy-3", "legacy-4", "legacy-5", "mine", "legacy-6"]);
+    expect(idsOf(placedOf(out))).toEqual(["mine", "legacy-6"]);
     expect(T.writeLayers(out, T.layers(out))).toBe(out);
     expect(T.writeLayers(out, cloneLayers(T.layers(out)))).toBe(out);
   });
@@ -441,7 +461,7 @@ describe("the frame's layers", () => {
   it("others of the user's in place of those there were, and the photo's left alone", () => {
     const { T, doc } = start();
     const a = layerOf(T.layers(doc), "a");
-    const out = T.writeLayers(doc, [wash("s"), a, framed(text("f2")), framed(text("h"))]);
+    const out = T.writeLayers(doc, [wash("s"), a, text("f2"), text("h")], null, { onBoard: ["f2", "h"] });
     expect(idsOf(placedOf(out))).toEqual(["f2", "h"]);
     expect(idsOf(photoOf(out).children)).toEqual(["s", "a"]);
     expect(nodeOf(out, "a")).toBe(nodeOf(doc, "a"));
@@ -449,14 +469,14 @@ describe("the frame's layers", () => {
   });
 
   // Which of them a layer is goes by its node, until a drag takes one from the photo.
-  it("a layer stays where its node is, whatever it says of the frame", () => {
+  it("a layer stays where its node is, whatever it says of the frame or it is given as", () => {
     const { T, doc } = start();
-    const joined = T.writeLayers(doc, T.layers(doc).map((layer) => (layer.id === "a" ? framed(layer) : layer)));
+    expect(T.layers(doc).some((layer) => "fromPreset" in layer || "presetId" in layer || "presetKey" in layer)).toBe(false);
+    const joined = T.writeLayers(doc, T.layers(doc).map((layer) => (layer.id === "a" ? framed(layer) : layer)), null, { onBoard: ["a"] });
     expect(joined).toBe(doc);
-    const left = T.writeLayers(doc, T.layers(doc).map((layer) => (layer.id === "g" ? { ...layer, fromPreset: undefined } : layer)));
-    expect(idsOf(photoOf(left).children)).toEqual(["a"]);
-    expect(ownOf(left, "g")).toBe(ownOf(doc, "g"));
-    expect(layerOf(T.layers(left), "g").stickerPath).toBe(pixels("sony"));
+    // One of the artboard's stays there, of `onBoard` or not.
+    expect(T.writeLayers(doc, cloneLayers(T.layers(doc)), null, { onBoard: [] })).toBe(doc);
+    expect(T.writeLayers(doc, cloneLayers(T.layers(doc)), null, { onBoard: ["g"] })).toBe(doc);
   });
 });
 
@@ -562,7 +582,7 @@ describe("another geometry", () => {
     ["the ratio", "upright", { aspectKey: "4:5" }],
     ["a crop resized about its centre, at an angle", "straightened", { crop: { ...GEOMETRIES.straightened.crop, w: 0.313, h: 0.27 } }],
   ])("%s moves nothing of the photo's: the same array, where the artboard has nothing", (_what, from, patch) => {
-    const { T, doc } = openOn(GEOMETRIES[from], layers.filter((layer) => !isOnBoard(layer)));
+    const { T, doc } = openOn(GEOMETRIES[from], layers.filter((layer) => !isFramed(layer)));
     const before = T.layers(doc);
     const geometry = geometryOf({ ...GEOMETRIES[from], ...patch });
     const out = T.setGeometry(doc, geometry);
@@ -570,7 +590,7 @@ describe("another geometry", () => {
     expect(T.layers(out)).toBe(before);
     expect(T.layers(doc)).toBe(before);
     // What is on the artboard is laid out on the other one, and the photo's stay.
-    const framedDoc = T.writeLayers(doc, [...before, framed(text("f"))]);
+    const framedDoc = T.writeLayers(doc, [...before, text("f")], null, { onBoard: ["f"] });
     const after = T.layers(T.setGeometry(framedDoc, geometry));
     before.forEach((layer, i) => expect(after[i]).toBe(layer));
   });
@@ -599,8 +619,9 @@ describe("another geometry", () => {
 
   it.each(IN_EACH)("there and back, by whichever way, a layer reads as what was given, from a photo that is %s", (_name, state) => {
     const { T, doc } = open({ state });
-    const given = T.writeLayers(doc, layers);
+    const given = T.writeLayers(doc, layers.map(unframed), null, { onBoard: idsOf(layers.filter(isFramed)) });
     const before = T.layers(given);
+    const isOnBoard = onBoardIn(given);
     let at = given;
     for (let i = 1; i <= 30; i += 1) {
       at = T.setGeometry(at, geometryOf({ ...GEOMETRIES.straightened, quarterTurns: i % 4, freeAngle: 7 + i / 10, crop: { cx: 0.5 + i / 3000, cy: 0.5, w: 0.4, h: 0.4 } }));
@@ -708,6 +729,7 @@ describe("what comes to be as the head has it", () => {
     expect(nodeOf(back, "w")).toBe(nodeOf(doc, "w"));
     // And what the head itself reads as is what it was, in the order of its nodes.
     const before = T.layers(doc);
+    const isOnBoard = onBoardIn(doc);
     const ofPhoto = before.filter((layer) => !isOnBoard(layer));
     const reordered = reorderChildren(doc, PHOTO_ID, idsOf(ofPhoto).reverse());
     expect(T.layers(reordered)).toEqual([...ofPhoto].reverse().concat(before.filter(isOnBoard)));
@@ -799,7 +821,7 @@ describe("writing the state", () => {
     // layers, but on a photo that is turned. What is on the artboard is where its pins put
     // it (expectAsConverted), and an array that reads the same is the one there was.
     for (const slot of ["canvas", "split", "lut"]) if (given[slot] === before[slot]) expect(T.state(out)[slot]).toBe(before[slot]);
-    const photosOf = (at) => T.layers(at).filter((layer) => !isOnBoard(layer));
+    const photosOf = (at) => T.layers(at).filter((layer) => !onBoardIn(at)(layer));
     if (what === "the angle" || what === "a turn") expect(photosOf(out)).not.toEqual(photosOf(doc));
     else photosOf(out).forEach((layer, i) => expect(layer).toBe(photosOf(doc)[i]));
     if (valueEquals(T.layers(out), T.layers(doc))) expect(T.layers(out)).toBe(T.layers(doc));

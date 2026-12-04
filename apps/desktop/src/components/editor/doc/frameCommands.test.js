@@ -254,7 +254,7 @@ describe("removeFrame", () => {
   });
 
   it("leaves what is attached to the photo, and its edits", () => {
-    const edit = framed("bar-id").attach(ownText({ id: "t", fromPreset: undefined, x: 0.5, y: 0.5 }));
+    const edit = framed("bar-id").attach(ownText({ id: "t", x: 0.5, y: 0.5 }));
     const out = removeFrame(edit.doc, { keepPlaced: false });
     expect(photoOf(out).children).toBe(photoOf(edit.doc).children);
   });

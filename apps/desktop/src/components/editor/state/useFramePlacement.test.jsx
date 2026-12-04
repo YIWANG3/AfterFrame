@@ -25,6 +25,7 @@ import { measure } from "../doc/testing/todaysFrame";
 import { FRAME_FONTS } from "../frameTemplates";
 import { outputGeometry } from "../frameUserTemplates";
 import { placeLogo, placeText } from "../logoPlacement";
+import { createDefaultLayer } from "../textState";
 import { createTurns } from "./useTurns";
 import { useFramePlacement } from "./useFramePlacement";
 
@@ -183,8 +184,9 @@ describe("what is put in the frame", () => {
     expect(node).toMatchObject({ type: "image", source: { kind: "personal-logo", key: "other" }, name: "Mine" });
     expect(node.place).toMatchObject({ of: "parent" });
     expect([edit.steps - steps, photoOf(edit.doc).children, [...selected]]).toEqual([1, [], [node.id]]);
-    // Read as a layer, it is part of the frame, as it was.
-    expect(edit.layer(node.id)).toMatchObject({ fromPreset: true, logoRef: { source: "personal", id: "other", color: null } });
+    // Read as a layer, it is of the artboard, as it was: its layer says nothing of it.
+    expect(edit.layer(node.id)).toMatchObject({ logoRef: { source: "personal", id: "other", color: null } });
+    expect(edit.layer(node.id)).not.toHaveProperty("fromPreset");
   });
 
   it("is a line of text centred on its spot, its size the spot's, its colour the app's to give", async () => {
@@ -481,5 +483,22 @@ describe("what is placed while a change of the frame waits", () => {
     land();
     await act(() => Promise.all([before, placing]));
     expect(props.frameToolRef.current.setCameraLogo.mock.calls).toEqual([["mine", "brand"]]);
+  });
+});
+
+describe("Save as template", () => {
+  // The template's elements, its wash on the photo too, and the user's own on the artboard.
+  it("is of the frame: what is not attached to the photo", async () => {
+    await open({ template: "overlay-exif" });
+    const attached = createDefaultLayer({ id: "on it", text: "on it", x: 0.5, y: 0.5 });
+    edit.attach(attached).add(ownLogo());
+    const saveTemplate = vi.fn(async () => null);
+    props.frameToolRef.current = { saveTemplate };
+    await show({ layersRef: { get current() { return [attached, ...edit.layers]; } } });
+    await act(() => hook.saveFrameTemplate("Mine"));
+    const [[name, { layers }]] = saveTemplate.mock.calls;
+    expect(name).toBe("Mine");
+    expect(layers).toEqual(edit.layers);
+    expect(layers.map(({ id }) => id)).toEqual(expect.arrayContaining(["frame/scrim", "cam"]));
   });
 });

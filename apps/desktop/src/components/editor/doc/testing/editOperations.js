@@ -49,8 +49,16 @@ function randomFrom(seed) {
 // ── What a tool hands the history: whole arrays of layers and whole states, the
 //    changed part new and the rest as it was read ────────────────────────────
 
-function layersFrom({ random, pick }) {
+// `isFrames`: whether a layer read now is the frame's, not attached to the photo.
+function layersFrom({ random, pick }, isFrames) {
   let count = 0;
+  // The ids of those made to be the user's own on the artboard: a write puts one there if
+  // there is no node of it (writeLayers' `onBoard`).
+  const toBoard = new Set();
+  const onBoard = (layer) => {
+    toBoard.add(layer.id);
+    return layer;
+  };
   const id = (letter) => {
     count += 1;
     return `${letter}${count}`;
@@ -64,13 +72,17 @@ function layersFrom({ random, pick }) {
     { id: id("s"), x: random(), y: random(), scale: 0.05 + random() * 0.3 },
   );
   const wash = () => createOverlayLayer({ id: id("o"), sourceLabel: "w", edge: "left", coverage: 0.4 });
-  const ofFrame = () => ({ ...text(), fromPreset: true, presetId: "p", presetKey: `k${count}`, tokenSource: { content: "{camera_model}" } });
-  const cameraLogo = () => createStickerLayer(
+  const ofFrame = () => onBoard(text({ tokenSource: { content: "{camera_model}" } }));
+  const cameraLogo = () => onBoard(createStickerLayer(
     { stickerPath: pixels("canon"), naturalWidth: pick([480, 1912]), naturalHeight: 400, sourceLabel: "Canon" },
-    { id: id("c"), x: random(), y: random() * 1.2, scale: 0.03 + random() * 0.1, rotation: pick([0, 0, 90]), logoRef: { variant: "wordmark", kind: null, strict: false, color: pick(["#141414", "#ffffff"]), ...pick([null, { scope: "brand" }]) }, fromPreset: true },
-  );
+    { id: id("c"), x: random(), y: random() * 1.2, scale: 0.03 + random() * 0.1, rotation: pick([0, 0, 90]), logoRef: { variant: "wordmark", kind: null, strict: false, color: pick(["#141414", "#ffffff"]), ...pick([null, { scope: "brand" }]) } },
+  ));
   const newLayer = () => pick([text, sticker, sticker, wash, ofFrame, cameraLogo])();
-  const pastedOf = (layer) => ({ ...layer, id: id("p"), x: layer.x + 0.03, y: layer.y + 0.03 });
+  // A copy goes where what it is a copy of was (useTextTool.pasteClipboard).
+  const pastedOf = (layer, wasOnBoard) => {
+    const pasted = { ...layer, id: id("p"), x: layer.x + 0.03, y: layer.y + 0.03 };
+    return wasOnBoard ? onBoard(pasted) : pasted;
+  };
 
   const one = (layers, edit) => {
     const chosen = pick(layers);
@@ -108,16 +120,21 @@ function layersFrom({ random, pick }) {
       return layers.filter((layer) => layer !== chosen);
     },
     cleared: (layers) => (random() < 0.2 ? [] : layers),
-    framed: (layers) => [...layers.filter((layer) => !layer.fromPreset), ofFrame(), ofFrame()],
-    // No tool does it, but a layer can leave the frame, and join it.
-    halfFramed: (layers) => layers.map((layer, i) => {
-      if (i > 0 || layer.type !== "text") return layer;
-      const { fromPreset, presetId: _id, presetKey: _key, ...own } = layer;
-      return fromPreset ? own : { ...layer, fromPreset: true };
-    }),
+    framed: (layers) => [...layers.filter((layer) => !isFrames(layer)), ofFrame(), ofFrame()],
+    // No tool does it, but a layer can be said to be the artboard's, and not: that is
+    // nothing while there is a node of it.
+    halfFramed(layers) {
+      const [first] = layers;
+      if (first?.type === "text" && !toBoard.delete(first.id)) toBoard.add(first.id);
+      return layers;
+    },
   };
   const often = [...Object.keys(edits), ...Array(6).fill("added"), ...Array(4).fill("inserted")];
-  return { edits, pastedOf, any: (layers) => edits[pick(often)](layers), first: () => [text(), wash(), ofFrame(), sticker(), text()] };
+  return {
+    edits, pastedOf, any: (layers) => edits[pick(often)](layers), first: () => [text(), wash(), ofFrame(), sticker(), text()],
+    /** A write's options for `given`. */
+    written: (given) => ({ onBoard: given.filter(({ id }) => toBoard.has(id)).map(({ id }) => id) }),
+  };
 }
 
 function statesFrom({ random, pick }) {
@@ -181,7 +198,10 @@ function statesFrom({ random, pick }) {
  */
 function operations(chance, { history, view, photo, clip, env }) {
   const { random, pick } = chance;
-  const layers = layersFrom(chance);
+  // What is the frame's: an element of the template's, or one of the user's own on the
+  // artboard, as the document has it now.
+  const isFrames = ({ id }) => !photoOf(history.live.doc).children.some((node) => node.id === id);
+  const layers = layersFrom(chance, isFrames);
   const states = statesFrom(chance);
   const { edits } = layers;
   const { geometry } = states;
@@ -194,8 +214,9 @@ function operations(chance, { history, view, photo, clip, env }) {
   const commit = () => history.commitCurrent();
   const apply = (state, options) => history.apply(state, options);
   const record = (state, options) => history.record(state, options);
-  const applyLayers = (given) => history.applyLayers(given);
-  const commitLayers = (given) => history.commitLayers(given);
+  const applyLayers = (given) => history.applyLayers(given, layers.written(given));
+  const commitLayers = (given) => history.commitLayers(given, layers.written(given));
+  const coalesce = (given, signature) => history.commitLayersCoalesced(given, signature, layers.written(given));
   const copies = (given) => given.map((layer) => ({ ...layer }));
   const firstMoved = (given, by) => given.map((layer, i) => (i === 0 && layer.type !== "overlay" ? { ...layer, x: layer.x + by * 0.01 } : layer));
   const soften = (feather = pick([DEFAULT_FEATHER, DEFAULT_FEATHER, 0, 0.2, 0.3])) => history.setFeather(feather);
@@ -221,7 +242,7 @@ function operations(chance, { history, view, photo, clip, env }) {
     coalesced() {
       const given = edits[pick(["sized", "moved", "copiedAndMoved", "typed", "putBehind", "recoloured", "same"])](history.layers);
       const signature = pick(["a", "b"]);
-      history.commitLayersCoalesced(given, signature);
+      coalesce(given, signature);
     },
     softened: () => soften(),
     template() {
@@ -267,14 +288,14 @@ function operations(chance, { history, view, photo, clip, env }) {
     },
     boardMoved() {
       const { layers: now } = history;
-      const chosen = pick(now.filter((l) => l.fromPreset && l.type !== "overlay"));
+      const chosen = pick(now.filter((l) => isFrames(l) && l.type !== "overlay"));
       if (!chosen) return;
       for (let i = 1; i < 4; i += 1) applyLayers(now.map((l) => (l.id === chosen.id ? { ...l, x: l.x + 0.01 * i, y: l.y - 0.02 * i } : l)));
       commit();
     },
     boardBack() {
       const { layers: now } = history;
-      const chosen = pick(now.filter((l) => l.fromPreset && l.type !== "overlay"));
+      const chosen = pick(now.filter((l) => isFrames(l) && l.type !== "overlay"));
       if (!chosen) return;
       commit();
       const { index, live: { doc } } = history;
@@ -302,7 +323,10 @@ function operations(chance, { history, view, photo, clip, env }) {
       clip.layers = history.layers.filter((layer) => ids.has(layer.id));
       clip.nodes = new Map(photoOf(history.live.doc).children.filter((node) => ids.has(node.id)).map((node) => [node.id, node]));
     },
-    pasted: () => commitLayers([...history.layers, ...history.copiedLayers.map(layers.pastedOf)].slice(-14)),
+    pasted() {
+      const wasOnBoard = history.copiedOnBoard;
+      commitLayers([...history.layers, ...history.copiedLayers.map((layer) => layers.pastedOf(layer, wasOnBoard.has(layer.id)))].slice(-14));
+    },
     drag() {
       const from = history.layers;
       for (let i = 1; i < 4; i += 1) applyLayers(firstMoved(from, i));
@@ -432,7 +456,7 @@ function operations(chance, { history, view, photo, clip, env }) {
     },
     // The text panel's Reset.
     photoLayersReset() {
-      const frame = history.layers.filter(({ fromPreset }) => fromPreset);
+      const frame = history.layers.filter(isFrames);
       history.resetPhotoLayers({ keepFeather: random() < 0.5 });
       const { layers: left } = history;
       if (left.length !== frame.length || left.some((layer, i) => layer !== frame[i])) {
@@ -483,13 +507,13 @@ function operations(chance, { history, view, photo, clip, env }) {
     twoRuns() {
       for (const signature of ["a", "b"]) {
         const given = firstMoved(history.layers, 1 + random());
-        history.commitLayersCoalesced(given, signature);
+        coalesce(given, signature);
       }
       commit();
     },
     carriedInARun() {
       const given = firstMoved(history.layers, 1 + random());
-      history.commitLayersCoalesced(given, "a");
+      coalesce(given, "a");
       carryTo();
       if (random() < 0.5) history.flushLayerCommit();
     },
@@ -613,10 +637,17 @@ function expectSound({ history, photo, clip, env }, report, fail) {
   const layout = layOutColoured(live.doc, env);
   const whole = legacyFromDoc(live.doc, { s1: photo.s1, blobs: history.blobs, layout });
   same("order", layers.map(({ id }) => id), whole.layers.map(({ id }) => id));
+  const attached = new Set(photoOf(live.doc).children.map(({ id }) => id));
   layers.forEach((layer, i) => {
-    for (const key of ["type", "text", "fillColor", "shadowColor", "stickerPath", "logoRef", "presetKey", "presetId", "fromPreset", "tokenSource"]) {
+    for (const key of ["type", "text", "fillColor", "shadowColor", "stickerPath", "logoRef", "tokenSource"]) {
       if (!valueEquals(layer[key], whole.layers[i][key])) fail(`${layer.id} ${key} ${JSON.stringify(layer[key])}, laid out anew ${JSON.stringify(whole.layers[i][key])}`);
     }
+    // Whose it is: the editor's layer says nothing of it, it is where its node is, and
+    // the v1 conversion says the same.
+    if (["fromPreset", "presetId", "presetKey"].some((key) => key in layer)) fail(`${layer.id} says whose it is`);
+    const { fromPreset, presetKey } = whole.layers[i];
+    const key = layer.id.startsWith("frame/") ? layer.id.slice("frame/".length) : undefined;
+    if (!!fromPreset !== !attached.has(layer.id) || presetKey !== key) fail(`${layer.id} is the frame's ${!attached.has(layer.id)}, converted ${fromPreset} ${presetKey}`);
   });
   // What a tool gave is read as it was given; read anew it is that but for the last digits.
   const anew = createTransition({ s1: photo.s1, blobs: history.blobs, env: () => env });
