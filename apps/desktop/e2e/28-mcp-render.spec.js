@@ -31,9 +31,11 @@ let tmp; // the photos made for the pixel tests
 // crop's short edge, and a frame is measured by the photo's short edge; the height of
 // one and the width of the other. An edit's photo is big enough for its caption's strokes
 // to cover whole pixels across and down; a frame's comes to a canvas of whole pixels,
-// with no half pixel to round.
+// with no half pixel to round. The tall portrait's square canvas is 2183 wide against a
+// unit of 1500, so text sized by the canvas's width (as frameTemplates.js's header says)
+// would be off by far more than a rasteriser rounds; a 3:2 canvas is as wide as the unit.
 const SHAPES = { landscape: { width: 2250, height: 1500 }, portrait: { width: 1500, height: 2250 } };
-const FRAME_SHAPES = { landscape: { width: 1500, height: 1000 }, portrait: { width: 1000, height: 1500 } };
+const FRAME_SHAPES = { landscape: { width: 1500, height: 1000 }, portrait: { width: 1000, height: 2000 } };
 const WHITE = [255, 255, 255];
 
 // 100 px cells, each its own colour, every channel 150 to 245: a crop a pixel off shows
@@ -152,13 +154,15 @@ const marginsOf = ({ width, height }, photo) => ({
 });
 
 // The request of the edit_asset test above, as a PNG, with a caption of capitals: of
-// those the font says where the ink is, whatever system draws them.
+// those the font says where the ink is, whatever system draws them. Off the middle
+// across: with this crop and these margins, the middle of the photo, of the crop and of
+// the file are one pixel, so a place taken as a fraction of the wrong one would pass.
 const EDIT = {
   geometry: { crop: { x: 0.1, y: 0.1, w: 0.8, h: 0.8 } },
   canvas: { pad: { top: 0.05, right: 0.05, bottom: 0.18, left: 0.05 }, bg: "#ffffff" },
   format: "png",
 };
-const CAPTION = { type: "text", text: "AFTERFRAME", x: 0.5, y: 0.93, size: 0.05, color: "#222222" };
+const CAPTION = { type: "text", text: "AFTERFRAME", x: 0.35, y: 0.93, size: 0.05, color: "#222222" };
 
 // Where an edit puts things (render/saveImage.js): the crop, in the photo's pixels, with
 // the margins, of the crop's short edge, around it; whole pixels for these photos. A
@@ -209,7 +213,7 @@ function expectCapitalsAt(ink, { x, y }, em, name) {
 const SCRIM = { mode: "solid", color: "#102030", opacity: 40, edge: "bottom", coverage: 0.5 };
 const SCRIM_RGB = [0x10, 0x20, 0x30];
 // White, on the photo under the scrim: drawn after it, it stays white.
-const ON_PHOTO = { type: "text", text: "AFTERFRAME", x: 0.5, y: 0.8, size: 0.05, color: "#ffffff" };
+const ON_PHOTO = { type: "text", text: "AFTERFRAME", x: 0.35, y: 0.8, size: 0.05, color: "#ffffff" };
 
 // bar-id as apply_frame lays it out with the options below (render/frameRender.js
 // geometry and resolveAnchor, imageMath.resolveCanvasPad): its unit is 1.5 short edges of
@@ -467,8 +471,9 @@ test.describe("MCP render bridge tools", () => {
       expect(Math.abs((ink.top + ink.bottom) / 2 - down), `${its}: its middle at ${down}`).toBeLessThan(NAME_OFF * bar.em);
       expect(Math.abs(ink.bottom - ink.top - CAMERA_NAME.tall * bar.em), `${its}: ${CAMERA_NAME.tall * bar.em} px tall`).toBeLessThan(NAME_OFF * bar.em);
       // The template's dark ink made the light one for black (#f4f4f4), not the grey of a
-      // second line (#b8b8b8); a JPEG keeps it to a few levels.
-      expect(Math.min(...ink.lightest), `${its}: its lightest, ${ink.lightest}`).toBeGreaterThanOrEqual(200);
+      // second line (#b8b8b8). The JPEG rings at the letters' edges: the name's 244 has
+      // its lightest at 253 to 255, the grey's 184 at up to about 196. Half way between.
+      expect(Math.min(...ink.lightest), `${its}: its lightest, ${ink.lightest}`).toBeGreaterThanOrEqual(225);
     });
   }
 
