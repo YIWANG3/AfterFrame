@@ -332,14 +332,17 @@ test.describe("Camera mockup frame", () => {
     await expect.poll(async () => (await state()).tool).toBe("crop");
     await window.evaluate(() => window.__afterframeTest.setAspect("free"));
     await window.evaluate(() => window.__afterframeTest.waitForRender());
-    // Half the height off the top: 3:2 to 3:1. The box stays in the middle as it is
-    // dragged, so its edge moves twice as far as the pointer.
-    const { cropRectRendered: box } = await state();
-    const handle = await window.locator('[data-crop-handle="n"]').boundingBox();
-    const from = { x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 };
+    // Half the height off the top: 3:2 to 3:1. The box keeps its middle on the stage and
+    // its edge goes to where the pointer is, not by as much as it moved: the handle's
+    // middle is 12 px inside the edge, which on a small window was 3.45:1. A quarter of
+    // the box above its middle leaves half of it, in any window.
+    const handle = window.locator('[data-crop-handle="n"]');
+    const at = await handle.boundingBox();
+    const box = await handle.locator("..").boundingBox();
+    const from = { x: at.x + at.width / 2, y: at.y + at.height / 2 };
     await window.mouse.move(from.x, from.y);
     await window.mouse.down();
-    await window.mouse.move(from.x, from.y + box.height / 4, { steps: 12 });
+    await window.mouse.move(from.x, box.y + box.height / 4, { steps: 12 });
     await window.mouse.up();
     // About 3:1, as far as a pointer on the handle goes.
     await expect.poll(async () => {

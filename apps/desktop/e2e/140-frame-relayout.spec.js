@@ -349,12 +349,14 @@ test("a crop, a turn, a mirror, a ratio, the margins and another camera lay the 
   await window().keyboard.press("Escape");
   await expect(picker).toHaveCount(0);
   await expect.poll(async () => layerOf(await state(), "frame/model")?.fillColor).toBe(RED);
+  // The words are a step as the colour is picked, and the colour one once nothing more
+  // has come for a moment (LAYER_COMMIT_MS). A drag sooner than that would be one step
+  // with it, as on main: waited for, so that it is so on a slow machine too.
+  await expect.poll(async () => (await state()).historyIndex).toBe(applied + 2);
   const logoWas = boxOf(await rendered(), "logo");
   const from = await onScreen(logoWas);
   await drag(from, { x: from.x - 90, y: from.y });
-  // The words are a step as the colour is picked; the colour, still waiting for what
-  // comes next, is one step with the drag that comes next (as on main).
-  await expect.poll(async () => (await state()).historyIndex).toBe(applied + 2);
+  await expect.poll(async () => (await state()).historyIndex).toBe(applied + 3);
   const dragged = await rendered();
   const logoNow = boxOf(dragged, "logo");
   expect(logoNow.x).toBeLessThan(logoWas.x - 0.02);
@@ -717,12 +719,16 @@ test.describe("a save right after an edit", () => {
     await expect.poll(() => inkOf("frame/exif"), { message: "light on the dark bottom" }).toBeGreaterThan(0.7);
     await pickTool("crop");
     await call("setAspect", "free");
-    const { cropRectRendered: c } = await rendered();
-    const handle = await window().locator('[data-crop-handle="s"]').boundingBox();
-    const from = { x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 };
-    // The dark third and a little more off the bottom. The box stays in the middle as it
-    // is dragged, so its edge moves twice as far as the pointer.
-    await step(() => drag(from, { x: from.x, y: from.y - c.height * 0.19 }));
+    await rendered();
+    const handle = window().locator('[data-crop-handle="s"]');
+    const at = await handle.boundingBox();
+    const from = { x: at.x + at.width / 2, y: at.y + at.height / 2 };
+    // The dark third and a little more off the bottom. The box keeps its middle on the
+    // stage and its edge goes to where the pointer is, not by as much as it moved: the
+    // handle's middle is 12 px inside the edge. 0.3 of the box below its middle leaves
+    // 0.6 of it, in any window.
+    const box = await handle.locator("..").boundingBox();
+    await step(() => drag(from, { x: from.x, y: box.y + box.height * 0.8 }));
     const { crop } = await state();
     expect(crop.cy + crop.h / 2).toBeGreaterThan(0.55);
     expect(crop.cy + crop.h / 2).toBeLessThan(0.64);
