@@ -394,11 +394,14 @@ export default function EditorOverlay({
 
   // The artboard view isn't in the history: an undo or redo that crossed a
   // border or crop change fits it again so the output stays centered (review F5).
+  // One that crossed a template's change lets go of its elements, as the change did.
   function stepHistory(step) {
     dropFrameChanges();
     flushWheelCommit?.(); // land a pending wheel pan as its own step first (F8)
     flushZoomSlider();
+    const template = frameOf(editRef.current.doc)?.component;
     stepWithView(step, editorStateRef, getFitTransformForState);
+    if (frameOf(editRef.current.doc)?.component !== template) letGoOfFrameElements();
   }
   const handleUndo = () => stepHistory(rawHandleUndo);
   const handleRedo = () => stepHistory(rawHandleRedo);
@@ -848,20 +851,25 @@ export default function EditorOverlay({
   const frameToolRef = useRef(null);
   frameToolRef.current = frameTool;
 
-  // A command of the frame's, as one step: the view fitted again where the output has
-  // another shape. `put`: a template put on or taken away. Its elements' ids are the same
-  // in every template, so one still selected would be another template's (a Delete would
-  // take its line away): they are let go of. And the Frame tool is the one on.
-  function changeFrame(command, { put = false } = {}) {
-    const before = editorStateRef.current;
-    command();
-    const after = editorStateRef.current;
-    if (!canvasShapeEquals(before.canvas, after.canvas)) resetViewToFit(after);
-    if (!put) return;
+  // A template's elements have the same ids in every template, so one still selected
+  // once another template is there would be that one's (a Delete would take its line away).
+  function letGoOfFrameElements() {
     setSelectedIds((ids) => {
       const kept = [...ids].filter((id) => !id.startsWith(`${FRAME_ID}/`));
       return kept.length === ids.size ? ids : new Set(kept);
     });
+  }
+
+  // A command of the frame's, as one step: the view fitted again where the output has
+  // another shape. `put`: a template put on or taken away, which fits the view whatever
+  // its shape, lets go of the elements that were selected and turns the Frame tool on.
+  function changeFrame(command, { put = false } = {}) {
+    const before = editorStateRef.current;
+    command();
+    const after = editorStateRef.current;
+    if (put || !canvasShapeEquals(before.canvas, after.canvas)) resetViewToFit(after);
+    if (!put) return;
+    letGoOfFrameElements();
     setTool("frame");
   }
 
