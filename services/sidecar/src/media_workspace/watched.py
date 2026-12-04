@@ -114,16 +114,17 @@ def refresh_paths(connection: sqlite3.Connection, catalog: CatalogPaths, paths: 
     has HD generation off."""
     paths = list(dict.fromkeys(path.resolve() for path in paths))
     resolve_result = resolve_image_batch(connection, paths, refresh=True, validate_sources=True, persist_roots=False)
+    unreadable = int(resolve_result.get("unreadable", {}).get("count", 0))
     preview_result, preview_hd_result = _remake_previews(connection, catalog, paths)
     return {
         "requested": len(paths),
-        "refreshed": int(resolve_result.get("processed", 0)) - int(resolve_result.get("deferred_files", 0)),
+        "refreshed": int(resolve_result.get("processed", 0)) - int(resolve_result.get("deferred_files", 0)) - unreadable,
         "deferred": max(
             int(resolve_result.get("deferred_files", 0)),
             int(preview_result.get("deferred", 0)),
             int(preview_hd_result.get("deferred", 0)),
         ),
-        "failed": int(preview_result.get("failed", 0)) + int(preview_hd_result.get("failed", 0)),
+        "failed": int(preview_result.get("failed", 0)) + int(preview_hd_result.get("failed", 0)) + unreadable,
         "preview": preview_result,
         "preview_hd": preview_hd_result,
     }

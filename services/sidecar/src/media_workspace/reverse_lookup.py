@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import time
 from collections import Counter
 from datetime import datetime, timedelta
@@ -61,6 +62,8 @@ RESOLVE_BATCH_COMMIT_SIZE = 1
 # after this long (a slow disk still shows progress).
 IMPORT_BATCH_SIZE = 100
 IMPORT_BATCH_SECONDS = 8.0
+# The files an import couldn't read are counted in full; this many are named.
+UNREADABLE_LISTED = 20
 RECALL_LIMIT = 200
 
 
@@ -697,6 +700,7 @@ def resolve_image_batch(
     deferred_files = 0
     raw_pairs_made = 0
     changed_paths: list[str] = []
+    unreadable: list[str] = []
     # Auto imports (watched dirs / catch-up) respect tombstones. A manual import
     # is an explicit "bring this back" — clear any tombstone for the files it
     # touches so a later delete behaves predictably.
@@ -792,19 +796,24 @@ def resolve_image_batch(
                     flush()
                 report_progress(progress_callback, phase="resolve_images", processed=processed, total=total, status_counts=counts)
                 continue
-            if decision is None and kind == "video":
-                decision = index_video_file(connection, path.resolve(), commit=False)
-            elif decision is None and kind == "raw":
-                decision = index_raw_file(connection, path.resolve(), commit=False)
-            elif decision is None:
-                decision = resolve_image(
-                    connection,
-                    path.resolve(),
-                    thresholds=thresholds,
-                    refresh=refresh,
-                    persist_root=False,
-                    commit=False,
-                )
+            if decision is None:
+                try:
+                    decision = _index_file(connection, path, kind, thresholds=thresholds, refresh=refresh)
+                except OSError:
+                    # The folder lists it but it can't be read: no permission,
+                    # gone since the walk, or a name a network drive lists
+                    # and won't open (a decomposed "ã" over SMB). It is left
+                    # out and named in the summary, and the import goes on.
+                    # A folder that went too ends it: the drive was unmounted
+                    # or dropped off the network ("Socket is not connected"),
+                    # which os.path.exists answers False to, where
+                    # Path.exists would raise an error of its own.
+                    if not os.path.exists(image_dir):
+                        raise
+                    unreadable.append(str(path))
+                    processed += 1
+                    report_progress(progress_callback, phase="resolve_images", processed=processed, total=total, status_counts=counts)
+                    continue
             if kind != "video" and pair_asset(connection, decision.image_asset_id):
                 raw_pairs_made += 1
             counts.setdefault(decision.status, 0)
@@ -833,15 +842,60 @@ def resolve_image_batch(
         "total": total,
         "status_counts": {key: value for key, value in counts.items() if value > 0},
         "already_in_catalog": already_in_catalog,
-        "newly_added": processed - already_in_catalog - claimed_moved - skipped_deleted - deferred_files,
+        "newly_added": processed - already_in_catalog - claimed_moved - skipped_deleted - deferred_files - len(unreadable),
         "claimed_moved": claimed_moved,
         "skipped_deleted": skipped_deleted,
         "deferred_files": deferred_files,
+        "unreadable": {"count": len(unreadable), "paths": unreadable[:UNREADABLE_LISTED]},
         "raw_pairs_made": raw_pairs_made,
         "skipped_unsupported": skip_summary(skipped["unsupported"]),
         "skipped_companion": skip_summary(skipped["companion"]),
         "changed_paths": list(dict.fromkeys(changed_paths)),
     }
+
+
+def _index_file(connection, path: Path, kind: str | None, *, thresholds: Thresholds, refresh: bool) -> MatchDecision:
+    """Read one file of an import into the catalog. What it wrote is undone
+    if it fails part way, so a file left out leaves nothing behind; the
+    import's own commit (by batch) decides the rest.
+
+    No transaction is opened for it: one begun before the file's first write
+    would read from a snapshot that another process's commit (the resident
+    sidecar's cancel-job) makes stale, and in WAL mode its first write then
+    fails at once with "database is locked". The import's transaction begins
+    with its first write, as it always did; a file that finds one open takes
+    a savepoint in it, and a file that doesn't has only its own writes to
+    roll back."""
+    nested = connection.in_transaction
+    if nested:
+        connection.execute("SAVEPOINT import_file")
+    try:
+        if kind == "video":
+            decision = index_video_file(connection, path.resolve(), commit=False)
+        elif kind == "raw":
+            decision = index_raw_file(connection, path.resolve(), commit=False)
+        else:
+            decision = resolve_image(
+                connection,
+                path.resolve(),
+                thresholds=thresholds,
+                refresh=refresh,
+                persist_root=False,
+                commit=False,
+            )
+    except BaseException:
+        # SQLite may have ended the transaction itself (a full disk): then
+        # there is nothing to undo, and the error is the one to see.
+        if connection.in_transaction:
+            if nested:
+                connection.execute("ROLLBACK TO SAVEPOINT import_file")
+                connection.execute("RELEASE SAVEPOINT import_file")
+            else:
+                connection.rollback()
+        raise
+    if nested:
+        connection.execute("RELEASE SAVEPOINT import_file")
+    return decision
 
 
 def is_raw(path: Path) -> bool:
@@ -978,6 +1032,33 @@ def iter_image_files(image_paths: list[Path], skipped: dict[str, Counter[str]] |
             if take(image_path):
                 yield image_path
             continue
-        for path in sorted(image_path.rglob("*")):
-            if not is_ignored_path(path) and path.is_file() and take(path):
+        for path in _files_under(image_path):
+            if not is_ignored_path(path) and take(path):
                 yield path
+
+
+def _files_under(folder: Path) -> list[Path]:
+    """Every file under `folder`, sorted as `sorted(folder.rglob("*"))` would
+    sort them, told apart from folders by the listing itself. Asking each
+    path (rglob + is_file) cost a stat a file: on a network drive that is a
+    round trip each, about 10 ms over SMB, so 22,000 photos spent four
+    minutes at 0% before the import indexed one. Like rglob, a symlinked
+    folder is not walked into, a symlinked file counts, and a folder that
+    can't be listed is passed over."""
+    files: list[Path] = []
+    pending = [folder]
+    while pending:
+        try:
+            with os.scandir(pending.pop()) as entries:
+                listed = list(entries)
+        except OSError:
+            continue
+        for entry in listed:
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append(Path(entry.path))
+                elif entry.is_file():
+                    files.append(Path(entry.path))
+            except OSError:
+                continue
+    return sorted(files)
