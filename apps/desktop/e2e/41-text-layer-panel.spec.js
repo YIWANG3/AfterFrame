@@ -152,7 +152,8 @@ test("a size scrubbed while the text is being edited inline stays when the edit 
 
   const { fontSize } = await layerById(id);
   const size = numberField("Font"); // a drag on it leaves the focus where it is
-  await size.scrollIntoViewIfNeeded();
+  // Scrolls it clear of the panel's foot, which lies over the end of the list in a low window.
+  await size.hover();
   const box = await size.boundingBox();
   const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   await drag(from, { x: from.x - 20, y: from.y });
@@ -203,6 +204,10 @@ test("the layer list selects, reorders by drag and deletes", async () => {
 test("shift-click builds a multi-selection and the align bar centres it", async () => {
   const first = await ensureLayer();
   const second = await addLayer("Charlie");
+  // Apart, or the second click would land on what the first one picked.
+  await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
+  const added = await pageCentre(second);
+  await drag(added, { x: added.x - 90, y: added.y - 60 });
   const a = await pageCentre(first);
   await ctx.window.mouse.click(a.x, a.y);
   // page.mouse.click has no modifiers option — hold Shift on the keyboard.
