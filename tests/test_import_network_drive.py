@@ -114,24 +114,44 @@ class UnreadableFileTest(unittest.TestCase):
         self.assertEqual(self.indexed(), ["IMG_0.jpg", "IMG_2.jpg"])
 
     def test_what_a_file_wrote_before_it_failed_is_undone(self):
-        real = reverse_lookup._match_image
+        # The first file starts inside the transaction the folder's root row
+        # opened (a savepoint is rolled back); the next, after the commit
+        # that followed the first, in none (its own writes are).
+        for failing, began_in_transaction, kept in (
+            ("IMG_0.jpg", True, ["IMG_1.jpg", "IMG_2.jpg"]),
+            ("IMG_1.jpg", False, ["IMG_0.jpg", "IMG_2.jpg"]),
+        ):
+            with self.subTest(failing=failing):
+                self.setUp()
+                self.assert_undone(failing, began_in_transaction, kept)
 
+    def assert_undone(self, failing: str, began_in_transaction: bool, kept: list[str]):
+        real_match, real_index = reverse_lookup._match_image, reverse_lookup._index_file
         assets = lambda: self.connection.execute("SELECT count(*) FROM assets").fetchone()[0]  # noqa: E731
+        began: list[bool] = []
         written_before_failing: list[int] = []
 
+        def index(connection, path, *args, **kwargs):
+            if path.name == failing:
+                began.append(connection.in_transaction)
+            return real_index(connection, path, *args, **kwargs)
+
         def match(connection, export, *args, **kwargs):
-            if export.path.name == "IMG_1.jpg":
-                # Its asset row is written by now (IMG_0's and its own).
+            if export.path.name == failing:
+                # Its asset row is written by now.
                 written_before_failing.append(assets())
                 raise PermissionError(13, "Permission denied", str(export.path))
-            return real(connection, export, *args, **kwargs)
+            return real_match(connection, export, *args, **kwargs)
 
-        with mock.patch.object(reverse_lookup, "_match_image", match):
+        with mock.patch.object(reverse_lookup, "_match_image", match), mock.patch.object(reverse_lookup, "_index_file", index):
             result = resolve_image_batch(self.connection, [self.folder], refresh=True)
-        self.assertEqual(written_before_failing, [2])
+        self.assertEqual(began, [began_in_transaction])
+        self.assertEqual(written_before_failing, [self.photos.index(self.folder / failing) + 1])
         self.assertEqual(result["unreadable"]["count"], 1)
-        self.assertEqual(self.indexed(), ["IMG_0.jpg", "IMG_2.jpg"])
+        self.assertEqual(self.indexed(), kept)
         self.assertEqual(assets(), 2)
+        # The folder's root row, written before the first file, is kept.
+        self.assertEqual(self.connection.execute("SELECT count(*) FROM catalog_roots").fetchone()[0], 1)
 
     def test_a_folder_that_went_away_still_ends_the_import(self):
         real = reverse_lookup.extract_image_candidate
@@ -172,6 +192,34 @@ class UnreadableFileTest(unittest.TestCase):
                 resolve_image_batch(self.connection, [self.folder], refresh=True)
         self.assertEqual(raised.exception.errno, errno.ENOTCONN)
         self.assertEqual(raised.exception.filename, str(self.photos[1]))
+
+    def test_another_process_writing_mid_file_does_not_fail_the_import(self):
+        # The resident sidecar writes while an import reads a file (cancel-job
+        # sets cancel_requested). Had the import opened a transaction before
+        # its first write, its snapshot would be stale by then, and in WAL
+        # mode the write fails at once with "database is locked", busy
+        # timeout or not: a cancelled import ended up failed (e2e/64).
+        other = connect(self.catalog.db_path)
+        self.addCleanup(other.close)
+        real = reverse_lookup._previous_asset_signature
+        wrote: list[str] = []
+
+        def signature(connection, path, *args, **kwargs):
+            # Between the import's first read of a file and its first write,
+            # after the commit that followed the file before it (without a
+            # batch callback the import commits every file), so the import
+            # holds no lock and the other write goes through.
+            if Path(path).name == "IMG_1.jpg" and not wrote:
+                other.execute("INSERT INTO app_settings (setting_key, value_json) VALUES ('probe', '1')")
+                other.commit()
+                wrote.append(Path(path).name)
+            return real(connection, path, *args, **kwargs)
+
+        with mock.patch.object(reverse_lookup, "_previous_asset_signature", signature):
+            result = resolve_image_batch(self.connection, [self.folder], refresh=True)
+        self.assertEqual(wrote, ["IMG_1.jpg"])
+        self.assertEqual(result["newly_added"], 3)
+        self.assertEqual(self.indexed(), ["IMG_0.jpg", "IMG_1.jpg", "IMG_2.jpg"])
 
     def test_the_paths_named_are_capped_and_the_count_is_not(self):
         for index in range(3, 25):

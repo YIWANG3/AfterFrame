@@ -857,10 +857,18 @@ def resolve_image_batch(
 def _index_file(connection, path: Path, kind: str | None, *, thresholds: Thresholds, refresh: bool) -> MatchDecision:
     """Read one file of an import into the catalog. What it wrote is undone
     if it fails part way, so a file left out leaves nothing behind; the
-    import's own commit (by batch) decides the rest."""
-    if not connection.in_transaction:
-        connection.execute("BEGIN")
-    connection.execute("SAVEPOINT import_file")
+    import's own commit (by batch) decides the rest.
+
+    No transaction is opened for it: one begun before the file's first write
+    would read from a snapshot that another process's commit (the resident
+    sidecar's cancel-job) makes stale, and in WAL mode its first write then
+    fails at once with "database is locked". The import's transaction begins
+    with its first write, as it always did; a file that finds one open takes
+    a savepoint in it, and a file that doesn't has only its own writes to
+    roll back."""
+    nested = connection.in_transaction
+    if nested:
+        connection.execute("SAVEPOINT import_file")
     try:
         if kind == "video":
             decision = index_video_file(connection, path.resolve(), commit=False)
@@ -879,10 +887,14 @@ def _index_file(connection, path: Path, kind: str | None, *, thresholds: Thresho
         # SQLite may have ended the transaction itself (a full disk): then
         # there is nothing to undo, and the error is the one to see.
         if connection.in_transaction:
-            connection.execute("ROLLBACK TO SAVEPOINT import_file")
-            connection.execute("RELEASE SAVEPOINT import_file")
+            if nested:
+                connection.execute("ROLLBACK TO SAVEPOINT import_file")
+                connection.execute("RELEASE SAVEPOINT import_file")
+            else:
+                connection.rollback()
         raise
-    connection.execute("RELEASE SAVEPOINT import_file")
+    if nested:
+        connection.execute("RELEASE SAVEPOINT import_file")
     return decision
 
 
