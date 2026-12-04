@@ -7,7 +7,9 @@
 // keeps the user's own and not what was changed of the one before; Clear keeps the user's
 // own too. A template put on fits the view, the same one again too; an undo or redo across
 // another lets go of what was selected of it; words still waiting are a step before it. A
-// template's text goes by where it is laid out: dark on a white margin.
+// template's text goes by where it is laid out: dark on a white margin. A colour the user
+// picked stays on another background, also one it does not read on. Photo info added
+// from the panel goes in the margins the artboard has, a ratio's band too, not on the photo.
 //
 // A save is of what the edit is drawn with: it waits for a logo, a font or the pixels a
 // colour is read from that are on their way, up to 10 seconds, and then writes them. One
@@ -399,6 +401,32 @@ test("a crop, a turn, a mirror, a ratio, the margins and another camera lay the 
   };
   await expectKept("framed");
 
+  // On another background the colour picked for the camera's name stays, also where it
+  // does not read: red on red, which main made grey. The user's own text, whose colour
+  // is the app's to give, goes light on a dark one. Red reads on black, so it takes the
+  // red one to tell. Both undone: as it was.
+  const ownText = kept.own.find(({ type }) => type === "text").id;
+  const canvas = window().locator("[data-frame-canvas]");
+  expect(await inkOf(ownText), "the user's text on white").toBeLessThan(0.3);
+  await step(() => canvas.locator('[data-bg-color="#000000"]').click());
+  expect(await inkOf(ownText), "the user's text on black").toBeGreaterThan(0.7);
+  expect(layerOf(await state(), "frame/model").fillColor, "red on black").toBe(RED);
+  await step(async () => {
+    await canvas.getByTitle("Edit color").click();
+    await picker.getByTitle(RED, { exact: true }).click();
+  });
+  await window().keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+  const onRed = await rendered();
+  expect(onRed.canvasBg?.color).toBe(RED);
+  expect(layerOf(onRed, "frame/model").fillColor, "red on red").toBe(RED);
+  expect(await inkOf(ownText), "the user's text on red").toBeGreaterThan(0.7);
+  await call("undo");
+  await call("undo");
+  await rendered();
+  expect(await documentNow()).toEqual(framed);
+  expect(await inkOf(ownText), "the user's text on white again").toBeLessThan(0.3);
+
   // Cropped to 4:5 and straightened.
   const level = await cropped(async () => {
     await step(() => call("setAspect", "4:5"));
@@ -635,6 +663,32 @@ test("a template's text over the photo goes by where it is laid out: in a white 
     return inkOf("frame/exif");
   }, { message: "dark on white" }).toBeLessThan(0.3);
   expect(middle(boxOf(await rendered(), "exif")).y).toBeCloseTo(exif.y, 3);
+});
+
+// ── 4, continued: what the panel adds, beside a ratio ─────────────────────────
+
+test("photo info added from the panel goes in the margins the artboard has: a ratio's band below the photo, not on it", async () => {
+  await open(photos.next);
+  const plain = await documentNow();
+  expect(frameIn(plain)).toBeUndefined();
+  expect(Object.values(boardIn(plain).size.pad)).toEqual([0, 0, 0, 0]);
+  // A square artboard of the 3:2 photo and no margins of the user's: a band above it and
+  // one below.
+  await step(() => window().locator("[data-frame-aspect]").getByRole("button", { name: "1:1", exact: true }).click());
+  const added = await step(() => window().locator('[data-token="camera_model"]').click());
+  expect(ownIn(added).map(({ type }) => type)).toEqual(["text"]);
+  const [{ id }] = ownIn(added);
+  const s = await rendered();
+  expect(s.outputRect.width / s.outputRect.height).toBeCloseTo(1, 2);
+  const p = photoBox(s);
+  const { box } = s.artboardLayers.find((layer) => layer.id === id);
+  const said = `at ${JSON.stringify(box)}, the photo at ${JSON.stringify(p)}`;
+  expect(box.y, `below the photo: ${said}`).toBeGreaterThanOrEqual(p.y + p.h - EPS);
+  expect(within(box), `on the artboard: ${said}`).toBe(true);
+  // Coloured for the white band, not the grey photo, and with no shadow: that is for a
+  // text on the photo.
+  expect(layerOf(s, id).shadow).toBe(false);
+  expect(await inkOf(id), "dark on the white band").toBeLessThan(0.3);
 });
 
 // ── 5. What a save waits for ─────────────────────────────────────────────────
