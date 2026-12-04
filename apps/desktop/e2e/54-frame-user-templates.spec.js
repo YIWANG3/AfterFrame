@@ -289,3 +289,65 @@ test("a glow and a sticker's shadow keep their proportions on a photo of another
     fs.rmSync(stickerPath, { force: true });
   }
 });
+
+// A template keeps what is seen: bar-id made black has light words, and so does the
+// template saved of it, wherever it is put on, by the panel and by an agent alike.
+// `lightWords`: of a framed portrait (B0016108, 2064×2400, a bar under it), the light and
+// the dark pixels in the bar's left part, where bar-id has its words (its logo is at the
+// right end).
+async function lightWords(file) {
+  const { data, info } = await sharp(file).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  let light = 0, dark = 0;
+  for (let y = 2400 + 4; y < info.height - 4; y++) {
+    for (let x = 0; x < Math.floor(info.width * 0.45); x++) {
+      const i = (y * info.width + x) * info.channels;
+      const [r, g, b] = [data[i], data[i + 1], data[i + 2]];
+      if (Math.min(r, g, b) > 200) light++;
+      if (Math.max(r, g, b) < 40) dark++;
+    }
+  }
+  return { light, dark };
+}
+
+test("a template saved on a black ground gives light text where it is put on, in the editor and by apply_frame", async () => {
+  await closeEditor(window);
+  await openFrameToolOn(LANDSCAPE);
+  await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
+  const modelColor = async () => (await editorState()).layers.find((l) => l.text === "Canon EOS R6 Mark II")?.fillColor ?? null;
+  await expect.poll(modelColor).toBe("#1a1a1a");
+  await window.locator('[data-bg-color="#000000"]').click();
+  await expect.poll(async () => (await editorState()).canvasBg?.color).toBe("#000000");
+  await expect.poll(modelColor).toBe("#f4f4f4");
+
+  await window.locator("[data-save-frame-template]").click();
+  const name = window.locator("[data-frame-template-name] input");
+  await name.fill("On black");
+  await name.press("Enter");
+  await expect.poll(async () => (await templates()).map((t) => t.name)).toContain("On black");
+  const tpl = (await templates()).find((t) => t.name === "On black");
+  // Kept as it is drawn: on black, the model's line in the light it has there.
+  expect(tpl.canvas.bg).toMatchObject({ color: "#000000" });
+  expect(tpl.layers.find((l) => l.tokenSource?.content === "{camera_model}").fillColor).toBe("#f4f4f4");
+  await closeEditor(window);
+
+  // From the Frame panel, on another photo: the words are light, on the stage and in the file.
+  await openFrameToolOn(PORTRAIT);
+  const cell = window.locator(`[data-frame-template="${tpl.id}"] > button`).first();
+  await expect(cell).toBeVisible();
+  await cell.click();
+  await expect.poll(async () => (await editorState()).layers.find((l) => l.text === "CFV 100C/907X")?.fillColor ?? null).toBe("#f4f4f4");
+  const framed = path.join(tmp, "on-black.png");
+  await window.evaluate((p) => window.__afterframeTest.saveAs(p), framed);
+  const saved = await lightWords(framed);
+  expect(saved.light).toBeGreaterThan(200);
+  expect(saved.dark).toBeGreaterThan(saved.light);
+
+  // Drawn by an agent's apply_frame, which takes the template's colours as they are.
+  const portrait = await rowFor(PORTRAIT);
+  const out = JSON.parse((await mcpCall(mcpPort, "tools/call", { name: "apply_frame", arguments: { asset_ids: [portrait.asset_id], template: tpl.id } })).content[0].text);
+  expect(out.results[0].error).toBeUndefined();
+  const drawn = await lightWords(out.results[0].path);
+  expect(drawn.light).toBeGreaterThan(200);
+  expect(drawn.dark).toBeGreaterThan(drawn.light);
+  await closeEditor(window);
+});
