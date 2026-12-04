@@ -266,7 +266,8 @@ export function fillFromLegacy(bg) {
   return { ...rest, kind: mode === "gradient" ? "gradient" : "solid" };
 }
 
-function fillToLegacy(fill) {
+/** And back. */
+export function fillToLegacy(fill) {
   if (!fill) return null;
   const { kind, from: _from, mode, ...rest } = fill;
   return { ...rest, mode: kind === "derived" ? mode : kind };

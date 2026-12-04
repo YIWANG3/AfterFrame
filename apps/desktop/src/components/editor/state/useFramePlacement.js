@@ -14,54 +14,12 @@ import { textForFont } from "../render/frameGlyphs";
 import { changeLayers } from "../layerEdits";
 import { isFrameLayer } from "../layerStack";
 import { outputGeometry } from "../frameUserTemplates";
-import {
-  backgroundLightness, layerBoxes, placeLogo, placeText, plainSampleRect, readableLogoColor, readableTextColor, swapLogo,
-} from "../logoPlacement";
+import { layerBoxes, placeLogo, placeText, readableLogoColor, readableTextColor, swapLogo } from "../logoPlacement";
 import { invalidatePersonalLogos, isPersonalLogoRef, preparePersonalLogo } from "../render/personalLogos";
 import { releaseCanvasImage } from "../render/canvasHelpers";
 import { bgUsesPhoto } from "../render/frameBackdrop";
+import { marginLightness, photoLightness } from "../render/sampleBase";
 import { effectiveCanvasPad } from "../imageMath";
-
-// How light the photo is under a spot (output px): the corner a logo is put in
-// when there is no bar. 0 is black, 1 white. `plain` is the content as it is
-// seen.
-function photoLightness(plain, geom, spot) {
-  const sample = document.createElement("canvas");
-  sample.width = 8;
-  sample.height = 8;
-  const ctx = sample.getContext("2d", { willReadFrequently: true });
-  const r = plainSampleRect(plain, geom, spot);
-  ctx.drawImage(plain, r.x, r.y, r.width, r.height, 0, 0, 8, 8);
-  const { data } = ctx.getImageData(0, 0, 8, 8);
-  let sum = 0;
-  for (let i = 0; i < data.length; i += 4) sum += (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
-  return sum / (data.length / 4);
-}
-
-// How light the margin is under a spot (output px of `geom`, the user's
-// margins). A flat or gradient background says so itself; one made from the
-// photo is read from the photo: its colours (`palette`) by height, or the photo
-// (`photoLight`) scaled to cover the canvas as laid out (`layout`, the margins a
-// ratio widened).
-function marginLightness({ geom, layout, bg, palette, photoLight }, spot) {
-  if (bg?.mode === "palette") {
-    const p = palette(); // none once the editor is closed
-    const t = Math.min(1, Math.max(0, (spot.cy - geom.top + layout.top) / layout.outH));
-    return (1 - t) * backgroundLightness({ color: p?.top }) + t * backgroundLightness({ color: p?.bottom });
-  }
-  if (bg?.mode === "blur") {
-    const k = Math.max(layout.outW / geom.contentW, layout.outH / geom.contentH);
-    const ox = spot.cx - geom.left + layout.left, oy = spot.cy - geom.top + layout.top;
-    const at = {
-      cx: geom.left + geom.contentW / 2 + (ox - layout.outW / 2) / k,
-      cy: geom.top + geom.contentH / 2 + (oy - layout.outH / 2) / k,
-      // Blurred: what's around the spot counts too.
-      width: Math.max(8, (spot.width / k) * 3), height: Math.max(8, (spot.height / k) * 3),
-    };
-    return photoLight(at) * 0.94;
-  }
-  return backgroundLightness(bg);
-}
 
 const isLogoFileDrag = (event) => [...(event.dataTransfer?.items || [])]
   .some((entry) => entry.kind === "file" && (entry.type === "image/svg+xml" || entry.type === "image/png"));

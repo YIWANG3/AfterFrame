@@ -306,9 +306,9 @@ export function drawFrameBase(ctx, template, photo, g) {
   drawScrim(ctx, template.canvas?.scrim, rect);
 }
 
-// Average luminance (0..1) of a canvas region — for picking legible text color
-// on a photo. Sampled AFTER the photo + scrim are drawn, so the scrim counts.
-function sampleLuminance(ctx, cx, cy, w, h) {
+/** Average luminance (0..1) of a canvas region — for picking legible text color
+ *  on a photo. Sampled AFTER the photo + scrim are drawn, so the scrim counts. */
+export function sampleLuminance(ctx, cx, cy, w, h) {
   const x = Math.max(0, Math.round(cx - w / 2));
   const y = Math.max(0, Math.round(cy - h / 2));
   const ww = Math.max(1, Math.min(ctx.canvas.width - x, Math.round(w)));
