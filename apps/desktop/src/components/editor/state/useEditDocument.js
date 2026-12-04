@@ -102,6 +102,8 @@ export function useEditDocument(view) {
     }),
     setPhoto: rendering(edits.setPhoto),
     getProblems: () => edits.problems,
+    /** The pixels the documents name by their hash (doc/blobStore.js). */
+    blobs: edits.blobs,
 
     copyLayers: edits.copyLayers,
     getCopiedLayers: () => edits.copiedLayers,

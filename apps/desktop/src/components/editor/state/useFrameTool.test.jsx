@@ -39,6 +39,7 @@ vi.mock("../render/frameRender", async (original) => ({
 
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { recorder } from "../render/testing/recordingContext";
+import { useFrameResources } from "./useFrameResources";
 import { useFrameTool } from "./useFrameTool";
 
 const CROP = { x: 0.1, y: 0.2, width: 0.5, height: 0.6 };
@@ -65,7 +66,8 @@ let props;
 let plains; // every layoutPlain() canvas, with what it was asked for
 let waiting; // resolves whenGraded()s
 function Host(hookProps) {
-  tool = useFrameTool(hookProps);
+  const resources = useFrameResources({ active: hookProps.active, item: hookProps.item });
+  tool = useFrameTool({ ...hookProps, resources });
   return null;
 }
 const show = ({ plain, ...patch } = {}) => {

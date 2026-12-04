@@ -66,6 +66,7 @@ import { editOf, minZoomOf } from "./editor/state/cropGestures";
 import { useArtboardFit } from "./editor/state/useArtboardFit";
 import { useCarriedCrop } from "./editor/state/useCarriedCrop";
 import { useStickerImageCache } from "./editor/state/useStickerImageCache";
+import { useLayoutEnv } from "./editor/state/useLayoutEnv";
 import { useDepthModel } from "./editor/state/useDepthModel";
 import { useRendition } from "./editor/state/useRendition";
 import { depthAvailable, useSceneDepth } from "./editor/state/useSceneDepth";
@@ -145,7 +146,7 @@ export default function EditorOverlay({
     layers, layersRef,
     depthFeather, depthFeatherRef, setDepthFeather,
     history, historyIndex, historyRef, historyIndexRef, baseSnapshotRef,
-    end: endEdit, seed: seedEdit, setPhoto: setEditedPhoto, getProblems: getDocumentProblems,
+    end: endEdit, seed: seedEdit, setPhoto: setEditedPhoto, getProblems: getDocumentProblems, blobs,
     copyLayers, getCopiedLayers,
     mapHistory, apply: applyState, applyLayers, record: recordState, recordGeometry, commitCurrent,
     commitLayers, commitLayersCoalesced, resetPhotoLayers, flushLayerCommit,
@@ -800,17 +801,24 @@ export default function EditorOverlay({
     setSplitDirSeen(dir);
   }
 
+  // What a frame is made with (the EXIF, the profile, the logos …), and the layout of
+  // the document's frame with it. Read only: no tool takes the layout yet.
+  const layoutEnv = useLayoutEnv({
+    open, item, itemKey, active: tool === "frame", doc: edit.doc, sourceImage, blobs,
+    plain, whenGraded: lutTool.whenGraded, transformedPreview, normalizedCrop, freeAngle,
+  });
+
   // Frame presets — their own module so EditorOverlay stays the orchestrator.
   // Presets are generated on the cropped/transformed photo and applied as
   // editable layers + canvas margins (unified canvas model).
   const frameTool = useFrameTool({
     active: tool === "frame",
-    item,
     transformedPreview,
     normalizedCrop,
     freeAngle,
     plain,
     whenGraded: lutTool.whenGraded,
+    resources: layoutEnv.resources,
   });
   // Fresh handle to the frame tool for the e2e backdoor (frameTool is a new
   // object each render; the backdoor effect's deps don't track it).
@@ -981,7 +989,7 @@ export default function EditorOverlay({
     editorState, editorStateRef, layersRef, cropView, cropViewRef, setCropView, artboardView,
     cropRect, displayLayers, selectedIds, historyIndexRef, historyRef,
     imageRect, screenOutputRect, screenOutputView, viewTransform: shownTransform, placement, viewportSize,
-    commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef,
+    commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef, layoutEnv, blobs, transformedPreview, normalizedCrop,
     deleteLayer: handleDeleteLayer, moveLayer: handleMoveLayer, selectLayers, undo: handleUndo, redo: handleRedo,
     lutTool, stickerTool, sourcePath, imageCanvasRef, roi, roiCanvasRef, roiPaintedRef, frames, artboardRef,
     splitToolRef, splitDestRef, splitExportingRef, splitExportRef, saveBasePath,

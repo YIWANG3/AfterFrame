@@ -225,7 +225,7 @@ export function templateFromLayers({ id, name, layers, geom, pad, bg, aspect = n
  * @param {object} tpl  a user template
  * @param {object} args
  * @param {object} args.geom     outputGeometry() of the photo with the template's pad
- * @param {object} args.exif     the photo's EXIF (useFrameTool exifFromItem)
+ * @param {object} args.exif     the photo's EXIF (useFrameResources exifFromItem)
  * @param {object} args.profile  { author }
  * @param {Function} args.measure  as in templateFromLayers
  * @param {(ref: object, heightPx: number) => ({ src, naturalWidth, naturalHeight } | null)} args.logoFor

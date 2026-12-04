@@ -1,14 +1,14 @@
 // Frame-preset state for the editor's Text tool (the unified canvas model —
-// docs/unified-canvas-plan.md). Loads the logo registry, keeps per-template
-// preview thumbs, and turns a template into editable LAYERS + canvas margins
-// via generatePresetLayers. The old baked-frame pipeline (FrameStage /
-// FramePanel) is gone; rendering and export go through TextCanvas + saveImage.
+// docs/unified-canvas-plan.md). Keeps per-template preview thumbs, and turns a
+// template into editable LAYERS + canvas margins via generatePresetLayers. What
+// they are made with (the EXIF, the profile, the logo registry …) is read by
+// useFrameResources. The old baked-frame pipeline (FrameStage / FramePanel) is
+// gone; rendering and export go through TextCanvas + saveImage.
 
-import api from "../../../api";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { FRAME_TEMPLATES, FRAME_FONTS } from "../frameTemplates";
-import { brandIdForExif, builtInBrandMarks, builtInModelMarks, cameraNamesFor, mineFor, modelKeyFor, normalizeMake } from "../render/frameLogos";
-import { labelledExif, loadLogoRegistry, prepareLogoNeed, setBrandLogo, subscribeBrandLogos } from "../render/brandLogos";
+import { FRAME_TEMPLATES } from "../frameTemplates";
+import { builtInBrandMarks, builtInModelMarks, cameraNamesFor, modelKeyFor, normalizeMake } from "../render/frameLogos";
+import { labelledExif, prepareLogoNeed, setBrandLogo } from "../render/brandLogos";
 import { renderFrame, collectLogoNeeds, geometry, buildFrameLayers, drawFrameBase, onPhotoPixels } from "../render/frameRender";
 import { effectiveCanvasPad, getContentDims, resolveCanvasPad } from "../imageMath";
 import { measureTextWidthDOM } from "../textState";
@@ -25,62 +25,11 @@ import { ensurePersonalLogos, isPersonalLogoRef, personalLogoKey } from "../rend
 import { prepareMockup } from "../render/mockupRender";
 import { mockupMatchFor, pickMockupId } from "../mockups";
 import { placeOnPhoto } from "./placeOnPhoto";
-
-// The choices a registry was read with (or a profile holds): logos per brand
-// and model, and the user's camera names.
-const choicesOf = (p) => JSON.stringify([p?.brandLogos || {}, p?.cameraNames || {}]);
+import { cameraLabel, choicesOf, ensureFrameFontsLoaded } from "./useFrameResources";
 
 // Presets always generate at neutral knob settings (the old FramePanel's
 // text/margin/logo-color knobs retired with the baked pipeline).
 const ADJUST = { text: 1, margin: 1 };
-
-// Canvas measureText silently substitutes a system fallback until the bundled
-// @font-face (Outfit, font-display: swap) has actually loaded. buildFrameLayers
-// measures each text line to place its VISUAL CENTER (box.cx), and the editor
-// centers left/right-anchored preset text at that center — so a wrong-width
-// measure shifts a line by an amount PROPORTIONAL to its width, i.e. a wider
-// line (the EXIF row) drifts further right than a narrower one (the model row),
-// breaking their shared left edge. The baked preview pins the left edge instead,
-// so it stays correct — which is why the mismatch only shows in the editor.
-// Force the frame fonts to load before measuring (frame-lab awaits
-// document.fonts.ready for the same reason). Memoized: fonts load once.
-let _frameFontsReady = null;
-function ensureFrameFontsLoaded() {
-  if (_frameFontsReady) return _frameFontsReady;
-  const fonts = typeof document !== "undefined" ? document.fonts : null;
-  if (!fonts?.load) return (_frameFontsReady = Promise.resolve());
-  const jobs = [];
-  for (const family of new Set(Object.values(FRAME_FONTS))) {
-    for (const weight of [300, 400, 500, 600, 700]) {
-      try { jobs.push(fonts.load(`${weight} 16px "${family}"`)); } catch { /* unknown family — skip */ }
-    }
-  }
-  // allSettled: a single weight/family that fails to load must not skip the
-  // document.fonts.ready wait for the ones that do.
-  _frameFontsReady = Promise.allSettled(jobs).then(() => fonts.ready).catch(() => {});
-  return _frameFontsReady;
-}
-
-// EXIF lives in nested image_metadata / raw_metadata (same shape the Inspector
-// reads), NOT flat fields. Prefer RAW metadata when it carries the capture.
-export function exifFromItem(src) {
-  const imageMeta = src?.image_metadata || {};
-  const rawMeta = src?.raw_metadata || {};
-  const exp = rawMeta.capture_time ? rawMeta : imageMeta;
-  const camera_model = rawMeta.camera_model || imageMeta.camera_model || "";
-  return {
-    camera_model,
-    lens_model: rawMeta.lens_model || imageMeta.lens_model || "",
-    // Real EXIF Make ("Hasselblad"), separate from Model ("CFV 100C/907X") —
-    // brand auto-match needs this (some models omit the brand name).
-    make: rawMeta.camera_make || imageMeta.camera_make || camera_model,
-    focal_length: exp.focal_length,
-    aperture: exp.aperture,
-    shutter_speed: exp.shutter_speed,
-    iso: exp.iso,
-    capture_time: exp.capture_time,
-  };
-}
 
 // The thumbnails' photo: the content, a few times smaller than it is.
 const THUMB_WIDTH = 260;
@@ -96,63 +45,15 @@ function thumbPhoto(content) {
 
 // `plain` is the content as it is seen (usePlainPreview): what a template frames, and
 // what its text is coloured by. `whenGraded` waits until that is under the LUT chosen
-// (useLutTool).
-export function useFrameTool({ active, item, transformedPreview, normalizedCrop, freeAngle = 0, plain, whenGraded }) {
+// (useLutTool). `resources` is useFrameResources's.
+export function useFrameTool({ active, transformedPreview, normalizedCrop, freeAngle = 0, plain, whenGraded, resources }) {
   const { layoutKey, ready: plainReady, layoutPlain } = plain;
-  // Start from the browse item, then upgrade to full detail (complete EXIF) —
-  // once per asset, not per tool activation.
-  const [exif, setExif] = useState(() => exifFromItem(item));
-  useEffect(() => { setExif(exifFromItem(item)); }, [item]);
-  useEffect(() => {
-    if (!item?.asset_id) return;
-    let alive = true;
-    (async () => {
-      const detail = await api.getAssetDetailById(item.asset_id);
-      if (alive && detail) setExif(exifFromItem(detail));
-    })();
-    return () => { alive = false; };
-  }, [item?.asset_id]);
+  const { exif, exifKey, profile, userTemplates, logos, loadLogos, loadUserData } = resources;
 
-  const [logos, setLogos] = useState(null); // loadLogoRegistry(): { base, registry, svgs, brandLogos }
   const [thumbs, setThumbs] = useState(new Map()); // templateId -> dataURL
   const [cellAspect, setCellAspect] = useState(0.8); // uniform thumb cell w/h, adapts to the photo
-  const logosPromiseRef = useRef(null);
   const logoCacheRef = useRef(new Map());
   const thumbsKeyRef = useRef(null);
-
-  const exifKey = JSON.stringify(exif);
-
-  // The watermark profile ({author}) and the user's own templates. Read on
-  // every activation (Settings may have changed the name since); the promise
-  // lets generatePresetLayers wait for the first read.
-  const [profile, setProfile] = useState({});
-  const [userTemplates, setUserTemplates] = useState([]);
-  const userDataRef = useRef(null);
-  function loadUserData() {
-    if (!userDataRef.current) {
-      userDataRef.current = (async () => {
-        const [nextProfile, templates] = await Promise.all([
-          api.getWatermarkProfile?.().catch(() => null),
-          api.listFrameTemplates?.().catch(() => null),
-        ]);
-        setProfile(nextProfile || {});
-        setUserTemplates(Array.isArray(templates) ? templates : []);
-        return { profile: nextProfile || {} };
-      })();
-    }
-    return userDataRef.current;
-  }
-  // Read again on each visit to the tool and each photo opened: the editor
-  // can stay in the Frame tool from one photo to the next. A read is dropped
-  // when the tool is put down, so a preset applied the moment it is picked
-  // up again, before this effect has run, reads the profile anew instead of
-  // the last visit's (a camera renamed since went unseen).
-  useEffect(() => {
-    if (!active) return undefined;
-    userDataRef.current = null;
-    loadUserData();
-    return () => { userDataRef.current = null; };
-  }, [active, item?.asset_id]);
 
   // Library stickers a user template carries, loaded by path for the thumbnails.
   const stickerCacheRef = useRef(new Map());
@@ -167,36 +68,6 @@ export function useFrameTool({ active, item, transformedPreview, normalizedCrop,
       stickerCacheRef.current.set(src, img);
     }
   }
-
-  // Load the logo registry once; generatePresetLayers awaits this same promise
-  // so a preset clicked before the IPC resolves still gets its logo layers.
-  // The registry carries the user's choice of logo for each camera brand.
-  function loadLogos() {
-    if (!logosPromiseRef.current) {
-      const read = loadLogoRegistry().then((next) => {
-        // A read overtaken by a newer one (a choice saved meanwhile) is dropped.
-        if (logosPromiseRef.current === read) setLogos(next);
-        return next;
-      });
-      logosPromiseRef.current = read;
-    }
-    return logosPromiseRef.current;
-  }
-  useEffect(() => { if (active) loadLogos(); }, [active]);
-  // A brand given another logo (here or in Settings), or my logos changed:
-  // read the registry again, if it was read (thumbnails redraw with it).
-  function reloadLogos() {
-    if (!logosPromiseRef.current) return;
-    logosPromiseRef.current = null;
-    loadLogos();
-  }
-  useEffect(() => subscribeBrandLogos(reloadLogos), []); // eslint-disable-line react-hooks/exhaustive-deps
-  // The profile is read again on each visit to the tool: choices changed
-  // where nothing announced them (a settings import) are picked up then.
-  useEffect(() => {
-    if (!logos || !profile) return;
-    if (choicesOf(profile) !== choicesOf(logos)) reloadLogos();
-  }, [profile]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A user template asks for brand logos by logoRef: the same needs as a
   // built-in template made of just those logo elements. The user's own logos
@@ -219,16 +90,7 @@ export function useFrameTool({ active, item, transformedPreview, normalizedCrop,
     }
   }
 
-  // A camera logo layer's name in the layer list: the logo it shows, which is
-  // the brand ("Canon") or the name of my logo the brand was given.
-  // `level` "brand": a brand mark placed from the brand row (not the model's).
-  function brandLabel(lg, level) {
-    const id = brandIdForExif(exif, lg.registry);
-    const brand = id ? lg.registry.byId.get(id) : null;
-    const names = cameraNamesFor(exif, lg.base, lg.namer);
-    if (level === "brand") return brand?.mine?.name || names?.brandName || undefined;
-    return mineFor(brand, exif.camera_model)?.name || names?.brandName || undefined;
-  }
+  const brandLabel = (lg, level) => cameraLabel(exif, lg, level);
 
   // ── This photo's camera logos ───────────────────────────────────────────
   // The camera's brand and model (as the app names them), the built-in marks
@@ -377,10 +239,7 @@ export function useFrameTool({ active, item, transformedPreview, normalizedCrop,
     const { profile: currentProfile } = await loadUserData();
     // Choices changed unannounced since the registry was read (a settings
     // import): read it again before a template picks this camera's logo.
-    if (choicesOf(currentProfile) !== choicesOf(lg)) {
-      logosPromiseRef.current = null;
-      lg = await loadLogos();
-    }
+    if (choicesOf(currentProfile) !== choicesOf(lg)) lg = await loadLogos({ fresh: true });
     await ensureFrameFontsLoaded(); // box.cx is measured below — needs Outfit, not a fallback
     const size = getContentDims(transformedPreview, normalizedCrop);
     // A camera mockup: the photo's own camera (or the one asked for), its
@@ -474,10 +333,7 @@ export function useFrameTool({ active, item, transformedPreview, normalizedCrop,
   // The user's own templates first, then the built-ins.
   const templates = useMemo(() => [...userTemplates, ...FRAME_TEMPLATES], [userTemplates]);
 
-  async function persistTemplates(next) {
-    const saved = await api.saveFrameTemplates(next);
-    setUserTemplates(Array.isArray(saved) ? saved : next);
-  }
+  const persistTemplates = resources.saveUserTemplates;
   // The editor's current look as a new template. `layers` are the STORED
   // layers; pad/bg the canvas. Returns how many layers could not be kept.
   async function saveTemplate(name, { layers, pad, bg, aspect = null, photo = null, mockup = null }) {

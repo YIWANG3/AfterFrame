@@ -21,7 +21,7 @@ import { createDefaultLayer, createStickerLayer, FONT_OPTIONS, measureTextWidthD
 import { FRAME_TEMPLATES } from "../components/editor/frameTemplates";
 import { labelledExif, loadLogoRegistry, prepareLogoNeed } from "../components/editor/render/brandLogos";
 import { renderFrame, collectLogoNeeds, frameTextLayers } from "../components/editor/render/frameRender";
-import { exifFromItem } from "../components/editor/state/useFrameTool";
+import { exifFromItem } from "../components/editor/state/useFrameResources";
 import { isUserTemplate, logoElementOf, renderUserTemplate, templateTextLayers } from "../components/editor/frameUserTemplates";
 import { prepareMockup } from "../components/editor/render/mockupRender";
 import { ensurePersonalLogos, isPersonalLogoRef, personalLogoKey } from "../components/editor/render/personalLogos";
