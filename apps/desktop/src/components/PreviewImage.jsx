@@ -4,6 +4,8 @@ export default function PreviewImage({
   src,
   alt,
   scrollRootRef,
+  // Load at once, however far from the screen, and show without the fade.
+  eager = false,
   className,
   fit = "cover",
   placeholderLabel = "No preview",
@@ -12,13 +14,13 @@ export default function PreviewImage({
   onNaturalSize,
 }) {
   const [container, setContainer] = useState(null);
-  const [shouldLoad, setShouldLoad] = useState(false);
+  const [nearScreen, setNearScreen] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [errored, setErrored] = useState(false);
 
   useEffect(() => {
     setLoaded(false);
-    setShouldLoad(false);
+    setNearScreen(false);
     setErrored(false); // new src (e.g. a cache-busted retry) → give it a fresh chance
   }, [src]);
 
@@ -26,11 +28,11 @@ export default function PreviewImage({
   // look-ahead is cut off at body's overflow: clip and #root's clip-path, so a
   // lazy image waits until it is on screen and the 600px here does nothing.
   useEffect(() => {
-    if (!src || !container) return undefined;
+    if (!src || !container || eager) return undefined;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) {
-          setShouldLoad(true);
+          setNearScreen(true);
           observer.disconnect();
         }
       },
@@ -42,7 +44,10 @@ export default function PreviewImage({
     );
     observer.observe(container);
     return () => observer.disconnect();
-  }, [src, container, scrollRootRef]);
+  }, [src, container, scrollRootRef, eager]);
+
+  // What has loaded stays, whichever way it came.
+  const shouldLoad = eager || nearScreen || loaded;
 
   // Pulse only while a load is pending. An infinite animation left under a
   // loaded (or failed) image makes Chromium composite every frame forever:
@@ -64,8 +69,9 @@ export default function PreviewImage({
           alt={alt}
           decoding="async"
           className={[
-            "absolute inset-0 h-full w-full transition-[opacity,transform] duration-300 ease-out group-hover:scale-[1.03]",
-            loaded ? "opacity-100" : "opacity-0",
+            "absolute inset-0 h-full w-full",
+            eager ? "" : "transition-[opacity,transform] duration-300 ease-out group-hover:scale-[1.03]",
+            eager || loaded ? "opacity-100" : "opacity-0",
             fit === "contain" ? "object-contain" : "object-cover",
             className || "",
           ].join(" ")}

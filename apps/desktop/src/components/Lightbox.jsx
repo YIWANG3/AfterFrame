@@ -100,14 +100,29 @@ function formatPercent(scale) {
 // 50px thumbnails, the current one fully lit with a white ring, the rest at 55%.
 // Only a window of ±STRIP_WINDOW items around the current index is rendered so
 // a 5000-photo catalog does not mount 5000 <img>s; arrows / clicks move the window.
+//
+// It comes up from the bottom edge (index.css, .lightbox-filmstrip) already
+// centred on its photo; only a step to another photo scrolls it. Its
+// thumbnails are there by then: those around the photo load at once, not when
+// they come on screen, and from the grid's own URLs, which are still loaded.
 const STRIP_WINDOW = 40;
+const STRIP_EAGER = 24;
 function Filmstrip({ items, index, onPick, hidden }) {
   const ref = useRef(null);
+  const placedRef = useRef(false);
   const start = Math.max(0, index - STRIP_WINDOW);
   const end = Math.min(items.length, index + STRIP_WINDOW + 1);
-  useEffect(() => {
-    const el = ref.current?.querySelector('[data-on="true"]');
-    el?.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
+  useLayoutEffect(() => {
+    const strip = ref.current;
+    const on = strip?.querySelector('[data-on="true"]');
+    if (!on) return;
+    // Not scrollIntoView: that scrolls whatever is around the strip too.
+    const fromLeft = on.getBoundingClientRect().left - strip.getBoundingClientRect().left;
+    strip.scrollTo({
+      left: strip.scrollLeft + fromLeft - (strip.clientWidth - on.offsetWidth) / 2,
+      behavior: placedRef.current ? "smooth" : "instant",
+    });
+    placedRef.current = true;
   }, [index, start]);
   if (!items.length) return null;
   return (
@@ -117,7 +132,7 @@ function Filmstrip({ items, index, onPick, hidden }) {
       className={[
         // Film look: sits 12px off the bottom edge, both ends fade to black so the
         // strip reads as a reel running under the frame rather than a hard row.
-        "pointer-events-auto mb-3 flex h-16 shrink-0 items-center gap-[3px] overflow-x-auto px-12 [justify-content:safe_center] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+        "lightbox-filmstrip pointer-events-auto mb-3 flex h-16 shrink-0 items-center gap-[3px] overflow-x-auto px-12 [justify-content:safe_center] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
         "[-webkit-mask-image:linear-gradient(90deg,transparent,#000_56px,#000_calc(100%-56px),transparent)] [mask-image:linear-gradient(90deg,transparent,#000_56px,#000_calc(100%-56px),transparent)]",
         hidden ? "invisible" : "",
       ].join(" ")}
@@ -143,7 +158,12 @@ function Filmstrip({ items, index, onPick, hidden }) {
             title={fileName(item.image_path) || item.stem}
           >
             {src ? (
-              <PreviewImage src={localFileUrl(src)} alt="" placeholderLabel={<ImageOff size={14} data-filmstrip-placeholder="true" />} />
+              <PreviewImage
+                src={localFileUrl(src, item.modified_time)}
+                alt=""
+                eager={Boolean(item.preview_path) && Math.abs(i - index) <= STRIP_EAGER}
+                placeholderLabel={<ImageOff size={14} data-filmstrip-placeholder="true" />}
+              />
             ) : (
               <span className="flex h-full w-full items-center justify-center text-muted">
                 <ImageOff size={14} data-filmstrip-placeholder="true" />
