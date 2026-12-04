@@ -26,6 +26,11 @@ const KEPT = 8;
 
 const NOTHING = Object.freeze({ onPhoto: Object.freeze([]), onBoard: Object.freeze([]) });
 const NO_IDS = new Set();
+// The templates an element's layer was read of, on the layer: templates have elements by
+// the same keys (model, lens, logo), and one layer can be of two that lay it out alike.
+// Under a symbol, a copy of the layer ({ ...layer }) has it too, and neither JSON nor a
+// comparison of values (valueEquals) sees it.
+const TEMPLATES = Symbol("templates");
 // What an element's id is, and its key.
 const ELEMENT = `${FRAME_ID}/`;
 const isElementId = (id) => typeof id === "string" && id.startsWith(ELEMENT);
@@ -121,10 +126,6 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard }) 
     return layer;
   }
 
-  // The templates an element's layer was read of, by the layer. Templates have elements by
-  // the same keys (model, lens, logo), and one layer can be of two that lay it out alike.
-  const templatesOf = new WeakMap(); // layer → Set of template ids
-
   let reads = []; // { onPhoto, onBoard }, the last few, the newest first
   function readAnew(doc, layout) {
     const { onPhoto, onBoard } = layersOnBoard(doc, framesOf(doc), layout, blobs);
@@ -134,8 +135,8 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard }) 
     const frame = frameOf(doc);
     for (const layer of frame ? [...found.onPhoto, ...found.onBoard] : []) {
       if (!isElementId(layer.id)) continue;
-      if (!templatesOf.has(layer)) templatesOf.set(layer, new Set());
-      templatesOf.get(layer).add(componentOf(doc, frame).id);
+      layer[TEMPLATES] ??= new Set();
+      layer[TEMPLATES].add(componentOf(doc, frame).id);
     }
     reads = [found, ...reads.filter((read) => read !== found)].slice(0, KEPT);
     // A layer none of these has is forgotten: a sticker's has its pixels.
@@ -283,10 +284,13 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard }) 
     return nearButSeen(layerIn(back, node.id) ?? {}, seen) ? back : out;
   }
 
-  // A text the user puts on the artboard goes by what is behind it until they pick a colour.
+  // A text the user puts on the artboard, a pasted copy too, goes by what is behind it until
+  // a colour is picked for it. A copy of an element's layer is a node of the user's own: it
+  // keeps nothing of which template that was of.
   function add(doc, layer, head) {
     if (isOverlayLayer(layer)) throw new RangeError("A wash is the photo's");
-    const node = placedFromLegacy(layer, framesOf(doc), boardBox(layoutOf(doc)), { measure: env().measure, blobs });
+    const { [TEMPLATES]: _templates, ...own } = layer;
+    const node = placedFromLegacy(own, framesOf(doc), boardBox(layoutOf(doc)), { measure: env().measure, blobs });
     return withHeads(addPlaced(doc, node.type === "text" ? { ...node, autoColor: true } : node), layer, head);
   }
 
@@ -306,10 +310,10 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard }) 
     const was = new Map(layersOf(doc).map((layer) => [layer.id, layer]));
     const named = given.filter(({ id }) => isElementId(id));
     // Templates have elements by the same keys (model, lens, logo): those of another, which
-    // was put on in this one's place and undone, change nothing of this one. A copy of one
-    // is taken to be of this one.
+    // was put on in this one's place and undone, change nothing of this one, nor do copies
+    // of them, changed or not.
     const frame = frameOf(doc);
-    const isOfAnother = !frame || named.some((layer) => templatesOf.has(layer) && !templatesOf.get(layer).has(componentOf(doc, frame).id));
+    const isOfAnother = !frame || named.some((layer) => layer[TEMPLATES] && !layer[TEMPLATES].has(componentOf(doc, frame).id));
     const elements = isOfAnother ? [] : named;
     const taken = [FRAME_ID, photoOf(doc).id, ...idsOf(photoOf(doc).children)];
     const inDoc = [];

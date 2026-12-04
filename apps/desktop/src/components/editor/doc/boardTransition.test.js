@@ -385,18 +385,35 @@ describe("write", () => {
   });
 
   // Templates have elements by the same keys (model, lens, logo): those of another are none
-  // of this one's.
-  it.each([["bar-id", "bar-full"], ["bar-full", "overlay-exif"], ["dual-bar", "bar-id"]])(
-    "of another template's, as of a drag that went on over the undo of it put on in place of %s, is nothing (%s)",
-    (under, over) => {
+  // of this one's, and neither are copies of them, every one of them changed or none.
+  const PAIRS = [["bar-id", "bar-full"], ["bar-full", "overlay-exif"], ["dual-bar", "bar-id"]];
+  const HELD = {
+    "one changed": (held) => held.map((layer, i) => (i === held.length - 1 ? { ...layer, x: 0.2 } : layer)),
+    "all changed": (held) => held.map((layer) => ({ ...layer, x: (layer.x ?? 0.5) + 0.01 })),
+    "copied": (held) => held.map((layer) => ({ ...layer })),
+  };
+  it.each(PAIRS.flatMap((pair) => Object.keys(HELD).map((how) => [...pair, how])))(
+    "of another template's, as of a drag that went on over the undo of it put on in place of %s, is nothing (%s, %s)",
+    (under, over, how) => {
       const edit = framed(under);
       const { doc, steps } = edit;
       const held = edit.template(builtin(over)).layers;
-      edit.undo().write(held.map((layer, i) => (i === held.length - 1 ? { ...layer, x: 0.2 } : layer)));
+      edit.undo().write(HELD[how](held));
       expect(edit.doc).toBe(doc);
       expectNoStep(edit, steps);
     },
   );
+
+  // A paste of a template's line (useTextTool.pasteClipboard) is a text of the user's own:
+  // its node keeps nothing of which template the line was of.
+  it("a copy of an element's layer put on the artboard is a node of the user's own", () => {
+    const edit = framed("bar-id");
+    const model = edit.layers.find(({ id }) => id === "frame/model");
+    edit.add({ ...model, id: "pasted" });
+    const node = placedOf(edit.doc).find(({ id }) => id === "pasted");
+    expect(node.type).toBe("text");
+    expect(Object.getOwnPropertySymbols(node)).toEqual([]);
+  });
 
   // Else what is given is what there is to be: the tools make it of what is read now
   // (layerEdits), and an array held over an undo takes back what the undo brought.
