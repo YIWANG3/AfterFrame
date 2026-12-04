@@ -326,32 +326,33 @@ test("text is hidden the same way as a sticker", async () => {
 });
 
 test("the mask goes along when the view is moved, and is not made again", async () => {
-  // The photo's, as one on the artboard is never behind the photo's subject: in the
-  // Frame tool, which lets the pointer through it, or the drag would move the sticker.
-  await fresh();
+  // The photo's, as one on the artboard is never behind the photo's subject. Any
+  // tool picks it up, so it stops well short of the photo's right edge (straightening
+  // enlarges it), in the near half that hides it anyway: the drag takes hold of the
+  // photo there, not the sticker.
+  await fresh({ layers: [sticker({ x: -0.2 })] });
   await inCrop(() => straighten(12));
-  await setTool("frame");
   const { mask: before } = await check("before moving the view");
   const wrapper = window.locator(`[data-editor-layer-wrapper='${LAYER}']`);
   const from = await wrapper.boundingBox();
-  const stage = await window.locator("[data-editor-viewport='true']").boundingBox();
-  const middle = { x: stage.x + stage.width * 0.4, y: stage.y + stage.height / 2 };
+  const photo = await window.locator("[data-editor-photo-pan-hotspot='true']").boundingBox();
+  const bare = { x: photo.x + photo.width * 0.9, y: photo.y + photo.height / 2 };
   const movedBy = async () => {
     const box = await wrapper.boundingBox();
     return [Math.round(box.x - from.x), Math.round(box.y - from.y)];
   };
 
   // By hand, not so far that the panel is over any of it.
-  await window.mouse.move(middle.x, middle.y);
+  await window.mouse.move(bare.x, bare.y);
   await window.mouse.down();
-  await window.mouse.move(middle.x + 20, middle.y + 12, { steps: 6 });
+  await window.mouse.move(bare.x + 20, bare.y + 12, { steps: 6 });
   await window.mouse.up();
   await expect.poll(movedBy).toEqual([20, 12]);
   expect((await maskOf()).url).toBe(before.url);
   await check("moved by hand");
 
   // A sideways scroll. The pointer went to the save's toast.
-  await window.mouse.move(middle.x, middle.y);
+  await window.mouse.move(bare.x, bare.y);
   await window.mouse.wheel(40, 0);
   await expect.poll(movedBy).toEqual([-20, 12]);
   expect((await maskOf()).url).toBe(before.url);
