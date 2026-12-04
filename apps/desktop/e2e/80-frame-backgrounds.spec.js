@@ -289,14 +289,20 @@ test.describe("Frame backgrounds made from the photo", () => {
     expect(info.width / info.height).toBeCloseTo(4 / 5, 2);
   });
 
-  test("a template's dark text turns light on a blurred photo, in the same undo step", async () => {
+  // A photo with a camera, in a white bar with dark text on it.
+  const modelText = async () => (await state()).layers.find((l) => l.fromPreset && l.text === "Canon EOS R6 Mark II");
+  const model = async () => (await modelText())?.fillColor;
+  async function openInBar() {
     await window.evaluate(() => window.__afterframeTest.closeEditor());
     const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 })
       .then((rows) => rows.find((r) => r.stem === "0Y1A6707-9"))); // Canon R6 Mark II, 2400×1600
     await openEditorOn(window, row, "frame");
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-full"));
-    const model = async () => (await state()).layers.find((l) => l.fromPreset && l.text === "Canon EOS R6 Mark II")?.fillColor;
     await expect.poll(model).toBe("#1a1a1a");
+  }
+
+  test("a template's dark text turns light on a blurred photo, in the same undo step", async () => {
+    await openInBar();
     await window.locator('[data-bg-mode="blur"]').click();
     await expect.poll(async () => (await state()).canvasBg?.mode).toBe("blur");
     await expect.poll(model).toBe("#f4f4f4");
@@ -305,6 +311,38 @@ test.describe("Frame backgrounds made from the photo", () => {
     await window.evaluate(() => window.__afterframeTest.undo());
     await expect.poll(async () => (await state()).canvasBg?.mode ?? null).not.toBe("blur");
     expect(await model()).toBe("#1a1a1a");
+  });
+
+  test("a frame text typed just before another background is picked is a step of its own", async () => {
+    await openInBar();
+    const { id, text } = await modelText();
+    const now = async () => {
+      await window.evaluate(() => window.__afterframeTest.waitForRender()); // the layers are the rendered ones
+      const { canvasBg, layers, historyIndex } = await state();
+      const layer = layers.find((l) => l.id === id);
+      return { bg: canvasBg.color, text: layer.text, color: layer.fillColor, historyIndex };
+    };
+    const before = await now();
+    expect(before).toMatchObject({ bg: "#ffffff", text, color: "#1a1a1a" });
+    await window.evaluate((layerId) => window.__afterframeTest.selectLayers([layerId]), id);
+    const area = window.locator('[data-editor-section="Content"] textarea');
+    await expect(area).toHaveValue(text);
+
+    // Both in one go: after a moment of rest the typing is a step anyway.
+    await area.evaluate((el) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(el, "Mine");
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      document.querySelector('[data-bg-color="#000000"]').click();
+    });
+    await expect.poll(async () => (await now()).bg).toBe("#000000");
+    expect(await now()).toEqual({ bg: "#000000", text: "Mine", color: "#f4f4f4", historyIndex: before.historyIndex + 2 });
+
+    const undo = () => window.evaluate(() => window.__afterframeTest.undo());
+    await undo();
+    await expect.poll(async () => (await now()).bg).toBe("#ffffff");
+    expect(await now()).toEqual({ bg: "#ffffff", text: "Mine", color: "#1a1a1a", historyIndex: before.historyIndex + 1 });
+    await undo();
+    await expect.poll(now).toEqual(before);
   });
 
   test("photo-background presets: blur, ratio, corners and shadow in one step; a template without them drops them", async () => {

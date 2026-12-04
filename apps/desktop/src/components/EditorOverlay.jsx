@@ -349,6 +349,7 @@ export default function EditorOverlay({
       }
       const nextState = { ...now, canvas: { ...now.canvas, ...patch } };
       if (!canvasShapeEquals(now.canvas, nextState.canvas)) resetViewToFit(nextState);
+      flushLayerCommit(); // a text that was just typed is a step of its own
       applyState(nextState);
       applyLayers((stored) => changeLayers(stored, adapted));
       commitCurrent();
