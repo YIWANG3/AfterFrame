@@ -60,6 +60,13 @@ the Mac, three on Windows; each check waits for its shards): a new
 `e2e/*.spec.js` is in CI on both as soon as it exists. To rerun one shard's
 part locally: `npx playwright test --shard=2/4` in `apps/desktop`.
 
+The web suite is `npm run e2e:web` in `apps/desktop`. It reuses whatever server
+is on port 5190, so run from a worktree it can test another worktree's code.
+Check first: `lsof -nP -iTCP:5190 -sTCP:LISTEN` prints nothing, or for the PID
+it prints `lsof -a -p <pid> -d cwd` shows this worktree's `apps/desktop`. Or
+run `CI=1 npm run e2e:web`, which never reuses a server and fails if the port
+is taken.
+
 GitHub gives the account five Macs at a time, so three things keep CI off them:
 
 - A push to a PR cancels the run of its previous commit, so wait for a run you
