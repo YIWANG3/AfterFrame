@@ -173,6 +173,24 @@ describe("the pictures of a document's frame", () => {
     expect(resources.frame.get("mockups", "x100")).toBe(null);
   });
 
+  it("are told of only for the photo open now", async () => {
+    await show({ needed: true, photoKey: "a" });
+    await later();
+    const told = vi.fn();
+    resources.subscribe(told);
+    resources.hold("mockups", 1000);
+    resources.frame.get("mockups", "x100");
+    await show({ photoKey: "b" });
+    await later(1000);
+    for (let i = 0; i < 4; i++) await later(1);
+    expect(told).not.toHaveBeenCalled();
+    resources.hold("mockups", null);
+    resources.frame.get("mockups", "x100");
+    for (let i = 0; i < 4; i++) await later(1);
+    expect(told).toHaveBeenCalledTimes(1);
+    expect(told).toHaveBeenCalledWith(new Set(["mockups"]));
+  });
+
   it("come late, or fail, when a test holds them back", async () => {
     await show({ needed: true });
     await later();

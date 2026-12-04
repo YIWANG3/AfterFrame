@@ -1,9 +1,10 @@
 // What the edit's document is laid out with besides itself (doc/layout.js's `env`), and
 // the layout of its frame, with the colours the app gives it (doc/frameColors.js). Laid
-// out where the artboard has anything on it but the photo. Today's documents have
-// nothing there (their frame is still the transition's, doc/transition.js), so nothing
-// of this is seen yet: the test backdoor lays a template out on a document of its own
-// (tryOn) to hold it against the frame today's tools make.
+// out while the editor is open, where the artboard has anything on it but the photo;
+// nothing of it is held once nothing is. Today's documents have nothing there (their
+// frame is still the transition's, doc/transition.js), so nothing of this is seen yet:
+// the test backdoor lays a template out on a document of its own (tryOn) to hold it
+// against the frame today's tools make.
 //
 // Nothing of it is in a document. The env's `version` goes up when anything of it would
 // answer otherwise (a picture came, the pixels under a frame's text were read, fonts
@@ -23,7 +24,7 @@ import { fontHasGlyph } from "../render/frameGlyphs";
 import { createSampleBase } from "../render/sampleBase";
 import { measureTextWidthDOM } from "../textState";
 import { createLayoutEnv } from "./layoutEnv";
-import { cameraLabel, useFrameResources } from "./useFrameResources";
+import { cameraLabel, loadedFonts, useFrameResources } from "./useFrameResources";
 
 // How long settle() waits, as a save does (doc/frameResources.js).
 const SETTLE_LIMIT_MS = 10_000;
@@ -70,8 +71,11 @@ export function useLayoutEnv({
   if (visitRef.current.photoKey !== photoKey) visitRef.current = { photoKey, count: visitRef.current.count + 1 };
   const visit = visitRef.current.count;
   const [tried, setTried] = useState(null); // { make, visit }
+  // One of an earlier visit is let go of: what it was made with is that visit's.
+  if (tried && tried.visit !== visit) setTried(null);
   const trying = tried && tried.visit === visit ? tried : null;
-  const own = boardOf(doc).children.length > 1;
+  // The edit's document stays as it was while the editor is closed: nothing is laid out then.
+  const own = open && boardOf(doc).children.length > 1;
   const needed = !!trying || own;
 
   const resources = useFrameResources({ active, needed, item, photoKey, blobs });
@@ -104,22 +108,35 @@ export function useLayoutEnv({
   } : {}), [sid, labelled, profile, logos, width, height, logoImage, pictureSize, samples]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A picture came, or a font a text is in (every width is measured again). Fonts that
-  // nobody waited for are told by the page, later.
+  // nobody waited for are told by the page, later. One that was waited for is told by
+  // both: the widths are forgotten once for each face that loaded.
+  const facesRef = useRef(null);
+  const fontsLoaded = useCallback(() => {
+    const faces = loadedFonts();
+    if (faces === facesRef.current) return false;
+    facesRef.current = faces;
+    store.fontsLoaded();
+    return true;
+  }, [store]);
   useEffect(() => resources.subscribe((kinds) => {
-    if (kinds.has("fonts")) store.fontsLoaded();
-    else store.touch();
-  }), [resources.subscribe, store]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (kinds.has("fonts") && fontsLoaded()) return;
+    if ([...kinds].some((kind) => kind !== "fonts")) store.touch();
+  }), [resources.subscribe, store, fontsLoaded]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const fonts = typeof document !== "undefined" ? document.fonts : null;
     if (!fonts?.addEventListener) return undefined;
-    const loaded = () => store.fontsLoaded();
+    const loaded = () => fontsLoaded();
     fonts.addEventListener("loadingdone", loaded);
     return () => fonts.removeEventListener("loadingdone", loaded);
-  }, [store]);
+  }, [fontsLoaded]);
 
   // Rendered again with it only while something is laid out. Of the parts of this render,
   // so that nothing is laid out with those of the last.
   const env = useSyncExternalStore(store.subscribe, () => (needed ? store.envWith(parts) : null));
+  // Nor are they held once nothing is: they have the last photo's pictures.
+  useEffect(() => {
+    if (!needed) store.envWith({});
+  }, [needed, store]);
 
   // ── The layout ─────────────────────────────────────────────────────────────
   const made = useMemo(() => {

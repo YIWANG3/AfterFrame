@@ -2,6 +2,8 @@
 // artboard has anything on it but the photo, of another version only when something
 // changed, and never an edit.
 
+import v8 from "node:v8";
+import vm from "node:vm";
 import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,11 +22,31 @@ vi.mock("../render/brandLogos", () => ({
   subscribeBrandLogos: () => () => {},
 }));
 vi.mock("./useFrameResources", async (original) => ({ ...(await original()), cameraLabel: () => "Canon" }));
-// The page's fonts: loading a text's makes those that were not loaded.
+// The page's fonts: loading a text's makes those that were not loaded, and the page says
+// so ("loadingdone") as Chromium does, `page.says` ms later; "first": before the load is
+// done, which takes 2 ms then.
 const faces = vi.hoisted(() => []);
+const page = vi.hoisted(() => ({ fonts: null, says: 0 }));
 vi.mock("../render/drawLayers", () => ({
-  loadLayerFonts: async () => { for (const face of faces) face.status = "loaded"; },
+  loadLayerFonts: async () => {
+    const loading = faces.filter((face) => face.status !== "loaded");
+    for (const face of loading) face.status = "loaded";
+    if (!loading.length) return;
+    const tell = () => [...page.fonts.listeners].forEach((listener) => listener());
+    if (page.says !== "first") {
+      setTimeout(tell, page.says);
+      return;
+    }
+    tell();
+    await new Promise((resolve) => { setTimeout(resolve, 2); });
+  },
 }));
+// The env's store, to see what it holds.
+const stores = vi.hoisted(() => []);
+vi.mock("./layoutEnv", async (original) => {
+  const real = await original();
+  return { ...real, createLayoutEnv: (options) => stores[stores.push(real.createLayoutEnv(options)) - 1] };
+});
 vi.mock("../textState", () => ({ measureTextWidthDOM: () => 10 }));
 vi.mock("../../../utils/nextTask", () => ({ nextTask: () => new Promise((resolve) => { setTimeout(resolve, 0); }) }));
 // The layout: what it was asked with, and what it asks of the env (`asks`).
@@ -66,6 +88,7 @@ let fonts; // what document.fonts was told
 function stubDocument() {
   const on = { addEventListener: () => {}, removeEventListener: () => {} };
   fonts = { listeners: new Set(), status: "loaded", forEach: (f) => faces.forEach(f) };
+  page.fonts = fonts;
   fonts.addEventListener = (type, listener) => fonts.listeners.add(listener);
   fonts.removeEventListener = (type, listener) => fonts.listeners.delete(listener);
   const document = { ...on, nodeType: 9, createElement: () => ({}), fonts };
@@ -91,11 +114,19 @@ const show = (patch = {}) => {
 const later = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const versions = () => [...new Set(layouts.made.map(({ env: { version } }) => version))];
 
+// A full collection, as jest's leak detector has one: whether something is let go of.
+function collect() {
+  v8.setFlagsFromString("--expose-gc");
+  vm.runInNewContext("gc")();
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
   layouts.made = [];
   layouts.asks = null;
   faces.splice(0, faces.length, { status: "loaded" });
+  page.says = 0;
+  stores.length = 0;
   Object.assign(sampling, { updates: [], clears: 0, behind: false, settles: 0 });
   strict = false;
   root = createRoot(stubDocument());
@@ -165,7 +196,52 @@ describe("what is laid out", () => {
     await later();
     expect([env.tried, env.doc]).toEqual([null, null]);
   });
+
+  it("is nothing while the editor is closed, and nothing it was laid out with is held then", async () => {
+    layouts.asks = (laidWith) => laidWith.logoImage({ key: "canon" });
+    await show({ doc: docOf([TEXT]) });
+    await later();
+    await later();
+    const [store] = stores;
+    expect(store.env.logoImage({ key: "canon" })).toMatchObject({ src: "logo canon" });
+    // The edit's document is as it was until another photo is opened.
+    const made = layouts.made.length;
+    await show({ open: false });
+    await later();
+    expect([env.needed, env.layout, layouts.made.length]).toEqual([false, null, made]);
+    expect(Object.keys(store.env).sort()).toEqual(["measure", "version"]);
+    await show({ open: true });
+    await later();
+    await later();
+    expect([env.needed, layouts.made.length > made]).toEqual([true, true]);
+  });
+
+  it("lets go of a template a test tried on once the editor is closed", async () => {
+    vi.useRealTimers();
+    await show();
+    let held;
+    await act(async () => { held = tryOnHolding(); });
+    await show();
+    expect(env.doc?.name).toBe("tried");
+    await show({ open: false });
+    // Twice more: React keeps the render before for a while.
+    await show({ freeAngle: 1 });
+    await show({ freeAngle: 2 });
+    for (let i = 0; i < 3; i++) {
+      await new Promise((resolve) => { setTimeout(resolve, 0); });
+      collect();
+    }
+    expect(held.deref()).toBe(undefined);
+  });
 });
+
+// A template tried on whose `make` holds something, as the backdoor's holds the editor's
+// handles; what it holds, weakly.
+function tryOnHolding() {
+  const handles = { preview: "a canvas" };
+  env.tryOn(() => docOf([TEXT], { name: "tried", of: handles.preview }));
+  return new WeakRef(handles);
+}
 
 describe("the version", () => {
   it("goes up once for each change, in StrictMode too, and the document is never written", async () => {
@@ -181,13 +257,15 @@ describe("the version", () => {
     const made = layouts.made.length;
     await show({ doc: props.doc });
     expect([versions(), layouts.made.length]).toEqual([settled, made]);
-    // Fonts loaded, and pixels read: one each.
+    // A font loaded, and pixels read: one each.
+    faces.push({ status: "loaded" });
     await act(async () => fonts.listeners.forEach((listener) => listener()));
     await act(async () => sampling.onChange());
     expect(versions()).toEqual([...settled, settled.at(-1) + 1, settled.at(-1) + 2]);
   });
 
-  it("goes up once a font a text is in came, and every width is measured again; not for one that was there", async () => {
+  it.each([["before", 0], ["after", 5]])("goes up once a font a text is in came, which the page tells of %s what waited for it, and every width is measured again; not for one that was there", async (_, says) => {
+    page.says = says;
     const FONT = { fontPx: 20, weight: 400, italic: false, family: "Outfit", tracking: 0 };
     layouts.asks = (laidWith) => laidWith.measure("Canon", FONT);
     const needs = (text) => ({ needs: { fonts: [{ type: "text", text, fontFamily: "Outfit" }] } });
@@ -197,13 +275,42 @@ describe("the version", () => {
     const [version, measured] = [env.version, env.measured()];
     faces.push({ status: "unloaded" });
     await show({ doc: docOf([TEXT], needs("Canon EOS")) });
-    await later();
-    await later();
+    for (let i = 0; i < 4; i++) await later(says + 1);
     expect([env.version, env.measured()]).toEqual([version + 1, measured + 1]);
     await show({ doc: docOf([TEXT], needs("Canon EOS R5")) });
-    await later();
-    await later();
+    for (let i = 0; i < 4; i++) await later(says + 1);
     expect([env.version, env.measured()]).toEqual([version + 1, measured + 1]);
+  });
+
+  it("goes up for a picture that came with a font the page told of already", async () => {
+    page.says = "first";
+    await show({ doc: docOf([TEXT]) });
+    await later();
+    env.resources.hold("logos", 2);
+    let picture;
+    layouts.asks = (laidWith) => { picture = laidWith.logoImage({ key: "late" }); };
+    faces.push({ status: "unloaded" });
+    await show({ doc: docOf([TEXT], { needs: { fonts: [{ type: "text", text: "Canon", fontFamily: "Outfit" }] } }) });
+    for (let i = 0; i < 4; i++) await later(1);
+    expect(picture).toMatchObject({ src: "logo late" });
+  });
+
+  it("does not go up for a picture asked for the photo before that comes after another was opened", async () => {
+    layouts.asks = (laidWith) => laidWith.logoImage({ key: "canon" });
+    await show({ doc: docOf([TEXT]) });
+    await later();
+    env.resources.hold("logos", 1000);
+    layouts.asks = (laidWith) => laidWith.logoImage({ key: "late" });
+    await show({ doc: docOf([TEXT], { name: "asks for a late one" }) });
+    await later();
+    // Another photo, whose frame asks for nothing.
+    layouts.asks = null;
+    await show({ item: { asset_id: "b" }, itemKey: "b", doc: docOf([TEXT], { name: "b" }) });
+    for (let i = 0; i < 4; i++) await later(1);
+    const [version, made] = [env.version, layouts.made.length];
+    await later(1000);
+    for (let i = 0; i < 4; i++) await later(1);
+    expect([env.version, layouts.made.length]).toEqual([version, made]);
   });
 
   it("is had without a render while nothing is laid out", async () => {
@@ -211,6 +318,7 @@ describe("the version", () => {
     await later();
     const made = layouts.made.length;
     const before = env.version;
+    faces.push({ status: "loaded" });
     await act(async () => fonts.listeners.forEach((listener) => listener()));
     expect([layouts.made.length, env.env]).toEqual([made, null]);
     await show();

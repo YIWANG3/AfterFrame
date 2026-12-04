@@ -92,8 +92,8 @@ async function stickerPicture(source, blobs) {
   return (await decodeWithin(image, "sticker", STICKER_DEADLINE_MS)) ? image : null;
 }
 
-// How many of the page's fonts are loaded.
-function loadedFonts() {
+/** How many of the page's fonts are loaded. */
+export function loadedFonts() {
   const fonts = typeof document !== "undefined" ? document.fonts : null;
   let count = 0;
   fonts?.forEach?.((face) => { if (face.status === "loaded") count += 1; });
@@ -251,6 +251,7 @@ export function useFrameResources({ active, needed = false, item, photoKey = ite
   const blobsRef = useRef(blobs);
   blobsRef.current = blobs;
   const listenersRef = useRef(new Set());
+  const frameRef = useRef(null);
   const frame = useMemo(() => {
     const load = {
       logos: (need) => (isPersonalLogoRef(need)
@@ -268,6 +269,8 @@ export function useFrameResources({ active, needed = false, item, photoKey = ite
         telling = null;
         const kinds = came;
         came = new Set();
+        // What comes for the photo before is nothing to this one's frame.
+        if (frameRef.current !== self) return;
         for (const listener of [...listenersRef.current]) listener(kinds);
       }, 0);
     };
@@ -282,8 +285,10 @@ export function useFrameResources({ active, needed = false, item, photoKey = ite
       }])),
       onSettled: tell,
     });
-    return { ...resources, isTelling: () => !!telling };
+    const self = { ...resources, isTelling: () => !!telling };
+    return self;
   }, [photoKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  frameRef.current = frame;
 
   // listener(kinds): a Set of those of KINDS of which something came.
   const subscribe = useCallback((listener) => {
