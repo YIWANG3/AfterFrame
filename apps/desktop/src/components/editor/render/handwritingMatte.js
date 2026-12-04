@@ -14,8 +14,9 @@ import { angledLinearGradient } from "./canvasHelpers";
 // white, so the white point is estimated per image: the histogram mode of the
 // upper luminance half. Everything closer to paper than `noiseCut` collapses
 // to fully transparent, killing paper grain without touching stroke edges.
-export function matteHandwriting(image, options) {
-  const { noiseCut, gain, alphaFloor } = { ...HANDWRITING_MATTE, ...options };
+export function matteHandwriting(image, {
+  noiseCut = HANDWRITING_MATTE.noiseCut, gain = HANDWRITING_MATTE.gain, alphaFloor = HANDWRITING_MATTE.alphaFloor,
+} = {}) {
   const w = image.naturalWidth || image.width;
   const h = image.naturalHeight || image.height;
   const src = document.createElement("canvas");

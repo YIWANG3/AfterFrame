@@ -41,7 +41,7 @@ const overrideOf = ({ overrides }, key) => (Object.hasOwn(overrides, key) ? over
  * @param {object} node       the instance
  * @param {object} component  the document's copy of its template
  * @param {object} layout     resolveArtboard's, as far as the instances: without
- *   boxes, texts and resolved
+ *   boxes, texts, logos and resolved
  * @param {object} env        resolveArtboard's
  * @returns {object[]} in drawing order; `element` is the key, the id the instance's and the key
  */

@@ -202,15 +202,17 @@ function layersOfArtboard(doc, photo, frames, layout, blobs) {
 
 // Every layer by an id of its own: one that has none a document can have, or that
 // of a layer before it or of something else in the document (what starts with
-// `prefix` is), is named by its place in the array.
-export function withOwnIds(layers, reserved, prefix = null) {
+// `prefix` is), is named by its place in the array. A name it is given is none of
+// `avoid` either: the document's nodes that no layer is of keep theirs.
+export function withOwnIds(layers, reserved, prefix = null, avoid = []) {
   const given = new Set(layers.map((layer) => layer.id));
   const taken = new Set(reserved);
+  const others = new Set(avoid);
   return layers.map((layer, i) => {
     let { id } = layer;
     if (!isSoundId(id) || taken.has(id) || (prefix && id.startsWith(prefix))) {
       let n = i;
-      while (given.has(`legacy-${n}`) || taken.has(`legacy-${n}`)) n += 1;
+      while (given.has(`legacy-${n}`) || taken.has(`legacy-${n}`) || others.has(`legacy-${n}`)) n += 1;
       id = `legacy-${n}`;
     }
     taken.add(id);

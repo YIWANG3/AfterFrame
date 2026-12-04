@@ -89,6 +89,18 @@ describe("read", () => {
     expect(edit.board.read(edit.doc)).toBe(before);
   });
 
+  // A sticker's layer has its pixels: one that nothing reads any more is not kept.
+  it("has a layer another object, though equal, once none of the last few reads had it", () => {
+    const edit = framed("bar-full").add(ownText());
+    const { doc } = edit;
+    const before = edit.layer("mine");
+    edit.remove("mine");
+    for (let i = 1; i <= 8; i += 1) void edit.margins({ bottom: 0.1 + 0.01 * i }).layers;
+    const again = edit.board.read({ ...doc }).onBoard.find(({ id }) => id === "mine");
+    expect(again).toEqual(before);
+    expect(again).not.toBe(before);
+  });
+
   it("is the very same where the layout is another and says the same", () => {
     const edit = framed("bar-full").add(ownText());
     const { doc } = edit;
@@ -107,6 +119,31 @@ describe("read", () => {
     expect(edit.doc).toBe(doc);
     edit.surroundings({ exif: { s1: EXIF["Canon R5"] } });
     expect(edit.board.read(doc)).toEqual(before);
+  });
+
+  it.each([
+    ["the photo's EXIF", { exif: { s1: EXIF.iPhone } }],
+    ["the profile", { profile: { author: "B" } }],
+    ["what the camera's logo is called", { label: { s1: "Another" } }],
+    ["the photo's pixels", { renditions: { s1: { w: 3000, h: 2000 } } }],
+  ])("is otherwise once %s is, which is no other version", (_what, data) => {
+    const edit = framed("bar-full");
+    const { doc } = edit;
+    const before = edit.board.layoutOf(doc);
+    edit.data(data);
+    expect(edit.board.layoutOf(doc).key).not.toBe(before.key);
+    expect(edit.board.layoutOf(doc)).toBe(edit.board.layoutOf(doc));
+  });
+
+  it("has the words of another photo's EXIF, with the same sources", () => {
+    const edit = framed("bar-full", { env: { exif: { s1: EXIF["Canon R5"], s2: EXIF.iPhone } } }).add(ownText({ tokenSource: { content: "{camera_model}" } }));
+    const { sources } = edit.doc;
+    edit.set({ ...edit.doc, sources: { ...sources, s2: sources.s1 } });
+    const { doc } = edit;
+    expect(edit.layer("mine").text).toBe("Canon EOS R5");
+    edit.set(patchPhoto(doc, { source: { ...photoOf(doc).source, sid: "s2" } }));
+    expect(edit.doc.sources).toBe(doc.sources);
+    expect(edit.layer("mine").text).toBe("iPhone 15 Pro");
   });
 
   it("has the colours the layout gives", () => {
@@ -146,6 +183,31 @@ describe("layoutOf", () => {
     void edit.layers;
     void edit.layers;
     expect(edit.layouts - before).toBe(times);
+  });
+
+  const GESTURES = [
+    ["dragged", ({ x, y }) => ({ x: x + 0.01, y: y + 0.005 })],
+    ["set wider", ({ tracking }) => ({ tracking: (tracking ?? 0) + 0.01 })],
+  ];
+  describe.each(GESTURES)("%s, on every move", (_gesture, patch) => {
+    it.each([
+      ["one of one's own", ["o1"]],
+      ["several of one's own", ["o1", "o2", "o3", "o4", "o5"]],
+      ["an element", ["frame/model"]],
+      ["several elements and several of one's own", ["frame/model", "frame/lens", "o1", "o2", "o3"]],
+    ])("%s, it is laid out once", (_what, ids) => {
+      const edit = framed("bar-full");
+      for (let i = 0; i < 6; i += 1) edit.add(ownText({ id: `o${i}`, x: 0.1 + i * 0.12 }));
+      const move = () => edit.write(edit.layers.map((layer) => (ids.includes(layer.id) ? { ...layer, ...patch(layer) } : layer)));
+      move();
+      void edit.layers;
+      const before = edit.layouts;
+      for (let i = 0; i < 4; i += 1) {
+        move();
+        void edit.layers;
+      }
+      expect(edit.layouts - before).toBe(4);
+    });
   });
 
   it("is kept for a few documents that go back and forth", () => {
@@ -285,6 +347,20 @@ describe("write", () => {
     const bare = edit.doc;
     expect(edit.write(layers).doc).toBe(bare);
   });
+
+  // Templates have elements by the same keys (model, lens, logo): those of another are none
+  // of this one's.
+  it.each([["bar-id", "bar-full"], ["bar-full", "overlay-exif"], ["dual-bar", "bar-id"]])(
+    "of another template's, as of a drag that went on over the undo of it put on in place of %s, is nothing (%s)",
+    (under, over) => {
+      const edit = framed(under);
+      const { doc, steps } = edit;
+      const held = edit.template(builtin(over)).layers;
+      edit.undo().write(held.map((layer, i) => (i === held.length - 1 ? { ...layer, x: 0.2 } : layer)));
+      expect(edit.doc).toBe(doc);
+      expectNoStep(edit, steps);
+    },
+  );
 
   it("takes no wash that is new", () => {
     const edit = framed("bar-full");
@@ -450,6 +526,23 @@ describe("changed and changed back", () => {
       edit.put(id, { x, y });
     }
     expectNoStep(edit, steps);
+  });
+
+  // What is set wider grows from where it is pinned, and the tool gives it where it was.
+  it.each([
+    ["an element", "frame/model", 0],
+    ["one's own", "mine", 0],
+    ["an element at an angle", "frame/model", 30],
+    ["one's own at an angle", "mine", 30],
+  ])("%s set wider, grown, and back in the other order, is no step", (_what, id, rotation) => {
+    for (let i = 0; i < 8; i += 1) {
+      const edit = framed("bar-full").add(ownText({ x: 0.55 + i * 0.007, fontSize: 23.7 + i * 0.13 }));
+      if (rotation) edit.change(id, { rotation });
+      const { steps } = edit;
+      const { fontSize, tracking } = edit.layer(id);
+      edit.put(id, { tracking: 0.2 }).put(id, { fontSize: fontSize * 1.3 + i * 0.01 }).put(id, { fontSize }).put(id, { tracking });
+      expectNoStep(edit, steps);
+    }
   });
 
   it("is no step either where the photo was cut meanwhile", () => {
@@ -767,6 +860,13 @@ describe("a camera's logo of one's own", () => {
       const { doc } = edit;
       expect(edit.write([...edit.layers, ownLogo({ x: 0.2 })]).doc).toBe(doc);
       expect(edit.write([ownLogo({ x: 0.2 }), ...edit.layers]).doc).toBe(doc);
+    });
+
+    it("leaves its name to it: a new one without one of its own is called otherwise", () => {
+      const edit = without(framed("text-margin", { env: { logoImage: () => CANON } }).add(ownLogo({ id: "legacy-0" })));
+      edit.add(ownText({ id: undefined, text: "New" }));
+      expect(placedOf(edit.doc).map(({ type }) => type)).toEqual(["image", "text"]);
+      expect(edit.layer(placedOf(edit.doc)[1].id).text).toBe("New");
     });
 
     it("stays above what is left of those it was above", () => {

@@ -85,7 +85,7 @@ export function createFrameResources({ load, onSettled = () => {} }) {
         if (!isWanted()) return false;
         const waiting = left();
         if (!waiting.length) return true;
-        if (await Promise.race([Promise.all(waiting.map(({ settling }) => settling)), late]) === "late") return false;
+        if (await Promise.race([...waiting.map(({ settling }) => settling), late]) === "late") return false;
       }
     } finally {
       clearTimeout(timer);

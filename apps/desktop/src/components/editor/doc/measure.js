@@ -20,7 +20,10 @@ const MOST_KEPT = 2000;
  *   fonts: what says that fonts have loaded (document.fonts). Until one has, a text in
  *     it is as wide as in another
  *   onFonts(): some have, and what was known is forgotten: a layout made before is another's
- * @returns {{ measure, close }} measure: as resolveArtboard's env has it.
+ * @returns {{ measure, forget, close }} measure: as resolveArtboard's env has it.
+ *   forget(): a font has loaded. Whoever waits for one calls it once it has, before
+ *     anything is laid out again: `fonts` says so in a later task, and only once no font
+ *     at all is loading, so that is for the fonts nobody waits for
  *   close(): no more of `fonts`
  */
 export function createMeasure(dom, { fonts = null, onFonts = null } = {}) {
@@ -44,5 +47,5 @@ export function createMeasure(dom, { fonts = null, onFonts = null } = {}) {
   }
 
   fonts?.addEventListener("loadingdone", fontsLoaded);
-  return { measure, close: () => fonts?.removeEventListener("loadingdone", fontsLoaded) };
+  return { measure, forget: fontsLoaded, close: () => fonts?.removeEventListener("loadingdone", fontsLoaded) };
 }

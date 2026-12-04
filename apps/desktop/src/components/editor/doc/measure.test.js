@@ -71,6 +71,20 @@ describe("the width of a text", () => {
     expect([dom.mock.calls.length, seen.length]).toEqual([2, 1]);
   });
 
+  // document.fonts.load() is done before the FontFaceSet says anything, and that waits for
+  // every font that is loading.
+  it("is asked again once whoever waits for a font says it has loaded", () => {
+    let width = 100;
+    const dom = vi.fn(() => width);
+    const onFonts = vi.fn();
+    const { measure, forget } = createMeasure(dom, { fonts: new EventTarget(), onFonts });
+    expect(measure("Canon", FONT)).toBe(20);
+    width = 200;
+    forget();
+    expect(onFonts).toHaveBeenCalledTimes(1);
+    expect(measure("Canon", FONT)).toBe(40);
+  });
+
   it("is kept of so many texts, and right of any", () => {
     const { dom, measure } = measured();
     const texts = Array.from({ length: 3000 }, (_, i) => `line ${i}`);

@@ -42,7 +42,8 @@ export function layersOnBoard(doc, frames, layout, blobs) {
 /** Is this node of an artboard a text or a picture as today's editor has them? */
 export const isLayer = ({ type, place, source }) => !!place && (type === "text" || (type === "image" && source?.kind !== "source"));
 
-/** Is nothing of it on the artboard? */
+/** Is nothing of its box on the artboard? The box is of the words as they are typed: what
+ *  capitals, a background, an outline, a shadow or a glow draw past it is not counted. */
 export function isOffBoard(layout, id) {
   const box = layout.boxes[id];
   return !!box && apart(box.quad, affine.quad(affine.identity(), { x: 0, y: 0, ...layout.size }));

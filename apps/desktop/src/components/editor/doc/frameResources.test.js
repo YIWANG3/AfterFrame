@@ -151,5 +151,30 @@ describe("createFrameResources", () => {
       await settle(LOGO);
       expect(await waiting).toBe(false);
     });
+
+    // Below, LOGO never comes.
+    it("is at once when what is left is settled, though what is needed no more is not", async () => {
+      vi.useFakeTimers();
+      const { resources, settle } = open();
+      let needs = { logos: [LOGO, WHITE] };
+      const done = vi.fn();
+      resources.ready(() => resources.pending(needs)).then(done);
+      needs = { logos: [WHITE] };
+      await settle(WHITE);
+      await promises();
+      expect(done).toHaveBeenCalledWith(true);
+    });
+
+    it("is not, at once, when it is wanted no more once one thing has come", async () => {
+      vi.useFakeTimers();
+      const { resources, settle } = open();
+      let isWanted = true;
+      const done = vi.fn();
+      resources.ready(() => resources.pending({ logos: [LOGO, WHITE] }), { isWanted: () => isWanted }).then(done);
+      isWanted = false;
+      await settle(WHITE);
+      await promises();
+      expect(done).toHaveBeenCalledWith(false);
+    });
   });
 });

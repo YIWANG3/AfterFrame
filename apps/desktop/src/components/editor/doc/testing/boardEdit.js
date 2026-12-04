@@ -81,9 +81,9 @@ export function openBoard({ s1 = S1, exif = EXIF["Canon R5"], env: more, layOut 
     remove: (...ids) => edit.write(edit.layers.filter(({ id }) => !ids.includes(id))).commit(),
 
     template: (component) => edit.run((doc) => applyTemplate(doc, component, { exif: env.exif.s1 })),
-    geometry: (geometry) => edit.run((doc) => withCameraPad(setGeometry(doc, geometry), doc, head())),
+    geometry: (geometry) => edit.run((doc) => withCameraPad(setGeometry(doc, geometry), doc, { head: head(), exif: env.exif.s1 })),
     /** Live, as a drag of the crop tool's has it. */
-    crop: (crop) => edit.set(withCameraPad(setGeometry(live, { ...photoOf(live).geometry, crop }), live, head())),
+    crop: (crop) => edit.set(withCameraPad(setGeometry(live, { ...photoOf(live).geometry, crop }), live, { head: head(), exif: env.exif.s1 })),
     margins: (pad) => edit.run((doc) => patchBoard(doc, { size: { ...boardOf(doc).size, pad: { ...boardOf(doc).size.pad, ...pad } } })),
     fill: (fill) => edit.run((doc) => patchBoard(doc, { fill })),
     /** What the user attaches to the photo. */
@@ -93,6 +93,12 @@ export function openBoard({ s1 = S1, exif = EXIF["Canon R5"], env: more, layOut 
     /** A font, a logo, the photo's EXIF: what is not in the document is otherwise. */
     surroundings(patch) {
       Object.assign(env, patch, { version: env.version + 1 });
+      return edit;
+    },
+    /** The photo's EXIF, the profile, what a logo is called, the renditions: data, which is
+     *  given anew and is no other `version` (that is for the logos and the functions). */
+    data(patch) {
+      Object.assign(env, patch);
       return edit;
     },
   };

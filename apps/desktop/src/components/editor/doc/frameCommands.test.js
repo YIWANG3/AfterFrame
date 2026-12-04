@@ -2,9 +2,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createGroup, createInstance, createShapeLayer, createTextLayer, deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
 import { makeFrames, mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { FRAME_TEMPLATES } from "../frameTemplates";
-import { MOCKUPS } from "../mockups";
+import { GENERIC_MOCKUPS, MOCKUPS } from "../mockups";
 import { templateLayoutUnit } from "../render/frameRender";
-import { boardOf, patchBoard, patchPhoto, photoOf, setBoardChildren, setGeometry, setNodeFields } from "./commands";
+import { addAttached, boardOf, patchBoard, patchPhoto, photoOf, setBoardChildren, setGeometry, setNodeFields } from "./commands";
 import { componentId } from "./components";
 import {
   addPlaced, applyTemplate, componentOf, frameOf, orderPlaced, placedOf, removeFrame, replaceOnBoard, setHidden, setMockup, setOverride, unitOf,
@@ -136,6 +136,16 @@ describe("applyTemplate", () => {
       expect([aspect(doc), styleOf(doc)]).toEqual([null, null]);
     });
 
+    // As a copy of the document, cloneState's, has it.
+    it.each([
+      ["the style", { photo: STYLE }, (doc) => patchPhoto(doc, { style: { ...STYLE } }), styleOf],
+      ["the ratio", { aspect: { w: 4, h: 5 } }, (doc) => userAspect(doc, { w: 4, h: 5 }), aspect],
+    ])("are not what the template before said, in another object (%s)", (_what, canvas, copied, read) => {
+      const before = deepFreeze(copied(put(bare(), userTemplate(canvas))));
+      sound(before);
+      expect(read(put(before, builtin("bar-id")))).toBe(null);
+    });
+
     it("are the user's where that is another than the template before said", () => {
       const before = put(bare(), userTemplate({ aspect: "4:5", photo: STYLE }));
       const doc = put(userAspect(patchPhoto(before, { style: OWN_STYLE }), "9:16"), builtin("bar-dark"));
@@ -145,10 +155,13 @@ describe("applyTemplate", () => {
 
   describe("the background", () => {
     const fillOf = (bg) => boardOf(applyTemplate(bare(), userTemplate({ bg }), CANON)).fill;
+    const G = { from: "#102030", to: "#405060", angle: 45 };
 
     it.each([
       ["a colour alone", { color: "#101010" }, { kind: "solid", color: "#101010" }],
       ["a solid one", { mode: "solid", color: "#101010" }, { kind: "solid", color: "#101010" }],
+      // The panel keeps the gradient and the blur there were, for when it is switched back.
+      ["a solid one that keeps a gradient and a blur", { mode: "solid", color: "#101010", gradient: G, blur: 12 }, { kind: "solid", color: "#101010", gradient: G, blur: 12 }],
       ["a colour with what is no mode", { type: "solid", color: "#101010" }, { kind: "solid", color: "#101010" }],
       ["a blur", { mode: "blur", blur: 60 }, { kind: "derived", mode: "blur" }],
       ["the photo's colours", { mode: "palette" }, { kind: "derived", mode: "palette" }],
@@ -159,12 +172,38 @@ describe("applyTemplate", () => {
       expect(fillOf(bg)).toMatchObject({ kind: "solid", color: "#ffffff" });
     });
 
-    it("is the user's to change: the template's own stays as it is", () => {
-      const gradient = { from: "#000000", to: "#ffffff", angle: 45 };
-      const component = userTemplate({ bg: { mode: "gradient", gradient } });
+    it.each([["gradient"], ["solid"]])("is the user's to change: the template's own stays as it is (%s)", (mode) => {
+      const component = userTemplate({ bg: { mode, color: "#101010", gradient: G } });
       const { fill } = boardOf(applyTemplate(bare(), component, CANON));
       expect(Object.values(fill)).not.toContain(component.def.canvas.bg.gradient);
     });
+  });
+
+  it("keeps what the artboard's size has that this does not know", () => {
+    const doc = deepFreeze(patchBoard(bare(), { size: { ...boardOf(bare()).size, later: "kept" } }));
+    const on = of("camera-screen", doc);
+    expect(boardOf(on).size.later).toBe("kept");
+    expect(boardOf(removeFrame(on, { keepPlaced: true })).size.later).toBe("kept");
+  });
+
+  it.each([
+    ["landscape", { w: 6000, h: 4000 }],
+    ["portrait", { w: 4000, h: 6000 }],
+  ])("asks for the camera of a photo's shape, without one of its own (%s)", (shape, s1) => {
+    const doc = applyTemplate(openBoard({ s1 }).doc, builtin("camera-screen"), { exif: {} });
+    expect(mockupOf(doc).id).toBe(GENERIC_MOCKUPS[shape]);
+  });
+
+  it.each([
+    ["the template's on the artboard", (doc) => setBoardChildren(doc, [...boardOf(doc).children, text("frame")])],
+    ["one of its elements' on the artboard", (doc) => setBoardChildren(doc, [...boardOf(doc).children, text("frame/model")])],
+    ["one of its elements' on the photo", (doc) => addAttached(doc, {
+      layerId: PHOTO_ID, node: createTextLayer({ id: "frame/model", text: "a", fontSize: 60, anchor: { u: 0.5, v: 0.5 } }),
+    })],
+  ])("is not put on beside a node with %s id", (_what, make) => {
+    const doc = deepFreeze(make(bare()));
+    sound(doc);
+    expect(() => applyTemplate(doc, builtin("bar-full"), CANON)).toThrow(RangeError);
   });
 });
 
@@ -187,6 +226,13 @@ describe("removeFrame", () => {
     const out = removeFrame(doc(), { keepPlaced: false });
     expect(idsOnBoard(out)).toEqual([PHOTO_ID]);
     sound(out);
+  });
+
+  it("takes nothing away that is not pinned to the artboard", () => {
+    const others = [createGroup({ id: "g" }), createShapeLayer({ id: "w" })];
+    const before = deepFreeze(setBoardChildren(doc(), [...boardOf(doc()).children, ...others]));
+    sound(before);
+    expect(idsOnBoard(removeFrame(before, { keepPlaced: false }))).toEqual([PHOTO_ID, "g", "w"]);
   });
 
   it.each([true, false])("takes the margins, the background, the ratio, the style and the camera away (%s)", (keepPlaced) => {
@@ -230,7 +276,7 @@ describe("withUsedComponents", () => {
 
   it("keeps what is on another artboard", () => {
     const doc = of("bar-id");
-    const two = { ...doc, artboards: [...doc.artboards, { ...boardOf(doc), id: "second", children: [instance("other")] }], components: { ...doc.components, other: component } };
+    const two = { ...doc, artboards: [...doc.artboards, { ...boardOf(doc), id: "second", children: [instance("other", "second-frame")] }], components: { ...doc.components, other: component } };
     expect(withUsedComponents(two)).toBe(two);
     expect(Object.keys(of("bar-full", two).components)).toContain("other");
     expect(removeFrame(two, { keepPlaced: true }).artboards[1]).toBe(two.artboards[1]);
@@ -301,15 +347,19 @@ describe("a frame around a camera", () => {
     expect(edit.commit().steps).toBe(2);
   });
 
-  it("margins the user gave since the current step are worked out from what they are", () => {
+  it.each([
+    ["far from", () => 0.4],
+    ["the panel's smallest step from", (heads) => heads + 0.01],
+  ])("margins the user gave since the current step, %s the step's, are worked out from what they are", (_what, given) => {
     const edit = framed("camera-screen");
     const { crop } = photoOf(edit.doc).geometry;
-    edit.set(patchBoard(edit.doc, { size: { ...boardOf(edit.doc).size, pad: { ...padOf(edit.doc), bottom: 0.4 } } }));
+    const bottom = given(padOf(edit.doc).bottom);
+    edit.set(patchBoard(edit.doc, { size: { ...boardOf(edit.doc).size, pad: { ...padOf(edit.doc), bottom } } }));
     const before = unitIn(edit.doc);
     edit.crop(CROPS[1]);
-    expect(padOf(edit.doc).bottom).toBeCloseTo((0.4 * unitIn(edit.doc)) / before, 9);
+    expect(padOf(edit.doc).bottom).toBeCloseTo((bottom * unitIn(edit.doc)) / before, 9);
     edit.crop(crop);
-    expect(padOf(edit.doc).bottom).toBeCloseTo(0.4, 9);
+    expect(padOf(edit.doc).bottom).toBeCloseTo(bottom, 9);
   });
 
   it("margins the user gave are as many of its units over a turn and a crop", () => {
@@ -334,19 +384,37 @@ describe("a frame around a camera", () => {
   ])("%s keeps its margins, which are lengths", (_what, make) => {
     const doc = make();
     const cut = setGeometry(doc, { ...photoOf(doc).geometry, crop: CROPS[1] });
-    expect(withCameraPad(cut, doc)).toBe(cut);
+    expect(withCameraPad(cut, doc, CANON)).toBe(cut);
   });
 
   it("margins that are others on the same geometry are the user's", () => {
     const doc = of("camera-screen");
     const other = patchBoard(doc, { size: { ...boardOf(doc).size, pad: { ...padOf(doc), bottom: 0.4 } } });
-    expect(withCameraPad(other, doc, doc)).toBe(other);
+    expect(withCameraPad(other, doc, { ...CANON, head: doc })).toBe(other);
   });
 
   it("is as if there was no step yet, without one", () => {
     const doc = of("camera-screen");
     const cut = setGeometry(doc, { ...photoOf(doc).geometry, crop: CROPS[1] });
-    closePads(padOf(withCameraPad(cut, doc)), padOf(withCameraPad(cut, doc, doc)), 12);
+    closePads(padOf(withCameraPad(cut, doc, CANON)), padOf(withCameraPad(cut, doc, { ...CANON, head: doc })), 12);
+  });
+
+  // One stored by a version of the app that had it: what is drawn is the photo's own.
+  describe("whose camera the app has no more", () => {
+    const gone = (doc) => deepFreeze(setNodeFields(doc, "frame", { params: { ...frameOf(doc).params, mockup: { ...mockupOf(doc), id: "gone-camera" } } }));
+    const cut = (doc) => withCameraPad(setGeometry(doc, { ...photoOf(doc).geometry, crop: CROPS[1] }), doc, CANON);
+
+    it("keeps its margins where nothing that is drawn is another", () => {
+      const doc = gone(of("camera-screen"));
+      sound(doc);
+      expect(padOf(setMockup(doc, { exposure: 10 }, CANON))).toBe(padOf(doc));
+    });
+
+    it("has them as many units of the one that is drawn on a crop", () => {
+      const doc = of("camera-screen");
+      expect(padOf(cut(doc))).not.toEqual(padOf(doc));
+      closePads(padOf(cut(gone(doc))), padOf(cut(doc)));
+    });
   });
 
   describe("setMockup", () => {
@@ -372,10 +440,12 @@ describe("a frame around a camera", () => {
       expect(padOf(out)).toBe(padOf(doc));
     });
 
-    it("keeps the rest of the spec and what is changed of the elements", () => {
-      const doc = deepFreeze(setOverride(of("camera-screen"), "model", { fontSize: 90 }));
+    it("keeps the rest of the spec, what else the instance has of its template and what is changed of the elements", () => {
+      const changed = setOverride(of("camera-screen"), "model", { fontSize: 90 });
+      const doc = deepFreeze(setNodeFields(changed, "frame", { params: { ...frameOf(changed).params, later: 1 } }));
       const out = set(doc, { reflection: true });
       expect(mockupOf(out)).toEqual({ ...mockupOf(doc), reflection: true });
+      expect(frameOf(out).params.later).toBe(1);
       expect(frameOf(out).overrides).toBe(frameOf(doc).overrides);
     });
 
@@ -442,6 +512,10 @@ describe("what is the user's own on the artboard", () => {
     ["what is no id", text("constructor")],
   ])("addPlaced takes no node with %s", (_what, node) => {
     expect(() => addPlaced(withOwn(of("bar-id"), "a"), node)).toThrow(RangeError);
+  });
+
+  it.each([["frame"], ["frame/model"]])("addPlaced takes no node with what a template's are called, with no template on (%s)", (id) => {
+    expect(() => addPlaced(bare(), text(id))).toThrow(RangeError);
   });
 
   it("replaceOnBoard puts another in its place", () => {

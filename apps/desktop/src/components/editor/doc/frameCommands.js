@@ -26,6 +26,10 @@ export function componentOf(doc, frame = frameOf(doc)) {
 
 const isPlaced = ({ type, place }) => !!place && type !== "instance";
 
+// What the template's instance and its elements are called ("frame/model"): theirs
+// alone, whether a template is on or not yet.
+const isFramesId = (id) => id === FRAME_ID || id.startsWith(`${FRAME_ID}/`);
+
 /** What the user put on the artboard, in the order it is drawn. */
 export const placedOf = (doc) => boardOf(doc).children.filter(isPlaced);
 
@@ -83,10 +87,13 @@ function keptUnder(component, before, key, now) {
   return said !== undefined && valueEquals(said, now) ? null : now;
 }
 
-// A colour without a mode is a solid one, and none is white.
+// A colour without a mode is a solid one, and none is white. One with a mode is kept
+// whole: the frame panel keeps a gradient and a blur in a solid one, for when it is
+// switched back. A copy, so the template's own stays as it is.
 function fillOfTemplate(bg) {
-  if (!bg?.mode || bg.mode === "solid") return fillFromLegacy({ color: bg?.color || "#ffffff" });
-  return fillFromLegacy(bg.gradient ? { ...bg, gradient: JSON.parse(JSON.stringify(bg.gradient)) } : bg);
+  if (!bg?.mode) return fillFromLegacy({ color: bg?.color || "#ffffff" });
+  const own = JSON.parse(JSON.stringify(bg));
+  return fillFromLegacy(own.mode === "solid" ? { ...own, color: own.color || "#ffffff" } : own);
 }
 
 /**
@@ -100,6 +107,9 @@ export function applyTemplate(doc, component, { exif } = {}) {
   const { children, size } = boardOf(doc);
   const photo = photoOf(doc);
   const old = frameOf(doc);
+  let isClash = false;
+  walkNodes(doc, (node) => { isClash ||= node !== old && isFramesId(node.id); });
+  if (isClash) throw new RangeError(`Not an id of its own: ${FRAME_ID}`);
   const before = componentOf(doc);
   const canvas = component.def.canvas ?? {};
   const mockup = settledMockup(doc, canvas.mockup, exif);
@@ -154,7 +164,9 @@ export function setMockup(doc, patch, { exif } = {}) {
   if (!before) return doc;
   const mockup = settledMockup(doc, { ...before, ...patch }, exif) ?? before;
   const component = componentOf(doc);
-  const k = unitOf(doc, component, mockup) / unitOf(doc, component, before);
+  // The one that was drawn, which a stored camera the app has no more is not.
+  const was = settledMockup(doc, before, exif) ?? before;
+  const k = unitOf(doc, component, mockup) / unitOf(doc, component, was);
   return setNodeFields(withPad(doc, scaledBy(boardOf(doc).size.pad, k)), frame.id, { params: { ...frame.params, mockup } });
 }
 
@@ -172,15 +184,17 @@ function withPad(doc, pad) {
  * which grow with the unit, are on the photo.
  * @param {object} out   the document with its new geometry
  * @param {object} doc   it, before
- * @param {object} head  the document of the history's current step. Margins that are that
- *   one's, seen on this crop, are worked out from that one's again: a crop that comes back
- *   has them as they were
+ * @param {object} options
+ *   head: the document of the history's current step. Margins that are that one's, seen
+ *     on this crop, are worked out from that one's again: a crop that comes back has them
+ *     as they were
+ *   exif: the photo's, for the camera that is drawn on each geometry, as the layout has it
  */
-export function withCameraPad(out, doc, head = null) {
+export function withCameraPad(out, doc, { head = null, exif } = {}) {
   const frame = frameOf(out);
   const mockup = frame?.params.mockup;
   if (!mockup || photoOf(out).geometry === photoOf(doc).geometry) return out;
-  const unitIn = (at) => unitOf(at, componentOf(out, frame), mockup);
+  const unitIn = (at) => unitOf(at, componentOf(out, frame), settledMockup(at, mockup, exif) ?? mockup);
   const padOf = (at) => boardOf(at).size.pad;
   const padFrom = (from, to) => scaledBy(padOf(from), unitIn(to) / unitIn(from));
   const isHeads = head && nearPads(padOf(doc), padFrom(head, doc));
@@ -213,7 +227,7 @@ const PLACEABLE = ["image", "text"];
 /** Puts a node on the artboard, over the others. */
 export function addPlaced(doc, node) {
   if (!PLACEABLE.includes(node.type) || !node.place) throw new RangeError(`Not a node to put on the artboard: ${node.type}`);
-  if (!isSoundId(node.id) || isTaken(doc, node.id)) throw new RangeError(`Not an id of its own: ${node.id}`);
+  if (!isSoundId(node.id) || isFramesId(node.id) || isTaken(doc, node.id)) throw new RangeError(`Not an id of its own: ${node.id}`);
   return setBoardChildren(doc, [...boardOf(doc).children, node]);
 }
 
