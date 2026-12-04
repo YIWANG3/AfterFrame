@@ -16,6 +16,7 @@
 // (`popover`, `overlayPopover`) are compared with the overlays themselves.
 export const Z = {
   dropdown: 100, //        toolbar menus, sort dropdown, a collage cell's menu
+  drawer: 200, //          the sidebar on a small screen (index.css, .compact-menu and around), over the gallery's toolbar
   designSystem: 9000, //   the dev-only design system panel (its launcher sits one rung below)
   lightbox: 10050,
   editor: 10100, //        editor / full-screen work surfaces

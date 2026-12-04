@@ -97,6 +97,7 @@ function createDragPreview(sourceElement, count) {
 const GalleryCard = memo(function GalleryCard({
   item,
   selected,
+  draggable = true,
   onSelect,
   onOpen,
   onContextMenu,
@@ -155,6 +156,11 @@ const GalleryCard = memo(function GalleryCard({
       onDoubleClick={() => onOpen?.(item.asset_id)}
       onContextMenu={(event) => onContextMenu(event, item)}
       onDragStart={(event) => {
+        // The picture in it is one a finger can pick up too.
+        if (!draggable) {
+          event.preventDefault();
+          return;
+        }
         const payload = onPrepareDragSelection?.(item.asset_id) || {
           assetIds: [item.asset_id],
           imagePaths: [item.image_path],
@@ -214,7 +220,7 @@ const GalleryCard = memo(function GalleryCard({
       data-asset-type={item.asset_type}
       data-image-path={item.image_path}
       data-flag={item.app_flag === 1 ? "pick" : item.app_flag === -1 ? "reject" : "none"}
-      draggable
+      draggable={draggable}
       className="group absolute text-left"
       style={{
         width: `${width}px`,

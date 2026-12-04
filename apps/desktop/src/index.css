@@ -1003,3 +1003,62 @@ html.platform-win32 .noise-overlay > .grid > aside.border-r { padding-top: 12px;
 /* 全屏覆盖层(灯箱 / 编辑器 / 拼图 / 设置 / 对话框)从标题条下面开始,头部右侧的动作和关闭钮不会被窗口按钮盖住 */
 html.platform-win32 .fixed.inset-0 { top: var(--win-titlebar-h); }
 html.platform-win32 .fixed.inset-0[data-layer="lightbox"] > .flex.shrink-0.items-start { padding-left: 24px; }   /* 灯箱头部:不用给红绿灯让 88px,回到 px-6 */
+
+/* ───────── 小屏(网页版;usePhoneLayout 在 <html> 上标 data-compact / data-touch)─────────
+   一次一栏:图库占满,侧栏是左边的抽屉,检查器不画(详情在灯箱里)。 */
+html[data-compact] .noise-overlay > .grid > aside.border-r {
+  position: fixed; inset: 0 auto 0 0; z-index: 210; width: min(304px, 84vw);
+  background: rgb(var(--chrome-bg)); margin: 0; border-radius: 0 18px 18px 0; clip-path: inset(0 round 0 18px 18px 0);
+  transform: translateX(-100%); visibility: hidden;
+  transition: transform 220ms cubic-bezier(.3, .7, .2, 1), visibility 0s 220ms;
+}
+html[data-compact] .noise-overlay > .grid[data-drawer="open"] > aside.border-r { transform: none; visibility: visible; transition-delay: 0s; }
+/* 横着拿的手机放不下整条侧栏 */
+html[data-compact] .noise-overlay > .grid > aside.border-r > nav { overflow-y: auto; overscroll-behavior: contain; }
+.compact-scrim {
+  position: fixed; inset: 0; z-index: 200; background: rgb(0 0 0 / .55); touch-action: none;
+  opacity: 0; visibility: hidden; transition: opacity 220ms ease-out, visibility 0s 220ms;
+}
+[data-drawer="open"] > .compact-scrim { opacity: 1; visibility: visible; transition-delay: 0s; }
+@media (prefers-reduced-motion: reduce) {
+  html[data-compact] .noise-overlay > .grid > aside.border-r, .compact-scrim { transition: none; }
+}
+html[data-compact] .noise-overlay > .grid > section.bg-app { margin: 0; border-radius: 0; }
+html[data-compact] [data-testid="workspace-split"], html[data-compact] [data-testid="workspace-split"]::before { border-radius: 0; }
+/* 打开抽屉的按钮浮在每一页的左上角,工具栏给它让位 */
+.compact-menu {
+  position: absolute; left: 10px; top: 8px; z-index: 60; width: 36px; height: 36px; border-radius: 999px;
+  display: flex; align-items: center; justify-content: center; color: rgb(var(--text-color));
+  background: var(--glass); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+}
+html[data-compact] .app-toolbar { padding: 0 10px 0 48px; }
+html[data-compact] .app-toolbar > .relative:not(.min-w-0) > button { min-width: 30px; }
+html[data-compact] .app-toolbar > .toolbar-modes, html[data-compact] .app-toolbar[data-search-open] > :is(.compact-sort, .compact-add) { display: none; }
+html[data-compact] .discover-navigation { left: 54px; max-width: calc(100% - 64px); }
+html[data-compact] .floating-status-card { max-width: calc(100vw - 32px); }
+
+/* 手指:输入框小于 16px 时 iOS 会自己放大整页;长按不拖照片、不弹系统菜单 */
+/* 两指只放大灯箱里的照片:整页放大后,固定在屏幕上的返回按钮就到了画面外 */
+:where(html[data-touch], html[data-touch] *:not(input)) { touch-action: pan-x pan-y; }
+html[data-touch], html[data-touch] body { overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
+html[data-touch] :is(input:not([type="range"], [type="checkbox"], [type="radio"]), textarea, select, [contenteditable="true"]) { font-size: 16px; }
+html[data-touch] [data-gallery-item], html[data-touch] [data-layer="lightbox"] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+html[data-touch] [data-layer="lightbox"], html[data-touch] [data-lightbox-viewport] { touch-action: none; }
+html[data-touch] [data-layer="lightbox"] > .h-16 { touch-action: pan-x; }
+html[data-touch] .lightbox-info-pane { touch-action: pan-y; }
+html[data-touch] [data-gallery-item] img { -webkit-user-drag: none; }
+/* 灯箱头部左边是返回按钮,它不跟着上下栏一起收起 */
+html[data-touch] .fixed.inset-0[data-layer="lightbox"] > .flex.shrink-0.items-start { padding: 12px 12px 12px 64px; min-height: 64px; }
+html[data-touch] [data-layer="lightbox"] > [data-lightbox-control] button.border { border-color: transparent; background: rgb(0 0 0 / .46); color: rgb(255 255 255 / .9); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+html[data-touch] [data-layer="lightbox"] > [data-lightbox-control] button.border[aria-pressed="true"] { background: rgb(255 255 255 / .22); }
+.lightbox-back { position: absolute; left: 12px; top: 12px; z-index: 25; }
+html[data-touch] .fixed.inset-0[data-layer="lightbox"]::before { height: 112px; }
+/* 窄到照片旁边放不下详情:从底部出来,照片让到它上面 */
+.fixed.inset-0[data-layer="lightbox"][data-lightbox-sheet] > [data-lightbox-viewport] { margin-top: 64px; margin-bottom: 58dvh; }
+.fixed.inset-0[data-layer="lightbox"][data-lightbox-sheet] [data-testid="lightbox-marks"] { display: none; }
+.fixed.inset-0[data-layer="lightbox"][data-lightbox-sheet] > [data-lightbox-control="bottom"] { visibility: hidden; }
+.fixed.inset-0[data-layer="lightbox"] > .lightbox-info-pane[data-sheet] {
+  left: 0; right: 0; top: auto; bottom: 0; height: 58dvh; border-radius: 18px 18px 0 0; padding-top: 26px;
+}
+.lightbox-sheet-grip { position: absolute; inset: 0 0 auto; height: 28px; touch-action: none; }
+.lightbox-sheet-grip::before { content: ""; position: absolute; left: 50%; top: 9px; width: 40px; height: 5px; margin-left: -20px; border-radius: 99px; background: rgb(255 255 255 / .34); }

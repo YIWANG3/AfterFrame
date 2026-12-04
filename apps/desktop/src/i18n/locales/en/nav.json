@@ -37,6 +37,7 @@
     "failed": "Couldn't relink"
   },
   "toolbar": {
+    "closeSearch": "Close search",
     "search": "Search",
     "refresh": "Refresh",
     "filters": "Filters",
@@ -180,6 +181,7 @@
     "dropKeepSubfolders": "Group by Subfolder"
   },
   "sidebar": {
+    "open": "Open sidebar",
     "reorderHint": "Drag to reorder · Option/Alt + ↑/↓",
     "reorderNeedsCustom": "Choose Custom order to drag collections",
     "reorderNeedsNoSearch": "Clear the search to drag collections",
@@ -521,6 +523,9 @@
     }
   },
   "lightbox": {
+    "back": "Back to the gallery",
+    "editOnComputer": "Edit on a computer",
+    "closeInfo": "Close info",
     "pinControls": "Pin preview controls",
     "unpinControls": "Unpin preview controls",
     "previous": "Previous item",
