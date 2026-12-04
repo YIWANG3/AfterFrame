@@ -234,6 +234,17 @@ describe("layoutOf", () => {
     for (let i = 0; i < 5; i += 1) docs.forEach((doc) => edit.board.read({ ...doc }));
     expect(edit.layouts).toBe(before);
   });
+
+  it("is the newest again when its document is read again, so what a command makes of it next is not laid out anew", () => {
+    const edit = framed("bar-full");
+    const { doc } = edit;
+    edit.board.read(doc);
+    for (let i = 1; i <= 8; i += 1) edit.board.read(edit.margins({ bottom: 0.1 + i * 0.01 }).doc);
+    edit.board.read(doc);
+    const before = edit.layouts;
+    edit.board.read({ ...doc });
+    expect(edit.layouts).toBe(before);
+  });
 });
 
 // ── Whose a layer is ─────────────────────────────────────────────────────────
