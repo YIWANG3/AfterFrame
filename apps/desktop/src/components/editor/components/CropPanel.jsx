@@ -13,6 +13,9 @@ import { MAX_IMAGE_ZOOM } from "../imageMath";
 import FooterButton from "./FooterButton";
 import { SliderRow } from "../../../ui";
 
+// The turns and the mirrors: each press does it once more, so none of them is "on".
+const ACTION_BUTTON = "flex items-center justify-center gap-2 rounded-md bg-app px-3 py-2 text-[11px] text-muted transition-colors hover:bg-hover hover:text-text";
+
 function getAspectPreviewBox(aspectKey) {
   const aspect = getAspectRatio(aspectKey, 1);
   if (!aspect) {
@@ -59,7 +62,7 @@ export function AspectButton({ preset, active, onClick }) {
 export default function CropPanel({
   t,
   aspectKey, onCommitAspect,
-  quarterTurns, flipX, flipY, onCommitTransform,
+  onTurn, onMirror,
   imageZoom, minZoom, onZoomChange, onZoomCommit,
   onReset, canReset,
   onUndo, canUndo,
@@ -88,38 +91,32 @@ export default function CropPanel({
           <div className="mt-3 grid grid-cols-2 gap-1.5">
             <button
               type="button"
-              className="flex items-center justify-center gap-2 rounded-md bg-app px-3 py-2 text-[11px] text-muted transition-colors hover:bg-hover hover:text-text"
-              onClick={() => onCommitTransform({ quarterTurns: ((quarterTurns - 1) % 4 + 4) % 4, freeAngle: 0 })}
+              className={ACTION_BUTTON}
+              onClick={() => onTurn(-1)}
             >
               <RotateCcw className="h-3.5 w-3.5" />
               {t("overlay.rotateLeft")}
             </button>
             <button
               type="button"
-              className="flex items-center justify-center gap-2 rounded-md bg-app px-3 py-2 text-[11px] text-muted transition-colors hover:bg-hover hover:text-text"
-              onClick={() => onCommitTransform({ quarterTurns: (quarterTurns + 1) % 4, freeAngle: 0 })}
+              className={ACTION_BUTTON}
+              onClick={() => onTurn(1)}
             >
               <RotateCw className="h-3.5 w-3.5" />
               {t("overlay.rotateRight")}
             </button>
             <button
               type="button"
-              className={[
-                "flex items-center justify-center gap-2 rounded-md px-3 py-2 text-[11px] transition-colors",
-                flipX ? "bg-selected text-accent" : "bg-app text-muted hover:bg-hover hover:text-text",
-              ].join(" ")}
-              onClick={() => onCommitTransform({ flipX: !flipX })}
+              className={ACTION_BUTTON}
+              onClick={() => onMirror("h")}
             >
               <FlipHorizontal2 className="h-3.5 w-3.5" />
               {t("overlay.flipH")}
             </button>
             <button
               type="button"
-              className={[
-                "flex items-center justify-center gap-2 rounded-md px-3 py-2 text-[11px] transition-colors",
-                flipY ? "bg-selected text-accent" : "bg-app text-muted hover:bg-hover hover:text-text",
-              ].join(" ")}
-              onClick={() => onCommitTransform({ flipY: !flipY })}
+              className={ACTION_BUTTON}
+              onClick={() => onMirror("v")}
             >
               <FlipVertical2 className="h-3.5 w-3.5" />
               {t("overlay.flipV")}

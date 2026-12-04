@@ -461,7 +461,7 @@ async function closeApp(app, userDataDir) {
 // slow runner a spec that calls setTool right after it hits
 // `__afterframeTest.setTool is not a function` (CI, 2026-09-16). Waits for the
 // merged backdoor; pass { preview: true } to also wait until the editor is
-// ready to edit (getEditReady): preview decoded (commitTransform is a no-op
+// ready to edit (getEditReady): preview decoded (commitTurn is a no-op
 // while the image is still decoding) AND the initial snapshot recorded (an
 // edit made before it lands cannot be undone — history index 0). Transform /
 // layer specs need it, and so does one that detects subjects (it looks at the

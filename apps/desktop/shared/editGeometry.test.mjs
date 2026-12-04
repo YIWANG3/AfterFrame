@@ -403,7 +403,19 @@ test("a legacy state without a crop is the whole photo", () => {
   assert.deepEqual(geometryFromLegacy({ cropRect: { x: 1, y: 1, width: 9, height: 9 } }), whole);
   // The save options' name for the box.
   assert.deepEqual(geometryFromLegacy({ crop: { x: 0, y: 0.5, width: 1, height: 0.5 } }).crop, { cx: 0.5, cy: 0.75, w: 1, h: 0.5 });
-  assert.equal(legacyFromGeometry(geometry({ aspect: "custom", customAspect: { w: 1, h: 2.35 } })).aspectKey, "free");
+});
+
+test("a ratio of its own goes there and back, and is none without the pair", () => {
+  const custom = { aspect: "custom", customAspect: { w: 1, h: 2.35 } };
+  const read = legacyFromGeometry(geometry(custom));
+  assert.deepEqual({ aspect: read.aspectKey, customAspect: read.customAspect }, custom);
+  assert.deepEqual(geometryFromLegacy(read), geometry(custom));
+  assert.equal(legacyFromGeometry(geometry({ aspect: "1:1" })).customAspect, null);
+  for (const given of [{ aspectKey: "custom" }, { aspectKey: "custom", customAspect: null }, {}]) {
+    assert.deepEqual(geometryFromLegacy(given), geometry());
+  }
+  // A pair that was left behind says nothing of another ratio.
+  assert.deepEqual(geometryFromLegacy({ aspectKey: "1:1", customAspect: custom.customAspect }), geometry({ aspect: "1:1" }));
 });
 
 test("a crop by its centre is taken as it is, to the bit", () => {

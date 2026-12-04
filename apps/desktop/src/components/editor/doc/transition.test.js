@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createTextLayer, deepFreeze, docEquals, validateDoc, valueEquals } from "../../../../shared/editDocument.mjs";
-import { geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { d4FromLegacy, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { BASE_STATE, cloneState } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { createBlobStore } from "./blobStore";
@@ -120,7 +120,6 @@ describe("reading", () => {
     const { T, doc } = open({ state: { ...everything, ...GEOMETRIES.straightened }, layers });
     expect(T.layers(doc)).toBe(T.layers(doc));
     expect(T.state(doc)).toBe(T.state(doc));
-    expect(T.state(doc, { quarterTurns: 0, flipX: false, flipY: false })).toBe(T.state(doc));
   });
 
   it("has today's order, the frame's layers among the others", () => {
@@ -156,19 +155,26 @@ describe("reading", () => {
     expect(T.layers(turned)[1]).toBe(before[1]);
   });
 
-  it("the turns a photo came to its orientation by, while it has that", () => {
-    const { T, doc } = open({ state: { flipY: true } });
-    const turnsOf = ({ quarterTurns, flipX, flipY }) => ({ quarterTurns, flipX, flipY });
-    // The geometry alone has one way of saying it.
-    expect(turnsOf(T.state(doc))).toEqual({ quarterTurns: 2, flipX: true, flipY: false });
-    const turns = { quarterTurns: 0, flipX: false, flipY: true };
-    // And nothing else of what is given.
-    expect(T.state(doc, { ...turns, freeAngle: 9 })).toEqual({ ...T.state(doc), ...turns });
-    expect(T.state(doc, { ...turns, freeAngle: 9 })).toBe(T.state(doc, turns));
-    expect(turnsOf(T.state(doc, { ...turns, quarterTurns: 4 }))).toEqual({ ...turns, quarterTurns: 4 });
-    for (const others of [{ flipX: true }, { quarterTurns: 1 }]) {
-      expect(turnsOf(T.state(doc, { ...turns, ...others }))).toEqual({ quarterTurns: 2, flipX: true, flipY: false });
+  it("an orientation has one way of being said, whichever turns and mirrors it was made by", () => {
+    const turnsIn = ({ quarterTurns, flipX, flipY }) => ({ quarterTurns, flipX, flipY });
+    const read = new Set();
+    for (const quarterTurns of [0, 1, 2, 3]) {
+      for (const [flipX, flipY] of [[false, false], [true, false], [false, true], [true, true]]) {
+        const { T, doc } = open({ state: { quarterTurns, flipX, flipY } });
+        const state = turnsIn(T.state(doc));
+        expect(state.flipY).toBe(false);
+        expect(d4FromLegacy(state)).toEqual(d4FromLegacy({ quarterTurns, flipX, flipY }));
+        read.add(JSON.stringify(state));
+      }
     }
+    expect(read.size).toBe(8);
+  });
+
+  it("a ratio of its own", () => {
+    const custom = { aspectKey: "custom", customAspect: { w: 1, h: 2.35 } };
+    const { T, doc } = open({ state: { ...GEOMETRIES.straightened, ...custom } });
+    expect(T.state(doc)).toMatchObject(custom);
+    expect(photoOf(doc).geometry).toMatchObject({ aspect: "custom", customAspect: custom.customAspect });
   });
 });
 
@@ -697,7 +703,7 @@ describe("writing the state", () => {
     const given = change(before);
     const out = T.writeState(doc, given);
     expect(T.writeState(doc, given, doc)).toEqual(out);
-    expect(T.state(out, given)).toEqual(given);
+    expect(T.state(out)).toEqual(given);
     expect(changedKeys(photoOf(doc), photoOf(out))).toEqual(ofPhoto);
     expect(changedKeys(boardOf(doc), boardOf(out))).toEqual(ofBoard);
     // The parts that are not another one are the same objects, and so are the layers.

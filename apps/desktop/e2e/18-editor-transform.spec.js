@@ -206,6 +206,32 @@ test.describe("Golden: crop + transform", () => {
     await expect.poll(async () => (await state(window)).flipX).toBe(before);
   });
 
+  // It was of the photo before its turns once: of a turned one Flip H was top to bottom.
+  test("flip H of a turned photo → mirrored left to right, as it is seen; the button is not lit", async () => {
+    const before = await state(window);
+    const turnButton = window.getByRole("button", { name: /90° R/ });
+    await turnButton.click();
+    await expect.poll(async () => (await state(window)).quarterTurns).toBe(1);
+    await window.getByRole("button", { name: /Flip H/i }).click();
+    await expect.poll(async () => (await state(window)).flipX).toBe(true);
+    await expect(window.getByRole("button", { name: /Flip H/i })).toHaveAttribute("class", await turnButton.getAttribute("class"));
+
+    await save(window, out("turned-flip.jpg"));
+    // Small, for the rounding of two JPEGs not to say anything.
+    const pixels = (picture) => sharp(picture).removeAlpha().resize(24, 32, { fit: "fill" }).raw().toBuffer();
+    const turned = await sharp(await ensureFixture()).rotate(90).png().toBuffer();
+    const [saved, mirrored] = await Promise.all([pixels(out("turned-flip.jpg")), pixels(await sharp(turned).flop().png().toBuffer())]);
+    const furthest = saved.reduce((most, value, i) => Math.max(most, Math.abs(value - mirrored[i])), 0);
+    expect(furthest).toBeLessThan(12);
+
+    await window.evaluate(() => window.__afterframeTest.undo());
+    await window.evaluate(() => window.__afterframeTest.undo());
+    await expect.poll(async () => {
+      const s = await state(window);
+      return [s.quarterTurns, s.flipX, s.historyIndex];
+    }).toEqual([0, before.flipX, before.historyIndex]);
+  });
+
   test("aspect 1:1 → cropped output is square", async () => {
     await thenSave(window, ["setAspect", "1:1"], out("square.jpg"));
     expect((await state(window)).aspectKey).toBe("1:1");

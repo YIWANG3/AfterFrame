@@ -11,8 +11,7 @@
 // to the bit, in every window. `preview` is the turned photo's { width, height }.
 
 import {
-  constrainCrop, d4Compose, d4Dims, d4FromLegacy, d4Invert, d4MapNorm, d4SwapsAxes,
-  geometryFromLegacy, legacyFromGeometry, turnGeometry,
+  constrainCrop, d4Dims, d4FromLegacy, d4SwapsAxes,
 } from "../../../../shared/editGeometry.mjs";
 import { clamp } from "../../../utils/math";
 import { createCenteredCrop, getAspectRatio, MAX_FREE_ANGLE, MIN_CROP_SIZE, MIN_FREE_ANGLE, symmetricResize } from "../cropMath";
@@ -128,9 +127,9 @@ export function panCrop(start, dx, dy, preview, { fitScale }) {
 // A handle ("n", "se", …) pulled to `point`. The box grows about the middle of the
 // stage, the photo going with it so that the opposite edge stays where it is on it,
 // and zoomed in when it does not fill the box any more.
-export function resizeCrop(start, handle, point, aspectKey, preview, placement) {
+export function resizeCrop(start, handle, point, { aspectKey, customAspect }, preview, placement) {
   const { cropRect } = screenCrop(start, preview, placement);
-  const rect = symmetricResize(cropRect, handle, point, getAspectRatio(aspectKey, cropRect.width / cropRect.height));
+  const rect = symmetricResize(cropRect, handle, point, getAspectRatio(aspectKey, cropRect.width / cropRect.height, customAspect));
   const box = boxAround(HOME, rect.width / placement.fitScale, rect.height / placement.fitScale);
   const px = screenCrop(start, preview, HOME);
   const was = px.cropRect;
@@ -183,25 +182,14 @@ export function wheelZoom({ crop, zoom }, factor, preview, { fitScale }) {
 }
 
 // ── Turns and mirrors ────────────────────────────────────────────────────────
-// Of the editor's state and the crop tool's zoom: { state, zoom } with `patch`
-// applied. `source` is the preview's size as it is not turned.
 
-export function turnedSize(state, source) {
-  const { w, h } = d4Dims(d4FromLegacy(state), source.width, source.height);
+const sizeOf = (orient, source) => {
+  const { w, h } = d4Dims(orient, source.width, source.height);
   return { width: w, height: h };
-}
+};
 
-// The crop put back to a centred one, as large as the photo, and the zoom with it. For
-// a photo that has layers: those do not follow a turn yet (F9, D3), and one over a
-// kept crop could end up outside it and missing from the saved file.
-export function centreTurn({ state }, patch, source) {
-  const next = { ...state, ...patch };
-  const preview = turnedSize(next, source);
-  const box = createCenteredCrop(preview.width, preview.height, getAspectRatio(next.aspectKey, preview.width / preview.height), 0, 0);
-  const crop = cropFromScreen({ cropRect: box, imageZoom: 1, imageOffsetX: 0, imageOffsetY: 0 }, preview, HOME);
-  const to = settle({ crop, zoom: 1, angle: next.freeAngle }, preview);
-  return { state: { ...next, crop: to.crop }, zoom: to.zoom };
-}
+// The preview's size as the state has it turned, of its size as it is not.
+export const turnedSize = (state, source) => sizeOf(d4FromLegacy(state), source);
 
 // How much to scale the workspace (box and photo alike) to show a box that a
 // quarter turn has just laid on its side: down, to keep one that grew past the
@@ -213,36 +201,35 @@ function refitFactor({ width, height }, zoom, viewport) {
   return Math.max(1, Math.min(fit, MIN_CROP_SIZE / Math.min(width, height), MAX_IMAGE_ZOOM / zoom));
 }
 
-// The crop box kept: it goes with the part of the photo under it, and a quarter turn
-// swaps its ratio (3:2 becomes 2:3). What the patch does to the photo, or to the free
-// angle, is its own affair; a box that no longer fits the photo at that angle shrinks
-// about its centre. The zoom stays, unless the turned box has to be refitted to the
-// stage.
-export function keepTurn({ state, zoom }, patch, source, viewport) {
-  const next = { ...state, ...patch };
-  const turn = d4Compose(d4FromLegacy(next), d4Invert(d4FromLegacy(state))); // of what was on screen
-  const swaps = d4SwapsAxes(turn);
-  const preview = turnedSize(next, source);
-  const before = geometryFromLegacy(state);
-  const { w, h } = before.crop;
-  const [cx, cy] = d4MapNorm(turn, before.crop.cx, before.crop.cy);
-  const { crop } = constrainCrop(
-    { angle: next.freeAngle, crop: { cx, cy, w: swaps ? h : w, h: swaps ? w : h } },
-    { w: preview.width, h: preview.height },
-  );
+// What a turn or a mirror of what is on screen comes to: `turned` is turnGeometry's or
+// mirrorGeometry's of `geometry`, whose crop box goes with the part of the photo under
+// it. The zoom stays, unless the box has been laid on its side and has to be refitted
+// to the stage. `source` is the preview's size as it is not turned.
+export function turnEdit({ geometry, zoom }, turned, source, viewport) {
+  const preview = sizeOf(turned.orient, source);
+  // Inside the photo, as every gesture leaves it. What no gesture made need not be.
+  const { crop } = constrainCrop(turned, { w: preview.width, h: preview.height });
   const { cropRect } = screenCrop({ crop, zoom }, preview, getBasePlacement(viewport, preview));
+  const swaps = d4SwapsAxes(turned.orient) !== d4SwapsAxes(geometry.orient);
   const refit = swaps ? refitFactor(cropRect, zoom, viewport) : 1;
   // Multiplied back, the factor up to the largest zoom can be a bit past it.
-  const to = settle({ crop, zoom: Math.min(zoom * refit, MAX_IMAGE_ZOOM), angle: next.freeAngle }, preview);
-  return {
-    state: {
-      ...next,
-      // 2.35:1 on its side is no preset, so that one is freed.
-      aspectKey: swaps ? legacyFromGeometry(turnGeometry(before, 1)).aspectKey : next.aspectKey,
-      crop: to.crop,
-    },
-    zoom: to.zoom,
-  };
+  const to = settle({ crop, zoom: Math.min(zoom * refit, MAX_IMAGE_ZOOM), angle: turned.angle }, preview);
+  return { geometry: to.crop === turned.crop ? turned : { ...turned, crop: to.crop }, zoom: to.zoom };
+}
+
+// The same for a photo that has layers. Those do not follow a turn yet (F9, D3), and
+// one over a kept crop could end up outside it and missing from the saved file. So the
+// crop is put back to a centred one, as large as the photo, and the zoom with it; a
+// turn puts the angle back too, and leaves the ratio alone.
+export function centredTurnEdit(geometry, turned, source) {
+  const mirrored = turned.orient.flop !== geometry.orient.flop;
+  const { angle, aspect, customAspect } = mirrored ? turned : { ...geometry, angle: 0 };
+  const preview = sizeOf(turned.orient, source);
+  const ratio = getAspectRatio(aspect, preview.width / preview.height, customAspect);
+  const box = createCenteredCrop(preview.width, preview.height, ratio, 0, 0);
+  const crop = cropFromScreen({ cropRect: box, imageZoom: 1, imageOffsetX: 0, imageOffsetY: 0 }, preview, HOME);
+  const to = settle({ crop, zoom: 1, angle }, preview);
+  return { geometry: { ...turned, angle, aspect, customAspect, crop: to.crop }, zoom: to.zoom };
 }
 
 // ── Another rendition of the photo ───────────────────────────────────────────

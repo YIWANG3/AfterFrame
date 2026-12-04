@@ -11,7 +11,7 @@
 // head's own again, so that there and back is no step.
 
 import { valueEquals } from "../../../../shared/editDocument.mjs";
-import { d4FromLegacy, geometryFromLegacy, legacyFromGeometry, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { geometryFromLegacy, legacyFromGeometry, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { isFrameLayer } from "../layerStack";
 import { bgEquals, cloneState, cropEquals, lutEquals, mockupEquals, padEquals, photoStyleEquals, scrimEquals } from "../state/editorStateModel";
 import {
@@ -191,26 +191,15 @@ export function createTransition({ s1, blobs }) {
 
   const statesFor = memoizedBy();
 
-  /**
-   * The v1 state.
-   * @param {object|null} turns  the { quarterTurns, flipX, flipY } the photo came to
-   *   its orientation by, if known: the geometry does not say, and the crop panel's
-   *   buttons show it. Left aside where they do not come to it
-   */
-  function state(doc, turns = null) {
+  /** The v1 state. Its turns and mirrors are the orientation's: a mirror left to right,
+   *  then quarter turns. */
+  function state(doc) {
     const { geometry } = photoOf(doc);
     const { canvas, split, lut } = slotsOf(doc);
-    const { normalizedCrop: _box, ...read } = legacyFromGeometry(geometry);
-    if (turns) {
-      const { q, flop } = d4FromLegacy(turns);
-      if (q === geometry.orient.q && flop === geometry.orient.flop) {
-        Object.assign(read, { quarterTurns: turns.quarterTurns, flipX: turns.flipX, flipY: turns.flipY });
-      }
-    }
-    const byTurns = statesFor([geometry, canvas, split, lut], () => new Map());
-    const key = [read.quarterTurns, read.flipX, read.flipY].join();
-    if (!byTurns.has(key)) byTurns.set(key, { ...read, crop: geometry.crop, canvas, split, lut });
-    return byTurns.get(key);
+    return statesFor([geometry, canvas, split, lut], () => {
+      const { normalizedCrop: _box, ...read } = legacyFromGeometry(geometry);
+      return { ...read, crop: geometry.crop, canvas, split, lut };
+    });
   }
 
   // ── Writing ─────────────────────────────────────────────────────────────────

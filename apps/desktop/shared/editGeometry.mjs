@@ -282,22 +282,27 @@ export function geometryFromLegacy(state = {}) {
     orient: d4FromLegacy(state),
     angle: (state.freeAngle || 0) + 0,
     crop: cropFromLegacy(box),
-    aspect: state.aspectKey || "free",
-    customAspect: null,
+    ...aspectFromLegacy(state),
     overflow: false,
     warp: null,
   };
 }
 
-// The other way. Today's state has no custom ratio, so one reads as "free"
-// there; the box itself keeps its shape.
+// "custom" is the ratio of the pair { w, h } that comes with it: without one it is none.
+function aspectFromLegacy({ aspectKey, customAspect }) {
+  if (aspectKey === "custom" && customAspect) return { aspect: "custom", customAspect };
+  return { aspect: aspectKey && aspectKey !== "custom" ? aspectKey : "free", customAspect: null };
+}
+
+// The other way.
 export function legacyFromGeometry(geometry) {
   const { crop } = geometry;
   return {
     ...d4ToLegacy(geometry.orient),
     freeAngle: geometry.angle,
     normalizedCrop: { x: crop.cx - crop.w / 2, y: crop.cy - crop.h / 2, width: crop.w, height: crop.h },
-    aspectKey: geometry.aspect === "custom" ? "free" : geometry.aspect,
+    aspectKey: geometry.aspect,
+    customAspect: geometry.customAspect,
   };
 }
 

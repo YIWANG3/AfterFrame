@@ -5,6 +5,7 @@
 
 import { beforeEach, describe, expect, it } from "vitest";
 import { DEFAULT_FEATHER, deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
+import { d4FromLegacy, d4ToLegacy, mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { boardOf, featherOf, patchPhoto, photoOf } from "./commands";
@@ -174,7 +175,7 @@ describe("another rendition of the photo", () => {
       h.setPhoto({ s1: OTHER_SHAPE });
       expect(h.live).not.toBe(was);
       expect(was.transition.layers(was.doc)).toBe(layers);
-      expect(was.transition.state(was.doc, was.turns)).toBe(state);
+      expect(was.transition.state(was.doc)).toBe(state);
       expect(h.live.transition.layers(h.live.doc)).toBe(h.layers);
     });
 
@@ -256,7 +257,7 @@ describe("what the photo was opened with", () => {
   it("is the state alone, whatever there is", () => {
     h.record({ ...ANGLED, lut: LUT, quarterTurns: 1 });
     h.commitLayers([text("a"), sticker("ink", pixels("ink"))]);
-    const base = { ...BASE_STATE, quarterTurns: 2, flipX: true, flipY: true, aspectKey: "1:1" };
+    const base = { ...BASE_STATE, quarterTurns: 3, flipX: true, aspectKey: "custom", customAspect: { w: 1, h: 2.35 } };
     h.setBaseline(base);
     expect(h.stateOf(h.baseline)).toEqual(base);
     expect(h.layersOf(h.baseline)).toEqual([]);
@@ -576,15 +577,135 @@ describe("the crop tool's zoom", () => {
   });
 });
 
+describe("another geometry as a command", () => {
+  const geometry = () => photoOf(h.live.doc).geometry;
+  const turn = (view) => h.recordGeometry(turnGeometry(geometry(), 1), view);
+  const mirror = (axis, view) => h.recordGeometry(mirrorGeometry(geometry(), axis), view);
+
+  it("is one step, which is undone and done again", () => {
+    h.record({ ...ANGLED, aspectKey: "2.35:1" });
+    const before = [h.live.doc, h.state];
+    turn();
+    expect(h.index).toBe(2);
+    const after = [h.live.doc, h.state];
+    expect(h.state).toMatchObject({ quarterTurns: 1, flipX: false, flipY: false, freeAngle: 7, aspectKey: "custom", customAspect: { w: 1, h: 2.35 } });
+    h.undo();
+    expect([h.live.doc, h.state].every((own, i) => own === before[i])).toBe(true);
+    h.redo();
+    expect([h.live.doc, h.state].every((own, i) => own === after[i])).toBe(true);
+  });
+
+  it("is none where it is the geometry there is", () => {
+    h.record(ANGLED);
+    const { live } = h;
+    h.recordGeometry({ ...geometry(), crop: { ...geometry().crop } });
+    expect([h.live === live, h.index]).toEqual([true, 1]);
+  });
+
+  it("comes back to the first geometry's numbers, each press a step", () => {
+    h.record({ ...ANGLED, aspectKey: "2.35:1" });
+    const first = h.state;
+    for (let i = 0; i < 4; i += 1) turn();
+    expect([h.index, h.state]).toEqual([5, first]);
+    for (const axis of ["h", "v", "v", "h"]) mirror(axis);
+    expect([h.index, h.state]).toEqual([9, first]);
+  });
+
+  // The v1 layers are of the screen, and are not turned here.
+  it("leaves everything else the same objects", () => {
+    h.record({ ...ANGLED, lut: LUT, canvas: { ...BASE_STATE.canvas, aspect: "4:5" }, split: { ...BASE_STATE.split, count: 3 } });
+    h.commitLayers([text("a"), sticker("s", "/s.png"), wash("w"), framed(text("f"))]);
+    const { state, layers } = h;
+    turn();
+    mirror("h");
+    expect(h.layers).toBe(layers);
+    for (const slot of ["canvas", "split", "lut"]) expect(h.state[slot], slot).toBe(state[slot]);
+    expect(h.problems).toEqual([]);
+  });
+
+  it("comes after the run of edits that was waiting, which is a step of its own", () => {
+    h.commitLayers([text("a")]);
+    h.commitLayersCoalesced(withLayer(h.layers, "a", { x: 0.6 }), "a:x");
+    turn();
+    h.setFeather(0.3);
+    mirror("h");
+    const at = () => [h.layers[0].x, h.feather, h.state.quarterTurns, h.state.flipX];
+    expect([h.index, at()]).toEqual([5, [0.6, 0.3, 3, true]]);
+    const back = [1, 2, 3, 4].map(() => {
+      h.undo();
+      return at();
+    });
+    expect(back).toEqual([
+      [0.6, 0.3, 1, false], [0.6, DEFAULT_FEATHER, 1, false], [0.6, DEFAULT_FEATHER, 0, false], [0.3, DEFAULT_FEATHER, 0, false],
+    ]);
+  });
+
+  it("back to the step's geometry is no step, with its nodes", () => {
+    h.commitLayers([text("a"), text("b")]);
+    const { doc } = h.live;
+    h.applyLayers(withLayer(h.layers, "a", { x: 0.9 }));
+    h.apply({ ...h.state, quarterTurns: 3 });
+    h.applyLayers(withLayer(h.layers, "a", { x: 0.3 }));
+    turn();
+    expect(h.index).toBe(1);
+    for (const id of ["a", "b"]) expect(nodeOf(h.live.doc, id)).toBe(nodeOf(doc, id));
+  });
+
+  it("takes the zoom it is seen at with it, and leaves the step before the one it was seen at", () => {
+    h.record(ANGLED, { zoom: 2 });
+    view = { zoom: 5 };
+    turn({ zoom: 3 });
+    expect(view).toEqual({ zoom: 3 });
+    mirror("h");
+    expect(view).toEqual({ zoom: 3 });
+    expect(h.steps.map(({ cropView }) => cropView.zoom)).toEqual([1, 5, 3, 3]);
+    h.undo();
+    h.undo();
+    expect(view).toEqual({ zoom: 5 });
+    h.redo();
+    expect(view).toEqual({ zoom: 3 });
+  });
+});
+
+describe("a ratio of its own", () => {
+  const CUSTOM = { aspectKey: "custom", customAspect: { w: 1, h: 2.35 } };
+  const ratio = (state) => ({ aspectKey: state.aspectKey, customAspect: state.customAspect });
+
+  it.each([
+    ["a LUT", () => h.record({ ...h.state, lut: LUT })],
+    ["a pan", () => h.record({ ...h.state, crop: { ...h.state.crop, cx: 0.45 } })],
+    ["a margin", () => h.record({ ...h.state, canvas: { ...h.state.canvas, pad: { top: 0.1, right: 0, bottom: 0, left: 0 } } })],
+    ["the split's region", () => h.apply({ ...h.state, split: { ...h.state.split, rect: { x: 0, y: 0, width: 0.5, height: 1 }, basis: S1 } })],
+    ["a layer", () => h.commitLayers([text("a")])],
+    ["another rendition of the photo", () => h.setPhoto({ s1: OTHER_SHAPE })],
+    ["its crop carried over to that", () => h.mapHistory((state) => ({ ...state, crop: { ...state.crop, h: 0.4 } }))],
+    ["an undo and a redo", () => { h.record(BASE_STATE); h.undo(); h.redo(); h.undo(); }],
+  ])("is still there after %s", (_what, edit) => {
+    h.record({ ...ANGLED, ...CUSTOM });
+    edit();
+    expect(ratio(h.state)).toEqual(CUSTOM);
+    expect(ratio(h.stateOf(h.steps[1]))).toEqual(CUSTOM);
+    expect(h.problems).toEqual([]);
+  });
+
+  it("is gone with another ratio", () => {
+    h.record({ ...ANGLED, ...CUSTOM });
+    h.record({ ...h.state, aspectKey: "1:1", customAspect: null });
+    expect(ratio(h.state)).toEqual({ aspectKey: "1:1", customAspect: null });
+    h.undo();
+    expect(ratio(h.state)).toEqual(CUSTOM);
+  });
+});
+
 describe("what is made to every step", () => {
-  it("is made to the baseline too, and to the buttons the crop panel shows", () => {
+  it("is made to the baseline too, and to what the crop panel shows", () => {
     h.record(ANGLED, { zoom: 2 });
     h.commitLayers([text("a")]);
     h.undo();
     const { live } = h;
     const layers = structuredClone(h.steps.map(h.layersOf));
-    h.mapHistory((state) => ({ ...state, quarterTurns: 2, flipX: true, flipY: true, aspectKey: "1:1" }));
-    const now = { quarterTurns: 2, flipX: true, flipY: true, aspectKey: "1:1" };
+    const now = { quarterTurns: 3, flipX: true, aspectKey: "custom", customAspect: { w: 1, h: 2.35 } };
+    h.mapHistory((state) => ({ ...state, ...now }));
     expect(h.steps.map(h.stateOf)).toEqual([BASE_STATE, ANGLED, ANGLED].map((state) => ({ ...state, ...now })));
     expect(h.stateOf(h.baseline)).toEqual({ ...BASE_STATE, ...now });
     expect(h.steps.map(h.layersOf)).toEqual(layers);
@@ -702,27 +823,23 @@ describe("what is the same is the same object", () => {
     expect(sets).toEqual([2]);
   });
 
-  // Turned over both ways and round: the same picture, by other buttons.
-  it("but of other turns it is another edit, and a step", () => {
-    const { live } = h;
+  // Turned over both ways and round: the same picture.
+  it("and of turns that come to the same orientation, which is no step", () => {
+    const { live, state } = h;
     h.record({ ...BASE_STATE, quarterTurns: 2, flipX: true, flipY: true });
-    expect(h.live).not.toBe(live);
-    expect(docEquals(h.live.doc, live.doc)).toBe(true);
-    expect(h.index).toBe(1);
-    expect(h.state).toEqual({ ...BASE_STATE, quarterTurns: 2, flipX: true, flipY: true });
-    h.undo();
-    expect(h.state).toEqual(BASE_STATE);
-    h.redo();
-    expect(h.state.quarterTurns).toBe(2);
+    expect(h.live).toBe(live);
+    expect(h.state).toBe(state);
+    expect(h.index).toBe(0);
   });
 
-  it("and each of them is read as it was given, whatever there was before", () => {
-    const all = [0, 1, 2, 3].flatMap((quarterTurns) => [false, true].flatMap((flipX) => [false, true].map((flipY) => ({ ...BASE_STATE, quarterTurns, flipX, flipY }))));
+  it("and each orientation is read in one way, whatever there was before", () => {
+    const all = [0, 1, 2, 3].flatMap((quarterTurns) => [false, true].flatMap((flipX) => [false, true].map((flipY) => ({ quarterTurns, flipX, flipY }))));
     for (const from of all) {
       for (const to of all) {
-        h.apply(from);
-        h.record(to);
-        expect(h.state).toEqual(to);
+        h.apply({ ...BASE_STATE, ...from });
+        h.record({ ...BASE_STATE, ...to });
+        expect(h.state).toEqual({ ...BASE_STATE, ...d4ToLegacy(d4FromLegacy(to)) });
+        expect(h.state.flipY).toBe(false);
       }
     }
   });

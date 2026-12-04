@@ -6,6 +6,7 @@ import { act, StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_FEATHER, valueEquals } from "../../../../shared/editDocument.mjs";
+import { geometryFromLegacy, mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { featherOf, photoOf } from "../doc/commands";
 import { legacyHistory } from "../doc/legacyHistory.reference";
 import { createDefaultLayer, createStickerLayer } from "../textState";
@@ -50,9 +51,9 @@ function mount(strict = false) {
 }
 
 // A step, as the tools' state, layers and softness.
-function readOf({ doc, turns }) {
+function readOf({ doc }) {
   const { transition } = editor.editRef.current;
-  return { state: transition.state(doc, turns), layers: transition.layers(doc), feather: featherOf(doc) };
+  return { state: transition.state(doc), layers: transition.layers(doc), feather: featherOf(doc) };
 }
 
 // The photo in each of its renditions: of one shape, nearly, and not at all.
@@ -100,7 +101,7 @@ function editsFrom({ random, pick }) {
     () => ({ ...now, quarterTurns: (now.quarterTurns + 1) % 4 }),
     () => ({ ...now, flipX: !now.flipX }),
     () => ({ ...now, flipY: !now.flipY, quarterTurns: (now.quarterTurns + 2) % 4, flipX: !now.flipX }), // the same on screen
-    () => ({ ...now, aspectKey: pick(["free", "1:1", "3:2"]) }),
+    () => ({ ...now, aspectKey: pick(["free", "1:1", "2.35:1"]), customAspect: null }),
     () => ({ ...now, canvas: { ...now.canvas, aspect: pick([null, "4:5"]), pad: { ...now.canvas.pad, top: pick([0, 0.1]) } } }),
     () => ({ ...now, lut: pick([null, { id: "L", name: "L", strength: 0.5 }]) }),
     () => ({ ...now, split: { ...now.split, auto: pick([true, false]), rect: { x: pick([0, 0.2]), y: 0, width: 0.5, height: 1 } } }),
@@ -135,6 +136,13 @@ function operations(chance, model) {
       const next = edits.state(model.state);
       const view = { zoom: edits.zoom(), stash: pick([true, false]) };
       both((h) => h.apply(next, view));
+    },
+    // A button of the crop panel's, which makes it of the geometry there is.
+    turned() {
+      const turn = pick([(from) => turnGeometry(from, 1), (from) => turnGeometry(from, -1), (from) => mirrorGeometry(from, "h"), (from) => mirrorGeometry(from, "v")]);
+      const view = edits.view();
+      model.recordGeometry(turn(geometryFromLegacy(model.state)), view);
+      act(() => editor.recordGeometry(turn(editor.geometryRef.current), view));
     },
     zoomed() {
       const zoom = edits.zoom();
@@ -203,7 +211,7 @@ function operations(chance, model) {
 
 const USUAL = [
   "record", "record", "commitLayers", "commitLayers", "coalesced", "coalesced", "softened", "live", "liveLayers", "recordStale",
-  "dragged", "zoomed", "commitCurrent", "undo", "undo", "redo", "wait", "flush", "burst", "cleared",
+  "dragged", "turned", "zoomed", "commitCurrent", "undo", "undo", "redo", "wait", "flush", "burst", "cleared",
 ];
 
 function expectSame(model, at) {
@@ -216,6 +224,7 @@ function expectSame(model, at) {
   if (historyIndex !== model.index || history !== historyRef.current) fail("rendered position");
   for (const layers of [layersRef.current, editor.layers]) if (!valueEquals(layers, model.layers)) fail("layers");
   for (const state of [editorStateRef.current, editor.editorState]) if (!valueEquals(state, model.state)) fail("state");
+  if (!valueEquals(editor.geometryRef.current, geometryFromLegacy(model.state))) fail("geometry");
   for (const feather of [editor.depthFeatherRef.current, editor.depthFeather]) if (feather !== model.feather) fail("softness", `${feather}, expected ${model.feather}`);
   for (const { zoom } of [cropViewRef.current, cropView]) if (zoom !== model.zoom) fail("zoom", `${zoom}, expected ${model.zoom}`);
 }
@@ -463,12 +472,13 @@ for (const strict of [false, true]) {
         expect(editor.layersRef.current).toEqual(TEXT);
         expect([editor.historyIndexRef.current, editor.historyRef.current.length]).toEqual([2, 3]);
         expect(editor.editRef.current).not.toBe(before.edit);
+        expect(editor.geometryRef.current).toBe(photoOf(editor.editRef.current.doc).geometry);
         expect([editor.editorState, editor.layers, editor.historyIndex]).toEqual([BASE_STATE, [], 0]);
       });
       expect([editor.editorState, editor.layers, editor.historyIndex]).toEqual([ANGLED, TEXT, 2]);
       expect(editor.history).toBe(editor.historyRef.current);
       expect(editor.edit).toBe(editor.editRef.current);
-      expect(refs).toHaveLength(8);
+      expect(refs).toHaveLength(9);
       for (const key of refs) expect(editor[key]).toBe(before[key]);
     });
 

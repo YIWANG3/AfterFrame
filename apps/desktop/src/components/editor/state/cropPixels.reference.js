@@ -110,7 +110,7 @@ export function transformCrop(state, patch, sourceSize, viewportSize) {
   const height = box.height * k;
   return clampImagePlacement({
     ...next,
-    // 2.35:1 on its side is no preset, so that one is freed.
+    // 2.35:1 on its side is no preset but a ratio of its own.
     aspectKey: swaps ? legacyFromGeometry(turnGeometry(before, 1)).aspectKey : next.aspectKey,
     imageZoom: next.imageZoom * k,
     imageOffsetX: (0.5 - crop.cx) * photo.width * k,

@@ -362,7 +362,7 @@ test.describe("Edited", () => {
       await step(() => window.getByRole("button", { name }).click());
       await says(is);
     }
-    expect(await rendered()).toMatchObject({ historyIndex: 4, historyLength: 5, flipX: true, flipY: true });
+    expect(await rendered()).toMatchObject({ historyIndex: 4, historyLength: 5, quarterTurns: 0, flipX: false, flipY: false });
     await hook("undo");
     await says(true);
     await hook("redo");

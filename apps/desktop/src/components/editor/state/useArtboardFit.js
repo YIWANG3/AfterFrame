@@ -4,7 +4,7 @@
 
 import { useLayoutEffect, useState } from "react";
 
-export function useArtboardFit({ kind, hasPicture, viewportSize, rotation, editorState, editorStateRef, fit }) {
+export function useArtboardFit({ kind, hasPicture, viewportSize, turned, editorState, editorStateRef, fit }) {
   // Another tool's kind of view, and the picture come back (a RAW's other rendering).
   // While rendering: the artboard is drawn in effects that run before this component's,
   // and the size the view left behind gives it can be many times the stage's.
@@ -15,12 +15,12 @@ export function useArtboardFit({ kind, hasPicture, viewportSize, rotation, edito
     fit(editorState);
   }
 
-  // The stage made another size (a window resize) or the photo turned under it (review
+  // The stage made another size (a window resize) or the photo laid on its side (review
   // F5). Before the paint: the picture is in its new place already, and would be seen
   // there moved and scaled as for the old one. After useCarriedCrop's effect, whose crop
   // it goes by when the picture comes back.
   useLayoutEffect(() => {
     fit(editorStateRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewportSize.width, viewportSize.height, rotation, hasPicture]);
+  }, [viewportSize.width, viewportSize.height, turned, hasPicture]);
 }

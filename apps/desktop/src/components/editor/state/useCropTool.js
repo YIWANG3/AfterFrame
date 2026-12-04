@@ -10,7 +10,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getBasePlacement } from "../imageMath";
 import {
-  aspectCrop, centreTurn, editOf, keepTurn, panCrop, resizeCrop, straighten, turnedSize, zoomCrop,
+  aspectCrop, centredTurnEdit, editOf, panCrop, resizeCrop, straighten, turnEdit, turnedSize, zoomCrop,
 } from "./cropGestures";
 import { cloneState, stateEquals } from "./editorStateModel";
 import { useViewportWheel } from "./useViewportWheel";
@@ -18,7 +18,7 @@ import { useViewportWheel } from "./useViewportWheel";
 export function useCropTool({
   open, previewSource, transformedPreview, viewportSize, placement,
   viewportRef, editorStateRef, cropViewRef, setCropView, pointFromClient,
-  apply, record, commitCurrent, layersRef, view,
+  apply, record, recordGeometry, commitCurrent, geometryRef, layersRef, view,
 }) {
   const pointerStateRef = useRef(null);
   const angleDragStartRef = useRef(null);
@@ -30,19 +30,21 @@ export function useCropTool({
 
   function commitAspect(aspectKey) {
     if (!transformedPreview || !placement) return;
-    put(record, { ...editorStateRef.current, aspectKey }, aspectCrop(currentEdit(), aspectKey, transformedPreview));
+    put(record, { ...editorStateRef.current, aspectKey, customAspect: null }, aspectCrop(currentEdit(), aspectKey, transformedPreview));
   }
 
-  function commitTransform(patch) {
+  // `change`: the geometry → the turned or mirrored one. Of the edit there is when the
+  // button is pressed, not of the one that is rendered: two presses are two turns.
+  function commitTurn(change) {
     if (!previewSource) return;
     flushWheelCommit(); // a pending wheel pan, which the turn keeps, is its own step (F8)
-    // Layers do not follow a turn yet, so with any on the photo the crop is put
-    // back to a centred one (centreTurn says why); without, it is kept.
-    const turned = layersRef.current.length ? centreTurn : keepTurn;
-    const { state, zoom } = turned(
-      { state: editorStateRef.current, zoom: cropViewRef.current.zoom }, patch, previewSource, viewportSize,
-    );
-    record(state, { zoom });
+    const geometry = geometryRef.current;
+    const turned = change(geometry);
+    // Layers do not follow a turn yet (centredTurnEdit).
+    const to = layersRef.current.length
+      ? centredTurnEdit(geometry, turned, previewSource)
+      : turnEdit({ geometry, zoom: cropViewRef.current.zoom }, turned, previewSource, viewportSize);
+    recordGeometry(to.geometry, { zoom: to.zoom });
   }
 
   // A drag, from the state it begins in: a window made another size in the middle of
@@ -90,7 +92,7 @@ export function useCropTool({
     const placed = getBasePlacement(viewportSize, preview);
     put(apply, drag.state, drag.mode === "image-pan"
       ? panCrop(drag.edit, point.x - drag.point.x, point.y - drag.point.y, preview, placed)
-      : resizeCrop(drag.edit, drag.handle, point, drag.state.aspectKey, preview, placed), { stash: !drag.moved });
+      : resizeCrop(drag.edit, drag.handle, point, drag.state, preview, placed), { stash: !drag.moved });
     drag.moved = true;
   }
 
@@ -155,7 +157,7 @@ export function useCropTool({
 
   return {
     activeInteraction,
-    commitAspect, commitTransform,
+    commitAspect, commitTurn,
     beginCropResize, beginImagePan,
     handlePointerMove, handlePointerEnd,
     beginAngleDrag, updateAngle, endAngleDrag,
