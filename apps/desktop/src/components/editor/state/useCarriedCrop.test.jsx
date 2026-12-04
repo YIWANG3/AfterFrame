@@ -27,8 +27,10 @@ const LAYERS = [
   createDefaultLayer({ id: "t", text: "t", x: 0.3, y: 0.4, rotation: 10, glow: true }),
   createStickerLayer({ stickerPath: "/l/cat.png", naturalWidth: 900, naturalHeight: 600, sourceLabel: "cat" }, { id: "s", x: 0.7, y: 0.2, scale: 0.2 }),
   createOverlayLayer({ id: "o", sourceLabel: "w", edge: "left", coverage: 0.4 }),
-  { ...createDefaultLayer({ id: "f", text: "f", x: 0.5, y: 0.95 }), fromPreset: true, presetId: "p", presetKey: "k" },
+  createDefaultLayer({ id: "f", text: "f", x: 0.5, y: 0.95 }),
 ];
+// The last is put on the artboard, as the user's own.
+const ON_BOARD = { onBoard: ["f"] };
 // The frame's is a node on the artboard, which is in R: another rendition, of the same
 // photo, leaves it as it is. Its layer is where it is on the artboard, as a fraction of
 // the photo it is drawn around, and so its numbers are others.
@@ -193,7 +195,7 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
 
   it("leaves the layers on the same of the picture, as large, of every step and of an edit that is none yet", () => {
     open(EMBEDDED, [SQUARE]);
-    act(() => result.commitLayers(() => LAYERS));
+    act(() => result.commitLayers(() => LAYERS, ON_BOARD));
     act(() => result.record(SMALL));
     act(() => result.record({ ...TURNED, freeAngle: 8 }));
     act(() => result.undo());
@@ -237,7 +239,7 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
   // As the tools read them: of a photo on its side the width is the picture's height.
   it("leaves the layers of a photo on its side on the same of the picture too", () => {
     open(EMBEDDED, [TURNED]);
-    act(() => result.commitLayers(() => LAYERS));
+    act(() => result.commitLayers(() => LAYERS, ON_BOARD));
     const onBoard = placedOf(result.edit.doc);
     expect(onBoard.map(({ id }) => id)).toEqual(["f"]);
     show(RENDER);
@@ -255,7 +257,7 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
   // in the next the layers as they read on it.
   it.each([["upright", SMALL], ["on its side", TURNED]])("is no other look of a text to the panel, the photo %s", (_name, state) => {
     open(RENDER, [state]);
-    act(() => result.commitLayers(() => LAYERS));
+    act(() => result.commitLayers(() => LAYERS, ON_BOARD));
     commits = [];
     for (const to of [EMBEDDED, { width: 2200, height: 1239 }, RENDER]) {
       show(null);
@@ -274,7 +276,7 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
 
   it("of nearly the same shape leaves the layers at their points of the photo, as it does the crop", () => {
     open(EMBEDDED, [SQUARE]);
-    act(() => result.commitLayers(() => LAYERS));
+    act(() => result.commitLayers(() => LAYERS, ON_BOARD));
     const nodes = photoNodeOf(result.edit.doc).children;
     const onBoard = placedOf(result.edit.doc);
     expect(onBoard.map(({ id }) => id)).toEqual(["f"]);
@@ -305,7 +307,7 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
 
   it("is no step for a layer, either", () => {
     open(EMBEDDED, [SMALL]);
-    act(() => result.commitLayers(() => LAYERS));
+    act(() => result.commitLayers(() => LAYERS, ON_BOARD));
     show(RENDER);
     const { layers } = result;
     act(() => result.commitCurrent());

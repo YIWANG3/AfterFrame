@@ -18,7 +18,6 @@ import { photoOf as photoNodeOf } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
 import { frameOf, placedOf } from "../doc/frameCommands";
 import { getBasePlacement } from "../imageMath";
-import { isFrameLayer } from "../layerStack";
 import {
   carryCrop, editOf, minZoomOf, panCrop, resizeCrop, screenCrop, straighten, turnedSize, turnEdit, zoomCrop,
 } from "./cropGestures";
@@ -622,16 +621,16 @@ for (const mode of ["plain", "StrictMode"]) {
     it("leave the rest of the edit alone", () => {
       open({ lut: { id: "a", name: "A", strength: 0.5 } });
       const text = { id: "t1", type: "text", text: "Hi", x: 0.5, y: 0.3, fontSize: 60 };
-      const frames = { id: "f1", type: "text", text: "Hi", x: 0.5, y: 0.9, fontSize: 60, fromPreset: true };
+      const frames = { id: "f1", type: "text", text: "Hi", x: 0.5, y: 0.9, fontSize: 60 };
       const attached = () => photoNodeOf(result.editRef.current.doc).children;
       // The frame's is a node on the artboard, which a turn leaves where it is. Its layer is
       // where that is as a fraction of the photo, which is turned: other numbers.
       const onBoard = () => placedOf(result.editRef.current.doc);
       for (const layers of [[], [text], [text, frames]]) {
-        act(() => result.commitLayers(() => layers));
+        act(() => result.commitLayers(() => layers, { onBoard: [frames.id] }));
         const before = result.editorState;
         const [nodes, framesBefore] = [attached(), onBoard()];
-        expect(framesBefore.length).toBe(layers.filter(isFrameLayer).length);
+        expect(framesBefore.length).toBe(layers.filter((layer) => layer === frames).length);
         for (const change of [RIGHT, FLIP_H]) {
           act(() => result.commitTurn(change));
           for (const slot of ["lut", "canvas", "split"]) expect(result.editorState[slot]).toBe(before[slot]);

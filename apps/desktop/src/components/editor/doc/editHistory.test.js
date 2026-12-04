@@ -25,8 +25,9 @@ const pixels = (what) => `data:image/png;base64,${what}`;
 const text = (id, patch) => createDefaultLayer({ id, text: id, x: 0.3, y: 0.4, glow: true, ...patch });
 const sticker = (id, stickerPath) => createStickerLayer({ stickerPath, naturalWidth: 9, naturalHeight: 6, sourceLabel: "c" }, { id, x: 0.3, y: 0.4, scale: 0.2 });
 const wash = (id) => createOverlayLayer({ id, sourceLabel: "w", edge: "left", coverage: 0.4 });
-// One of the frame's that the user put there: on the artboard.
-const framed = (layer) => ({ ...layer, fromPreset: true, presetId: "p", presetKey: "k" });
+// Of the layers committed, the ids of those the user puts on the artboard (writeLayers'
+// `onBoard`): the frame's, not the photo's.
+const onBoard = (...ids) => ({ onBoard: ids });
 const builtin = (id) => componentFromBuiltin({ id });
 // What the blank documents are made with: none of it is known.
 const NO_ENV = { measure: () => 0 };
@@ -92,7 +93,7 @@ describe("the beginning", () => {
     nothing.record(BASE_STATE);
     for (const edits of [h, nothing]) {
       edits.applyTemplate(builtin("bar-id"), { exif: EXIF["Canon R5"] });
-      edits.commitLayers([...edits.layers, { ...text("own", { align: "left" }), fromPreset: true }]);
+      edits.commitLayers([...edits.layers, text("own", { align: "left" })], onBoard("own"));
     }
     expect(h.layers.map(({ id }) => id)).toContain("own");
     expect(nothing.live.doc).toEqual(h.live.doc);
@@ -154,7 +155,7 @@ describe("another rendition of the photo", () => {
     beforeEach(() => {
       h.setBaseline({ ...ANGLED, aspectKey: "1:1" });
       h.record({ ...ANGLED, lut: LUT }, { zoom: 3 });
-      h.commitLayers([text("a"), wash("w"), sticker("s", "/s.png"), sticker("ink", pixels("ink")), framed(text("f"))]);
+      h.commitLayers([text("a"), wash("w"), sticker("s", "/s.png"), sticker("ink", pixels("ink")), text("f")], onBoard("f"));
       h.commitLayers(withLayer(h.layers, "a", { x: 0.6 }));
       h.record({ ...h.state, lut: { ...LUT, strength: 0.8 } });
       h.undo();
@@ -383,7 +384,7 @@ describe("a run of layer edits that is waiting", () => {
 describe("a frame's text that says what the photo's data say", () => {
   it("keeps its source while it is moved, and the words once it is retyped", () => {
     const tokenSource = { content: "{camera_model}" };
-    h.commitLayers([framed(text("f", { text: "R5", tokenSource }))]);
+    h.commitLayers([text("f", { text: "R5", tokenSource })], onBoard("f"));
     h.commitLayers(withLayer(h.layers, "f", { x: 0.9 }));
     expect(h.layers[0].tokenSource).toEqual(tokenSource);
     h.commitLayers(withLayer(h.layers, "f", { text: "mine" }));
@@ -546,6 +547,7 @@ describe("what is copied", () => {
     h.record({ ...ANGLED, quarterTurns: 1 });
     expect(h.copiedLayers).toEqual([layer]);
   });
+
 });
 
 describe("what is pasted on another photo", () => {
@@ -556,15 +558,35 @@ describe("what is pasted on another photo", () => {
     let env = { ...envOf(EXIF["Canon R5"]), version: 1 };
     h = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => env });
     open();
-    h.commitLayers([framed(text("m", { text: "Canon EOS R5", tokenSource: { content: "{camera_model}" } }))]);
+    h.commitLayers([text("m", { text: "Canon EOS R5", tokenSource: { content: "{camera_model}" } })], onBoard("m"));
     h.copyLayers(new Set(["m"]));
     h.end();
     env = { ...envOf(EXIF["Ricoh GR"]), version: 2 };
     open(OTHER_SHAPE, "/b.jpg");
-    h.commitLayers([...h.layers, ...h.copiedLayers.map((layer) => ({ ...layer, id: "pasted" }))]);
+    expect(h.copiedOnBoard).toEqual(new Set(["m"]));
+    h.commitLayers([...h.layers, ...h.copiedLayers.map((layer) => ({ ...layer, id: "pasted" }))], onBoard("pasted"));
     const pasted = h.layers.find(({ id }) => id === "pasted");
     expect([pasted.text, pasted.tokenSource]).toEqual([resolveTokens("{camera_model}", EXIF["Ricoh GR"]), { content: "{camera_model}" }]);
     expect(pasted.text).not.toBe("Canon EOS R5");
+  });
+
+  // A copy goes where what it is a copy of was (useTextTool.pasteClipboard).
+  it("says which of it was on the artboard, until something else is copied", () => {
+    h = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => ({ ...envOf(EXIF["Canon R5"]), version: 1 }) });
+    open();
+    h.applyTemplate(builtin("bar-id"), { exif: EXIF["Canon R5"] });
+    h.commitLayers([...h.layers, text("a"), text("own")], onBoard("own"));
+    expect(h.copiedOnBoard).toEqual(new Set());
+    h.copyLayers(new Set(["a", "own", "frame/model"]));
+    expect(h.copiedLayers.map(({ id }) => id)).toEqual(["a", "frame/model", "own"]);
+    expect(h.copiedOnBoard).toEqual(new Set(["frame/model", "own"]));
+    h.commitLayers(h.layers.filter(({ id }) => id !== "own"));
+    h.end();
+    open(OTHER_SHAPE, "/b.jpg");
+    expect(h.copiedOnBoard).toEqual(new Set(["frame/model", "own"]));
+    h.commitLayers([text("c")]);
+    h.copyLayers(new Set(["c"]));
+    expect(h.copiedOnBoard).toEqual(new Set());
   });
 });
 
@@ -650,7 +672,7 @@ describe("the depth's softness", () => {
     beforeEach(() => {
       h.applyTemplate(builtin("overlay-exif"));
       h.record({ ...ANGLED, canvas, lut: LUT });
-      h.commitLayers([...h.layers, behind(), sticker("s", pixels("s")), framed(text("f")), wash("w"), framed(sticker("logo", pixels("l")))]);
+      h.commitLayers([...h.layers, behind(), sticker("s", pixels("s")), text("f"), wash("w"), sticker("logo", pixels("l"))], onBoard("f", "logo"));
       h.setFeather(0.3);
     });
 
@@ -707,7 +729,7 @@ describe("the depth's softness", () => {
 
     // What is on the artboard is in front of the subject, whatever it was given as.
     it("keeps no mask for a layer of the frame's", () => {
-      h.commitLayers([...h.layers, framed(text("g", { zPosition: 0.2 }))]);
+      h.commitLayers([...h.layers, text("g", { zPosition: 0.2 })], onBoard("g"));
       expect(h.layers.find(({ id }) => id === "g").zPosition).toBe(1);
       h.resetPhotoLayers({ keepFeather: false });
       expect([h.feather, masksOf(h.live).length, h.problems]).toEqual([DEFAULT_FEATHER, 0, []]);
@@ -809,7 +831,7 @@ describe("the mark that says the photo is edited", () => {
     ["a text", () => h.commitLayers([text("a")])],
     ["a sticker", () => h.commitLayers([sticker("s", "/s.png")])],
     ["a wash", () => h.commitLayers([wash("w")])],
-    ["a layer of the frame's", () => h.commitLayers([framed(text("f"))])],
+    ["a layer of the frame's", () => h.commitLayers([text("f")], onBoard("f"))],
     ["a layer that is being dragged in", () => h.applyLayers([text("a")])],
     ["a margin", () => h.record(canvasWith({ pad: { top: 0.1, right: 0, bottom: 0, left: 0 } }))],
     ["a background", () => h.record(canvasWith({ bg: { mode: "solid", color: "#ffffff" } }))],
@@ -851,7 +873,7 @@ describe("the mark that says the photo is edited", () => {
       h.apply(carry(h.state));
     }],
     ["a layer put in and taken out", () => {
-      h.commitLayers([text("a", { zPosition: 0.4 }), framed(text("f"))]);
+      h.commitLayers([text("a", { zPosition: 0.4 }), text("f")], onBoard("f"));
       h.commitLayers([]);
     }],
     ["a template put on and taken away", () => {
@@ -1056,7 +1078,7 @@ describe("another geometry as a command", () => {
   // The layers are of the photo, and turn with it as they are.
   it("leaves everything else the same objects", () => {
     h.record({ ...ANGLED, lut: LUT, canvas: { ...BASE_STATE.canvas, aspect: "4:5" }, split: { ...BASE_STATE.split, count: 3 } });
-    h.commitLayers([text("a"), sticker("s", "/s.png"), wash("w"), framed(text("f"))]);
+    h.commitLayers([text("a"), sticker("s", "/s.png"), wash("w"), text("f")], onBoard("f"));
     const { state } = h;
     const children = childrenOf(h.live);
     turn();

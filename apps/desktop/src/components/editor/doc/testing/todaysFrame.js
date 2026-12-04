@@ -7,7 +7,7 @@ import {
 } from "../../frameUserTemplates";
 import { effectiveCanvasPad, layersFromDisplay, resolveCanvasPad } from "../../imageMath";
 import { layerSize, sizeFieldsOf } from "../../layerSizeFields";
-import { isFrameLayer } from "../../layerStack";
+import { isOfFrame } from "../legacyLayers";
 import { layerBoxes, readableLogoColor, readableTextColor } from "../../logoPlacement";
 import { releaseCanvasImage } from "../../render/canvasHelpers";
 import { buildLogoRegistry, logoHeightFactor } from "../../render/frameLogos";
@@ -182,7 +182,10 @@ function builtinPresetLayers({ built, tpl, g, measure, images, label }) {
  */
 function userPresetLayers(layers, { label }) {
   return layers.map((l) => {
-    if (l.type === "overlay") return createOverlayLayer({ ...l, fromPreset: true });
+    if (l.type === "overlay") {
+      const { presetId, presetKey } = l;
+      return { ...createOverlayLayer(l), fromPreset: true, ...(presetId != null ? { presetId } : null), ...(presetKey != null ? { presetKey } : null) };
+    }
     if (l.type === "sticker") {
       const { stickerPath, naturalWidth, naturalHeight, sourceLabel, ...rest } = l;
       const name = l.logoRef && !isPersonalLogoRef(l.logoRef) ? label : sourceLabel;
@@ -221,7 +224,7 @@ export function todaysBuiltin(tpl, { view, base, exif, luminance = null, logoIma
   });
   const { layers } = builtinPresetLayers({ built, tpl: ready, g, measure, images, label: LABEL });
   const canvas = builtinCanvas(ready, g, Math.min(base.width, base.height));
-  const scrim = canvas.scrim ? [createOverlayLayer({ ...canvas.scrim, fromPreset: true, presetId: tpl.id, presetKey: "scrim" })] : [];
+  const scrim = canvas.scrim ? [{ ...createOverlayLayer(canvas.scrim), fromPreset: true, presetId: tpl.id, presetKey: "scrim" }] : [];
   return { canvas, isOverlay, samples, layers: [...scrim, ...named(placeOnPhoto(layers, view, view.crop, canvas.layoutPad), tpl)] };
 }
 
@@ -287,7 +290,7 @@ export async function todaysFrameColors(layers, canvas, { view, layoutPlain, pal
     return onPhoto ? null : marginLight(spot);
   };
   const changes = new Map();
-  for (const layer of layers.filter(isFrameLayer)) {
+  for (const layer of layers.filter(isOfFrame)) {
     if (layer.type === "text") {
       const light = lightBehind(layer);
       const color = light == null ? null : readableTextColor(layer.fillColor, light);

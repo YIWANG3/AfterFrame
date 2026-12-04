@@ -11,14 +11,16 @@
 import { DEFAULT_FEATHER, createInstance, createShapeLayer, isSoundId } from "../../../../shared/editDocument.mjs";
 import { geometryFromLegacy, legacyFromGeometry, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { canvasActive, hasPad } from "../imageMath";
-import { isFrameLayer, isOverlayLayer } from "../layerStack";
+import { isOverlayLayer } from "../layerStack";
 import { normalizeScrim } from "../render/canvasHelpers";
 import { BASE_STATE, cloneState } from "../state/editorStateModel";
 import { isLayer, layersOnBoard } from "./boardLayers";
 import { componentId } from "./components";
 import { resolveArtboard } from "./layout";
 import { changesOfFrame, componentOfFrame } from "./legacyFrame";
-import { DEPTH_MASK_ID, attachedFromLegacy, boardOf, isBehindSubject, isOnPhoto, legacyFromNode, placedFromLegacy } from "./legacyLayers";
+import {
+  DEPTH_MASK_ID, attachedFromLegacy, boardOf, isBehindSubject, isOfFrame, isOnPhoto, legacyFromNode, placedFromLegacy,
+} from "./legacyLayers";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
 
 /** A template's instance on the artboard. */
@@ -94,7 +96,7 @@ function finalParts(layers, { canvas, frames, docOf, blobs, env, layoutShort = I
   const layout = layoutWith({});
   const isOnBoard = (layer) => !!layout.resolved[FRAME_ID].find((part) => part.element === layer.presetKey).place;
   const hasMargins = hasPad(layout.pad);
-  const isAttached = (layer) => isOverlayLayer(layer) || ((!isFrameLayer(layer) || isBehindSubject(layer)) && isOnPhoto(layer, frames, { hasMargins }));
+  const isAttached = (layer) => isOverlayLayer(layer) || ((!isOfFrame(layer) || isBehindSubject(layer)) && isOnPhoto(layer, frames, { hasMargins }));
 
   // A camera is under everything else on the artboard; words and logos are where
   // the first of them was.
@@ -107,7 +109,7 @@ function finalParts(layers, { canvas, frames, docOf, blobs, env, layoutShort = I
       attached.push(attachedFromLegacy(layer, frames, { blobs }));
     } else {
       const node = placedFromLegacy(layer, frames, boardOf(layout), { measure, blobs });
-      children.push(node.type === "text" && isFrameLayer(layer) ? { ...node, autoColor: true } : node);
+      children.push(node.type === "text" && isOfFrame(layer) ? { ...node, autoColor: true } : node);
     }
   }
   if (instance && !children.includes(instance)) children.unshift(instance);
@@ -160,7 +162,20 @@ function layersOfArtboard(doc, photo, frames, layout, blobs) {
   const attached = photo.children.filter((node) => node.visible)
     .map((node) => legacyFromNode(node, frames, layout ?? { texts: {}, logos: {} }, { blobs }));
   const mockup = others.map(({ params }) => params?.mockup).findLast(Boolean) ?? null;
-  return { layers: [...onPhoto, ...attached, ...onBoard], mockup, scrim: null };
+  const withRole = rolesOf(doc, others, layout);
+  return { layers: [...onPhoto.map(withRole), ...attached, ...onBoard.map(withRole)], mockup, scrim: null };
+}
+
+// A v1 layer of the frame says so (fromPreset), and one of a template's elements which
+// template and which element it is (presetId, presetKey): v1 has nothing else to say it
+// with. What is on the artboard is the frame's.
+function rolesOf(doc, others, layout) {
+  const roles = new Map();
+  for (const node of others.filter(({ type }) => type === "instance")) {
+    const { id: presetId } = doc.components[node.component];
+    for (const part of layout.resolved[node.id]) roles.set(part.id, { presetId, presetKey: part.element });
+  }
+  return (layer) => ({ ...layer, fromPreset: true, ...roles.get(layer.id) });
 }
 
 // Every layer by an id of its own: one that has none a document can have, or that

@@ -23,8 +23,10 @@ function pastePositions(copied) {
 }
 
 // `displayBasisRef`: { toDisplay, fromDisplay, contentCentre }, stored layers ⇄ the output on
-// screen, as of the last render (the editor derives it after this hook).
-export function useTextTool({ layers, layersRef, commit, copyLayers, getCopiedLayers, displayBasisRef }) {
+// screen, as of the last render (the editor derives it after this hook). `getCopiedOnBoard`:
+// the ids of the copied layers that were on the artboard (editHistory.copiedOnBoard). It has
+// no default: without it every paste would land on the photo, and nothing would say so.
+export function useTextTool({ layers, layersRef, commit, copyLayers, getCopiedLayers, getCopiedOnBoard, displayBasisRef }) {
   const [selectedIds, setSelectedIds] = useState(new Set());
   // The stack can lose layers without going through deleteLayer — undo of an
   // add, a preset swap — and a selection pointing at a vanished id kept the
@@ -75,13 +77,17 @@ export function useTextTool({ layers, layersRef, commit, copyLayers, getCopiedLa
     return { id: nl.id, count: layersRef.current.length };
   }
 
+  // Whichever texts are selected, on the photo or on the artboard.
   function copySelection() {
     copyLayers(new Set(layers.filter((l) => isTextLayer(l) && selectedIds.has(l.id)).map(({ id }) => id)));
   }
 
+  // A copy goes where what it is a copy of was: on the photo, or on the artboard as one of
+  // the user's own (a template's line too: it is no line of the template's any more).
   function pasteClipboard() {
     const copied = getCopiedLayers();
     if (!copied.length) return;
+    const wasOnBoard = getCopiedOnBoard();
     const { toDisplay, fromDisplay } = displayBasisRef.current;
     const shown = toDisplay(copied);
     const at = pastePositions(shown);
@@ -90,7 +96,8 @@ export function useTextTool({ layers, layersRef, commit, copyLayers, getCopiedLa
       const { id, ...rest } = l;
       return createDefaultLayer({ ...rest, x: places[i].x, y: places[i].y });
     });
-    commit((now) => [...now, ...pasted]);
+    const onBoard = pasted.filter((_, i) => wasOnBoard.has(copied[i].id)).map(({ id }) => id);
+    commit((now) => [...now, ...pasted], { onBoard });
     setSelectedIds(new Set(pasted.map((p) => p.id)));
   }
 

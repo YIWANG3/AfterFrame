@@ -11,7 +11,7 @@ import { createEditHistory } from "./doc/editHistory";
 import { resolveArtboard } from "./doc/layout";
 import { frameOf, setHidden } from "./doc/frameCommands";
 import { UNKNOWN_CAMERA, openBoard, ownText } from "./doc/testing/boardEdit";
-import { artboardLayersOf, buildEditorTestApi, framedLike, withUnseen } from "./editorTestApi";
+import { artboardLayersOf, asWritten, buildEditorTestApi, framedLike, withUnseen } from "./editorTestApi";
 import { FRAME_TEMPLATES } from "./frameTemplates";
 import { getBasePlacement } from "./imageMath";
 import { roiRectInS2n } from "./render/roiRaster";
@@ -392,12 +392,16 @@ describe("a template laid out on a document of the photo", () => {
     expect((await trying(live(), { settled: false }).api.layoutOfTemplate("bar-dark")).settled).toBe(false);
   });
 
+  // Of the frame's: what is on the artboard, and not what is attached to the photo.
   it("getFrameLayers is of the frame's layers alone, as layoutOfTemplate gives them", async () => {
-    const frame = { ...createDefaultLayer({ id: "f", text: "R5" }), fromPreset: true, presetId: "bar-id", presetKey: "model" };
+    const attached = createDefaultLayer({ id: "on it", text: "on it", x: 0.5, y: 0.5 });
+    const edit = openBoard().template(componentFromBuiltin({ id: "bar-id" })).add(ownText()).attach(attached);
     const api = buildEditorTestApi({
-      lutTool: { testApi: {} }, stickerTool: { testApi: {} }, layersRef: ref([createDefaultLayer({ id: "mine", text: "mine" }), frame]),
+      lutTool: { testApi: {} }, stickerTool: { testApi: {} }, layersRef: ref([attached, ...edit.layers]), editRef: ref({ doc: edit.doc }),
     });
-    expect(await api.getFrameLayers()).toEqual([expect.objectContaining({ id: "f", text: "R5", presetId: "bar-id", presetKey: "model", picture: false })]);
+    expect((await api.getFrameLayers()).map(({ id, presetId, presetKey }) => [id, presetId, presetKey])).toEqual([
+      ["frame/model", "bar-id", "model"], ["frame/lens", "bar-id", "lens"], ["frame/logo", "bar-id", "logo"], ["mine", null, null],
+    ]);
   });
 });
 
@@ -445,6 +449,35 @@ describe("what the specs read and write of the layers", () => {
     expect(withUnseen(["a"].map(text), now, new Set(["a"])).map(({ id }) => id)).toEqual(["x", "a", "y", "z"]);
     const next = [text("a")];
     expect(withUnseen(next, [text("a"), text("b")], new Set(["a", "b"]))).toBe(next);
+  });
+
+  // The editor's layers say nothing of it (legacy.js has it of v1 layers).
+  it("say whose each is, of where its node is: the template's, the user's own on the artboard, the photo's", () => {
+    const attached = createDefaultLayer({ id: "on it", text: "on it", x: 0.5, y: 0.5 });
+    const edit = openBoard().template(componentFromBuiltin({ id: "bar-id" })).add(ownText()).attach(attached);
+    const { api } = opened({ layers: [attached, ...edit.layers], edit });
+    expect(api.getState().layers.map(({ id, fromPreset, presetId, presetKey }) => [id, fromPreset, presetId, presetKey])).toEqual([
+      ["on it", false, null, null], ["frame/model", true, "bar-id", "model"], ["frame/lens", true, "bar-id", "lens"],
+      ["frame/logo", true, "bar-id", "logo"], ["mine", true, null, null],
+    ]);
+  });
+
+  it("a new one of the frame's is put on the artboard, and nothing of whose it is is written", () => {
+    const edit = openBoard().template(componentFromBuiltin({ id: "bar-id" }));
+    const roles = (fromPreset) => ({ fromPreset, presetId: null, presetKey: null });
+    const { layers, onBoard } = asWritten([{ ...text("a"), ...roles(false) }, { ...text("b"), ...roles(true) }], edit.doc);
+    expect(onBoard).toEqual(["b"]);
+    expect(layers([])).toEqual([text("a"), text("b")]);
+  });
+
+  it("elements of another template than there is change nothing: those there are stay", () => {
+    const edit = openBoard().template(componentFromBuiltin({ id: "bar-id" }));
+    const now = edit.layers;
+    const of = (presetId) => [{ ...now[0], fromPreset: true, presetId, presetKey: "model", x: 0.3 }, { ...text("a"), fromPreset: false }];
+    expect(asWritten(of("bar-full"), edit.doc).layers(now)).toEqual([...now, text("a")]);
+    // Of this one they are written, and with none there is they are nothing.
+    expect(asWritten(of("bar-id"), edit.doc).layers(now)).toEqual([{ ...now[0], x: 0.3 }, text("a")]);
+    expect(asWritten(of("bar-id"), openBoard().doc).layers([])).toEqual([text("a")]);
   });
 
   it("are what is on the artboard, element by element and then the user's own, where each is on it", () => {

@@ -36,15 +36,16 @@ describe("a text layer's remembered style", () => {
 });
 
 describe("an overlay layer", () => {
-  it("keeps where a frame's came from, and otherwise only its own fields", () => {
+  // Whose it is, the photo's or the frame's, is where its node is in the document.
+  it("has only its own fields, and nothing of whose it is", () => {
     const scrim = { edge: "top", from: "rgba(0,0,0,0)", to: "rgba(0,0,0,0.45)", height: 0.3 };
     const layer = createOverlayLayer({ ...scrim, sourceLabel: "Overlay", fromPreset: true, presetId: "overlay-top", presetKey: "scrim" });
-    expect(layer).toMatchObject({ type: "overlay", fromPreset: true, presetId: "overlay-top", presetKey: "scrim", edge: "top", coverage: 0.3 });
-    // As without them, but for the two.
-    const { presetId: _id, presetKey: _key, ...rest } = layer;
-    expect(rest).toEqual({ ...createOverlayLayer({ ...scrim, fromPreset: true }), id: layer.id });
-    // One of the user's own has neither.
+    expect(layer).toMatchObject({ type: "overlay", edge: "top", coverage: 0.3 });
+    expect(layer).toEqual({ ...createOverlayLayer({ ...scrim, sourceLabel: "Overlay" }), id: layer.id });
     const own = createOverlayLayer({ sourceLabel: "Overlay", x: 0.5, tokenSource: {} });
-    for (const key of ["fromPreset", "presetId", "presetKey", "x", "tokenSource"]) expect(own).not.toHaveProperty(key);
+    for (const key of ["fromPreset", "presetId", "presetKey", "x", "tokenSource"]) {
+      expect(layer).not.toHaveProperty(key);
+      expect(own).not.toHaveProperty(key);
+    }
   });
 });

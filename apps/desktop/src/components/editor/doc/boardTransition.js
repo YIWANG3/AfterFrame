@@ -12,7 +12,7 @@
 
 import { valueEquals, walkNodes } from "../../../../shared/editDocument.mjs";
 import { makeFrames } from "../../../../shared/editGeometry.mjs";
-import { isFrameLayer, isOverlayLayer } from "../layerStack";
+import { isOverlayLayer } from "../layerStack";
 import { elementFields, layersOnBoard, placedFields } from "./boardLayers";
 import { boardOf, photoOf, removeNode, sameItems, setBoardChildren, setNodeFields } from "./commands";
 import { addPlaced, componentOf, frameOf, orderPlaced, placedOf, replaceOnBoard, setHidden, setOverride } from "./frameCommands";
@@ -25,6 +25,12 @@ import { boardOf as boardBox, placedFromLegacy } from "./legacyLayers";
 const KEPT = 8;
 
 const NOTHING = Object.freeze({ onPhoto: Object.freeze([]), onBoard: Object.freeze([]) });
+const NO_IDS = new Set();
+// The templates an element's layer was read of, on the layer: templates have elements by
+// the same keys (model, lens, logo), and one layer can be of two that lay it out alike.
+// Under a symbol, a copy of the layer ({ ...layer }) has it too, and neither JSON nor a
+// comparison of values (valueEquals) sees it.
+const TEMPLATES = Symbol("templates");
 // What an element's id is, and its key.
 const ELEMENT = `${FRAME_ID}/`;
 const isElementId = (id) => typeof id === "string" && id.startsWith(ELEMENT);
@@ -126,6 +132,12 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard }) 
     const made = { onPhoto: onPhoto.map(sameLayer), onBoard: onBoard.map(sameLayer) };
     const isSame = (read) => ["onPhoto", "onBoard"].every((part) => sameItems(read[part], made[part]) === read[part]);
     const found = reads.find(isSame) ?? made;
+    const frame = frameOf(doc);
+    for (const layer of frame ? [...found.onPhoto, ...found.onBoard] : []) {
+      if (!isElementId(layer.id)) continue;
+      layer[TEMPLATES] ??= new Set();
+      layer[TEMPLATES].add(componentOf(doc, frame).id);
+    }
     reads = [found, ...reads.filter((read) => read !== found)].slice(0, KEPT);
     // A layer none of these has is forgotten: a sticker's has its pixels.
     const kept = new Set(reads.flatMap((read) => idsOf([...read.onPhoto, ...read.onBoard])));
@@ -154,9 +166,9 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard }) 
   // ── Whose a layer is ────────────────────────────────────────────────────────
 
   /** Whether a layer a tool writes is the frame's: an element's, what is on the artboard,
-   *  or was at the current step, and of what is new the frame's own layers. A wash the
-   *  user has is always the photo's. */
-  function owns(doc, layer, head = null) {
+   *  or was at the current step, and of what is new what the tool puts there (`onBoard`,
+   *  their ids). A wash the user has is always the photo's. */
+  function owns(doc, layer, head = null, onBoard = NO_IDS) {
     const { id } = layer;
     if (isElementId(id)) return true;
     if (isOverlayLayer(layer)) return false;
@@ -165,7 +177,7 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard }) 
       if (has(placedOf(at))) return true;
       if (has(photoOf(at).children)) return false;
     }
-    return isFrameLayer(layer);
+    return onBoard.has(id);
   }
 
   // ── Writing ─────────────────────────────────────────────────────────────────
@@ -272,10 +284,14 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard }) 
     return nearButSeen(layerIn(back, node.id) ?? {}, seen) ? back : out;
   }
 
+  // A text the user puts on the artboard, a pasted copy too, goes by what is behind it until
+  // a colour is picked for it. A copy of an element's layer is a node of the user's own: it
+  // keeps nothing of which template that was of.
   function add(doc, layer, head) {
     if (isOverlayLayer(layer)) throw new RangeError("A wash is the photo's");
-    const node = placedFromLegacy(layer, framesOf(doc), boardBox(layoutOf(doc)), { measure: env().measure, blobs });
-    return withHeads(addPlaced(doc, node.type === "text" ? { ...node, autoColor: isFrameLayer(layer) } : node), layer, head);
+    const { [TEMPLATES]: _templates, ...own } = layer;
+    const node = placedFromLegacy(own, framesOf(doc), boardBox(layoutOf(doc)), { measure: env().measure, blobs });
+    return withHeads(addPlaced(doc, node.type === "text" ? { ...node, autoColor: true } : node), layer, head);
   }
 
   /**
@@ -294,9 +310,10 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard }) 
     const was = new Map(layersOf(doc).map((layer) => [layer.id, layer]));
     const named = given.filter(({ id }) => isElementId(id));
     // Templates have elements by the same keys (model, lens, logo): those of another, which
-    // was put on in this one's place and undone, change nothing of this one.
+    // was put on in this one's place and undone, change nothing of this one, nor do copies
+    // of them, changed or not.
     const frame = frameOf(doc);
-    const isOfAnother = !frame || named.some(({ presetId }) => presetId !== componentOf(doc, frame).id);
+    const isOfAnother = !frame || named.some((layer) => layer[TEMPLATES] && !layer[TEMPLATES].has(componentOf(doc, frame).id));
     const elements = isOfAnother ? [] : named;
     const taken = [FRAME_ID, photoOf(doc).id, ...idsOf(photoOf(doc).children)];
     const inDoc = [];

@@ -175,9 +175,6 @@ export default function TextCanvas({
   // Overlays cover the photo content, not any surrounding canvas margins.
   // When omitted, the output and the content rect are identical.
   overlayRect = null,
-  // Layers another tool owns (the frame's, seen from the Text tool, and the
-  // photo's, from the Frame tool) are shown but cannot be picked or dragged.
-  isLocked = null,
   // The edge a layer on the artboard is pinned to across, by id ("left", "right",
   // "center"); null for one on the photo. What its box grows from as it is edited.
   pinnedSide = null,
@@ -445,8 +442,6 @@ export default function TextCanvas({
           <div
             key={layer.id}
             data-editor-layer-wrapper={layer.id}
-            data-locked={isLocked?.(layer) ? "true" : undefined}
-            className={isLocked?.(layer) ? "[&_*]:!pointer-events-none" : undefined}
             style={wrapperStyle}
           >
             {layer.type === "sticker" ? (

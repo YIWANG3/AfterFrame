@@ -13,7 +13,6 @@ import { affine } from "../../../../shared/editGeometry.mjs";
 import { createDefaultLayer, createStickerLayer } from "../textState";
 import { FRAME_FONTS } from "../frameTemplates";
 import { textForFont } from "../render/frameGlyphs";
-import { isFrameLayer } from "../layerStack";
 import { scaledSizes } from "../layerSizeFields";
 import { outputGeometry } from "../frameUserTemplates";
 import { bandEdge, layerBoxes, placeLogo, placeText } from "../logoPlacement";
@@ -136,7 +135,7 @@ export function useFramePlacement({
   // A picture's layer at a spot, its width the spot's.
   const logoLayer = (img, sourceLabel, spot, g, more) => createStickerLayer(
     { stickerPath: img.src, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight, sourceLabel },
-    { scale: spot.width / g.geom.fullW, fromPreset: true, ...more },
+    { scale: spot.width / g.geom.fullW, ...more },
   );
 
   // "My logo" into the frame. Where and at what size come from logoPlacement
@@ -214,7 +213,6 @@ export function useFramePlacement({
       fontFamily: family, fontWeight: 400, fontSize: (spot.fontPx * TEXT_SIZE_BASIS) / g.geom.fullW,
       fillColor: light < 0.55 ? "#f4f4f4" : "#1a1a1a",
       shadow: onPhoto, shadowColor: light < 0.55 ? "#000000" : "#ffffff",
-      fromPreset: true, // part of the frame
     }), spot, g);
     return true;
   });
@@ -255,16 +253,12 @@ export function useFramePlacement({
     if (!event.currentTarget.contains(event.relatedTarget)) setLogoDropActive(false);
   }
 
-  // "Save as template": the look as it stands (margins, background, every
-  // layer) becomes one of the user's frame templates.
+  // "Save as template": the frame as it is seen (its margins, background, ratio and
+  // camera, and everything on the artboard in the colours it is drawn in) becomes one of
+  // the user's frame templates. What is attached to the photo stays with the photo.
   async function saveFrameTemplate(name) {
-    const s = editorStateRef.current;
     try {
-      // Only the frame: what is written on the photo stays with the photo.
-      const res = await frameToolRef.current?.saveTemplate?.(name, {
-        layers: layersRef.current.filter(isFrameLayer), pad: s.canvas?.pad || {}, bg: s.canvas?.bg || null,
-        aspect: s.canvas?.aspect ?? null, photo: s.canvas?.photo ?? null, mockup: s.canvas?.mockup ?? null,
-      });
+      const res = await frameToolRef.current?.saveTemplate?.(name, { doc: editRef.current.doc, layout: layoutRef.current, measure });
       if (!res) return;
       pushToast?.({
         title: t("border.templateSaved"),

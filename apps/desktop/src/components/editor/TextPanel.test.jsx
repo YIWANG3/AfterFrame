@@ -3,6 +3,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../testing/hookHost";
+import { photoOf } from "./doc/commands";
 import { createEditHistory } from "./doc/editHistory";
 import { layersFromDisplay, layersToDisplay } from "./imageMath";
 import { addLayers, orderLayers, patchLayers, removeLayers } from "./layerEdits";
@@ -19,10 +20,13 @@ import TextPanel from "./TextPanel";
 import api from "../../api";
 import { SliderRow } from "../../ui";
 
+// Effects run on every render while `effects.run` is so, as if what they depend on changed.
+const effects = vi.hoisted(() => ({ run: false }));
 vi.mock("react", async (original) => ({
   ...(await original()), ...(await import("../../testing/hookHost")).hooks, useEffectEvent: (fn) => fn,
+  useEffect: (effect) => { if (effects.run) effect(); },
 }));
-vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
+vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key, options) => (options?.count === undefined ? key : `${key} ${options.count}`) }) }));
 vi.mock("../../api", () => ({ default: { platform: "darwin", capabilities: {}, has: () => false, can: () => false } }));
 const matte = vi.hoisted(() => ({ waiting: [], asked: [], encoded: 0 }));
 vi.mock("./render/handwritingMatte", () => ({
@@ -242,8 +246,9 @@ describe("the layer list", () => {
   }
 
   it("says the order of its own layers: the others, and one that came meanwhile, stay in their places", () => {
-    edits.commitLayers([text("a"), { ...text("f1"), fromPreset: true }, text("b"), { ...text("f2"), fromPreset: true }, text("c")]);
-    const list = panel([])(LayerList);
+    edits.commitLayers([text("a"), text("f1"), text("b"), text("f2"), text("c")], { onBoard: ["f1", "f2"] });
+    const isAttached = (id) => photoOf(edits.live.doc).children.some((node) => node.id === id);
+    const list = panel([], { ...panelWrites(), isAttached })(LayerList);
     expect(list.layers.map(({ id }) => id)).toEqual(["a", "b", "c"]);
     const onOrder = vi.fn(list.onOrder);
     panelWrites().onAdd([text("new")]);
@@ -251,6 +256,95 @@ describe("the layer list", () => {
     expect(onOrder.mock.calls).toEqual([[["c", "a", "b"]]]);
     // The frame's are on the artboard, over all of the photo's, in their own order.
     expect(edits.layers.map(({ id }) => id)).toEqual(["c", "a", "b", "new", "f1", "f2"]);
+  });
+});
+
+// The Text tool lists what is attached to the photo, the Frame tool what is on the artboard
+// around it: a template's elements, which keep their order, and the user's own.
+describe("what each tool lists", () => {
+  const LAYERS = [text("a"), text("b"), text("frame/model"), text("frame/lens"), text("own")];
+  const where = { isAttached: (id) => ["a", "b"].includes(id), isPlaced: (id) => id === "own" };
+  // The Frame tool's panel is there with what it sets of the canvas.
+  const opened = (mode, layers = LAYERS) => elementsOf(hookHost(TextPanel, {
+    ...panelWrites(), layers, selectedIds: new Set(), onSelectionChange() {}, mode, ...where, onCanvasPad() {},
+  }).tree);
+  const listOf = (mode) => {
+    const list = opened(mode).find((el) => el.type === LayerList).props;
+    return list.layers.map(({ id }) => [id, list.canOrder(id)]);
+  };
+  const hintOf = (mode, layers) => opened(mode, layers).find((el) => el.props["data-frame-layers-hint"])?.props.children ?? null;
+
+  it("is where it adds, and a row is dragged among the user's own", () => {
+    expect(listOf("text")).toEqual([["a", true], ["b", true]]);
+    expect(listOf("frame")).toEqual([["frame/model", false], ["frame/lens", false], ["own", true]]);
+  });
+
+  it("in the Text tool, says how many the Frame tool lists", () => {
+    expect(hintOf("text")).toBe("frame.inFrameTool 3");
+    expect(hintOf("text", LAYERS.slice(0, 2))).toBe(null);
+    expect(hintOf("frame")).toBe(null);
+  });
+
+  it("drops no row of the template's, and none on one", () => {
+    vi.stubGlobal("window", { addEventListener() {}, removeEventListener() {} });
+    try {
+      const onOrder = vi.fn();
+      const host = hookHost(LayerList, { layers: LAYERS.slice(2), selectedIds: new Set(), onSelect() {}, onOrder, onDelete() {}, canOrder: where.isPlaced });
+      const row = (id) => elementsOf(host.tree).find((el) => el.props["data-layer-row"] === id).props;
+      const event = () => ({
+        dataTransfer: { setData() {} }, preventDefault: vi.fn(), clientY: 9,
+        currentTarget: { getBoundingClientRect: () => ({ top: 0, height: 10 }) },
+      });
+      // The line a drop would go at.
+      const hasDropLine = () => elementsOf(host.tree).some((el) => String(el.props.className ?? "").includes("h-0.5"));
+      expect(["frame/model", "frame/lens", "own"].map((id) => row(id).draggable)).toEqual([false, false, true]);
+      const refused = event();
+      row("frame/model").onDragStart(refused);
+      expect(refused.preventDefault).toHaveBeenCalledTimes(1);
+      row("own").onDragStart(event());
+      // Over a template's row a drop is not taken (no preventDefault), and no line is drawn.
+      const overTemplate = event();
+      row("frame/model").onDragOver(overTemplate);
+      expect(overTemplate.preventDefault).not.toHaveBeenCalled();
+      host.render();
+      expect(hasDropLine()).toBe(false);
+      // Over one of the user's own it is, and the line is drawn.
+      const overOwn = event();
+      row("own").onDragOver(overOwn);
+      expect(overOwn.preventDefault).toHaveBeenCalledTimes(1);
+      host.render();
+      expect(hasDropLine()).toBe(true);
+      row("frame/model").onDrop(event());
+      expect(onOrder).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+// "+ Text" starts from the look of the text the user last styled (utils/prefs.js).
+describe("the look a next text starts with", () => {
+  const LOOK = "text.style";
+  // The family remembered when the selected text is given another, in a tool.
+  function remembered(mode, isAttached) {
+    const stored = new Map();
+    vi.stubGlobal("localStorage", { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value), removeItem() {} });
+    effects.run = true;
+    try {
+      const host = hookHost(TextPanel, { ...panelWrites(), layers: view.toDisplay(edits.layers), selectedIds: new Set(["a"]), onSelectionChange() {}, mode, isAttached });
+      host.render({ layers: view.toDisplay(edits.layers.map((l) => (l.id === "a" ? { ...l, fontFamily: "Space Mono" } : l))) });
+      return [...stored].filter(([key]) => key.endsWith(LOOK)).map(([, value]) => JSON.parse(value).fontFamily);
+    } finally {
+      effects.run = false;
+      vi.unstubAllGlobals();
+    }
+  }
+
+  it("is of a text on the photo, in either tool, and not of one on the artboard", () => {
+    expect(remembered("text", () => true)).toEqual(["Space Mono"]);
+    expect(remembered("frame", () => true)).toEqual(["Space Mono"]);
+    expect(remembered("text", () => false)).toEqual([]);
+    expect(remembered("frame", () => false)).toEqual([]);
   });
 });
 

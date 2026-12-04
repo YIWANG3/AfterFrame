@@ -98,8 +98,8 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT } = {}) {
     applyLayers: changing(edits.applyLayers),
     record: rendering(edits.record),
     commitLayers: changing(edits.commitLayers),
-    commitLayersCoalesced: changing((layers, signature) => {
-      edits.commitLayersCoalesced(layers, signature);
+    commitLayersCoalesced: changing((layers, signature, options) => {
+      edits.commitLayersCoalesced(layers, signature, options);
       // Nothing but a softness has to clear it: what else ends the run leaves it nothing
       // to flush.
       clearTimeout(session.layerCommitTimer);
@@ -140,5 +140,6 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT } = {}) {
 
     copyLayers: edits.copyLayers,
     getCopiedLayers: () => edits.copiedLayers,
+    getCopiedOnBoard: () => edits.copiedOnBoard,
   };
 }

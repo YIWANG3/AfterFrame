@@ -15,8 +15,8 @@ import { affine, d4Dims, d4FromLegacy, makeFrames } from "../../../shared/editGe
 import { isLayer } from "./doc/boardLayers";
 import { boardOf, patchBoard, photoOf } from "./doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./doc/components";
-import { applyTemplate } from "./doc/frameCommands";
-import { fillFromLegacy, legacyFromDoc } from "./doc/legacy";
+import { applyTemplate, componentOf, frameOf, placedOf } from "./doc/frameCommands";
+import { FRAME_ID, fillFromLegacy, legacyFromDoc } from "./doc/legacy";
 import { photoDoc } from "./doc/photoDoc";
 import { isUserTemplate } from "./frameUserTemplates";
 import { getSourceDimensions } from "./render/canvasHelpers";
@@ -111,6 +111,44 @@ export function artboardLayersOf(doc, layout) {
     }
     return isLayer(node) && layout.logos[node.id] !== null && layout.boxes[node.id] ? [entry("own", node.id, null)] : [];
   });
+}
+
+// ── Whose a layer is, as specs read it ───────────────────────────────────────
+
+const isElement = ({ id }) => typeof id === "string" && id.startsWith(`${FRAME_ID}/`);
+
+/**
+ * What a v1 layer said of itself (legacy.js) and the specs still read: whether it is the
+ * frame's (`fromPreset`), and of a template's element which template and which element it
+ * is (`presetId`, `presetKey`). The editor's layers have none of it: it is where each node
+ * is in `doc`. A function of a layer.
+ */
+export function rolesIn(doc) {
+  const frame = frameOf(doc);
+  const presetId = frame ? componentOf(doc, frame).id : null;
+  const placed = new Set(placedOf(doc).map(({ id }) => id));
+  return (layer) => (frame && isElement(layer)
+    ? { fromPreset: true, presetId, presetKey: layer.id.slice(FRAME_ID.length + 1) }
+    : { fromPreset: placed.has(layer.id), presetId: null, presetKey: null });
+}
+
+/**
+ * The layers a spec writes (setTestLayers), as the editor takes them: { layers, onBoard },
+ * `layers` a function of those there are. What they say of whose they are (rolesIn) is
+ * left out, but that a new one of the frame's goes on the artboard (`onBoard`, its id).
+ * Elements of another template than the one `doc` has (`presetId`), as in an array read
+ * before that one was put on or taken off, change nothing: those there are stay.
+ */
+export function asWritten(next, doc) {
+  const frame = doc && frameOf(doc);
+  const template = frame ? componentOf(doc, frame).id : null;
+  const isOfAnother = next.some((layer) => isElement(layer) && layer.presetId != null && layer.presetId !== template);
+  const given = (isOfAnother ? next.filter((layer) => !isElement(layer)) : next)
+    .map(({ fromPreset: _frame, presetId: _template, presetKey: _key, ...layer }) => layer);
+  return {
+    layers: (now) => (isOfAnother ? [...now.filter(isElement), ...given] : given),
+    onBoard: next.filter(({ fromPreset }) => fromPreset).map(({ id }) => id),
+  };
 }
 
 /**
@@ -267,9 +305,12 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     addTextLayer: (text) => h.addTextLayer(text),
     // By id: an element of the template's (frame/<key>) is written as what the user
     // changed of it, one not there is deleted; a new one of the frame's (fromPreset) is the
-    // user's own on the artboard, any other is the photo's (boardTransition.write).
+    // user's own on the artboard, any other is the photo's (asWritten, boardTransition.write).
     // Missing is what getState gave and the array has not (withUnseen).
-    setTestLayers: (next) => h.commitLayers((now) => withUnseen(next, now, given.itemKey === h.itemKey ? given.ids : null)),
+    setTestLayers: (next) => {
+      const { layers, onBoard } = asWritten(next, h.editRef?.current.doc);
+      h.commitLayers((now) => withUnseen(layers(now), now, given.itemKey === h.itemKey ? given.ids : null), { onBoard });
+    },
     // A depth field (a file's path or a data URL) as the photo's, as if it had been
     // worked out.
     loadTestDepth: (path) => h.adoptDepthField(path),
@@ -294,6 +335,7 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
       Object.assign(given, { itemKey: h.itemKey, ids: new Set(h.layers.map(({ id }) => id)) });
       const doc = h.editRef?.current.doc;
       const layout = h.layoutRef?.current;
+      const roleOf = doc ? rolesIn(doc) : () => ({ fromPreset: false, presetId: null, presetKey: null });
       return {
         tool: h.tool,
         aspectKey: s.aspectKey,
@@ -314,8 +356,8 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
         // `layers` is the STORED (full-photo) basis, in the order they are drawn; a
         // template's elements are of the frame (fromPreset) and say which they are
         // (presetId, presetKey), the user's own on the artboard are of the frame, what is
-        // attached to the photo is not. `displayLayers` is the derived current-basis
-        // position shown on screen, in the same order.
+        // attached to the photo is not (rolesIn). `displayLayers` is the derived
+        // current-basis position shown on screen, in the same order.
         layers: h.layers.map((l) => ({
           id: l.id, type: l.type, x: l.x, y: l.y, scale: l.scale,
           naturalWidth: l.naturalWidth, naturalHeight: l.naturalHeight,
@@ -323,8 +365,7 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
           text: l.text, fontFamily: l.fontFamily, fontSize: l.fontSize, italic: l.italic, fillColor: l.fillColor, rotation: l.rotation,
           strokeEnabled: !!l.strokeEnabled, strokeWidth: l.strokeWidth, shadow: !!l.shadow, shadowX: l.shadowX, bgMode: l.bgMode,
           shadowY: l.shadowY, shadowBlur: l.shadowBlur, glow: !!l.glow, glowBlur: l.glowBlur,
-          bgRadius: l.bgRadius, fromPreset: !!l.fromPreset,
-          presetId: l.presetId ?? null, presetKey: l.presetKey ?? null,
+          bgRadius: l.bgRadius, ...roleOf(l),
           // Data URLs are megabytes — expose only the kind, not the payload.
           stickerPathKind: typeof l.stickerPath === "string"
             ? (l.stickerPath.startsWith("data:") ? "data" : "path")
@@ -335,7 +376,7 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
             : null,
           // Overlay (蒙层) model: paint + where it covers.
           ...(l.type === "overlay" ? {
-            fromPreset: !!l.fromPreset, mode: l.mode, opacity: l.opacity,
+            mode: l.mode, opacity: l.opacity,
             edge: l.edge, coverage: l.coverage,
             gradientStops: l.gradient?.stops?.map((st) => ({ ...st })) || null,
             gradientAngle: l.gradient?.angle,
@@ -436,7 +477,11 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // The edit's document laid out again, as it was before layoutOfTemplate.
     layOutTheEdit: () => h.layoutEnv.tryOn(null),
     // The frame's layers of the edit (fromPreset) as layoutOfTemplate gives them.
-    getFrameLayers: ({ ink = false } = {}) => Promise.all(h.layersRef.current.filter((l) => l.fromPreset).map((l) => frameLayerOf(l, { ink }))),
+    getFrameLayers: ({ ink = false } = {}) => {
+      const roleOf = rolesIn(h.editRef.current.doc);
+      const ofFrame = h.layersRef.current.map((l) => ({ ...l, ...roleOf(l) })).filter((l) => l.fromPreset);
+      return Promise.all(ofFrame.map((l) => frameLayerOf(l, { ink })));
+    },
     // What a frame's resource of `kind` (logos, fonts, stickers, mockups) is asked for
     // from now on comes `how` ms late, or fails ("fail"); null, as it comes again.
     holdResource: (kind, how) => h.layoutEnv.resources.hold(kind, how),

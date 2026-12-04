@@ -269,11 +269,13 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured }) {
   }
 
   /** The v1 layers are `given`. A layer stays where it is, on the photo or on the
-   *  artboard, and a new one of the frame's (fromPreset) is put on the artboard. */
-  function writeLayers(doc, given, head = null) {
+   *  artboard. A new one is attached to the photo, but those of `onBoard` (their ids),
+   *  which are put on the artboard as the user's own. */
+  function writeLayers(doc, given, head = null, { onBoard = [] } = {}) {
     const photo = photoOf(doc);
     const basis = basisOf(photo.geometry);
-    const isBoards = (layer) => board.owns(doc, layer, head);
+    const toBoard = new Set(onBoard);
+    const isBoards = (layer) => board.owns(doc, layer, head, toBoard);
     // An id of the artboard's, or that a template's elements have, is none of these.
     const attached = withOwnIds(given.filter((layer) => !isBoards(layer)), [photo.id, FRAME_ID, ...idsOf(placedOf(doc))], `${FRAME_ID}/`);
     const ids = idsOf(attached);

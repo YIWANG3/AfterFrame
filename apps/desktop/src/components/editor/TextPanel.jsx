@@ -13,7 +13,7 @@ import { mockupHidesPhoto } from "./render/mockupLayout";
 import FooterButton from "./components/FooterButton";
 import MyLogosRow from "./components/MyLogosRow";
 import CameraLogosBlock from "./components/CameraLogosBlock";
-import { isTextLayer, isStickerLayer, isOverlayLayer, isFrameLayer } from "./layerStack";
+import { isTextLayer, isStickerLayer, isOverlayLayer } from "./layerStack";
 import {
   FONT_OPTIONS, PRESETS,
   createDefaultLayer, createStickerLayer, createOverlayLayer, applyPreset, getBgPadding, pickTextStyle,
@@ -73,8 +73,10 @@ export default function TextPanel({
   // Scene depth (single ML inference per image)
   hasSceneDepth = false,
   // Whether a layer, by id, is on the photo: one on the artboard around it goes behind
-  // nothing, so it has no depth to set.
+  // nothing, so it has no depth to set. And whether one on the artboard is the user's own
+  // (the rest is the template's, which keeps its order).
   isAttached = () => true,
+  isPlaced = () => false,
   depthGenerating = false,
   depthError = null,
   onComputeDepth,
@@ -137,9 +139,13 @@ export default function TextPanel({
 }) {
   const { t } = useTranslation("editor");
   const frameMode = mode === "frame";
-  // Each tool lists its own layers: the frame's, or the photo's.
-  const ownLayers = layers.filter((l) => isFrameLayer(l) === frameMode);
-  const otherCount = layers.length - ownLayers.length;
+  // Each tool lists where it adds: the Text tool what is on the photo, the Frame tool
+  // what is on the artboard around it (the template's and the user's own). The Text tool
+  // says how many the Frame tool lists.
+  const ownLayers = layers.filter((l) => isAttached(l.id) !== frameMode);
+  const frameCount = layers.length - ownLayers.length;
+  // What a row can be dragged among: the user's own, not a template's.
+  const canOrder = frameMode ? isPlaced : isAttached;
   const selected = layers.filter((l) => selectedIds.has(l.id));
   const selectedText = selected.filter(isTextLayer);
   const current = selected.length === 1 ? selected[0] : null;
@@ -178,10 +184,11 @@ export default function TextPanel({
   // "+ Text" starts from the look of the text the user last styled — in this
   // panel, on the canvas or with a preset, on this photo or an earlier one —
   // rather than the built-in default (utils/prefs.js). Selecting a layer
-  // alone changes nothing, and frame text, with a look of its own, is left
-  // out. Undo/redo of a style counts: what is on screen is what was chosen.
-  // Another crop or margin, or a turn, does not: the same look, in other numbers.
-  const styleSource = !frameMode && currentIsText && !isFrameLayer(current) ? current : null;
+  // alone changes nothing, and text on the artboard, with a look of its own, is
+  // left out: only what is on the photo counts. Undo/redo of a style counts: what
+  // is on screen is what was chosen. Another crop or margin, or a turn, does not:
+  // the same look, in other numbers.
+  const styleSource = currentIsText && isAttached(current.id) ? current : null;
   const styleSourceId = styleSource?.id ?? null;
   const styleJson = styleSource ? JSON.stringify(pickTextStyle(styleSource)) : null;
   const lastStyleRef = useRef(null);
@@ -388,6 +395,7 @@ export default function TextPanel({
                 selectedIds={selectedIds}
                 onSelect={selectLayer}
                 onOrder={onOrder}
+                canOrder={canOrder}
                 onDelete={onDeleteLayer}
               />
             </Section>
@@ -540,9 +548,10 @@ export default function TextPanel({
             selectedIds={selectedIds}
             onSelect={selectLayer}
             onOrder={onOrder}
+            canOrder={canOrder}
             onDelete={onDeleteLayer}
           />
-          {otherCount > 0 && <div className="mt-1.5 text-[10.5px] text-muted2" data-frame-layers-hint="true">{t("frame.inFrameTool", { count: otherCount })}</div>}
+          {frameCount > 0 && <div className="mt-1.5 text-[10.5px] text-muted2" data-frame-layers-hint="true">{t("frame.inFrameTool", { count: frameCount })}</div>}
           {selectedText.length >= 2 && <AlignBar layers={selectedText} onPatch={onPatch} />}
         </Section>}
 

@@ -27,7 +27,6 @@ import { applyTemplate as withTemplate, frameOf, placedOf, setMockup as withMock
 import { cameraOf } from "./editor/doc/layout";
 import { FRAME_ID } from "./editor/doc/legacy";
 import { addLayers, orderLayers, patchLayers } from "./editor/layerEdits";
-import { isFrameLayer } from "./editor/layerStack";
 import EditorHeader from "./editor/components/EditorHeader";
 import EditorLoading from "./editor/components/EditorLoading";
 import ToolRail from "./editor/components/ToolRail";
@@ -156,7 +155,7 @@ export default function EditorOverlay({
     depthFeather, depthFeatherRef, setDepthFeather,
     history, historyIndex, historyRef, historyIndexRef, baseSnapshotRef,
     end: endEdit, seed: seedEdit, setPhoto: setEditedPhoto, getProblems: getDocumentProblems, blobs,
-    copyLayers, getCopiedLayers,
+    copyLayers, getCopiedLayers, getCopiedOnBoard,
     mapHistory, apply: applyState, applyLayers, record: recordState, recordGeometry, commitCurrent,
     commitLayers, commitLayersCoalesced, resetPhotoLayers, flushLayerCommit,
     applyTemplate, removeFrame, setMockup, command: documentCommand,
@@ -187,7 +186,7 @@ export default function EditorOverlay({
     selectedIds, setSelectedIds,
     moveLayer: handleMoveLayer, deleteLayer: handleDeleteLayer, addText,
     addTextLayer, selectLayers, copySelection, pasteClipboard, deleteSelection,
-  } = useTextTool({ layers, layersRef, commit: commitLayers, copyLayers, getCopiedLayers, displayBasisRef });
+  } = useTextTool({ layers, layersRef, commit: commitLayers, copyLayers, getCopiedLayers, getCopiedOnBoard, displayBasisRef });
   // RAW originals (.cr3/.3fr/…) can't be decoded by the renderer or sharp, so
   // edit from the HD preview: the camera's embedded JPEG, made when first
   // needed (one the lightbox already made is reused). Where that JPEG is
@@ -550,8 +549,10 @@ export default function EditorOverlay({
   const baseView = baseViewFor(view, outputView);
 
   // What of the layers is attached to the photo, by id: the rest is on the artboard
-  // around it, where no depth goes over it.
+  // around it, where no depth goes over it. Of that, what the user put there; the rest is
+  // the template's.
   const attachedIds = useMemo(() => new Set(photoOf(edit.doc).children.map(({ id }) => id)), [edit.doc]);
+  const placedIds = useMemo(() => new Set(placedOf(edit.doc).map(({ id }) => id)), [edit.doc]);
   // The edge a layer on the artboard is pinned to across, as laid out: what its box grows
   // from as it is edited (TextCanvas). Null for one on the photo.
   function pinnedSide(id) {
@@ -940,17 +941,12 @@ export default function EditorOverlay({
   });
 
   // Switching tools resets the depth-map debug overlay for every tool except
-  // text (which owns the depth toggle).
+  // text (which owns the depth toggle). What is selected stays: either tool edits
+  // any layer, on the photo or on the artboard.
   const selectTool = (next) => {
     if (next !== tool) dropFrameChanges();
     setTool(next);
     if (next !== "text") setDepthMapVisible(false);
-    // Text and Frame each edit their own layers: a selection that belongs to
-    // the other tool is dropped on the way in.
-    if (next === "text" || next === "frame") {
-      const frame = next === "frame";
-      setSelectedIds((ids) => new Set([...ids].filter((id) => isFrameLayer(layersRef.current.find((l) => l.id === id)) === frame)));
-    }
   };
 
   // The crop tool's Done: back to the tool from before it, Text on a photo none
@@ -1290,7 +1286,6 @@ export default function EditorOverlay({
                   onSelectionChange={setSelectedIds}
                   onPatch={patchLayersLive}
                   onLayersCommit={commitCurrent}
-                  isLocked={(layer) => isFrameLayer(layer) !== (tool === "frame")}
                   pinnedSide={pinnedSide}
                   tool={tool}
                   depthField={depthField}
@@ -1386,6 +1381,7 @@ export default function EditorOverlay({
                 onDeleteLayer={handleDeleteLayer}
                 hasSceneDepth={!!depthField}
                 isAttached={(id) => attachedIds.has(id)}
+                isPlaced={(id) => placedIds.has(id)}
                 depthGenerating={depthGenerating}
                 depthError={depthError}
                 onComputeDepth={rendition ? handleComputeDepth : null}

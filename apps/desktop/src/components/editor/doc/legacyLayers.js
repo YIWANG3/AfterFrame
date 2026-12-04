@@ -56,6 +56,11 @@ const turnedWidthInR = ({ s2, s3 }) => s2.w / Math.min(s3.w, s3.h);
 
 export const isBehindSubject = ({ zPosition }) => zPosition != null && zPosition < 1;
 
+/** Whether a v1 layer is the frame's. A v1 layer says so of itself (`fromPreset`), as an
+ *  old file and a user template have it; the editor goes by where a node is in the
+ *  document instead. */
+export const isOfFrame = (layer) => !!layer?.fromPreset;
+
 /**
  * Whether a v1 layer is on the photo, or on the artboard around it: it belongs
  * to what its centre is on. Without margins there is no "around": it is the
@@ -181,14 +186,14 @@ export function legacyFromAttached({ anchor, occlusion, ...node }, frames, { blo
   return k === 1 ? layer : { ...layer, ...scaledSizes(layer, k) };
 }
 
-// And one on the artboard: part of the frame.
+// And one on the artboard.
 function legacyFromPlaced({ place: _place, width: _width, height: _height, children: _children, ...node }, frames, layout, { blobs } = {}) {
   const { s3 } = frames;
   const { matrix } = layout.boxes[node.id];
   const { box } = layout.photo;
   const R = Math.min(s3.w, s3.h);
   const [x, y] = affine.apply(matrix, [0.5, 0.5]);
-  const layer = { ...layerFields(node, blobs), ...positionAt([(x - box.x) * R, (y - box.y) * R], frames), zPosition: 1, fromPreset: true };
+  const layer = { ...layerFields(node, blobs), ...positionAt([(x - box.x) * R, (y - box.y) * R], frames), zPosition: 1 };
   const k = 1 / turnedWidthInR(frames);
   const [a, , , b] = matrix;
   return { ...layer, ...scaledSizes(layer, k), ...(node.type === "image" ? { scale: Math.hypot(a, b) * k } : null) };

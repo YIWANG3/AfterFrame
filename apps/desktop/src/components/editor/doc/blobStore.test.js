@@ -95,8 +95,8 @@ describe("blobKeysOf", () => {
     expect(blobKeysOf([photo])).toEqual(new Set(["repainted", "cat", "inked", "leica"].map(key)));
   });
 
-  it("finds none in the frame's layers, which have their pixels in them", () => {
-    expect(blobKeysOf([{ ...sticker("logo", pixels("leica")), fromPreset: true }])).toEqual(new Set());
+  it("finds none in a layer, which has its pixels in it", () => {
+    expect(blobKeysOf([sticker("logo", pixels("leica"))])).toEqual(new Set());
   });
 
   it("finds those of an artboard: on the photo, beside it, and in what was changed of a template", () => {

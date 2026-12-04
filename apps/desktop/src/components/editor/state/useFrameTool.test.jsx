@@ -1,25 +1,33 @@
-// What the Frame tool draws its thumbnails on: the photo as it is seen, and when.
+// What the Frame tool draws its thumbnails on: the photo as it is seen, and when. And
+// what it saves as a template.
 
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const files = vi.hoisted(() => ({ saved: [] }));
 vi.mock("../../../api", () => {
   const profile = {}, templates = [];
   return { default: {
     getAssetDetailById: async () => null,
     getWatermarkProfile: async () => profile,
     listFrameTemplates: async () => templates,
+    saveFrameTemplates: async (next) => {
+      files.saved.push(next);
+      return next;
+    },
   } };
 });
+// The name the logos give the photo's camera (frameLogos.labelExif), if any.
+const labels = vi.hoisted(() => ({ camera: null }));
 vi.mock("../render/brandLogos", () => ({
   loadLogoRegistry: async () => ({ base: { byId: new Map(), match: {} }, registry: { byId: new Map(), match: {} }, svgs: {} }),
-  labelledExif: (exif) => exif,
+  labelledExif: (exif, logos) => (logos && labels.camera ? { ...exif, camera_label: labels.camera } : exif),
   prepareLogoNeed: async () => null,
   setBrandLogo: async () => {},
   subscribeBrandLogos: () => () => {},
 }));
-vi.mock("../render/mockupRender", () => ({ prepareMockup: async (template) => template }));
+vi.mock("../render/mockupRender", async (original) => ({ ...(await original()), prepareMockup: async (template) => template }));
 vi.mock("../mockups", async (original) => ({ ...(await original()), mockupMatchFor: () => "own" }));
 vi.mock("../render/inMemoryCopy", () => ({ inMemoryCopy: async (canvas) => canvas }));
 vi.mock("../../../utils/nextTask", () => ({ nextTask: async () => {} }));
@@ -34,7 +42,15 @@ vi.mock("../render/frameRender", async (original) => ({
   },
 }));
 
+import { withColors } from "../doc/frameColors";
+import { resolveArtboard } from "../doc/layout";
+import { fillFromLegacy } from "../doc/legacy";
+import { setMockup } from "../doc/frameCommands";
+import { framed } from "../doc/testing/boardEdit";
+import { EXIF, envOf, measure } from "../doc/testing/todaysFrame";
+import { userTemplateFromArtboard } from "../doc/userTemplate";
 import { FRAME_TEMPLATES } from "../frameTemplates";
+import { GENERIC_MOCKUPS, MOCKUPS } from "../mockups";
 import { recorder } from "../render/testing/recordingContext";
 import { useFrameResources } from "./useFrameResources";
 import { useFrameTool } from "./useFrameTool";
@@ -74,6 +90,8 @@ const later = (ms) => act(async () => { await vi.advanceTimersByTimeAsync(ms); }
 beforeEach(() => {
   vi.useFakeTimers();
   drawn.thumbs.length = 0;
+  files.saved.length = 0;
+  labels.camera = null;
   plains = [];
   root = createRoot(stubDocument());
   props = {
@@ -149,5 +167,55 @@ describe("the thumbnails", () => {
     expect(plains.length).toBe(1);
     await later(200);
     expect(plains.length).toBe(2);
+  });
+});
+
+describe("Save as template", () => {
+  // bar-id, its white bar made black: its words are drawn light.
+  const onBlack = () => {
+    const edit = framed("bar-id").fill(fillFromLegacy({ mode: "solid", color: "#000000" }));
+    const env = envOf(EXIF["Canon R5"]);
+    return { doc: edit.doc, layout: withColors(edit.doc, resolveArtboard(edit.doc, env), env) };
+  };
+
+  it("keeps the artboard as it is seen, and puts it first among the user's", async () => {
+    await show();
+    const { doc, layout } = onBlack();
+    let made;
+    await act(async () => { made = await tool.saveTemplate("Mine", { doc, layout, measure }); });
+    const { template } = made;
+    expect(template.id).toMatch(/^user:/);
+    expect(made).toEqual(userTemplateFromArtboard(doc, layout, { id: template.id, name: "Mine", measure, exif: {} }));
+    // The model's line is drawn light, not in the template's dark ink, and so it is kept.
+    const drawn = layout.resolved.frame.filter(({ type }) => type === "text").map(({ fillColor }) => fillColor);
+    expect(drawn[0]).toBe("#f4f4f4");
+    expect(template.layers.filter(({ type }) => type === "text").map(({ fillColor }) => fillColor)).toEqual(drawn);
+    expect(files.saved).toEqual([[template]]);
+    expect(tool.templates[0]).toEqual(template);
+  });
+
+  // The photo's EXIF names no camera there is a picture of; the name the logos give it does.
+  it("saves the photo's own camera, by the name the logos give it, as the next photo's own", async () => {
+    await show();
+    await later(300);
+    const camera = MOCKUPS.find(({ id }) => !Object.values(GENERIC_MOCKUPS).includes(id));
+    const edit = framed("camera-screen").run((doc) => setMockup(doc, { id: camera.id }));
+    const env = envOf(EXIF["Canon R5"]);
+    const shown = { doc: edit.doc, layout: resolveArtboard(edit.doc, env), measure };
+    const saved = async () => {
+      let made;
+      await act(async () => { made = await tool.saveTemplate("Mine", shown); });
+      return made.template.canvas.mockup.id;
+    };
+    expect(await saved()).toBe(camera.id);
+    labels.camera = camera.name;
+    expect(await saved()).toBe("auto");
+  });
+
+  it("is nothing without a picture", async () => {
+    await show({ transformedPreview: null });
+    let made;
+    await act(async () => { made = await tool.saveTemplate("Mine", { ...onBlack(), measure }); });
+    expect([made, files.saved]).toEqual([null, []]);
   });
 });
