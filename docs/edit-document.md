@@ -1589,7 +1589,7 @@ recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不�
 ### D4 画板节点与模板实例（F8 收尾、F9 的边框部分、F13 的面板部分（D4 或 U2）、N14、N15、N16；拍板第 17 项）
 - 依赖：D3、R1。
 - 做之前要知道、要定的（D1、R1、D2、D3 留下的）：
-  - 文字工具拖进留白的文字算不算进「存为模板」：`legacyFromDoc` 给画板上的图层都带 `fromPreset: true`，所以文档存的模板会带上它，今天不带。
+  - 文字工具拖进留白的文字算进「存为模板」（13.3，12-03）：`legacyFromDoc` 给画板上的图层都带 `fromPreset: true`，所以文档存的模板会带上它，今天不带。
   - logo 没加载完就排出来的文档不能拿去迁移：缺 logo 的元素会变成重复的节点。
   - 拖动过的照片上文字，自动黑白今天停在排版时的取样，`resolveInstance` 按模板的位置取样；要定用哪个。
   - 模板自己的留白要按 `layoutRef / R` 换算（`frameRender.templateLayoutUnit`，Layout 不给），换相机时 `pad` 按两个单位的比例换。
@@ -1610,7 +1610,7 @@ recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不�
 - 文件：
   - 去掉 3.13 的过渡形态：`legacyFrame` 换成实例和画板节点，留白里的附着节点换父节点到画板，`doc/legacy.js` 的 `{ frame: "legacy" }` 选项和 `validateDoc` 的过渡例外删掉；`doc/editHistory.js`（`blankOf` 的 `frame: "legacy"`、`check` 的 `transition: true`、`prune`、`headLayers`、`applyLayers` 的 `dropEditedSources` 变成写 `bind`）、`doc/transition.js`（`withFrameLayers`、机模和 scrim 两部分、按 `order` 读、按几何的记忆）、`doc/commands.js`（`hasOrder`、`withOrder`、`orderOf`、`isTaken`、`hasLayerBehind` 里 `legacyFrame` 那一半去掉）。边框图层成为画板节点（钉边）或实例元素；`doc/layout.js` 投入使用：重排是文档的纯函数，触发时机按 7.4（裁剪「完成」、转向、留白、比例、机模、相机、换模板）；资源没齐时先加载再排（`needsResources`）。
   - 实例：`setCanvasPreset` 变成 `applyTemplate`，只替换实例，用户的画板节点保留（N16）；`presetCanvasRef` 删掉（N14）；覆盖按元素键记（`useFrameTool` 和文字面板提交模板元素的内容或样式时写 `overrides`，走 `layerEdits.js` 和 `state/useEditDocument.js`，`adaptFrameColors` 只作用在 `autoColor` 的节点）；拖动模板元素按 13.3 第 5 项的结论记位置覆盖或分离；scrim 成为插槽图片附着节点里的第 0 个 `wash`（今天的顺序）。
-  - 删掉角色：`fromPreset`、`isFrameLayer`、`TextCanvas` 的 `isLocked`、切工具时按角色过滤选择、文字面板里「边框有几项」的提示和它的 `frame.inFrameTool` 文案；`useFrameTool.placeLayers` 的 S2 换算（PR1b 起是 `state/placeOnPhoto.js`，`padZero` 分支那时已删）整段删掉。文字工具和边框工具的两个图层列表改成按树的位置推出（文字工具列主图的附着节点，边框工具列画板节点和实例元素），界面其余不变，U1 再换成图层面板。
+  - 删掉角色：`fromPreset`、`isFrameLayer`、`TextCanvas` 的 `isLocked`、切工具时按角色过滤选择；文字面板里「边框有几项」的提示留到 U1，改成数留白里的项，`frame.inFrameTool` 的文案跟着改（13.3，12-03）；`useFrameTool.placeLayers` 的 S2 换算（PR1b 起是 `state/placeOnPhoto.js`，`padZero` 分支那时已删）整段删掉。文字工具和边框工具的两个图层列表改成按树的位置推出（文字工具列主图的附着节点，边框工具列画板节点和实例元素），界面其余不变，U1 再换成图层面板。
   - 附着节点超出主图内容的部分按 13.3 第 26 项（不裁，照常画在留白上，同今天）；把照片文字整个拖出照片时按 13.3 第 8 项（换父节点到画板，钉边由 `pinAxis` 求，失去遮挡）。
   - `logoPlacement.js` 的 `layerBoxes`、`swapLogo` 在排版结果的画板框上算；`state/useFramePlacement.js` 加的节点带钉边；用户模板经 `doc/components.js` 套用和保存。
   - `EditorOverlay.jsx` 的 `layerReset` 去掉 `clearSceneDepth()`，文字面板的重置只删主图的附着节点（N15）；`clearLayers` 重看：它把羽化放回 8%，是因为深度场清掉后滑杆不见了（8.13），不清以后滑杆还在；换照片的重置清实例。
@@ -1827,3 +1827,7 @@ recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不�
 - **带边框的照片转向、镜像**：从 D4 起保住裁剪。在那之前，有边框图层的照片取居中裁剪，转向角度归零、镜像取反（4.6）；只有留白、底色、机模的照样保住（8.13）；照片上的文字、贴纸照样跟着照片走。
 - **图层面板（U1）的位置不变**：在 D4 之后，不提前出只读版（11.1）。
 - **记住的文字样式照旧相对输出**：不换键、不换单位，转向、撤销转向、改裁剪不写它（跟着方案走，没有单独问）。
+- **清除边框（和边框面板的「重置」）留下用户自己加的边框文字和 logo**，和换模板一样，一次撤销边框就回来。没有留白以后它们压在照片边上，落到画板外的看不见（D4c）。
+- **文字从照片拖进留白后再拖回照片**：这次打开期间从照片拖出去过的重新归照片，不存进文档；别的画板文字、贴纸拖到照片上仍归画板（D4e；U3 的「拖回照片恢复附着」按那时的面板再定）。
+- **文字工具列表里「边框里有 n 项」那一行留到 U1**，文案改成「留白里有 n 项，在边框工具里」（D4d）。
+- **「存为模板」带上拖进留白的照片文字**（D4d）。
