@@ -129,8 +129,8 @@ export default function TextPanel({
   mockupRotation = 0,
   mockupMissing = null,
   onCanvasMockup,
-  // What the sizes on this panel are shown against (imageMath.displayScale).
-  styleBasis = 1,
+  // What the sizes on this panel are shown against (imageMath.styleBasisOf).
+  styleBasis = "",
 }) {
   const { t } = useTranslation("editor");
   const frameMode = mode === "frame";
@@ -177,7 +177,7 @@ export default function TextPanel({
   // rather than the built-in default (utils/prefs.js). Selecting a layer
   // alone changes nothing, and frame text, with a look of its own, is left
   // out. Undo/redo of a style counts: what is on screen is what was chosen.
-  // Another crop or margin does not: the same look, in other numbers.
+  // Another crop or margin, or a turn, does not: the same look, in other numbers.
   const styleSource = !frameMode && currentIsText && !isFrameLayer(current) ? current : null;
   const styleSourceId = styleSource?.id ?? null;
   const styleJson = styleSource ? JSON.stringify(pickTextStyle(styleSource)) : null;

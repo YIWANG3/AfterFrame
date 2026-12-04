@@ -102,5 +102,8 @@ export function useEditDocument(view) {
     }),
     setPhoto: rendering(edits.setPhoto),
     getProblems: () => edits.problems,
+
+    copyLayers: edits.copyLayers,
+    getCopiedLayers: () => edits.copiedLayers,
   };
 }

@@ -10,6 +10,8 @@ import { canvasActive } from "../imageMath";
 // A crop moved by less than this, in fractions of the photo, is the same one:
 // turned there and back, its centre and size can come out rounded differently.
 const CROP_TOLERANCE = 1e-5;
+// And the numbers of a layer, read off its place on the photo, can end in another digit.
+const TOLERANCE = 1e-9;
 const FULL_CROP = { x: 0, y: 0, width: 1, height: 1 };
 
 function sameCrop(a, b) {
@@ -51,6 +53,7 @@ export const UNEDITED = outputOf();
 // is compared at once, where stringifying it on every frame of a drag is not.
 function sameValue(a, b) {
   if (a === b) return true;
+  if (typeof a === "number" && typeof b === "number") return Math.abs(a - b) <= TOLERANCE * Math.max(1, Math.abs(a));
   if (typeof a !== "object" || typeof b !== "object" || !a || !b) return (a ?? null) === (b ?? null);
   if (Array.isArray(a) !== Array.isArray(b)) return false;
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]);

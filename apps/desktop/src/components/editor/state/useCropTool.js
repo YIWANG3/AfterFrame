@@ -9,6 +9,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { getBasePlacement } from "../imageMath";
+import { isFrameLayer } from "../layerStack";
 import {
   aspectCrop, centredTurnEdit, editOf, panCrop, resizeCrop, straighten, turnEdit, turnedSize, zoomCrop,
 } from "./cropGestures";
@@ -40,8 +41,8 @@ export function useCropTool({
     flushWheelCommit(); // a pending wheel pan, which the turn keeps, is its own step (F8)
     const geometry = geometryRef.current;
     const turned = change(geometry);
-    // Layers do not follow a turn yet (centredTurnEdit).
-    const to = layersRef.current.length
+    // The frame's layers do not follow a turn yet (centredTurnEdit); the photo's do.
+    const to = layersRef.current.some(isFrameLayer)
       ? centredTurnEdit(geometry, turned, previewSource)
       : turnEdit({ geometry, zoom: cropViewRef.current.zoom }, turned, previewSource, viewportSize);
     recordGeometry(to.geometry, { zoom: to.zoom });

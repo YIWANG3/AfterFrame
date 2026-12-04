@@ -6,7 +6,7 @@ import {
 import { resolveCanvasPad } from "../imageMath";
 import { scaledSizes } from "../layerSizeFields";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
-import { attachedFromLegacy } from "./legacyLayers";
+import { attachedFromLegacy, legacyFromAttached } from "./legacyLayers";
 import { projectAttached } from "./projectLayers";
 
 const S1 = { w: 6000, h: 4000 };
@@ -81,7 +81,20 @@ describe("an attached layer, projected", () => {
     expect(projectAttached(node, { frames, toTarget: affine.identity(), target: S1 })).toMatchObject({ id: TEXT.id, text: "TOKYO", tracking: 0, later: 1, occlusion: null });
   });
 
-  // From here on the layer stays with the photo, which today's does not.
+  // However the photo was turned when it was put there.
+  it("is where the save puts what the tools read of it, on the photo turned, straightened and cropped another way", () => {
+    const first = makeFrames(geometryFromLegacy({ quarterTurns: 1, freeAngle: 4, normalizedCrop: CROPS[1] }), { s1: S1 });
+    const nodes = LAYERS.map((layer) => attachedFromLegacy(layer, first));
+    for (const turn of TURNS) for (const freeAngle of ANGLES) for (const crop of CROPS) for (const pad of PADS) {
+      const frames = makeFrames(geometryFromLegacy({ ...turn, freeAngle, normalizedCrop: crop }), { s1: S1 });
+      const save = todaysSave({ fullW: frames.s2.w, fullH: frames.s2.h, crop, pad, outScale: 1 });
+      for (const node of nodes) {
+        const at = JSON.stringify({ turn, freeAngle, crop, pad });
+        expectSame(projectAttached(node, { frames, ...save }), save.mapLayer(legacyFromAttached(node, frames)), at);
+      }
+    }
+  });
+
   const geometries = () => {
     const base = geometryFromLegacy({ freeAngle: 7, normalizedCrop: { x: 0.2, y: 0.3, width: 0.5, height: 0.4 } });
     const all = [];

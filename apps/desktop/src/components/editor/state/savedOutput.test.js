@@ -60,6 +60,18 @@ describe("what a save puts in the file", () => {
     expect(same({ layers: [text({ id: "a" }), text({ id: "b" })] }, { layers: [text({ id: "b" }), text({ id: "a" })] })).toBe(false);
   });
 
+  // Turned there and back, or undone and done again, a layer is read off its place on the photo.
+  it("takes a layer's number that ends in another digit for the same one", () => {
+    const layer = text({ fontSize: 97, x: 0.3 });
+    expect(same({ layers: [layer] }, { layers: [{ ...layer, fontSize: 96.99999999999999, x: 0.30000000000000004 }] })).toBe(true);
+    const [edge, large] = [{ ...layer, x: 0 }, { ...layer, fontSize: 30000 }];
+    expect(same({ layers: [edge] }, { layers: [{ ...edge, x: 1e-17 }] })).toBe(true);
+    expect(same({ layers: [large] }, { layers: [{ ...large, fontSize: 30000.00001 }] })).toBe(true);
+    expect(same({ layers: [layer] }, { layers: [{ ...layer, fontSize: 97.00001 }] })).toBe(false);
+    expect(same({ layers: [layer] }, { layers: [{ ...layer, x: 0.30000001 }] })).toBe(false);
+    expect(same({ layers: [layer] }, { layers: [{ ...layer, x: NaN }] })).toBe(false);
+  });
+
   it("counts the background and the photo's corners once there is a margin", () => {
     expect(same({ canvasPad: PAD }, { canvasPad: PAD, canvasBg: { mode: "solid", color: "#000000" } })).toBe(false);
     expect(same({ canvasPad: PAD, canvasPhoto: { radius: 0.02 } }, { canvasPad: PAD, canvasPhoto: { radius: 0.04 } })).toBe(false);

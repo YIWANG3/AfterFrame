@@ -1,9 +1,9 @@
 // Text tool — selection + clipboard + layer CRUD actions. Owns which layers are
-// selected and the copy/paste clipboard; the layer STACK + undo/redo live in
-// the unified history, useEditDocument (commit is its commitLayers). Layer CRUD here
-// commits a single history entry. Extracted from EditorOverlay (Phase 3b).
+// selected; the layer STACK + undo/redo, and what was copied, live in the unified
+// history, useEditDocument (commit is its commitLayers). Layer CRUD here commits a
+// single history entry. Extracted from EditorOverlay (Phase 3b).
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { createDefaultLayer } from "../textState";
 import { addLayers, removeLayers } from "../layerEdits";
 import { isTextLayer, moveLayerBy } from "../layerStack";
@@ -24,7 +24,7 @@ function pastePositions(copied) {
 
 // `displayBasisRef`: { toDisplay, fromDisplay, contentCentre }, stored layers ⇄ the output on
 // screen, as of the last render (the editor derives it after this hook).
-export function useTextTool({ layers, layersRef, commit, displayBasisRef }) {
+export function useTextTool({ layers, layersRef, commit, copyLayers, getCopiedLayers, displayBasisRef }) {
   const [selectedIds, setSelectedIds] = useState(new Set());
   // The stack can lose layers without going through deleteLayer — undo of an
   // add, a preset swap — and a selection pointing at a vanished id kept the
@@ -38,7 +38,6 @@ export function useTextTool({ layers, layersRef, commit, displayBasisRef }) {
       return next.size === prev.size ? prev : next;
     });
   }, [layers]);
-  const clipboardRef = useRef(null);
 
   function moveLayer(id, direction) {
     commit((now) => moveLayerBy(now, id, direction));
@@ -77,17 +76,17 @@ export function useTextTool({ layers, layersRef, commit, displayBasisRef }) {
   }
 
   function copySelection() {
-    const copied = layers.filter((l) => isTextLayer(l) && selectedIds.has(l.id)).map((l) => ({ ...l }));
-    if (copied.length > 0) clipboardRef.current = copied;
+    copyLayers(new Set(layers.filter((l) => isTextLayer(l) && selectedIds.has(l.id)).map(({ id }) => id)));
   }
 
   function pasteClipboard() {
-    if (!clipboardRef.current?.length) return;
+    const copied = getCopiedLayers();
+    if (!copied.length) return;
     const { toDisplay, fromDisplay } = displayBasisRef.current;
-    const shown = toDisplay(clipboardRef.current);
+    const shown = toDisplay(copied);
     const at = pastePositions(shown);
     const places = fromDisplay(shown.map((l, i) => ({ ...l, ...at[i] })));
-    const pasted = clipboardRef.current.map((l, i) => {
+    const pasted = copied.map((l, i) => {
       const { id, ...rest } = l;
       return createDefaultLayer({ ...rest, x: places[i].x, y: places[i].y });
     });

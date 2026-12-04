@@ -4,9 +4,8 @@ import { d4FromLegacy, geometryFromLegacy, makeFrames } from "../../../../shared
 import { BASE_STATE, cloneState } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { createBlobStore } from "./blobStore";
-import { addAttached, boardOf, patchBoard, patchPhoto, photoOf, setNodeFields } from "./commands";
+import { addAttached, boardOf, patchBoard, patchPhoto, photoOf, setGeometry, setNodeFields } from "./commands";
 import { docFromLegacy, legacyFromDoc } from "./legacy";
-import { cloneLayers } from "./legacyHistory.reference";
 import { PHOTO_ID } from "./photoDoc";
 import { createTransition } from "./transition";
 
@@ -67,13 +66,14 @@ function open({ state = {}, layers = [], ...edit } = {}) {
     blobs,
     doc,
     raw,
-    T: { ...raw, setGeometry: checked(raw.setGeometry), writeLayers: checked(raw.writeLayers), writeState: checked(raw.writeState) },
+    T: { ...raw, setGeometry: checked(setGeometry), writeLayers: checked(raw.writeLayers), writeState: checked(raw.writeState) },
   };
 }
 
 const idsOf = (items) => items.map(({ id }) => id);
 const nodeOf = (doc, id) => photoOf(doc).children.find((node) => node.id === id);
 const orderOf = (doc) => boardOf(doc).legacyFrame.order;
+const cloneLayers = (layers) => layers.map((layer) => ({ ...layer }));
 const withLayer = (layers, id, patch) => layers.map((layer) => (layer.id === id ? { ...layer, ...patch } : layer));
 const changedKeys = (before, after) => Object.keys({ ...before, ...after }).filter((key) => before[key] !== after[key]).sort();
 
@@ -148,9 +148,8 @@ describe("reading", () => {
     expect(idsOf(after)).toEqual(["a", "w", "new"]);
     expect(after.slice(0, 2)).toEqual(before);
     after.slice(0, 2).forEach((layer, i) => expect(layer).toBe(before[i]));
-    // Turned without setGeometry they are at their points of the photo, and elsewhere
-    // in the turned one.
-    const turned = patchPhoto(doc, { geometry: { ...photoOf(doc).geometry, angle: 9 } });
+    // Turned, they are at their points of the photo, and elsewhere in the turned one.
+    const turned = T.setGeometry(doc, { ...photoOf(doc).geometry, angle: 9 });
     expect(T.layers(turned)[0].x).not.toBe(before[0].x);
     expect(T.layers(turned)[1]).toBe(before[1]);
   });
@@ -471,62 +470,63 @@ const geometryOf = (patch) => geometryFromLegacy(stateWith(patch));
 
 describe("another geometry", () => {
   const layers = [...ONE_OF_EACH, text("off", { y: 1.07 }), framed(text("f"))];
+  const ANGLES = [[0, BASE_STATE.crop], [7, { cx: 0.5, cy: 0.45, w: 0.4, h: 0.4 }], [-30, { cx: 0.48, cy: 0.5, w: 0.3, h: 0.3 }]];
 
-  it.each(IN_EACH)("leaves every v1 layer as it is, in the same array: from a photo that is %s", (_name, state) => {
-    const { T, doc, blobs } = open({ state, layers });
-    const before = T.layers(doc);
+  it.each(IN_EACH)("leaves every node and the frame's layers, from a photo that is %s", (_name, state) => {
+    const { T, doc } = open({ state, layers });
     for (const turn of TURNS) {
-      for (const [freeAngle, crop] of [[0, BASE_STATE.crop], [7, { cx: 0.5, cy: 0.45, w: 0.4, h: 0.4 }], [-30, { cx: 0.48, cy: 0.5, w: 0.3, h: 0.3 }]]) {
+      for (const [freeAngle, crop] of ANGLES) {
         const out = T.setGeometry(doc, geometryOf({ ...turn, freeAngle, crop }));
-        expect(T.layers(out)).toBe(before);
-        // What the document says of where they are, read by itself.
-        expect(farApart(legacyFromDoc(out, { s1: S1, blobs }).layers, before, 2e-9)).toBe(null);
-        expect(nodeOf(out, "w")).toBe(nodeOf(doc, "w"));
+        expect(photoOf(out).children).toBe(photoOf(doc).children);
         expect(boardOf(out).legacyFrame).toBe(boardOf(doc).legacyFrame);
       }
     }
   });
 
-  it("moves what is attached on the photo, to where the v1 layer is on it", () => {
-    const { T, doc } = open({ state: GEOMETRIES.straightened, layers: [text("t")] });
-    const layer = T.layers(doc)[0];
-    for (const freeAngle of [7, 11, -20]) {
-      const geometry = geometryOf({ ...GEOMETRIES.straightened, freeAngle });
-      const { anchor, rotation } = nodeOf(T.setGeometry(doc, geometry), "t");
-      const { s2, crop, P } = makeFrames(geometry, { s1: S1 });
-      // The photo turns under it, about the crop's centre, and the words stay upright.
-      const [x, y] = P("S1n", "W")([anchor.u, anchor.v]);
-      expect(Math.hypot(x - layer.x * s2.w, y - layer.y * s2.h)).toBeLessThan(1e-6);
-      expect(crop.cx).toBeCloseTo(0.52 * S1.w, 6);
-      expect(rotation).toBe(layer.rotation);
+  it.each(IN_EACH)("has a layer at its point of the photo, upright and as large against it, from a photo that is %s", (_name, state) => {
+    const { T, doc, blobs } = open({ state, layers });
+    const read = (of, id) => T.layers(of).find((layer) => layer.id === id);
+    for (const turn of TURNS) {
+      for (const [freeAngle, crop] of ANGLES) {
+        const geometry = geometryOf({ ...turn, freeAngle, crop });
+        const out = T.setGeometry(doc, geometry);
+        const { s1, s2, P } = makeFrames(geometry, { s1: S1 });
+        for (const id of ["t", "cat", "off"]) {
+          const { anchor, rotation, ...node } = nodeOf(out, id);
+          const layer = read(out, id);
+          const [x, y] = P("S1n", "W")([anchor.u, anchor.v]);
+          expect(Math.hypot(x - layer.x * s2.w, y - layer.y * s2.h)).toBeLessThan(1e-6);
+          expect(layer.rotation).toBe(rotation);
+          for (const size of id === "cat" ? ["scale", "shadowBlur"] : ["fontSize", "strokeWidth", "shadowX", "glowBlur"]) {
+            expect(layer[size] * s2.w).toBeCloseTo(node[size] * s1.w, 6);
+          }
+        }
+        // A wash covers the photo, whichever way up, and the frame is not on it.
+        for (const id of ["w", "f"]) expect(read(out, id)).toBe(read(doc, id));
+        expectAsConverted(T, out, blobs);
+      }
     }
-    // At an angle, where the crop is moves it as well.
-    for (const patch of [{ cx: 0.5 }, { cy: 0.5 }]) {
-      const panned = T.setGeometry(doc, geometryOf({ ...GEOMETRIES.straightened, crop: { ...GEOMETRIES.straightened.crop, ...patch } }));
-      expect(nodeOf(panned, "t").anchor).not.toEqual(nodeOf(doc, "t").anchor);
-    }
-  });
-
-  it("but not how large the crop is: a layer is the same node in any of them, to the bit", () => {
-    const { raw, doc } = open({ state: GEOMETRIES.straightened });
-    const narrow = raw.setGeometry(doc, geometryOf({ ...GEOMETRIES.straightened, crop: { ...GEOMETRIES.straightened.crop, w: 0.3137, h: 0.271 } }));
-    const given = Array.from({ length: 60 }, (_, i) => text(`t${i}`, { x: (i * 0.618033988749) % 1, y: (i * 0.754877666246) % 1 }));
-    expect(photoOf(raw.writeLayers(narrow, given)).children).toEqual(photoOf(raw.writeLayers(doc, given)).children);
   });
 
   it("leaves washes, in their array", () => {
     const { T, doc } = open({ layers: [wash("v"), wash("w")] });
     const before = T.layers(doc);
     const out = T.setGeometry(doc, geometryOf(GEOMETRIES.straightened));
-    expect(photoOf(out).children).toBe(photoOf(doc).children);
     for (const at of [out, doc, out]) expect(T.layers(at)).toBe(before);
+  });
+
+  it("but not how large the crop is: a layer is the same node in any of them, to the bit", () => {
+    const { raw, doc } = open({ state: GEOMETRIES.straightened });
+    const narrow = setGeometry(doc, geometryOf({ ...GEOMETRIES.straightened, crop: { ...GEOMETRIES.straightened.crop, w: 0.3137, h: 0.271 } }));
+    const given = Array.from({ length: 60 }, (_, i) => text(`t${i}`, { x: (i * 0.618033988749) % 1, y: (i * 0.754877666246) % 1 }));
+    expect(photoOf(raw.writeLayers(narrow, given)).children).toEqual(photoOf(raw.writeLayers(doc, given)).children);
   });
 
   it.each([
     ["a crop", "upright", { crop: { cx: 0.3, cy: 0.4, w: 0.2, h: 0.3 } }],
     ["the ratio", "upright", { aspectKey: "4:5" }],
     ["a crop resized about its centre, at an angle", "straightened", { crop: { ...GEOMETRIES.straightened.crop, w: 0.313, h: 0.27 } }],
-  ])("%s moves nothing", (_what, from, patch) => {
+  ])("%s moves nothing: the same array", (_what, from, patch) => {
     const { T, doc } = open({ state: GEOMETRIES[from], layers });
     const before = T.layers(doc);
     const out = T.setGeometry(doc, geometryOf({ ...GEOMETRIES[from], ...patch }));
@@ -557,26 +557,64 @@ describe("another geometry", () => {
     expect(T.setGeometry(doc, structuredClone(photoOf(doc).geometry))).toBe(doc);
   });
 
-  it("rounds nothing off on the way: there and back it is what it was", () => {
-    const { T, doc } = open({ state: GEOMETRIES.straightened, layers });
-    let at = doc;
-    for (let i = 1; i <= 60; i += 1) at = T.setGeometry(at, geometryOf({ ...GEOMETRIES.straightened, freeAngle: 7 + i / 10, crop: { cx: 0.5 + i / 3000, cy: 0.5, w: 0.4, h: 0.4 } }));
-    // As far from the first one as if it had come straight here.
-    expect(at).toEqual(T.setGeometry(doc, photoOf(at).geometry));
-    const back = T.setGeometry(at, geometryOf(GEOMETRIES.straightened));
-    for (const node of photoOf(doc).children) expect(nodeOf(back, node.id)).toBe(node);
-    expect(docEquals(back, doc)).toBe(true);
+  it.each(IN_EACH)("there and back, by whichever way, a layer reads as what was given, from a photo that is %s", (_name, state) => {
+    const { T, doc } = open({ state });
+    const given = T.writeLayers(doc, layers);
+    const before = T.layers(given);
+    let at = given;
+    for (let i = 1; i <= 30; i += 1) {
+      at = T.setGeometry(at, geometryOf({ ...GEOMETRIES.straightened, quarterTurns: i % 4, freeAngle: 7 + i / 10, crop: { cx: 0.5 + i / 3000, cy: 0.5, w: 0.4, h: 0.4 } }));
+      T.layers(at);
+    }
+    const back = T.layers(T.setGeometry(at, photoOf(given).geometry));
+    expect(back).toEqual(before);
+    back.forEach((layer, i) => expect(layer).toBe(before[i]));
   });
 
-  it("is where a layer written there is from then on", () => {
-    const { T, doc } = open({ state: GEOMETRIES.upright, layers });
+  it("reads the same, to the bit, whatever it was read on before", () => {
+    const { raw, doc } = open({ state: GEOMETRIES.straightened, layers });
+    const on = (state) => structuredClone(raw.layers(setGeometry(doc, geometryOf(state))));
+    const first = IN_EACH.map(([, state]) => on(state));
+    for (const order of [[3, 1, 2, 0], [2, 0, 3, 1]]) for (const i of order) expect(on(IN_EACH[i][1])).toEqual(first[i]);
+  });
+
+  // The sizes go by the width of the turned photo alone, which neither an angle nor a
+  // mirror changes. Worked out on it they would be off in the last bit: 96.99999999999999.
+  it.each([[6000, 4000, 25], [6016, 4016, 20], [6016, 4016, 97]])("of the same width has the sizes that were given, to the bit: %i × %i, %i", (w, h, fontSize) => {
+    const T = createTransition({ s1: { w, h }, blobs: createBlobStore() });
+    const onItsSide = { quarterTurns: 1, freeAngle: 3, crop: { cx: 0.5, cy: 0.5, w: 0.5, h: 0.5 } };
+    const given = [text("t", { fontSize, shadowX: -7 }), sticker("s", "/s.png", { scale: fontSize / 300 })];
+    const doc = T.writeLayers(docFromLegacy({ editorState: stateWith(onItsSide), layers: [] }, { s1: { w, h }, blobs: createBlobStore(), frame: "legacy" }), given);
+    const sizesOf = (layers) => layers.map(({ x: _x, y: _y, ...rest }) => rest);
+    for (const other of [{ freeAngle: 3.1 }, { freeAngle: 0 }, { quarterTurns: 3 }, { flipX: true, freeAngle: -3 }, { crop: { cx: 0.45, cy: 0.5, w: 0.5, h: 0.5 } }]) {
+      const read = T.layers(setGeometry(doc, geometryOf({ ...onItsSide, ...other })));
+      expect(valueEquals(sizesOf(read), sizesOf(given))).toBe(true);
+      expect([read[0].x, read[0].y]).not.toEqual([given[0].x, given[0].y]);
+    }
+    const [upright] = T.layers(setGeometry(doc, geometryOf({})));
+    expect(upright.fontSize).toBeCloseTo((fontSize * h) / w, 9);
+  });
+
+  it("a layer is where it was put on any of them", () => {
+    const { T, doc } = open({ layers });
     const angled = T.setGeometry(doc, geometryOf(GEOMETRIES.straightened));
     const written = T.writeLayers(angled, withLayer(T.layers(angled), "t", { x: 0.2 }));
+    expect(nodeOf(written, "cat")).toBe(nodeOf(doc, "cat"));
     const away = T.setGeometry(T.setGeometry(written, geometryOf({})), geometryOf(GEOMETRIES.turned));
-    expect(T.layers(away)).toBe(T.layers(written));
+    expect(nodeOf(away, "t")).toBe(nodeOf(written, "t"));
+    expect(T.layers(away)[0].x).not.toBeCloseTo(0.2, 3);
     const back = T.setGeometry(away, geometryOf(GEOMETRIES.straightened));
-    expect(nodeOf(back, "t")).toBe(nodeOf(written, "t"));
-    expect(nodeOf(back, "cat")).toEqual(nodeOf(angled, "cat"));
+    expect(T.layers(back)[0]).toBe(T.layers(written)[0]);
+  });
+
+  it("reads one node by itself, in the document or not", () => {
+    const { T, doc } = open({ layers });
+    const without = T.writeLayers(doc, T.layers(doc).filter(({ id }) => id !== "t"));
+    const turned = T.setGeometry(doc, geometryOf(GEOMETRIES.turned));
+    const node = nodeOf(doc, "t");
+    expect(T.read(turned, node)).toBe(T.layers(turned)[0]);
+    expect(T.read(T.setGeometry(without, geometryOf(GEOMETRIES.turned)), node)).toBe(T.layers(turned)[0]);
+    expect(T.read(without, node)).toEqual(T.layers(doc)[0]);
   });
 });
 
@@ -618,12 +656,12 @@ describe("what comes to be as the head has it", () => {
     expect(T.layers(near)[0].x).toBe(before[0].x + Number.EPSILON / 4);
   });
 
-  it("not its nodes on another geometry, where they say something else", () => {
+  it("not its nodes by the numbers they have on another geometry, which are another place there", () => {
     const { T, doc } = open({ state: GEOMETRIES.straightened, layers });
     const at = T.setGeometry(doc, geometryOf({ ...GEOMETRIES.straightened, freeAngle: 9 }));
     const away = T.writeLayers(at, withLayer(withLayer(T.layers(at), "t", { x: 0.1 }), "w", { opacity: 1 }), doc);
     const back = T.writeLayers(away, T.layers(doc), doc);
-    expect(nodeOf(back, "t")).not.toBe(nodeOf(doc, "t"));
+    expect(nodeOf(back, "t")).not.toEqual(nodeOf(doc, "t"));
     expect(T.layers(back)).toEqual(T.layers(doc));
     // A wash says the same on all of them.
     expect(nodeOf(back, "w")).toBe(nodeOf(doc, "w"));
@@ -631,7 +669,19 @@ describe("what comes to be as the head has it", () => {
     const before = T.layers(doc);
     const { legacyFrame } = boardOf(doc);
     const reordered = patchBoard(doc, { legacyFrame: { ...legacyFrame, order: [...legacyFrame.order].reverse() } });
-    T.layers(reordered).forEach((layer, i) => expect(layer).toBe(before[before.length - 1 - i]));
+    expect(T.layers(reordered)).toEqual([...before].reverse());
+  });
+
+  it.each(IN_EACH)("its nodes on another geometry: a layer moved and moved back on a photo that is %s", (_name, state) => {
+    const { T, doc } = open({ layers });
+    const at = T.setGeometry(doc, geometryOf(state));
+    const before = T.layers(at);
+    for (const id of ["t", "cat", "ink", "w"]) {
+      const away = T.writeLayers(at, withLayer(before, id, { x: 0.111, opacity: 12 }), doc);
+      const back = T.writeLayers(away, cloneLayers(before), doc);
+      expect(nodeOf(back, id)).toBe(nodeOf(doc, id));
+      expect(docEquals(T.setGeometry(back, photoOf(doc).geometry), doc)).toBe(true);
+    }
   });
 
   it("its geometry, with its nodes: also of a layer moved and moved back in between", () => {
@@ -639,7 +689,7 @@ describe("what comes to be as the head has it", () => {
     const at = T.writeState(doc, { ...T.state(doc), freeAngle: 9 }, doc);
     expect(T.state(at).freeAngle).toBe(9);
     const away = T.writeLayers(at, withLayer(T.layers(at), "t", { x: 0.1 }), doc);
-    const there = T.writeLayers(away, cloneLayers(T.layers(doc)), doc);
+    const there = T.writeLayers(away, cloneLayers(T.layers(at)), doc);
     const back = T.writeState(there, { ...T.state(there), freeAngle: 7 }, doc);
     expect(photoOf(back).geometry).toBe(photoOf(doc).geometry);
     for (const node of photoOf(doc).children) expect(nodeOf(back, node.id)).toBe(node);
@@ -647,12 +697,12 @@ describe("what comes to be as the head has it", () => {
     expect(T.layers(back)).toEqual(T.layers(doc));
   });
 
-  it("but not its nodes of a layer that was moved meanwhile", () => {
+  it("but not its nodes of a layer that was moved meanwhile, which stays where it was moved to", () => {
     const { T, doc } = open({ state: GEOMETRIES.straightened, layers });
     const at = T.writeState(doc, { ...T.state(doc), freeAngle: 9 }, doc);
     const away = T.writeLayers(at, withLayer(T.layers(at), "t", { x: 0.1 }), doc);
     const back = T.writeState(away, { ...T.state(away), freeAngle: 7 }, doc);
-    expect(T.layers(back)[0].x).toBe(0.1);
+    expect(nodeOf(back, "t")).toBe(nodeOf(away, "t"));
     expect(nodeOf(back, "t")).not.toBe(nodeOf(doc, "t"));
     expect(nodeOf(back, "cat")).toBe(nodeOf(doc, "cat"));
   });
@@ -680,8 +730,8 @@ describe("writing the state", () => {
 
   // [what, the state from the one there is, what of the photo and the artboard changes]
   const SLOTS = [
-    ["the angle", (s) => ({ ...s, freeAngle: 3, crop: { cx: 0.5, cy: 0.5, w: 0.7, h: 0.7 } }), ["children", "geometry"], ["children"]],
-    ["a turn", (s) => ({ ...s, quarterTurns: 1 }), ["children", "geometry"], ["children"]],
+    ["the angle", (s) => ({ ...s, freeAngle: 3, crop: { cx: 0.5, cy: 0.5, w: 0.7, h: 0.7 } }), ["geometry"], ["children"]],
+    ["a turn", (s) => ({ ...s, quarterTurns: 1 }), ["geometry"], ["children"]],
     ["the crop", (s) => ({ ...s, crop: { cx: 0.4, cy: 0.5, w: 0.1, h: 0.2 } }), ["geometry"], ["children"]],
     ["the ratio of the crop", (s) => ({ ...s, aspectKey: "1:1" }), ["geometry"], ["children"]],
     ["the margins", (s) => ({ ...s, canvas: { ...s.canvas, pad: { ...s.canvas.pad, top: 0.5 } } }), [], ["size"]],
@@ -697,7 +747,7 @@ describe("writing the state", () => {
     ["the split", (s) => ({ ...s, split: { ...s.split, aspectKey: "custom", custom: { width: 5, height: 7 } } }), [], ["slices"]],
     ["the split's region", (s) => ({ ...s, split: { ...s.split, rect: { x: 0.2, y: 0, width: 0.5, height: 1 } } }), [], ["slices"]],
   ];
-  it.each(SLOTS)("%s: that, and nothing else", (_what, change, ofPhoto, ofBoard) => {
+  it.each(SLOTS)("%s: that, and nothing else", (what, change, ofPhoto, ofBoard) => {
     const { T, doc, blobs } = open({ state: everything, layers });
     const before = T.state(doc);
     const given = change(before);
@@ -706,9 +756,15 @@ describe("writing the state", () => {
     expect(T.state(out)).toEqual(given);
     expect(changedKeys(photoOf(doc), photoOf(out))).toEqual(ofPhoto);
     expect(changedKeys(boardOf(doc), boardOf(out))).toEqual(ofBoard);
-    // The parts that are not another one are the same objects, and so are the layers.
+    // The parts that are not another one are the same objects, and so are the layers,
+    // but on a photo that is turned: the frame's alone.
     for (const slot of ["canvas", "split", "lut"]) if (given[slot] === before[slot]) expect(T.state(out)[slot]).toBe(before[slot]);
-    expect(T.layers(out)).toBe(T.layers(doc));
+    if (what === "the angle" || what === "a turn") {
+      expect(T.layers(out)).not.toEqual(T.layers(doc));
+      expect(T.layers(out).at(-1)).toBe(T.layers(doc).at(-1));
+    } else {
+      expect(T.layers(out)).toBe(T.layers(doc));
+    }
     expectAsConverted(T, out, blobs);
     expect(docEquals(T.writeState(out, before, doc), doc)).toBe(true);
   });

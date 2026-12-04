@@ -2,12 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_FEATHER, createGroup, createImageLayer, createInstance, createShapeLayer, createTextLayer, deepFreeze, docEquals, findNode, validateDoc,
 } from "../../../../shared/editDocument.mjs";
-import { makeFrames } from "../../../../shared/editGeometry.mjs";
 import {
-  addAttached, boardOf, featherOf, patchBoard, patchFeather, patchPhoto, photoOf, removeNode, reorderChildren, setGeometry, setNodeFields,
+  addAttached, boardOf, featherOf, mapAttached, patchBoard, patchFeather, patchPhoto, photoOf, removeNode, reorderChildren, setGeometry, setNodeFields,
 } from "./commands";
 import { legacyFromDoc } from "./legacy";
-import { rebaseAttached } from "./legacyLayers";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
 
 const S1 = { w: 6000, h: 4000 };
@@ -263,9 +261,8 @@ describe("setGeometry", () => {
   it("changes nothing for a geometry that is equal, object by object", () => {
     const doc = framed();
     const { geometry } = photoOf(doc);
-    const rebase = () => { throw new Error("nothing moved"); };
-    expect(setGeometry(doc, geometry, rebase)).toBe(doc);
-    expect(setGeometry(doc, { ...geometry, orient: { ...geometry.orient }, crop: { ...geometry.crop } }, rebase)).toBe(doc);
+    expect(setGeometry(doc, geometry)).toBe(doc);
+    expect(setGeometry(doc, { ...geometry, orient: { ...geometry.orient }, crop: { ...geometry.crop } })).toBe(doc);
   });
 
   it("gives the photo the very object, and leaves what is on it where it is", () => {
@@ -281,38 +278,41 @@ describe("setGeometry", () => {
     const nudged = setGeometry(next, turned(next, { angle: 12.000000000000002 }));
     expect(photoOf(nudged).geometry.angle).toBe(12.000000000000002);
   });
+});
 
-  it("moves what is on it in the same step, and only what moves", () => {
+// ── mapAttached ──────────────────────────────────────────────────────────────
+
+describe("mapAttached", () => {
+  const movedB = (item) => (item.id === "b" ? { ...item, anchor: anchor(0.9, 0.9) } : item);
+
+  it("makes each what it is made, and leaves the others and the order", () => {
     const doc = framed();
     const seen = [];
-    const next = setGeometry(doc, turned(doc, angled), (...given) => {
-      seen.push(given);
-      return given[0].id === "b" ? { ...given[0], anchor: anchor(0.9, 0.9) } : given[0];
+    const next = mapAttached(doc, (item) => {
+      seen.push(item);
+      return movedB(item);
     });
-    expect(seen).toEqual(photoOf(doc).children.map((item) => [item]));
+    expect(seen).toEqual(photoOf(doc).children);
     expect(node(next, "b").anchor).toEqual(anchor(0.9, 0.9));
-    expect(node(next, "a")).toBe(node(doc, "a"));
-    expect(node(next, "c")).toBe(node(doc, "c"));
+    for (const id of ["a", "c"]) expect(node(next, id)).toBe(node(doc, id));
     expect(boardOf(next).legacyFrame).toBe(boardOf(doc).legacyFrame);
-    // Nothing on it moves: the same list.
-    expect(photoOf(setGeometry(doc, turned(doc, angled), (item) => item)).children).toBe(photoOf(doc).children);
+    expect(photoOf(next).geometry).toBe(photoOf(doc).geometry);
+    expectSound(next);
   });
 
-  it("keeps today's layers where they are with rebaseAttached", () => {
+  it("of nothing that is another one is the document itself", () => {
     const doc = framed();
-    const framesOf = (geometry) => makeFrames(geometry, { s1: S1 });
-    const places = (of) => legacyFromDoc(of, { s1: S1 }).layers.map(({ id, x = 0, y = 0, fontSize = 0, scale = 0 }) => ({ id, x, y, fontSize, scale }));
-    const geometry = turned(doc, { ...angled, orient: { q: 1, flop: true } });
-    const next = setGeometry(doc, geometry, (item) => rebaseAttached([item], framesOf(photoOf(doc).geometry), framesOf(geometry))[0]);
-    expect(node(next, "a").anchor).not.toEqual(anchor());
-    expect(node(next, "c")).toBe(node(doc, "c")); // a wash has no anchor
-    places(next).forEach((layer, i) => {
-      for (const [field, value] of Object.entries(layer)) {
-        if (field === "id") expect(value).toBe(places(doc)[i].id);
-        else expect(value).toBeCloseTo(places(doc)[i][field], 9);
-      }
-    });
-    expectSound(next);
+    expect(mapAttached(doc, (item) => item)).toBe(doc);
+    expect(mapAttached(doc, (item) => item, mapAttached(doc, movedB))).toBe(doc);
+  });
+
+  it("shares the list with a document that has the same", () => {
+    const doc = framed();
+    const made = movedB(node(doc, "b"));
+    const map = (item) => (item.id === "b" ? made : item);
+    const before = mapAttached(doc, map);
+    expect(photoOf(mapAttached(patchPhoto(doc, { style: { radius: 1 } }), map, before)).children).toBe(photoOf(before).children);
+    expect(photoOf(mapAttached(doc, movedB, before)).children).not.toBe(photoOf(before).children);
   });
 });
 

@@ -7,7 +7,7 @@ import {
 import { createCenteredCrop, getAspectRatio, MAX_FREE_ANGLE, MIN_CROP_SIZE, symmetricResize } from "../cropMath";
 import { getBasePlacement, getImageRect, MAX_IMAGE_ZOOM, MIN_IMAGE_ZOOM } from "../imageMath";
 import {
-  aspectCrop, carryCrop, centredTurnEdit, cropFromScreen, edgeOf, minZoomOf, panCrop, resizeCrop, screenCrop,
+  aspectCrop, carriedNodes, carryCrop, centredTurnEdit, cropFromScreen, edgeOf, minZoomOf, panCrop, resizeCrop, screenCrop,
   straighten, turnEdit, wheelZoom, zoomCrop,
 } from "./cropGestures";
 import { centreCrop, clampImagePlacement, getMinZoomForCrop, getNormalizedCrop, transformCrop } from "./cropPixels.reference";
@@ -416,7 +416,7 @@ describe("the box stays inside the photo", () => {
     expect(zooms).toEqual(zooms.map(() => MAX_IMAGE_ZOOM));
   });
 
-  it("on a photo with layers, straightened and then mirrored", () => {
+  it("on a photo in a frame, straightened and then mirrored", () => {
     for (const angle of [2, 5, 10, 20]) {
       for (const mirror of [FLIP_H, FLIP_V]) {
         const before = straighten({ crop: WHOLE, zoom: 1, angle: 0 }, angle, PHOTO);
@@ -655,6 +655,70 @@ describe("another rendition of the photo", () => {
   it("the photo turned is not another one", () => {
     const turned = { ...square, quarterTurns: 1 };
     expect(carryCrop(turned, JPEG, JPEG, true)).toBe(turned);
+  });
+
+  describe("and what is attached to the photo", () => {
+    const text = { id: "t", type: "text", text: "a", anchor: { u: 0.3, v: 0.9 }, fontSize: 90, shadowX: -3, rotation: 20, opacity: 50 };
+    const picture = { id: "p", type: "image", anchor: { u: 0.6, v: 0.5 }, scale: 0.2 };
+
+    it("stays over the same of the picture, as large, and comes back", () => {
+      for (const [from, to] of [[JPEG, RENDER], [RENDER, JPEG], [{ width: 1467, height: 2200 }, { width: 1650, height: 2200 }]]) {
+        for (const node of [text, picture]) {
+          const now = carriedNodes(from, to, true)(node);
+          const px = Math.min(to.width / from.width, to.height / from.height);
+          expect((now.anchor.u - 0.5) * to.width).toBeCloseTo((node.anchor.u - 0.5) * from.width * px, 9);
+          expect((now.anchor.v - 0.5) * to.height).toBeCloseTo((node.anchor.v - 0.5) * from.height * px, 9);
+          for (const size of ["fontSize", "shadowX", "scale"]) {
+            if (size in node) expect(now[size] * to.width, size).toBeCloseTo(node[size] * from.width * px, 9);
+          }
+          expect({ ...now, anchor: 0, fontSize: 0, shadowX: 0, scale: 0 }).toEqual({ ...now, ...node, anchor: 0, fontSize: 0, shadowX: 0, scale: 0 });
+          const back = carriedNodes(to, from, false)(now);
+          for (const key of ["u", "v"]) expect(back.anchor[key]).toBeCloseTo(node.anchor[key], 14);
+        }
+      }
+    });
+
+    it("goes with the crop: what was in its middle still is", () => {
+      const state = { ...BASE_STATE, crop: { cx: 0.45, cy: 0.55, w: 0.2, h: 0.2 } };
+      for (const to of [RENDER, { width: 2200, height: 1450 }, { width: 2200, height: 1462 }, { width: 4400, height: 2934 }, { width: 1100, height: 900 }]) {
+        for (const first of [true, false]) {
+          const { cx, cy } = carryCrop(state, JPEG, to, first).crop;
+          const { u, v } = carriedNodes(JPEG, to, first)({ ...text, anchor: { u: 0.45, v: 0.55 } }).anchor;
+          expect(u).toBeCloseTo(cx, 12);
+          expect(v).toBeCloseTo(cy, 12);
+        }
+      }
+    });
+
+    it("is another node once, so that the steps go on sharing it, and none where nothing is carried", () => {
+      const carry = carriedNodes(JPEG, RENDER, true);
+      expect(carry(text)).not.toBe(text);
+      expect(carry(text)).toBe(carry(text));
+      const wash = { id: "w", type: "shape", edge: "left", coverage: 0.4 };
+      expect(carry(wash)).toBe(wash);
+      expect(carriedNodes(JPEG, { width: 2200, height: 1462 }, true)(text)).toBe(text);
+      expect(carriedNodes(JPEG, { width: 4400, height: 2934 }, true)(text)).toBe(text);
+    });
+
+    // The crop is of the turned photo, the nodes are of the photo, and the shapes of the two
+    // renditions are as far apart on their side.
+    it("is carried wherever the crop is, however the photo is turned", () => {
+      const LARGE = { width: 100000, height: 100000 };
+      const pairs = [
+        ...Array.from({ length: 36 }, (_, i) => [JPEG, { width: 2200, height: 1450 + i }]),
+        ...[99490, 99501, 99510].flatMap((height) => [[LARGE, { width: 100000, height }], [{ width: 100000, height }, LARGE]]),
+      ];
+      const carried = pairs.map(([from, to]) => {
+        const [upright, turned] = [0, 1].map((quarterTurns) => {
+          const state = { ...BASE_STATE, quarterTurns, crop: { cx: 0.45, cy: 0.45, w: 0.2, h: 0.2 } };
+          return carryCrop(state, from, to, true) !== state;
+        });
+        expect(turned, `${to.width} × ${to.height}`).toBe(upright);
+        expect(carriedNodes(from, to, true)(text) !== text).toBe(upright);
+        return upright;
+      });
+      expect(new Set(carried).size).toBe(2);
+    });
   });
 
   it("holds a crop that reaches past the other inside it", () => {

@@ -85,7 +85,6 @@ import {
   canvasActive,
   canvasMockupAsset,
   canvasShapeEquals,
-  displayScale,
   effectiveCanvasPad,
   getContentDims,
   hasPad,
@@ -93,6 +92,7 @@ import {
   layersFromDisplay,
   IDENTITY_VIEW_TRANSFORM,
   padEquals,
+  styleBasisOf,
 } from "./editor/imageMath";
 
 const SPLIT_DIR_PREF = "split.outputDir";
@@ -146,6 +146,7 @@ export default function EditorOverlay({
     depthFeather, depthFeatherRef, setDepthFeather,
     history, historyIndex, historyRef, historyIndexRef, baseSnapshotRef,
     end: endEdit, seed: seedEdit, setPhoto: setEditedPhoto, getProblems: getDocumentProblems,
+    copyLayers, getCopiedLayers,
     mapHistory, apply: applyState, applyLayers, record: recordState, recordGeometry, commitCurrent,
     commitLayers, commitLayersCoalesced, clearLayers, flushLayerCommit,
     undo: rawHandleUndo, redo: rawHandleRedo,
@@ -175,7 +176,7 @@ export default function EditorOverlay({
     selectedIds, setSelectedIds,
     moveLayer: handleMoveLayer, deleteLayer: handleDeleteLayer, addText,
     addTextLayer, selectLayers, copySelection, pasteClipboard, deleteSelection,
-  } = useTextTool({ layers, layersRef, commit: commitLayers, displayBasisRef });
+  } = useTextTool({ layers, layersRef, commit: commitLayers, copyLayers, getCopiedLayers, displayBasisRef });
   // RAW originals (.cr3/.3fr/…) can't be decoded by the renderer or sharp, so
   // edit from the HD preview: the camera's embedded JPEG, made when first
   // needed (one the lightbox already made is reused). Where that JPEG is
@@ -1506,7 +1507,7 @@ export default function EditorOverlay({
                   : 0}
                 onCanvasMockup={changeMockup}
                 mockupMissing={frameTool.mockupMissing}
-                styleBasis={displayScale(transformedPreview, normalizedCrop, layoutPad)}
+                styleBasis={styleBasisOf(edit.transition.sizeBasis(edit.doc), transformedPreview, normalizedCrop, layoutPad)}
               />
             ) : tool === "split" ? (
               <SplitPanel

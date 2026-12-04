@@ -5,8 +5,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
+import { mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
+import { carriedNodes, carryCrop } from "../state/cropGestures";
+import { photoOf } from "./commands";
 import { createEditHistory } from "./editHistory";
-import { cloneLayers } from "./legacyHistory.reference";
 
 const { calls, counted } = vi.hoisted(() => {
   const all = {};
@@ -21,7 +23,7 @@ const { calls, counted } = vi.hoisted(() => {
   };
   return { calls: all, counted: { count, module } };
 });
-vi.mock("./legacyLayers", counted.module({ attachedFromLegacy: "written", legacyFromAttached: "read", rebaseAttached: "rebased" }));
+vi.mock("./legacyLayers", counted.module({ attachedFromLegacy: "written", legacyFromAttached: "read" }));
 vi.mock("./legacy", counted.module({
   docFromLegacy: "docFromLegacy", legacyFromDoc: "legacyFromDoc", canvasToLegacy: "canvas", slicesToLegacy: "split", lutToLegacy: "lut",
 }));
@@ -46,7 +48,7 @@ const FIFTY = [
   ...times(5, (i) => createOverlayLayer({ id: `o${i}`, sourceLabel: "w", edge: "left", coverage: 0.4 })),
   ...times(5, (i) => ({ ...createDefaultLayer({ id: `f${i}`, text: `f${i}` }), fromPreset: true, presetId: "p", presetKey: `k${i}` })),
 ];
-const ANCHORED = 40; // what of them a straightening moves on the photo
+const ANCHORED = 40; // what of them reads otherwise on a photo that is straightened
 
 let h;
 // Read as the tools do after every write.
@@ -68,6 +70,7 @@ function costOf(write) {
   return { ...calls };
 }
 
+const cloneLayers = (layers) => layers.map((layer) => ({ ...layer }));
 const moved = (layers, ...ids) => layers.map((layer) => (ids.includes(layer.id) ? { ...layer, x: layer.x + 0.01 } : layer));
 const canvasWith = (patch) => ({ ...h.state, canvas: { ...h.state.canvas, ...patch } });
 const cropWith = (patch) => ({ ...h.state, crop: { ...h.state.crop, ...patch } });
@@ -89,9 +92,11 @@ describe("a pointer move", () => {
     ["of a margin", () => h.apply(canvasWith({ pad: { top: 0.1, right: 0, bottom: 0, left: 0 } })), { canvas: 1 }],
     ["of a LUT's strength", () => h.apply({ ...h.state, lut: { id: "a", name: "A", strength: 0.4 } }), { lut: 1 }],
     ["of the split's region", () => h.apply(splitWith({ rect: { x: 0.1, y: 0, width: 0.4, height: 1 }, auto: false })), { split: 1 }],
-    ["of the photo under the crop, at an angle", () => h.apply(cropWith({ cx: 0.51 })), { rebased: ANCHORED }],
-    ["of the ruler", () => h.apply({ ...h.state, freeAngle: 6 }), { rebased: ANCHORED }],
+    ["of the photo under the crop, at an angle", () => h.apply(cropWith({ cx: 0.51 })), { read: ANCHORED }],
+    ["of the ruler", () => h.apply({ ...h.state, freeAngle: 6 }), { read: ANCHORED }],
     ["of the crop about its centre", () => h.apply(cropWith({ w: 0.5 })), {}],
+    ["of the crop's ratio", () => h.apply({ ...h.state, aspectKey: "1:1" }), {}],
+    ["of what a text says", () => h.applyLayers(h.layers.map((layer) => (layer.id === "t3" ? { ...layer, text: "other" } : layer))), { written: 2, read: 1 }],
     ["of the depth's softness", () => h.setFeather(0.3), {}],
   ])("%s", (_name, move, expected) => {
     expect(costOf(move)).toEqual(expected);
@@ -105,6 +110,18 @@ describe("a pointer move", () => {
     h.apply({ ...state, freeAngle: 6 });
     read();
     expect(costOf(() => h.apply(state))).toEqual({});
+  });
+
+  it.each([
+    ["turned", () => h.recordGeometry(turnGeometry(photoOf(h.live.doc).geometry, 1))],
+    ["mirrored", () => h.recordGeometry(mirrorGeometry(photoOf(h.live.doc).geometry, "h"))],
+    ["straightened", () => h.record({ ...h.state, freeAngle: 6 })],
+  ])("of layers that were written before the photo was %s is as cheap", (_how, change) => {
+    change();
+    read();
+    expect(costOf(() => h.applyLayers(moved(cloneLayers(h.layers), "t3", "s9")))).toEqual({ written: 4, read: 2 });
+    expect(costOf(() => h.applyLayers(moved(h.layers, "t3")))).toEqual({ written: 2, read: 1 });
+    expect(costOf(() => h.apply({ ...h.state, lut: { id: "a", name: "A", strength: 0.4 } }))).toEqual({ lut: 1 });
   });
 
   it("makes no text of anything, a hundred times", () => {
@@ -137,6 +154,13 @@ describe("a step", () => {
     expect(costOf(() => h.undo())).toEqual({});
     expect(costOf(() => h.redo())).toEqual({});
   });
+
+  it("of a turn reads what is attached to the photo once, and back and on nothing", () => {
+    const turn = () => h.recordGeometry(turnGeometry(photoOf(h.live.doc).geometry, 1));
+    expect(costOf(turn)).toEqual({ read: ANCHORED, docEquals: 1, validateDoc: 1, keys: 1 + 3 });
+    expect(costOf(() => h.undo())).toEqual({});
+    expect(costOf(() => h.redo())).toEqual({});
+  });
 });
 
 describe("what is made to every step", () => {
@@ -150,10 +174,22 @@ describe("what is made to every step", () => {
     expect(costOf(() => h.mapHistory((state) => ({ ...state, crop: { ...state.crop, h: 0.6 } })))).toEqual({ keys: 1 + 12 });
   });
 
-  it("of a photo of another shape, converts the layers once and then what the steps changed", () => {
-    expect(costOf(() => h.setPhoto({ s1: { w: 1620, h: 1078 } }))).toEqual({
-      docFromLegacy: 1, canvas: 1, split: 1, lut: 1, written: 45 + 10 * 2, read: 45 + 10, put: 5, keys: 1 + 12,
+  it("of a photo of another shape, reads the layers there are, and none of the steps'", () => {
+    expect(costOf(() => h.setPhoto({ s1: { w: 1620, h: 1078 } }))).toEqual({ docFromLegacy: 2, canvas: 1, split: 1, lut: 1, read: 45 });
+  });
+
+  it("of a rendition of another shape, makes each layer another once, whatever steps it is in", () => {
+    const [from, to] = [{ width: 2200, height: 1464 }, { width: 2200, height: 1238 }];
+    const attached = () => new Set(h.steps.flatMap(({ doc }) => photoOf(doc).children));
+    expect(attached().size).toBe(45 + 10);
+    const carry = (state) => carryCrop(state, from, to, true);
+    const cost = costOf(() => {
+      h.mapHistory(carry, carriedNodes(from, to, true));
+      h.apply(carry(h.state));
+      h.setPhoto({ s1: { w: 6048, h: 3403 } });
     });
+    expect(cost).toEqual({ docFromLegacy: 2, canvas: 1, split: 1, lut: 1, read: 45, keys: 1 + 12 });
+    expect(attached().size).toBe(45 + 10);
   });
 
   it("of one of the same shape, is nothing", () => {

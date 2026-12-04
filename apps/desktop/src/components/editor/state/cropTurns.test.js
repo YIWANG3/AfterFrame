@@ -447,7 +447,7 @@ describe("turnEdit", () => {
   });
 });
 
-// What a turn does to a photo that has layers (they do not follow it yet).
+// What a turn does to a photo in a frame, whose layers do not follow it yet.
 describe("centredTurnEdit", () => {
   // The size of buildTransformedCanvas's picture, which the crop is of.
   const turnedSize = ({ q }, { width, height }) => {

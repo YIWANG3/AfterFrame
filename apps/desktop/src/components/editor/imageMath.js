@@ -332,6 +332,14 @@ export function displayScale(transformedPreview, crop, pad) {
   return basisWidth(transformedPreview, STORAGE_BASIS.crop, STORAGE_BASIS.pad) / basisWidth(transformedPreview, crop, pad);
 }
 
+// All that the sizes the panels show depend on, to tell one that was changed from the
+// same one in other numbers: what the stored ones go by (transition.sizeBasis), and the
+// scale. The preview says nothing of the first: rounded to whole pixels, it can be a
+// square where the photo is none.
+export function styleBasisOf(sizeBasis, transformedPreview, crop, pad) {
+  return transformedPreview ? [sizeBasis, displayScale(transformedPreview, crop, pad)].join() : "";
+}
+
 // STORAGE (full-photo) → the live display basis (the output: the crop, plus the
 // margins). For TextCanvas / TextPanel.
 export function layersToDisplay(layers, transformedPreview, crop, pad) {

@@ -3,15 +3,15 @@
 
 import { env } from "node:process";
 import { describe, expect, it } from "vitest";
+import { valueEquals } from "../../../../shared/editDocument.mjs";
 import { newReport, runEdit, STEPS } from "./testing/editOperations";
 
-// 4,000 steps; EDIT_FUZZ_RUNS=40 makes it 160,000, EDIT_FUZZ_SEED others. Not the edits
-// the model is held to.
+// 4,000 steps; EDIT_FUZZ_RUNS=40 makes it 160,000, EDIT_FUZZ_SEED others.
 const EDITS = 20 * (Number(env.EDIT_FUZZ_RUNS) || 1);
 const SEED = Number(env.EDIT_FUZZ_SEED) || 1;
 
 // Where it is in its steps, and what there is, by the objects themselves.
-const placeOf = (history) => [history.index, history.live.doc, history.state, history.layers];
+const placeOf = (history) => [history.index, history.live.doc, history.state];
 
 // Over every step there is, on and back again.
 function walk({ history }, fail) {
@@ -21,13 +21,15 @@ function walk({ history }, fail) {
   // split tool begins with). Nothing comes back to that, only to the step's own.
   history.redo();
   history.undo();
-  const places = [placeOf(history)];
+  const places = [[placeOf(history), history.layers]];
   while (history.index < history.steps.length - 1) {
     history.redo();
-    places.push(placeOf(history));
+    places.push([placeOf(history), history.layers]);
   }
-  for (const place of places.reverse()) {
+  for (const [place, layers] of places.reverse()) {
     if (placeOf(history).some((own, i) => own !== place[i])) fail(`step ${place[0]} is another when it is come back to`);
+    // Over a step the photo is another way up in they are read again.
+    if (!valueEquals(history.layers, layers)) fail(`the layers of step ${place[0]} are elsewhere when it is come back to`);
     history.undo();
   }
 }
@@ -38,11 +40,7 @@ describe("the history over long edits", () => {
 
   it.each(Array.from({ length: EDITS }, (_, i) => [i + 1]))("edit %i", (n) => {
     const before = report.steps;
-    const edit = runEdit(((SEED - 1) * EDITS + n) * 104729, report, {
-      check({ history }, fail) {
-        if (history.state.flipY) fail("an orientation written in two ways");
-      },
-    });
+    const edit = runEdit(((SEED - 1) * EDITS + n) * 104729, report);
     ({ ops } = edit);
     walk(edit, edit.fail);
     expect(report.steps - before).toBe(STEPS);
