@@ -72,6 +72,9 @@ export default function TextPanel({
   onDeleteLayer,
   // Scene depth (single ML inference per image)
   hasSceneDepth = false,
+  // Whether a layer, by id, is on the photo: one on the artboard around it goes behind
+  // nothing, so it has no depth to set.
+  isAttached = () => true,
   depthGenerating = false,
   depthError = null,
   onComputeDepth,
@@ -449,7 +452,7 @@ export default function TextPanel({
                 onCommit={onDepthFeatherCommit}
                 suffix="%"
               />
-              {editTarget && (
+              {editTarget && isAttached(editTarget.id) && (
                 <SliderRow
                   label={t("text.position")}
                   min={0}
@@ -547,7 +550,7 @@ export default function TextPanel({
           <StickerLayerInspector
             layer={current}
             update={update}
-            hasSceneDepth={hasSceneDepth}
+            hasSceneDepth={hasSceneDepth && isAttached(current.id)}
           />
         )}
 
