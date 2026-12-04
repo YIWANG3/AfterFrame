@@ -1,0 +1,233 @@
+// What can be done to a document's frame: the template on its artboard, what the user
+// changed of the template's elements, and what they put on the artboard beside it. As
+// in commands.js a command that changes nothing returns the document itself, and
+// asking for what cannot be done throws a RangeError.
+
+import { createInstance, isSoundId, valueEquals, walkNodes } from "../../../../shared/editDocument.mjs";
+import { makeFrames } from "../../../../shared/editGeometry.mjs";
+import { resolveMockupSpec } from "../mockups";
+import { templateLayoutUnit } from "../render/frameRender";
+import { boardOf, isTaken, patchBoard, patchPhoto, photoOf, removeNode, setBoardChildren, setNodeFields } from "./commands";
+import { componentId, templateOfComponent } from "./components";
+import { FRAME_ID, fillFromLegacy } from "./legacy";
+
+const EDGES = ["top", "right", "bottom", "left"];
+const NO_MARGINS = Object.freeze({ top: 0, right: 0, bottom: 0, left: 0 });
+
+// ── What there is of it ──────────────────────────────────────────────────────
+
+/** The instance of the template on the artboard, or null. */
+export const frameOf = (doc) => boardOf(doc).children.find(({ type }) => type === "instance") ?? null;
+
+/** And the document's copy of that template. */
+export function componentOf(doc, frame = frameOf(doc)) {
+  return (frame && doc.components[frame.component]) ?? null;
+}
+
+const isPlaced = ({ type, place }) => !!place && type !== "instance";
+
+/** What the user put on the artboard, in the order it is drawn. */
+export const placedOf = (doc) => boardOf(doc).children.filter(isPlaced);
+
+function frameIn(doc) {
+  const frame = frameOf(doc);
+  if (!frame) throw new RangeError("There is no template on the artboard");
+  return frame;
+}
+
+// The photo's content, its short edge one R.
+function contentOf(doc) {
+  const { geometry, source: { sid } } = photoOf(doc);
+  const { s3 } = makeFrames(geometry, { s1: { w: doc.sources[sid].s1Aspect, h: 1 } });
+  const short = Math.min(s3.w, s3.h);
+  return { w: s3.w / short, h: s3.h / short };
+}
+
+/** How many R a template's 1 is on this photo, around this camera. One of the user's is
+ *  in R itself. */
+export function unitOf(doc, component, mockup) {
+  if (component.origin !== "builtin") return 1;
+  const { w, h } = contentOf(doc);
+  const template = templateOfComponent(component);
+  return templateLayoutUnit({ ...template, canvas: { ...template.canvas, mockup: mockup ?? undefined } }, w, h);
+}
+
+// The camera a template asks for, as it is for this photo. It is stored with its id
+// settled: "auto" is another camera for another shape of the photo, and a crop or a
+// turn is to keep the one there is.
+function settledMockup(doc, spec, exif) {
+  if (!spec) return null;
+  const { w, h } = contentOf(doc);
+  return resolveMockupSpec(spec, exif ?? {}, w, h);
+}
+
+const scaledPad = (pad, k) => Object.fromEntries(EDGES.map((edge) => [edge, (pad?.[edge] || 0) * k]));
+
+// ── The template ─────────────────────────────────────────────────────────────
+
+/** Without the templates nothing is of any more: one that was put on and taken away
+ *  again is no edit. */
+export function withUsedComponents(doc) {
+  const used = new Set();
+  walkNodes(doc, (node) => { if (node.type === "instance") used.add(node.component); });
+  const left = Object.entries(doc.components).filter(([id]) => used.has(id));
+  return left.length === Object.keys(doc.components).length ? doc : { ...doc, components: Object.fromEntries(left) };
+}
+
+// The ratio, or the photo's style, under a template: what it says of it (null for none),
+// else the user's own. What the template before said is not the user's.
+function keptUnder(component, before, key, now) {
+  const says = component.def.canvas?.[key];
+  if (says !== undefined) return says;
+  const said = before?.def.canvas?.[key];
+  return said !== undefined && valueEquals(said, now) ? null : now;
+}
+
+// A colour without a mode is a solid one, and none is white.
+function fillOfTemplate(bg) {
+  if (!bg?.mode || bg.mode === "solid") return fillFromLegacy({ color: bg?.color || "#ffffff" });
+  return fillFromLegacy(bg.gradient ? { ...bg, gradient: JSON.parse(JSON.stringify(bg.gradient)) } : bg);
+}
+
+/**
+ * Puts a template on, whole, in place of the one there is: what was changed of that
+ * one's elements, and which were deleted, goes with it, though it be the same template.
+ * What is the user's own on the artboard stays.
+ * @param {object} component  a template, as components.js makes it
+ * @param {{ exif }} photo    its EXIF, for the camera the template asks for
+ */
+export function applyTemplate(doc, component, { exif } = {}) {
+  const { children, size } = boardOf(doc);
+  const photo = photoOf(doc);
+  const old = frameOf(doc);
+  const before = componentOf(doc);
+  const canvas = component.def.canvas ?? {};
+  const mockup = settledMockup(doc, canvas.mockup, exif);
+  const id = componentId(component.def);
+  const frame = createInstance({ id: FRAME_ID, component: id, slots: { photo: photo.id }, params: mockup ? { mockup } : {} });
+
+  const on = setBoardChildren(doc, old
+    ? children.map((node) => (node === old ? frame : node))
+    : children.flatMap((node) => (node === photo ? [node, frame] : [node])));
+  const next = setNodeFields(patchBoard({ ...on, components: { ...doc.components, [id]: component } }, {
+    fill: fillOfTemplate(canvas.bg),
+    size: {
+      ...size,
+      pad: scaledPad(canvas.pad, unitOf(doc, component, mockup)),
+      aspect: keptUnder(component, before, "aspect", size.aspect),
+      target: mockup ? frame.id : photo.id,
+    },
+  }), photo.id, { style: keptUnder(component, before, "photo", photo.style) });
+  return unlessSame(withUsedComponents(next), doc);
+}
+
+const unlessSame = (next, doc) => (valueEquals(next, doc) ? doc : next);
+
+/**
+ * Takes the template away, with the margins, the background, the ratio, the photo's
+ * style and the camera.
+ * @param {{ keepPlaced: boolean }} options  whether what the user put on the artboard
+ *   stays. It has to be said: Clear is another thing to the user with and without it
+ */
+export function removeFrame(doc, { keepPlaced } = {}) {
+  if (typeof keepPlaced !== "boolean") throw new RangeError("Whether what is on the artboard stays has to be said");
+  const frame = frameOf(doc);
+  const photo = photoOf(doc);
+  // First what is hugged: an artboard around a camera would hug nothing.
+  const size = { ...boardOf(doc).size, pad: { ...NO_MARGINS }, aspect: null, target: photo.id };
+  let next = patchPhoto(patchBoard(doc, { size, fill: null }), { style: null });
+  if (frame) next = removeNode(next, frame.id);
+  if (!keepPlaced) next = setBoardChildren(next, boardOf(next).children.filter((node) => !isPlaced(node)));
+  return unlessSame(withUsedComponents(next), doc);
+}
+
+// ── The camera around it ─────────────────────────────────────────────────────
+
+/**
+ * Another camera, or another way it is held: its margins are as many units of the new
+ * one. A frame without one has none to change.
+ * @param {object} patch  of the camera's spec (canvas.mockup)
+ */
+export function setMockup(doc, patch, { exif } = {}) {
+  const frame = frameOf(doc);
+  const before = frame?.params.mockup;
+  if (!before) return doc;
+  const mockup = settledMockup(doc, { ...before, ...patch }, exif) ?? before;
+  const component = componentOf(doc);
+  const k = unitOf(doc, component, mockup) / unitOf(doc, component, before);
+  return setNodeFields(withPad(doc, scaledBy(boardOf(doc).size.pad, k)), frame.id, { params: { ...frame.params, mockup } });
+}
+
+const scaledBy = (pad, k) => (k === 1 ? pad : scaledPad(pad, k));
+
+function withPad(doc, pad) {
+  const { size } = boardOf(doc);
+  return pad === size.pad ? doc : patchBoard(doc, { size: { ...size, pad } });
+}
+
+/**
+ * The margins of a frame around a camera, once the photo's geometry is another: how big
+ * the camera is, and a built-in template's unit with it, goes by the shape of what it is
+ * around, and so do its margins, as the user left them. Otherwise a narrow crop's words,
+ * which grow with the unit, are on the photo.
+ * @param {object} out   the document with its new geometry
+ * @param {object} doc   it, before
+ * @param {object} head  the document of the history's current step. Margins that are that
+ *   one's, seen on this crop, are worked out from that one's again: a crop that comes back
+ *   has them as they were
+ */
+export function withCameraPad(out, doc, head = null) {
+  const frame = frameOf(out);
+  const mockup = frame?.params.mockup;
+  if (!mockup || photoOf(out).geometry === photoOf(doc).geometry) return out;
+  const unitIn = (at) => unitOf(at, componentOf(out, frame), mockup);
+  const padOf = (at) => boardOf(at).size.pad;
+  const padFrom = (from, to) => scaledBy(padOf(from), unitIn(to) / unitIn(from));
+  const isHeads = head && nearPads(padOf(doc), padFrom(head, doc));
+  return withPad(out, padFrom(isHeads ? head : doc, out));
+}
+
+const nearPads = (a, b) => EDGES.every((edge) => Math.abs(a[edge] - b[edge]) <= 1e-9);
+
+// ── The template's elements ──────────────────────────────────────────────────
+
+/** What is changed of one element, all of it: null or {} for nothing. */
+export function setOverride(doc, key, override) {
+  const frame = frameIn(doc);
+  const { [key]: _was, ...others } = frame.overrides;
+  const overrides = override && Object.keys(override).length ? { ...others, [key]: override } : others;
+  return setNodeFields(doc, frame.id, { overrides });
+}
+
+/** Whether an element is deleted. */
+export function setHidden(doc, key, hidden) {
+  const frame = frameIn(doc);
+  if (frame.hidden.includes(key) === hidden) return doc;
+  return setNodeFields(doc, frame.id, { hidden: hidden ? [...frame.hidden, key] : frame.hidden.filter((other) => other !== key) });
+}
+
+// ── What is the user's own on the artboard ───────────────────────────────────
+
+const PLACEABLE = ["image", "text"];
+
+/** Puts a node on the artboard, over the others. */
+export function addPlaced(doc, node) {
+  if (!PLACEABLE.includes(node.type) || !node.place) throw new RangeError(`Not a node to put on the artboard: ${node.type}`);
+  if (!isSoundId(node.id) || isTaken(doc, node.id)) throw new RangeError(`Not an id of its own: ${node.id}`);
+  return setBoardChildren(doc, [...boardOf(doc).children, node]);
+}
+
+/** The artboard with another node in place of the one of its id. */
+export function replaceOnBoard(doc, node) {
+  return setBoardChildren(doc, boardOf(doc).children.map((other) => (other.id === node.id ? node : other)));
+}
+
+/** The user's own in the order of `ids`, in the places those have: one that is not
+ *  among them, the photo and the template keep theirs. An id that is of none is passed
+ *  over. */
+export function orderPlaced(doc, ids) {
+  const own = new Map(placedOf(doc).map((node) => [node.id, node]));
+  const left = [...new Set(ids)].filter((id) => own.has(id));
+  const named = new Set(left);
+  return setBoardChildren(doc, boardOf(doc).children.map((node) => (named.has(node.id) ? own.get(left.shift()) : node)));
+}
