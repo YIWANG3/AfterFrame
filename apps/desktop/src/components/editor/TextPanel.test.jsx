@@ -7,11 +7,14 @@ import { createEditHistory } from "./doc/editHistory";
 import { layersFromDisplay, layersToDisplay } from "./imageMath";
 import { addLayers, orderLayers, patchLayers, removeLayers } from "./layerEdits";
 import { BASE_STATE } from "./state/editorStateModel";
-import { createDefaultLayer, createStickerLayer } from "./textState";
-import { AlignBar } from "./text/controls";
+import { createDefaultLayer, createStickerLayer, PRESETS } from "./textState";
+import { layerSources } from "../../../features/index.js";
+import HandwritingModal from "./handwriting/HandwritingModal";
+import { AlignBar, Section } from "./text/controls";
 import LayerList from "./text/LayerList";
 import { PaintRow } from "./text/PaintRow";
 import StickerLayerInspector from "./text/StickerLayerInspector";
+import StickerPickerModal from "./text/StickerPickerModal";
 import TextPanel from "./TextPanel";
 
 vi.mock("react", async (original) => ({
@@ -89,6 +92,55 @@ describe("a field of the panel", () => {
       [{ h: { shadowY: 1, shadowX: 2 } }, "h|shadowX,shadowY"],
       [{ h: fill }, "h|handwriting,stickerPath"],
     ]);
+  });
+});
+
+describe("what it adds", () => {
+  function opened(selected) {
+    const calls = { onAddText: [], onAdd: [], onPatchCoalesced: [], onSelectionChange: [] };
+    const writes = Object.fromEntries(Object.entries(calls).map(([name, list]) => [name, (...args) => { list.push(args); }]));
+    const host = hookHost(TextPanel, { layers: view.toDisplay(edits.layers), selectedIds: new Set(selected), ...writes });
+    // What is in a section's heading too, where the buttons that add are.
+    const elements = () => elementsOf(host.tree).flatMap((el) => [el, ...(el.type === Section ? elementsOf(el.props.action) : [])]);
+    return {
+      calls,
+      press(is) { elements().find(is).props.onClick(); host.render(); },
+      find: (type) => elements().find((el) => el.type === type).props,
+    };
+  }
+  // One the platform has not got says so after its name.
+  const titled = (title) => (el) => el.props.title?.startsWith(title);
+  const preset = ({ name }) => (el) => el.type === "button" && el.key === name;
+
+  // Where it goes is the editor's to say (useTextTool.addText).
+  it("is a text, for the editor to place and select", () => {
+    const { calls, press } = opened(["a"]);
+    press(titled("text.addTextLayer"));
+    expect(calls).toEqual({ onAddText: [[expect.objectContaining({ type: "text", text: "New Text", fontSize: 120 })]], onAdd: [], onPatchCoalesced: [], onSelectionChange: [] });
+  });
+
+  it("is a text in the look of a preset, if there is no one layer selected to have it", () => {
+    const { name, style } = PRESETS[0];
+    for (const selected of [[], ["a", "b"]]) {
+      const { calls, press } = opened(selected);
+      press(preset(PRESETS[0]));
+      expect(calls).toEqual({ onAddText: [[expect.objectContaining({ type: "text", text: "New Title", preset: name, ...style })]], onAdd: [], onPatchCoalesced: [], onSelectionChange: [] });
+    }
+    const { calls, press } = opened(["a"]);
+    press(preset(PRESETS[0]));
+    expect([calls.onAddText, calls.onAdd, calls.onPatchCoalesced]).toEqual([[], [], [[{ a: { ...style, preset: name } }, expect.any(String)]]]);
+  });
+
+  it("is a wash, or a sticker in the middle of the output", () => {
+    const { calls, press, find } = opened([]);
+    press(titled("text.addOverlayLayer"));
+    press(titled("text.addHandwriting"));
+    find(HandwritingModal).onAdd({ stickerPath: "data:x", naturalWidth: 9, naturalHeight: 6, sourceLabel: "h", handwriting: HANDWRITING.handwriting });
+    press(titled(layerSources[0].labelKey));
+    find(StickerPickerModal).onPick({ path: "/a.png", width: 9, height: 6, name: "a" });
+    const middle = { type: "sticker", x: 0.5, y: 0.5 };
+    expect(calls.onAdd.map(([layers]) => layers)).toMatchObject([[{ type: "overlay" }], [{ ...middle, stickerPath: "data:x" }], [{ ...middle, stickerPath: "/a.png" }]]);
+    expect(calls.onAddText).toEqual([]);
   });
 });
 

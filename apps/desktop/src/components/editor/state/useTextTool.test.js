@@ -1,9 +1,10 @@
-// Where the Text tool puts a new and a pasted layer: in the output on screen,
-// whatever part of the photo that is.
+// Where the Text tool puts a new and a pasted layer: in the middle of what the crop
+// keeps of the photo, and in the output on screen, whatever part of the photo that is.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { hookHost } from "../../../testing/hookHost";
-import { layersFromDisplay, layersToDisplay } from "../imageMath";
+import { getNormalizedCrop, layersFromDisplay, layersToDisplay } from "../imageMath";
+import { applyPreset, createDefaultLayer, PRESETS } from "../textState";
 import { useTextTool } from "./useTextTool";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/hookHost")).hooks }));
@@ -11,6 +12,7 @@ vi.mock("react", async (original) => ({ ...(await original()), ...(await import(
 const PREVIEW = { width: 1200, height: 800 };
 const LEFT_HALF = { x: 0, y: 0, width: 0.5, height: 1 };
 const RIGHT_HALF = { x: 0.5, y: 0, width: 0.5, height: 1 };
+const WHOLE = { cx: 0.5, cy: 0.5, w: 1, h: 1 };
 
 let layers;
 let host;
@@ -18,10 +20,17 @@ let basis;
 const layersRef = { current: [] };
 // The output the editor shows from now on.
 function show(crop, pad = null) {
+  const { x, y, width, height } = crop ?? { x: 0, y: 0, width: 1, height: 1 };
   basis.current = {
     toDisplay: (stored) => layersToDisplay(stored, PREVIEW, crop, pad),
     fromDisplay: (shown) => layersFromDisplay(shown, PREVIEW, crop, pad),
+    contentCentre: { x: x + width / 2, y: y + height / 2 },
   };
+}
+// Likewise, of the editor's own crop, as it gives it.
+function showCrop(crop, { pad = null, freeAngle = 0 } = {}) {
+  show(getNormalizedCrop({ crop, freeAngle }), pad);
+  basis.current.contentCentre = { x: crop.cx, y: crop.cy };
 }
 const commit = (change) => {
   layers = change(layers);
@@ -82,12 +91,55 @@ describe("a new text", () => {
     expect(shown(layer)).toMatchObject({ x: expect.closeTo(0.5, 9), y: expect.closeTo(0.5, 9), fontSize: expect.closeTo(120, 9) });
   });
 
-  it("with margins is in the output's middle", () => {
-    const pad = { top: 0, right: 0, bottom: 0.5, left: 0 };
-    show(RIGHT_HALF, pad);
+  // Not in the output's: that of a 600 × 1100 one here, the photo its upper 800.
+  it("with margins is in the middle of what the crop keeps", () => {
+    show(RIGHT_HALF, { top: 0, right: 0, bottom: 0.5, left: 0 });
     const layer = add();
-    expect(shown(layer)).toMatchObject({ x: expect.closeTo(0.5, 9), y: expect.closeTo(0.5, 9) });
-    expect(layer.x).toBeCloseTo(0.75, 9);
+    expect([layer.x, layer.y]).toEqual([0.75, 0.5]);
+    expect(layer.fontSize).toBeCloseTo(60, 9);
+    expect(shown(layer)).toMatchObject({ x: expect.closeTo(0.5, 9), y: expect.closeTo(400 / 1100, 9), fontSize: expect.closeTo(120, 9) });
+  });
+
+  it("with margins on the whole photo is in its middle, to the bit, as large on the output as without", () => {
+    showCrop(WHOLE, { pad: { top: 0.1, right: 0.05, bottom: 0.3, left: 0.6 } });
+    const layer = add();
+    expect([layer.x, layer.y]).toEqual([0.5, 0.5]);
+    expect(shown(layer).fontSize).toBeCloseTo(120, 9);
+  });
+
+  it("with the same margins on both sides is in the output's middle too", () => {
+    showCrop({ cx: 0.4, cy: 0.62, w: 0.5, h: 0.3 }, { pad: { top: 0.2, right: 0.1, bottom: 0.2, left: 0.1 } });
+    expect(shown(add())).toMatchObject({ x: expect.closeTo(0.5, 9), y: expect.closeTo(0.5, 9) });
+  });
+
+  // The upright box of a straightened crop can reach past the photo.
+  it("in a straightened crop is in its middle", () => {
+    const crop = { cx: 0.5, cy: 0.45, w: 1.12, h: 0.28 };
+    for (const pad of [null, { top: 0.2, right: 0, bottom: 0.5, left: 0.1 }]) {
+      showCrop(crop, { pad, freeAngle: 12 });
+      const layer = add();
+      expect([layer.x, layer.y]).toEqual([0.5, 0.45]);
+      const [width, height] = [1.12 * 1200, 0.28 * 800];
+      const { top = 0, right = 0, bottom = 0, left = 0 } = pad ?? {};
+      expect(shown(layer)).toMatchObject({
+        x: expect.closeTo((left * height + width / 2) / (width + (left + right) * height), 9),
+        y: expect.closeTo((top + 0.5) / (1 + top + bottom), 9),
+      });
+    }
+  });
+
+  // What the panel adds: its "+ Text", and a preset with nothing selected.
+  it("of a look is there too, and is the selected one", () => {
+    show(RIGHT_HALF, { top: 0, right: 0, bottom: 0.5, left: 0 });
+    const preset = PRESETS.find(({ style }) => style.rotation);
+    for (const styled of [createDefaultLayer({ fontSize: 90, italic: true }), applyPreset(createDefaultLayer({ text: "New Title" }), preset)]) {
+      host.tree.addText(styled);
+      const layer = layers.at(-1);
+      expect(layer).toEqual({ ...basis.current.fromDisplay([styled])[0], x: 0.75, y: 0.5 });
+      expect(shown(layer).fontSize).toBeCloseTo(styled.fontSize, 9);
+      host.render();
+      expect([...host.tree.selectedIds]).toEqual([styled.id]);
+    }
   });
 });
 

@@ -48,9 +48,11 @@ export function patchLayers(stored, patches, view, head = null) {
   return edited ? next : stored;
 }
 
-/** New ones on top, as they are displayed. */
-export function addLayers(stored, layers, view) {
-  return [...stored, ...view.fromDisplay(layers)];
+/** New ones on top, as they are displayed.
+ *  @param {{x, y}|null} at  where they go instead of where they say, as it is stored */
+export function addLayers(stored, layers, view, at = null) {
+  const added = view.fromDisplay(layers);
+  return [...stored, ...(at ? added.map((layer) => ({ ...layer, ...at })) : added)];
 }
 
 export function removeLayers(stored, ids) {

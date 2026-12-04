@@ -59,6 +59,8 @@ export default function TextPanel({
   // makes a step of it, onPatchCoalesced one with what follows of the same signature.
   onPatch,
   onPatchCoalesced,
+  // A new text, which the editor finds the place of and selects; the rest go where they say.
+  onAddText,
   onAdd,
   onOrder,
   onSelectionChange,
@@ -194,11 +196,7 @@ export default function TextPanel({
     if (family && !FONT_OPTIONS.some((f) => f.family === family)) void loadSystemFontFamilies();
   }, []);
 
-  const addLayer = () => {
-    const nl = createDefaultLayer(rememberedTextStyle());
-    onAdd([nl]);
-    onSelectionChange(new Set([nl.id]));
-  };
+  const addLayer = () => onAddText(createDefaultLayer(rememberedTextStyle()));
 
   // Photo info in the frame: a text layer that knows it is the camera model
   // (or the lens, the EXIF row, the date, the author), so a saved template
@@ -282,10 +280,7 @@ export default function TextPanel({
                     update(current.id, { ...p.style, preset: p.name });
                   } else {
                     // No selection — create new layer
-                    const nl = createDefaultLayer({ text: "New Title" });
-                    const styled = applyPreset(nl, p);
-                    onAdd([styled]);
-                    onSelectionChange(new Set([styled.id]));
+                    onAddText(applyPreset(createDefaultLayer({ text: "New Title" }), p));
                   }
                 }}
               >
