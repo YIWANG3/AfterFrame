@@ -333,11 +333,11 @@ export function displayScale(transformedPreview, crop, pad) {
 }
 
 // All that the sizes the panels show depend on, to tell one that was changed from the
-// same one in other numbers: the scale, and the photo's own size, which way up it is.
-export function styleBasisOf(transformedPreview, crop, pad) {
-  if (!transformedPreview) return "";
-  const { width, height } = transformedPreview;
-  return [width, height, displayScale(transformedPreview, crop, pad)].join();
+// same one in other numbers: what the stored ones go by (transition.sizeBasis), and the
+// scale. The preview says nothing of the first: rounded to whole pixels, it can be a
+// square where the photo is none.
+export function styleBasisOf(sizeBasis, transformedPreview, crop, pad) {
+  return transformedPreview ? [sizeBasis, displayScale(transformedPreview, crop, pad)].join() : "";
 }
 
 // STORAGE (full-photo) → the live display basis (the output: the crop, plus the

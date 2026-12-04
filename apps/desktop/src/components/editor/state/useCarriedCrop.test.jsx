@@ -2,12 +2,13 @@
 // (cropGestures.carryCrop, cropGestures.test.js): when it is carried, and what with it.
 // The document hears of the rendition in the same commit, as in the editor.
 
-import { act, StrictMode, useLayoutEffect } from "react";
+import { act, StrictMode, useEffect, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_FEATHER } from "../../../../shared/editDocument.mjs";
 import { featherOf, photoOf as photoNodeOf } from "../doc/commands";
-import { carryCrop } from "./cropGestures";
+import { getNormalizedCrop, layersToDisplay, styleBasisOf } from "../imageMath";
+import { carryCrop, turnedSize } from "./cropGestures";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { BASE_STATE } from "./editorStateModel";
 import { useCarriedCrop } from "./useCarriedCrop";
@@ -38,9 +39,10 @@ function stubDocument() {
   return { ...on, nodeType: 1, nodeName: "DIV", tagName: "DIV", namespaceURI: "http://www.w3.org/1999/xhtml", ownerDocument: document };
 }
 
-let root, result, mapped;
+let root, result, mapped, commits;
 beforeEach(() => {
   mapped = 0;
+  commits = [];
   root = createRoot(stubDocument());
 });
 afterEach(() => {
@@ -65,6 +67,9 @@ function Editor({ previewSource }) {
     if (baseSnapshotRef.current && previewSource) setPhoto(photoOf(previewSource));
   }, [previewSource]); // eslint-disable-line react-hooks/exhaustive-deps
   result = { ...edits, carried };
+  useEffect(() => {
+    if (previewSource) commits.push({ edit: edits.edit, state: edits.editorState, layers: edits.layers, previewSource });
+  });
   return null;
 }
 
@@ -226,6 +231,27 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
     });
     expect(result.layers[1].scale).toBeCloseTo(0.2 * taller, 12);
     expect(result.layers.slice(2)).toEqual(LAYERS.slice(2));
+  });
+
+  // It goes by what it shows from one commit to the next: the rendition comes in one, and
+  // in the next the layers as they read on it.
+  it.each([["upright", SMALL], ["on its side", TURNED]])("is no other look of a text to the panel, the photo %s", (_name, state) => {
+    open(RENDER, [state]);
+    act(() => result.commitLayers(() => LAYERS));
+    commits = [];
+    for (const to of [EMBEDDED, { width: 2200, height: 1239 }, RENDER]) {
+      show(null);
+      show(to);
+    }
+    const shown = commits.map(({ edit: { transition, doc }, state: now, layers, previewSource }) => {
+      const preview = turnedSize(now, previewSource);
+      const crop = getNormalizedCrop(now);
+      return [styleBasisOf(transition.sizeBasis(doc), preview, crop, null), layersToDisplay(layers, preview, crop, null)[0].fontSize];
+    });
+    expect(new Set(shown.map(([, size]) => size)).size).toBeGreaterThan(1);
+    shown.slice(1).forEach(([basis, size], i) => {
+      if (basis === shown[i][0]) expect(size).toBe(shown[i][1]);
+    });
   });
 
   it("of nearly the same shape leaves the layers at their points of the photo, as it does the crop", () => {

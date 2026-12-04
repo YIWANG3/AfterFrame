@@ -1503,7 +1503,7 @@ export default function EditorOverlay({
                   : 0}
                 onCanvasMockup={changeMockup}
                 mockupMissing={frameTool.mockupMissing}
-                styleBasis={styleBasisOf(transformedPreview, normalizedCrop, layoutPad)}
+                styleBasis={styleBasisOf(edit.transition.sizeBasis(edit.doc), transformedPreview, normalizedCrop, layoutPad)}
               />
             ) : tool === "split" ? (
               <SplitPanel

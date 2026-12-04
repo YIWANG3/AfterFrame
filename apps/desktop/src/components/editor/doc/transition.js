@@ -182,6 +182,9 @@ export function createTransition({ s1, blobs }) {
   /** The v1 layer of one attached node, in this document or not, on its photo. */
   const read = (doc, node) => layerOf(node, basisOf(photoOf(doc).geometry));
 
+  /** What the layers' sizes go by: where it is another, the same ones can be other numbers. */
+  const sizeBasis = (doc) => [s1.w / s1.h, basisOf(photoOf(doc).geometry).k].join();
+
   const canvasFor = memoizedBy();
   const splitFor = memoizedBy();
   const lutFor = memoizedBy();
@@ -293,5 +296,5 @@ export function createTransition({ s1, blobs }) {
     return out === doc ? doc : patchFeather(out, featherOf(out));
   }
 
-  return { layers, read, state, writeLayers, writeState };
+  return { layers, read, sizeBasis, state, writeLayers, writeState };
 }

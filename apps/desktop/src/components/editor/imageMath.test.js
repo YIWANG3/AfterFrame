@@ -103,19 +103,16 @@ describe("a layer's sizes against the output it is laid out on", () => {
 
   it("styleBasisOf is another wherever a layer of one size can be shown at another", () => {
     const half = { x: 0, y: 0, width: 0.5, height: 1 };
-    const basis = styleBasisOf(preview, half, pad);
-    expect(styleBasisOf({ ...preview }, { ...half, x: 0.3 }, { ...pad })).toBe(basis); // panned
-    // Cropped, with a margin at the side, turned, and in another rendition of another shape.
-    const others = [
-      [preview, crop, pad], [preview, half, null], [preview, null, null], [{ width: 1000, height: 2000 }, half, null],
-      [{ width: 2000, height: 1500 }, half, null], [{ width: 3000, height: 1000 }, half, null],
-    ].map((of) => styleBasisOf(...of));
+    const basis = styleBasisOf("2,1", preview, half, pad);
+    expect(styleBasisOf("2,1", { ...preview }, { ...half, x: 0.3 }, { ...pad })).toBe(basis); // panned
+    // Cropped, and with a margin at the side.
+    const others = [[preview, crop, pad], [preview, half, null], [preview, null, null]].map((of) => styleBasisOf("2,1", ...of));
     expect(new Set([basis, ...others]).size).toBe(1 + others.length);
     // The whole of a photo that is turned has the same scale, and its layers other numbers.
     const turned = { width: 1000, height: 2000 };
     expect(displayScale(turned, null, null)).toBe(displayScale(preview, null, null));
-    expect(styleBasisOf(turned, null, null)).not.toBe(styleBasisOf(preview, null, null));
-    expect(styleBasisOf(null, crop, pad)).toBe("");
+    expect(styleBasisOf("2,0.5", turned, null, null)).not.toBe(styleBasisOf("2,1", preview, null, null));
+    expect(styleBasisOf("2,1", null, crop, pad)).toBe("");
   });
 
   it("a layer without a glow radius gets the one it is drawn with", () => {

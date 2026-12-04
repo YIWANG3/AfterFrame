@@ -424,6 +424,39 @@ describe("a layer's numbers", () => {
   });
 });
 
+// To tell a size that was changed from the same one in other numbers.
+describe("what a layer's sizes go by", () => {
+  const now = () => [h.live.transition.sizeBasis(h.live.doc), h.layers[0].fontSize];
+
+  // The preview of such a photo is a square, whichever way up it is.
+  it("is another on a photo that is turned, be it nearly a square", () => {
+    create();
+    open({ w: 6000, h: 5999 });
+    h.commitLayers([text("a", { fontSize: 120 })]);
+    const upright = now();
+    h.record(ANGLED);
+    expect(now()).toEqual(upright);
+    h.recordGeometry(mirrorGeometry(geometryOf(h.live), "h"));
+    h.recordGeometry(turnGeometry(geometryOf(h.live), 1));
+    const turned = now();
+    expect([turned[0] === upright[0], turned[1] === upright[1]]).toEqual([false, false]);
+    h.record({ ...h.state, freeAngle: 3 });
+    expect(now()).toEqual(turned);
+    h.recordGeometry(turnGeometry(geometryOf(h.live), 1));
+    expect(now()).toEqual(upright);
+  });
+
+  it("is another in a rendition of another shape", () => {
+    h.commitLayers([text("a", { fontSize: 120 })]);
+    const before = now();
+    h.setPhoto({ s1: { w: S1.w / 2, h: S1.h / 2 } });
+    expect(now()).toEqual(before);
+    carryTo({ w: 6000, h: 3376 });
+    h.setPhoto({ s1: { w: 6000, h: 3376 } });
+    expect([now()[0] === before[0], now()[1] === before[1]]).toEqual([false, false]);
+  });
+});
+
 describe("what is copied", () => {
   beforeEach(() => {
     h.record(ANGLED);
