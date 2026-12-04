@@ -843,6 +843,10 @@ button.flex-col.rounded-md.border[class*="border-[rgb(var(--accent-color))]"]:ha
 .fixed.inset-0[data-layer="lightbox"] > .flex.shrink-0.items-start { position: absolute; top: 0; left: 0; right: var(--lightbox-info, 0px); z-index: 20; }
 .fixed.inset-0[data-layer="lightbox"] > .flex.shrink-0.items-center.justify-center.gap-3 { position: absolute; bottom: 76px; left: 0; right: var(--lightbox-info, 0px); z-index: 20; }
 .fixed.inset-0[data-layer="lightbox"] > .h-16 { position: absolute; bottom: 0; left: 0; right: var(--lightbox-info, 0px); z-index: 20; }
+/* 进灯箱时胶片条从窗口底边滑上来;12px 是它离底边的距离。只在打开时放一次。 */
+.lightbox-filmstrip { animation: lightbox-filmstrip-in 240ms cubic-bezier(.3, .7, .2, 1) backwards; }
+@keyframes lightbox-filmstrip-in { from { transform: translateY(calc(100% + 12px)); } }
+@media (prefers-reduced-motion: reduce) { .lightbox-filmstrip { animation: none; } }
 .fixed.inset-0[data-layer="lightbox"] > [data-lightbox-viewport] { z-index: 1; margin-right: var(--lightbox-info, 0px); overflow: visible; }
 /* 校样和视频沿用两栏之间的照片区:视频的原生画面盖在网页之上,得给上下栏让出位置。 */
 .fixed.inset-0[data-layer="lightbox"][data-lightbox-inset] > [data-lightbox-viewport] { margin-block: 84px 140px; }
