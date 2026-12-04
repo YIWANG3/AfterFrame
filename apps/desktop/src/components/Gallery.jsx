@@ -56,6 +56,9 @@ export default function Gallery({
   onFlag,
   onAddTags,
   onRemoveTags,
+  // Fingers (usePhoneLayout): a tap opens the photo, so nothing is selected,
+  // dragged out or asked about by holding it.
+  touch = false,
   // Only passed when the grid shows less than the whole library.
   onShowInAllAssets,
   // Only passed where the look-alike index can answer (the desktop app).
@@ -73,7 +76,7 @@ export default function Gallery({
   // wrappers — otherwise the memo never bails and every poll tick re-renders
   // every visible card.
   const cardHandlersRef = useRef({});
-  cardHandlersRef.current = { onSelect, onOpen, onPrepareDragSelection, openContextMenu };
+  cardHandlersRef.current = { onSelect: touch ? onOpen : onSelect, onOpen, onPrepareDragSelection, openContextMenu };
   const stableOnSelect = useCallback((id, event) => cardHandlersRef.current.onSelect?.(id, event), []);
   const stableOnOpen = useCallback((id) => cardHandlersRef.current.onOpen?.(id), []);
   const stableOnPrepareDrag = useCallback((id) => cardHandlersRef.current.onPrepareDragSelection?.(id), []);
@@ -215,6 +218,7 @@ export default function Gallery({
   function openContextMenu(event, item) {
     event.preventDefault();
     event.stopPropagation();
+    if (touch) return;
     const contextAssetIds = selectedIdSet.has(item.asset_id)
       ? selectedAssetIds
       : [item.asset_id];
@@ -487,7 +491,8 @@ export default function Gallery({
       ref={containerRef}
       onScroll={handleScroll}
       onPointerDown={(event) => {
-        if (event.button !== 0) return;
+        // A finger on the empty space scrolls; its press is never released here.
+        if (event.button !== 0 || (touch && event.pointerType === "touch")) return;
         // React portals (the context menu) bubble events through the React tree,
         // not the DOM tree — so a click inside the portaled menu would otherwise
         // reach here and start a marquee that clears the selection on pointerup.
@@ -524,7 +529,8 @@ export default function Gallery({
             <div key={item.asset_id} className="absolute" style={{ left: `${entry.left}px`, top: `${entry.top}px` }}>
               <GalleryCard
                 item={item}
-                selected={selectedIdSet.has(item.asset_id)}
+                selected={!touch && selectedIdSet.has(item.asset_id)}
+                draggable={!touch}
                 onSelect={stableOnSelect}
                 onOpen={stableOnOpen}
                 onContextMenu={stableOnContextMenu}

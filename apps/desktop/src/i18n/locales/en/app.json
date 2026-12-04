@@ -1,4 +1,9 @@
 {
+  "passOn": {
+    "copied": "Link copied",
+    "copiedHint": "Open it in a browser on your computer to edit photos.",
+    "failed": "Could not copy the link"
+  },
   "relatedAsset": {
     "missing": "This asset is no longer in the catalog.",
     "failed": "Could not locate this version",

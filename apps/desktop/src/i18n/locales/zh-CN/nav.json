@@ -29,6 +29,7 @@
     "failed": "重新连接失败"
   },
   "toolbar": {
+    "closeSearch": "关闭搜索",
     "search": "搜索",
     "refresh": "刷新",
     "filters": "筛选",
@@ -163,6 +164,7 @@
     "dropKeepSubfolders": "按子文件夹分组"
   },
   "sidebar": {
+    "open": "打开侧栏",
     "reorderHint": "拖拽排序 · Option/Alt + ↑/↓",
     "reorderNeedsCustom": "选择“自定义顺序”后可拖拽排序",
     "reorderNeedsNoSearch": "清空搜索后可拖拽排序",
@@ -493,6 +495,9 @@
     }
   },
   "lightbox": {
+    "back": "返回图库",
+    "editOnComputer": "在电脑上编辑",
+    "closeInfo": "收起详情",
     "pinControls": "固定上下栏",
     "unpinControls": "取消固定上下栏",
     "previous": "上一项",

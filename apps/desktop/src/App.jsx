@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Menu } from "lucide-react";
 import { filterTitle, fileName } from "./utils/format";
 import { importTargets } from "./utils/importTargets";
 import { maybeNoticeRawPairs, RAW_PAIRS_CHANGED } from "./hooks/rawPairsNotice";
@@ -14,6 +15,8 @@ import { registerRenderBridge } from "./agent/renderBridge";
 import i18n from "./i18n";
 import usePaneResize from "./hooks/usePaneResize";
 import { usePref } from "./hooks/usePref";
+import usePhoneLayout, { usePhoneLayoutAttributes } from "./hooks/usePhoneLayout";
+import useBackCloses from "./hooks/useBackCloses";
 import { bool, intIn, oneOf } from "./utils/prefs";
 import useSelection from "./hooks/useSelection";
 import useAgentBridge from "./hooks/useAgentBridge";
@@ -66,7 +69,7 @@ import { invalidateAnnotations } from "./components/annotation/annotationStore";
 import { invalidateTags } from "./components/annotation/tagStore";
 import WindowTitleBar from "./components/WindowTitleBar";
 import { shouldIgnoreKey } from "./components/editor/keys";
-import { keyOwner, keyPressesControl, setAppShortcuts } from "./ui/layers";
+import { keyOwner, keyPressesControl, setAppShortcuts, useLayer } from "./ui/layers";
 import { Z } from "./ui";
 import useDiskFolders from "./hooks/useDiskFolders";
 import useCollectionTransfer from "./hooks/useCollectionTransfer";
@@ -75,6 +78,10 @@ import ManagerTabs from "./components/ManagerTabs";
 import { SmartCollectionsPage } from "./components/ManagerPages";
 import DiskFoldersManager from "./components/DiskFoldersManager";
 import { chatgptErrorMessage } from "./utils/chatgptError";
+import { passOn } from "./utils/passOn";
+
+// Two columns on the narrowest phone, five on one held sideways.
+const COMPACT_THUMB_SIZE = 132;
 
 function hasSelfDragMarkers() {
   return window.__mediaWorkspaceDraggingAssetIds != null
@@ -133,7 +140,20 @@ export default function App() {
   const [displayMode, setDisplayMode] = usePref("gallery.displayMode", "grid", oneOf(DISPLAY_MODE_KEYS));
   const [thumbSize, setThumbSize] = usePref("gallery.thumbSize", 180, intIn(120, 300));
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  // A phone or a tablet held upright (the web build): one pane at a time.
+  const phoneLayout = usePhoneLayout();
+  const { compact, touch } = phoneLayout;
+  usePhoneLayoutAttributes(phoneLayout);
+  const [drawerWanted, setDrawerWanted] = useState(false);
+  const drawerOpen = compact && drawerWanted;
+  // Turned to a size that has no drawer: it does not come back open.
+  if (drawerWanted && !compact) setDrawerWanted(false);
+  const closeDrawer = () => setDrawerWanted(false);
+  useLayer(drawerOpen, { kind: "popover", z: Z.drawer, onEscape: closeDrawer });
+  useBackCloses(drawerOpen, closeDrawer);
+  useBackCloses(touch && lightboxOpen, () => closeLightbox());
   const [editorItem, setEditorItem] = useState(null);
+  useBackCloses(touch && !!editorItem, () => setEditorItem(null));
   editorOpenRef.current = !!editorItem;
   // The folder the editor was opened from (null in any other view): what it
   // saves can join that folder, so it is taken at open time, like the collage's.
@@ -173,11 +193,14 @@ export default function App() {
     splitRef: workspaceSplitRef,
     pushToast,
   });
-  const { mapExpanded } = mapDrawer;
+  // Its button is among what a small screen's toolbar leaves out.
+  const mapExpanded = mapDrawer.mapExpanded && !compact;
 
   // Back to the gallery from another view (People, Stickers, Discover): the
   // person a view opened is forgotten with it.
+  // Both come from the sidebar's rows, so the drawer it is in closes.
   function goToGallery() {
+    closeDrawer();
     setViewMode("assets");
     setPeopleGroup(null);
   }
@@ -204,6 +227,7 @@ export default function App() {
   }
 
   function openView(mode) {
+    closeDrawer();
     setViewMode(mode);
     setPeopleGroup(null);
     workspace.clearCollection();
@@ -877,9 +901,10 @@ export default function App() {
   // The Folders, Tags and Statistics pages have no photo to select, so the
   // Inspector would only ever show its empty state: the pane is left out and
   // the page takes its width.
-  const inspectorHidden = viewMode === "folders" || viewMode === "tags" || viewMode === "stats";
+  // On a small screen there is no room beside the gallery for it either.
+  const inspectorHidden = compact || viewMode === "folders" || viewMode === "tags" || viewMode === "stats";
   const layoutStyle = {
-    gridTemplateColumns: [
+    gridTemplateColumns: compact ? "minmax(0, 1fr)" : [
       `${workspace.sidebarWidth}px`,
       "minmax(0, 1fr)",
       ...(inspectorHidden ? [] : [`${workspace.inspectorWidth}px`]),
@@ -1184,13 +1209,18 @@ export default function App() {
 
   function focusSearch() {
     const input = document.querySelector("[data-toolbar-search='true']");
-    if (!input) return;
+    if (!input) {
+      // On a small screen it is behind its button, and takes the focus itself.
+      document.querySelector("[data-testid='toolbar-search-open']")?.click();
+      return;
+    }
     input.focus();
     input.select?.();
   }
 
 
   function openEditor(target) {
+    if (phoneLayout.phone) return;
     const nextItem =
       typeof target === "string"
         // The gallery context menu passes image_path; the lightbox passes an
@@ -1503,7 +1533,10 @@ export default function App() {
   return (
     <div className="noise-overlay h-full overflow-hidden bg-app text-text">
       {api.platform === "win32" ? <WindowTitleBar /> : null}
-      <div className="relative grid h-full min-w-0 overflow-hidden" style={layoutStyle}>
+      <div className="relative grid h-full min-w-0 overflow-hidden" style={layoutStyle} data-drawer={compact ? (drawerOpen ? "open" : "closed") : undefined}>
+        {compact ? (
+          <div className="compact-scrim" data-testid="drawer-scrim" aria-hidden="true" onClick={closeDrawer} />
+        ) : null}
         <Sidebar
           info={workspace.info}
           summary={workspace.summary}
@@ -1579,6 +1612,18 @@ export default function App() {
           onDragLeave={viewMode === "assets" ? handleGalleryDragLeave : undefined}
           onDrop={viewMode === "assets" ? handleGalleryDrop : undefined}
         >
+          {compact ? (
+            <button
+              type="button"
+              className="compact-menu"
+              data-testid="drawer-open"
+              aria-label={tNav("sidebar.open")}
+              aria-expanded={drawerOpen}
+              onClick={() => setDrawerWanted(true)}
+            >
+              <Menu className="h-4 w-4 stroke-[1.8]" />
+            </button>
+          ) : null}
           {!noCatalog && isSampleCatalog ? (
             <SampleCatalogBanner
               onCreateOwn={handleCreateCatalog}
@@ -1667,6 +1712,7 @@ export default function App() {
           ) : (
             <>
               <Toolbar
+                compact={compact}
                 titleTrail={workspace.activeCollectionId
                   ? [...ancestorIds(workspace.collections, workspace.activeCollectionId).reverse(), workspace.activeCollectionId]
                     .map((id) => ({ id, name: workspace.collections.find((c) => c.collection_id === id)?.name || "" }))
@@ -1840,7 +1886,8 @@ export default function App() {
                   hasMore={workspace.browserHasMore}
                   onLoadMore={workspace.loadMoreBrowser}
                   displayMode={displayMode}
-                  thumbSize={thumbSize}
+                  thumbSize={compact ? COMPACT_THUMB_SIZE : thumbSize}
+                  touch={touch}
                   collections={workspace.collections}
                   activeCollectionId={workspace.activeCollectionId}
                   removeFromSubtree={!!workspace.activeCollectionId && workspace.removesFromSubtree(workspace.activeCollectionId)}
@@ -1903,12 +1950,14 @@ export default function App() {
           <Inspector {...inspectorProps} />
         )}
 
-        <div
-          data-value={workspace.sidebarWidth}
-          onMouseDown={resizeSidebar}
-          className="pane-resize-handle absolute inset-y-0 z-20 w-3 -translate-x-1/2 cursor-col-resize"
-          style={{ left: `${workspace.sidebarWidth}px` }}
-        />
+        {!compact && (
+          <div
+            data-value={workspace.sidebarWidth}
+            onMouseDown={resizeSidebar}
+            className="pane-resize-handle absolute inset-y-0 z-20 w-3 -translate-x-1/2 cursor-col-resize"
+            style={{ left: `${workspace.sidebarWidth}px` }}
+          />
+        )}
 
         {!inspectorHidden && (
           <div
@@ -1935,6 +1984,13 @@ export default function App() {
         proofMode={featureView ? false : proofMode}
         onToggleProof={featureView ? undefined : (() => setProofMode((current) => !current))}
         onEdit={featureView ? undefined : openEditor}
+        touch={touch}
+        sheet={phoneLayout.sheet}
+        onPassOn={phoneLayout.phone ? async () => {
+          const how = await passOn();
+          if (how === "copied") pushToast({ title: t("passOn.copied"), message: t("passOn.copiedHint"), ttl: 6000 });
+          else if (how === "failed") pushToast({ title: t("passOn.failed"), message: window.location.href, tone: "error", ttl: 12_000 });
+        } : undefined}
         onClose={closeLightbox}
         onEscape={() => (proofMode && !featureView ? setProofMode(false) : closeLightbox())}
         onIndexChange={featureView ? featureViewState.onLightboxIndexChange : selectByIndex}
@@ -1945,7 +2001,7 @@ export default function App() {
             {...inspectorProps}
             variant="lightbox"
             onTagFilter={(tag) => { closeLightbox(); inspectorProps.onTagFilter(tag); }}
-            onJumpToLocation={(assetId) => { closeLightbox(); mapDrawer.jumpToAssetLocation(assetId); }}
+            onJumpToLocation={compact ? undefined : (assetId) => { closeLightbox(); mapDrawer.jumpToAssetLocation(assetId); }}
             onOpenFolder={inspectorProps.onOpenFolder ? (path) => { closeLightbox(); inspectorProps.onOpenFolder(path); } : undefined}
           />
         )}
