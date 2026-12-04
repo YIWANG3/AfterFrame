@@ -47,11 +47,13 @@ class WalkTest(unittest.TestCase):
 
     def test_walk_takes_what_rglob_took_in_the_same_order(self):
         skipped = new_skip_counts()
-        found = [path.relative_to(self.root).as_posix() for path in iter_image_files([self.root], skipped)]
+        found = list(iter_image_files([self.root], skipped))
         # Hidden files count; AppleDouble and volume folders don't; a
         # symlinked file counts, a symlinked folder isn't walked into, a
-        # dangling link is no file.
-        self.assertEqual(found, [".cache/e.jpg", ".hidden.jpg", "Trip/2024/c.heic", "Trip/d.mov", "a.JPG", "b.jpg", "f.jpg"])
+        # dangling link is no file. In the order sorted() puts paths in, as
+        # rglob's was: case-blind on Windows ("Trip" after "f.jpg").
+        taken = [".cache/e.jpg", ".hidden.jpg", "Trip/2024/c.heic", "Trip/d.mov", "a.JPG", "b.jpg", "f.jpg"]
+        self.assertEqual(found, sorted(self.root / name for name in taken))
         self.assertEqual(dict(skipped["unsupported"]), {".docx": 1})
         self.assertEqual(dict(skipped["companion"]), {".xmp": 1})
 
@@ -145,6 +147,7 @@ class UnreadableFileTest(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 resolve_image_batch(self.connection, [self.folder], refresh=True)
 
+    @unittest.skipIf(sys.platform == "win32", "os.path.exists doesn't go through os.stat on Windows (nt._path_exists)")
     def test_a_drive_that_dropped_off_the_network_still_ends_the_import(self):
         # A dropped SMB mount answers every stat, the folder's too, with
         # "Socket is not connected" (ENOTCONN), where an unmounted one says
