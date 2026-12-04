@@ -148,7 +148,7 @@ export default function EditorOverlay({
     end: endEdit, seed: seedEdit, setPhoto: setEditedPhoto, getProblems: getDocumentProblems,
     copyLayers, getCopiedLayers,
     mapHistory, apply: applyState, applyLayers, record: recordState, recordGeometry, commitCurrent,
-    commitLayers, commitLayersCoalesced, clearLayers, flushLayerCommit,
+    commitLayers, commitLayersCoalesced, resetPhotoLayers, flushLayerCommit,
     undo: rawHandleUndo, redo: rawHandleRedo,
   } = useEditDocument(editorView);
   const [spacePressed, setSpacePressed] = useState(false);
@@ -255,8 +255,7 @@ export default function EditorOverlay({
     mapVisible: depthMapVisible,
     setMapVisible: setDepthMapVisible,
     compute: handleComputeDepth,
-    clear: clearSceneDepth,
-    clearAll: handleClearDepth,
+    clear: handleClearDepth,
     adoptField: adoptDepthField,
   } = useSceneDepth({ open, itemKey, sourcePath: pixelPath, rendition, photoChangedLabel: t("text.depth.photoChanged") });
 
@@ -290,14 +289,13 @@ export default function EditorOverlay({
     return quarterTurns % 2 ? { width: height, height: width } : { width, height };
   }, [sourceImage, quarterTurns]);
 
-  // Soft reset (panel "Reset"): clear layers as an undoable step. The depth goes with
-  // them, and its slider, so the softness does too: Edited would be lit by something the
-  // panel has no control for.
-  function layerReset() {
+  // The text panel's Reset: what is on the photo goes, the frame and the depth stay. So
+  // does the softness, as long as there is a slider for it. Without a depth there is none,
+  // and Edited would be lit by something the panel has no control for.
+  function resetText() {
     dropFrameChanges();
-    clearLayers();
+    resetPhotoLayers({ keepFeather: !!depthField });
     setSelectedIds(new Set());
-    clearSceneDepth();
   }
 
   function currentLayerHead() {
@@ -1427,7 +1425,7 @@ export default function EditorOverlay({
                 onAdd={addShownLayers}
                 onOrder={(ids) => commitLayers((now) => orderLayers(now, ids))}
                 onSelectionChange={setSelectedIds}
-                onReset={layerReset}
+                onReset={tool === "frame" ? clearFramePreset : resetText}
                 onUndo={handleUndo}
                 onRedo={handleRedo}
                 canUndo={historyIndex > 0}

@@ -175,10 +175,10 @@ describe("what goes into the file", () => {
       editor.commitLayers(() => BEHIND);
       editor.commitLayers(() => []);
     }],
-    ["a layer behind the subject and a softness, all of it cleared", () => {
+    ["a layer behind the subject and a softness, reset without a depth", () => {
       editor.commitLayers(() => BEHIND);
       editor.setDepthFeather(0.3);
-      editor.clearLayers();
+      editor.resetPhotoLayers({ keepFeather: false });
     }],
     ["a layer undone", () => {
       editor.commitLayers(() => BEHIND);
@@ -190,6 +190,11 @@ describe("what goes into the file", () => {
   ];
   const markOnly = [
     ["the softness, with nothing behind the subject", () => editor.setDepthFeather(0.3)],
+    ["the softness that a reset of the layer behind the subject leaves", () => {
+      editor.commitLayers(() => BEHIND);
+      editor.setDepthFeather(0.3);
+      editor.resetPhotoLayers({ keepFeather: true });
+    }],
     ["the crop's ratio, with the crop it was", () => editor.record({ ...BASE_STATE, aspectKey: "1:1" })],
     ["a LUT of no strength", () => editor.record({ ...BASE_STATE, lut: { ...LUT, strength: 0 } })],
     ["a background without a margin", canvasWith({ bg: { mode: "solid", color: "#ffffff" } })],

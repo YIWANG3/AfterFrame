@@ -79,7 +79,7 @@ export function useEditDocument(view) {
       clearTimeout(session.layerCommitTimer);
       session.layerCommitTimer = setTimeout(rendering(edits.flushLayerCommit), LAYER_COMMIT_MS);
     }),
-    clearLayers: rendering(edits.clearLayers),
+    resetPhotoLayers: rendering(edits.resetPhotoLayers),
     /** A drag of it is one step however long it rests, so no timer ends it: the slider's
      *  release does (flushLayerCommit), or the next thing that is done. */
     setDepthFeather: rendering((feather) => {

@@ -580,28 +580,76 @@ describe("the depth's softness", () => {
     expect([h.feather, h.layers.length]).toEqual([DEFAULT_FEATHER, 2]);
   });
 
-  // The panels' Reset.
-  it("goes back to the default with the layers that are cleared, in one step", () => {
-    h.commitLayers([behind(), framed(text("f"))]);
-    h.setFeather(0.3); // no step yet
-    h.clearLayers();
-    expect([h.feather, h.layers, masksOf(h.live), h.index, h.steps.length]).toEqual([DEFAULT_FEATHER, [], [], 3, 4]);
-    expect(h.isEdited(h.live)).toBe(false);
-    h.undo();
-    expect([h.feather, h.layers.length]).toEqual([0.3, 2]);
-    h.redo();
-    expect([h.feather, h.layers.length]).toEqual([DEFAULT_FEATHER, 0]);
-    expect(h.problems).toEqual([]);
-  });
+  describe("at the text panel's Reset", () => {
+    const canvas = { ...BASE_STATE.canvas, pad: { top: 0, right: 0, bottom: 0.5, left: 0 }, bg: { mode: "solid", color: "#ffffff" }, aspect: "4:5" };
+    // What it leaves alone.
+    const restOf = ({ doc }) => {
+      const { children: _photo, legacyFrame: { order: _order, ...frame }, ...board } = boardOf(doc);
+      const { children: _attached, masks: _masks, ...photo } = photoOf(doc);
+      return { ...board, ...frame, ...photo };
+    };
+    beforeEach(() => {
+      h.record({ ...ANGLED, canvas, lut: LUT });
+      h.commitLayers([framed(wash("scrim")), behind(), sticker("s", pixels("s")), framed(text("f")), wash("w"), framed(sticker("logo", pixels("l")))]);
+      h.setFeather(0.3);
+    });
 
-  it("by itself is cleared too, and where there is nothing to clear it is no step", () => {
-    h.setFeather(0.3);
-    h.clearLayers();
-    expect([h.feather, h.index]).toEqual([DEFAULT_FEATHER, 2]);
-    h.clearLayers();
-    expect(h.index).toBe(2);
-    h.undo();
-    expect(h.feather).toBe(0.3);
+    it.each([
+      ["stays where there is a depth", true, 0.3],
+      ["goes back to the default where there is none", false, DEFAULT_FEATHER],
+    ])("%s, in the step that takes what is on the photo", (_what, keepFeather, feather) => {
+      const { layers, live: before } = h;
+      h.resetPhotoLayers({ keepFeather }); // the softness was no step yet
+      expect([h.index, h.steps.length, h.feather]).toEqual([4, 5, feather]);
+      expect(h.layers.map(({ id }) => id)).toEqual(["scrim", "f", "logo"]);
+      expect(childrenOf(h.live)).toEqual([]);
+      expect(masksOf(h.live).map((mask) => mask.feather)).toEqual(keepFeather ? [0.3] : []);
+      const [was, is] = [before, h.live].map(restOf);
+      for (const key of Object.keys({ ...was, ...is })) expect(is[key], key).toBe(was[key]);
+      for (const layer of h.layers) expect(layers).toContain(layer); // the same objects
+
+      h.undo();
+      expect([h.feather, h.layers]).toEqual([0.3, layers]);
+      h.redo();
+      expect([h.feather, h.layers.length]).toEqual([feather, 3]);
+      expect(h.problems).toEqual([]);
+    });
+
+    it("goes back to the default by itself, and there is no step of nothing", () => {
+      h.resetPhotoLayers({ keepFeather: true });
+      for (let i = 0; i < 2; i += 1) {
+        h.resetPhotoLayers({ keepFeather: true });
+        expect([h.feather, h.index]).toEqual([0.3, 4]);
+      }
+      for (let i = 0; i < 2; i += 1) {
+        h.resetPhotoLayers({ keepFeather: false });
+        expect([h.feather, h.index]).toEqual([DEFAULT_FEATHER, 5]);
+      }
+      // What can be done again stays.
+      h.undo();
+      h.resetPhotoLayers({ keepFeather: true });
+      expect([h.index, h.steps.length]).toEqual([4, 6]);
+    });
+
+    it("is undone apart from what was being done", () => {
+      h.commitLayersCoalesced(withLayer(h.layers, "a", { x: 0.6 }), "a:x");
+      h.resetPhotoLayers({ keepFeather: true });
+      h.undo();
+      expect([h.index, h.layers.find(({ id }) => id === "a").x]).toEqual([4, 0.6]);
+    });
+
+    it("is undone to the zoom its crop was last seen at", () => {
+      h.commitCurrent();
+      view = { zoom: 5 };
+      h.resetPhotoLayers({ keepFeather: true });
+      expect(h.steps.slice(-2).map(({ cropView }) => cropView.zoom)).toEqual([5, 5]);
+    });
+
+    it("keeps its mask for a layer of the frame's that is behind the subject", () => {
+      h.commitLayers([...h.layers, framed(text("g", { zPosition: 0.2 }))]);
+      h.resetPhotoLayers({ keepFeather: false });
+      expect([h.feather, masksOf(h.live).length, h.problems]).toEqual([DEFAULT_FEATHER, 1, []]);
+    });
   });
 
   it("is a step of its own before and after what else there is", () => {
@@ -743,10 +791,10 @@ describe("the mark that says the photo is edited", () => {
       h.commitLayers([text("a", { zPosition: 0.4 }), framed(text("f"))]);
       h.commitLayers([]);
     }],
-    ["layers and a softness that are cleared", () => {
-      h.commitLayers([text("a", { zPosition: 0.4 }), framed(text("f"))]);
+    ["what is on the photo and a softness, reset without a depth", () => {
+      h.commitLayers([text("a", { zPosition: 0.4 }), sticker("s", "/s.png"), wash("w")]);
       h.setFeather(0.3);
-      h.clearLayers();
+      h.resetPhotoLayers({ keepFeather: false });
     }],
     ["the softness there and back", () => {
       h.setFeather(0.3);
