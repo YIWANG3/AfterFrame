@@ -7,6 +7,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_FEATHER } from "../../../../shared/editDocument.mjs";
 import { featherOf, photoOf as photoNodeOf } from "../doc/commands";
+import { placedOf } from "../doc/frameCommands";
 import { getNormalizedCrop, layersToDisplay, styleBasisOf } from "../imageMath";
 import { carryCrop, turnedSize } from "./cropGestures";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
@@ -28,6 +29,10 @@ const LAYERS = [
   createOverlayLayer({ id: "o", sourceLabel: "w", edge: "left", coverage: 0.4 }),
   { ...createDefaultLayer({ id: "f", text: "f", x: 0.5, y: 0.95 }), fromPreset: true, presetId: "p", presetKey: "k" },
 ];
+// The frame's is a node on the artboard, which is in R: another rendition, of the same
+// photo, leaves it as it is. Its layer is where it is on the artboard, as a fraction of
+// the photo it is drawn around, and so its numbers are others.
+const isSame = (a, b) => a.length === b.length && a.every((node, i) => node === b[i]);
 
 // Just enough of a document for a component that draws nothing.
 function stubDocument() {
@@ -189,6 +194,8 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
     const all = () => [...result.history, result.edit];
     const before = all().map((edit) => onPicture(edit, EMBEDDED));
     expect(before.map((nodes) => nodes.length)).toEqual([0, 0, 3, 3, 3, 3]);
+    const onBoard = all().map(({ doc }) => placedOf(doc));
+    expect(onBoard.map((nodes) => nodes.map(({ id }) => id))).toEqual([[], [], ["f"], ["f"], ["f"], ["f"]]);
     let carried = SMALL;
     let from = EMBEDDED;
     let px;
@@ -202,7 +209,8 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
       expect(all().map((edit) => onPicture(edit, to, px))).toEqual(before.map(close));
       expect(result.layersRef.current).toBe(result.layers);
       // The wash, and the frame's, are as they were.
-      for (const edit of all().slice(2)) expect(readOf(edit).layers.slice(2)).toEqual(LAYERS.slice(2));
+      for (const edit of all().slice(2)) expect(readOf(edit).layers[2]).toEqual(LAYERS[2]);
+      all().forEach(({ doc }, i) => expect(isSame(placedOf(doc), onBoard[i])).toBe(true));
       expect(result.editorState).toEqual(carried);
       expect(new Set(shapes())).toEqual(new Set([shapeOf(to)]));
       expect(result.edit).toBe(result.editRef.current);
@@ -223,6 +231,8 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
   it("leaves the layers of a photo on its side on the same of the picture too", () => {
     open(EMBEDDED, [TURNED]);
     act(() => result.commitLayers(() => LAYERS));
+    const onBoard = placedOf(result.edit.doc);
+    expect(onBoard.map(({ id }) => id)).toEqual(["f"]);
     show(RENDER);
     const taller = EMBEDDED.height / RENDER.height;
     expect(result.layers[0]).toMatchObject({
@@ -230,7 +240,8 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
       fontSize: expect.closeTo(LAYERS[0].fontSize * taller, 9), rotation: 10,
     });
     expect(result.layers[1].scale).toBeCloseTo(0.2 * taller, 12);
-    expect(result.layers.slice(2)).toEqual(LAYERS.slice(2));
+    expect(result.layers[2]).toEqual(LAYERS[2]);
+    expect(isSame(placedOf(result.edit.doc), onBoard)).toBe(true);
   });
 
   // It goes by what it shows from one commit to the next: the rendition comes in one, and
@@ -258,9 +269,12 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
     open(EMBEDDED, [SQUARE]);
     act(() => result.commitLayers(() => LAYERS));
     const nodes = photoNodeOf(result.edit.doc).children;
+    const onBoard = placedOf(result.edit.doc);
+    expect(onBoard.map(({ id }) => id)).toEqual(["f"]);
     show({ width: 2200, height: 1243 });
     expect(photoNodeOf(result.edit.doc).children).toBe(nodes);
-    expect([result.layers, result.editorState]).toEqual([LAYERS, SQUARE]);
+    expect(isSame(placedOf(result.edit.doc), onBoard)).toBe(true);
+    expect([result.layers.slice(0, 3), result.editorState]).toEqual([LAYERS.slice(0, 3), SQUARE]);
   });
 
   it("leaves the depth's softness, of every step and of a drag of it that goes on", () => {

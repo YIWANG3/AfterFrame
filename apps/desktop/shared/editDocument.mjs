@@ -444,8 +444,8 @@ const isRatio = (value) => isPair(value)
  * is sound. Takes any JSON value, an agent's included, and never throws.
  * @param {object} options
  *   transition: allow what is only in memory while the editor moves over to
- *     documents (section 3.13): `legacyFrame`, and slices that are still today's
- *     split, whose region may reach some way past the photo.
+ *     documents (section 3.13): slices that are still today's split, whose region
+ *     may reach some way past the photo.
  *   forWrite: also refuse what this app does not draw, the registered kinds
  *     included (the codes are normalizeDoc's reasons), and numbers JSON has no
  *     word for.
@@ -645,7 +645,6 @@ function checkArtboard(board, path, { doc, transition, add }) {
   }
   checkObjects(board, ["export"], `${path}.`, add);
   checkScale(board.export?.scale, `${path}.export.scale`, add);
-  if (board.legacyFrame !== undefined && !(transition && isLegacyFrame(board.legacyFrame))) add(`${path}.legacyFrame`, "legacy-frame");
   checkSlices(board.slices, `${path}.slices`, { transition, add });
 
   const context = { doc, add, images, slotted, driver, taken: new Set() };
@@ -667,11 +666,6 @@ const SCALE_FIELDS = { width: "px", "long-edge": "px", factor: "k" };
 function checkScale(scale, path, add) {
   const field = own(SCALE_FIELDS, own(scale, "mode"));
   if (field && !inRange(scale[field], LEAST)) add(`${path}.${field}`, "export-scale");
-}
-
-// Today's frame layers, as legacyFromDoc reads them.
-function isLegacyFrame(frame) {
-  return frame === null || (isPlain(frame) && Array.isArray(frame.order) && Array.isArray(frame.layers) && frame.layers.every(isPlain));
 }
 
 /** The photos these instances' slots hold, by id. */

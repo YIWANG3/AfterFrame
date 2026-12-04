@@ -80,6 +80,11 @@ export function useEditDocument(view) {
       session.layerCommitTimer = setTimeout(rendering(edits.flushLayerCommit), LAYER_COMMIT_MS);
     }),
     resetPhotoLayers: rendering(edits.resetPhotoLayers),
+    /** The frame's commands, each a step (doc/frameCommands.js). Nothing calls them yet:
+     *  the editor still puts a frame on as layers. */
+    applyTemplate: rendering(edits.applyTemplate),
+    removeFrame: rendering(edits.removeFrame),
+    setMockup: rendering(edits.setMockup),
     /** A drag of it is one step however long it rests, so no timer ends it: the slider's
      *  release does (flushLayerCommit), or the next thing that is done. */
     setDepthFeather: rendering((feather) => {

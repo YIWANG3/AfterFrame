@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { BIND_EXIF_FIELDS, BIND_TOKENS, DEFAULT_FEATHER, docEquals, normalizeDoc, stableHash, validateDoc } from "../../../../shared/editDocument.mjs";
 import { d4FromLegacy, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { FRAME_TEMPLATES } from "../frameTemplates";
@@ -8,6 +8,11 @@ import { BASE_STATE, stateEquals } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { docFromLegacy, legacyFromDoc } from "./legacy";
 import { attachedFromLegacy, legacyFromAttached } from "./legacyLayers";
+import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
+import { layOutColoured } from "./transition";
+
+beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
+afterAll(() => vi.unstubAllGlobals());
 
 const S1 = { w: 6000, h: 4000 };
 const SHA = "3f9c0e6a51d27b8894c3fe20ad517c96b0e4d2f1";
@@ -216,24 +221,59 @@ describe("what a layer's fields become", () => {
   });
 });
 
-// ── The whole edit, in the transition's form ─────────────────────────────────
+// ── The whole edit ───────────────────────────────────────────────────────────
 
 const GRADIENT = { angle: 45, from: "#ffffff", to: "#000000", fromOpacity: 1, toOpacity: 1, stops: [{ pos: 0, color: "#ffffff", opacity: 1 }, { pos: 1, color: "#000000", opacity: 1 }] };
 const frameLayer = (layer, extra = {}) => ({ ...layer, id: `frame-${layer.id}`, fromPreset: true, presetId: "bar-id", ...extra });
 const FRAME_LAYERS = [frameLayer(LAYERS.text, { presetKey: "model" }), frameLayer(LAYERS["brand logo"], { zPosition: 0.6 }), frameLayer(LAYERS["text bound to the photo"])];
 const SCRIM_LAYER = createOverlayLayer({ edge: "bottom", from: "rgba(0,0,0,0)", to: "rgba(0,0,0,0.5)", height: 0.3, fromPreset: true });
+// One the user put on the artboard, of no template.
+const ownLayer = (layer, id) => ({ ...layer, id, fromPreset: true });
 
 const editorState = (patch = {}) => ({ ...BASE_STATE, ...patch });
 const canvas = (patch) => ({ ...BASE_STATE.canvas, ...patch });
+// Margins with no background of their own are white, as they are drawn.
+const WHITE = { mode: "solid", color: "#ffffff" };
+
+// What the frame is laid out with: the photo's EXIF, the logos, a text's width.
+const ENV = Object.freeze({ ...envOf(EXIF["Canon R5"]), version: 1 });
+
+// Where what is on the artboard is, as a tool reads it: what is attached to the photo is
+// read as it is stored, its words too.
+function layoutOf(doc) {
+  const [board] = doc.artboards;
+  const children = board.children.map((node) => (node.id === board.driver ? { ...node, children: [] } : node));
+  return layOutColoured({ ...doc, artboards: [{ ...board, children }] }, ENV);
+}
 
 function roundTrip({ state = editorState(), layers = [], depth = null, crop = null, s1 = S1 } = {}) {
   const blobs = blobStore();
-  const doc = docFromLegacy({ editorState: state, layers, depth }, { normalizedCrop: crop, s1, blobs, frame: "legacy" });
-  return { doc, back: legacyFromDoc(doc, { s1, blobs }) };
+  const doc = docFromLegacy({ editorState: state, layers, depth }, { normalizedCrop: crop, s1, blobs, env: ENV });
+  return { doc, back: legacyFromDoc(doc, { s1, blobs, layout: layoutOf(doc) }) };
+}
+
+// A layer off what is shown of the photo, where there are no margins, is on the artboard
+// over the others, unless its anchor is on the photo (legacyFinal.test.js). There, words
+// bound to the photo say what this one has, and grow from the edges they are pinned to.
+function expectRead(back, layers, doc, at) {
+  const onBoard = new Set(doc.artboards[0].children.slice(1).map(({ id }) => id));
+  const kept = layers.filter(({ id }) => !onBoard.has(id));
+  const moved = layers.filter(({ id }) => onBoard.has(id));
+  near(back.slice(0, kept.length), kept, 1e-9, at);
+  expect(back.slice(kept.length).map(({ id, fromPreset }) => [id, fromPreset]), at).toEqual(moved.map(({ id }) => [id, true]));
+  moved.forEach((layer, i) => {
+    if (layer.tokenSource) expect(back[kept.length + i].text, at).toBe(ENV.exif.s1.camera_model);
+    else near(back[kept.length + i], { ...layer, fromPreset: true }, 1e-9, at);
+  });
 }
 
 // Equal in the history's eyes: a document holds all of the state.
 const sameState = (back, state) => stateEquals(back, state);
+// Of the photo's and on the artboard, in the order they are read.
+const idsInDoc = (doc) => {
+  const [photo, ...onBoard] = doc.artboards[0].children;
+  return [...photo.children, ...onBoard].map(({ id }) => id);
+};
 
 describe("a whole edit as a document, and back", () => {
   it.each(TURNS)("every turn, angle and crop: $quarterTurns, mirrored $flipX and $flipY", (turn) => {
@@ -247,7 +287,7 @@ describe("a whole edit as a document, and back", () => {
       expect(back.state.aspectKey, at).toBe("2.35:1");
       near(back.normalizedCrop, crop, 1e-9, at);
       expect(back.state.crop, at).toEqual(doc.artboards[0].children[0].geometry.crop);
-      near(back.layers, layers, 1e-9, at);
+      expectRead(back.layers, layers, doc, at);
       // A crop the angle leaves room for is sound; one that is not fails on that alone.
       expect(validateDoc(doc, { transition: true }).filter((p) => p.code !== "crop-fits"), at).toEqual([]);
     }
@@ -287,7 +327,7 @@ describe("a whole edit as a document, and back", () => {
   });
 
   it("takes the state's own crop when it is given no other, to the bit and back", () => {
-    const given = (state, options) => docFromLegacy({ editorState: state, layers: [] }, { s1: S1, blobs: blobStore(), frame: "legacy", ...options });
+    const given = (state, options) => docFromLegacy({ editorState: state, layers: [] }, { s1: S1, blobs: blobStore(), env: ENV, ...options });
     const cropOf = (doc) => doc.artboards[0].children[0].geometry.crop;
     for (const crop of [{ cx: 0.1 + 0.2, cy: 0.45, w: 1 / 3, h: 0.7 }, { cx: 0.5, cy: 0.5, w: 1, h: 1 }]) {
       const doc = given(editorState({ crop }));
@@ -312,17 +352,15 @@ describe("a whole edit as a document, and back", () => {
     ]) near(roundTrip({ crop }).back.normalizedCrop, crop, 1e-12, JSON.stringify(crop));
   });
 
-  it("has no other form, and nothing but the photo on its artboard", () => {
-    const given = { normalizedCrop: null, s1: S1, blobs: blobStore() };
-    expect(() => docFromLegacy({ editorState: editorState(), layers: [] }, { ...given, frame: "layers" })).toThrow(RangeError);
+  it("has nothing but the photo on its artboard, where it is not laid out", () => {
     const { doc } = roundTrip();
-    doc.artboards[0].children.push({ id: "x", type: "text" });
-    expect(() => legacyFromDoc(doc, given)).toThrow(RangeError);
+    doc.artboards[0].children.push({ id: "x", type: "text", visible: true });
+    expect(() => legacyFromDoc(doc, { s1: S1, blobs: blobStore() })).toThrow(RangeError);
   });
 
   it("the source: what is known of it, and its shape", () => {
     const source = { assetId: "a1", path: "/Photos/IMG_42.JPG", fingerprint: { size: 1, mtimeMs: 2 }, orientation: 6 };
-    const doc = docFromLegacy({ editorState: editorState(), layers: [] }, { normalizedCrop: null, s1: S1, source, blobs: blobStore(), frame: "legacy" });
+    const doc = docFromLegacy({ editorState: editorState(), layers: [] }, { normalizedCrop: null, s1: S1, source, blobs: blobStore(), env: ENV });
     expect(doc.sources).toEqual({ s1: { ...source, rendition: "original", s1Aspect: 1.5 } });
     expect(doc.artboards[0].name).toBe("IMG_42.JPG");
   });
@@ -348,8 +386,9 @@ describe("the parts of an edit", () => {
     expect(masks({ layers: [behind] })).toEqual([{ id: "depth", kind: "depth", v: 1, feather: DEFAULT_FEATHER, model: null }]);
     expect(masks({ depth: { feather: 0.2 } })).toEqual([{ id: "depth", kind: "depth", v: 1, feather: 0.2, model: null }]);
     expect(masks({ depth: { feather: 0, modelKey: "bundled:M:1", modelName: "M" } })[0]).toMatchObject({ feather: 0, model: { key: "bundled:M:1", name: "M" } });
-    // A frame's logo can be behind the subject today.
+    // A frame's logo can be behind the subject today: it is the photo's, then.
     expect(masks({ layers: [FRAME_LAYERS[1]] })).toHaveLength(1);
+    expect(roundTrip({ layers: [FRAME_LAYERS[1]] }).doc.artboards[0].children[0].children.map(({ id }) => id)).toEqual([FRAME_LAYERS[1].id]);
     expect(roundTrip({ depth: { feather: 0.31 } }).back.depth).toEqual({ feather: 0.31 });
     expect(roundTrip().back.depth).toEqual({ feather: 0.08 });
   });
@@ -359,7 +398,7 @@ describe("the parts of an edit", () => {
     const { doc, back } = roundTrip({ state });
     expect(doc.artboards[0].size).toEqual({ mode: "hug", target: "photo", pad: state.canvas.pad, aspect: "9:16" });
     expect(doc.artboards[0].children[0].style).toEqual({ radius: 15, shadow: 45 });
-    expect(back.state.canvas).toEqual(state.canvas);
+    expect(back.state.canvas).toEqual({ ...state.canvas, bg: WHITE });
   });
 
   const BACKGROUNDS = [
@@ -396,24 +435,35 @@ describe("the parts of an edit", () => {
     });
   }
 
-  it("the frame's layers as they are, and the order of the whole array", () => {
+  // A frame's layer behind the subject is the photo's (as it can be); the others are on the
+  // artboard over everything of the photo's.
+  it("the frame's layers, and the order of the whole array", () => {
     const { wash, handwriting: written } = LAYERS;
-    const layers = [SCRIM_LAYER, LAYERS.text, FRAME_LAYERS[0], wash, FRAME_LAYERS[1], written, FRAME_LAYERS[2]];
+    const [own, ownToo] = [ownLayer(LAYERS.text, "own"), ownLayer(LAYERS["text bound to the photo"], "own-too")];
+    const layers = [SCRIM_LAYER, LAYERS.text, own, wash, FRAME_LAYERS[1], written, ownToo];
     const { doc, back } = roundTrip({ layers });
-    const { legacyFrame, children: [photo] } = doc.artboards[0];
-    expect(legacyFrame.layers).toHaveLength(4);
-    [SCRIM_LAYER, ...FRAME_LAYERS].forEach((layer, i) => expect(legacyFrame.layers[i]).toBe(layer));
-    expect(legacyFrame.order).toEqual(layers.map((layer) => layer.id));
-    expect(photo.children.map((node) => node.id)).toEqual([LAYERS.text.id, wash.id, written.id]);
-    expect(back.layers).toStrictEqual(layers);
-    expect(back.layers[2]).toBe(FRAME_LAYERS[0]);
+    const { children: [photo, ...onBoard] } = doc.artboards[0];
+    expect(photo.children.map((node) => node.id)).toEqual([SCRIM_LAYER.id, LAYERS.text.id, wash.id, FRAME_LAYERS[1].id, written.id]);
+    expect(onBoard.map((node) => node.id)).toEqual(["own", "own-too"]);
+    const order = [SCRIM_LAYER, LAYERS.text, wash, FRAME_LAYERS[1], written, own, ownToo];
+    expect(back.layers.map((layer) => layer.id)).toEqual(order.map((layer) => layer.id));
+    // Each as it was, but the photo's names a frame's no more.
+    const { fromPreset: _scrim, ...scrim } = SCRIM_LAYER;
+    const { fromPreset: _logo, presetId: _id, ...logo } = FRAME_LAYERS[1];
+    near(back.layers.slice(0, 5), [scrim, LAYERS.text, wash, logo, written], 1e-12);
+    // What is on the artboard is where its pins put it. Words that are bound are what this photo
+    // says, from the edges they are pinned to.
+    near(back.layers[5], own, 1e-9);
+    const { x: _x, y: _y, ...bound } = back.layers[6];
+    const { x: _gx, y: _gy, ...given } = ownToo;
+    near(bound, { ...given, text: EXIF["Canon R5"].camera_model }, 1e-9);
   });
 
   it("layers without an id get one by their place", () => {
     const bare = [{ type: "text", text: "a", x: 0, y: 0 }, { type: "text", text: "b", x: 0, y: 0, fromPreset: true }, { type: "overlay", mode: "solid" }];
     const { doc, back } = roundTrip({ layers: bare });
-    expect(doc.artboards[0].legacyFrame.order).toEqual(["legacy-0", "legacy-1", "legacy-2"]);
-    expect(back.layers.map((layer) => [layer.id, layer.type, layer.text])).toEqual([["legacy-0", "text", "a"], ["legacy-1", "text", "b"], ["legacy-2", "overlay", undefined]]);
+    expect(idsInDoc(doc)).toEqual(["legacy-0", "legacy-2", "legacy-1"]);
+    expect(back.layers.map((layer) => [layer.id, layer.type, layer.text])).toEqual([["legacy-0", "text", "a"], ["legacy-2", "overlay", undefined], ["legacy-1", "text", "b"]]);
     expect(validateDoc(doc, { transition: true })).toEqual([]);
   });
 
@@ -430,33 +480,31 @@ describe("the parts of an edit", () => {
     ]) {
       const { doc, back } = roundTrip({ layers });
       expect(validateDoc(doc, { transition: true })).toEqual([]);
-      expect(doc.artboards[0].legacyFrame.order).toEqual(ids);
+      expect(idsInDoc(doc)).toEqual(ids);
       expect(back.layers.map((l) => [l.id, l.text])).toEqual(layers.map((l, i) => [ids[i], l.text]));
       // Named, they keep it.
-      expect(roundTrip({ layers: back.layers }).doc).toEqual(doc);
+      near(roundTrip({ layers: back.layers }).doc, doc, 1e-12);
     }
     expect(attachedFromLegacy(layer("a", null), UPRIGHT, { index: 3 }).id).toBe("legacy-3");
   });
 
-  it("layers the order has not heard of come last; ids it has and nothing else does are left out", () => {
-    const { doc } = roundTrip({ layers: [LAYERS.text, FRAME_LAYERS[0]] });
-    doc.artboards[0].legacyFrame.order = ["gone", FRAME_LAYERS[0].id];
-    expect(legacyFromDoc(doc, { s1: S1, blobs: blobStore() }).layers.map((layer) => layer.id)).toEqual([FRAME_LAYERS[0].id, LAYERS.text.id]);
-  });
-
+  // The plain template of the camera, and the scrim a wash on the photo (legacyFinal.test.js).
   it("a camera without any frame layer, and a scrim of before overlay layers", () => {
     const mockup = { id: "x100vi", fit: "fill", rotation: "auto", layout: "stack", reflection: false, exposure: 0.3 };
     const scrim = { mode: "gradient", color: "#000000", opacity: 60, edge: "bottom", coverage: 0.5, gradient: GRADIENT };
     const state = editorState({ canvas: canvas({ mockup, scrim, pad: { top: 0.06, right: 0, bottom: 0, left: 0 } }) });
     const { doc, back } = roundTrip({ state });
-    expect(doc.artboards[0].legacyFrame).toEqual({ layers: [], order: [], mockup, scrim });
-    expect(sameState(back.state, state)).toBe(true);
+    const [photo, frame] = doc.artboards[0].children;
+    expect(frame).toMatchObject({ type: "instance", params: { mockup } });
+    expect(photo.children.map((node) => [node.id, node.type])).toEqual([["scrim", "shape"]]);
+    expect(back.state.canvas).toEqual({ ...state.canvas, bg: WHITE, scrim: null });
+    expect(back.layers.map((layer) => [layer.id, layer.type])).toEqual([["scrim", "overlay"]]);
   });
 
   it("a state from before a part existed", () => {
     const { back } = roundTrip({ state: { quarterTurns: 1, canvas: { pad: { bottom: 0.1 } } }, layers: null });
     expect(back.state).toMatchObject({ quarterTurns: 1, flipX: false, freeAngle: 0, lut: null, split: BASE_STATE.split });
-    expect(back.state.canvas).toEqual(canvas({ pad: { top: 0, right: 0, bottom: 0.1, left: 0 } }));
+    expect(back.state.canvas).toEqual(canvas({ pad: { top: 0, right: 0, bottom: 0.1, left: 0 }, bg: WHITE }));
     expect(back.layers).toEqual([]);
   });
 

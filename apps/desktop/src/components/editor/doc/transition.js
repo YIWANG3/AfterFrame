@@ -1,7 +1,8 @@
 // Today's edit (editorState and its array of layers, "v1" here) as it is read from a
 // document, and what today's tools write of it as changes of that document, for as
 // long as the tools are v1's and the document is the truth (docs/edit-document.md,
-// 3.13). It takes documents in the transition's form (legacy.js).
+// 3.13). What is attached to the photo is this file's; what is on the artboard, the
+// template's elements and what the user put there, is boardTransition.js's.
 //
 // No document is converted as a whole. On a straightened photo the numbers do not
 // come back to the last digit, so every write would be a change of everything. What
@@ -12,18 +13,23 @@
 
 import { valueEquals } from "../../../../shared/editDocument.mjs";
 import { geometryFromLegacy, legacyFromGeometry, makeFrames } from "../../../../shared/editGeometry.mjs";
-import { isFrameLayer } from "../layerStack";
-import { bgEquals, cloneState, cropEquals, lutEquals, mockupEquals, padEquals, photoStyleEquals, scrimEquals } from "../state/editorStateModel";
+import { bgEquals, cloneState, cropEquals, lutEquals, padEquals, photoStyleEquals } from "../state/editorStateModel";
+import { createBoardLayers } from "./boardTransition";
 import {
-  addAttached, boardOf, featherOf, orderOf, patchBoard, patchFeather, patchPhoto, photoOf, removeNode, reorderChildren, sameItems,
+  addAttached, boardOf, featherOf, patchBoard, patchFeather, patchPhoto, photoOf, removeNode, reorderChildren, sameItems,
   setGeometry, setNodeFields,
 } from "./commands";
+import { withColors } from "./frameColors";
+import { frameOf, placedOf, withCameraPad } from "./frameCommands";
+import { resolveArtboard } from "./layout";
 import {
-  adjustmentsFromLegacy, canvasToLegacy, fillFromLegacy, lutToLegacy, slicesFromLegacy, slicesToLegacy, withOwnIds,
+  FRAME_ID, adjustmentsFromLegacy, canvasToLegacy, fillFromLegacy, lutToLegacy, slicesFromLegacy, slicesToLegacy, withOwnIds,
 } from "./legacy";
 import { attachedFromLegacy, legacyFromAttached } from "./legacyLayers";
 
 const NONE = {};
+
+const idsOf = (items) => items.map(({ id }) => id);
 
 // make() once for the same objects, each by identity; null is one of them.
 function memoizedBy() {
@@ -51,22 +57,25 @@ function settled(read, given) {
   return out;
 }
 
+/** What is on the artboard laid out, with the colours the app gives it. */
+export const layOutColoured = (doc, env) => withColors(doc, resolveArtboard(doc, env), env);
+
 // ── The parts of a document the state is read from ───────────────────────────
 
+// The camera is the template's, which only its commands change (frameCommands.js); an
+// old scrim is one of its elements by now.
 function partsOf(doc) {
-  const { size, fill, slices, legacyFrame } = boardOf(doc);
+  const { size, fill, slices } = boardOf(doc);
   const { style, adjustments } = photoOf(doc);
-  return { size, fill, style, mockup: legacyFrame.mockup, scrim: legacyFrame.scrim, slices, adjustments };
+  return { size, fill, style, mockup: frameOf(doc)?.params.mockup ?? null, slices, adjustments };
 }
 
 // Whether a part says the same of two states, as stateEquals has it: a LUT's
-// name, a camera's layout that is left out, make no difference.
+// name makes no difference.
 const SAME = {
   size: (a, b) => padEquals(a.canvas.pad, b.canvas.pad) && a.canvas.aspect === b.canvas.aspect,
   fill: (a, b) => bgEquals(a.canvas.bg, b.canvas.bg),
   style: (a, b) => photoStyleEquals(a.canvas.photo, b.canvas.photo),
-  mockup: (a, b) => mockupEquals(a.canvas.mockup, b.canvas.mockup),
-  scrim: (a, b) => scrimEquals(a.canvas.scrim, b.canvas.scrim),
   // But the default region, which is no edit to it, has to be read back as it was
   // written: the split tool makes it, and goes by it.
   slices: (a, b) => valueEquals(a.split, b.split),
@@ -78,8 +87,6 @@ const MADE = {
   size: ({ canvas: { pad, aspect } }, { size }) => ({ ...size, pad, aspect }),
   fill: ({ canvas }) => fillFromLegacy(canvas.bg),
   style: ({ canvas }) => canvas.photo,
-  mockup: ({ canvas }) => canvas.mockup,
-  scrim: ({ canvas }) => canvas.scrim,
   slices: ({ split }) => slicesFromLegacy(split),
   adjustments: ({ lut }) => adjustmentsFromLegacy(lut),
 };
@@ -93,24 +100,20 @@ function putNode(doc, node) {
   return addAttached(rest, { layerId: id, node });
 }
 
-// The frame's layers are in the document as they are given.
-function withFrameLayers(doc, given, head) {
-  const { legacyFrame } = boardOf(doc);
-  const known = [legacyFrame, ...(head ? [boardOf(head).legacyFrame] : [])].map(({ layers }) => new Map(layers.map((layer) => [layer.id, layer])));
-  const layers = sameItems(legacyFrame.layers, given.map((layer) => (
-    known.map((byId) => byId.get(layer.id)).find((own) => own && valueEquals(own, layer)) ?? layer
-  )));
-  return layers === legacyFrame.layers ? doc : patchBoard(doc, { legacyFrame: { ...legacyFrame, layers } });
-}
-
 /**
  * Reads and writes the documents of one photo. What writes returns the next document,
  * which is the same one where nothing of it is changed.
  * @param {object} options
  *   s1: the photo's size { w, h }, as in docFromLegacy
  *   blobs: createBlobStore()
+ *   env: () => what the artboard is laid out with now, as in createBoardLayers
+ *   layOut: as in createBoardLayers; by default with the colours the app gives
  */
-export function createTransition({ s1, blobs }) {
+export function createTransition({ s1, blobs, env, layOut = layOutColoured }) {
+  const board = createBoardLayers({ s1, blobs, env, layOut });
+  // The photo's EXIF, which a template's camera is settled by.
+  const exifOf = (doc) => env().exif?.[photoOf(doc).source.sid];
+
   // ── What of a geometry a v1 layer's numbers depend on ───────────────────────
 
   // geometry → { key, frames, k }: k is the turned photo's width, in widths of the photo.
@@ -158,23 +161,20 @@ export function createTransition({ s1, blobs }) {
 
   // ── Reading ─────────────────────────────────────────────────────────────────
 
-  // By the order too: where the frame's layers are between the others is only there.
+  // By what is read of the artboard too, which is the same object for as long as it reads
+  // the same.
   const arraysFor = memoizedBy();
-  const arrayOf = (doc) => {
-    const { layers: own, order } = boardOf(doc).legacyFrame;
-    return arraysFor([photoOf(doc).children, own, order], () => ({ key: null, array: [] }));
-  };
 
-  /** The v1 layers. */
+  /** The v1 layers, in the order they are drawn: what the template has on the photo,
+   *  what is attached to it, what is on the artboard. */
   function layers(doc) {
     const { geometry, children } = photoOf(doc);
     const basis = basisOf(geometry);
-    const memo = arrayOf(doc);
+    const ofBoard = board.read(doc);
+    const memo = arraysFor([children, ofBoard], () => ({ key: null, array: [] }));
     if (memo.key !== basis.key) {
-      const own = boardOf(doc).legacyFrame.layers.map((layer) => [layer.id, layer]);
-      const byId = new Map([...children.map((node) => [node.id, layerOf(node, basis)]), ...own]);
       memo.key = basis.key;
-      memo.array = sameItems(memo.array, orderOf(doc).map((id) => byId.get(id)));
+      memo.array = sameItems(memo.array, [...ofBoard.onPhoto, ...children.map((node) => layerOf(node, basis)), ...ofBoard.onBoard]);
     }
     return memo.array;
   }
@@ -189,9 +189,9 @@ export function createTransition({ s1, blobs }) {
   const splitFor = memoizedBy();
   const lutFor = memoizedBy();
   function slotsOf(doc) {
-    const { size, fill, style, mockup, scrim, slices, adjustments } = partsOf(doc);
+    const { size, fill, style, mockup, slices, adjustments } = partsOf(doc);
     return {
-      canvas: canvasFor([size, fill, style, mockup, scrim], () => canvasToLegacy({ size, fill }, { style }, { mockup, scrim })),
+      canvas: canvasFor([size, fill, style, mockup], () => canvasToLegacy({ size, fill }, { style }, { mockup, scrim: null })),
       split: splitFor([slices], () => slicesToLegacy(slices)),
       lut: lutFor([adjustments], () => lutToLegacy(adjustments)),
     };
@@ -221,27 +221,35 @@ export function createTransition({ s1, blobs }) {
     return own && valueEquals(own, made) ? own : made;
   }
 
-  /** The v1 state is `given`. */
+  // The margins of a frame around a camera, on the photo's geometry in `out`.
+  const cameraPad = (out, doc, head) => withCameraPad(out, doc, { head, exif: exifOf(doc) });
+
+  /** The photo on another geometry, as a command makes it (turnGeometry …). */
+  const writeGeometry = (doc, geometry, head = null) => cameraPad(setGeometry(doc, geometry), doc, head);
+
+  /** The v1 state is `given`. Its camera and old scrim are not written: the template's
+   *  commands change those. */
   function writeState(doc, given, head = null) {
     const out = setGeometry(doc, geometryOf(given, photoOf(doc), head));
     const was = slotsOf(doc);
-    if (given.canvas === was.canvas && given.split === was.split && given.lut === was.lut) return out;
+    if (given.canvas === was.canvas && given.split === was.split && given.lut === was.lut) return cameraPad(out, doc, head);
 
     const now = cloneState(given);
-    const { legacyFrame } = boardOf(doc);
     const parts = partsOf(doc);
     const known = [[was, parts], ...(head ? [[slotsOf(head), partsOf(head)]] : [])];
     const part = (name) => {
       const same = known.find(([slots]) => SAME[name](now, slots));
       return same ? same[1][name] : MADE[name](now, parts);
     };
-    const [mockup, scrim] = [part("mockup"), part("scrim")];
-    return patchBoard(patchPhoto(out, { style: part("style"), adjustments: part("adjustments") }), {
+    const written = patchBoard(patchPhoto(out, { style: part("style"), adjustments: part("adjustments") }), {
       size: part("size"),
       fill: part("fill"),
       slices: part("slices"),
-      legacyFrame: mockup === parts.mockup && scrim === parts.scrim ? legacyFrame : { ...legacyFrame, mockup, scrim },
     });
+    // The margins as they are, or as they were at the current step (a drag of the crop
+    // gives the state it began with again and again), are none the user gave.
+    const isOwnPad = known.some(([slots]) => padEquals(now.canvas.pad, slots.canvas.pad));
+    return isOwnPad ? cameraPad(written, doc, head) : written;
   }
 
   // The fields of a layer's node that `now` has otherwise than `was`; the others are
@@ -256,13 +264,15 @@ export function createTransition({ s1, blobs }) {
     return { fields };
   }
 
-  /** The v1 layers are `given`. */
+  /** The v1 layers are `given`. A layer stays where it is, on the photo or on the
+   *  artboard, and a new one of the frame's (fromPreset) is put on the artboard. */
   function writeLayers(doc, given, head = null) {
     const photo = photoOf(doc);
     const basis = basisOf(photo.geometry);
-    const named = withOwnIds(given, [photo.id]);
-    const attached = named.filter((layer) => !isFrameLayer(layer));
-    const ids = attached.map(({ id }) => id);
+    const isBoards = (layer) => board.owns(doc, layer, head);
+    // An id of the artboard's, or that a template's elements have, is none of these.
+    const attached = withOwnIds(given.filter((layer) => !isBoards(layer)), [photo.id, FRAME_ID, ...idsOf(placedOf(doc))], `${FRAME_ID}/`);
+    const ids = idsOf(attached);
     const live = new Map(photo.children.map((node) => [node.id, node]));
     // Wherever the head has the photo turned: its nodes are read on the basis there is now.
     const before = new Map(head ? photoOf(head).children.map((node) => [node.id, node]) : []);
@@ -270,8 +280,6 @@ export function createTransition({ s1, blobs }) {
     let out = doc;
     const kept = new Set(ids);
     for (const id of live.keys()) if (!kept.has(id)) out = removeNode(out, id);
-    // First the frame's, so that a layer that has left it has its id to itself.
-    out = withFrameLayers(out, named.filter(isFrameLayer), head);
     for (const layer of attached) {
       const node = live.get(layer.id);
       const was = node && layerOf(node, basis);
@@ -291,10 +299,11 @@ export function createTransition({ s1, blobs }) {
       // at an angle: it goes on being read as it was.
       if (now !== node) remember(now, basis, settled(legacyFromAttached(now, basis.frames, { blobs }), layer));
     }
-    out = reorderChildren(out, photo.id, ids, named.map(({ id }) => id));
+    out = reorderChildren(out, photo.id, ids);
+    out = board.write(out, given.filter(isBoards), head);
     // The depth mask comes and goes with the layers behind the subject.
     return out === doc ? doc : patchFeather(out, featherOf(out));
   }
 
-  return { layers, read, sizeBasis, state, writeLayers, writeState };
+  return { layers, read, sizeBasis, state, writeLayers, writeState, writeGeometry, layoutOf: board.layoutOf };
 }

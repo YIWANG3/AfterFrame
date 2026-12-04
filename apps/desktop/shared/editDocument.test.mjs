@@ -100,7 +100,6 @@ const BROKEN = [
   ["an empty slice region", (d) => { board(d).slices = { kind: "row", aspectKey: "3:4", custom: null, count: 3, region: { x: 0, y: 0, w: 0, h: 1 }, auto: true }; }, "artboards[0].slices.region", "slices-region"],
   ["no slice region, though the user dragged one", (d) => { board(d).slices = { kind: "row", aspectKey: "3:4", custom: null, count: 3, auto: false }; }, "artboards[0].slices.region", "slices-region"],
   ["today's split", (d) => { board(d).slices = { kind: "row", aspectKey: "3:4", custom: null, count: 3, region: { x: 0, y: 0, w: 1, h: 1 }, auto: false, legacy: true }; }, "artboards[0].slices", "slices-legacy"],
-  ["today's frame layers", (d) => { board(d).legacyFrame = { layers: [], order: [], mockup: null, scrim: null }; }, "artboards[0].legacyFrame", "legacy-frame"],
   ["a margin that is no number, on top", (d) => { board(d).size.pad.top = NaN; }, "artboards[0].size.pad", "pad"],
   ["a margin that is no number, on the right", (d) => { board(d).size.pad.right = "0"; }, "artboards[0].size.pad", "pad"],
   ["a margin that is no number, at the bottom", (d) => { board(d).size.pad.bottom = Infinity; }, "artboards[0].size.pad", "pad"],
@@ -342,20 +341,13 @@ test("sound: what looks like one of those and is not", () => {
   for (const [what, change] of SOUND) assert.deepEqual(validateDoc(changed(change)), [], what);
 });
 
-test("the transition allows its two exceptions and nothing else", () => {
+test("the transition allows its one exception and nothing else", () => {
   const doc = changed((d) => {
-    board(d).legacyFrame = { layers: [], order: [], mockup: null, scrim: null };
     board(d).slices = { kind: "row", aspectKey: "3:4", custom: { w: 3, h: 4 }, count: null, region: null, auto: false, legacy: true };
   });
   assert.deepEqual(validateDoc(doc, { transition: true }), []);
-  assert.deepEqual(validateDoc(doc).map((p) => p.code).sort(), ["legacy-frame", "slices-legacy"]);
-  // Only frame layers that can be read back.
-  const withFrame = (legacyFrame) => validateDoc(changed((d) => { board(d).legacyFrame = legacyFrame; }), { transition: true, forWrite: true });
-  for (const frame of [null, { layers: [], order: [] }, { layers: [{ id: "f" }], order: ["t1", "f"], mockup: null, scrim: null }]) assert.deepEqual(withFrame(frame), [], JSON.stringify(frame));
-  for (const frame of [{}, "x", [], { layers: [] }, { order: [] }, { layers: {}, order: [] }, { layers: [], order: {} }, { layers: [null], order: [] }]) {
-    assert.deepEqual(withFrame(frame), [{ path: "artboards[0].legacyFrame", code: "legacy-frame" }], JSON.stringify(frame));
-  }
-  for (const [what, change, , code] of [...BROKEN, ...MISTYPED].filter(([, , , c]) => !["legacy-frame", "slices-legacy"].includes(c))) {
+  assert.deepEqual(validateDoc(doc).map((p) => p.code), ["slices-legacy"]);
+  for (const [what, change, , code] of [...BROKEN, ...MISTYPED].filter(([, , , c]) => c !== "slices-legacy")) {
     assert.ok(validateDoc(changed(change), { transition: true }).some((p) => p.code === code), what);
   }
 });

@@ -1,17 +1,35 @@
 // Everything the editor's tools do to the history, and what they can do at a bad moment,
 // as operations at random, for the test that runs long edits of them
-// (editHistory.sequences.test.js). Only tests import this.
+// (editHistory.sequences.test.js). What holds after each of them is held against what
+// is worked out anew of the document. Only tests import this.
 
 import { DEFAULT_FEATHER, deepFreeze, docEquals, validateDoc, valueEquals } from "../../../../../shared/editDocument.mjs";
 import { geometryFromLegacy, mirrorGeometry, turnGeometry } from "../../../../../shared/editGeometry.mjs";
+import { FRAME_TEMPLATES } from "../../frameTemplates";
+import { MOCKUPS } from "../../mockups";
 import { carriedNodes, carryCrop } from "../../state/cropGestures";
 import { BASE_STATE, withGeometryOf } from "../../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../../textState";
 import { blobKeysOf } from "../blobStore";
 import { photoOf } from "../commands";
+import { componentFromBuiltin, componentFromUserTemplate } from "../components";
 import { createEditHistory } from "../editHistory";
+import { componentOf, frameOf, placedOf } from "../frameCommands";
 import { legacyFromDoc } from "../legacy";
 import { isBehindSubject } from "../legacyLayers";
+import { createTransition, layOutColoured } from "../transition";
+import { EXIF, envOf, logoOfNeed, measure, savedTemplate } from "./todaysFrame";
+
+// What the artboard is laid out with, which changes while there is an edit: a font, a logo or
+// the photo's EXIF comes late, a logo or a name in the settings is another. `version` with it.
+const newEnv = () => ({ ...envOf(EXIF["Canon R5"]), marginLight: ({ x }) => (x < 0.5 ? 0.1 : 0.9), version: 1 });
+const TEMPLATES = [
+  ...FRAME_TEMPLATES.map((tpl) => componentFromBuiltin(tpl)),
+  ...[{}, { aspect: "4:5" }, { bg: { color: "#101010" } }, { photo: { radius: 0.03 } }].map((canvas, i) => componentFromUserTemplate({
+    ...savedTemplate(canvas), id: `user:${i}`,
+    layers: savedTemplate(canvas).layers.map((layer) => (layer.stickerPath?.startsWith("data:") && !layer.logoRef ? { ...layer, stickerPath: "/s/0.png" } : layer)),
+  })),
+];
 
 const S1 = { w: 6048, h: 4024 };
 // Other renditions of it: of its shape, nearly, and not at all.
@@ -47,7 +65,11 @@ function layersFrom({ random, pick }) {
   );
   const wash = () => createOverlayLayer({ id: id("o"), sourceLabel: "w", edge: "left", coverage: 0.4 });
   const ofFrame = () => ({ ...text(), fromPreset: true, presetId: "p", presetKey: `k${count}`, tokenSource: { content: "{camera_model}" } });
-  const newLayer = () => pick([text, sticker, sticker, wash, ofFrame])();
+  const cameraLogo = () => createStickerLayer(
+    { stickerPath: pixels("canon"), naturalWidth: pick([480, 1912]), naturalHeight: 400, sourceLabel: "Canon" },
+    { id: id("c"), x: random(), y: random() * 1.2, scale: 0.03 + random() * 0.1, rotation: pick([0, 0, 90]), logoRef: { variant: "wordmark", kind: null, strict: false, color: pick(["#141414", "#ffffff"]), ...pick([null, { scope: "brand" }]) }, fromPreset: true },
+  );
+  const newLayer = () => pick([text, sticker, sticker, wash, ofFrame, cameraLogo])();
   const pastedOf = (layer) => ({ ...layer, id: id("p"), x: layer.x + 0.03, y: layer.y + 0.03 });
 
   const one = (layers, edit) => {
@@ -68,6 +90,8 @@ function layersFrom({ random, pick }) {
     moved: (layers) => one(layers, move),
     sized: (layers) => one(layers, sized),
     typed: (layers) => one(layers, (layer) => (layer.type === "text" ? { ...layer, text: `${layer.text}a` } : layer)),
+    coloured: (layers) => one(layers, (layer) => (layer.type === "text" ? { ...layer, fillColor: pick(["#ff0000", "#1a1a1a"]) } : layer)),
+    emptied: (layers) => one(layers, (layer) => (layer.type === "text" ? { ...layer, text: "", tokenSource: undefined } : layer)),
     recoloured: (layers) => one(layers, (layer) => (layer.type === "sticker" ? { ...layer, stickerPath: pixels(`c${Math.floor(random() * 5)}`) } : layer)),
     putBehind: (layers) => one(layers, placed(() => ({ zPosition: pick([0, 0.3, 1]) }))),
     rotated: (layers) => one(layers, placed(() => ({ rotation: pick([0, 12.5, 90]) }))),
@@ -155,7 +179,7 @@ function statesFrom({ random, pick }) {
  *   photo: { s1 }, which the photo is at the time
  *   clip: { layers, nodes }, what was copied last; no nodes once they are not those any more
  */
-function operations(chance, { history, view, photo, clip }) {
+function operations(chance, { history, view, photo, clip, env }) {
   const { random, pick } = chance;
   const layers = layersFrom(chance);
   const states = statesFrom(chance);
@@ -200,6 +224,76 @@ function operations(chance, { history, view, photo, clip }) {
       history.commitLayersCoalesced(given, signature);
     },
     softened: () => soften(),
+    template() {
+      const component = pick(TEMPLATES);
+      const before = componentOf(history.live.doc)?.def.canvas;
+      const { canvas: was } = history.state;
+      history.applyTemplate(component, { exif: env.exif.s1 });
+      // What the template says, else the user's own, but not what the one before said (N14).
+      for (const key of ["aspect", "photo"]) {
+        const says = component.def.canvas?.[key];
+        const is = was[key] ?? null;
+        const ofBefore = before?.[key] !== undefined && valueEquals(before[key] ?? null, is);
+        const expected = says !== undefined ? says : ofBefore ? null : is;
+        if (!valueEquals(history.state.canvas[key] ?? null, expected ?? null)) throw new Error(`${key} is ${JSON.stringify(history.state.canvas[key])}, not ${JSON.stringify(expected)}`);
+      }
+      if (valueEquals(frameOf(history.live.doc).overrides, {}) === false) throw new Error("a template put on has changes");
+    },
+    noTemplate() {
+      if (random() > 0.3) return;
+      history.removeFrame();
+      if (Object.keys(history.live.doc.components).length) throw new Error("a template nothing is of stays in the document");
+    },
+    camera() {
+      const at = history.index;
+      history.setMockup(pick([{ id: pick(MOCKUPS).id }, { fit: pick(["fill", "contain"]) }, { rotation: pick([0, 90, "auto"]) }, { layout: pick(["screen", "stack"]) }]), { exif: env.exif.s1 });
+      if (!frameOf(history.live.doc)?.params.mockup && history.index > at + 1) throw new Error("a camera without one is a step");
+    },
+    // Outside the document: never a step.
+    surroundings() {
+      history.commitCurrent();
+      const { index, live: { doc } } = history;
+      const version = env.version + 1;
+      Object.assign(env, pick([
+        () => ({ exif: { s1: pick(Object.values(EXIF)) } }),
+        () => { const k = pick([1, 1.07]); return { measure: (...args) => measure(...args) * k }; },
+        () => ({ logoImage: pick([logoOfNeed, () => null, (need) => (need.brandId ? { src: "data:mine", naturalWidth: 1200, naturalHeight: 200 } : logoOfNeed(need))]) }),
+        () => ({ registry: pick([newEnv().registry, undefined]) }),
+        () => ({ profile: { author: pick(["A", "B"]) } }),
+      ])(), { version });
+      void history.layers;
+      commit();
+      if (history.index !== index || history.live.doc !== doc) throw new Error("the surroundings are a step");
+    },
+    boardMoved() {
+      const { layers: now } = history;
+      const chosen = pick(now.filter((l) => l.fromPreset && l.type !== "overlay"));
+      if (!chosen) return;
+      for (let i = 1; i < 4; i += 1) applyLayers(now.map((l) => (l.id === chosen.id ? { ...l, x: l.x + 0.01 * i, y: l.y - 0.02 * i } : l)));
+      commit();
+    },
+    boardBack() {
+      const { layers: now } = history;
+      const chosen = pick(now.filter((l) => l.fromPreset && l.type !== "overlay"));
+      if (!chosen) return;
+      commit();
+      const { index, live: { doc } } = history;
+      for (let i = 1; i < 4; i += 1) {
+        const [dx, dy] = [random() - 0.5, random() - 0.5];
+        applyLayers(history.layers.map((l) => (l.id === chosen.id ? { ...l, x: chosen.x + dx, y: chosen.y + dy } : l)));
+      }
+      applyLayers(history.layers.map((l) => (l.id === chosen.id ? { ...l, x: chosen.x, y: chosen.y } : l)));
+      commit();
+      if (history.index !== index || !docEquals(history.live.doc, doc)) throw new Error(`a board layer dragged there and back is a step: ${chosen.id} ${difference(history.live.doc, doc)}`);
+    },
+    undoRedo() {
+      commit();
+      const { doc } = history.live;
+      if (history.index === 0) return;
+      history.undo();
+      history.redo();
+      if (!docEquals(history.live.doc, doc)) throw new Error("redo gives another document");
+    },
     waited: () => history.flushLayerCommit(),
     copied() {
       const ids = new Set(history.layers.filter(({ type }) => type === "text" && random() < 0.4).map(({ id }) => id));
@@ -322,7 +416,9 @@ function operations(chance, { history, view, photo, clip }) {
       const frame = history.layers.filter(({ fromPreset }) => fromPreset);
       history.resetPhotoLayers({ keepFeather: random() < 0.5 });
       const { layers: left } = history;
-      if (left.length !== frame.length || left.some((layer, i) => layer !== frame[i])) throw new Error("other layers are left than the frame's");
+      if (left.length !== frame.length || left.some((layer, i) => layer !== frame[i])) {
+        throw new Error(`other layers are left than the frame's: ${difference(left, frame)}`);
+      }
     },
     // While it waits, layers go behind the subject or come in front again.
     softenedInARun() {
@@ -431,6 +527,9 @@ const SAME_STATE = new Set([
   "softened", "softenedAndBack", "photoLayersReset", "drag", "dragBack", "waited", "layers", "coalesced", "twoRuns", "staleLayers", "staleLive",
   "clearedAndBack", "behindAndBack", "copied", "pasted",
 ]);
+// What leaves one's own on the artboard alone, and what is changed of the template.
+const SAME_OWN = new Set(["template", "noTemplate", "camera", "surroundings", "geometry", "turnedByCommand", "ruler", "rulerBack", "pan", "zoomingDrag", "reset", "burst", "state", "liveState", "softened"]);
+const SAME_CHANGES = new Set(["camera", "surroundings", "geometry", "turnedByCommand", "ruler", "rulerBack", "pan", "zoomingDrag", "reset", "burst", "state", "liveState", "softened"]);
 // What is no step, where nothing was waiting to be one.
 const NO_STEP = new Set([
   "dragBack", "rulerBack", "clearedAndBack", "behindAndBack", "softenedAndBack", "movedAndBackAtAnAngle", "clearedAndBackTurned", "unsaid",
@@ -451,8 +550,23 @@ function difference(actual, expected, path = "") {
   return `${path}: ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`;
 }
 
+// Where two values differ first by more than the last digits, or null.
+function farApart(actual, expected, path = "") {
+  if (typeof actual === "number" && typeof expected === "number") {
+    return Math.abs(actual - expected) <= 1e-9 * Math.max(1, Math.abs(expected)) ? null : `${path}: ${actual}, expected ${expected}`;
+  }
+  if (actual && expected && typeof actual === "object" && typeof expected === "object") {
+    for (const key of Object.keys({ ...actual, ...expected })) {
+      const found = farApart(actual[key], expected[key], `${path}.${key}`);
+      if (found) return found;
+    }
+    return null;
+  }
+  return valueEquals(actual, expected) ? null : `${path}: ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`;
+}
+
 /** @param {object} report  furthest, blobs: the most there was of it, kept up to date */
-function expectSound({ history, photo, clip }, report, fail) {
+function expectSound({ history, photo, clip, env }, report, fail) {
   const same = (what, actual, expected) => {
     const found = difference(actual, expected);
     if (found) fail(`${what}${found}`);
@@ -466,13 +580,29 @@ function expectSound({ history, photo, clip }, report, fail) {
   same("sound", [...wrong, ...history.problems.filter(({ code }) => code !== "crop-fits")], []);
 
   // As the whole conversion has it, the numbers of layers to their last digits.
-  const whole = legacyFromDoc(live.doc, { s1: photo.s1, blobs: history.blobs });
-  same("converted state", whole.state, state);
+  const layout = layOutColoured(live.doc, env);
+  const whole = legacyFromDoc(live.doc, { s1: photo.s1, blobs: history.blobs, layout });
+  same("order", layers.map(({ id }) => id), whole.layers.map(({ id }) => id));
+  layers.forEach((layer, i) => {
+    for (const key of ["type", "text", "fillColor", "shadowColor", "stickerPath", "logoRef", "presetKey", "presetId", "fromPreset", "tokenSource"]) {
+      if (!valueEquals(layer[key], whole.layers[i][key])) fail(`${layer.id} ${key} ${JSON.stringify(layer[key])}, laid out anew ${JSON.stringify(whole.layers[i][key])}`);
+    }
+  });
+  // What a tool gave is read as it was given; read anew it is that but for the last digits.
+  const anew = createTransition({ s1: photo.s1, blobs: history.blobs, env: () => env });
+  const far = farApart(anew.layers(live.doc), layers);
+  if (far) fail(`read anew${far}`);
+  // The margins of a frame around a camera are the same of its units, whatever the photo is cut to.
+  const frame = frameOf(live.doc);
+  if (frame && live.doc.artboards[0].size.target === frame.id && !frame.params.mockup) fail("an artboard around a camera that is none");
+  same("converted state", { ...whole.state, canvas: { ...whole.state.canvas, scrim: null } }, { ...state, canvas: { ...state.canvas, scrim: null } });
   const needsMask = layers.some(isBehindSubject) || history.feather !== DEFAULT_FEATHER;
   same("mask", photoOf(live.doc).masks, needsMask ? [{ id: "depth", kind: "depth", v: 1, feather: history.feather, model: null }] : []);
-  layers.forEach((layer, i) => {
+  layers.forEach((layer) => {
+    const other = whole.layers.find(({ id }) => id === layer.id);
     for (const key of Object.keys(layer)) {
-      if (typeof layer[key] === "number") report.furthest = Math.max(report.furthest, Math.abs(layer[key] - whole.layers[i][key]));
+      if (typeof layer[key] === "number" && typeof other[key] === "number" && Number.isNaN(layer[key] - other[key])) fail(`NaN ${key} ${layer[key]} ${other[key]} ${JSON.stringify(layer)}`);
+      if (typeof layer[key] === "number" && typeof other[key] === "number") report.furthest = Math.max(report.furthest, Math.abs(layer[key] - other[key]));
     }
   });
 
@@ -487,7 +617,7 @@ function expectSound({ history, photo, clip }, report, fail) {
   }
 
   // Every key has its pixels, and little is kept that no document has.
-  const keys = new Set([live, ...history.steps].flatMap(({ doc }) => [...blobKeysOf(photoOf(doc).children)]));
+  const keys = new Set([live, ...history.steps].flatMap(({ doc }) => [...blobKeysOf(doc.artboards[0].children)]));
   if ([...keys].some((key) => !history.blobs.get(key))) fail("pixels that are gone");
   if (history.blobs.size() > keys.size + 1) fail(`${history.blobs.size()} blobs kept of ${keys.size}`);
   report.blobs = Math.max(report.blobs, keys.size);
@@ -507,8 +637,9 @@ export const newReport = () => ({ steps: 0, atCap: 0, furthest: 0, blobs: 0, don
 export function runEdit(seed, report) {
   const chance = randomFrom(seed);
   const view = { zoom: 1 };
-  const history = createEditHistory({ get: () => ({ ...view }), set: (next) => Object.assign(view, next) });
-  const sides = { history, view, photo: { s1: S1 }, clip: { layers: [], nodes: null } };
+  const env = newEnv();
+  const history = createEditHistory({ get: () => ({ ...view }), set: (next) => Object.assign(view, next) }, { env: () => env });
+  const sides = { history, view, photo: { s1: S1 }, clip: { layers: [], nodes: null }, env };
   const { usual, unusual, rare } = operations(chance, sides);
   const ops = { ...usual, ...unusual, ...rare };
   const often = [...Object.keys(usual), ...Array(3).fill("layers"), ...Array(3).fill("coalesced"), "undo", ...Object.keys(unusual)];
@@ -524,10 +655,12 @@ export function runEdit(seed, report) {
     deepFreeze(doc);
     ops[name]();
     expectSound(sides, report, fail);
+    if (SAME_OWN.has(name) && !(placedOf(history.live.doc).length === placedOf(doc).length && placedOf(doc).every((node, n) => node === placedOf(history.live.doc)[n]))) fail("one's own on the artboard are other nodes");
+    if (SAME_CHANGES.has(name) && frameOf(doc) && frameOf(history.live.doc)?.overrides !== frameOf(doc).overrides) fail("the changes of the template are others");
     if (SAME_NODES.has(name) && photoOf(history.live.doc).children !== photoOf(doc).children) fail("the layers are other nodes");
-    if (SAME_LAYERS.has(name) && history.layers !== layers) fail("the layers are another array");
+    if (SAME_LAYERS.has(name) && doc.artboards[0].children.length === 1 && history.layers !== layers) fail("the layers are another array");
     if (SAME_STATE.has(name) && history.state !== state) fail("the state is another object");
-    if (NO_STEP.has(name) && settled && (history.index !== index || history.steps.length !== steps.length)) fail("a step of nothing");
+    if (NO_STEP.has(name) && settled && (history.index !== index || history.steps.length !== steps.length)) fail(`a step of nothing: ${difference(history.live.doc, doc)}`);
     report.steps += 1;
     if (history.steps.length === 80) report.atCap += 1;
     report.done.add(name);

@@ -247,7 +247,8 @@ describe("the layer list", () => {
     panelWrites().onAdd([text("new")]);
     drop({ ...list, onOrder }, "c", "a");
     expect(onOrder.mock.calls).toEqual([[["c", "a", "b"]]]);
-    expect(edits.layers.map(({ id }) => id)).toEqual(["c", "f1", "a", "f2", "b", "new"]);
+    // The frame's are on the artboard, over all of the photo's, in their own order.
+    expect(edits.layers.map(({ id }) => id)).toEqual(["c", "a", "b", "new", "f1", "f2"]);
   });
 });
 

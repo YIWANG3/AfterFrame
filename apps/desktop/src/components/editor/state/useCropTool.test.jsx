@@ -15,6 +15,7 @@ vi.mock("./useViewportWheel", () => ({
 
 import { geometryFromLegacy, mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { photoOf as photoNodeOf } from "../doc/commands";
+import { placedOf } from "../doc/frameCommands";
 import { getBasePlacement } from "../imageMath";
 import { isFrameLayer } from "../layerStack";
 import {
@@ -644,15 +645,20 @@ for (const mode of ["plain", "StrictMode"]) {
       const text = { id: "t1", type: "text", text: "Hi", x: 0.5, y: 0.3, fontSize: 60 };
       const frames = { id: "f1", type: "text", text: "Hi", x: 0.5, y: 0.9, fontSize: 60, fromPreset: true };
       const attached = () => photoNodeOf(result.editRef.current.doc).children;
+      // The frame's is a node on the artboard, which a turn leaves where it is. Its layer is
+      // where that is as a fraction of the photo, which is turned: other numbers.
+      const onBoard = () => placedOf(result.editRef.current.doc);
       for (const layers of [[], [text], [text, frames]]) {
         act(() => result.commitLayers(() => layers));
         const before = result.editorState;
-        const [nodes, framesBefore] = [attached(), result.layers.filter(isFrameLayer)];
+        const [nodes, framesBefore] = [attached(), onBoard()];
+        expect(framesBefore.length).toBe(layers.filter(isFrameLayer).length);
         for (const change of [RIGHT, FLIP_H]) {
           act(() => result.commitTurn(change));
           for (const slot of ["lut", "canvas", "split"]) expect(result.editorState[slot]).toBe(before[slot]);
           expect(attached()).toBe(nodes);
-          expect(result.layers.filter(isFrameLayer)).toEqual(framesBefore);
+          onBoard().forEach((node, i) => expect(node).toBe(framesBefore[i]));
+          expect(onBoard().length).toBe(framesBefore.length);
         }
       }
     });

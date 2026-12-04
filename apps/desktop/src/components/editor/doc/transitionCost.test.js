@@ -124,7 +124,11 @@ describe("a pointer move", () => {
     expect(costOf(() => h.apply({ ...h.state, lut: { id: "a", name: "A", strength: 0.4 } }))).toEqual({ lut: 1 });
   });
 
+  // Of what is on the photo. What is on the artboard is laid out on a crop or a margin, and
+  // a layout has a key (layoutKey).
   it("makes no text of anything, a hundred times", () => {
+    h.commitLayers(h.layers.filter((layer) => !layer.fromPreset));
+    read();
     const stringify = vi.spyOn(JSON, "stringify");
     for (let i = 0; i < 100; i += 1) {
       h.applyLayers(moved(cloneLayers(h.layers), "t3"));

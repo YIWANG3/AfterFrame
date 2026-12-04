@@ -483,7 +483,7 @@ describe("a node's box", () => {
     const s1 = { w: 6000, h: 4000 };
     const ofAgent = docFromAgentRecipe({ canvas: { pad: { bottom: 0.3 } }, layers: [{ type: "sticker", path: "/a.png", x: 0.5, y: 1.1, scale: 0 }] }, { s1, measure });
     const sticker = createStickerLayer({ stickerPath: "/a.png", naturalWidth: 3, naturalHeight: 2 }, { id: "layer-0", x: 0.5, y: 1.1, scale: 0 });
-    const ofToday = docFromLegacy({ editorState: { canvas: { ...BASE_STATE.canvas, pad: { top: 0, right: 0, bottom: 0.3, left: 0 } } }, layers: [sticker] }, { normalizedCrop: null, s1, frame: "instance", env });
+    const ofToday = docFromLegacy({ editorState: { canvas: { ...BASE_STATE.canvas, pad: { top: 0, right: 0, bottom: 0.3, left: 0 } } }, layers: [sticker] }, { normalizedCrop: null, s1, env });
     for (const doc of [ofAgent, ofToday]) {
       expect(doc.artboards[0].children[1]).toMatchObject({ id: "layer-0", height: 0 });
       expect(validateDoc(doc, { transition: true, forWrite: true })).toEqual([]);
