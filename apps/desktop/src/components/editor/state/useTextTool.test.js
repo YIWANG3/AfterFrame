@@ -32,9 +32,11 @@ function showCrop(crop, { pad = null, freeAngle = 0 } = {}) {
   show(getNormalizedCrop({ crop, freeAngle }), pad);
   basis.current.contentCentre = { x: crop.cx, y: crop.cy };
 }
-const commit = (change) => {
+let options; // what the last write said besides the layers (writeLayers' onBoard)
+const commit = (change, given) => {
   layers = change(layers);
   layersRef.current = layers;
+  options = given;
   host.render({ layers });
 };
 const shown = (layer) => basis.current.toDisplay([layer])[0];
@@ -49,6 +51,7 @@ const getCopiedLayers = () => copied;
 beforeEach(() => {
   layers = [];
   copied = [];
+  options = undefined;
   layersRef.current = layers;
   basis = { current: null };
   show(null);
@@ -224,6 +227,37 @@ describe("a pasted text", () => {
     copy(add());
     copied = [{ ...copied[0], x: 0.2, y: 0.7, fontSize: 180 }];
     expect(paste()).toMatchObject({ x: expect.closeTo(0.22, 9), y: expect.closeTo(0.72, 9), fontSize: 180 });
+  });
+});
+
+// A copy goes where what it is a copy of was (editHistory.copiedOnBoard).
+describe("a paste", () => {
+  it("is put on the artboard of what was there, and on the photo of what was on it", () => {
+    const [a, b] = [add("a"), add("b")];
+    host.tree.selectLayers([a.id, b.id]);
+    host.render({ getCopiedOnBoard: () => new Set([b.id]) });
+    host.tree.copySelection();
+    host.tree.pasteClipboard();
+    const [ofA, ofB] = layers.slice(-2);
+    expect([ofA.text, ofB.text]).toEqual(["a", "b"]);
+    expect(options).toEqual({ onBoard: [ofB.id] });
+    host.tree.pasteClipboard();
+    expect(options.onBoard).toEqual([layers.at(-1).id]);
+  });
+
+  it("of a template's line is a text of the user's own, with what it says bound", () => {
+    copied = [createDefaultLayer({ id: "frame/model", text: "Canon EOS R5", tokenSource: { content: "{camera_model}" } })];
+    host.render({ getCopiedOnBoard: () => new Set(["frame/model"]) });
+    const pasted = paste();
+    expect(pasted.id).not.toMatch(/^frame\//);
+    expect(pasted.tokenSource).toEqual({ content: "{camera_model}" });
+    expect(options).toEqual({ onBoard: [pasted.id] });
+  });
+
+  it("is on the photo where nothing says where it was", () => {
+    copy(add());
+    paste();
+    expect(options).toEqual({ onBoard: [] });
   });
 });
 
