@@ -10,7 +10,8 @@ import { photoOf } from "./commands";
 import { componentFromBuiltin } from "./components";
 import { placedOf } from "./frameCommands";
 import { createEditHistory } from "./editHistory";
-import { EXIF, envOf } from "./testing/todaysFrame";
+import { EXIF, envOf, measure } from "./testing/todaysFrame";
+import { userTemplateFromArtboard } from "./userTemplate";
 
 const S1 = { w: 6000, h: 4000 }; // 3:2: the photo is 1.5 R wide and 1 R high
 const ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
@@ -179,6 +180,20 @@ describe("a photo's text dragged towards a margin", () => {
     expect(layerOf(h, "frame/model")).toMatchObject({ x: 0.5, y: 0.5 });
     expect(whose(h, "wash")).toBe("photo");
   });
+
+  // It is the artboard's like what was added in the Frame tool (docs/edit-document.md 7.1).
+  it("is kept by Save as template, and one left on the photo is not", () => {
+    const h = opened();
+    added(h, text("t", { text: "In the margin" }), text("o", { text: "On the photo", y: 0.3 }));
+    dropped(h, "t", { y: 1.08 });
+    expect(whose(h, "t")).toBe("board");
+    const saved = () => userTemplateFromArtboard(h.live.doc, h.layoutOf(h.live.doc), { id: "user:9", name: "Mine", measure, exif: EXIF["Canon R5"] }).template;
+    const texts = saved().layers.filter(({ type }) => type === "text").map(({ text: words }) => words);
+    expect(texts).toContain("In the margin");
+    expect(texts).not.toContain("On the photo");
+    h.undo();
+    expect(saved().layers.map(({ text: words }) => words)).not.toContain("In the margin");
+  });
 });
 
 const attachedOfDoc = (children, id) => children.find((node) => node.id === id);
@@ -256,6 +271,23 @@ describe("there and back in one drag", () => {
     for (let i = 8; i >= 0; i -= 1) drag(h, "t", { x: x + i * 0.013, y: y + i * 0.08 });
     h.commitCurrent();
     expect(h.index).toBe(index);
+    expect(docEquals(h.live.doc, doc)).toBe(true);
+    photoOf(doc).children.forEach((node, i) => expect(photoOf(h.live.doc).children[i]).toBe(node));
+  });
+
+  // On the artboard it says every size it is drawn with; it said none of a shadow or glow
+  // it has not got, and is drawn the same without.
+  it("is no step for a layer that leaves out the sizes it is drawn with by default", () => {
+    const h = opened();
+    const { shadowX: _x, shadowY: _y, shadowBlur: _blur, glowBlur: _glow, ...plain } = text("t", { zPosition: 0.5 });
+    const { shadowX: _sx, shadowY: _sy, shadowBlur: _sb, glowBlur: _sg, ...plainSticker } = sticker("s", { x: 0.3 });
+    added(h, plain, plainSticker);
+    const { index, live: { doc } } = h;
+    for (const id of ["t", "s"]) {
+      for (const y of [0.7, 1.08, 0.7, 0.5]) drag(h, id, { y });
+      h.commitCurrent();
+      expect(h.index).toBe(index);
+    }
     expect(docEquals(h.live.doc, doc)).toBe(true);
     photoOf(doc).children.forEach((node, i) => expect(photoOf(h.live.doc).children[i]).toBe(node));
   });

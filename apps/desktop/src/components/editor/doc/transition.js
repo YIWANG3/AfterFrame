@@ -13,6 +13,7 @@
 
 import { valueEquals } from "../../../../shared/editDocument.mjs";
 import { geometryFromLegacy, legacyFromGeometry, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { scaledSizes } from "../layerSizeFields";
 import { bgEquals, cloneState, cropEquals, lutEquals, padEquals, photoStyleEquals } from "../state/editorStateModel";
 import { createBoardLayers, near } from "./boardTransition";
 import {
@@ -28,6 +29,11 @@ import {
 import { attachedFromLegacy, legacyFromAttached } from "./legacyLayers";
 
 const NONE = {};
+
+// On the artboard a layer says every size it is drawn with (boardLayers), so one that
+// has been there and back says what it left without: the same as drawn.
+const asDrawn = (layer) => ({ ...layer, ...scaledSizes(layer, 1) });
+const nearAsDrawn = (a, b) => near(asDrawn(a), asDrawn(b));
 
 const idsOf = (items) => items.map(({ id }) => id);
 
@@ -321,10 +327,11 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
       const was = node && layerOf(node, basis);
       if (was === layer) continue;
       const own = before.get(layer.id);
-      // What has been to the artboard and back is the head's to the last digits.
+      // What has been to the artboard and back is the head's to the last digits, and as
+      // drawn.
       const travels = goes(layer.id, "photo") || (!!node && travelled.has(node));
       // The head's, of a layer taken out and put back too.
-      if (own && own !== node && (travels ? near : valueEquals)(layerOf(own, basis), layer)) {
+      if (own && own !== node && (travels ? nearAsDrawn : valueEquals)(layerOf(own, basis), layer)) {
         out = putNode(out, own);
         continue;
       }

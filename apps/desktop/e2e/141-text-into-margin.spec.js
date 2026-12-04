@@ -156,16 +156,18 @@ async function expectBelowPhoto(id, { photo: p }, label) {
   expect(box.y, `${label}: ${JSON.stringify(box)} below the photo's bottom at ${p.y + p.h}`).toBeGreaterThan(p.y + p.h);
 }
 
-// What the page drew of `id` at every frame from now on: how many of it, and where the
-// middle of the first is.
+// What the page drew of `id` at every frame from now on: how many of it, where the middle
+// of the first is, and whether that is the element it was drawn by when this began.
 async function watchFrames(id) {
   await window().evaluate((watched) => {
     const seen = { frames: [], on: true };
+    const all = () => document.querySelectorAll(`[data-editor-layer-wrapper="${CSS.escape(watched)}"]`);
+    const [first] = all();
     const tick = () => {
       if (!seen.on) return;
-      const all = document.querySelectorAll(`[data-editor-layer-wrapper="${CSS.escape(watched)}"]`);
-      const box = all[0]?.querySelector(":scope > div")?.getBoundingClientRect();
-      seen.frames.push({ count: all.length, at: box ? [box.x + box.width / 2, box.y + box.height / 2] : null });
+      const now = all();
+      const box = now[0]?.querySelector(":scope > div")?.getBoundingClientRect();
+      seen.frames.push({ count: now.length, same: now[0] === first, at: box ? [box.x + box.width / 2, box.y + box.height / 2] : null });
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
@@ -260,9 +262,11 @@ test("wholly in the margin a text is the artboard's: drawn once at every frame w
   expect(change, JSON.stringify(settled)).toBeGreaterThan(0);
   expect(settled.slice(change).every(({ onPhoto }) => !onPhoto), JSON.stringify(settled)).toBe(true);
   for (const { y, dx, dy } of settled) expect(Math.hypot(dx, dy), `off the pointer by [${dx}, ${dy}] at y ${y}`).toBeLessThanOrEqual(1);
-  // Once at every frame, and never further from one frame to the next than the pointer.
+  // Once at every frame, by the same element, and never further from one frame to the next
+  // than the pointer.
   expect(seen.length).toBeGreaterThan(settled.length);
   expect(seen.filter(({ count, at }) => count !== 1 || !at), "frames without it once").toEqual([]);
+  expect(seen.filter(({ same }) => !same), "frames where it is drawn by another element").toEqual([]);
   for (let i = 1; i < seen.length; i += 1) {
     const [[x0, y1], [x1, y2]] = [seen[i - 1].at, seen[i].at];
     expect(Math.hypot(x1 - x0, y2 - y1), `frame ${i}`).toBeLessThanOrEqual(STEP_PX + 1);
