@@ -1,0 +1,162 @@
+"""Importing from a network drive. The walk tells files from folders by the
+listing, not a stat a file (each a round trip over SMB: 22,000 photos spent
+four minutes at 0%). A file the folder lists but that can't be read (no
+permission, or a name the drive lists and won't open) is left out and named
+in the result; the rest of the import goes on."""
+from __future__ import annotations
+
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from PIL import Image
+
+from media_workspace import reverse_lookup
+from media_workspace.catalog import ensure_catalog
+from media_workspace.db import connect, init_db, set_catalog_path
+from media_workspace.reverse_lookup import iter_image_files, new_skip_counts, resolve_image_batch
+
+
+def jpeg(path: Path, colour=(120, 90, 60)) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (64, 48), colour).save(path, quality=90)
+    return path
+
+
+class WalkTest(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve() / "Photos"
+        elsewhere = self.root.parent / "Elsewhere"
+        # The walk only lists: what the files hold doesn't matter.
+        for path in [self.root / name for name in (
+            "b.jpg", "a.JPG", "Trip/2024/c.heic", "Trip/d.mov", ".hidden.jpg", ".cache/e.jpg",
+            "._a.JPG", ".Trashes/old.jpg", "notes.docx", "a.xmp",
+        )] + [elsewhere / "linked-in-folder.jpg", elsewhere / "linked-file.jpg"]:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"x")
+        (self.root / "Linked folder").symlink_to(elsewhere, target_is_directory=True)
+        (self.root / "f.jpg").symlink_to(elsewhere / "linked-file.jpg")
+        (self.root / "gone.jpg").symlink_to(elsewhere / "missing.jpg")
+
+    def test_walk_takes_what_rglob_took_in_the_same_order(self):
+        skipped = new_skip_counts()
+        found = [path.relative_to(self.root).as_posix() for path in iter_image_files([self.root], skipped)]
+        # Hidden files count; AppleDouble and volume folders don't; a
+        # symlinked file counts, a symlinked folder isn't walked into, a
+        # dangling link is no file.
+        self.assertEqual(found, [".cache/e.jpg", ".hidden.jpg", "Trip/2024/c.heic", "Trip/d.mov", "a.JPG", "b.jpg", "f.jpg"])
+        self.assertEqual(dict(skipped["unsupported"]), {".docx": 1})
+        self.assertEqual(dict(skipped["companion"]), {".xmp": 1})
+
+    def test_walk_does_not_stat_each_file(self):
+        asked: list[Path] = []
+        real_stat = Path.stat
+
+        def spy(path, *args, **kwargs):
+            asked.append(path)
+            return real_stat(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "stat", spy):
+            found = list(iter_image_files([self.root]))
+        self.assertEqual(len(found), 7)
+        # Only the folder itself is asked (resolving it, and whether it is a
+        # file); nothing in it is.
+        self.assertEqual(set(asked), {self.root})
+
+    @unittest.skipIf(sys.platform == "win32" or os.geteuid() == 0, "permissions")
+    def test_a_folder_that_cannot_be_listed_is_passed_over(self):
+        locked = self.root / "Trip"
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o755)
+        found = [path.name for path in iter_image_files([self.root])]
+        self.assertNotIn("c.heic", found)
+        self.assertIn("b.jpg", found)
+
+
+class UnreadableFileTest(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name).resolve()
+        self.catalog = ensure_catalog(root / "demo.afcatalog")
+        self.connection = connect(self.catalog.db_path)
+        self.addCleanup(self.connection.close)
+        init_db(self.connection)
+        set_catalog_path(self.connection, self.catalog.root)
+        self.folder = root / "2009 Export"
+        self.photos = [jpeg(self.folder / f"IMG_{index}.jpg", (40 * index, 90, 60)) for index in range(3)]
+
+    def indexed(self) -> list[str]:
+        return sorted(Path(row["path"]).name for row in self.connection.execute("SELECT path FROM asset_files"))
+
+    def test_an_unreadable_file_is_left_out_and_named(self):
+        real = reverse_lookup.extract_image_candidate
+
+        def read(path, *args, **kwargs):
+            if Path(path).name == "IMG_1.jpg":
+                raise FileNotFoundError(2, "No such file or directory", str(path))
+            return real(path, *args, **kwargs)
+
+        with mock.patch.object(reverse_lookup, "extract_image_candidate", read):
+            result = resolve_image_batch(self.connection, [self.folder], refresh=True)
+        self.assertEqual(result["unreadable"], {"count": 1, "paths": [str(self.photos[1])]})
+        self.assertEqual(result["processed"], 3)
+        self.assertEqual(result["newly_added"], 2)
+        self.assertEqual(self.indexed(), ["IMG_0.jpg", "IMG_2.jpg"])
+
+    def test_what_a_file_wrote_before_it_failed_is_undone(self):
+        real = reverse_lookup._match_image
+
+        assets = lambda: self.connection.execute("SELECT count(*) FROM assets").fetchone()[0]  # noqa: E731
+        written_before_failing: list[int] = []
+
+        def match(connection, export, *args, **kwargs):
+            if export.path.name == "IMG_1.jpg":
+                # Its asset row is written by now (IMG_0's and its own).
+                written_before_failing.append(assets())
+                raise PermissionError(13, "Permission denied", str(export.path))
+            return real(connection, export, *args, **kwargs)
+
+        with mock.patch.object(reverse_lookup, "_match_image", match):
+            result = resolve_image_batch(self.connection, [self.folder], refresh=True)
+        self.assertEqual(written_before_failing, [2])
+        self.assertEqual(result["unreadable"]["count"], 1)
+        self.assertEqual(self.indexed(), ["IMG_0.jpg", "IMG_2.jpg"])
+        self.assertEqual(assets(), 2)
+
+    def test_a_folder_that_went_away_still_ends_the_import(self):
+        real = reverse_lookup.extract_image_candidate
+
+        def read(path, *args, **kwargs):
+            if Path(path).name == "IMG_1.jpg":
+                # The drive was unmounted part way through.
+                shutil.rmtree(self.folder)
+                raise FileNotFoundError(2, "No such file or directory", str(path))
+            return real(path, *args, **kwargs)
+
+        with mock.patch.object(reverse_lookup, "extract_image_candidate", read):
+            with self.assertRaises(FileNotFoundError):
+                resolve_image_batch(self.connection, [self.folder], refresh=True)
+
+    def test_the_paths_named_are_capped_and_the_count_is_not(self):
+        for index in range(3, 25):
+            jpeg(self.folder / f"IMG_{index}.jpg", (index, 90, 60))
+
+        def read(path, *args, **kwargs):
+            raise PermissionError(13, "Permission denied", str(path))
+
+        with mock.patch.object(reverse_lookup, "extract_image_candidate", read):
+            result = resolve_image_batch(self.connection, [self.folder], refresh=True)
+        self.assertEqual(result["unreadable"]["count"], 25)
+        self.assertEqual(len(result["unreadable"]["paths"]), reverse_lookup.UNREADABLE_LISTED)
+        self.assertEqual(result["newly_added"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

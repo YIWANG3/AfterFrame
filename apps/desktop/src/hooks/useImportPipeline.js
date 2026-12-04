@@ -11,7 +11,7 @@
 //   refreshAll(opts), refreshBrowse(), setSummary(summary)
 // `lastFinishedJob` is a hook argument because an effect keys off it.
 
-import { describeSkippedExtensions } from "../utils/skippedFiles";
+import { describeSkippedExtensions, describeUnreadableFiles } from "../utils/skippedFiles";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import api from "../api";
 import { collapseRootPaths, determineImportMode, fileName, mergeRoots } from "../utils/format";
@@ -342,6 +342,19 @@ export default function useImportPipeline(bridgeRef, lastFinishedJob) {
           primary: true,
           onClick: () => window.dispatchEvent(new CustomEvent("afterframe:open-settings", { detail: { tab: "library" } })),
         }],
+      });
+    }
+    // Files the folder listed but the import couldn't open (no permission,
+    // or a name a network drive lists and won't open): the rest came in, and
+    // these are named, so they don't go missing without a word.
+    const unreadable = resolve?.result?.unreadable;
+    if (unreadable?.count > 0) {
+      pushToast?.({
+        title: t("importUnreadable", { count: unreadable.count }),
+        message: t("importUnreadableMsg", {
+          names: describeUnreadableFiles(unreadable, (count) => t("importUnreadableMore", { count })),
+        }),
+        ttl: 15000,
       });
     }
     // The first pairs a catalog gets are said once (hooks/rawPairsNotice.js).
