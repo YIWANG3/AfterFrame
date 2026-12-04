@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { docEquals } from "../../../../shared/editDocument.mjs";
+import { docEquals, valueEquals } from "../../../../shared/editDocument.mjs";
 import { affine, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { outputGeometry } from "../frameUserTemplates";
 import { createDefaultLayer, createOverlayLayer } from "../textState";
@@ -493,7 +493,8 @@ describe("an element that is changed", () => {
     const edit = framed("bar-full");
     const before = edit.layer("frame/model");
     edit.change("frame/model", { x: 0.4, fillColor: "#ff0000", rotation: 8 }).change("frame/model", before);
-    expect(edit.layer("frame/model")).toEqual(before);
+    // Every value of it; its colour is the user's now, which the ground no longer changes.
+    expect(valueEquals(edit.layer("frame/model"), before)).toBe(true);
     expect(overrides(edit).model).not.toHaveProperty("rotation", 8);
   });
 

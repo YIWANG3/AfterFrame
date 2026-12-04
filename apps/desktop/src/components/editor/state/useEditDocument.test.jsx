@@ -305,11 +305,12 @@ function expectSame(plain, at) {
   if (historyIndex !== plain.index || history !== historyRef.current) fail("rendered position");
   for (const layers of [layersRef.current, editor.layers]) if (!valueEquals(layers, plain.layers)) fail("layers");
   for (const state of [editorStateRef.current, editor.editorState]) if (!valueEquals(state, plain.state)) fail("state");
-  // But for its key, which is of its document: the same pixels are named otherwise in each
-  // history (blobStore.js), and a sticker dragged into a margin is on the artboard.
-  const { key: _key, ...laidOut } = editor.layout;
-  const { key: _plainKey, ...asPlain } = plain.layoutOf(plain.live.doc);
-  if (!valueEquals(laidOut, asPlain)) fail("layout");
+  // Its key names pixels by each history's own blob keys (blobStore.js), which differ where a
+  // picture is on the artboard: a sticker dragged into a margin.
+  const named = boardOf(plain.live.doc).children.some((node) => node.source?.kind === "blob");
+  const { key, ...laidOut } = editor.layout;
+  const { key: plainKey, ...asPlain } = plain.layoutOf(plain.live.doc);
+  if (!valueEquals(laidOut, asPlain) || (!named && key !== plainKey)) fail("layout");
   if (!valueEquals(editor.geometryRef.current, photoOf(plain.live.doc).geometry)) fail("geometry");
   for (const feather of [editor.depthFeatherRef.current, editor.depthFeather]) if (feather !== plain.feather) fail("softness", `${feather}, expected ${plain.feather}`);
   const { zoom: expected } = plain.getCropView();

@@ -306,9 +306,10 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
     const live = new Map(photo.children.map((node) => [node.id, node]));
     // Wherever the head has the photo turned: its nodes are read on the basis there is now.
     const before = new Map(head ? photoOf(head).children.map((node) => [node.id, node]) : []);
-    // Off the artboard and onto the photo, a layer is as deep as it was when it left it; on
-    // the artboard nothing is behind the subject.
-    const deep = (layer) => ({ ...layer, zPosition: before.get(layer.id)?.occlusion?.z ?? fromPhoto.get(layer.id) ?? 1 });
+    // Off the artboard and onto the photo, a layer is as deep as it was when it left it,
+    // which the head need not have yet (a depth set just before is no step until nothing
+    // more comes); on the artboard nothing is behind the subject.
+    const deep = (layer) => ({ ...layer, zPosition: fromPhoto.get(layer.id) ?? before.get(layer.id)?.occlusion?.z ?? 1 });
     const offBoard = given.filter((layer) => !isBoards(layer)).map((layer) => (goes(layer.id, "photo") ? deep(layer) : layer));
     // An id of the artboard's, or that a template's elements have, is none of these.
     const reserved = idsOf(placedOf(doc)).filter((id) => !goes(id, "photo"));

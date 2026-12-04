@@ -31,8 +31,9 @@ const NO_IDS = new Set();
 // Under a symbol, a copy of the layer ({ ...layer }) has it too, and neither JSON nor a
 // comparison of values (valueEquals) sees it.
 const TEMPLATES = Symbol("templates");
-// A text of the user's whose colour was picked (no `autoColor`), on its layer as TEMPLATES
-// is: a copy of it keeps that colour wherever it is pasted, as the text does (F5).
+// A text whose colour was picked (no `autoColor`, or a colour in its element's override),
+// on its layer as TEMPLATES is: a copy of it keeps that colour wherever it is pasted, as the
+// text does (F5).
 const PICKED = Symbol("picked");
 // Pictures that are a camera's logo or the user's.
 const LOGOS = ["brand-logo", "personal-logo"];
@@ -137,8 +138,15 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
   let reads = []; // { onPhoto, onBoard }, the last few, the newest first
   function readAnew(doc, layout) {
     const { onPhoto, onBoard } = layersOnBoard(doc, framesOf(doc), layout, blobs);
-    const picked = new Set(idsOf(placedOf(doc).filter((node) => node.type === "text" && node.autoColor === false)));
-    for (const layer of onBoard) if (picked.has(layer.id)) layer[PICKED] = true;
+    // Picked: a text of the user's that says so, and a template's line with a colour of the
+    // user's, which what is behind it no longer colours (frameColors). A copy of either is a
+    // text of the user's own, and keeps that colour.
+    const overrides = frameOf(doc)?.overrides ?? {};
+    const picked = new Set([
+      ...idsOf(placedOf(doc).filter((node) => node.type === "text" && node.autoColor === false)),
+      ...Object.keys(overrides).filter((key) => overrides[key]?.autoColor === false || overrides[key]?.fillColor != null).map((key) => `${ELEMENT}${key}`),
+    ]);
+    for (const layer of [...onPhoto, ...onBoard]) if (layer.type === "text" && picked.has(layer.id)) layer[PICKED] = true;
     const made = { onPhoto: onPhoto.map(sameLayer), onBoard: onBoard.map(sameLayer) };
     const isSame = (read) => ["onPhoto", "onBoard"].every((part) => sameItems(read[part], made[part]) === read[part]);
     const found = reads.find(isSame) ?? made;
@@ -221,7 +229,7 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
   // one of the photo's is the artboard's once nothing of it is on the photo (by the corners
   // of what is drawn: a turned one's box around it is larger), and one that came off the
   // photo while it is open is the photo's again once all of it is on it. Without margins
-  // there is nowhere else to go.
+  // nothing goes off the photo.
   function parentOf(doc, layer, head, { isAttached, attachedLayer }) {
     const { id } = layer;
     const headsAttached = head && photoOf(head).children.find((node) => node.id === id);
@@ -236,7 +244,9 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
     if (wasAttached === isCentreOn) return wasAttached ? "photo" : "board";
     const layout = layoutOf(doc);
     const box = layout.photo?.box;
-    if (!box || !Object.values(layout.pad).some((value) => value > 0)) return wasAttached ? "photo" : "board";
+    if (!box) return wasAttached ? "photo" : "board";
+    // What came off it goes back all the same once the margins are gone (2a).
+    if (wasAttached && !Object.values(layout.pad).some((value) => value > 0)) return "photo";
     const quad = quadOfLayer(layer, contextOf(doc, layout));
     if (wasAttached) return apart(quad, quadOfBox(box)) ? "board" : "photo";
     return within(quad, box) ? "photo" : "board";

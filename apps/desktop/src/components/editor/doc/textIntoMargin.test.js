@@ -140,6 +140,19 @@ describe("a photo's text dragged towards a margin", () => {
     expect(whose(h, "t")).toBe("photo");
   });
 
+  // A camera stacked above the photo has its screen in the top margin: that is no photo.
+  it("by the photo's box, not a camera's screen: one dragged onto the screen of a camera above the photo is the artboard's", () => {
+    const h = opened({ template: "camera-screen-stack" });
+    added(h, text("t"));
+    const layout = h.layoutOf(h.live.doc);
+    const { box } = layout.photo;
+    const { screen } = Object.values(layout.mockups)[0];
+    expect(screen.y + screen.height).toBeLessThan(box.y);
+    const [cx, cy] = [screen.x + screen.width / 2, screen.y + screen.height / 2];
+    dropped(h, "t", { x: (cx - box.x) / box.w, y: (cy - box.y) / box.h });
+    expect(whose(h, "t")).toBe("board");
+  });
+
   it("goes nowhere without margins, with a template or without one", () => {
     for (const template of [null, "overlay-exif"]) {
       const h = opened({ template });
@@ -167,11 +180,13 @@ describe("a photo's text dragged towards a margin", () => {
     expect(layerOf(h, "hw").handwriting).toEqual(handwriting.handwriting);
   });
 
-  it("but not as words bound to the photo's data, a camera's logo, a wash or a template's element", () => {
+  it("but not as words bound to the photo's data, a camera's logo, the user's own logo, a wash or a template's element", () => {
     const h = opened();
     const logo = sticker("logo", { logoRef: { variant: "wordmark", kind: null, strict: false, color: "#141414", scope: "brand" } });
-    added(h, text("bound", { text: "Canon EOS R5", tokenSource: { content: "{camera_model}" } }), logo, createOverlayLayer({ id: "wash", sourceLabel: "w", edge: "left", coverage: 0.4 }));
-    for (const id of ["bound", "logo"]) {
+    const mine = sticker("mine", { x: 0.3, logoRef: { source: "personal", id: "k1", color: null } });
+    added(h, text("bound", { text: "Canon EOS R5", tokenSource: { content: "{camera_model}" } }), logo, mine, createOverlayLayer({ id: "wash", sourceLabel: "w", edge: "left", coverage: 0.4 }));
+    expect(attachedOf(h, "mine").source.kind).toBe("personal-logo");
+    for (const id of ["bound", "logo", "mine"]) {
       dropped(h, id, { y: 1.08 });
       expect(whose(h, id)).toBe("photo");
     }
@@ -222,6 +237,40 @@ describe("a text the drag took into the margin, dragged back", () => {
     expect(whose(h, "t")).toBe("photo");
     expect(attachedOf(h, "t").occlusion).toMatchObject({ z: 0.4 });
     expect(layerOf(h, "t")).toMatchObject({ y: 0.5, zPosition: 0.4, fillColor: "#e04030" });
+  });
+
+  // Without margins nothing goes off the photo, but what came off it still goes back.
+  it.each([
+    ["the frame cleared", { template: "bar-full" }, (h) => h.removeFrame()],
+    ["another template, with none", { template: "bar-full" }, (h) => h.applyTemplate(componentFromBuiltin({ id: "overlay-exif" }), { exif: EXIF["Canon R5"] })],
+    ["the margin made 0", { template: null, pad: { bottom: 0.3 } }, (h) => h.record({ ...h.state, canvas: { ...h.state.canvas, pad: { ...h.state.canvas.pad, bottom: 0 } } })],
+    ["a crop to the artboard's ratio", { template: null, aspect: "1:1" }, (h) => h.record({ ...h.state, crop: { cx: 0.5, cy: 0.5, w: 2 / 3, h: 1 } })],
+  ])("is the photo's again once the margins are gone too: %s", (_how, { aspect, ...how }, gone) => {
+    const h = opened(how);
+    if (aspect) h.record({ ...h.state, canvas: { ...h.state.canvas, aspect } });
+    added(h, text("t", { zPosition: 0.4 }));
+    dropped(h, "t", { y: 1.1 });
+    expect(whose(h, "t")).toBe("board");
+    gone(h);
+    expect(Object.values(h.layoutOf(h.live.doc).pad).every((value) => value === 0)).toBe(true);
+    dropped(h, "t", { x: 0.5, y: 0.5 });
+    expect(whose(h, "t")).toBe("photo");
+    expect(attachedOf(h, "t").occlusion).toMatchObject({ z: 0.4 });
+  });
+
+  // One that is not yet a step (the panel's slider, until nothing more has come for a
+  // moment): what it left the photo with is what it comes back with.
+  it.each([["elsewhere", 0.6], ["where it was", 0.5]])("keeps a depth set just before, not yet a step, when the drag brings it back %s", (_where, y) => {
+    const h = opened();
+    added(h, text("t", { zPosition: 0.4 }));
+    const { index } = h;
+    h.commitLayersCoalesced(h.layers.map((layer) => (layer.id === "t" ? { ...layer, zPosition: 0.7 } : layer)), "t|zPosition");
+    for (const at of [1.08, y]) drag(h, "t", { y: at });
+    expect(whose(h, "t")).toBe("photo");
+    h.commitCurrent();
+    expect(layerOf(h, "t").zPosition).toBe(0.7);
+    expect(attachedOf(h, "t").occlusion).toMatchObject({ z: 0.7 });
+    expect(h.index).toBe(index + 1);
   });
 
   it("but one the user put on the artboard stays there", () => {
@@ -300,6 +349,38 @@ describe("there and back in one drag", () => {
     h.commitCurrent();
     expect(photoOf(h.live.doc).children.map(({ id }) => id)).toEqual(["a", "t", "b"]);
     expect(photoOf(h.live.doc).children).toEqual(children);
+  });
+
+  // Wholly off the photo from the start, it goes to the artboard on the way: where the head
+  // has it, it is the head's again before anything else is asked.
+  it("from where it was left off the photo, there and back is no step", () => {
+    const h = opened();
+    added(h, text("t", { y: 1.08 }));
+    expect(whose(h, "t")).toBe("photo");
+    const { index, live: { doc } } = h;
+    drag(h, "t", { x: 0.3 });
+    expect(whose(h, "t")).toBe("board");
+    drag(h, "t", { x: 0.5 });
+    h.commitCurrent();
+    expect(h.index).toBe(index);
+    expect(attachedOf(h, "t")).toBe(attachedOfDoc(photoOf(doc).children, "t"));
+  });
+
+  // A crop left it in the margin; back where the head has it but for the last bit.
+  it("is no step for one a crop left in the margin, back a last bit away", () => {
+    const h = opened({ template: null, pad: { top: 0.3, right: 0.3, bottom: 0.3, left: 0.3 } });
+    added(h, text("t", { y: 0.95 }));
+    h.record({ ...h.state, crop: { cx: 0.5, cy: 0.4, w: 1, h: 0.8 } });
+    const { y } = layerOf(h, "t");
+    const { index, live: { doc } } = h;
+    drag(h, "t", { y: y + 0.1 });
+    expect(whose(h, "t")).toBe("board");
+    const back = (y + 0.1) - 0.1;
+    expect(back).not.toBe(y);
+    drag(h, "t", { y: back });
+    h.commitCurrent();
+    expect(h.index).toBe(index);
+    expect(attachedOf(h, "t")).toBe(attachedOfDoc(photoOf(doc).children, "t"));
   });
 
   it("from the artboard where the margins put it over the photo, a little and back, is no step", () => {

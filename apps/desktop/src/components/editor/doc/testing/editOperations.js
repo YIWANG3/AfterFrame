@@ -307,8 +307,8 @@ function operations(chance, { history, view, photo, clip, env, moved }) {
       const { box } = board.layout.photo;
       dragTo(chosen, board.toLayer([box.x + box.w / 2, box.y + box.h / 2]));
       commit();
-      // Without margins nothing goes between the photo and the artboard.
-      const mayCome = moved.fromPhoto.has(chosen.id) && mayGo(chosen) && !!marginPoint(board);
+      // What came off the photo while it is open goes back, margins or none (2a).
+      const mayCome = moved.fromPhoto.has(chosen.id) && mayGo(chosen);
       const comes = mayCome && isWellIn(roundOf(layerNow(chosen.id), board), box);
       if ((comes || !mayCome) && isAttached(chosen.id) !== comes) throw new Error(`${chosen.id} dragged onto the photo is ${comes ? "not " : ""}the photo's`);
       if (comes) moved.dragged += 1;
@@ -321,6 +321,7 @@ function operations(chance, { history, view, photo, clip, env, moved }) {
       if (!into) return;
       const { children } = photoOf(history.live.doc);
       dragTo(chosen, onBoard().toLayer(into), 2);
+      if (!isAttached(chosen.id)) moved.away += 1;
       applyLayers(history.layers.map((layer) => (layer.id === chosen.id ? { ...layer, x: chosen.x, y: chosen.y } : layer)));
       commit();
       const now = photoOf(history.live.doc).children;
@@ -342,6 +343,7 @@ function operations(chance, { history, view, photo, clip, env, moved }) {
       dragTo(layerNow(chosen.id), { x: was.x, y: was.y });
       commit();
       if (!isWellIn(roundOf(layerNow(chosen.id), back), back.layout.photo.box)) return;
+      moved.depths += 1;
       const node = photoOf(history.live.doc).children.find(({ id }) => id === chosen.id);
       if ((node?.occlusion?.z ?? (node ? 1 : null)) !== deep) throw new Error(`${chosen.id} back on the photo is ${node ? `${node.occlusion?.z ?? 1} deep` : "not on it"}, not ${deep}`);
     },
@@ -853,7 +855,7 @@ function expectCameraMargins(name, was, now, fail) {
 export const STEPS = 200;
 
 /** What the edits of a run came to, for a run to see that it did what it is for. */
-export const newReport = () => ({ steps: 0, atCap: 0, furthest: 0, blobs: 0, done: new Set(), off: 0, on: 0, dragged: 0 });
+export const newReport = () => ({ steps: 0, atCap: 0, furthest: 0, blobs: 0, done: new Set(), off: 0, on: 0, dragged: 0, away: 0, depths: 0 });
 
 /**
  * @returns {object} its sides (operations), the names of all operations as `ops`, and `fail`
@@ -863,9 +865,10 @@ export function runEdit(seed, report) {
   const view = { zoom: 1 };
   const env = newEnv();
   const history = createEditHistory({ get: () => ({ ...view }), set: (next) => Object.assign(view, next) }, { env: () => env });
-  // The ids of what a write took off the photo since it was opened, and how often a drag
-  // of the ones for it was sure to take something off or onto the photo.
-  const moved = { fromPhoto: new Set(), dragged: 0 };
+  // The ids of what a write took off the photo since it was opened, how often a drag of the
+  // ones for it was sure to take something off or onto the photo, how often there and back
+  // was on the artboard on the way, and how often a depth was looked at on the way back.
+  const moved = { fromPhoto: new Set(), dragged: 0, away: 0, depths: 0 };
   const sides = { history, view, photo: { s1: S1 }, clip: { layers: [], nodes: null }, env, moved };
   const { usual, unusual, rare } = operations(chance, sides);
   const ops = { ...usual, ...unusual, ...rare };
@@ -903,5 +906,7 @@ export function runEdit(seed, report) {
     report.done.add(name);
   }
   report.dragged += moved.dragged;
+  report.away += moved.away;
+  report.depths += moved.depths;
   return { ...sides, ops: Object.keys(ops), fail };
 }

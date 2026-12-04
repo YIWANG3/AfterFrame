@@ -612,6 +612,24 @@ describe("what is pasted on another photo", () => {
     expect(dark).not.toBe(light);
   });
 
+  // A template's line with a colour picked for it stays that colour (frameColors), in a
+  // margin or on the photo, and a copy of it, which is a text of the user's own, does too.
+  it.each([["bar-id", "frame/model"], ["overlay-exif", "frame/exif"]])("of a template's line whose colour was picked keeps that colour on another ground: %s", (template, line) => {
+    h = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => ({ ...envOf(EXIF["Canon R5"]), version: 1 }) });
+    open();
+    h.applyTemplate(builtin(template), { exif: EXIF["Canon R5"] });
+    h.commitLayers(withLayer(h.layers, line, { fillColor: "#e04030" }));
+    h.copyLayers(new Set([line]));
+    expect(h.copiedOnBoard).toEqual(new Set([line]));
+    const pasted = h.copiedLayers.map(({ id: _id, ...copy }) => createDefaultLayer({ ...copy, id: "copy", y: copy.y - 0.05 }));
+    h.commitLayers([...h.layers, ...pasted], onBoard("copy"));
+    expect(placedOf(h.live.doc).find(({ id }) => id === "copy").autoColor).toBe(false);
+    const colours = () => [line, "copy"].map((id) => h.layers.find((layer) => layer.id === id).fillColor);
+    expect(colours()).toEqual(["#e04030", "#e04030"]);
+    h.record({ ...h.state, canvas: { ...h.state.canvas, bg: { type: "solid", color: "#000000" } } });
+    expect(colours()).toEqual(["#e04030", "#e04030"]);
+  });
+
   // Read just after the same text as the ground colours it, a text whose colour was picked
   // is read as the same values, and its copy keeps the colour all the same.
   it("of a text whose colour was picked keeps it, though it was read as one whose colour is the ground's", () => {
