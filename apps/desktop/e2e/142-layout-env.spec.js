@@ -21,10 +21,12 @@ const W = 1800;
 const H = 1200;
 const DARK = [30, 34, 40];
 const LIGHT = [228, 224, 216];
-const CAMERA = {
-  IFD0: { Make: "Canon", Model: "Canon EOS R6m2" },
-  IFD2: { FNumber: "28/10", ExposureTime: "1/250", ISOSpeedRatings: "400" },
-};
+const EXPOSURE = { FNumber: "28/10", ExposureTime: "1/250", ISOSpeedRatings: "400" };
+// The dark photo's camera has a logo in a colour of its own (Canon's red), which stays
+// as it is. The light one's is plain black or white, which a light margin made from
+// the photo turns dark.
+const CANON = { IFD0: { Make: "Canon", Model: "Canon EOS R6m2" }, IFD2: EXPOSURE };
+const NIKON = { IFD0: { Make: "NIKON CORPORATION", Model: "NIKON Z 6_2" }, IFD2: EXPOSURE };
 
 // The built-in templates, as the Frame tool lists them (frameTemplates.js).
 const TEMPLATES = [
@@ -39,6 +41,10 @@ const TEMPLATES = [
 // in it is coloured for a light ground. (The templates with words on the photo are not:
 // under their wash a light photo is near the line between a light and a dark ground.)
 const FROM_THE_PHOTO = ["blur-card", "palette-card", "blur-story", "palette-45"];
+// Of those, the ones with a camera logo, which is given another colour there.
+const RECOLOURED = ["blur-card", "blur-story", "palette-45"];
+// The templates that show nothing of the camera: a camera's picture and the photo.
+const BARE = ["camera-screen-plain", "camera-screen-stack-plain"];
 
 // What of a template is not laid out as today's tools lay it out, and why:
 // "<template>/<presetKey>.<what>" (what: count, place, size, colour, …, or canvas.<key>)
@@ -67,18 +73,21 @@ async function rendered() {
   return state();
 }
 
-async function writePhoto(name, colour) {
+// The photo's row in the catalog.
+const rowOf = (name) => ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photos[name]);
+
+async function writePhoto(name, colour, camera) {
   const pixels = Buffer.alloc(W * H * 3);
   for (let i = 0; i < W * H; i++) pixels.set(colour, i * 3);
   photos[name] = path.join(tmp, `${name}.jpg`);
   await sharp(pixels, { raw: { width: W, height: H, channels: 3 } })
-    .toColourspace("srgb").withExif(CAMERA).jpeg({ quality: 95 }).toFile(photos[name]);
-  // In the catalog, so the editor may read it (it opens by path), with its camera.
+    .toColourspace("srgb").withExif(camera).jpeg({ quality: 95 }).toFile(photos[name]);
+  // In the catalog with its camera: the editor is opened on its row (on()), and a frame
+  // is made of the EXIF there. Opened by its path it would have none.
   await ctx.window.evaluate((p) => window.mediaWorkspace.quickRegister(p, null), photos[name]);
-  const detail = () => ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photos[name]);
   await expect.poll(async () => {
-    const { camera_model: model, aperture } = (await detail())?.image_metadata ?? {};
-    return !!model && Number(aperture) === 2.8;
+    const { camera_model: model, aperture } = (await rowOf(name))?.image_metadata ?? {};
+    return model === camera.IFD0.Model && Number(aperture) === 2.8;
   }, { timeout: 20_000 }).toBe(true);
 }
 
@@ -98,7 +107,7 @@ async function on(name, { afresh = false } = {}) {
     await closeEditor(ctx.window);
   }
   await clearToasts();
-  await openEditorOn(ctx.window, photos[name]);
+  await openEditorOn(ctx.window, await rowOf(name));
   await expect.poll(async () => (await state()).stageBounds.width).toBeGreaterThan(200);
   current = name;
   await rendered();
@@ -225,6 +234,10 @@ async function expectLaidOutAsToday(id, name = id) {
     canvas: { pad: s.canvasPad, bg: s.canvasBg, aspect: s.canvasAspect, photo: s.canvasPhoto, mockup: s.canvasMockup },
   };
   expect(today.layers.every((layer) => layer.presetId === id), "today's frame is of the template").toBe(true);
+  // Without the camera's EXIF there would be nothing to compare but the canvas.
+  if (!BARE.includes(id)) {
+    expect(today.layers.some((layer) => layer.type !== "overlay"), `${name}: today's frame has the camera's words or logo`).toBe(true);
+  }
 
   const laid = await layoutOf(id, { ink: true });
   expect(laid.settled, "everything it needs came").toBe(true);
@@ -241,6 +254,7 @@ async function expectLaidOutAsToday(id, name = id) {
   expect(unexpected, `${name}: not as today`).toEqual([]);
   expect(gone, `${name}: listed in KNOWN, and as today after all`).toEqual([]);
   await call("layOutTheEdit");
+  return { today, laid };
 }
 
 // ── Setting up ───────────────────────────────────────────────────────────────
@@ -248,8 +262,8 @@ async function expectLaidOutAsToday(id, name = id) {
 test.beforeAll(async () => {
   tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "af-layout-env-")));
   ctx = await launchApp({ testName: "layout-env" });
-  await writePhoto("dark", DARK);
-  await writePhoto("light", LIGHT);
+  await writePhoto("dark", DARK, CANON);
+  await writePhoto("light", LIGHT, NIKON);
   if (!lacks("lut")) {
     // A LUT that swaps red and blue, in a pack of its own.
     const pack = path.join(tmp, "Layout Env Pack");
@@ -285,14 +299,21 @@ test("the templates compared are the ones the Frame tool has", async () => {
 for (const id of TEMPLATES) {
   test(`${id} is laid out from a document as today's tools lay it out`, async () => {
     await on("dark");
-    await expectLaidOutAsToday(id);
+    const { today } = await expectLaidOutAsToday(id);
+    if (id === "bar-id") {
+      expect(today.layers.some((layer) => layer.type === "sticker" && layer.picture), "the camera's logo is drawn").toBe(true);
+    }
   });
 }
 
 for (const id of FROM_THE_PHOTO) {
   test(`${id} on a light photo is laid out from a document as today's tools lay it out`, async () => {
     await on("light");
-    await expectLaidOutAsToday(id, `${id}@light`);
+    const { today } = await expectLaidOutAsToday(id, `${id}@light`);
+    if (RECOLOURED.includes(id)) {
+      const logo = today.layers.find((layer) => layer.presetKey === "logo");
+      expect(logo?.ink?.every((v) => v < 64), "the logo is darkened for a light margin").toBe(true);
+    }
   });
 }
 
@@ -395,15 +416,16 @@ async function stillVersion() {
 }
 
 // What was logged since `since` of a canvas of one of `sizes`, [w, h] each: read on the
-// main thread, or copied there into one of the same size (inMemoryCopy without its
-// worker). Other tools read canvases of the preview's size (a LUT's grade), so a step is
-// held only against the sizes of its own.
+// main thread, or copied there into a canvas in memory of any size (inMemoryCopy without
+// its worker, or a small sample of the photo or the artboard taken on the GPU). Other
+// tools read canvases of the preview's size (a LUT's grade), so a step is held only
+// against the sizes of its own.
 async function readOnTheMainThread(since, sizes) {
   const log = await ctx.window.evaluate(() => window.__readLog);
   const ours = (size) => sizes.some(([w, h]) => Math.abs(size[0] - w) <= 1 && Math.abs(size[1] - h) <= 1);
   return [
     ...log.reads.slice(since.reads).filter((read) => ours(read.size)),
-    ...log.copies.slice(since.copies).filter((copy) => ours(copy.source) && ours(copy.onto)),
+    ...log.copies.slice(since.copies).filter((copy) => ours(copy.source)),
   ];
 }
 const logged = () => ctx.window.evaluate(() => ({ reads: window.__readLog.reads.length, copies: window.__readLog.copies.length }));
