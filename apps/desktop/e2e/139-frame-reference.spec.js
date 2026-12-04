@@ -188,32 +188,29 @@ const UNIT = 1.5;
 // What two templates without margins put on the photo, all of it, and what they state of
 // their texts at its foot: what is pinned across, and how far in; how far down the photo
 // the middle line is; the size. `from` and `to`: the part of the photo's width each has to
-// itself. `tall`: from the lowest to the highest of its letters, of the size, as the font
-// has them; it comes with the app, so on every system. `lightest`: 92 in 100 of white over
-// the washed grey is 241 at most; twice, or at 100, it would be 254 or more.
+// itself. `ink`: where the line's letters are by the font's outlines, of the size: how far
+// right of where it is pinned, how far below the middle line, and how tall from the lowest
+// to the highest. The font comes with the app, so on every system. `lightest`: 92 in 100 of
+// white over the washed grey is 241 at most; twice, or at 100, it would be 254 or more.
 const TEMPLATES = {
   "overlay-exif": {
     layers: ["exif", "logo", "scrim"],
     texts: [
-      { key: "exif", h: "center", v: 0.94, size: 0.016, tall: 0.96, from: 0, to: 1, lightest: 247 },
+      { key: "exif", h: "center", v: 0.94, size: 0.016, ink: { right: -0.02, down: 0.01, tall: 0.96 }, from: 0, to: 1, lightest: 247 },
     ],
   },
   // Without its date, which this photo has none of.
   "overlay-corners": {
     layers: ["exif", "logo", "model", "scrim"],
     texts: [
-      { key: "model", h: "left", inset: 0.05, v: 0.93, size: 0.02, tall: 0.72, from: 0, to: 0.5 },
-      { key: "exif", h: "right", inset: 0.05, v: 0.93, size: 0.014, tall: 0.89, from: 0.5, to: 1 },
+      { key: "model", h: "left", inset: 0.05, v: 0.93, size: 0.02, ink: { right: 0.05, down: -0.06, tall: 0.72 }, from: 0, to: 0.5 },
+      { key: "exif", h: "right", inset: 0.05, v: 0.93, size: 0.014, ink: { right: -0.05, down: -0.02, tall: 0.89 }, from: 0.5, to: 1 },
     ],
   },
 };
-// Both of the text's size, which is 29 px or more. How far the ink may be off its place:
-// up to a tenth is the font's, the room beside a line's first and last letter and what its
-// letters reach further on one side of the middle line; a tenth, 3 px, is for what the
-// layout and a rasteriser round.
-const PLACE = 0.2;
-// And off its height: a rasteriser rounds both ends.
-const TALL = 0.1;
+// How far the ink may be off its place and its height, of the text's size, which is 29 px
+// or more: 3 px, for what the layout and a rasteriser round, and no more than 5.
+const OFF = 0.1;
 
 // The box of the text's ink, in the photo's foot, and its lightest value. Only the text is
 // near white there: the grey is dark under the wash, the text's shadow is black, the logo
@@ -246,19 +243,21 @@ for (const [template, { layers, texts }] of Object.entries(TEMPLATES)) {
       const saved = await save(`${template}-${shape}`);
       expect([saved.width, saved.height]).toEqual([width, height]);
       const unit = UNIT * Math.min(width, height);
-      for (const { key, h, inset, v, size, tall, from, to, lightest } of texts) {
+      for (const { key, h, inset, v, size, ink, from, to, lightest } of texts) {
         const { left, top, right, bottom, light } = inkBox(saved, { from, to });
-        const ink = `the ink of ${key}, ${left}..${right} across and ${top}..${bottom} down`;
+        const its = `the ink of ${key}, ${left}..${right} across and ${top}..${bottom} down`;
         const em = size * unit;
         const [at, pinned] = {
           left: [left, inset * unit],
           center: [(left + right) / 2, width / 2],
           right: [right, width - inset * unit],
         }[h];
-        expect(Math.abs(at - pinned), `${ink}: ${h} at ${pinned}`).toBeLessThan(PLACE * em);
-        expect(Math.abs((top + bottom) / 2 - v * height), `${ink}: the middle at ${v * height}`).toBeLessThan(PLACE * em);
-        expect(Math.abs((bottom - top) / em - tall), `${ink}: ${tall} of ${em} px tall`).toBeLessThan(TALL);
-        if (lightest) expect(light, `${ink}: its lightest`).toBeLessThan(lightest);
+        const across = pinned + ink.right * em;
+        const down = v * height + ink.down * em;
+        expect(Math.abs(at - across), `${its}: ${h} at ${across}`).toBeLessThan(OFF * em);
+        expect(Math.abs((top + bottom) / 2 - down), `${its}: the middle at ${down}`).toBeLessThan(OFF * em);
+        expect(Math.abs(bottom - top - ink.tall * em), `${its}: ${ink.tall * em} px tall`).toBeLessThan(OFF * em);
+        if (lightest) expect(light, `${its}: its lightest`).toBeLessThan(lightest);
       }
     });
   }
