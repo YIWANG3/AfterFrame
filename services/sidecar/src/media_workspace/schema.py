@@ -190,6 +190,14 @@ SCHEMA_STATEMENTS = [
     "CREATE INDEX IF NOT EXISTS idx_resource_sets_primary ON resource_sets(primary_asset_id)",
     "CREATE INDEX IF NOT EXISTS idx_resource_set_items_asset ON resource_set_items(asset_id)",
     "CREATE INDEX IF NOT EXISTS idx_resource_set_items_parent ON resource_set_items(parent_asset_id)",
+    # Removing a photo finds its rows by asset id in every table that points
+    # at it, and so does the foreign-key check on DELETE FROM assets. Without
+    # these, every photo removed read these tables whole: removing a folder
+    # of 5,000 from a catalog of 50,000 took a minute, with the catalog
+    # answering nothing else meanwhile (#505).
+    "CREATE INDEX IF NOT EXISTS idx_asset_files_asset ON asset_files(asset_id)",
+    "CREATE INDEX IF NOT EXISTS idx_registry_raw_asset ON image_lookup_registry(raw_asset_id)",
+    "CREATE INDEX IF NOT EXISTS idx_resource_sets_raw ON resource_sets(raw_asset_id)",
     """
     CREATE TABLE IF NOT EXISTS collections (
         collection_id TEXT PRIMARY KEY,
