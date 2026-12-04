@@ -26,18 +26,12 @@ export function createLayoutEnv({ dom }) {
   let measured = 0;
   const listeners = new Set();
 
-  // The measure is told of fonts by fontsLoaded() alone, so that it is made once and
-  // nothing has to be let go of.
-  const fontsWatchers = new Set();
-  const fonts = {
-    addEventListener: (_type, watcher) => fontsWatchers.add(watcher),
-    removeEventListener: (_type, watcher) => fontsWatchers.delete(watcher),
-  };
   const counted = (text, font) => {
     measured += 1;
     return dom(text, font);
   };
-  const { measure } = createMeasure(counted, { fonts, onFonts: touch });
+  // Told of fonts by fontsLoaded() alone, so that nothing has to be let go of.
+  const { measure, forget } = createMeasure(counted, { onFonts: touch });
 
   let env = made();
   function made() {
@@ -61,9 +55,7 @@ export function createLayoutEnv({ dom }) {
       return env;
     },
     touch,
-    fontsLoaded() {
-      for (const watcher of [...fontsWatchers]) watcher();
-    },
+    fontsLoaded: forget,
     get measured() { return measured; },
     subscribe(listener) {
       listeners.add(listener);

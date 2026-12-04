@@ -171,9 +171,9 @@ export function useLayoutEnv({
       const waits = [];
       // The reads, and a render of what they read.
       if (!now.resources.caughtUp()) waits.push(now.resources.whenLoaded());
-      // What it needs, and what came of it rendered.
+      // What it needs, and what came of it rendered: looked at again as soon as any came.
       const left = now.resources.frame.pending(needsResources(now.laid, now.env), now.made.missing);
-      if (left.length) waits.push(Promise.all(left.map(({ settling }) => settling)));
+      if (left.length) waits.push(Promise.race(left.map(({ settling }) => settling)));
       if (now.resources.frame.isTelling() || now.env !== store.env) waits.push(NOTHING);
       if (typeof document !== "undefined" && document.fonts?.status === "loading") waits.push(document.fonts.ready);
       // The photo as it is seen, and the pixels read of it.
