@@ -61,6 +61,16 @@ describe("what a gesture changes", () => {
     expect(onPatch.mock.calls).toEqual([[{ t: { text: "Kyoto" } }]]);
     expect(canvas.props.onLayersCommit).toHaveBeenCalledTimes(1);
   });
+
+  // The inline editor is not rendered again: it ends with the handler it began with.
+  it("is the text alone, though the layer was changed while it was typed", () => {
+    const onPatch = vi.fn();
+    const { canvas, props } = host([text], onPatch);
+    props.onDoubleClick();
+    canvas.render({ layers: [{ ...text, fontSize: 123 }] });
+    props.onEditBlur("Kyoto");
+    expect(onPatch.mock.calls).toEqual([[{ t: { text: "Kyoto" } }]]);
+  });
 });
 
 describe("a press on a layer that goes nowhere", () => {

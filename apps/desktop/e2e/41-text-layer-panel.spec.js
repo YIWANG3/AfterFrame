@@ -72,6 +72,39 @@ test("dragging a layer moves it and lands as one undo step", async () => {
   expect(after.s.selectedIds).toEqual([id]);
 });
 
+test("what an undo took back in the middle of a drag stays taken back", async () => {
+  const { window } = ctx;
+  const rendered = () => window.evaluate(() => window.__afterframeTest.waitForRender());
+  const dragged = await addLayer("Dragged");
+  await rendered();
+  const start = await pageCentre(dragged);
+  await drag(start, { x: start.x - 90, y: start.y + 60 });
+  const other = await addLayer("Other");
+  await rendered();
+  const before = await layerById(other);
+  const at = await pageCentre(other);
+  await drag(at, { x: at.x + 90, y: at.y - 60 });
+  await rendered();
+  expect((await layerById(other)).x).toBeGreaterThan(before.x + 0.02);
+
+  const from = await pageCentre(dragged);
+  await window.mouse.move(from.x, from.y);
+  await window.mouse.down();
+  await window.mouse.move(from.x + 20, from.y + 15, { steps: 3 });
+  await window.keyboard.press("ControlOrMeta+z"); // the other one's drag
+  await expect.poll(async () => (await layerById(other)).x).toBe(before.x);
+  await window.mouse.move(from.x + 45, from.y + 30, { steps: 3 });
+  await window.mouse.up();
+  await rendered();
+  expect(await layerById(other)).toMatchObject({ x: before.x, y: before.y });
+  expect((await pageCentre(dragged)).x - from.x).toBeGreaterThan(25); // and the drag went on
+
+  for (const id of [dragged, other]) {
+    await window.evaluate((x) => window.__afterframeTest.deleteLayer(x), id);
+    await expect.poll(() => layerById(id)).toBeUndefined();
+  }
+});
+
 test("resize and rotate handles change font size and rotation", async () => {
   const id = await ensureLayer();
   const box = await wrapper(id).locator("div").first().boundingBox();
@@ -106,6 +139,32 @@ test("double-click edits the text inline", async () => {
   await ctx.window.keyboard.press("Meta+Enter"); // Escape cancels; Cmd+Enter commits
   await expect.poll(async () => (await layerById(layer.id)).text).toBe("Edited");
   await expect(ctx.window.locator(`[data-layer-row="${layer.id}"]`)).toContainText("Edited");
+});
+
+test("a size scrubbed while the text is being edited inline stays when the edit ends", async () => {
+  const id = await ensureLayer();
+  await wrapper(id).locator("div").first().dblclick();
+  const editor = ctx.window.locator("[contenteditable]");
+  await expect(editor).toBeVisible();
+  await editor.selectText();
+  await ctx.window.keyboard.type("Typed");
+  await expect(editor).toHaveText("Typed");
+
+  const { fontSize } = await layerById(id);
+  const size = numberField("Font"); // a drag on it leaves the focus where it is
+  await size.scrollIntoViewIfNeeded();
+  const box = await size.boundingBox();
+  const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await drag(from, { x: from.x - 20, y: from.y });
+  await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
+  const scrubbed = (await layerById(id)).fontSize;
+  expect(scrubbed).toBeLessThan(fontSize - 10);
+  await expect(editor).toBeFocused();
+
+  await ctx.window.keyboard.press("Meta+Enter");
+  await expect(editor).toHaveCount(0);
+  await expect.poll(async () => (await layerById(id)).text).toBe("Typed");
+  expect((await layerById(id)).fontSize).toBe(scrubbed);
 });
 
 test("the layer list selects, reorders by drag and deletes", async () => {

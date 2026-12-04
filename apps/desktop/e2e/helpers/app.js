@@ -465,8 +465,8 @@ async function closeApp(app, userDataDir) {
 // while the image is still decoding) AND the initial snapshot recorded (an
 // edit made before it lands cannot be undone — history index 0). Transform /
 // layer specs need it, and so does one that detects subjects (it looks at the
-// decoded photo); the handwriting spec doesn't, and 18-editor-transform polls
-// getPreviewReady itself because it holds measurements back.
+// decoded photo); 18-editor-transform polls getPreviewReady itself because it
+// holds measurements back.
 async function waitForEditor(window, { preview = false, timeout = 15_000, previewTimeout = 10_000 } = {}) {
   await window.waitForFunction(
     () => typeof window.__afterframeTest?.setTool === "function", null, { timeout },

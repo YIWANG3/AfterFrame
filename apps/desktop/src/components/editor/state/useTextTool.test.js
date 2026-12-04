@@ -148,3 +148,21 @@ describe("a pasted text", () => {
     expect(layers).toEqual([]);
   });
 });
+
+// Two edits can come before the editor has rendered the first of them.
+it("goes on from the layers there are, rendered or not", () => {
+  const [a, b] = [add("a"), add("b")];
+  copy(a);
+  host.render({ commit: (change) => { layers = change(layers); layersRef.current = layers; } });
+  const tool = host.tree; // of this render, all the way
+  const texts = () => layers.map(({ text }) => text);
+  tool.addTextLayer("c");
+  tool.pasteClipboard();
+  expect(texts()).toEqual(["a", "b", "c", "a"]);
+  tool.deleteSelection(); // the first
+  tool.moveLayer(b.id, 1);
+  tool.addTextLayer("d");
+  expect(texts()).toEqual(["c", "b", "a", "d"]);
+  tool.deleteLayer(b.id);
+  expect(texts()).toEqual(["c", "a", "d"]);
+});

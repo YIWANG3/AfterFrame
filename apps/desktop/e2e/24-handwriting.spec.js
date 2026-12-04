@@ -132,7 +132,7 @@ test.describe("AI handwriting sticker (mock provider)", () => {
     );
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
     await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
-    await waitForEditor(window);
+    await waitForEditor(window, { preview: true });
     await window.evaluate(() => window.__afterframeTest.setTool("text"));
   });
   test.afterAll(async () => { await closeApp(app, userDataDir); });
