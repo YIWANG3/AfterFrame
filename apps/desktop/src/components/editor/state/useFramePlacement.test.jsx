@@ -230,6 +230,20 @@ describe("what is put in the frame", () => {
     expect(box.y + box.h).toBeLessThan(size.h);
   });
 
+  // A logo is placed by a path of its own (placeLogo), the camera's as well as mine.
+  it.each([
+    ["a logo of mine", () => hook.placePersonalLogo(OWN_COLOURS)],
+    ["a logo of the camera's", () => hook.placeCameraLogo()],
+  ])("%s goes in a camera's band, not on its body", async (what, place) => {
+    await open({ template: "camera-screen", bg: { color: "#ffffff" } }); // nothing to wait for
+    cameraLogo();
+    await act(place);
+    const { bands, size } = layout();
+    const box = boxOf(own()[0].id);
+    expect(box.y).toBeGreaterThan(size.h - bands.bottom);
+    expect(box.y + box.h).toBeLessThan(size.h);
+  });
+
   it("goes in the photo's corner without margins", async () => {
     await open({ pad: NO_MARGINS });
     await act(() => hook.placePersonalLogo(OWN_COLOURS));

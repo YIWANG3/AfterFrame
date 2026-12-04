@@ -8,8 +8,9 @@
 // own too. A template put on fits the view, the same one again too; an undo or redo across
 // another lets go of what was selected of it; words still waiting are a step before it. A
 // template's text goes by where it is laid out: dark on a white margin. A colour the user
-// picked stays on another background, also one it does not read on. Photo info added
-// from the panel goes in the margins the artboard has, a ratio's band too, not on the photo.
+// picked stays on another background, also one it does not read on. Photo info and logos
+// added from the panel go in the margins the artboard has, a ratio's band too, not on the
+// photo.
 //
 // A save is of what the edit is drawn with: it waits for a logo, a font or the pixels a
 // colour is read from that are on their way, up to 10 seconds, and then writes them. One
@@ -429,6 +430,29 @@ test("a crop, a turn, a mirror, a ratio, the margins and another camera lay the 
   expect(await documentNow()).toEqual(framed);
   expect(await inkOf(ownText), "the user's text on white again").toBeLessThan(0.3);
 
+  // A colour the user picked for their own text stays too, also on red, which main made
+  // grey. The pick is a step once nothing more has come for a moment (LAYER_COMMIT_MS).
+  await call("selectLayers", [ownText]);
+  await expect.poll(async () => (await state()).selectedIds).toEqual([ownText]);
+  await step(async () => {
+    await window().locator('[data-editor-section="Fill"]').getByTitle("Edit color").click();
+    await picker.getByTitle(RED, { exact: true }).click();
+  });
+  await window().keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+  expect(ownIn(await documentNow()).find(({ id }) => id === ownText).autoColor, "picked").toBe(false);
+  await step(async () => {
+    await canvas.getByTitle("Edit color").click();
+    await picker.getByTitle(RED, { exact: true }).click();
+  });
+  await window().keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+  expect(layerOf(await rendered(), ownText).fillColor, "the user's red on red").toBe(RED);
+  await call("undo");
+  await call("undo");
+  await rendered();
+  expect(await documentNow()).toEqual(framed);
+
   // Cropped to 4:5 and straightened.
   const level = await cropped(async () => {
     await step(() => call("setAspect", "4:5"));
@@ -669,7 +693,7 @@ test("a template's text over the photo goes by where it is laid out: in a white 
 
 // ── 4, continued: what the panel adds, beside a ratio ─────────────────────────
 
-test("photo info added from the panel goes in the margins the artboard has: a ratio's band below the photo, not on it", async () => {
+test("photo info and logos added from the panel go in the margins the artboard has: a ratio's band below the photo, not on it", async () => {
   await open(photos.next);
   const plain = await documentNow();
   expect(frameIn(plain)).toBeUndefined();
@@ -691,6 +715,17 @@ test("photo info added from the panel goes in the margins the artboard has: a ra
   // text on the photo.
   expect(layerOf(s, id).shadow).toBe(false);
   expect(await inkOf(id), "dark on the white band").toBeLessThan(0.3);
+
+  // A logo of mine goes in the band too, not in the photo's corner.
+  const withLogo = await step(() => myLogo().click());
+  const logo = ownIn(withLogo).find((node) => node.id !== id);
+  expect(logo?.type).toBe("image");
+  const shown = await rendered();
+  const under = photoBox(shown);
+  const at = shown.artboardLayers.find((layer) => layer.id === logo.id).box;
+  const where = `at ${JSON.stringify(at)}, the photo at ${JSON.stringify(under)}`;
+  expect(at.y, `my logo below the photo: ${where}`).toBeGreaterThanOrEqual(under.y + under.h - EPS);
+  expect(within(at), `my logo on the artboard: ${where}`).toBe(true);
 });
 
 // ── 5. What a save waits for ─────────────────────────────────────────────────
