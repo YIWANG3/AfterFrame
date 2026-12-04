@@ -6,8 +6,14 @@
 //
 // The refs are only to read. They are current in the tick something is written in, for
 // pointer handlers and what else cannot wait for a render.
+//
+// What the artboard is laid out with (useLayoutEnv's env) is made of the edit, so it is
+// known only further down the render that reads it: it comes by a ref set there. A
+// render that read the edit with another env than the one it ended with is followed at
+// once by one that reads it with that, before anything is painted. A change of it is no
+// edit and no step.
 
-import { useRef, useState } from "react";
+import { useLayoutEffect, useReducer, useRef, useState } from "react";
 import { featherOf, photoOf } from "../doc/commands";
 import { createEditHistory } from "../doc/editHistory";
 
@@ -15,11 +21,13 @@ import { createEditHistory } from "../doc/editHistory";
 // nothing more has come for this long.
 const LAYER_COMMIT_MS = 350;
 
-function createSession({ cropViewRef, setCropView }) {
-  const edits = createEditHistory({ get: () => cropViewRef.current, set: setCropView });
-  return {
+const NOTHING_LAID_OUT = Object.freeze({ current: null });
+
+function createSession({ cropViewRef, setCropView }, envRef) {
+  const session = { envRef, layerCommitTimer: null };
+  const edits = createEditHistory({ get: () => cropViewRef.current, set: setCropView }, { env: () => session.envRef.current });
+  return Object.assign(session, {
     edits,
-    layerCommitTimer: null,
     refs: {
       editRef: { get current() { return edits.live; } },
       geometryRef: { get current() { return photoOf(edits.live.doc).geometry; } },
@@ -30,16 +38,31 @@ function createSession({ cropViewRef, setCropView }) {
       historyIndexRef: { get current() { return edits.index; } },
       baseSnapshotRef: { get current() { return edits.baseline && edits.stateOf(edits.baseline); } },
     },
-  };
+  });
 }
 
-export function useEditDocument(view) {
+/**
+ * @param {object} view  useEditorView's
+ * @param {object} options
+ *   envRef: { current }, what the artboard is laid out with: useLayoutEnv's `env`, null
+ *     while nothing is. Set in the same render, after this hook; the same object for as
+ *     long as it is the same env
+ */
+export function useEditDocument(view, { envRef = NOTHING_LAID_OUT } = {}) {
   const sessionRef = useRef(null);
-  sessionRef.current ??= createSession(view);
-  const { edits, refs } = sessionRef.current;
+  sessionRef.current ??= createSession(view, envRef);
+  const session = sessionRef.current;
+  session.envRef = envRef;
+  const { edits, refs } = session;
+  // What this render reads the edit with.
+  const readWith = envRef.current;
   const [edit, setEdit] = useState(edits.live);
   const [history, setHistory] = useState(edits.steps);
   const [historyIndex, setHistoryIndex] = useState(edits.index);
+  const [, readAgain] = useReducer((count) => count + 1, 0);
+  useLayoutEffect(() => {
+    if (envRef.current !== readWith) readAgain();
+  });
 
   const rendering = (write) => (...args) => {
     write(...args);
@@ -61,6 +84,9 @@ export function useEditDocument(view) {
     edit,
     editorState: edit.transition.state(edit.doc),
     layers: edit.transition.layers(edit.doc),
+    /** Where everything on the artboard is, with the colours the app gives it, but what
+     *  is attached to the photo (doc/layout.js): what the layers are read of. */
+    layout: edit.transition.layoutOf(edit.doc),
     depthFeather: featherOf(edit.doc),
     /** The header's mark. Undone by all that Undo takes back, layers included. */
     edited: edits.isEdited(edit),
@@ -72,7 +98,6 @@ export function useEditDocument(view) {
     record: rendering(edits.record),
     commitLayers: changing(edits.commitLayers),
     commitLayersCoalesced: changing((layers, signature) => {
-      const session = sessionRef.current;
       edits.commitLayersCoalesced(layers, signature);
       // Nothing but a softness has to clear it: what else ends the run leaves it nothing
       // to flush.
@@ -80,15 +105,14 @@ export function useEditDocument(view) {
       session.layerCommitTimer = setTimeout(rendering(edits.flushLayerCommit), LAYER_COMMIT_MS);
     }),
     resetPhotoLayers: rendering(edits.resetPhotoLayers),
-    /** The frame's commands, each a step (doc/frameCommands.js). Nothing calls them yet:
-     *  the editor still puts a frame on as layers. */
+    /** The frame's commands, each a step (doc/frameCommands.js). */
     applyTemplate: rendering(edits.applyTemplate),
     removeFrame: rendering(edits.removeFrame),
     setMockup: rendering(edits.setMockup),
     /** A drag of it is one step however long it rests, so no timer ends it: the slider's
      *  release does (flushLayerCommit), or the next thing that is done. */
     setDepthFeather: rendering((feather) => {
-      clearTimeout(sessionRef.current.layerCommitTimer);
+      clearTimeout(session.layerCommitTimer);
       edits.setFeather(feather);
     }),
     flushLayerCommit: rendering(edits.flushLayerCommit),

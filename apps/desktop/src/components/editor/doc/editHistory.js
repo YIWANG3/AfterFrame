@@ -42,9 +42,11 @@ const sameGeometry = (a, b) => valueEquals(photoOf(a).geometry, photoOf(b).geome
  *   crop tool's zoom is (useEditorView)
  * @param {object} options
  *   env: () => what the artboard is laid out with now (doc/layout.js), as in
- *     createBoardLayers. A change of it is no edit and no step
+ *     createBoardLayers. Null while nothing is laid out (useLayoutEnv's): then it is
+ *     as where nobody says. A change of it is no edit and no step
  */
-export function createEditHistory(cropView, { env = () => NO_ENV } = {}) {
+export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) {
+  const env = () => given() ?? NO_ENV;
   const blobs = createBlobStore();
   let transition; // of the photo there is
   let aspect; // its shape, w / h; null without one

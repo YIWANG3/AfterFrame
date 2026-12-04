@@ -85,6 +85,20 @@ describe("the beginning", () => {
     expect(h.index).toBe(0);
   });
 
+  it("where nothing is laid out (an env of null) is as where nobody says what it is", () => {
+    const nothing = createEditHistory({ get: () => view, set: () => {} }, { env: () => null });
+    nothing.setPhoto({ s1: S1, source: { assetId: 1, path: "/a.jpg" } });
+    nothing.record(BASE_STATE);
+    for (const edits of [h, nothing]) {
+      edits.applyTemplate(builtin("bar-id"), { exif: EXIF["Canon R5"] });
+      edits.commitLayers([...edits.layers, { ...text("own", { align: "left" }), fromPreset: true }]);
+    }
+    expect(h.layers.map(({ id }) => id)).toContain("own");
+    expect(nothing.live.doc).toEqual(h.live.doc);
+    expect(nothing.layers).toEqual(h.layers);
+    expect(nothing.layoutOf(nothing.live.doc)).toEqual(h.layoutOf(h.live.doc));
+  });
+
   it("without a photo has no step and no baseline, and leaves the zoom alone", () => {
     create();
     expect([h.state, h.layers, h.steps, h.index, h.baseline, h.problems, sets]).toEqual([BASE_STATE, [], [], -1, null, [], []]);

@@ -138,6 +138,9 @@ export default function EditorOverlay({
   // How the edit is looked at, which is no part of it.
   const editorView = useEditorView();
   const { cropView, cropViewRef, setCropView, artboardView, setArtboardView, stepWithView } = editorView;
+  // What the edit's artboard is laid out with: useLayoutEnv's, below, as it is made of
+  // the edit.
+  const layoutEnvRef = useRef(null);
   // Unified undo/redo: ONE timeline over the transform state, the layer stack and the
   // depth's softness, so Cmd+Z and every panel Undo button reverse the same last action.
   const {
@@ -151,7 +154,7 @@ export default function EditorOverlay({
     mapHistory, apply: applyState, applyLayers, record: recordState, recordGeometry, commitCurrent,
     commitLayers, commitLayersCoalesced, resetPhotoLayers, flushLayerCommit,
     undo: rawHandleUndo, redo: rawHandleRedo,
-  } = useEditDocument(editorView);
+  } = useEditDocument(editorView, { envRef: layoutEnvRef });
   const [spacePressed, setSpacePressed] = useState(false);
   const [viewPanning, setViewPanning] = useState(false); // for the cursor, and what waits for its end
   const [tool, setTool] = useState("crop");
@@ -802,11 +805,12 @@ export default function EditorOverlay({
   }
 
   // What a frame is made with (the EXIF, the profile, the logos …), and the layout of
-  // the document's frame with it. Read only: no tool takes the layout yet.
+  // the document's frame with it. The history lays the edit out with the same env.
   const layoutEnv = useLayoutEnv({
     open, item, itemKey, active: tool === "frame", doc: edit.doc, sourceImage, blobs,
     plain, whenGraded: lutTool.whenGraded, transformedPreview, normalizedCrop, freeAngle,
   });
+  layoutEnvRef.current = layoutEnv.env;
 
   // Frame presets — their own module so EditorOverlay stays the orchestrator.
   // Presets are generated on the cropped/transformed photo and applied as

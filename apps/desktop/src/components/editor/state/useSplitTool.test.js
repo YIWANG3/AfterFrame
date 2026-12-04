@@ -23,6 +23,10 @@ const react = vi.hoisted(() => {
         dirty = true;
       }];
     },
+    useReducer(reduce, initial) {
+      const [value, set] = hooks.useState(initial);
+      return [value, (action) => set(reduce(value, action))];
+    },
     useRef: (initial) => slot(() => ({ current: initial })),
     useMemo(make, deps) {
       const own = slot(() => ({ deps: null, value: null }));

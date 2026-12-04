@@ -1,10 +1,9 @@
 // What the edit's document is laid out with besides itself (doc/layout.js's `env`), and
 // the layout of its frame, with the colours the app gives it (doc/frameColors.js). Laid
 // out while the editor is open, where the artboard has anything on it but the photo;
-// nothing of it is held once nothing is. Today's documents have nothing there (their
-// frame is still the transition's, doc/transition.js), so nothing of this is seen yet:
-// the test backdoor lays a template out on a document of its own (tryOn) to hold it
-// against the frame today's tools make.
+// nothing of it is held once nothing is. The edit's history lays its document out with
+// the same env (useEditDocument). The test backdoor lays a template out on a document of
+// its own (tryOn) to hold it against the frame today's tools make.
 //
 // Nothing of it is in a document. The env's `version` goes up when anything of it would
 // answer otherwise (a picture came, the pixels under a frame's text were read, fonts
