@@ -38,6 +38,7 @@
 | [format-support-plan.md](format-support-plan.md) | 进行中（2026-11-01）：对照 Eagle 的文件格式差距与四份扩展名列表互不一致的盘点；P0 格式注册表（#242）、P1 加格式 / 交代不支持 / 原图统一（#243–#245）已合并，P2 的格式 facet 按家族聚合是 #246；JXL、`.xmp` 边车评分、`.mxf` 未开工 |
 | [pet-recognition-design.md](pet-recognition-design.md) | 阶段 1、2 已实现（2026-11-23，`feat/pet-recognition`）：猫狗个体识别，并进人物任务、schema 16、人物与宠物同一面墙、含宠物筛选、MCP；宠物模型待传 `models` release，打包脚本等阶段 0.5；第 13 节 1 项待定（魔搭镜像） |
 | [plugin-architecture-research.md](plugin-architecture-research.md) | 计划（2026-11-01）：本体做资源管理、编辑功能迁成 feature module、公开 API 先做处理器型；第 5 节是 LUT / AI 重绘 / 贴纸的代码地图，第 6 节是准备 PR 和 PR 1；第 8 节待拍板 |
+| [eagle-research.md](eagle-research.md) | 竞品调研（2026-12-03）：Eagle 5 还没发布（2026 Q1 测试版没兑现，官方至 11-15 仍无日期）；Eagle 4 今年的 AI 搜索、AI Action、MCP 等；可集成的七条登记在 improvement-plan.md 3.7 和第 6 节第 18 到 24 项，都待定 |
 | [refto-research.md](refto-research.md) | 竞品调研（2026-12-01）：Refto 的功能、和 AfterFrame 的差距、它的 MCP 接入做法；拍板四条：按内容找要加强（OCR、语义搜索提前）、收集入口不做、Eagle 导入暂不做、MCP 一键接入在做（#420）；第 6 节是装上 App 后的 agent 接入实测 |
 | [framework-evaluation.md](framework-evaluation.md) | 记录（2026-12-02），没开测：MyGo、GPUI、Tauri、纯原生等，充分验证后有替换价值会考虑全部重写；两道主考题（十万张图库和 1 亿像素 RAW、编辑和文字效果）、候选的已知与没测、一票否决、怎么测才公平 |
 | [improvement-plan.md](improvement-plan.md) | 计划（2026-12-02）：借鉴 Refto 的改善计划，分界面打磨（连续圆角、动效 token、灯箱从缩略图进出、大图和 RAW 的灯箱实测）、模型接入（模型设置页、AI 标注的 EXIF 护栏、Ollama 接入）、其他可学的（⌘K 跳转、找相似三档、每天备份）；11 条 12-02 已拍板（第 5 节），先做 Mac 大图走 GPU |
