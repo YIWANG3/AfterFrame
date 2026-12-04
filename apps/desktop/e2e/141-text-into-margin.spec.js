@@ -1,14 +1,16 @@
 // A text, a sticker or handwriting on the photo that is dragged wholly into a margin is the
 // artboard's from then on (docs/edit-document.md 13.3 item 8): the Frame tool lists it, it
 // is in front of the subject, Save as template keeps it, and one undo puts it back on the
-// photo. Half over the margin it stays the photo's and is drawn as before. One that a drag
-// took off the photo while it is open is the photo's again once it is dragged wholly back
-// onto it, as deep as it was; there and back in one drag is no step. Where a template has
-// no margins nothing goes anywhere. While it changes hands it is drawn once at every frame,
+// photo. Half over the margin it stays the photo's and is drawn as before, under the
+// template's lines; in the margin it is over them. Whose it is goes by what is drawn of it,
+// not by its middle. One that a drag took off the photo while it is open is the photo's
+// again once it is dragged wholly back onto it, as deep as it was, also once the margins
+// are gone; there and back in one drag is no step. Where a template has no margins nothing
+// goes off the photo. While it changes hands it is drawn once at every frame, as large,
 // where the pointer has it.
 //
-// And a copy of the user's own text whose colour was picked keeps that colour on another
-// background, as the text does.
+// And a copy of the user's own text, or of a template's line, whose colour was picked
+// keeps that colour on another background, as the text does.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -157,7 +159,8 @@ async function expectBelowPhoto(id, { photo: p }, label) {
 }
 
 // What the page drew of `id` at every frame from now on: how many of it, where the middle
-// of the first is, and whether that is the element it was drawn by when this began.
+// of the first is and how large it is, and whether that is the element it was drawn by
+// when this began.
 async function watchFrames(id) {
   await window().evaluate((watched) => {
     const seen = { frames: [], on: true };
@@ -167,7 +170,9 @@ async function watchFrames(id) {
       if (!seen.on) return;
       const now = all();
       const box = now[0]?.querySelector(":scope > div")?.getBoundingClientRect();
-      seen.frames.push({ count: now.length, same: now[0] === first, at: box ? [box.x + box.width / 2, box.y + box.height / 2] : null });
+      seen.frames.push({
+        count: now.length, same: now[0] === first, at: box ? [box.x + box.width / 2, box.y + box.height / 2] : null, size: box ? [box.width, box.height] : null,
+      });
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
@@ -212,7 +217,9 @@ test("half over the margin a text is the photo's and drawn as before, behind the
   await put([words()]);
   await expect(wrapper("words")).not.toHaveCSS("mask-image", "none");
 
-  const s = await step(() => dragTo("words", { x: screen.photo.x + screen.photo.w / 2, y: screen.photo.y + screen.photo.h }));
+  // Its middle off the photo, and a quarter of it still on it: by what is drawn, not its middle.
+  const { height } = await drawn("words").boundingBox();
+  const s = await step(() => dragTo("words", { x: screen.photo.x + screen.photo.w / 2, y: screen.photo.y + screen.photo.h + height / 4 }));
   const box = await drawn("words").boundingBox();
   const bottom = screen.photo.y + screen.photo.h;
   expect(box.y < bottom && box.y + box.height > bottom, `${JSON.stringify(box)} over the photo's bottom at ${bottom}`).toBe(true);
@@ -244,14 +251,17 @@ test("wholly in the margin a text is the artboard's: drawn once at every frame w
   await window().mouse.down();
   await watchFrames("words");
   const settled = [];
+  const issued = [y0];
   const offset = { x: null, y: null };
   for (let y = y0 + STEP_PX; y <= Math.round(to.y); y += STEP_PX) {
     await window().mouse.move(x, y);
+    issued.push(y);
     await call("waitForRender");
     await frames();
-    const at = middleOf(await drawn("words").boundingBox());
+    const box = await drawn("words").boundingBox();
+    const at = middleOf(box);
     if (offset.x === null) Object.assign(offset, { x: at.x - x, y: at.y - y });
-    settled.push({ y, dx: at.x - x - offset.x, dy: at.y - y - offset.y, onPhoto: (await state()).attachedLayers.includes("words") });
+    settled.push({ y, top: box.y, dx: at.x - x - offset.x, dy: at.y - y - offset.y, onPhoto: (await state()).attachedLayers.includes("words") });
   }
   await window().mouse.up();
   const seen = await watched();
@@ -262,14 +272,27 @@ test("wholly in the margin a text is the artboard's: drawn once at every frame w
   expect(change, JSON.stringify(settled)).toBeGreaterThan(0);
   expect(settled.slice(change).every(({ onPhoto }) => !onPhoto), JSON.stringify(settled)).toBe(true);
   for (const { y, dx, dy } of settled) expect(Math.hypot(dx, dy), `off the pointer by [${dx}, ${dy}] at y ${y}`).toBeLessThanOrEqual(1);
-  // Once at every frame, by the same element, and never further from one frame to the next
-  // than the pointer.
+  // When none of what is drawn of it is on the photo any more, not when its middle is not:
+  // its top passed the photo's bottom on the move it changed hands, and not before.
+  const bottom = screen.photo.y + screen.photo.h;
+  expect(settled[change].top, JSON.stringify(settled)).toBeGreaterThanOrEqual(bottom - STEP_PX);
+  expect(settled[change - 1].top, JSON.stringify(settled)).toBeLessThan(bottom + STEP_PX);
+  // Once at every frame, by the same element, as large, and where one of the pointer's moves
+  // put it: straight down with the pointer, a move at a time.
   expect(seen.length).toBeGreaterThan(settled.length);
   expect(seen.filter(({ count, at }) => count !== 1 || !at), "frames without it once").toEqual([]);
   expect(seen.filter(({ same }) => !same), "frames where it is drawn by another element").toEqual([]);
+  const [w0, h0] = seen[0].size;
+  expect(seen.filter(({ size: [w, h] }) => Math.abs(w - w0) > 1 || Math.abs(h - h0) > 1), "frames where it is drawn at another size").toEqual([]);
+  for (const [i, { at: [ax, ay] }] of seen.entries()) {
+    const off = Math.min(...issued.map((py) => Math.hypot(ax - offset.x - x, ay - offset.y - py)));
+    expect(off, `frame ${i} off every place the pointer put it`).toBeLessThanOrEqual(1);
+  }
   for (let i = 1; i < seen.length; i += 1) {
     const [[x0, y1], [x1, y2]] = [seen[i - 1].at, seen[i].at];
-    expect(Math.hypot(x1 - x0, y2 - y1), `frame ${i}`).toBeLessThanOrEqual(STEP_PX + 1);
+    expect(Math.abs(x1 - x0), `frame ${i} across`).toBeLessThanOrEqual(1);
+    expect(y2 - y1, `frame ${i} down`).toBeGreaterThanOrEqual(-1);
+    expect(y2 - y1, `frame ${i} down`).toBeLessThanOrEqual(STEP_PX + 1);
   }
 
   const s = await rendered();
@@ -301,15 +324,17 @@ test("wholly in the margin a text is the artboard's: drawn once at every frame w
   await expect(wrapper("words")).not.toHaveCSS("mask-image", "none");
 });
 
-test("dragged back wholly onto the photo, a text that came off it is the photo's again, as deep as it was; half on it, not yet", async () => {
+test("dragged back wholly onto the photo, a text that came off it is the photo's again, as deep as it was; half on it, not yet; and so once the margins are gone", async () => {
   await open();
   const screen = await withMargin();
   await put([words()]);
   await step(() => dragTo("words", bottomMargin(screen)));
   expect((await rendered()).attachedLayers).toEqual([]);
 
-  // Its middle on the photo's bottom edge: half of it is on the photo, which is not all.
-  let s = await step(() => dragTo("words", { x: screen.photo.x + screen.photo.w / 2, y: screen.photo.y + screen.photo.h }));
+  // Its middle on the photo, and a quarter of it still in the margin: not all of it is on
+  // the photo, by what is drawn.
+  const { height } = await drawn("words").boundingBox();
+  let s = await step(() => dragTo("words", { x: screen.photo.x + screen.photo.w / 2, y: screen.photo.y + screen.photo.h - height / 4 }));
   expect(s.attachedLayers).toEqual([]);
   expect(isOwnOnBoard(s, "words")).toBe(true);
   await expect(wrapper("words")).toHaveCSS("mask-image", "none");
@@ -320,6 +345,48 @@ test("dragged back wholly onto the photo, a text that came off it is the photo's
   expect(attachedIn(await documentNow(), "words")?.occlusion?.z, "as deep as it was").toBe(0.5);
   await expect(wrapper("words")).not.toHaveCSS("mask-image", "none");
   await expect(row("words")).toBeVisible();
+
+  // Into the margin again, and the margin taken away: pinned to the artboard's bottom, it is
+  // over the photo now. Dragged onto its middle it is the photo's again all the same.
+  await step(() => dragTo("words", bottomMargin(screen)));
+  expect(isOwnOnBoard(await rendered(), "words")).toBe(true);
+  await step(() => call("setPad", { bottom: 0 }));
+  await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(0);
+  s = await step(async () => dragTo("words", photoMiddle(await onScreen())));
+  expect(s.attachedLayers).toEqual(["words"]);
+  expect(isOwnOnBoard(s, "words")).toBe(false);
+  expect(attachedIn(await documentNow(), "words")?.occlusion?.z, "as deep as it was").toBe(0.5);
+  await expect(row("words")).toBeVisible();
+});
+
+// The photo's are under the artboard's, the template's lines among them (plan 2 #11): half
+// in the bar it is under the camera's name, and wholly in it over that.
+test("a text over a template's line is under it while it is the photo's, and over it once it is the artboard's", async () => {
+  await open();
+  await put([words()]);
+  await step(() => call("applyFramePreset", "bar-id"));
+  await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model")).toBe(true);
+  const index = (s, id) => s.layers.findIndex((layer) => layer.id === id);
+  const screen = await onScreen();
+  const { board } = screen;
+  const model = (await rendered()).artboardLayers.find(({ element }) => element === "model").box;
+  const line = {
+    x: board.x + (model.x + model.w / 2) * board.w, y: board.y + (model.y + model.h / 2) * board.h, top: board.y + model.y * board.h,
+  };
+  const { height } = await drawn("words").boundingBox();
+  // All of it below the photo with its middle on the line's, and over the line.
+  expect(line.y - height / 2, "all of it in the bar").toBeGreaterThan(screen.photo.y + screen.photo.h);
+
+  let s = await step(() => dragTo("words", { x: line.x, y: screen.photo.y + screen.photo.h }));
+  expect(s.attachedLayers).toEqual(["words"]);
+  expect(index(s, "words"), "under the camera's name").toBeLessThan(index(s, "frame/model"));
+  // Grabbed above the line, which is not over it there.
+  expect(middleOf(await drawn("words").boundingBox()).y).toBeLessThan(line.top);
+
+  s = await step(() => dragTo("words", line));
+  expect(s.attachedLayers).toEqual([]);
+  expect(isOwnOnBoard(s, "words")).toBe(true);
+  expect(index(s, "words"), "over the camera's name").toBeGreaterThan(index(s, "frame/model"));
 });
 
 test("into the margin and back in one drag is no step: the photo's text as it was", async () => {
@@ -413,7 +480,7 @@ test("Save as template keeps a photo text dragged into the margin, and not one l
   expect(saved.canvas.pad.bottom).toBeCloseTo(0.5, 6);
 });
 
-test("a copy of the user's own text whose colour was picked keeps that colour on another background", async () => {
+test("a copy of the user's own text whose colour was picked keeps that colour on another background, and so does a copy of a template's line", async () => {
   await open("frame");
   await step(() => call("applyFramePreset", "bar-full"));
   await expect.poll(async () => (await state()).artboardLayers.some(({ kind }) => kind === "element")).toBe(true);
@@ -453,9 +520,33 @@ test("a copy of the user's own text whose colour was picked keeps that colour on
   expect(layerOf(await rendered(), copy).fillColor, "the copy on white").toBe(RED);
   expect(ownIn(await documentNow(), copy).autoColor, "the copy's colour is picked").toBe(false);
 
-  // On black the app's colour goes light, the picked one stays.
+  // The camera's name red too, copied and pasted: a text of the user's own, red as well.
+  await call("selectLayers", ["frame/model"]);
+  await expect.poll(async () => (await state()).selectedIds).toEqual(["frame/model"]);
+  await step(async () => {
+    await window().locator('[data-editor-section="Fill"]').getByTitle("Edit color").click();
+    await picker.getByTitle(RED, { exact: true }).click();
+  });
+  await window().keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+  await pickTool("text");
+  await pickTool("frame");
+  expect((await state()).selectedIds).toEqual(["frame/model"]);
+  const lined = await rendered();
+  await window().keyboard.press("ControlOrMeta+c");
+  await window().keyboard.press("ControlOrMeta+v");
+  await expect.poll(async () => (await state()).layers.length).toBe(lined.layers.length + 1);
+  await expect.poll(async () => (await state()).selectedIds).not.toEqual(["frame/model"]);
+  const [line] = (await rendered()).selectedIds;
+  expect(isOwnOnBoard(await rendered(), line)).toBe(true);
+  expect(layerOf(await rendered(), line).fillColor, "the line's copy on white").toBe(RED);
+  expect(ownIn(await documentNow(), line).autoColor, "the line's copy's colour is picked").toBe(false);
+
+  // On black the app's colour goes light, the picked ones stay.
   await step(() => window().locator('[data-frame-canvas] [data-bg-color="#000000"]').click());
   expect(await ink(auto), "the app's colour on black").toBeGreaterThan(0.7);
   expect(layerOf(await rendered(), picked).fillColor, "the text on black").toBe(RED);
   expect(layerOf(await rendered(), copy).fillColor, "the copy on black").toBe(RED);
+  expect(layerOf(await rendered(), "frame/model").fillColor, "the line on black").toBe(RED);
+  expect(layerOf(await rendered(), line).fillColor, "the line's copy on black").toBe(RED);
 });
