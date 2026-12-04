@@ -554,7 +554,7 @@ export default function EditorOverlay({
   } = useCropTool({
     open: open && tool !== "split", previewSource, transformedPreview, viewportSize, placement,
     viewportRef, editorStateRef, cropViewRef, setCropView, pointFromClient,
-    apply: applyState, record: recordState, recordGeometry, commitCurrent, geometryRef, layersRef,
+    apply: applyState, record: recordState, recordGeometry, commitCurrent, geometryRef,
     view: { kind: view, pan: panView, zoom: zoomView },
   });
 

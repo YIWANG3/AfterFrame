@@ -15,11 +15,12 @@ vi.mock("./useViewportWheel", () => ({
 
 import { geometryFromLegacy, mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { photoOf as photoNodeOf } from "../doc/commands";
-import { placedOf } from "../doc/frameCommands";
+import { componentFromBuiltin } from "../doc/components";
+import { frameOf, placedOf } from "../doc/frameCommands";
 import { getBasePlacement } from "../imageMath";
 import { isFrameLayer } from "../layerStack";
 import {
-  carryCrop, centredTurnEdit, editOf, minZoomOf, panCrop, resizeCrop, screenCrop, straighten, turnedSize, turnEdit, zoomCrop,
+  carryCrop, editOf, minZoomOf, panCrop, resizeCrop, screenCrop, straighten, turnedSize, turnEdit, zoomCrop,
 } from "./cropGestures";
 import { BASE_STATE, stateEquals } from "./editorStateModel";
 import { useCarriedCrop } from "./useCarriedCrop";
@@ -63,7 +64,7 @@ function CropTool(over = {}) {
     open: true, previewSource, viewportSize, editorStateRef: { current: state }, cropViewRef: { current: { zoom: ZOOM } },
     apply: () => calls.push("apply"), commitCurrent: () => calls.push("commit"),
     recordGeometry: (geometry, view) => calls.push({ geometry, ...view }),
-    geometryRef: { current: geometryFromLegacy(state) }, layersRef: { current: [] }, ...over,
+    geometryRef: { current: geometryFromLegacy(state) }, ...over,
   };
   act(() => root.render(<Host {...props} />));
   return result;
@@ -89,28 +90,6 @@ describe("commitTurn", () => {
     expect([calls[1].zoom, calls[1].geometry.crop.cx]).toEqual([2, 0.4]);
   });
 
-  it("keeps the crop of a photo that has layers, which follow it", () => {
-    for (const layer of [{ type: "text" }, { type: "sticker" }, { type: "overlay" }]) {
-      for (const change of [LEFT, FLIP_H]) {
-        calls.length = 0;
-        CropTool({ layersRef: { current: [layer] } }).commitTurn(change);
-        expect(calls).toEqual(["wheel", turnOf(from, change)]);
-      }
-    }
-  });
-
-  it("puts the crop back to a centred one when there are a frame's layers, which do not yet", () => {
-    const [own, frames] = [{ type: "text" }, { type: "text", fromPreset: true }];
-    for (const layers of [[frames], [own, frames], [frames, own]]) {
-      for (const change of [RIGHT, FLIP_H]) {
-        calls.length = 0;
-        CropTool({ layersRef: { current: layers } }).commitTurn(change);
-        expect(calls).toEqual(["wheel", centredTurnEdit(from.geometry, change(from.geometry), previewSource)]);
-        expect(calls[1]).not.toEqual(turnOf(from, change));
-      }
-    }
-  });
-
   it("does nothing until the photo is decoded", () => {
     CropTool({ previewSource: null }).commitTurn(FLIP_H);
     expect(calls).toEqual([]);
@@ -124,7 +103,7 @@ function Editor({ open, size = viewportSize, source = previewSource }) {
   const view = useEditorView();
   const edits = useEditDocument(view);
   const {
-    editorState: { quarterTurns }, editorStateRef, geometryRef, apply, record, recordGeometry, layersRef, mapHistory,
+    editorState: { quarterTurns }, editorStateRef, geometryRef, apply, record, recordGeometry, mapHistory,
     baseSnapshotRef, setPhoto,
   } = edits;
   const transformedPreview = useMemo(() => source && turnedSize({ quarterTurns }, source), [source, quarterTurns]);
@@ -135,7 +114,7 @@ function Editor({ open, size = viewportSize, source = previewSource }) {
   const crop = useCropTool({
     open, previewSource: source, transformedPreview, viewportSize: size, placement: getBasePlacement(size, transformedPreview),
     viewportRef: { current: null }, editorStateRef, cropViewRef: view.cropViewRef, setCropView: view.setCropView,
-    pointFromClient: (x, y) => ({ x, y }), apply, record, recordGeometry, geometryRef, layersRef,
+    pointFromClient: (x, y) => ({ x, y }), apply, record, recordGeometry, geometryRef,
     commitCurrent: () => {
       calls.push("commit");
       edits.commitCurrent();
@@ -660,6 +639,22 @@ for (const mode of ["plain", "StrictMode"]) {
           onBoard().forEach((node, i) => expect(node).toBe(framesBefore[i]));
           expect(onBoard().length).toBe(framesBefore.length);
         }
+      }
+    });
+
+    // The frame is laid out again around what the crop keeps (12-03): nothing puts the crop
+    // back to a centred one, or the angle to none.
+    it("keep the crop and the angle of a photo in a frame", () => {
+      open({ freeAngle: 4 });
+      act(() => result.applyTemplate(componentFromBuiltin({ id: "bar-full" }), { exif: {} }));
+      expect(frameOf(result.editRef.current.doc)).not.toBe(null);
+      for (const change of [RIGHT, FLIP_H, LEFT]) {
+        const from = { geometry: result.geometryRef.current, zoom: result.cropView.zoom };
+        const to = turnEdit(from, change(from.geometry), previewSource, viewportSize);
+        act(() => result.commitTurn(change));
+        expect(result.geometryRef.current).toEqual(to.geometry);
+        expect(result.cropView.zoom).toBe(to.zoom);
+        expect(Math.abs(result.editorState.freeAngle)).toBe(4);
       }
     });
 
