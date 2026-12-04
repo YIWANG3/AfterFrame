@@ -7,13 +7,15 @@
 // A per-pixel ImageData transform; the recolor is frameLogos.prepareLogo's
 // (source-in).
 
+import { HANDWRITING_MATTE } from "../../../../shared/editDocument.mjs";
 import { angledLinearGradient } from "./canvasHelpers";
 
 // Gemini outputs photographed paper (grey-ish, textured) rather than digital
 // white, so the white point is estimated per image: the histogram mode of the
 // upper luminance half. Everything closer to paper than `noiseCut` collapses
 // to fully transparent, killing paper grain without touching stroke edges.
-export function matteHandwriting(image, { noiseCut = 18, gain = 1.1, alphaFloor = 8 } = {}) {
+export function matteHandwriting(image, options) {
+  const { noiseCut, gain, alphaFloor } = { ...HANDWRITING_MATTE, ...options };
   const w = image.naturalWidth || image.width;
   const h = image.naturalHeight || image.height;
   const src = document.createElement("canvas");

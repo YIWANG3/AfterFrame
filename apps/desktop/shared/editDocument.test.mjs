@@ -69,7 +69,6 @@ const BROKEN = [
   ["margins that are not numbers", (d) => { board(d).size.pad.left = null; }, "artboards[0].size.pad", "pad"],
   ["a ratio that is not one", (d) => { board(d).size.aspect = "1:0"; }, "artboards[0].size.aspect", "size-aspect"],
   ["an attached layer without an anchor", (d) => { delete node(d, "t1").anchor; }, "artboards[0].children[0].children[0].anchor", "anchor"],
-  ["an anchor off the photo", (d) => { node(d, "t1").anchor.u = 1.2; }, "artboards[0].children[0].children[0].anchor", "anchor-range"],
   ["an attached picture with layers of its own", (d) => { node(d, "k1").children = []; }, "artboards[0].children[0].children[1].children", "attached-children"],
   ["an attached group", (d) => { photo(d).children.push(createGroup({ id: "g" })); }, "artboards[0].children[0].children[2]", "attached-type"],
   ["an attached instance", (d) => { photo(d).children.push(createInstance({ id: "i", component: "builtin:bar-id@1" })); }, "artboards[0].children[0].children[2]", "attached-type"],
@@ -118,9 +117,6 @@ const BROKEN = [
   ["an empty id", (d) => { node(d, "sig").id = ""; }, "artboards[0].children[2]", "node-id"],
   ["an adjustment without an id", (d) => { photo(d).adjustments[0].id = ""; }, "artboards[0].children[0].adjustments[0]", "adjustment-id"],
   ["half an anchor", (d) => { delete node(d, "t1").anchor.v; }, "artboards[0].children[0].children[0].anchor", "anchor"],
-  ["an anchor above the photo", (d) => { node(d, "t1").anchor.v = -0.2; }, "artboards[0].children[0].children[0].anchor", "anchor-range"],
-  ["an anchor left of the photo", (d) => { node(d, "t1").anchor.u = -0.2; }, "artboards[0].children[0].children[0].anchor", "anchor-range"],
-  ["an anchor below the photo", (d) => { node(d, "t1").anchor.v = 1.2; }, "artboards[0].children[0].children[0].anchor", "anchor-range"],
   ["behind a depth mask before the start of it", (d) => { node(d, "t1").occlusion.z = -0.1; }, "artboards[0].children[0].children[0].occlusion", "mask-z"],
   ["a place infinitely far from its edge", (d) => { node(d, "sig").place.h.d = Infinity; }, "artboards[0].children[2].place", "place"],
   ["a place no distance from its edge", (d) => { delete node(d, "sig").place.v.d; }, "artboards[0].children[2].place", "place"],
@@ -165,6 +161,13 @@ const BROKEN = [
   ["a template's text the user turned by a word", (d) => { node(d, "frame").overrides.model.rotation = "x"; }, 'artboards[0].children[1].overrides["model"].rotation', "bad-number"],
   ["a template's logo the user made less than nothing high", (d) => { node(d, "frame").overrides.logo = { height: -1 }; }, 'artboards[0].children[1].overrides["logo"].height', "bad-number"],
   ["a template's text the user put nowhere", (d) => { node(d, "frame").overrides.model.place = { h: { edge: "left" }, v: { edge: "top", d: 0 }, of: "parent" }; }, 'artboards[0].children[1].overrides["model"].place', "place"],
+  ["a template's text the user put along no axis", (d) => { node(d, "frame").overrides.model.place = { of: "parent" }; }, 'artboards[0].children[1].overrides["model"].place', "place"],
+  ["a template's text the user put along two axes that are nothing", (d) => { node(d, "frame").overrides.model.place = { h: null, v: null, of: "parent" }; }, 'artboards[0].children[1].overrides["model"].place', "place"],
+  ["a template's text the user put on a side that is a height", (d) => { node(d, "frame").overrides.model.place = { h: { edge: "top", d: 0 }, of: "parent" }; }, 'artboards[0].children[1].overrides["model"].place', "place"],
+  ["a template's text the user put well along one axis and nowhere along the other", (d) => { node(d, "frame").overrides.model.place = { h: { edge: "left", d: 0 }, v: { edge: "top" }, of: "parent" }; }, 'artboards[0].children[1].overrides["model"].place', "place"],
+  ["a template's text the user put from nothing", (d) => { node(d, "frame").overrides.model.place = { h: { edge: "left", d: 0 } }; }, 'artboards[0].children[1].overrides["model"].place', "place"],
+  ["a template's text the user put in a word", (d) => { node(d, "frame").overrides.model.place = "left"; }, 'artboards[0].children[1].overrides["model"].place', "place"],
+  ["a text on the artboard with a place along one axis", (d) => { delete node(d, "sig").place.v; }, "artboards[0].children[2].place", "place"],
   ["a template's element as far from the edge as a word", (d) => { d.components[BAR].def.elements[0].anchor.inset = "x"; }, `components["${BAR}"].def.elements[0].anchor.inset`, "bad-number"],
   ["a template's element of a size that is a table", (d) => { d.components[BAR].def.elements[0].style.size = {}; }, `components["${BAR}"].def.elements[0].style.size`, "bad-number"],
   ["a template's logo alone as far up as a word", (d) => { d.components[BAR].def.elements[2].soloAnchor = { dy: "x" }; }, `components["${BAR}"].def.elements[2].soloAnchor.dy`, "bad-number"],
@@ -316,6 +319,8 @@ test("sound: what looks like one of those and is not", () => {
     ["a ratio", (d) => { board(d).size.aspect = "4:5"; }],
     ["a ratio of one's own", (d) => { board(d).size.aspect = { w: 2.35, h: 1 }; }],
     ["an anchor the crop's slack off the photo", (d) => { node(d, "t1").anchor.u = -4e-4; }],
+    ["anchors off the photo, past each of its edges", (d) => { node(d, "t1").anchor = { u: 1.2, v: -0.2 }; node(d, "k1").anchor = { u: -0.2, v: 1.2 }; }],
+    ["a template's text the user moved along one axis, and one along the other", (d) => { Object.assign(node(d, "frame").overrides, { model: { place: { h: { edge: "left", d: 0.4 }, of: "parent" } }, lens: { place: { h: null, v: { edge: "bottom", d: 0.1 }, of: "parent" } } }); }],
     ["an agent's straightened photo with empty corners, and a text in one", (d) => { photo(d).geometry = { ...copy(DEFAULT_GEOMETRY), angle: 20, overflow: true }; node(d, "t1").anchor.u = 1.1; }],
     ["slices over the default region", (d) => { board(d).slices = { kind: "row", aspectKey: "3:4", custom: null, count: null, auto: true }; }],
     ["slices over a region at the edge", (d) => { board(d).slices = { kind: "row", aspectKey: "3:4", custom: null, count: 2, auto: false, region: { x: 0.3, y: -2e-16, w: 0.7 + 1e-16, h: 1 } }; }],
@@ -337,21 +342,20 @@ test("sound: what looks like one of those and is not", () => {
   for (const [what, change] of SOUND) assert.deepEqual(validateDoc(changed(change)), [], what);
 });
 
-test("the transition allows its three exceptions and nothing else", () => {
+test("the transition allows its two exceptions and nothing else", () => {
   const doc = changed((d) => {
     board(d).legacyFrame = { layers: [], order: [], mockup: null, scrim: null };
     board(d).slices = { kind: "row", aspectKey: "3:4", custom: { w: 3, h: 4 }, count: null, region: null, auto: false, legacy: true };
-    node(d, "t1").anchor = { u: -0.2, v: 1.4 };
   });
   assert.deepEqual(validateDoc(doc, { transition: true }), []);
-  assert.deepEqual(validateDoc(doc).map((p) => p.code).sort(), ["anchor-range", "legacy-frame", "slices-legacy"]);
+  assert.deepEqual(validateDoc(doc).map((p) => p.code).sort(), ["legacy-frame", "slices-legacy"]);
   // Only frame layers that can be read back.
   const withFrame = (legacyFrame) => validateDoc(changed((d) => { board(d).legacyFrame = legacyFrame; }), { transition: true, forWrite: true });
   for (const frame of [null, { layers: [], order: [] }, { layers: [{ id: "f" }], order: ["t1", "f"], mockup: null, scrim: null }]) assert.deepEqual(withFrame(frame), [], JSON.stringify(frame));
   for (const frame of [{}, "x", [], { layers: [] }, { order: [] }, { layers: {}, order: [] }, { layers: [], order: {} }, { layers: [null], order: [] }]) {
     assert.deepEqual(withFrame(frame), [{ path: "artboards[0].legacyFrame", code: "legacy-frame" }], JSON.stringify(frame));
   }
-  for (const [what, change, , code] of [...BROKEN, ...MISTYPED].filter(([, , , c]) => !["anchor-range", "legacy-frame", "slices-legacy"].includes(c))) {
+  for (const [what, change, , code] of [...BROKEN, ...MISTYPED].filter(([, , , c]) => !["legacy-frame", "slices-legacy"].includes(c))) {
     assert.ok(validateDoc(changed(change), { transition: true }).some((p) => p.code === code), what);
   }
 });

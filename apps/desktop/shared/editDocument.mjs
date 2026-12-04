@@ -22,6 +22,7 @@ export const DOC_SCHEMA = "afterframe.edit";
 export const DOC_VERSION = 2; // 1 is editorState and its layers, which were never written anywhere
 export const PROCESS_VERSION = 1; // what a layer's adjustments look like, section 3.6
 export const DEFAULT_FEATHER = 0.08; // a depth mask's softness until the user changes it
+export const HANDWRITING_MATTE = /* @__PURE__ */ deepFreeze({ noiseCut: 18, gain: 1.1, alphaFloor: 8 }); // render/handwritingMatte.js
 
 export const DEFAULT_GEOMETRY = /* @__PURE__ */ deepFreeze({
   orient: { q: 0, flop: false },
@@ -417,9 +418,6 @@ function hasUnknownToken(bind) {
 
 // ── Checking ─────────────────────────────────────────────────────────────────
 
-// An anchor is on its photo, to the slack a crop box has (cropFits): the centre
-// of a layer at the very edge of a crop can be that far off it.
-const ANCHOR_SLACK = 1e-3;
 const REGION_SLACK = 1e-9;
 // How far past the photo today's split region may reach. It is the region turned, by
 // 45° at most, that lies inside (splitMath.normalizeSplitRect), so the upright one
@@ -446,8 +444,8 @@ const isRatio = (value) => isPair(value)
  * is sound. Takes any JSON value, an agent's included, and never throws.
  * @param {object} options
  *   transition: allow what is only in memory while the editor moves over to
- *     documents (section 3.13): `legacyFrame`, anchors off the photo, slices
- *     that are still today's split, whose region may reach some way past the photo.
+ *     documents (section 3.13): `legacyFrame`, and slices that are still today's
+ *     split, whose region may reach some way past the photo.
  *   forWrite: also refuse what this app does not draw, the registered kinds
  *     included (the codes are normalizeDoc's reasons), and numbers JSON has no
  *     word for.
@@ -650,7 +648,7 @@ function checkArtboard(board, path, { doc, transition, add }) {
   if (board.legacyFrame !== undefined && !(transition && isLegacyFrame(board.legacyFrame))) add(`${path}.legacyFrame`, "legacy-frame");
   checkSlices(board.slices, `${path}.slices`, { transition, add });
 
-  const context = { doc, transition, add, images, slotted, driver, taken: new Set() };
+  const context = { doc, add, images, slotted, driver, taken: new Set() };
   checkChildren(board, path, context);
   walkNodes({ artboards: [board] }, (node, { parent, path: at }) => {
     checkNode(node, parent, at.replace("artboards[0]", path), context);
@@ -807,7 +805,7 @@ function checkInstance(node, path, { doc, images, taken, add }) {
     checkMeasures(override, at, add);
     checkBind(own(override, "bind"), `${at}.bind`, add);
     checkLogo(override ?? {}, at, add);
-    if (override?.place != null && !isSoundPlace(override.place)) add(`${at}.place`, "place");
+    if (override?.place != null && !isSoundPart(override.place)) add(`${at}.place`, "place");
   }
   checkNumbers(own(node.params, "mockup"), ["exposure", "radius"], `${path}.params.mockup`, add);
   const { cells } = isPlain(node.slots) ? node.slots : {};
@@ -821,7 +819,7 @@ function checkInstance(node, path, { doc, images, taken, add }) {
   }
 }
 
-function checkAttached(node, parent, path, { transition, add }) {
+function checkAttached(node, parent, path, { add }) {
   if (!["image", "text", "shape"].includes(node.type)) {
     add(path, "attached-type");
     return;
@@ -829,20 +827,19 @@ function checkAttached(node, parent, path, { transition, add }) {
   if (node.children !== undefined) add(`${path}.children`, "attached-children");
   checkMaskRef(node.occlusion, parent.masks, `${path}.occlusion`, add);
   if (node.type === "shape") return;
+  // It may be off the photo: what hangs over an edge is still the photo's.
   const { u, v } = isPlain(node.anchor) ? node.anchor : {};
-  if (!isNumber(u) || !isNumber(v)) {
-    add(`${path}.anchor`, "anchor");
-    return;
-  }
-  // Where the crop may leave the photo, so may what is on it.
-  const offPhoto = [u, v].some((value) => value < -ANCHOR_SLACK || value > 1 + ANCHOR_SLACK);
-  if (offPhoto && !transition && !parent.geometry?.overflow) add(`${path}.anchor`, "anchor-range");
+  if (!isNumber(u) || !isNumber(v)) add(`${path}.anchor`, "anchor");
 }
 
 const EDGES = { h: ["left", "center", "right"], v: ["top", "center", "bottom"] };
 const AXES = ["h", "v"];
 const isSoundPin = (pin, axis) => isPlain(pin) && EDGES[axis].includes(pin.edge) && isNumber(pin.d);
 const isSoundPlace = (place) => isPlain(place) && place.of === "parent" && AXES.every((axis) => isSoundPin(place[axis], axis));
+// What the user changed of where a template has an element: along the other axis, if
+// only one is said, it goes on following the template.
+const isSoundPart = (place) => isPlain(place) && place.of === "parent" && AXES.some((axis) => place[axis] != null)
+  && AXES.every((axis) => place[axis] == null || isSoundPin(place[axis], axis));
 
 function checkPlaced(node, parent, path, { images, slotted, driver, add }) {
   if (node.occlusion != null) add(`${path}.occlusion`, "occlusion");

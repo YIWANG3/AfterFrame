@@ -189,10 +189,11 @@ function layersOfArtboard(doc, photo, frames, layout, blobs) {
   const onPhoto = [];
   const onBoard = [];
   let mockup = null;
-  const layerOf = (node) => legacyFromNode(node, frames, layout ?? { texts: {} }, { blobs });
+  const layerOf = (node) => legacyFromNode(node, frames, layout ?? { texts: {}, logos: {} }, { blobs });
   for (const node of board.children) {
     if (node === photo || !node.visible) continue;
     if (!layout) throw new RangeError("What is on the artboard is only where it is once it is laid out");
+    if (layout.logos[node.id] === null) continue; // a logo this camera has none of
     if (node.type === "instance") {
       mockup = node.params.mockup ?? mockup;
       for (const part of layout.resolved[node.id]) {

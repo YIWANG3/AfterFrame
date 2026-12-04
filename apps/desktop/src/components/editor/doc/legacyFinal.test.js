@@ -268,10 +268,11 @@ describe("a layer of the template the user changed", () => {
     expect(scrim.back().layers.map((layer) => layer.presetKey)).toEqual(["scrim"]);
   });
 
-  it("emptied of its words: none of the template's, and still a layer", () => {
+  it("emptied of its words: still the template's, without any", () => {
     const made = inBar((layers) => layers.map((layer) => (layer.presetKey === "lens" ? { ...layer, text: "", tokenSource: undefined } : layer)));
-    expect(changesIn(made)).toEqual({ overrides: {}, hidden: ["lens"] });
-    expect(made.nodes).toMatchObject([{ type: "text", text: "" }]);
+    expect(changesIn(made)).toEqual({ overrides: { lens: { text: "" } }, hidden: [] });
+    expect(made.nodes).toEqual([]);
+    expect(made.back().layers.find((layer) => layer.presetKey === "lens")).toMatchObject({ text: "" });
   });
 
   it("emptied of its words, the first line of a group: the others are the user's as they were", () => {
@@ -279,21 +280,21 @@ describe("a layer of the template the user changed", () => {
     const others = { "border-stack": "lens", "bar-id": "lens", "text-margin": "exif", "camera-screen-stack": "exif" };
     for (const [id, other] of Object.entries(others)) {
       const made = framedIn(builtin(id), REAL, { change: changing("model", empty) });
-      expect(changesIn(made), id).toEqual({ overrides: {}, hidden: ["model"] });
-      expect(made.nodes, id).toMatchObject([{ type: "text", text: "", autoColor: true }]);
+      expect(changesIn(made), id).toEqual({ overrides: { model: { text: "" } }, hidden: [] });
+      expect(made.nodes, id).toEqual([]);
       // And again, of the layers it comes back as.
       const { state, layers } = made.back();
       const again = documentOf({ canvas: state.canvas, layers }, REAL);
-      expect(changesIn(again), id).toEqual({ overrides: {}, hidden: ["model"] });
+      expect(changesIn(again), id).toEqual({ overrides: { model: { text: "" } }, hidden: [] });
 
-      // What is left in the look of the line that is gone is the user's doing.
+      // What is in the look of the line that is empty is the user's doing.
       const model = applied(builtin(id), REAL).layers.find((layer) => layer.presetKey === "model");
       const look = { fontSize: model.fontSize, fillColor: model.fillColor };
       const inItsLook = framedIn(builtin(id), REAL, { change: (layers) => changing("model", empty)(changing(other, look)(layers)) });
       const kept = inItsLook.frame.overrides[other];
       expect(kept, id).toMatchObject({ fillColor: model.fillColor, fontSize: expect.any(Number) });
       expect(inItsLook.back().layers.find((layer) => layer.presetKey === other).fontSize, id).toBeCloseTo(model.fontSize, 6);
-      expect(Object.keys(inItsLook.frame.overrides), id).toEqual([other]);
+      expect(Object.keys(inItsLook.frame.overrides).sort(), id).toEqual(["model", other].sort());
     }
   });
 

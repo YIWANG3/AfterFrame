@@ -72,7 +72,7 @@ export function createEditHistory(cropView) {
   function prune() {
     const keys = new Set();
     for (const { doc } of [live, ...steps]) {
-      for (const key of blobKeysOf(photoOf(doc).children)) keys.add(key);
+      for (const key of blobKeysOf(boardOf(doc).children)) keys.add(key);
     }
     blobs.prune(keys);
     kept = blobs.size();
