@@ -30,7 +30,7 @@ import OverlayLayerInspector from "./text/OverlayLayerInspector";
 import StickerLayerInspector from "./text/StickerLayerInspector";
 import GlowSection from "./text/GlowSection";
 import StickerPickerModal from "./text/StickerPickerModal";
-import { mergeOwnLayers, paintFromFields, paintToFields } from "./text/textPanelLogic";
+import { paintFromFields, paintToFields } from "./text/textPanelLogic";
 import { layerSources } from "../../../features/index.js";
 
 // What "Photo info" offers, as the token sources frame templates use.
@@ -55,8 +55,12 @@ function rememberedTextStyle() {
 export default function TextPanel({
   layers = [],
   selectedIds = new Set(),
-  onLayersChange,
-  onLayersCoalesced,
+  // What is changed of the layers, by id, in the numbers they are given in: onPatch
+  // makes a step of it, onPatchCoalesced one with what follows of the same signature.
+  onPatch,
+  onPatchCoalesced,
+  onAdd,
+  onOrder,
   onSelectionChange,
   onReset,
   onUndo,
@@ -147,12 +151,11 @@ export default function TextPanel({
   // Style edits (sliders, scrubbers, toggles, typing) apply live and coalesce
   // into ONE undo step per gesture — a run of same-target/same-field edits is
   // debounced together, keyed by this signature. Discrete structural ops
-  // (add/delete/reorder/align) use onLayersChange directly for an immediate step.
-  const update = useCallback((id, patch) => {
-    const next = layers.map((l) => (l.id === id ? { ...l, ...patch } : l));
-    if (onLayersCoalesced) onLayersCoalesced(next, `${id}|${Object.keys(patch).sort().join(",")}`);
-    else onLayersChange(next);
-  }, [layers, onLayersChange, onLayersCoalesced]);
+  // (add/delete/reorder/align) are an immediate step each. `patch`: the fields, or what
+  // gives them for the layer as it is when it is written, with `keys` to name them.
+  const update = useCallback((id, patch, keys = Object.keys(patch)) => {
+    onPatchCoalesced({ [id]: patch }, `${id}|${[...keys].sort().join(",")}`);
+  }, [onPatchCoalesced]);
 
   const [vPadLinked, setVPadLinked] = useState(true);
   const [hPadLinked, setHPadLinked] = useState(true);
@@ -193,7 +196,7 @@ export default function TextPanel({
 
   const addLayer = () => {
     const nl = createDefaultLayer(rememberedTextStyle());
-    onLayersChange([...layers, nl]);
+    onAdd([nl]);
     onSelectionChange(new Set([nl.id]));
   };
 
@@ -212,7 +215,7 @@ export default function TextPanel({
   const [presetsExpanded, setPresetsExpanded] = useState(false);
   const addOverlayLayer = () => {
     const nl = createOverlayLayer({ sourceLabel: t("text.overlayLayer") });
-    onLayersChange([...layers, nl]);
+    onAdd([nl]);
     onSelectionChange(new Set([nl.id]));
   };
   const handleAddHandwriting = ({ stickerPath, naturalWidth, naturalHeight, sourceLabel, handwriting }) => {
@@ -220,7 +223,7 @@ export default function TextPanel({
       { stickerPath, naturalWidth, naturalHeight, sourceLabel },
       { handwriting }
     );
-    onLayersChange([...layers, nl]);
+    onAdd([nl]);
     onSelectionChange(new Set([nl.id]));
     setHandwritingOpen(false);
   };
@@ -231,16 +234,9 @@ export default function TextPanel({
       naturalHeight: sticker.height,
       sourceLabel: sticker.name || sticker.sourceLabel,
     });
-    onLayersChange([...layers, nl]);
+    onAdd([nl]);
     onSelectionChange(new Set([nl.id]));
     setPickerSource(null);
-  };
-
-  const deleteLayer = (id) => {
-    onLayersChange(layers.filter((l) => l.id !== id));
-    const next = new Set(selectedIds);
-    next.delete(id);
-    onSelectionChange(next);
   };
 
   const selectLayer = (id, e) => {
@@ -288,7 +284,7 @@ export default function TextPanel({
                     // No selection — create new layer
                     const nl = createDefaultLayer({ text: "New Title" });
                     const styled = applyPreset(nl, p);
-                    onLayersChange([...layers, styled]);
+                    onAdd([styled]);
                     onSelectionChange(new Set([styled.id]));
                   }
                 }}
@@ -393,8 +389,8 @@ export default function TextPanel({
                 layers={ownLayers}
                 selectedIds={selectedIds}
                 onSelect={selectLayer}
-                onLayersChange={(next) => onLayersChange(mergeOwnLayers(layers, next, frameMode))}
-                onDelete={(id) => (onDeleteLayer || deleteLayer)(id)}
+                onOrder={onOrder}
+                onDelete={onDeleteLayer}
               />
             </Section>
           </>
@@ -545,11 +541,11 @@ export default function TextPanel({
             layers={ownLayers}
             selectedIds={selectedIds}
             onSelect={selectLayer}
-            onLayersChange={(next) => onLayersChange(mergeOwnLayers(layers, next, frameMode))}
-            onDelete={(id) => (onDeleteLayer || deleteLayer)(id)}
+            onOrder={onOrder}
+            onDelete={onDeleteLayer}
           />
           {otherCount > 0 && <div className="mt-1.5 text-[10.5px] text-muted2" data-frame-layers-hint="true">{t("frame.inFrameTool", { count: otherCount })}</div>}
-          {selectedText.length >= 2 && <AlignBar layers={selectedText} onLayersChange={onLayersChange} allLayers={layers} />}
+          {selectedText.length >= 2 && <AlignBar layers={selectedText} onPatch={onPatch} />}
         </Section>}
 
         {currentIsSticker && current && (

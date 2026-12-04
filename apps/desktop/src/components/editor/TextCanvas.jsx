@@ -135,7 +135,8 @@ export default function TextCanvas({
   selectedIds,
   imageRect,
   onSelectionChange,
-  onLayersChange,
+  // What a gesture changes of the layers, by id; onLayersCommit makes a step of it.
+  onPatch,
   onLayersCommit = null,
   tool,
   // The photo's depth ({ canvas, fw, fh }) or null, how softly a layer goes behind
@@ -243,18 +244,14 @@ export default function TextCanvas({
         if (sx) nx = sx.center;
         if (sy) ny = sy.center;
         setGuides({ x: sx ? sx.line : null, y: sy ? sy.line : null });
-        onLayersChange(layers.map((l) =>
-          l.id === drag.layerId ? { ...l, x: nx, y: ny } : l
-        ));
+        onPatch({ [drag.layerId]: { x: nx, y: ny } });
       } else if (drag.type === "rotate") {
         const cx = imageRect.x + layer.x * imageRect.width;
         const cy = imageRect.y + layer.y * imageRect.height;
         const startAngle = Math.atan2(drag.startY - cy, drag.startX - cx);
         const curAngle = Math.atan2(me.clientY - cy, me.clientX - cx);
         const deg = snapAngle(drag.origRotation + ((curAngle - startAngle) * 180) / Math.PI);
-        onLayersChange(layers.map((l) =>
-          l.id === drag.layerId ? { ...l, rotation: deg } : l
-        ));
+        onPatch({ [drag.layerId]: { rotation: deg } });
       } else if (drag.type === "resize") {
         // Use distance from layer center: pulling pointer AWAY from center
         // grows the layer (regardless of which handle was grabbed); pushing
@@ -268,14 +265,10 @@ export default function TextCanvas({
         // pull it in.
         if (drag.layerType === "sticker") {
           const newScale = clamp(drag.origScale * ratio, Math.min(0.02, drag.origScale), Math.max(2.0, drag.origScale));
-          onLayersChange(layers.map((l) =>
-            l.id === drag.layerId ? { ...l, scale: newScale } : l
-          ));
+          onPatch({ [drag.layerId]: { scale: newScale } });
         } else {
           const newSize = clamp(Math.round(drag.origFontSize * ratio), Math.min(8, drag.origFontSize), Math.max(2000, drag.origFontSize));
-          onLayersChange(layers.map((l) =>
-            l.id === drag.layerId ? { ...l, fontSize: newSize } : l
-          ));
+          onPatch({ [drag.layerId]: { fontSize: newSize } });
         }
       }
     };
@@ -292,7 +285,7 @@ export default function TextCanvas({
 
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
-  }, [layers, selectedIds, imageRect, onSelectionChange, onLayersChange, onLayersCommit, editingId]);
+  }, [layers, selectedIds, imageRect, onSelectionChange, onPatch, onLayersCommit, editingId]);
 
   const handleDoubleClick = useCallback((layerId) => {
     setEditingId(layerId);
@@ -302,12 +295,10 @@ export default function TextCanvas({
   const handleEditBlur = useCallback((layerId, newText) => {
     setEditingId(null);
     if (newText !== undefined) {
-      onLayersChange(layers.map((l) =>
-        l.id === layerId ? { ...l, text: newText } : l
-      ));
+      onPatch({ [layerId]: { text: newText } });
       onLayersCommit?.(); // text edit is one undoable step
     }
-  }, [layers, onLayersChange, onLayersCommit]);
+  }, [onPatch, onLayersCommit]);
 
   // The masks of the layers behind something, as data URLs, by position and by
   // where the depth goes: not the view's pan and zoom, which move and stretch a

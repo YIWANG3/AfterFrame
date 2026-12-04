@@ -20,6 +20,7 @@ vi.mock("../render/personalLogos", async (original) => ({
   },
 }));
 
+import { changeLayers } from "../layerEdits";
 import { createDefaultLayer, createStickerLayer } from "../textState";
 import { createTurns } from "./useTurns";
 import { useFramePlacement } from "./useFramePlacement";
@@ -106,7 +107,7 @@ beforeEach(async () => {
     layersRef: { get current() { return layers; } },
     stickerImageCache: new Map(),
     frameToolRef: { current: null },
-    commitLayers: (next) => { layers = next; },
+    commitLayers: (change) => { layers = change(layers); },
     setSelectedIds: () => {}, setTool: () => {}, pushToast: () => {}, t: (key) => key,
     inTurn: (task) => task(() => false),
   };
@@ -123,13 +124,19 @@ const line = (patch = {}) => createDefaultLayer({
 });
 const canvas = (bg) => ({ pad: PAD, bg });
 
+// The layers as adaptFrameColors changes them, null when it changes none.
+async function adapt(layersNow, forCanvas) {
+  let taken;
+  const changes = await hook.adaptFrameColors(() => (taken = layersNow()), forCanvas);
+  return changes && changeLayers(taken, changes);
+}
+
 describe("text that would not read on the background", () => {
   it("waits for the LUT, then takes the layers as they are by then", async () => {
     grey = 235;
-    const { adaptFrameColors } = hook;
     const layersNow = vi.fn(() => [line()]);
     let adapted;
-    const done = adaptFrameColors(layersNow, canvas({ mode: "blur" })).then((next) => { adapted = next; });
+    const done = adapt(layersNow, canvas({ mode: "blur" })).then((next) => { adapted = next; });
     await flush();
     expect([layersNow.mock.calls.length, cuts.length, adapted]).toEqual([0, 0, undefined]);
     grey = 20; // under the LUT
@@ -142,7 +149,7 @@ describe("text that would not read on the background", () => {
     grey = 235;
     for (const bg of [{ mode: "blur" }, { mode: "palette" }]) {
       for (const [layer, color] of [[line(), undefined], [line({ fillColor: "#f4f4f4" }), "#1a1a1a"], [line({ fillColor: "#f4f4f4", fromPreset: false }), undefined]]) {
-        const done = hook.adaptFrameColors(() => [layer], canvas(bg));
+        const done = adapt(() => [layer], canvas(bg));
         await graded();
         expect((await done)?.[0].fillColor, `${bg.mode} ${layer.fillColor}`).toBe(color);
       }
@@ -150,7 +157,7 @@ describe("text that would not read on the background", () => {
   });
 
   it("on the photo blurred, is judged by the cropped, straightened photo: one cut for all of it, let go of after", async () => {
-    const done = hook.adaptFrameColors(() => [line(), line({ y: 1.1, text: "LENS" })], canvas({ mode: "blur" }));
+    const done = adapt(() => [line(), line({ y: 1.1, text: "LENS" })], canvas({ mode: "blur" }));
     await graded();
     await done;
     expect(cuts.map(({ asked }) => asked)).toEqual([[BASE, CROP, 7]]);
@@ -173,7 +180,7 @@ describe("text that would not read on the background", () => {
     grey = light * 255;
     await show({ normalizedCrop: null });
     const atTheSide = line({ text: "CANON EOS R6 MARK II 24-105mm", x: 0.153, fillColor: "#f4f4f4" });
-    const done = hook.adaptFrameColors(() => [atTheSide], { pad: { bottom: 0.16 }, bg: { mode: "blur" } });
+    const done = adapt(() => [atTheSide], { pad: { bottom: 0.16 }, bg: { mode: "blur" } });
     await graded();
     expect((await done)?.[0].fillColor).toBe(color);
     expect(samples.map(({ at: [x] }) => x)).toEqual([0]);
@@ -186,7 +193,7 @@ describe("text that would not read on the background", () => {
     const tall = { aspect: "9:16", pad: PAD };
     const halfGrey = line({ fillColor: "#7a7a7a" });
     const adapted = async (bg) => {
-      const done = hook.adaptFrameColors(() => [halfGrey], { ...tall, bg });
+      const done = adapt(() => [halfGrey], { ...tall, bg });
       await graded();
       return (await done)?.[0].fillColor;
     };
@@ -198,7 +205,7 @@ describe("text that would not read on the background", () => {
 
   it("on the photo's colours, is judged by them, by height, and cuts nothing", async () => {
     colors = { top: "#f0f0f0", bottom: "#101010" };
-    const done = hook.adaptFrameColors(() => [line({ y: -0.04 }), line({ y: 1.1 })], canvas({ mode: "palette" }));
+    const done = adapt(() => [line({ y: -0.04 }), line({ y: 1.1 })], canvas({ mode: "palette" }));
     await graded();
     expect((await done).map((l) => l.fillColor)).toEqual(["#1a1a1a", "#f4f4f4"]);
     expect(cuts).toEqual([]);
@@ -206,13 +213,13 @@ describe("text that would not read on the background", () => {
 
   it("on a flat colour or a gradient, waits for nothing and looks at no photo", async () => {
     for (const bg of [{ color: "#000000" }, { mode: "gradient", gradient: { from: "#000000", to: "#111111" } }]) {
-      expect((await hook.adaptFrameColors(() => [line()], canvas(bg)))[0].fillColor).toBe("#f4f4f4");
+      expect((await adapt(() => [line()], canvas(bg)))[0].fillColor).toBe("#f4f4f4");
     }
     expect([waiting, cuts]).toEqual([[], []]);
   });
 
   it("comes to an end when the editor is closed meanwhile", async () => {
-    const done = hook.adaptFrameColors(() => [line()], canvas({ mode: "palette" }));
+    const done = adapt(() => [line()], canvas({ mode: "palette" }));
     colors = null;
     await graded();
     await expect(done).resolves.toBeNull();
@@ -290,6 +297,76 @@ it("a logo of the camera's is coloured by the photo under its LUT", async () => 
   expect(asked.at(-1)).toBe("#ffffff");
   expect(layers.map((l) => l.logoRef.color)).toEqual(["#ffffff"]);
   expect(cuts.map(({ width }) => width)).toEqual([0]);
+});
+
+describe("what is done to the layers while a logo is waited for", () => {
+  const BLACK = { color: "#000000" };
+  const logo = (patch = {}) => createStickerLayer(
+    { stickerPath: "data:old", naturalWidth: 400, naturalHeight: 100 },
+    { id: "logo", x: 0.75, y: 1.05, scale: 0.1, fromPreset: true, logoRef: { color: "#141414" }, ...patch },
+  );
+  const pasted = createDefaultLayer({ id: "pasted", text: "Pasted" });
+  const edit = (id, fields) => layers.map((layer) => (layer.id === id ? { ...layer, ...fields } : layer));
+  const without = (id) => layers.filter((layer) => layer.id !== id);
+  beforeEach(async () => {
+    cameraLogo();
+    props.editorStateRef.current = { canvas: { pad: PAD, bg: BLACK } };
+    await show();
+    layers = [line({ id: "camera" }), line({ id: "lens" }), logo()];
+  });
+
+  it("stays when they are recoloured: only the colours are changed, of those there are", async () => {
+    logos.meanwhile = () => {
+      layers = edit("camera", { text: "Edited", y: 1.1 });
+      layers = edit("logo", { scale: 0.2 });
+      layers = [...without("lens"), pasted];
+    };
+    const changes = await hook.adaptFrameColors(() => layers, canvas(BLACK));
+    const [camera, recoloured, ...rest] = changeLayers(layers, changes);
+    expect(camera).toEqual({ ...layers[0], text: "Edited", y: 1.1, fillColor: "#f4f4f4" });
+    expect(recoloured).toEqual({ ...layers[1], logoRef: { color: "#ffffff" }, stickerPath: "data:#ffffff", naturalWidth: 100, naturalHeight: 100 });
+    expect(rest).toEqual([pasted]);
+  });
+
+  it("stays when the camera's logo is another: it is put where that one is now", async () => {
+    logos.meanwhile = () => {
+      layers = edit("camera", { text: "Edited" });
+      layers = [...edit("logo", { x: 0.74, y: 1.12 }), pasted];
+    };
+    await act(() => hook.chooseCameraLogo(LOGO, "brand"));
+    expect(layers.map((l) => l.text ?? l.stickerPath)).toEqual(["Edited", "CAMERA", "data:#141414", "Pasted"]);
+    expect(layers[2]).toMatchObject({ x: 0.74, y: 1.12, naturalWidth: 100, sourceLabel: "Canon" });
+    expect(layers[3]).toBe(pasted);
+  });
+
+  it("stays when that one is deleted", async () => {
+    logos.meanwhile = () => { layers = without("logo"); };
+    await act(() => hook.chooseCameraLogo(LOGO, "brand"));
+    expect(layers.map(({ id }) => id)).toEqual(["camera", "lens"]);
+  });
+
+  it("stays when the camera has no logo now, whose place it leaves", async () => {
+    props.frameToolRef.current.brandLogoFor = async () => {
+      layers = [...layers, pasted];
+      return null;
+    };
+    let selected = new Set(["camera", "logo"]);
+    await show({ setSelectedIds: (next) => { selected = next(selected); } });
+    await act(() => hook.chooseCameraLogo(null, "brand"));
+    expect(layers.map(({ id }) => id)).toEqual(["camera", "lens", "pasted"]);
+    expect([...selected]).toEqual(["camera"]);
+  });
+
+  it("a logo keeps its end of the bar as the margins are by then", async () => {
+    const swapped = async () => {
+      layers = [logo({ x: 0.675 })]; // of the crop's 1500 px, 525 from the left
+      await act(() => hook.chooseCameraLogo(LOGO, "brand"));
+      return layers[0].x;
+    };
+    expect(await swapped()).toBeLessThan(0.67); // at the left of 1800: its left end stays
+    logos.meanwhile = () => { props.editorStateRef.current = { canvas: { pad: { ...PAD, left: 0.6 }, bg: BLACK } }; };
+    expect(await swapped()).toBeCloseTo(0.675, 9); // in the middle of 2550: its middle does
+  });
 });
 
 it.each([[20, "#f4f4f4"], [235, "#1a1a1a"]])("added text does not wait, and is coloured by what is seen, %i: %s", async (seen, color) => {
@@ -420,7 +497,7 @@ describe("what is placed while a change of the frame waits", () => {
 });
 
 it("goes by the picture and the crop there are once there is no more to wait for", async () => {
-  const done = hook.adaptFrameColors(() => [line()], canvas({ mode: "blur" }));
+  const done = adapt(() => [line()], canvas({ mode: "blur" }));
   const turned = { width: 2000, height: 3000 };
   await show({ transformedPreview: turned, normalizedCrop: null, freeAngle: 3 });
   await graded();

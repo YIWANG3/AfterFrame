@@ -291,6 +291,28 @@ describe("a run of layer edits", () => {
   });
 });
 
+describe("the layers of the current step", () => {
+  it("are its own, whatever is live by now", () => {
+    h.commitLayers([text("a")]);
+    const made = h.layers;
+    h.applyLayers(withLayer(made, "a", { x: 0.9 }));
+    expect(h.headLayers).toBe(made);
+    h.commitLayersCoalesced(withLayer(made, "a", { x: 0.8 }), "x");
+    expect(h.headLayers).toBe(made); // the run is no step yet
+    h.flushLayerCommit();
+    expect(h.headLayers).toBe(h.layers);
+    h.undo();
+    expect(h.headLayers).toBe(made);
+    h.undo();
+    expect(h.headLayers).toEqual([]);
+  });
+
+  it("are none where there is no step", () => {
+    h.end();
+    expect(h.headLayers).toBe(null);
+  });
+});
+
 describe("the depth's softness", () => {
   const behind = () => text("a", { zPosition: 0.4 });
 

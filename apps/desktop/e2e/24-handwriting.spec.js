@@ -1,15 +1,118 @@
 // AI handwriting sticker — full chain against the mock provider:
 // modal → run-text-image-job (sidecar renders text locally) → luminance matte
-// → colorize → sticker layer on the canvas. No network, no API keys.
+// → colorize → sticker layer on the canvas. No network, no API keys. Then its colour
+// picked again, which waits for the generation to be read: what is done to the layers
+// meanwhile stays.
 
 const path = require("node:path");
 const fs = require("node:fs");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, waitForEditor } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, expectSoundDocument } = require("./helpers/app");
 const { ensureFixture } = require("./fixtures/make-fixture");
 
 const state = (window) => window.evaluate(() => window.__afterframeTest.getState());
 const layerCount = (window) => window.evaluate(() => window.__afterframeTest.getLayerCount());
+const undo = (window) => window.evaluate(() => window.__afterframeTest.undo());
+const rendered = (window) => window.evaluate(() => window.__afterframeTest.waitForRender());
+
+const INK = "#f55b5b"; // one of the picker's presets; a sticker starts white
+
+// Through the modal, as a sticker of its own. A generation is read once and kept, so a
+// test that holds the reading needs a text no other test has. Returns the layer's id.
+async function addHandwriting(window, text) {
+  const before = (await state(window)).layers.map((l) => l.id);
+  await window.getByTitle("AI handwriting").click();
+  await window.getByTestId("handwriting-text-input").fill(text);
+  await window.getByTestId("handwriting-generate").click();
+  await expect(window.getByTestId("handwriting-candidate-0")).toBeVisible({ timeout: 30_000 });
+  await window.getByTestId("handwriting-add").click();
+  await expect.poll(() => layerCount(window)).toBe(before.length + 1);
+  const { layers } = await state(window);
+  const { id } = layers.find((l) => !before.includes(l.id));
+  await expect.poll(async () => (await state(window)).selectedIds).toEqual([id]);
+  return id;
+}
+
+// Holds the pictures the editor reads of a generation from now on, until released.
+// `delivered` counts those that were read and worked on by then: this listener is added
+// after the app's, whose promises are done before the next listener is called.
+async function holdGenerations(window) {
+  await window.evaluate(() => {
+    const own = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
+    const held = [];
+    const hold = { waiting: 0, delivered: 0 };
+    Object.defineProperty(HTMLImageElement.prototype, "src", {
+      ...own,
+      set(value) {
+        if (!String(value).includes("handwriting-cache")) return own.set.call(this, value);
+        held.push([this, value]);
+        hold.waiting = held.length;
+        return undefined;
+      },
+    });
+    hold.release = () => {
+      Object.defineProperty(HTMLImageElement.prototype, "src", own);
+      for (const [image, value] of held) {
+        image.addEventListener("load", () => { hold.delivered += 1; });
+        image.src = value;
+      }
+    };
+    window.__heldGenerations = hold;
+  });
+}
+const heldGenerations = (window) => window.evaluate(() => {
+  const { waiting, delivered } = window.__heldGenerations;
+  return { waiting, delivered };
+});
+async function releaseGenerations(window) {
+  await window.evaluate(() => window.__heldGenerations.release());
+  await expect.poll(async () => (await heldGenerations(window)).delivered).toBe(1);
+}
+
+async function pickInk(window) {
+  await window.locator('[data-editor-section="Fill"]').getByTitle("Edit color").click();
+  const picker = window.getByTestId("color-picker-popover");
+  await picker.getByTitle(INK, { exact: true }).click();
+  await window.keyboard.press("Escape"); // it can cover the layers
+  await expect(picker).toHaveCount(0);
+}
+
+// The colour of a sticker, off the picture that is seen: its most opaque pixel's.
+const inkOf = (window, id) => window.locator(`[data-editor-layer-wrapper="${id}"] img`).evaluate(async ({ src }) => {
+  const picture = new Image(); // the one on the page can be given another meanwhile
+  picture.src = src;
+  await picture.decode();
+  const canvas = document.createElement("canvas");
+  canvas.width = picture.naturalWidth;
+  canvas.height = picture.naturalHeight;
+  const context = canvas.getContext("2d");
+  context.drawImage(picture, 0, 0);
+  const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+  let at = 0;
+  for (let i = 0; i < data.length; i += 4) if (data[i + 3] > data[at + 3]) at = i;
+  const hex = (v) => v.toString(16).padStart(2, "0");
+  return `#${hex(data[at])}${hex(data[at + 1])}${hex(data[at + 2])}`;
+});
+
+const placeOf = async (window, id) => {
+  const { x, y } = (await state(window)).layers.find((l) => l.id === id);
+  return { x, y };
+};
+
+// Drags a layer by the middle of it, by a part of the output.
+async function dragLayer(window, id, dx, dy) {
+  await rendered(window);
+  const { displayLayers, outputRect } = await state(window);
+  const box = await window.locator("[data-editor-viewport='true']").boundingBox();
+  const layer = displayLayers.find((l) => l.id === id);
+  const x = box.x + outputRect.x + layer.x * outputRect.width;
+  const y = box.y + outputRect.y + layer.y * outputRect.height;
+  await window.mouse.move(x, y);
+  await window.mouse.down();
+  await window.mouse.move(x + dx * outputRect.width, y + dy * outputRect.height, { steps: 12 });
+  await window.mouse.up();
+  await rendered(window);
+}
 
 test.describe("AI handwriting sticker (mock provider)", () => {
   let app, window, userDataDir;
@@ -29,7 +132,7 @@ test.describe("AI handwriting sticker (mock provider)", () => {
     );
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
     await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
-    await waitForEditor(window);
+    await waitForEditor(window, { preview: true });
     await window.evaluate(() => window.__afterframeTest.setTool("text"));
   });
   test.afterAll(async () => { await closeApp(app, userDataDir); });
@@ -61,5 +164,63 @@ test.describe("AI handwriting sticker (mock provider)", () => {
     expect(layer.handwriting?.provider).toBe("mock");
     expect(layer.naturalWidth).toBeGreaterThan(0);
     expect(layer.naturalHeight).toBeGreaterThan(0);
+  });
+
+  test("a layer moved while a new colour waits for the generation stays where it was put", async () => {
+    const note = await window.evaluate(() => window.__afterframeTest.addTextLayer("Note").id);
+    await dragLayer(window, note, -0.3, -0.3); // clear of the sticker, which comes in the middle
+    const sticker = await addHandwriting(window, "风起云涌");
+    const white = await inkOf(window, sticker);
+    const before = { place: await placeOf(window, note), step: (await state(window)).historyIndex };
+
+    await holdGenerations(window);
+    await pickInk(window);
+    await expect.poll(async () => (await heldGenerations(window)).waiting).toBe(1);
+    await dragLayer(window, note, 0.1, 0.05);
+    const moved = await placeOf(window, note);
+    expect(moved.x - before.place.x).toBeGreaterThan(0.05);
+    expect((await state(window)).historyIndex).toBe(before.step + 1);
+
+    await releaseGenerations(window);
+    await expect.poll(() => inkOf(window, sticker)).toBe(INK);
+    expect(await placeOf(window, note)).toEqual(moved);
+
+    // Two steps: one undo takes back the colour, the next the drag.
+    await expect.poll(async () => (await state(window)).historyIndex).toBe(before.step + 2);
+    await undo(window);
+    await expect.poll(() => inkOf(window, sticker)).toBe(white);
+    expect(await placeOf(window, note)).toEqual(moved);
+    await undo(window);
+    await expect.poll(() => placeOf(window, note)).toEqual(before.place);
+    expect(await inkOf(window, sticker)).toBe(white);
+    await expectSoundDocument(window);
+  });
+
+  test("a sticker deleted while a new colour waits for the generation stays deleted", async () => {
+    const sticker = await addHandwriting(window, "海阔天空");
+    const white = await inkOf(window, sticker);
+    const step = (await state(window)).historyIndex;
+
+    await holdGenerations(window);
+    await pickInk(window);
+    await expect.poll(async () => (await heldGenerations(window)).waiting).toBe(1);
+    const row = window.locator(`[data-layer-row="${sticker}"]`);
+    await row.hover();
+    await row.getByTitle("Delete layer", { exact: true }).click();
+    const ids = async () => (await state(window)).layers.map((l) => l.id);
+    await expect.poll(ids).not.toContain(sticker);
+
+    await releaseGenerations(window);
+    await rendered(window);
+    expect(await ids()).not.toContain(sticker);
+
+    // The deletion is the last step. A colour still waiting to become one would be
+    // ended by the undo, and undone in its place.
+    expect((await state(window)).historyIndex).toBe(step + 1);
+    await undo(window);
+    await expect.poll(ids).toContain(sticker);
+    expect((await state(window)).historyIndex).toBe(step);
+    expect(await inkOf(window, sticker)).toBe(white);
+    await expectSoundDocument(window);
   });
 });

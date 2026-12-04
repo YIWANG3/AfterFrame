@@ -19,22 +19,59 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-// Drags the layer's `type` handle ("move", "resize", "rotate") from `at`
-// through each point, and returns what it applied on the way.
-function dragLayer(layer, type, at, ...points) {
-  const applied = [];
-  const host = hookHost(TextCanvas, {
-    tool: "text", layers: [layer], selectedIds: new Set([layer.id]), imageRect,
-    onSelectionChange() {}, onLayersChange: ([next]) => applied.push(next), onLayersCommit: vi.fn(),
+function host(layers, onPatch) {
+  const canvas = hookHost(TextCanvas, {
+    tool: "text", layers, selectedIds: new Set([layers[0].id]), imageRect,
+    onSelectionChange() {}, onPatch, onLayersCommit: vi.fn(),
   });
-  const el = elementsOf(host.tree).find((e) => e.props.layer?.id === layer.id);
+  const { props } = elementsOf(canvas.tree).find((e) => e.props.layer?.id === layers[0].id);
+  return { canvas, props };
+}
+
+// Drags the layer's `type` handle ("move", "resize", "rotate") from `at`
+// through each point, and returns what it changed on the way: id → fields.
+function dragPatches(layer, type, at, ...points) {
+  const patches = [];
+  const { canvas, props } = host([layer, { ...text, id: "other", x: 0.8 }], (patch) => patches.push(patch));
   const pointer = ([clientX, clientY]) => ({ clientX, clientY, stopPropagation() {}, preventDefault() {} });
-  el.props.onDragStart(pointer(at), type);
+  props.onDragStart(pointer(at), type);
   for (const point of points) listeners.pointermove(pointer(point));
   listeners.pointerup(pointer(points.at(-1) ?? at));
-  expect(host.props.onLayersCommit).toHaveBeenCalledTimes(1);
-  return applied;
+  expect(canvas.props.onLayersCommit).toHaveBeenCalledTimes(1);
+  return patches;
 }
+const dragLayer = (layer, ...drag) => dragPatches(layer, ...drag).map((patches) => ({ ...layer, ...patches[layer.id] }));
+
+describe("what a gesture changes", () => {
+  const [from, to] = [[700, 400], [900, 500]];
+
+  it("is where the dragged layer is, its angle or its size, and nothing else", () => {
+    expect(dragPatches(text, "move", from, to)).toEqual([{ t: { x: expect.closeTo(0.3 + 200 / 1920, 9), y: expect.closeTo(0.3 + 100 / 1080, 9) } }]);
+    expect(dragPatches(text, "rotate", from, to)).toEqual([{ t: { rotation: expect.any(Number) } }]);
+    expect(dragPatches(text, "resize", from, to)).toEqual([{ t: { fontSize: expect.any(Number) } }]);
+    expect(dragPatches(sticker, "resize", from, to)).toEqual([{ s: { scale: expect.any(Number) } }]);
+  });
+
+  it("is the text that was typed, as one step, and nothing where none was", () => {
+    const onPatch = vi.fn();
+    const { canvas, props } = host([text], onPatch);
+    props.onEditBlur(undefined);
+    expect([onPatch, canvas.props.onLayersCommit].map(({ mock }) => mock.calls.length)).toEqual([0, 0]);
+    props.onEditBlur("Kyoto");
+    expect(onPatch.mock.calls).toEqual([[{ t: { text: "Kyoto" } }]]);
+    expect(canvas.props.onLayersCommit).toHaveBeenCalledTimes(1);
+  });
+
+  // The inline editor is not rendered again: it ends with the handler it began with.
+  it("is the text alone, though the layer was changed while it was typed", () => {
+    const onPatch = vi.fn();
+    const { canvas, props } = host([text], onPatch);
+    props.onDoubleClick();
+    canvas.render({ layers: [{ ...text, fontSize: 123 }] });
+    props.onEditBlur("Kyoto");
+    expect(onPatch.mock.calls).toEqual([[{ t: { text: "Kyoto" } }]]);
+  });
+});
 
 describe("a press on a layer that goes nowhere", () => {
   it("does not round a resized text to a whole size", () => {

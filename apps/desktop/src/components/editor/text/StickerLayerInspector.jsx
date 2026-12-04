@@ -14,55 +14,41 @@ import { mergeHandwritingPatch } from "./textPanelLogic";
 // is re-editable after placement: merge the PaintRow patch into the stored
 // fill, re-colorize the memoized alpha, and swap the sticker's data URL.
 //
-// Color-picker drags fire per pointer event, and each run ends in a full-res
-// PNG encode (toDataURL) — so runs are serialized per layer with latest-wins
-// coalescing: while one encode is in flight, further patches just replace the
-// pending one. Encode rate becomes "as fast as encoding allows", not per event.
-const pendingHandwritingFill = new Map(); // layerId → { layer, patch, update }
+// The first time that has to read and matte the raw generation; a color-picker
+// drag fires per pointer event, and each run ends in a full-res PNG encode
+// (toDataURL). So there is one run per layer at a time, and what is picked
+// while it waits is merged into it.
+const pendingHandwritingFill = new Map(); // layerId → what is picked
 
-async function applyHandwritingFill(layer, patch, update) {
-  const id = layer.id;
-  if (pendingHandwritingFill.has(id)) {
-    const prev = pendingHandwritingFill.get(id);
-    prev.layer = layer;
-    prev.patch = mergeHandwritingPatch(prev.patch, patch);
-    prev.update = update;
-    return;
-  }
-  pendingHandwritingFill.set(id, { layer, patch, update });
+async function applyHandwritingFill({ id, handwriting: { rawPath } }, patch, update) {
+  const waiting = pendingHandwritingFill.get(id);
+  pendingHandwritingFill.set(id, mergeHandwritingPatch(waiting, patch));
+  if (waiting) return;
+  let alpha;
+  let picked;
   try {
-    while (pendingHandwritingFill.has(id)) {
-      const job = pendingHandwritingFill.get(id);
-      pendingHandwritingFill.set(id, { ...job, patch: null });
-      await runHandwritingFill(job.layer, job.patch, job.update);
-      // Nothing new arrived during the run → done; otherwise loop with it.
-      if (pendingHandwritingFill.get(id)?.patch == null) pendingHandwritingFill.delete(id);
-    }
+    alpha = await handwritingAlphaFromUrl(mediaUrlFor(rawPath));
   } finally {
+    picked = pendingHandwritingFill.get(id);
     pendingHandwritingFill.delete(id);
   }
+  // On the layer as it is by now, if it is there: what else was done meanwhile stays.
+  if (alpha) update(id, ({ handwriting }) => filledHandwriting(handwriting, alpha, picked), ["handwriting", "stickerPath"]);
 }
 
-async function runHandwritingFill(layer, patch, update) {
-  const prev = layer.handwriting?.fill || { mode: "solid", color: "#ffffff" };
+function filledHandwriting(handwriting, alpha, patch) {
+  const fill = { ...(handwriting?.fill || { mode: "solid", color: "#ffffff" }) };
   const g = patch.gradient || {};
-  const next = { ...prev };
-  if (patch.mode !== undefined) next.mode = patch.mode;
-  if (patch.color !== undefined) next.color = patch.color;
-  if (patch.opacity !== undefined) next.opacity = Math.round(patch.opacity * 100);
+  if (patch.mode !== undefined) fill.mode = patch.mode;
+  if (patch.color !== undefined) fill.color = patch.color;
+  if (patch.opacity !== undefined) fill.opacity = Math.round(patch.opacity * 100);
   for (const k of ["from", "fromOpacity", "to", "toOpacity", "angle"]) {
-    if (g[k] !== undefined) next[k] = g[k];
+    if (g[k] !== undefined) fill[k] = g[k];
   }
-  if (next.mode === "gradient" && next.from === undefined) {
-    Object.assign(next, { from: "#ffd76a", fromOpacity: 1, to: "#ff7a59", toOpacity: 1, angle: 90 });
+  if (fill.mode === "gradient" && fill.from === undefined) {
+    Object.assign(fill, { from: "#ffd76a", fromOpacity: 1, to: "#ff7a59", toOpacity: 1, angle: 90 });
   }
-  const alpha = await handwritingAlphaFromUrl(mediaUrlFor(layer.handwriting.rawPath));
-  if (!alpha) return;
-  const canvas = colorizeHandwriting(alpha, next);
-  update(layer.id, {
-    stickerPath: canvas.toDataURL("image/png"),
-    handwriting: { ...layer.handwriting, fill: next },
-  });
+  return { stickerPath: colorizeHandwriting(alpha, fill).toDataURL("image/png"), handwriting: { ...handwriting, fill } };
 }
 
 export default function StickerLayerInspector({ layer, update, hasSceneDepth }) {

@@ -197,12 +197,10 @@ export function PresetPreview({ preset }) {
   return <div className="flex h-7 items-center justify-center" style={{ ...style, ...bg }}>Aa</div>;
 }
 
-export function AlignBar({ layers, onLayersChange, allLayers }) {
+export function AlignBar({ layers, onPatch }) {
   const { t } = useTranslation("editor");
   const apply = (fn) => {
-    const updated = fn(layers);
-    const map = new Map(updated.map((l) => [l.id, l]));
-    onLayersChange(allLayers.map((l) => map.get(l.id) || l));
+    onPatch(Object.fromEntries(fn(layers).map(({ id, x, y }) => [id, { x, y }])));
   };
 
   const abtn = "flex h-6 w-6 items-center justify-center rounded text-muted2 transition-colors hover:bg-hover hover:text-text";

@@ -80,7 +80,7 @@ describe("a save asked for in the tick of an edit", () => {
     let args;
     act(() => {
       editor.record(EDIT);
-      editor.commitLayers(LAYERS);
+      editor.commitLayers(() => LAYERS);
       editor.setDepthFeather(0.2);
       args = editor.buildSaveArgs("/out/a.jpg");
       expect(editor.shown).toMatchObject({ quarterTurns: 0, layers: [], lut: null, depthFeather: 0.08 }); // not rendered yet
@@ -119,7 +119,7 @@ describe("a save asked for in the tick of an edit", () => {
     const before = structuredClone({ layers, normalizedCrop, canvasPad, lut });
     act(() => {
       editor.record({ ...BASE_STATE, lut: { ...LUT, strength: 1 } });
-      editor.commitLayers([]);
+      editor.commitLayers(() => []);
       editor.undo();
       editor.end();
     });
@@ -139,7 +139,7 @@ describe("a save asked for in the tick of an edit", () => {
 describe("what goes into the file", () => {
   it("is nothing but the photo, unedited", () => {
     expect(sameOutput(outputOf(editor.shown), UNEDITED)).toBe(true);
-    act(() => editor.commitLayers(LAYERS));
+    act(() => editor.commitLayers(() => LAYERS));
     expect(sameOutput(outputOf(editor.shown), UNEDITED)).toBe(false);
   });
 
@@ -150,12 +150,12 @@ describe("what goes into the file", () => {
   const splitWith = (patch) => () => editor.record({ ...BASE_STATE, split: { ...BASE_STATE.split, ...patch } });
   const BEHIND = [{ ...LAYERS[0], zPosition: 0.5 }];
   const both = [
-    ["a text", () => editor.commitLayers([LAYERS[0]])],
-    ["a sticker", () => editor.commitLayers([LAYERS[1]])],
-    ["a wash", () => editor.commitLayers([LAYERS[2]])],
-    ["a layer that is being dragged in", () => editor.applyLayers([LAYERS[0]])],
+    ["a text", () => editor.commitLayers(() => [LAYERS[0]])],
+    ["a sticker", () => editor.commitLayers(() => [LAYERS[1]])],
+    ["a wash", () => editor.commitLayers(() => [LAYERS[2]])],
+    ["a layer that is being dragged in", () => editor.applyLayers(() => [LAYERS[0]])],
     ["the softness of a layer behind the subject", () => {
-      editor.commitLayers(BEHIND);
+      editor.commitLayers(() => BEHIND);
       editor.setDepthFeather(0.3);
     }],
     ["a margin", canvasWith({ pad: { top: 0.1, right: 0, bottom: 0, left: 0 } })],
@@ -172,16 +172,16 @@ describe("what goes into the file", () => {
   const neither = [
     ["nothing", () => {}],
     ["a layer put in and taken out", () => {
-      editor.commitLayers(BEHIND);
-      editor.commitLayers([]);
+      editor.commitLayers(() => BEHIND);
+      editor.commitLayers(() => []);
     }],
     ["a layer behind the subject and a softness, all of it cleared", () => {
-      editor.commitLayers(BEHIND);
+      editor.commitLayers(() => BEHIND);
       editor.setDepthFeather(0.3);
       editor.clearLayers();
     }],
     ["a layer undone", () => {
-      editor.commitLayers(BEHIND);
+      editor.commitLayers(() => BEHIND);
       editor.undo();
     }],
     ["four quarter turns", turned({ quarterTurns: 1 }, { quarterTurns: 2 }, { quarterTurns: 3 }, { quarterTurns: 0 })],

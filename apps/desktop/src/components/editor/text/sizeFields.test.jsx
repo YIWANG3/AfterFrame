@@ -54,7 +54,7 @@ describe("a size past its field's usual range", () => {
 
   it("a font size", () => {
     const panel = (fontSize) => (
-      <TextPanel layers={[createDefaultLayer({ id: "t", fontSize })]} selectedIds={new Set(["t"])} onLayersChange={() => {}} onSelectionChange={() => {}} />
+      <TextPanel layers={[createDefaultLayer({ id: "t", fontSize })]} selectedIds={new Set(["t"])} onPatchCoalesced={() => {}} onSelectionChange={() => {}} />
     );
     expect(fields(panel(3000))[0]).toEqual([8, 3000, 3000]);
     expect(fields(panel(6.5))[0]).toEqual([6.5, 2000, 6.5]);
