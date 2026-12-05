@@ -6,9 +6,10 @@
 // not match yet is listed in KNOWN, with why.
 //
 // And what a layout is made with comes as it does for the user: widths are asked of the
-// DOM a few times and then not again, a camera logo that comes late is laid out once it
-// comes without being an edit, and the pixels under a frame's words are read off the GPU
-// in a worker, once for each change, once the edit is still.
+// DOM a few times and then not again, also while a font no text is in loads (the Frame
+// tool's previews load every frame font), a camera logo that comes late is laid out once
+// it comes without being an edit, and the pixels under a frame's words are read off the
+// GPU in a worker, once for each change, once the edit is still.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -67,6 +68,42 @@ const call = (name, ...args) => ctx.window.evaluate(([n, a]) => window.__afterfr
 const state = () => call("getState");
 const layoutOf = (id, options = {}) => call("layoutOfTemplate", id, options);
 const layoutEnv = () => call("getLayoutEnv");
+
+// A template laid out while a font no text is in loads, as when the Frame tool's previews
+// load every frame font. A new face each time (one of the page's font files under another
+// name), so that one loads every time; settle() waits for it (document.fonts.ready).
+// → layoutOfTemplate's, and `during`: the face had loaded before the layout was done.
+const layoutOfWhileAFontLoads = (id) => ctx.window.evaluate(async (tid) => {
+  let done = false;
+  const laidOut = window.__afterframeTest.layoutOfTemplate(tid).then((out) => {
+    done = true;
+    return out;
+  });
+  let src = null;
+  for (const sheet of document.styleSheets) {
+    let rules;
+    try {
+      rules = [...sheet.cssRules];
+    } catch {
+      continue; // another origin's (Google's)
+    }
+    for (const rule of rules) {
+      const url = rule instanceof CSSFontFaceRule && rule.style.getPropertyValue("src").match(/url\(\s*(["']?)([^"')]+)\1\s*\)/)?.[2];
+      const at = url ? new URL(url, sheet.href ?? document.baseURI) : null;
+      if (at?.protocol === location.protocol) {
+        src = at.href;
+        break;
+      }
+    }
+    if (src) break;
+  }
+  if (!src) throw new Error("the page has no font file of its own");
+  const face = new FontFace("Not In Any Text", `url("${src}")`);
+  document.fonts.add(face);
+  await face.load();
+  const during = !done;
+  return { ...(await laidOut), during };
+}, id);
 
 async function rendered() {
   await call("waitForRender");
@@ -242,7 +279,10 @@ async function expectLaidOutAsToday(id, name = id) {
   const laid = await layoutOf(id, { ink: true });
   expect(laid.settled, "everything it needs came").toBe(true);
   expect(laid.measured, "widths asked of the DOM").toBeLessThanOrEqual(30);
-  expect((await layoutOf(id)).measured, "widths asked of the DOM a second time").toBe(0);
+  // Every width is known by then, and a font no text is in changes none of them.
+  const again = await layoutOfWhileAFontLoads(id);
+  expect(again.during, "a font loaded while it was laid out again").toBe(true);
+  expect(again.measured, "widths asked of the DOM a second time").toBe(0);
 
   const preview = await ctx.window.evaluate(() => window.__afterframeTest.getFrames("preview").s2);
   const { sampled } = await layoutEnv();
