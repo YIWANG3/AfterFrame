@@ -31,6 +31,7 @@ import {
   Map as MapIcon,
   Tag,
   FolderTree,
+  Trash2,
 } from "lucide-react";
 
 // Labels resolved at render via t(`toolbar.*`); these consts carry i18n keys.
@@ -226,6 +227,9 @@ export default function Toolbar({
   filterCount = 0,
   // Typing in the search box offers matching tags; picking one filters by it.
   onPickTag,
+  // While photos are selected: removes them, as ⌫ does (App.jsx's
+  // photo.delete), for a hand that stays on the mouse. Left out otherwise.
+  onDeleteSelected,
   activityJobs,
   lastFinishedJob,
   onCancelJob,
@@ -312,8 +316,8 @@ export default function Toolbar({
     <div className="app-toolbar relative z-50 flex h-11 items-center gap-1 bg-chrome px-2.5" data-search-open={compact && searchShown ? "true" : undefined}>
       {compact ? null : addMenu}
 
-      {compact && searchShown ? null : <div className="ml-2 mr-2 min-w-0 flex-1">
-        <div data-testid="gallery-title" className="truncate text-[13px] font-semibold tracking-[-0.01em] text-text">
+      {compact && searchShown ? null : <div className="ml-2 mr-2 flex min-w-0 flex-1 items-center">
+        <div data-testid="gallery-title" className="min-w-0 flex-1 truncate text-[13px] font-semibold tracking-[-0.01em] text-text">
           {titleTrail?.length > 1 ? titleTrail.map((step, index) => (
             index < titleTrail.length - 1 ? (
               <span key={step.id}>
@@ -330,6 +334,20 @@ export default function Toolbar({
             ) : <span key={step.id}>{step.name}</span>
           )) : title}
         </div>
+        {/* At the end of the title's room, which it takes from the title
+            alone: nothing else moves as it comes and goes with the selection.
+            (-mr-2 puts it the toolbar's gap from the next control.) */}
+        {onDeleteSelected ? (
+          <IconButton
+            data-testid="toolbar-delete"
+            aria-label={t("toolbar.delete")}
+            title={t("toolbar.delete")}
+            className="toolbar-title-action -mr-2 ml-1.5 shrink-0"
+            onClick={onDeleteSelected}
+          >
+            <Trash2 className="h-3.5 w-3.5 stroke-[1.8]" />
+          </IconButton>
+        ) : null}
       </div>}
 
       <div className="toolbar-thumbsize flex h-8 items-center gap-1.5 text-muted2">

@@ -208,12 +208,28 @@ test("a dropped folder has subfolders when it holds a folder that isn't hidden",
 
 // What left a synced folder is checked (docs/collections-and-folders-design.md
 // §5.6): the verify the watcher asks for, by paths or under a folder.
-function verifyRecorder(calls, newlyMissing = 1) {
+function verifyRecorder(calls, newlyMissing = 1, folded = 0) {
   return async (options) => {
     calls.push(options);
-    return { newly_missing: newlyMissing };
+    return { newly_missing: newlyMissing, folded };
   };
 }
+
+// #504: the deleted photo's copy, imported first, was folded into its record:
+// nothing is missing, but the copy left the grid.
+test("a deleted photo whose copy took its place tells the window too", async (t) => {
+  const calls = [];
+  const { api, watched, changed } = setup(t, { verifyMedia: verifyRecorder(calls, 0, 1) });
+  const photo = path.join(watched, "day 1", "moved.jpg");
+  fs.writeFileSync(photo, "jpeg");
+  await sleep(1000); // so FSEvents doesn't report the write once watching starts
+  api.start();
+  await sleep(300);
+  fs.rmSync(photo);
+  await waitFor(() => changed.length > 0);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(changed, [{ scope: "assets", reason: "watcher" }]);
+});
 
 test("a photo deleted from a synced folder is checked, and the window told", async (t) => {
   const calls = [];

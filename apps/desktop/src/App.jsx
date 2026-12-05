@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Menu } from "lucide-react";
 import { filterTitle, fileName } from "./utils/format";
+import { parentDir } from "./components/editor/pathParts";
 import { importTargets } from "./utils/importTargets";
 import { maybeNoticeRawPairs, RAW_PAIRS_CHANGED } from "./hooks/rawPairsNotice";
 
@@ -82,6 +83,9 @@ import { passOn } from "./utils/passOn";
 
 // Two columns on the narrowest phone, five on one held sideways.
 const COMPACT_THUMB_SIZE = 132;
+// Reveal in Finder on photos from more folders than this asks first: Finder
+// opens a window for each.
+const REVEAL_CONFIRM_FOLDERS = 10;
 
 function hasSelfDragMarkers() {
   return window.__mediaWorkspaceDraggingAssetIds != null
@@ -1194,10 +1198,33 @@ export default function App() {
     }
   }
 
-  function revealSelected() {
+  // Reveal in Finder (⌘↩, the right-click menu): the photos' files, every one
+  // selected (electron/revealFiles.js). Finder opens a window for each folder
+  // they are in, so past REVEAL_CONFIRM_FOLDERS it asks first: ⌘A then ⌘↩ in
+  // a library of many shoots would bury the screen in windows. One photo goes
+  // as it always has.
+  async function showInFinder(ids) {
     if (!api.can("fileSystem")) return;
-    const path = itemById.get(workspace.selectedAssetId)?.image_path;
-    if (path) void api.revealPath(path);
+    const paths = [...new Set((ids || []).map((id) => itemById.get(id)?.image_path).filter(Boolean))];
+    if (!paths.length) return;
+    if (paths.length === 1) {
+      void api.revealPath(paths[0]);
+      return;
+    }
+    const folders = new Set(paths.map(parentDir)).size;
+    if (folders > REVEAL_CONFIRM_FOLDERS && !(await confirm({
+      title: t("revealManyTitle", { folders }),
+      message: t("revealManyMsg", { folders }),
+      confirmLabel: t("revealManyConfirm"),
+      cancelLabel: t("cancel"),
+    }))) return;
+    void api.revealPaths(paths);
+  }
+
+  // ⌘↩ and Photo › Reveal in Finder: in the lightbox the photo on screen,
+  // else the selection.
+  function revealSelected() {
+    void showInFinder(shownTargetIds());
   }
 
   function compareSelected() {
@@ -1729,6 +1756,7 @@ export default function App() {
                 query={workspace.query}
                 setQuery={workspace.setQuery}
                 onFindByList={() => setFindListOpen(true)}
+                onDeleteSelected={selectedIds.length ? () => void deleteAssets(shownTargetIds()) : null}
                 onPickTag={(tag) => {
                   workspace.setQuery("");
                   workspace.setFilters(filtersWith(workspace.filters, "tag", tag));
@@ -1903,6 +1931,7 @@ export default function App() {
                   onCopyPath={(ids) => copyAssetField(ids, "path")}
                   onCopyName={(ids) => copyAssetField(ids, "name")}
                   onTransferFiles={transferAssets}
+                  onReveal={showInFinder}
                   onRefreshFromDisk={refreshAssetsFromDisk}
                   onEnsureThumbnails={ensureThumbnails}
                   importRunning={Boolean(workspace.importTask?.running)}

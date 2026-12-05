@@ -227,6 +227,7 @@ export const CORE_IPC_METHODS = [
   ["openSampleCatalog", "workspace:open-sample-catalog", 0],
   ["resetSampleCatalog", "workspace:reset-sample-catalog", 0],
   ["revealPath", "workspace:reveal", 1],
+  ["revealPaths", "workspace:reveal-paths", 1],
   ["copyText", "app:copy-text", 1],
   ["copyFiles", "app:copy-files", 1],
   ["getDevStaleness", "app:dev-staleness", 0],
