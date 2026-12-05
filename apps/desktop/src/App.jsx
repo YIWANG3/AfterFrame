@@ -123,7 +123,7 @@ export default function App() {
   workspaceRef.current = workspace;
   // Folders on disk: the tree the sidebar mirrors, asked again whenever the
   // library's counts change (an import, a relink, a removal).
-  const diskFolders = useDiskFolders({ workspaceRef, pushToast, refreshKey: workspace.summary });
+  const diskFolders = useDiskFolders({ workspaceRef, pushToast, refreshKey: workspace.summary, busy: Boolean(workspace.importTask?.running) });
   // Copy Files To… / Move Files To… on a collection or the photos selected. A
   // move changes paths, not counts, so the gallery and the folders on disk
   // are asked again here.

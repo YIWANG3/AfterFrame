@@ -4,11 +4,15 @@ paths, browsing one as a place, locating one that moved, and its Sync's
 scoped verify."""
 from __future__ import annotations
 
+import os
 import shutil
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from media_workspace import source_presence
 from media_workspace.catalog import ensure_catalog
 from media_workspace.db import connect, init_db, list_image_assets, set_catalog_path
 from media_workspace.db.browse import count_image_assets
@@ -141,6 +145,75 @@ class FoldersTest(unittest.TestCase):
         self.assertEqual(_volume_of("/Volumes/T7/Shoots/a.jpg"), ("/Volumes/T7", "T7"))
         self.assertEqual(_volume_of("/Users/me/Pictures/a.jpg"), ("/", ""))
         self.assertEqual(_volume_of("D:\\Shoots\\a.jpg"), ("D:\\", "D:"))
+
+    # ── whether a folder is there (B4 in docs/review/2026-12-05-前后台资源争用梳理.md) ──
+    def on_a_share(self, folders: int) -> str:
+        """`folders` folders of photos, moved (in the catalog) onto a network
+        share whose stats are faked by `share_stats`."""
+        for index in range(folders):
+            self.jpeg(f"Shoot {index:02d}/a.jpg", index)
+        resolve_image_batch(self.connection, [self.photos])
+        share = f"/Volumes/AFTestShare{os.getpid()}"
+        self.connection.execute(
+            "UPDATE assets SET canonical_path = ? || substr(canonical_path, ?)",
+            (share, len(str(self.photos)) + 1),
+        )
+        self.connection.commit()
+        self.addCleanup(source_presence.forget_stalls)
+        return share
+
+    def share_stats(self, share: str, seconds: float):
+        """Every stat of a path on `share` takes `seconds` and finds a folder."""
+        real_stat = os.stat
+
+        def stat(path, *args, **kwargs):
+            if str(path).startswith(share):
+                time.sleep(seconds)
+                return real_stat(self.root)
+            return real_stat(path, *args, **kwargs)
+
+        return mock.patch.object(source_presence.os, "stat", stat)
+
+    def test_folders_on_a_busy_share_are_asked_at_once_not_one_after_another(self) -> None:
+        share = self.on_a_share(12)
+
+        with self.share_stats(share, 0.3):
+            started = time.monotonic()
+            tree = self.tree()
+            elapsed = time.monotonic() - started
+
+        # One after another, that was 12 × 0.3 s and more.
+        self.assertLess(elapsed, 1.5)
+        self.assertEqual(len(tree), 12)
+        self.assertTrue(all(row["exists"] for row in tree.values()))
+
+    def test_a_share_that_does_not_answer_holds_the_list_up_for_the_budget_at_most(self) -> None:
+        share = self.on_a_share(3)
+        local = self.jpeg("Here/a.jpg", 99)
+        resolve_image_batch(self.connection, [local.parent])
+        gone = self.jpeg("Gone/a.jpg", 98)
+        resolve_image_batch(self.connection, [gone.parent])
+        shutil.rmtree(gone.parent)
+
+        with self.share_stats(share, 6.0):
+            started = time.monotonic()
+            tree = self.tree()
+            elapsed = time.monotonic() - started
+
+        self.assertLess(elapsed, source_presence.BUDGET_S + 1.5)
+        # Not known to be gone: not called Not found.
+        self.assertTrue(all(row["exists"] for path, row in tree.items() if path.startswith(share)))
+        # The folders on this Mac were answered all the same.
+        self.assertTrue(tree[str(local.parent)]["exists"])
+        self.assertFalse(tree[str(gone.parent)]["exists"])
+
+    def test_a_folder_on_a_drive_that_is_not_connected_is_not_there(self) -> None:
+        share = self.on_a_share(2)
+
+        tree = self.tree()
+
+        self.assertTrue(all(path.startswith(share) for path in tree))
+        self.assertFalse(any(row["exists"] for row in tree.values()))
 
     # ── a folder as a place ──
     def test_a_folder_shows_its_photos_with_or_without_the_ones_below(self) -> None:

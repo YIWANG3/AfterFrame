@@ -1,22 +1,29 @@
 // Folders on disk (docs/collections-and-folders-design.md §5): the tree the
 // sidebar's Folders section shows, and what a folder's menu does. The tree is
 // the sidecar's, derived from the photos' paths (db/folders.py); it is asked
-// again whenever the library may have changed (`refreshKey`). Nothing here
+// again whenever the library may have changed (`refreshKey`), one ask at a
+// time. While an import runs (`busy`) the library's counts change every few
+// seconds; the tree is asked at most every 30 s then, and once more when the
+// import ends (docs/review/2026-12-05-前后台资源争用梳理.md, B4). Nothing here
 // changes a folder on disk except Move to Trash, which goes through the same
 // path a photo's does.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import api from "../api";
 import { choose } from "../components/confirm";
 import { canHideLevel, folderName, hasChildren as folderHasChildren, isSynced, isWithin, withHiddenLevels } from "../components/diskFolderTree";
 import { topmostPaths } from "../components/diskFolderCards";
+import { createRefreshGate } from "./refreshGate";
 import { usePref } from "./usePref";
 import { folderBase } from "./workspaceLogic";
 
+// How often the tree is asked again while an import runs.
+export const BUSY_REFRESH_INTERVAL_MS = 30_000;
+
 const pathList = (value) => (Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : undefined);
 
-export default function useDiskFolders({ workspaceRef, pushToast, refreshKey }) {
+export default function useDiskFolders({ workspaceRef, pushToast, refreshKey, busy = false }) {
   const { t } = useTranslation("nav");
   const { t: tApp } = useTranslation("app");
   const [folders, setFolders] = useState([]);
@@ -40,8 +47,20 @@ export default function useDiskFolders({ workspaceRef, pushToast, refreshKey }) 
     setWatchedDirs(watched || []);
   }
 
+  // The asks that follow the library's changes. (An action below that
+  // changed the folders asks itself, at once.)
+  const gateRef = useRef(null);
+  const refreshForGate = useEffectEvent(() => refresh());
   useEffect(() => {
-    void refresh();
+    const gate = createRefreshGate({ run: () => refreshForGate(), intervalMs: BUSY_REFRESH_INTERVAL_MS });
+    gateRef.current = gate;
+    return () => gate.stop();
+  }, []);
+  useEffect(() => {
+    gateRef.current?.setBusy(busy);
+  }, [busy]);
+  useEffect(() => {
+    gateRef.current?.request();
   }, [refreshKey]);
 
   const fail = (error) => pushToast?.({ title: t("diskFolders.failed"), message: String(error?.message || error), tone: "error", ttl: 7000 });
