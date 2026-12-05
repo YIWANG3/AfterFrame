@@ -23,6 +23,11 @@ let root;
 let kept;
 let gone;
 let goneBytes;
+// The files' modification time, to the second: a file put back is put back
+// as it was. One put back changed (another time) is a changed original, and
+// the grid reads it again by itself when it checks its card (galleryRepair.js),
+// which marks it there whatever Verify does.
+const stamp = new Date(Math.floor(Date.now() / 1000 - 3600) * 1000);
 
 const w = () => ctx.window;
 const card = (file) => w().locator(`[data-gallery-item='true']${byImagePath(file)}`);
@@ -31,21 +36,25 @@ const verifyCard = () => w().getByTestId("job-dock-card").filter({ hasText: "Ver
 // (the Missing view checks the library afresh on its first page).
 const stored = (file) => w().evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 1000 }))
   .then((rows) => rows.find((row) => row.image_path === file)?.exists_on_disk);
-const verifyFiles = () => ctx.app.evaluate(({ Menu, BrowserWindow }) => {
-  const file = Menu.getApplicationMenu()?.items.find((item) => item.label === "File");
-  const item = file?.submenu?.items.find((entry) => entry.label === "Verify Files");
+const menu = (top, label) => ctx.app.evaluate(({ Menu, BrowserWindow }, [topLabel, itemLabel]) => {
+  const item = Menu.getApplicationMenu()?.items.find((entry) => entry.label === topLabel)
+    ?.submenu?.items.find((entry) => entry.label === itemLabel);
   if (!item) return false;
   const win = BrowserWindow.getAllWindows()[0];
   item.click(undefined, win, win?.webContents);
   return true;
-});
+}, [top, label]);
+const verifyFiles = () => menu("File", "Verify Files");
 
 test.beforeAll(async () => {
   test.setTimeout(120_000);
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-verify-")));
   kept = path.join(root, "Verify_kept.jpg");
   gone = path.join(root, "Verify_gone.jpg");
-  for (const file of [kept, gone]) await writeUniqueJpeg(file);
+  for (const file of [kept, gone]) {
+    await writeUniqueJpeg(file);
+    fs.utimesSync(file, stamp, stamp);
+  }
   ctx = await launchApp({ testName: "verify-job", env: { AFTERFRAME_E2E_VERIFY_CHUNK_DELAY_MS: "4000" } });
   await expect(galleryCards(w()).first()).toBeVisible({ timeout: 15_000 });
   await importThroughToolbar(ctx.app, w(), [kept, gone]);
@@ -93,7 +102,15 @@ test("Verify Files shows how far it is, leaves browsing alone, then says what is
 });
 
 test("cancelled, it changes nothing; run to the end, it finds the file back", async () => {
+  // Put back as it was, as a restore from a backup does.
   fs.writeFileSync(gone, goneBytes);
+  fs.utimesSync(gone, stamp, stamp);
+  // The grid sees it back (a refresh asks about the cards in view again)
+  // without writing anything: only Verify does.
+  await expect(card(gone).locator("[data-source-state='missing']")).toHaveCount(1);
+  expect(await menu("View", "Refresh")).toBe(true);
+  await expect(card(gone).locator("[data-source-state='missing']")).toHaveCount(0, { timeout: 15_000 });
+  expect(await stored(gone)).toBe(false);
   expect(await verifyFiles()).toBe(true);
   await expect(verifyCard()).toBeVisible({ timeout: 5_000 });
   await verifyCard().getByRole("button", { name: "Cancel" }).click();
