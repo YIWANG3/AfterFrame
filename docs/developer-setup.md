@@ -99,6 +99,23 @@ check)` runs `check` in CI's 1024×684 window and puts the window back after
 it, and `stageBox(window)` from `e2e/helpers/stage.js` gives the stage's box
 on the page and `clear`, the part of the viewport right of the panel; point
 at the photo through it rather than at fixed offsets from the viewport.
+A selection made through the editor's test API (`selectLayers`) comes from
+outside any event, so React draws it a task later and a key pressed at once
+can get there first (the dev build showed it in `150`). Wait for the row to
+show it, `aria-selected="true"` or `tabindex="0"` for the tree's Tab stop,
+before pressing a key.
+
+At `AFTERFRAME_E2E_WINDOW=1024x684` a few specs CI skips cannot pass locally:
+`17-watched-dirs` counts the cards of the virtualised gallery, which draws
+fewer of them in that window, and `23-map` and `60-map-cluster-covers` click
+the map button, which is hidden while the toolbar is under 640 px wide.
+`90-edit-survives-window-blur` fails while the Mac's screen is locked: the
+window's blur never reaches the page.
+
+`launchApp` drops `VITE_DEV_SERVER_URL`, so the specs always run against
+`dist/`. To run one against the Vite dev server (React StrictMode runs every
+effect twice on mount), pass it through in a local change to the launcher and
+leave that change out of the commit.
 
 ESLint has no suppression file any more (the last entry went in #54): every
 `no-unused-vars` and `react-hooks/exhaustive-deps` finding is a hard error
