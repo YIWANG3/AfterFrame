@@ -8,6 +8,7 @@ import os
 import sqlite3
 from pathlib import Path
 
+from ..source_presence import gone, probe, probe_all
 from .browse import count_image_assets
 from .locations import delete_asset_location
 from .resource_sets import get_resource_set_for_asset
@@ -25,8 +26,14 @@ def verify_assets(
     """Stat every asset's original file and reconcile assets.exists_on_disk.
 
     This is the explicit, full-library sweep behind the File ▸ Verify Files
-    menu action. Browsing reconciles the visible page lazily; this catches the
-    rest. Stat is cheap (microseconds/file), so we run it synchronously.
+    menu action (the grid only asks about the cards in view, read-only). The
+    files are asked in parallel, a chunk at a time within a time budget
+    (source_presence.probe_all): on a network share a stat is a round trip.
+
+    A file on a drive or share that isn't connected, or that didn't answer in
+    time, is neither present nor missing: its flag is left as it was, and it
+    is counted in `offline`. Only a file whose folder answered and that isn't
+    there is missing (#518).
 
     scope: 'all' | 'image' | 'raw'. `under`: only the files in that folder on
     disk and below (a folder's Sync, db/folders.py). `paths`: only the assets
@@ -35,7 +42,7 @@ def verify_assets(
     A missing record whose file was copied elsewhere and imported first (a
     move between disks) takes its copy's place (fold_copies): it is then
     present, not missing, and counted in `folded`.
-    Returns {checked, present, missing, newly_missing, recovered, folded}.
+    Returns {checked, present, missing, offline, newly_missing, recovered, folded}.
     """
     conditions: list[str] = []
     params: list[object] = []
@@ -52,7 +59,7 @@ def verify_assets(
         params.extend(clause_params)
     if paths is not None:
         if not paths:
-            return {"checked": 0, "present": 0, "missing": 0, "newly_missing": 0, "recovered": 0, "folded": 0}
+            return {"checked": 0, "present": 0, "missing": 0, "offline": 0, "newly_missing": 0, "recovered": 0, "folded": 0}
         conditions.append(f"canonical_path IN ({','.join('?' * len(paths))})")
         params.extend(paths)
     where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
@@ -62,12 +69,19 @@ def verify_assets(
         params,
     ).fetchall()
 
-    metrics = {"checked": 0, "present": 0, "missing": 0, "newly_missing": 0, "recovered": 0, "folded": 0}
+    metrics = {"checked": 0, "present": 0, "missing": 0, "offline": 0, "newly_missing": 0, "recovered": 0, "folded": 0}
     missing: list[str] = []
     was_missing: set[str] = set()
+    states = probe_all([str(row["canonical_path"]) for row in rows if row["canonical_path"]])
     for row in rows:
         metrics["checked"] += 1
-        present = os.path.exists(str(row["canonical_path"]))
+        path = str(row["canonical_path"] or "")
+        state = states.get(path, ("unknown", None))[0] if path else "missing"
+        if state not in ("present", "missing"):
+            # Not connected, or no answer in time: nothing is known of it.
+            metrics["offline"] += 1
+            continue
+        present = state == "present"
         flag = 1 if present else 0
         metrics["present" if present else "missing"] += 1
         if not present:
@@ -223,7 +237,9 @@ def claim_moved_original(
     here, not the exists_on_disk flag, which a watcher's delete event may not
     have set yet), and of several such records only the one with the same
     file name. A copy (old file still there) is not a move: it stays a new
-    record. Returns the claimed asset_id, or None."""
+    record. Nor is a file on a drive that isn't connected gone (#518): a NAS
+    photo whose share is down keeps its record when a copy of it is imported.
+    Returns the claimed asset_id, or None."""
     new_str = str(path)
     if connection.execute("SELECT 1 FROM asset_files WHERE path = ?", (new_str,)).fetchone():
         return None
@@ -237,13 +253,16 @@ def claim_moved_original(
     ).fetchall()
     if len(rows) > CLAIM_MAX_COPIES:
         return None
-    gone = [row for row in rows if not os.path.exists(str(row["canonical_path"]))]
-    if len(gone) > 1:
+    states = probe([str(row["canonical_path"]) for row in rows])
+    if any(states.get(str(row["canonical_path"]), ("unknown", None))[0] in ("offline", "unknown") for row in rows):
+        return None  # one of them may be the original, on a drive that isn't there now
+    moved = [row for row in rows if states[str(row["canonical_path"])][0] == "missing"]
+    if len(moved) > 1:
         name = os.path.basename(new_str).lower()
-        gone = [row for row in gone if os.path.basename(str(row["canonical_path"])).lower() == name]
-    if len(gone) != 1:
+        moved = [row for row in moved if os.path.basename(str(row["canonical_path"])).lower() == name]
+    if len(moved) != 1:
         return None
-    asset_id = str(gone[0]["asset_id"])
+    asset_id = str(moved[0]["asset_id"])
     outcome = relink_asset(connection, asset_id, path, commit=False)
     return asset_id if outcome["status"] == "relinked" else None
 
@@ -343,7 +362,8 @@ def _copy_imported_first(connection: sqlite3.Connection, asset_id: str) -> str |
     row = connection.execute(
         "SELECT asset_type, fingerprint, canonical_path, created_at FROM assets WHERE asset_id = ?", (asset_id,)
     ).fetchone()
-    if row is None or os.path.exists(str(row["canonical_path"])):
+    # Gone for sure: a record on a drive that isn't connected keeps its place (#518).
+    if row is None or str(row["canonical_path"]) not in gone([str(row["canonical_path"])]):
         return None
     others = connection.execute(
         "SELECT asset_id, canonical_path, created_at FROM assets WHERE fingerprint = ? AND asset_type = ? AND asset_id != ? LIMIT ?",
@@ -351,18 +371,22 @@ def _copy_imported_first(connection: sqlite3.Connection, asset_id: str) -> str |
     ).fetchall()
     if len(others) > CLAIM_MAX_COPIES:
         return None
-    present = [other for other in others if os.path.exists(str(other["canonical_path"]))]
+    states = probe([str(other["canonical_path"]) for other in others])
+    state_of = {str(other["asset_id"]): states.get(str(other["canonical_path"]), ("unknown", None))[0] for other in others}
+    if any(state in ("offline", "unknown") for state in state_of.values()):
+        return None  # which is the copy, and which the original, can't be told now
+    present = [other for other in others if state_of[str(other["asset_id"])] == "present"]
     if len(present) != 1 or not str(present[0]["created_at"]) > str(row["created_at"]):
         return None
     copy = present[0]
     # Other gone records of the same content could be its original as well:
     # the one with the copy's file name is, as an import claims; else none.
-    gone = [other for other in others if other is not copy]
-    if gone:
+    also_gone = [other for other in others if other is not copy]
+    if also_gone:
         name = os.path.basename(str(copy["canonical_path"])).lower()
         if os.path.basename(str(row["canonical_path"])).lower() != name:
             return None
-        if any(os.path.basename(str(other["canonical_path"])).lower() == name for other in gone):
+        if any(os.path.basename(str(other["canonical_path"])).lower() == name for other in also_gone):
             return None
     return str(copy["asset_id"])
 
@@ -562,17 +586,43 @@ def _catalog_root(connection: sqlite3.Connection) -> Path:
     return Path(str(connection.execute("PRAGMA database_list").fetchone()[2])).parent
 
 
-def _record_tombstone(connection: sqlite3.Connection, paths: list[str]) -> None:
+def _stored_stat(asset_row) -> dict[str, tuple[int, float]]:
+    """{original: (size, mtime)} as the catalog read them: what a tombstone
+    holds for a file that can't be stat'ed now."""
+    from datetime import datetime
+
+    path = str(asset_row["canonical_path"] or "")
+    try:
+        mtime = datetime.fromisoformat(str(asset_row["modified_time"])).timestamp()
+        size = int(asset_row["file_size"])
+    except (TypeError, ValueError):
+        return {}
+    return {path: (size, mtime)} if path else {}
+
+
+def _record_tombstone(
+    connection: sqlite3.Connection,
+    paths: list[str],
+    stored: dict[str, tuple[int, float]] | None = None,
+) -> None:
     """Remember files removed from the catalog while still on disk, so a watched
     directory's catch-up scan won't auto-re-import them. We only tombstone paths
     that still exist (a disk-delete trashes the file first, so its stat fails and
-    nothing is recorded — those rows would never be needed anyway)."""
+    nothing is recorded — those rows would never be needed anyway).
+
+    A file on a drive that isn't connected is still there as far as anyone
+    knows (#518): it is tombstoned with the size and time the catalog read
+    (`stored`), or the share's catch-up would bring it back when it returns."""
+    states = probe([path for path in paths if path])
     for path in paths:
         if not path:
             continue
-        try:
-            stat = os.stat(path)
-        except OSError:
+        state, stat = states.get(path, ("unknown", None))
+        if stat is not None:
+            size, mtime = int(stat.st_size), float(stat.st_mtime)
+        elif state in ("offline", "unknown") and stored and path in stored:
+            size, mtime = stored[path]
+        else:
             continue  # gone (e.g. disk-delete) → no suppression needed
         connection.execute(
             """
@@ -583,7 +633,7 @@ def _record_tombstone(connection: sqlite3.Connection, paths: list[str]) -> None:
                 mtime = excluded.mtime,
                 deleted_at = CURRENT_TIMESTAMP
             """,
-            (path, stat.st_size, stat.st_mtime),
+            (path, size, mtime),
         )
 
 
@@ -596,7 +646,7 @@ def delete_image_asset_from_catalog(
 ) -> dict[str, object]:
     asset_row = connection.execute(
         """
-        SELECT asset_id, asset_type, canonical_path
+        SELECT asset_id, asset_type, canonical_path, file_size, modified_time
         FROM assets
         WHERE asset_id = ?
         """,
@@ -615,7 +665,7 @@ def delete_image_asset_from_catalog(
     ).fetchall()
     tombstone_paths = {str(asset_row["canonical_path"] or "")}
     tombstone_paths.update(str(row["path"] or "") for row in file_rows)
-    _record_tombstone(connection, [p for p in tombstone_paths if p])
+    _record_tombstone(connection, [p for p in tombstone_paths if p], _stored_stat(asset_row))
 
     deleted_preview_paths: list[str] = []
     preview_rows = connection.execute(

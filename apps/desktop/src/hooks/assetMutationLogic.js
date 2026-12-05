@@ -64,3 +64,13 @@ export const descriptionPatch = (value) => (record) => {
 export function normalizeDescription(text) {
   return text === null ? null : String(text || "").trim();
 }
+
+// The photos a Delete from Disk took out of the catalog: the rows the sidecar
+// deleted. A photo left alone (its drive not connected, its file refused by the
+// Trash; electron/deleteFromDisk.js) stays in the loaded views. An answer
+// without rows (an older main process) took every photo asked for.
+export function deletedFromDisk(result, targetIds) {
+  if (!Array.isArray(result?.deleted)) return targetIds;
+  const deleted = new Set(result.deleted.map((row) => row?.asset_id).filter(Boolean));
+  return targetIds.filter((id) => deleted.has(id));
+}

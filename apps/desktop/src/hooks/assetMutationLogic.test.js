@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   FLAG_VALUES,
+  deletedFromDisk,
   descriptionFields,
   descriptionPatch,
   flagFields,
@@ -82,5 +83,17 @@ describe("description", () => {
     expect(normalizeDescription(null)).toBeNull();
     expect(normalizeDescription("  hi  ")).toBe("hi");
     expect(normalizeDescription(undefined)).toBe("");
+  });
+});
+
+describe("deletedFromDisk", () => {
+  it("names the photos the sidecar deleted; those left alone stay in the views", () => {
+    const result = { deleted: [{ asset_id: "a" }, { asset_id: "raw_of_a" }], offline: ["b"], failed: [] };
+    expect(deletedFromDisk(result, ["a", "b", "c"])).toEqual(["a"]);
+  });
+
+  it("takes every photo asked for from an answer without rows", () => {
+    expect(deletedFromDisk({ trashed: 2 }, ["a", "b"])).toEqual(["a", "b"]);
+    expect(deletedFromDisk(null, ["a"])).toEqual(["a"]);
   });
 });

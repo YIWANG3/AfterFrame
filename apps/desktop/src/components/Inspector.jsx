@@ -615,12 +615,14 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
           <h2 className="text-[13px] font-medium leading-tight text-text" data-testid="inspector-asset-title">{imageName || detail.stem}</h2>
 
           {missing ? (
-            <div data-testid="inspector-missing" className="mt-2.5 flex items-start gap-2 rounded-lg border border-[rgba(239,159,39,0.42)] bg-[rgba(120,70,8,0.18)] px-2.5 py-2">
+            <div data-testid="inspector-missing" data-source-state={detail.source_offline ? "offline" : "missing"} className="mt-2.5 flex items-start gap-2 rounded-lg border border-[rgba(239,159,39,0.42)] bg-[rgba(120,70,8,0.18)] px-2.5 py-2">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#EF9F27]" />
               <div className="min-w-0">
-                <div className="text-[12px] leading-tight text-[#FAC775]">{t("missing.banner")}</div>
+                {/* A drive or share that isn't connected: the file is likely
+                    still there, so not "moved or deleted" (#518). */}
+                <div className="text-[12px] leading-tight text-[#FAC775]">{t(detail.source_offline ? "missing.offlineBanner" : "missing.banner")}</div>
                 <div className="mt-0.5 text-[11px] leading-tight text-[#9a8f7a]">
-                  {t("missing.hint")}
+                  {t(detail.source_offline ? "missing.offlineHint" : "missing.hint")}
                 </div>
                 <button
                   type="button"

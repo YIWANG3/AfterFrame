@@ -1144,6 +1144,9 @@ export default function App() {
       if (choice === "trash") {
         const result = await workspaceRef.current.deleteImageAssetsFromDisk(assetIds, own.map((photo) => photo.path).filter(Boolean));
         failed = result?.failed?.length || 0;
+        // Photos on a drive that isn't connected stayed (the delete said so,
+        // #518): so does the folder that holds them.
+        if (result?.offline?.length) return false;
       }
       for (const id of rootIds) await workspaceRef.current.deleteCollection(id);
       if (failed) pushToast({ title: t("diskDeleteFailed", { count: failed }), tone: "error", ttl: 5000 });
@@ -1192,7 +1195,8 @@ export default function App() {
       const result = await workspaceRef.current.deleteImageAssetsFromDisk(ids, paths);
       if (result?.failed?.length) {
         pushToast({ title: t("diskDeleteFailed", { count: result.failed.length }), tone: "error", ttl: 5000 });
-      } else {
+      } else if (!result?.offline?.length) {
+        // (Photos whose drive isn't connected stayed; the delete said so.)
         pushToast({ title: t("rejected.trashed", { count: ids.length }), ttl: 4000 });
       }
     }

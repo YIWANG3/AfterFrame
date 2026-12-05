@@ -19,7 +19,7 @@ import { invalidateTags } from "../components/annotation/tagStore";
 import { scopeSelectsByFlag, scopeSelectsByRating, scopeSelectsByTag } from "./workspaceLogic";
 import {
   FLAG_VALUES, descriptionFields, descriptionPatch, flagFields, flagPatch, normalizeDescription,
-  patchList, patchRecord, ratingFields, ratingPatch, rollbackPatch, snapshotFields, uniqueIds,
+  deletedFromDisk, patchList, patchRecord, ratingFields, ratingPatch, rollbackPatch, snapshotFields, uniqueIds,
 } from "./assetMutationLogic";
 
 export default function useAssetMutations(bridgeRef) {
@@ -176,11 +176,24 @@ export default function useAssetMutations(bridgeRef) {
   // Delete from disk: trash the originals AND drop the catalog records. Main
   // trashes the files first, so no tombstone is written (a trashed file can't
   // reappear in a watched dir). Paths are resolved by the caller (it has them).
+  // A photo whose drive isn't connected is left alone, file and record, and
+  // so is one whose file the Trash refused (electron/deleteFromDisk.js): the
+  // loaded views keep those, and the first are named here (#518).
   async function deleteImageAssetsFromDisk(assetIds, paths) {
     const targetIds = uniqueIds(assetIds);
     if (!targetIds.length) return null;
     const result = await api.deleteImageAssetsFromDisk(targetIds, paths || []);
-    forgetDeleted(targetIds);
+    const offline = result?.offline || [];
+    forgetDeleted(deletedFromDisk(result, targetIds));
+    if (offline.length) {
+      const { t, pushToast } = bridgeRef.current;
+      pushToast?.({
+        title: t("diskDeleteOffline", { count: offline.length }),
+        message: t("diskDeleteOfflineMsg"),
+        tone: "error",
+        ttl: 7000,
+      });
+    }
     return result;
   }
 

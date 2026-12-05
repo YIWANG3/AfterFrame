@@ -3,6 +3,7 @@
 
 const { withCatalog } = require("./guard");
 const { removeFromLibrary } = require("../derivedFiles");
+const { deleteFromDisk } = require("../deleteFromDisk");
 const { transferFiles } = require("../fileTransfer");
 const { createRevealer } = require("../revealFiles");
 const { selectInExplorer } = require("../revealWindows");
@@ -256,32 +257,15 @@ function register({ ipcMain, shell, dialog, BrowserWindow, platform, nativeBin, 
     });
   });
 
-  // Delete from disk: move the originals to the OS trash (recoverable), THEN
-  // drop them from the catalog. Trashing first means the file is already gone
-  // when the sidecar delete runs, so no tombstone is written (none is needed —
-  // a trashed file can't reappear in a watched dir). Paths come from the
-  // renderer (it has image_path per asset); we still trash defensively.
-  ipcMain.handle("workspace:delete-image-assets-from-disk", async (_event, payload) => {
-    const ids = [...new Set((payload?.assetIds || []).filter(Boolean))];
-    if (!ids.length) return { deleted: [], trashed: 0, failed: [] };
-    // A merged RAW+JPG pair is one photo: its RAW goes to the trash with it.
-    const pairs = await commands.rawPairFiles(ids).catch(() => []);
-    const paths = [...new Set([...(payload?.paths || []), ...(pairs || []).map((pair) => pair.raw_path)].filter(Boolean))];
-    const failed = [];
-    let trashed = 0;
-    for (const p of paths) {
-      try {
-        if (fs.existsSync(p)) {
-          await shell.trashItem(p);
-          trashed += 1;
-        }
-      } catch (err) {
-        failed.push({ path: p, error: err?.message || String(err) });
-      }
-    }
-    const deleted = await commands.deleteImageAssets(ids);
-    return { deleted, trashed, failed };
-  });
+  // Delete from disk: the originals to the OS trash (recoverable), then the
+  // photos out of the catalog; never a photo whose drive isn't connected, nor
+  // one whose file the Trash refused (../deleteFromDisk.js).
+  ipcMain.handle("workspace:delete-image-assets-from-disk", async (_event, payload) => deleteFromDisk({
+    commands,
+    assetIds: payload?.assetIds,
+    paths: payload?.paths,
+    trashItem: (file) => shell.trashItem(file),
+  }));
 }
 
 module.exports = { register };
