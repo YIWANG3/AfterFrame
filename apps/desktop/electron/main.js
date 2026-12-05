@@ -387,8 +387,8 @@ settingsTransferIpc.register(host);
 appSettingsIpc.register(host);
 // macOS plays originals with AVPlayer — see ./ipc/nativeVideo.js.
 nativeVideoIpc.register(host);
-// Large JPEGs straight to the GPU — see ./ipc/largeImage.js.
-largeImageIpc.register(host);
+// Photos straight to the GPU in the lightbox — see ./ipc/largeImage.js.
+const largeImage = largeImageIpc.register(host);
 // Playback proxy + keyframe filmstrip — see ./ipc/video.js.
 videoIpc.register(host);
 // Dev only: tells the renderer when electron/, shared/, features/ or the
@@ -434,7 +434,12 @@ if (devServerUrl) {
 ipcMain.on("workspace:is-packaged", (event) => { event.returnValue = isPackaged; });
 // The preload is sandboxed and cannot require shared/ipcChannels.mjs itself;
 // it asks for the rows synchronously and builds its invoke bindings from them.
-ipcMain.on("app:ipc-methods", (event) => { event.returnValue = IPC_METHODS; });
+// A build without the GPU decoder leaves its methods out, so the lightbox
+// shows an <img> without asking for the GPU first (api.has).
+const OFFERED_IPC_METHODS = largeImage.available
+  ? IPC_METHODS
+  : IPC_METHODS.filter(([, channel]) => !largeImageIpc.CHANNELS.includes(channel));
+ipcMain.on("app:ipc-methods", (event) => { event.returnValue = OFFERED_IPC_METHODS; });
 
 ipcMain.handle("workspace:info", () => catalog.info());
 // The renderer owns the theme (dark / light / system). Mirror it into the

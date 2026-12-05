@@ -65,9 +65,9 @@ test("opening a big photo at the right end of a short filmstrip leaves the app w
     // The strip may be hidden until the pointer comes near; it is laid out
     // and centres its thumbnail all the same.
     await expect(window.locator("[data-lightbox-control='bottom'] [data-on='true']")).toHaveCount(1);
-    // The full-size layer has replaced the preview, and the strip's smooth
-    // scroll has had time to run.
-    await expect(viewport.locator("[data-lightbox-layer='detail']")).toHaveCSS("visibility", "visible", { timeout: 10_000 });
+    // The full-size layer (an <img>, or the GPU's canvas) has replaced the
+    // preview, and the strip's smooth scroll has had time to run.
+    await expect(viewport.locator("[data-lightbox-layer='detail'], [data-lightbox-layer='gpu']")).toHaveCSS("visibility", "visible", { timeout: 10_000 });
     await window.waitForTimeout(600);
 
     const seen = await window.evaluate(() => window.__pageScroll);

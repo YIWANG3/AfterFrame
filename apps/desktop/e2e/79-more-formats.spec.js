@@ -55,7 +55,9 @@ test.beforeAll(async () => {
   // its card says "No preview", and the lightbox's filmstrip must not draw
   // Chromium's broken-image glyph for it.
   fs.writeFileSync(path.join(importDir, "truncated.tif"), Buffer.concat([fs.readFileSync(path.join(importDir, "scantiff.tif")).subarray(0, 600), Buffer.alloc(4000, 0x5a)]));
-  ctx = await launchApp({ testName: "more-formats" });
+  // Originals through the JPEG render, as where the GPU can't draw them
+  // (Windows, Intel); a Mac with it draws a TIFF on the GPU (e2e/127).
+  ctx = await launchApp({ testName: "more-formats", lightboxGpu: false });
   await expect(galleryCards(ctx.window).first()).toBeVisible({ timeout: 15_000 });
 });
 

@@ -1,8 +1,8 @@
 import api from "../../api";
-import { isLargeJpeg } from "../../../shared/largeImages.mjs";
+import { drawableOnGpu } from "../../../shared/largeImages.mjs";
 
-// The page's end of electron/ipc/largeImage.js: a large JPEG as a VideoFrame
-// whose pixels are already on the GPU.
+// The page's end of electron/ipc/largeImage.js: a photo as a VideoFrame whose
+// pixels are already on the GPU.
 
 const FRAME_TIMEOUT_MS = 1500;
 
@@ -21,12 +21,14 @@ function listen() {
   });
 }
 
+// A build without the decoder (Intel, macOS 12, a dev run without
+// build:native) doesn't offer largeImageOpen.
 export function drawsOnGpu(item, filePath) {
   return api.platform === "darwin"
     && api.has("largeImageOpen")
     && typeof navigator !== "undefined" && Boolean(navigator.gpu)
     && item?.asset_type !== "raw" && item?.asset_type !== "video"
-    && isLargeJpeg(filePath, Number(item?.image_metadata?.width) || 0, Number(item?.image_metadata?.height) || 0);
+    && drawableOnGpu(filePath, item?.image_metadata?.width, item?.image_metadata?.height);
 }
 
 // promise: {frame, width, height, orientation} as the file stores the picture,

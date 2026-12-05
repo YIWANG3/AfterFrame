@@ -1,14 +1,16 @@
-// A large JPEG (20 MP and up) in the lightbox on Apple silicon: the original is
-// decoded natively and drawn on the GPU (electron/ipc/largeImage.js,
-// src/components/lightbox/), so it stays sharp while the view moves. It looks
-// like the <img> every other photo gets, in its colours and orientation too;
-// and whatever can't be drawn this way is that <img>.
+// A photo in the lightbox on Apple silicon, of any size and in any still format
+// ImageIO reads (JPEG, HEIC, PNG, TIFF, ...): the original is decoded natively
+// and drawn on the GPU (electron/ipc/largeImage.js, src/components/lightbox/),
+// so it stays sharp while the view moves. It looks like the <img> it would
+// otherwise be, in its colours and orientation too; and whatever can't be
+// drawn this way (transparency, an animation) is that <img>.
 //
 // What is on screen is compared with an <img> of the same file laid over the
 // same place, both captured off the window: a surface Chromium can't read draws
 // black without an error anywhere.
 
 const fs = require("node:fs");
+const { execFileSync } = require("node:child_process");
 const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
@@ -21,9 +23,11 @@ const ADDON = process.env.AFTERFRAME_E2E_EXECUTABLE
   : path.resolve(__dirname, "..", "native", "bin", "large-image.node");
 test.skip(process.platform !== "darwin" || !fs.existsSync(ADDON), "a build without the GPU layer");
 
-// [width, height]: past 20 MP, and not a size a 3:2 sensor has, so a picture
-// turned or stretched can't look right.
+// [width, height]: not a size a 3:2 sensor has, so a picture turned or
+// stretched can't look right. Past 20 MP, where the GPU drew only JPEGs until
+// 0.5.31, and well under it.
 const LARGE = [5600, 3760];
+const SMALL = [3400, 2300];
 
 // Four differently coloured corners, over detail one pixel fine. `tint` tells
 // the photos apart.
@@ -42,6 +46,10 @@ async function chart([width, height], tint) {
 
 let ctx, dir, gpu;
 const photos = {};
+// What an <img> of the original would show, where that isn't the file itself:
+// the <img> of a TIFF shows sips' JPEG of it, ten levels off the TIFF on this
+// chart. The GPU draws the TIFF, so it is compared with a lossless copy.
+const references = {};
 
 test.beforeAll(async () => {
   test.setTimeout(180_000);
@@ -55,9 +63,27 @@ test.beforeAll(async () => {
   await save("wide", LARGE, "#c040c0", { chromaSubsampling: "4:4:4" }, (image) => image.withIccProfile("p3"));
   await save("turned", LARGE, "#806020", { chromaSubsampling: "4:4:4" }, (image) => image.withMetadata({ orientation: 6 }));
   await save("progressive", LARGE, "#608040", { progressive: true });
-  await save("small", [4000, 3000], "#404080", {});
+  await save("small", SMALL, "#404080", { chromaSubsampling: "4:2:0" });
+  const other = async (name, ext, size, tint, encode) => {
+    photos[name] = path.join(dir, `${name}.${ext}`);
+    await (await encode(await chart(size, tint))).toFile(photos[name]);
+  };
+  await other("png", "png", [2400, 1640], "#a06060", (image) => image.png());
+  await other("tiff", "tif", SMALL, "#60a060", (image) => image.tiff({ compression: "lzw" }));
+  // HEIC through ImageIO, as a camera or a phone writes one.
+  await other("heic-source", "png", SMALL, "#6060a0", (image) => image.png());
+  photos.heic = path.join(dir, "heic.heic");
+  execFileSync("sips", ["-s", "format", "heic", photos["heic-source"], "--out", photos.heic], { stdio: "ignore" });
+  fs.rmSync(photos["heic-source"]);
+  delete photos["heic-source"];
+  // Transparent, and an animation: an <img> shows them as the GPU layer can't.
+  await other("transparent", "png", [1600, 1100], "#a0a060", async (image) => sharp(await image.png().toBuffer()).removeAlpha().ensureAlpha(0.6).png());
+  await other("gif", "gif", [1600, 1100], "#60a0a0", (image) => image.gif());
   ctx = await launchApp({ testName: "lightbox-gpu" });
   await importAndWait(ctx.mcpPort, { image_dirs: [dir] });
+  // After the import, so it isn't a photo of the library.
+  references.tiff = path.join(dir, "tiff-reference.png");
+  await sharp(photos.tiff).png().toFile(references.tiff);
   // A virtual machine may have no GPU for WebGPU: the photos are <img> there.
   gpu = await ctx.window.evaluate(async () => Boolean(await navigator.gpu?.requestAdapter()));
 });
@@ -103,6 +129,7 @@ function difference(a, b) {
 
 // How far what is on screen is from an <img> of the same photo in its place.
 async function differenceFromImg(name) {
+  const source = references[name] || photos[name];
   await ctx.window.mouse.move(2, 400);
   await ctx.window.waitForTimeout(400);   // the controls fade
   await frames();
@@ -118,7 +145,7 @@ async function differenceFromImg(name) {
     el.append(reference);
     for (const other of el.querySelectorAll("[data-lightbox-layer]")) other.dataset.was = other.style.visibility;
     for (const other of el.querySelectorAll("[data-lightbox-layer]")) other.style.visibility = "hidden";
-  }, `media://${photos[name].split("/").map(encodeURIComponent).join("/")}`);
+  }, `media://${source.split("/").map(encodeURIComponent).join("/")}`);
   await ctx.window.waitForTimeout(800);
   const reference = await capture();
   await viewport().evaluate((el) => {
@@ -136,12 +163,17 @@ async function expectOnGpu() {
 }
 
 for (const [name, what] of [
-  ["full", "4:4:4 colour"],
-  ["half", "4:2:0 colour"],
-  ["wide", "Display P3"],
-  ["turned", "turned by its EXIF orientation"],
+  ["full", "a JPEG past 20 MP, 4:4:4 colour"],
+  ["half", "a JPEG past 20 MP, 4:2:0 colour"],
+  ["wide", "a JPEG in Display P3"],
+  ["turned", "a JPEG turned by its EXIF orientation"],
+  ["small", "a JPEG under 20 MP"],
+  ["progressive", "a progressive JPEG"],
+  ["heic", "HEIC"],
+  ["png", "PNG"],
+  ["tiff", "TIFF"],
 ]) {
-  test(`a large JPEG is drawn on the GPU as an <img> would show it: ${what}`, async () => {
+  test(`a photo is drawn on the GPU as an <img> would show it: ${what}`, async () => {
     await open(name);
     await expectOnGpu();
     // Shown small both sharpen differently; the colours and the layout are what count.
@@ -155,9 +187,8 @@ for (const [name, what] of [
   });
 }
 
-test("zooming, it is sharp from the first frame and never gives way to the preview", async () => {
-  await open("full");
-  await expectOnGpu();
+// Counts the frames in which the GPU layer isn't showing; stop() → how many.
+async function watchGpuLayer() {
   await ctx.window.evaluate(() => {
     window.__hidden = 0;
     const watch = () => {
@@ -167,7 +198,14 @@ test("zooming, it is sharp from the first frame and never gives way to the previ
     };
     watch();
   });
-  const scale = () => layer("preview").evaluate((image) => Number(/scale\(([^)]+)\)/.exec(image.style.transform)?.[1] || 0));
+  return { stop: () => ctx.window.evaluate(() => { cancelAnimationFrame(window.__watch); return window.__hidden; }) };
+}
+const scale = () => layer("preview").evaluate((image) => Number(/scale\(([^)]+)\)/.exec(image.style.transform)?.[1] || 0));
+
+test("zooming, it is sharp from the first frame and never gives way to the preview", async () => {
+  await open("full");
+  await expectOnGpu();
+  const watching = await watchGpuLayer();
   const fitted = await scale();
   await viewport().dblclick({ position: { x: 500, y: 350 } });
   await expect.poll(scale).not.toBe(fitted);
@@ -186,7 +224,7 @@ test("zooming, it is sharp from the first frame and never gives way to the previ
   await ctx.window.mouse.up();
   await clickLightboxControl(ctx.window, ctx.window.getByTitle(/reset to fit/i));
   await expect.poll(scale).toBeCloseTo(fitted, 5);
-  expect(await ctx.window.evaluate(() => { cancelAnimationFrame(window.__watch); return window.__hidden; })).toBe(0);
+  expect(await watching.stop()).toBe(0);
   expect(await differenceFromImg("full")).toBeLessThan(5);
 
   // It keeps its place when the window and the details change its room.
@@ -203,6 +241,26 @@ test("zooming, it is sharp from the first frame and never gives way to the previ
   } finally {
     await interfaceScale(1);
   }
+});
+
+test("a photo under 20 MP, too, is sharp from the first frame of a zoom, at every step", async () => {
+  await open("small");
+  await expectOnGpu();
+  const watching = await watchGpuLayer();
+  for (const zoom of [
+    () => viewport().dblclick({ position: { x: 500, y: 350 } }),
+    () => viewport().dispatchEvent("wheel", { deltaY: -100, clientX: 500, clientY: 350 }),
+    () => viewport().dispatchEvent("wheel", { deltaY: 200, clientX: 400, clientY: 300 }),
+  ]) {
+    const before = await scale();
+    await zoom();
+    await expect.poll(scale).not.toBe(before);
+    await frames();
+    const first = await capture();
+    await ctx.window.waitForTimeout(500);
+    expect(difference(first, await capture())).toBeLessThan(2);
+  }
+  expect(await watching.stop()).toBe(0);
 });
 
 test("stepping through quickly shows the photo stopped at, and gives the others back", async () => {
@@ -222,14 +280,16 @@ test("stepping through quickly shows the photo stopped at, and gives the others 
   await expect.poll(live, { timeout: 10_000 }).toBe(0);
 });
 
-test("a smaller JPEG, and one the decoder refuses, are the <img> they always were", async () => {
-  await open("small");
+test("a transparent photo, which the decoder turns down, and an animation are the <img> they always were", async () => {
+  await open("transparent");
   await expect(layer("detail")).toHaveCSS("visibility", "visible", { timeout: 15_000 });
   await expect(layer("gpu")).toHaveCount(0);
   await close();
-  await open("progressive");
+  await open("gif");
   await expect(layer("detail")).toHaveCSS("visibility", "visible", { timeout: 15_000 });
   await expect(layer("gpu")).toHaveCount(0);
+  await close();
+  await expect.poll(live, { timeout: 10_000 }).toBe(0);
 });
 
 test("a photo outside the library is not opened", async () => {

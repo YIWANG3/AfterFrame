@@ -272,8 +272,9 @@ export default function Lightbox({
   const imageUrl = imagePath ? localFileUrl(imagePath, imageRevision) : null;
   const detailUrl = detailPath ? localFileUrl(detailPath, imageRevision) : null;
   const hasDetail = Boolean(detailPath && detailPath !== imagePath);
-  // A large JPEG's original is drawn on the GPU (Mac, Apple silicon); everything
-  // else, and one that can't be, is the detail <img>. Never both.
+  // A photo's original is drawn on the GPU where it can be (Mac, Apple silicon,
+  // a still picture the decoder takes); everything else, and one that turns
+  // out not to be, is the detail <img>. Never both.
   const gpuDetail = hasDetail && detailUrl !== gpuFailedUrl && drawsOnGpu(currentItem, detailPath);
   const canUseDetail = hasDetail && !gpuDetail;
   activeAssetIdRef.current = currentItem?.asset_id || null;

@@ -181,7 +181,7 @@ const E2E_WINDOW = (() => {
   return [Number(match[1]), Number(match[2])];
 })();
 
-async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = false, catalogFixture = "default", prepareCatalog, reuseUserDataDir, keepCatalog = false, peopleModel = "none", petModel = "none", env: extraEnv = {}, layersPanel = DEFAULT_LAYERS_PANEL } = {}) {
+async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = false, catalogFixture = "default", prepareCatalog, reuseUserDataDir, keepCatalog = false, peopleModel = "none", petModel = "none", lightboxGpu = true, env: extraEnv = {}, layersPanel = DEFAULT_LAYERS_PANEL } = {}) {
   if (layersPanel !== null && !LAYERS_PANEL_STATES.includes(layersPanel)) {
     throw new Error(`launchApp: layersPanel is "open", "collapsed" or null, not ${JSON.stringify(layersPanel)}`);
   }
@@ -217,6 +217,11 @@ async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = fal
   // Simulate packaged first-run (no default catalog) — exercises the
   // no-catalog welcome state, which dev's scratch catalog would otherwise hide.
   if (noCatalog) env.AFTERFRAME_NO_DEFAULT_CATALOG = "1";
+
+  // false: the lightbox as a build without the GPU decoder shows photos (Intel,
+  // macOS 12, Windows, and a Mac's fallback): the original is an <img>. On by
+  // default, so a spec sees what the user sees; e2e/127 is the GPU path's.
+  if (!lightboxGpu) env.AFTERFRAME_LARGE_IMAGE_ADDON = "none";
 
   // The bundled face model, independent of whether this checkout fetched it:
   // "none" (default) = a build without it, "stub" = an empty package that
