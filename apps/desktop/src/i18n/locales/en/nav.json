@@ -81,7 +81,8 @@
     "displayMode": "Layout",
     "withSubfolders": "Showing the collections inside too",
     "thisFolderOnly": "Showing this collection only",
-    "findList": "Find by List…"
+    "findList": "Find by List…",
+    "delete": "Remove from Library"
   },
   "discover": {
     "recentTitle": "Recently Added",
