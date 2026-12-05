@@ -203,7 +203,8 @@ test.describe("Catalog browse", () => {
     // Confirm removes exactly the selected asset.
     await galleryCards(window).first().click();
     await window.keyboard.press("Delete");
-    await window.getByRole("button", { name: "Remove" }).click();
+    // exact: the toolbar's "Remove from Library" (shown for the selection) is a button too.
+    await window.getByRole("button", { name: "Remove", exact: true }).click();
     await expect(galleryCards(window)).toHaveCount(13);
   });
 });

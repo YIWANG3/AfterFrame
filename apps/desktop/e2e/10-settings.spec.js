@@ -92,7 +92,8 @@ test("People tab without the bundled model offers choosing one", async () => {
 });
 
 test("Library tab renders catalog/cache groups + HD preview toggle", async () => {
-  await ctx.window.getByRole("button", { name: "Library" }).click();
+  // exact: the toolbar's "Remove from Library" (shown for the selection) is a button too.
+  await ctx.window.getByRole("button", { name: "Library", exact: true }).click();
   await expect(ctx.window.getByText("Current catalog", { exact: true })).toBeVisible();
   await expect(ctx.window.getByText("Current Catalog", { exact: true }).first()).toBeVisible();
   // Catalog contents reflect the seeded fixture: 13 images + 1 video = 14.

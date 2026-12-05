@@ -58,35 +58,54 @@ test.afterAll(async () => {
   if (root) fs.rmSync(root, { recursive: true, force: true });
 });
 
-// Where the toolbar's other controls are, left to right. (A narrow window
-// hides the size slider and the layout menu: null, both times.)
-async function controls() {
-  const at = async (locator) => (await locator.boundingBox())?.x ?? null;
-  return {
-    slider: await at(w().getByRole("slider", { name: "Thumbnail size" })),
-    layout: await at(w().getByTestId("display-mode-trigger")),
-    search: await at(w().getByPlaceholder("Search", { exact: true })),
-    filters: await at(w().getByTitle("Filters", { exact: true })),
-  };
+// Where the toolbar's other controls are, left to right. A narrower window
+// (CI's) hides the size slider and then the layout menu: null, both times.
+function controls() {
+  return w().evaluate(() => {
+    const x = (selector) => {
+      const el = document.querySelector(`.app-toolbar ${selector}`);
+      return el && el.getClientRects().length ? Math.round(el.getBoundingClientRect().x) : null;
+    };
+    return {
+      slider: x("input[type='range']"),
+      layout: x("[data-testid='display-mode-trigger']"),
+      search: x("[data-toolbar-search]"),
+      filters: x("button[title='Filters']"),
+    };
+  });
+}
+
+async function resize(width, height) {
+  await ctx.app.evaluate(({ BrowserWindow }, [wd, ht]) => BrowserWindow.getAllWindows()[0].setSize(wd, ht), [width, height]);
 }
 
 test("the button is there only while photos are selected, and the rest of the toolbar stays put", async () => {
-  await selectNone();
-  await expect(trash()).toHaveCount(0);
-  const before = await controls();
-  expect(before.search).not.toBeNull();
+  const [width, height] = await ctx.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
+  // As it opens, and narrow enough (the window's least width) that the size
+  // slider and the layout menu give way.
+  for (const narrow of [false, true]) {
+    if (narrow) {
+      await resize(400, height);
+      await expect.poll(async () => (await controls()).slider).toBeNull();
+    }
+    await selectNone();
+    await expect(trash()).toHaveCount(0);
+    const before = await controls();
+    expect(before.search).not.toBeNull();
 
-  await select(1);
-  await expect(trash()).toBeVisible();
-  await expect(trash()).toHaveAttribute("title", "Remove from Library");
-  await expect(trash()).toHaveAccessibleName("Remove from Library");
-  expect(await controls()).toEqual(before);
-  // It sits by the controls, not over them.
-  const button = await trash().boundingBox();
-  if (before.slider != null) expect(button.x + button.width).toBeLessThan(before.slider);
+    await select(1);
+    await expect(trash()).toBeVisible();
+    await expect(trash()).toHaveAttribute("title", "Remove from Library");
+    await expect(trash()).toHaveAccessibleName("Remove from Library");
+    expect(await controls()).toEqual(before);
+    // By the next control, not over it.
+    const button = await trash().boundingBox();
+    expect(button.x + button.width).toBeLessThan(before.slider ?? before.layout ?? before.search);
 
-  await selectNone();
-  await expect(trash()).toHaveCount(0);
+    await selectNone();
+    await expect(trash()).toHaveCount(0);
+  }
+  await resize(width, height);
 });
 
 test("a click asks what ⌫ asks; Cancel keeps the photos, Remove takes them out of the library and leaves their files", async () => {
