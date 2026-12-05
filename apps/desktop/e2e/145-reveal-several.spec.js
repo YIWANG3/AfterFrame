@@ -5,9 +5,12 @@
 // what it would reveal to AFTERFRAME_REVEAL_LOG and opens no window
 // (electron/revealFiles.js): the paths the renderer sent, and what main does
 // with them — on macOS one Finder call selecting them all (the file-drag
-// addon's reveal), on Windows one file per folder (showItemInFolder), and for
-// one photo showItemInFolder as before. Finder's side was checked by hand: a
-// window per folder, exactly those files selected in each.
+// addon's reveal), on Windows one Explorer call per folder with that folder's
+// files (electron/revealWindows.js), and for one photo showItemInFolder as
+// before. The file viewers' side was checked outside the specs: by hand in
+// Finder, and on a Windows runner's desktop by reading back every Explorer
+// window's selection; a window per folder, exactly those files selected in
+// each.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -43,23 +46,25 @@ async function revealBy(act) {
   return reveals()[before];
 }
 
-function firstPerFolder(files) {
+// The files by folder: [{ folder, files }], each sorted.
+function byFolder(files) {
   const { dirname } = process.platform === "win32" ? path.win32 : path.posix;
-  const byFolder = new Map();
-  for (const file of files) if (!byFolder.has(dirname(file))) byFolder.set(dirname(file), file);
-  return [...byFolder.values()];
+  const groups = new Map();
+  for (const file of files) groups.set(dirname(file), [...(groups.get(dirname(file)) || []), file]);
+  return [...groups].map(([folder, list]) => ({ folder, files: sorted(list) })).sort((a, b) => a.folder.localeCompare(b.folder));
 }
 
-// Every one of `files` reached main, which selects them all at once (macOS)
-// or shows the first of each folder (Windows).
+// Every one of `files` reached main, which selects them all: on macOS in one
+// Finder call, on Windows in one Explorer call per folder.
 function expectEvery(reveal, files) {
   expect(sorted(reveal.requested)).toEqual(sorted(files));
   expect(sorted(reveal.files)).toEqual(sorted(files));
+  expect(reveal.showItemInFolder).toBeUndefined();
   if (process.platform === "darwin") {
     expect(sorted(reveal.finder)).toEqual(sorted(files));
-    expect(reveal.showItemInFolder).toBeUndefined();
   } else {
-    expect(reveal.showItemInFolder).toEqual(firstPerFolder(reveal.files));
+    const groups = reveal.explorer.map(({ folder, files: list }) => ({ folder, files: sorted(list) }));
+    expect(groups.sort((a, b) => a.folder.localeCompare(b.folder))).toEqual(byFolder(files));
   }
 }
 
@@ -114,7 +119,7 @@ test("the whole library, from a few folders: every photo, no question", async ()
   const count = await cards().count();
   await expect(selected()).toHaveCount(count);
   const files = await selected().evaluateAll((els) => els.map((el) => el.getAttribute("data-image-path")));
-  expect(firstPerFolder(files).length, "the fixture's photos are in more than one folder").toBeGreaterThan(1);
+  expect(byFolder(files).length, "the fixture's photos are in more than one folder").toBeGreaterThan(1);
 
   expectEvery(await revealBy(() => ctx.window.keyboard.press("ControlOrMeta+Enter")), files);
   await expect(ctx.window.getByRole("dialog")).toHaveCount(0);
@@ -155,7 +160,7 @@ test("photos from more than ten folders ask first, since each opens a window", a
       await ctx.window.keyboard.press("ControlOrMeta+Enter");
       await ctx.window.getByRole("button", { name: "Show All", exact: true }).click();
     }), files);
-    expect(firstPerFolder(files)).toHaveLength(11);
+    expect(byFolder(files)).toHaveLength(11);
 
     await search.fill("");
   } finally {

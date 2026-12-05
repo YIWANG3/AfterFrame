@@ -5,6 +5,7 @@ const { withCatalog } = require("./guard");
 const { removeFromLibrary } = require("../derivedFiles");
 const { transferFiles } = require("../fileTransfer");
 const { createRevealer } = require("../revealFiles");
+const { selectInExplorer } = require("../revealWindows");
 
 function register({ ipcMain, shell, dialog, BrowserWindow, platform, nativeBin, commands, media: { addAllowedMediaDir }, catalog: { state: getCatalogState }, getUserDataPath, t }) {
   const fs = require("node:fs");
@@ -26,6 +27,7 @@ function register({ ipcMain, shell, dialog, BrowserWindow, platform, nativeBin, 
       }
       return fileDragAddon;
     },
+    selectInExplorer,
     log: process.env.AFTERFRAME_REVEAL_LOG, appendFile: fs.appendFileSync,
   });
   ipcMain.handle("workspace:reveal", (_event, targetPath) => reveal(targetPath ? [targetPath] : []));

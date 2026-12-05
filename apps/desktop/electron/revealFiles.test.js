@@ -2,13 +2,21 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { createRevealer, planReveal, firstPerFolder } = require("./revealFiles");
+const { createRevealer, planReveal, firstPerFolder, groupByFolder } = require("./revealFiles");
 
 const on = (files) => (file) => files.includes(file);
 
 test("firstPerFolder: the first file of each folder, in order; Windows paths by their own separator", () => {
   assert.deepEqual(firstPerFolder(["/a/1.jpg", "/b/1.jpg", "/a/2.jpg", "/c/1.jpg", "/b/2.jpg"], "darwin"), ["/a/1.jpg", "/b/1.jpg", "/c/1.jpg"]);
   assert.deepEqual(firstPerFolder(["C:\\a\\1.jpg", "C:\\a\\2.jpg", "D:\\a\\1.jpg"], "win32"), ["C:\\a\\1.jpg", "D:\\a\\1.jpg"]);
+});
+
+test("groupByFolder: each folder's files in the order given, folders in the order first seen", () => {
+  assert.deepEqual(groupByFolder(["C:\\a\\1.jpg", "D:\\b\\1.jpg", "C:\\a\\2.jpg"], "win32"), [
+    { folder: "C:\\a", files: ["C:\\a\\1.jpg", "C:\\a\\2.jpg"] },
+    { folder: "D:\\b", files: ["D:\\b\\1.jpg"] },
+  ]);
+  assert.deepEqual(groupByFolder(["/a/1.jpg", "/a/2.jpg"], "darwin"), [{ folder: "/a", files: ["/a/1.jpg", "/a/2.jpg"] }]);
 });
 
 test("planReveal: missing files and repeats are dropped; nothing left is null", () => {
@@ -20,72 +28,111 @@ test("planReveal: missing files and repeats are dropped; nothing left is null", 
 });
 
 test("planReveal: one file is showItemInFolder, whatever the platform", () => {
-  for (const [platform, selectsMany] of [["darwin", true], ["darwin", false], ["win32", false]]) {
+  for (const [platform, selectsMany] of [["darwin", true], ["darwin", false], ["win32", true], ["win32", false]]) {
     assert.deepEqual(planReveal(["/a/1.jpg"], { platform, selectsMany, exists: () => true }),
       { files: ["/a/1.jpg"], showItemInFolder: ["/a/1.jpg"] }, platform);
   }
 });
 
-test("planReveal: several without the Finder call are one showItemInFolder per folder", () => {
+test("planReveal: several on Windows are one Explorer call per folder, with that folder's files", () => {
+  const files = ["C:\\a\\1.jpg", "C:\\b\\1.jpg", "C:\\a\\2.jpg"];
+  assert.deepEqual(planReveal(files, { platform: "win32", selectsMany: true, exists: () => true }), {
+    files,
+    explorer: [{ folder: "C:\\a", files: ["C:\\a\\1.jpg", "C:\\a\\2.jpg"] }, { folder: "C:\\b", files: ["C:\\b\\1.jpg"] }],
+  });
+});
+
+test("planReveal: several that can't all be selected are one showItemInFolder per folder", () => {
   const files = ["C:\\a\\1.jpg", "C:\\a\\2.jpg", "C:\\b\\1.jpg"];
   assert.deepEqual(planReveal(files, { platform: "win32", selectsMany: false, exists: () => true }),
     { files, showItemInFolder: ["C:\\a\\1.jpg", "C:\\b\\1.jpg"] });
 });
 
-// The revealer with stand-ins for shell and the addon.
-function revealer({ platform = "darwin", addon, exists = () => true, log } = {}) {
-  const calls = { shown: [], finder: [], loads: 0, log: [] };
+// The revealer with stand-ins for shell, the addon and the Explorer call.
+// `explorer(groups)` answers what selectInExplorer would: the indices that
+// failed, or a rejection.
+function revealer({ platform = "darwin", addon, explorer, exists = () => true, log } = {}) {
+  const calls = { shown: [], finder: [], explorer: [], loads: 0, log: [] };
   const reveal = createRevealer({
     platform, exists, log,
     shell: { showItemInFolder: (file) => calls.shown.push(file) },
     loadAddon: () => { calls.loads += 1; return addon ? addon(calls) : null; },
+    selectInExplorer: explorer && (async (groups) => { calls.explorer.push(groups); return explorer(groups); }),
     appendFile: (file, text) => calls.log.push([file, JSON.parse(text)]),
   });
   return { calls, reveal };
 }
 
-test("macOS: several files go to Finder in one call; one file stays showItemInFolder", () => {
+test("macOS: several files go to Finder in one call; one file stays showItemInFolder", async () => {
   const { calls, reveal } = revealer({ addon: (c) => ({ reveal: ({ files }) => c.finder.push(files) }) });
-  assert.equal(reveal(["/a/1.jpg", "/b/1.jpg", "/a/2.jpg"]), true);
+  assert.equal(await reveal(["/a/1.jpg", "/b/1.jpg", "/a/2.jpg"]), true);
   assert.deepEqual(calls.finder, [["/a/1.jpg", "/b/1.jpg", "/a/2.jpg"]]);
   assert.deepEqual(calls.shown, []);
-  assert.equal(reveal(["/a/1.jpg"]), true);
+  assert.equal(await reveal(["/a/1.jpg"]), true);
   assert.deepEqual(calls.shown, ["/a/1.jpg"]);
   assert.equal(calls.finder.length, 1);
 });
 
-test("macOS: an addon without reveal (built before it), none, or one that throws: a file per folder", () => {
+test("macOS: an addon without reveal (built before it), none, or one that throws: a file per folder", async () => {
   for (const addon of [() => ({ start() {} }), undefined, () => ({ reveal() { throw new Error("no"); } })]) {
     const { calls, reveal } = revealer({ addon });
-    assert.equal(reveal(["/a/1.jpg", "/b/1.jpg", "/a/2.jpg"]), true);
+    assert.equal(await reveal(["/a/1.jpg", "/b/1.jpg", "/a/2.jpg"]), true);
     assert.deepEqual(calls.shown, ["/a/1.jpg", "/b/1.jpg"]);
   }
 });
 
-test("Windows never loads the addon: a file per folder", () => {
-  const { calls, reveal } = revealer({ platform: "win32", addon: (c) => ({ reveal: ({ files }) => c.finder.push(files) }) });
-  assert.equal(reveal(["C:\\a\\1.jpg", "C:\\a\\2.jpg", "C:\\b\\1.jpg"]), true);
+const winFiles = ["C:\\a\\1.jpg", "C:\\b\\1.jpg", "C:\\a\\2.jpg"];
+const winGroups = [{ folder: "C:\\a", files: ["C:\\a\\1.jpg", "C:\\a\\2.jpg"] }, { folder: "C:\\b", files: ["C:\\b\\1.jpg"] }];
+
+test("Windows: several files are one Explorer call per folder, never the addon; one file stays showItemInFolder", async () => {
+  const { calls, reveal } = revealer({ platform: "win32", explorer: () => [], addon: (c) => ({ reveal: ({ files }) => c.finder.push(files) }) });
+  assert.equal(await reveal(winFiles), true);
   assert.equal(calls.loads, 0);
   assert.deepEqual(calls.finder, []);
-  assert.deepEqual(calls.shown, ["C:\\a\\1.jpg", "C:\\b\\1.jpg"]);
+  assert.deepEqual(calls.explorer, [winGroups]);
+  assert.deepEqual(calls.shown, []);
+  assert.equal(await reveal(["C:\\a\\1.jpg"]), true);
+  assert.deepEqual(calls.shown, ["C:\\a\\1.jpg"]);
+  assert.equal(calls.explorer.length, 1);
 });
 
-test("nothing on disk: false, no window", () => {
-  const { calls, reveal } = revealer({ exists: () => false, addon: (c) => ({ reveal: ({ files }) => c.finder.push(files) }) });
-  assert.equal(reveal(["/a/1.jpg", "/a/2.jpg"]), false);
-  assert.equal(reveal([]), false);
-  assert.deepEqual([calls.shown, calls.finder], [[], []]);
+test("Windows: a folder Explorer refused shows its first file; the others stay as selected", async () => {
+  const { calls, reveal } = revealer({ platform: "win32", explorer: () => [1] });
+  assert.equal(await reveal(winFiles), true);
+  assert.deepEqual(calls.shown, ["C:\\b\\1.jpg"]);
 });
 
-test("the e2e log records what was asked and what would be done, and opens nothing", () => {
+test("Windows: PowerShell failing, or no Explorer call at all: a file per folder", async () => {
+  for (const explorer of [() => { throw new Error("powershell.exe exited 1"); }, undefined]) {
+    const { calls, reveal } = revealer({ platform: "win32", explorer });
+    assert.equal(await reveal(winFiles), true);
+    assert.deepEqual(calls.shown, ["C:\\a\\1.jpg", "C:\\b\\1.jpg"]);
+  }
+});
+
+test("nothing on disk: false, no window", async () => {
+  for (const platform of ["darwin", "win32"]) {
+    const { calls, reveal } = revealer({ platform, exists: () => false, explorer: () => [], addon: (c) => ({ reveal: ({ files }) => c.finder.push(files) }) });
+    assert.equal(await reveal(["/a/1.jpg", "/a/2.jpg"]), false);
+    assert.equal(await reveal([]), false);
+    assert.deepEqual([calls.shown, calls.finder, calls.explorer], [[], [], []]);
+  }
+});
+
+test("the e2e log records what was asked and what would be done, and opens nothing", async () => {
   const { calls, reveal } = revealer({ log: "/tmp/reveal.log", exists: on(["/a/1.jpg", "/a/2.jpg"]), addon: (c) => ({ reveal: ({ files }) => c.finder.push(files) }) });
-  assert.equal(reveal(["/a/1.jpg", "/a/2.jpg", "/gone.jpg"]), true);
-  assert.equal(reveal(["/gone.jpg"]), false);
+  assert.equal(await reveal(["/a/1.jpg", "/a/2.jpg", "/gone.jpg"]), true);
+  assert.equal(await reveal(["/gone.jpg"]), false);
   assert.deepEqual([calls.shown, calls.finder], [[], []]);
   assert.deepEqual(calls.log, [
     ["/tmp/reveal.log", { requested: ["/a/1.jpg", "/a/2.jpg", "/gone.jpg"], files: ["/a/1.jpg", "/a/2.jpg"], finder: ["/a/1.jpg", "/a/2.jpg"] }],
     ["/tmp/reveal.log", { requested: ["/gone.jpg"] }],
   ]);
+
+  const win = revealer({ platform: "win32", log: "C:\\reveal.log", explorer: () => [] });
+  assert.equal(await win.reveal(winFiles), true);
+  assert.deepEqual([win.calls.shown, win.calls.explorer], [[], []]);
+  assert.deepEqual(win.calls.log, [["C:\\reveal.log", { requested: winFiles, files: winFiles, explorer: winGroups }]]);
 });
 
 // The built addon (npm run build:native) has the Finder call. Calling it with
