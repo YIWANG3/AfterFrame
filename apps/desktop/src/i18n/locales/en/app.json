@@ -133,6 +133,8 @@
   "importUnreadable_other": "Couldn't read {{count}} files",
   "importUnreadableMsg": "{{names}}. The rest were imported. If other apps can't open them either, renaming them or copying them again where they're stored usually fixes it.",
   "importUnreadableMore": "+{{count}} more",
+  "importSourceGone": "Couldn't import “{{name}}”",
+  "importSourceGoneMsg": "Its drive or network share isn't connected (or was disconnected), or the folder has moved. Connect it and import again; what's already imported stays.",
   "importSupportedFormats": "Supported formats",
   "openWithFailed": "Couldn't open in editor",
   "watchPromptTitle": "Keep this folder in sync?",

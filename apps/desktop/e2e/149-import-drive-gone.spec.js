@@ -1,0 +1,134 @@
+// An import whose drive isn't there fails and says which folder (#518). It
+// used to "succeed": a folder on a drive that wasn't connected imported as
+// an empty folder, without a word, and a drive that dropped while its folder
+// was walked left the rest out. The user connects the drive and imports
+// again, which takes up what the first one didn't.
+// The drive is a disk image mounted under /Volumes and ejected (hdiutil);
+// each file of an import is followed by a wait, so it can be ejected mid-way.
+
+const { test, expect } = require("@playwright/test");
+const { execFileSync } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { launchApp, closeApp, byImagePath, importThroughToolbar, galleryCards } = require("./helpers/app");
+const { writeUniqueJpeg } = require("./helpers/images");
+
+const FILE_DELAY_MS = 700;
+
+test.describe("an import whose drive isn't there", () => {
+  test.skip(process.platform !== "darwin", "mounts a disk image with hdiutil");
+  test.describe.configure({ mode: "serial" });
+  const ctx = {};
+  let root, image, volume, shoot, trip;
+
+  const w = () => ctx.window;
+  const card = (file) => w().locator(`[data-gallery-item='true']${byImagePath(file)}`);
+  const pathsIn = async (folder) => (await w().evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 1000 })))
+    .map((row) => row.image_path).filter((file) => file.startsWith(folder + path.sep)).sort();
+  const importStatus = () => w().evaluate(() => window.mediaWorkspace.getImportStatus());
+  const importEnded = () => expect.poll(async () => !!(await importStatus())?.running, { timeout: 60_000, intervals: [250] }).toBe(false);
+  // The next import to end after the one with this id, and how.
+  const nextImportEnds = (afterJobId) => expect.poll(async () => {
+    const status = await importStatus();
+    return status?.jobId && status.jobId !== afterJobId && !status.running ? status.status : null;
+  }, { timeout: 60_000, intervals: [250] });
+  const dismissToasts = async () => {
+    const buttons = w().locator("[data-testid='toast-card'] button[aria-label='Dismiss']");
+    while (await buttons.count()) await buttons.first().click();
+  };
+  const failedToast = (name) => w().getByText(`Couldn't import “${name}”`, { exact: true });
+  const runImportPipeline = () => ctx.app.evaluate(({ Menu, BrowserWindow }) => {
+    const find = (items) => {
+      for (const item of items || []) {
+        if (item.label === "Run Import Pipeline") return item;
+        const inner = find(item.submenu?.items);
+        if (inner) return inner;
+      }
+      return null;
+    };
+    const item = find(Menu.getApplicationMenu()?.items);
+    if (!item) return false;
+    const win = BrowserWindow.getAllWindows()[0];
+    item.click(undefined, win, win?.webContents);
+    return true;
+  });
+  const attach = () => {
+    const out = execFileSync("hdiutil", ["attach", image, "-nobrowse"], { encoding: "utf8" });
+    const mount = out.split("\n").map((line) => line.split("\t").pop().trim()).find((field) => field.startsWith("/Volumes/"));
+    if (!mount) throw new Error(`no mount point in: ${out}`);
+    return mount;
+  };
+  const detach = () => {
+    if (volume && fs.existsSync(volume)) execFileSync("hdiutil", ["detach", volume, "-force"], { stdio: "ignore" });
+  };
+
+  test.beforeAll(async () => {
+    test.setTimeout(150_000);
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-drive-gone-")));
+    image = path.join(root, "drive.dmg");
+    execFileSync("hdiutil", ["create", "-size", "24m", "-fs", "HFS+", "-volname", `AFE2EGONE${process.pid}${Date.now().toString(36)}`, image], { stdio: "ignore" });
+    volume = attach();
+    shoot = path.join(volume, "Shoot");
+    trip = path.join(volume, "Trip");
+    fs.mkdirSync(shoot);
+    fs.mkdirSync(path.join(trip, "Day 2"), { recursive: true });
+    for (const name of ["a", "b"]) await writeUniqueJpeg(path.join(shoot, `Shoot_${name}.jpg`));
+    for (const name of ["a", "b", "c", "d", "e"]) await writeUniqueJpeg(path.join(trip, `Trip_${name}.jpg`));
+    await writeUniqueJpeg(path.join(trip, "Day 2", "Trip_f.jpg"));
+
+    Object.assign(ctx, await launchApp({ testName: "import-drive-gone", env: { AFTERFRAME_E2E_IMPORT_FILE_DELAY_MS: String(FILE_DELAY_MS) } }));
+    await expect(galleryCards(w()).first()).toBeVisible({ timeout: 15_000 });
+    await importThroughToolbar(ctx.app, w(), [shoot]);
+    await expect(card(path.join(shoot, "Shoot_a.jpg"))).toBeVisible({ timeout: 30_000 });
+    await importEnded();
+  });
+
+  test.afterAll(async () => {
+    if (ctx.app) await closeApp(ctx.app, ctx.userDataDir);
+    detach();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  test("ejected part way: the import fails and says which folder isn't connected", async () => {
+    await importThroughToolbar(ctx.app, w(), [trip]);
+    // A file or two in, the drive goes.
+    await expect.poll(async () => Number((await importStatus())?.result?.current_phase?.result?.processed || 0), {
+      timeout: 30_000, intervals: [100],
+    }).toBeGreaterThanOrEqual(1);
+    detach();
+    expect(fs.existsSync(volume)).toBe(false);
+
+    await expect(failedToast("Trip")).toBeVisible({ timeout: 30_000 });
+    await expect(w().getByText(/^Its drive or network share isn't connected/)).toBeVisible();
+    const status = await importStatus();
+    expect(status).toMatchObject({ running: false, status: "failed", error: `import_source_unavailable: ${trip}` });
+    // Not the whole folder: the import didn't carry on as if it were done.
+    expect((await pathsIn(trip)).length).toBeLessThan(6);
+  });
+
+  test("not connected when it starts: Run Import Pipeline fails at once and changes nothing", async () => {
+    await dismissToasts();
+    const before = [...await pathsIn(shoot), ...await pathsIn(trip)];
+    const last = (await importStatus())?.jobId;
+    expect(await runImportPipeline()).toBe(true);
+    await nextImportEnds(last).toBe("failed");
+    // Named by the first of the drive's folders the import was given.
+    expect((await importStatus())?.error).toMatch(/^import_source_unavailable: \/Volumes\/.+\/(Shoot|Trip)$/);
+    await expect(w().getByText(/^Couldn't import “(Shoot|Trip)”$/)).toBeVisible({ timeout: 10_000 });
+    // Its photos are still in the library, as they were.
+    expect([...await pathsIn(shoot), ...await pathsIn(trip)]).toEqual(before);
+    expect(await pathsIn(shoot)).toHaveLength(2);
+  });
+
+  test("connected again: importing the folder again brings in the rest", async () => {
+    expect(attach()).toBe(volume);
+    const last = (await importStatus())?.jobId;
+    await importThroughToolbar(ctx.app, w(), [trip]);
+    await nextImportEnds(last).toBe("succeeded");
+    expect((await importStatus())?.imageDirs).toEqual([trip]);
+    await expect(card(path.join(trip, "Day 2", "Trip_f.jpg"))).toBeVisible({ timeout: 15_000 });
+    expect(await pathsIn(trip)).toHaveLength(6);
+    expect(await pathsIn(shoot)).toHaveLength(2);
+  });
+});

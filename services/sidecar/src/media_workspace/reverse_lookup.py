@@ -11,7 +11,7 @@ from pathlib import Path
 from sqlite3 import Row
 from typing import Any
 
-from . import exiftool, formats
+from . import exiftool, formats, source_presence
 from .config import Thresholds
 from .db import (
     get_registry,
@@ -671,6 +671,7 @@ def resolve_image_batch(
     persist_roots: bool = True,
     batch_callback=None,
     skip_unchanged: bool = False,
+    require_sources: bool = False,
 ) -> dict[str, Any]:
     """Index every media file under `image_dirs`. With `batch_callback`, the
     files are committed and handed on in batches as they are indexed
@@ -685,7 +686,14 @@ def resolve_image_batch(
     catalog holds (rematch_unchanged_image), so a RAW source added since
     binds it just as reading it would. RAWs and videos are not matched. The
     file still counts as already in the catalog, is paired as before, and
-    goes on with its batch, so a missing thumbnail is still repaired."""
+    goes on with its batch, so a missing thumbnail is still repaired.
+
+    A drive that goes while its folder is walked or read ends the import
+    with ImportSourceUnavailable (#518), whatever started it. With
+    `require_sources` (an import the user asked for), so does a folder or
+    file of `image_dirs` that isn't there when it starts, before anything
+    is indexed; an automatic import passes it over, as a watched folder on
+    a drive that isn't plugged in is no news."""
     thresholds = thresholds or Thresholds()
     counts: dict[str, int] = {
         "auto_bound": 0,
@@ -721,7 +729,15 @@ def resolve_image_batch(
     # One walk of each folder: the total is its length (counting first walked
     # it twice, a stat a file each time, which a network drive feels).
     skipped = new_skip_counts()
-    walks = [(image_dir, list(iter_image_files([image_dir.resolve()], skipped))) for image_dir in image_dirs]
+    # os.path.exists, not Path.exists: a dropped share answers "Socket is not
+    # connected", which Path.exists raises.
+    absent = [image_dir for image_dir in image_dirs if not os.path.exists(image_dir)]
+    if require_sources and absent:
+        raise ImportSourceUnavailable(absent[0])
+    walks = [
+        (image_dir, [] if image_dir in absent else list(iter_image_files([image_dir.resolve()], skipped, strict=True)))
+        for image_dir in image_dirs
+    ]
     total = sum(len(files) for _, files in walks)
     report_progress(progress_callback, phase="resolve_images", processed=0, total=total, status_counts=counts)
 
@@ -799,7 +815,7 @@ def resolve_image_batch(
             if decision is None:
                 try:
                     decision = _index_file(connection, path, kind, thresholds=thresholds, refresh=refresh)
-                except OSError:
+                except OSError as error:
                     # The folder lists it but it can't be read: no permission,
                     # gone since the walk, or a name a network drive lists
                     # and won't open (a decomposed "ã" over SMB). It is left
@@ -809,7 +825,7 @@ def resolve_image_batch(
                     # which os.path.exists answers False to, where
                     # Path.exists would raise an error of its own.
                     if not os.path.exists(image_dir):
-                        raise
+                        raise ImportSourceUnavailable(image_dir) from error
                     unreadable.append(str(path))
                     processed += 1
                     report_progress(progress_callback, phase="resolve_images", processed=processed, total=total, status_counts=counts)
@@ -1011,11 +1027,41 @@ def skip_summary(counts: Counter[str]) -> dict[str, Any]:
     return {"count": sum(counts.values()), "by_extension": dict(counts.most_common())}
 
 
-def iter_image_files(image_paths: list[Path], skipped: dict[str, Counter[str]] | None = None):
+class ImportSourceUnavailable(RuntimeError):
+    """A folder (or file) an import was given isn't there: the drive or
+    network share it is on isn't connected, or it was moved; or the drive
+    went while the import walked or read it. The import ends (#518): the
+    user connects the drive and imports again, which takes up what this one
+    didn't (an unchanged file isn't read again). It isn't left half done
+    and called a success, nor waited out. Its text is the code the app words
+    its message from, and the folder."""
+
+    CODE = "import_source_unavailable"
+
+    def __init__(self, path) -> None:
+        self.path = str(path)
+        super().__init__(f"{self.CODE}: {self.path}")
+
+
+def _drive_went(folder: Path, error: OSError) -> bool:
+    """Whether a listing under `folder` failed because its drive went: a
+    dropped network share answers "Socket is not connected" (or times out),
+    an unmounted drive takes the folder with it. Anything else (a subfolder
+    without permission, a name a share lists and won't open) is that
+    subfolder's own."""
+    return error.errno in source_presence.OFFLINE_ERRNOS or not os.path.exists(folder)
+
+
+def iter_image_files(image_paths: list[Path], skipped: dict[str, Counter[str]] | None = None, *, strict: bool = False):
     """The files an import of `image_paths` (folders or files) takes, in
     order. Hidden and system files are passed over silently; every other file
     outside the registry is counted in `skipped` (new_skip_counts()) when one
-    is given, so the import can say what it left out."""
+    is given, so the import can say what it left out.
+
+    With `strict` (an import), a folder whose drive goes while it is walked
+    ends the walk with ImportSourceUnavailable, where the rest of it was left
+    out and the import went on with what it had listed. A folder that can't
+    be listed for a reason of its own is passed over either way."""
     def take(path: Path) -> bool:
         if path.suffix.lower() in MEDIA_EXTENSIONS:
             return True
@@ -1032,26 +1078,29 @@ def iter_image_files(image_paths: list[Path], skipped: dict[str, Counter[str]] |
             if take(image_path):
                 yield image_path
             continue
-        for path in _files_under(image_path):
+        for path in _files_under(image_path, strict=strict):
             if not is_ignored_path(path) and take(path):
                 yield path
 
 
-def _files_under(folder: Path) -> list[Path]:
+def _files_under(folder: Path, *, strict: bool = False) -> list[Path]:
     """Every file under `folder`, sorted as `sorted(folder.rglob("*"))` would
     sort them, told apart from folders by the listing itself. Asking each
     path (rglob + is_file) cost a stat a file: on a network drive that is a
     round trip each, about 10 ms over SMB, so 22,000 photos spent four
     minutes at 0% before the import indexed one. Like rglob, a symlinked
     folder is not walked into, a symlinked file counts, and a folder that
-    can't be listed is passed over."""
+    can't be listed is passed over; with `strict`, not when its drive went
+    (iter_image_files)."""
     files: list[Path] = []
     pending = [folder]
     while pending:
         try:
             with os.scandir(pending.pop()) as entries:
                 listed = list(entries)
-        except OSError:
+        except OSError as error:
+            if strict and _drive_went(folder, error):
+                raise ImportSourceUnavailable(folder) from error
             continue
         for entry in listed:
             try:

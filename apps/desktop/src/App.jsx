@@ -79,6 +79,7 @@ import ManagerTabs from "./components/ManagerTabs";
 import { SmartCollectionsPage } from "./components/ManagerPages";
 import DiskFoldersManager from "./components/DiskFoldersManager";
 import { chatgptErrorMessage } from "./utils/chatgptError";
+import { unavailableImportSource } from "./utils/importFailure";
 import { passOn } from "./utils/passOn";
 
 // Two columns on the narrowest phone, five on one held sideways.
@@ -626,6 +627,16 @@ export default function App() {
       } else if (fin.status === "failed") {
         pushToast?.({ title: t("annotationFailed"), message: chatgptErrorMessage(t, fin.error) || t("jobFailed"), ttl: 7000, tone: "error" });
       }
+    } else if (fin.status === "failed" && fin.jobType === "import" && unavailableImportSource(fin.error)) {
+      // A folder of the import isn't there, or its drive went during it
+      // (#518): said in words, with what to do, not as the sidecar's error.
+      const folder = unavailableImportSource(fin.error);
+      pushToast?.({
+        title: t("importSourceGone", { name: fileName(folder) || folder }),
+        message: t("importSourceGoneMsg"),
+        ttl: 15_000,
+        tone: "error",
+      });
     } else if (fin.status === "failed" && fin.jobType !== "ai_repaint") {
       // Generic failure surfacing for the other job types (the editor handles
       // ai_repaint errors inline).
