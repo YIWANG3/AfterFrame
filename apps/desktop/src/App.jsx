@@ -1934,6 +1934,7 @@ export default function App() {
                   onReveal={showInFinder}
                   onRefreshFromDisk={refreshAssetsFromDisk}
                   onEnsureThumbnails={ensureThumbnails}
+                  onCheckSources={workspace.checkSources}
                   importRunning={Boolean(workspace.importTask?.running)}
                   onEdit={openEditor}
                   onOpenWith={handleOpenWith}

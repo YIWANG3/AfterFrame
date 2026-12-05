@@ -46,6 +46,23 @@ function compactAsset(row, port) {
   };
 }
 
+// Browse rows carry the catalog's stored presence: the sidecar no longer
+// stats each row (a network round trip each on a NAS). An agent reads a page
+// once, so ask about this page's originals before answering, as the grid asks
+// about the cards in view. "unknown" (no answer in time) keeps the row as is.
+async function withLiveSources(commands, rows) {
+  if (!rows?.length || typeof commands.checkSources !== "function") return rows;
+  const states = await commands.checkSources({ assetIds: rows.map((row) => row.asset_id) }).catch(() => null);
+  if (!states) return rows;
+  return rows.map((row) => {
+    const state = states[row.asset_id];
+    if (!state || state.image_path !== row.image_path) return row;
+    if (state.state === "present") return { ...row, exists_on_disk: true, source_changed: !!state.source_changed };
+    if (state.state === "missing" || state.state === "offline") return { ...row, exists_on_disk: false, source_changed: false };
+    return row;
+  });
+}
+
 // {lat, lng, km} → the bounds-mode bbox the sidecar's geo filter understands.
 function nearToBounds(near) {
   const lat = Number(near.lat);
@@ -133,4 +150,4 @@ const ANY_OF_ARG = {
     "E.g. (5 stars from Canon) or anything tagged 'night': any_of [{camera: 'Canon EOS R5', rating_min: 5}, {tag: 'night'}].",
 };
 
-module.exports = { thumbnailUrl, compactAsset, nearToBounds, facetFiltersFrom, smartRulesFrom, ONE_OR_MANY, EXCLUDE_ARG, ANY_OF_ARG };
+module.exports = { thumbnailUrl, compactAsset, withLiveSources, nearToBounds, facetFiltersFrom, smartRulesFrom, ONE_OR_MANY, EXCLUDE_ARG, ANY_OF_ARG };

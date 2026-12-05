@@ -520,6 +520,8 @@
     "noAssets": "此视图中没有素材",
     "missing": "缺失",
     "missingTip": "原文件已移动或删除",
+    "offline": "未连接",
+    "offlineTip": "这张照片所在的硬盘或网络共享没有连接",
     "rawPair": "JPG+RAW",
     "rawPairTip": "和同名 RAW 合并为一张",
     "hasPerson": "包含已检测到的人脸",

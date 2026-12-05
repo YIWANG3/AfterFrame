@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from media_workspace.catalog import ensure_catalog
-from media_workspace.cli import _live_source_state
+from media_workspace.cli import _source_changed
 from media_workspace.db import (
     connect,
     dedupe_preview_entries,
@@ -52,9 +52,10 @@ class DuplicateRawsTest(unittest.TestCase):
         set_catalog_path(self.connection, catalog.root)
 
     def _cards(self) -> dict[str, tuple[str, bool]]:
-        """file name -> (asset_id, source_changed), as the gallery gets them."""
+        """file name -> (asset_id, source_changed), as the gallery gets them
+        (check-sources, for the cards in view)."""
         rows = list_image_assets(self.connection, status="all")
-        cards = {Path(row["image_path"]).name: (row["asset_id"], _live_source_state(row)[1]) for row in rows}
+        cards = {Path(row["image_path"]).name: (row["asset_id"], _source_changed(row, os.stat(row["image_path"]))) for row in rows}
         self.assertEqual(len(rows), len(cards), "a photo shows up more than once")
         return cards
 

@@ -56,7 +56,8 @@ def asset_detail(
         return None
     asset_id = str(row["asset_id"])
     set_id = row["resource_set_id"]
-    # Read-only live stat (as browse does) — no write-back on this path.
+    # Read-only live stat of the one photo shown (browse leaves this to the
+    # grid's check-sources, for the cards in view) — no write-back here.
     present = os.path.exists(row["image_path"]) if row["image_path"] else True
     return {
         "asset_id": asset_id,

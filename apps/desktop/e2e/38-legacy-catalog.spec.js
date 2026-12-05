@@ -49,8 +49,12 @@ test("a schema-5 catalog opens, migrates to the current schema and keeps its ass
     image_path: "/legacy/images/sample.jpg",
     app_rating: 4,
     match_status: "unmatched",
-    exists_on_disk: false,
   });
+  // Missing on its card: browse rows carry the catalog's stored flag, and the
+  // grid asks check-sources about the cards in view (#520).
+  await expect(card.first().locator("[data-source-state='missing']")).toBeVisible({ timeout: 10_000 });
+  const live = await ctx.window.evaluate(() => window.mediaWorkspace.checkSources({ assetIds: ["export_legacy"] }));
+  expect(live.export_legacy).toMatchObject({ image_path: "/legacy/images/sample.jpg", state: "missing" });
 
   // The app holds the database open (WAL); read with a busy timeout so a
   // checkpoint in flight doesn't surface as "database is locked". (Not

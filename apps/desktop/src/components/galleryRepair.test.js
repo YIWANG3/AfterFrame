@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { addRepair, awaitingThumbnail, dropHealthyRepairs, staleSourceRepairs, thumbnailNeeds } from "./galleryRepair";
+import { addRepair, awaitingThumbnail, cardImagePath, dropHealthyRepairs, staleSourceRepairs, thumbnailNeeds } from "./galleryRepair";
 
 const raw = (assetId, path, sourceChanged) => ({
   asset_id: assetId,
@@ -71,6 +71,11 @@ describe("cards awaiting their thumbnail", () => {
     expect(awaitingThumbnail(card({ image_path: "/p/shot.png" }))).toBe(false);
   });
 
+  it("awaits the thumbnail of a JPEG on a NAS or an external drive instead of reading the original", () => {
+    expect(awaitingThumbnail(card({ image_path: "/Volumes/NAS/IMG_0001.JPG", source_local: false }))).toBe(true);
+    expect(awaitingThumbnail(card({ image_path: "/Volumes/NAS/IMG_0001.JPG", source_local: false, preview_path: "/c/p.jpg" }))).toBe(false);
+  });
+
   it("awaits nothing once the thumbnail is there, or when the file is gone", () => {
     expect(awaitingThumbnail(card({ asset_type: "raw", image_path: "/p/a.dng", preview_path: "/c/previews/a.jpg" }))).toBe(false);
     expect(awaitingThumbnail(card({ asset_type: "raw", image_path: "/p/a.dng", exists_on_disk: false }))).toBe(false);
@@ -93,5 +98,25 @@ describe("thumbnail needs", () => {
     for (const items of [[waiting, gone], [gone, waiting]]) {
       expect(thumbnailNeeds(items)).toEqual({ awaitingIds: ["shared"], settledIds: [] });
     }
+  });
+});
+
+describe("the file a card shows", () => {
+  const card = (fields = {}) => ({ asset_id: "a", asset_type: "image", image_path: "/p/IMG_0001.JPG", ...fields });
+
+  it("the thumbnail when there is one", () => {
+    expect(cardImagePath(card({ preview_path: "/c/previews/a.jpg", source_local: false }))).toBe("/c/previews/a.jpg");
+  });
+
+  it("the original of a file on the system disk while its thumbnail is on the way", () => {
+    expect(cardImagePath(card())).toBe("/p/IMG_0001.JPG");
+    expect(cardImagePath(card({ source_local: true }))).toBe("/p/IMG_0001.JPG");
+  });
+
+  it("never an original on a NAS or external drive, or one that is gone", () => {
+    expect(cardImagePath(card({ image_path: "/Volumes/NAS/IMG_0001.JPG", source_local: false }))).toBeNull();
+    expect(cardImagePath(card({ exists_on_disk: false }))).toBeNull();
+    expect(cardImagePath(card({ image_path: null }))).toBeNull();
+    expect(cardImagePath(null)).toBeNull();
   });
 });
