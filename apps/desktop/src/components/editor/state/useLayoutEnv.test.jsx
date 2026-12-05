@@ -53,6 +53,8 @@ vi.mock("./layoutEnv", async (original) => {
   return { ...real, createLayoutEnv: (options) => stores[stores.push(real.createLayoutEnv(options)) - 1] };
 });
 vi.mock("../textState", () => ({ measureTextWidthDOM: () => 10 }));
+// A text is in a font that has loaded when every face of the page has.
+vi.mock("../fontFaces", () => ({ fontLoaded: () => faces.every((face) => face.status === "loaded") }));
 vi.mock("../../../utils/nextTask", () => ({ nextTask: () => new Promise((resolve) => { setTimeout(resolve, 0); }) }));
 // The layout: what it was asked with, and what it asks of the env (`asks`).
 const layouts = vi.hoisted(() => ({ made: [], asks: null }));
@@ -271,22 +273,40 @@ describe("the version", () => {
     expect(versions()).toEqual([...settled, settled.at(-1) + 1, settled.at(-1) + 2]);
   });
 
-  it.each([["before", 0], ["after", 5]])("goes up once a font a text is in came, which the page tells of %s what waited for it, and every width is measured again; not for one that was there", async (_, says) => {
+  it.each([["before", 0], ["after", 5]])("goes up once a font a text is in came, which the page tells of %s what waited for it, and what was measured before it came is measured again; not for one that was there", async (_, says) => {
     page.says = says;
     const FONT = { fontPx: 20, weight: 400, italic: false, family: "Outfit", tracking: 0 };
-    layouts.asks = (laidWith) => laidWith.measure("Canon", FONT);
+    let words = "Canon";
+    layouts.asks = (laidWith) => laidWith.measure(words, FONT);
     const needs = (text) => ({ needs: { fonts: [{ type: "text", text, fontFamily: "Outfit" }] } });
     await show({ doc: docOf([TEXT], needs("Canon")) });
     await later();
     await later();
     const [version, measured] = [env.version, env.measured()];
+    // Measured in another font until its own has come, and then again.
     faces.push({ status: "unloaded" });
+    words = "Canon EOS";
     await show({ doc: docOf([TEXT], needs("Canon EOS")) });
     for (let i = 0; i < 4; i++) await later(says + 1);
-    expect([env.version, env.measured()]).toEqual([version + 1, measured + 1]);
+    expect([env.version, env.measured()]).toEqual([version + 1, measured + 2]);
     await show({ doc: docOf([TEXT], needs("Canon EOS R5")) });
     for (let i = 0; i < 4; i++) await later(says + 1);
-    expect([env.version, env.measured()]).toEqual([version + 1, measured + 1]);
+    expect([env.version, env.measured()]).toEqual([version + 1, measured + 2]);
+  });
+
+  // The Frame tool's previews load every frame font, whatever the frame is in.
+  it("goes up for a font that loaded that no text is in, and measures nothing again", async () => {
+    const FONT = { fontPx: 20, weight: 400, italic: false, family: "Outfit", tracking: 0 };
+    layouts.asks = (laidWith) => laidWith.measure("Canon", FONT);
+    await show({ doc: docOf([TEXT]) });
+    await later();
+    await later();
+    const [version, measured, made] = [env.version, env.measured(), layouts.made.length];
+    faces.push({ status: "loaded" });
+    await act(async () => fonts.listeners.forEach((listener) => listener()));
+    await later();
+    expect(layouts.made.length).toBeGreaterThan(made);
+    expect([env.version, env.measured()]).toEqual([version + 1, measured]);
   });
 
   it("goes up for a picture that came with a font the page told of already", async () => {

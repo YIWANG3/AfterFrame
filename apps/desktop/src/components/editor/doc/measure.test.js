@@ -85,6 +85,39 @@ describe("the width of a text", () => {
     expect(measure("Canon", FONT)).toBe(40);
   });
 
+  // Fonts load while the editor is open that no text is in (the Frame tool's previews load
+  // every frame font). A width measured in its own font is what it will be.
+  it("is kept when fonts load where it was measured in its own font, and asked again where it was not", () => {
+    const there = new Set(["Outfit 400"]);
+    const isLoaded = vi.fn((text, { family, weight }) => there.has(`${family} ${weight}`));
+    const onFonts = vi.fn();
+    const { dom, measure, forget } = measured({ isLoaded, onFonts });
+    const BOLD = { ...FONT, weight: 700 };
+    measure("Canon", FONT);
+    measure("Canon", BOLD); // in another font until Outfit 700 has come
+    expect(isLoaded).toHaveBeenCalledWith("Canon", { weight: 700, italic: false, family: "Outfit", tracking: 0 });
+    there.add("Outfit 700");
+    forget();
+    measure("Canon", FONT);
+    measure("Canon", BOLD);
+    expect(dom.mock.calls.map(([, font]) => font.weight)).toEqual([400, 700, 700]);
+    // Both in their own font now: another font that loads asks for neither, and who lays
+    // out is told all the same.
+    forget();
+    expect(measure("Canon", FONT)).toBeCloseTo(fake("Canon", FONT), 9);
+    expect(measure("Canon", BOLD)).toBeCloseTo(fake("Canon", BOLD), 9);
+    expect(dom).toHaveBeenCalledTimes(3);
+    expect(onFonts).toHaveBeenCalledTimes(2);
+  });
+
+  it("is asked again when fonts load where whether its font had loaded is not known", () => {
+    const { dom, measure, forget } = measured({ isLoaded: () => { throw new Error("no fonts here"); } });
+    measure("Canon", FONT);
+    forget();
+    measure("Canon", FONT);
+    expect(dom).toHaveBeenCalledTimes(2);
+  });
+
   it("is kept of so many texts, and right of any", () => {
     const { dom, measure } = measured();
     const texts = Array.from({ length: 3000 }, (_, i) => `line ${i}`);

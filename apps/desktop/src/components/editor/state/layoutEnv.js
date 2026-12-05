@@ -10,17 +10,20 @@ import { createMeasure } from "../doc/measure";
  * @param {object} options
  *   dom: (text, { fontPx, weight, italic, family, tracking }) → px, a width as the DOM
  *     has it (textState.measureTextWidthDOM)
+ *   isLoaded: (text, { weight, italic, family, tracking }) → whether the font of a text
+ *     has loaded (fontFaces.fontLoaded): a width measured in it is kept when fonts load
  * @returns {object}
  *   env: the env there is now, frozen
  *   envWith(parts): the env of these parts, all that is given besides `measure` and
  *     `version`; the one there is when none of them is another than before (samePart).
  *     It may be asked for while rendering: nobody is told of it
  *   touch(): what it gives would answer otherwise (a picture came, pixels were read)
- *   fontsLoaded(): fonts have, and every width is measured again
+ *   fontsLoaded(): fonts have, and every width measured before its font had is measured
+ *     again
  *   measured: how many widths were asked of the DOM so far
  *   subscribe(listener) → unsubscribe: called with the env after each touch
  */
-export function createLayoutEnv({ dom }) {
+export function createLayoutEnv({ dom, isLoaded = null }) {
   let parts = {};
   let version = 0;
   let measured = 0;
@@ -31,7 +34,7 @@ export function createLayoutEnv({ dom }) {
     return dom(text, font);
   };
   // Told of fonts by fontsLoaded() alone, so that nothing has to be let go of.
-  const { measure, forget } = createMeasure(counted, { onFonts: touch });
+  const { measure, forget } = createMeasure(counted, { onFonts: touch, isLoaded });
 
   let env = made();
   function made() {
