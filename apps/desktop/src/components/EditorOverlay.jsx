@@ -25,7 +25,7 @@ import { boardOf, photoOf } from "./editor/doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./editor/doc/components";
 import { applyTemplate as withTemplate, frameOf, placedOf, setMockup as withMockup } from "./editor/doc/frameCommands";
 import {
-  deleteNodes, kindOf, orderSiblings, renameNode, setLocked, setShown, stepSiblings, toggleLocked, toggleShown,
+  deletable, deleteNodes, kindOf, orderSiblings, renameNode, setLocked, setShown, stepSiblings, toggleLocked, toggleShown,
 } from "./editor/doc/layerCommands";
 import { cameraOf } from "./editor/doc/layout";
 import { FRAME_ID } from "./editor/doc/legacy";
@@ -116,9 +116,6 @@ const LAYER_SHORTCUTS = {
   "editor.toggleVisible": "toggleVisible",
   "editor.toggleLock": "toggleLock",
 };
-// What a Delete takes away of a row (doc/layerCommands.deleteNodes): not the photo, nor
-// the artboard.
-const DELETED = ["attached", "placed", "instance", "element"];
 // Which way each arrow nudges what is selected (fixed.nudge), in screen pixels.
 const NUDGES = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 // A slider has the arrows of its own.
@@ -179,7 +176,7 @@ export default function EditorOverlay({
     depthFeather, depthFeatherRef, setDepthFeather,
     history, historyIndex, historyRef, historyIndexRef, baseSnapshotRef,
     end: endEdit, seed: seedEdit, setPhoto: setEditedPhoto, getProblems: getDocumentProblems, blobs,
-    copyNodes, getCopiedLayers, getCopiedOnBoard,
+    copyNodes, canCopy, getCopiedLayers, getCopiedOnBoard,
     mapHistory, apply: applyState, applyLayers, record: recordState, recordGeometry, commitCurrent,
     commitLayers, commitLayersCoalesced, resetPhotoLayers, flushLayerCommit, nudgeLayers, endNudge,
     applyTemplate, removeFrame, setMockup, command: documentCommand,
@@ -548,9 +545,10 @@ export default function EditorOverlay({
     setLayersPanel(value);
     writePref(LAYERS_PANEL_PREF, value);
   }
+  // In a window too narrow for it, opened for this photo only: what was chosen stays.
   function openLayersPanel() {
-    if (layersPanel !== "open") rememberLayersPanel("open");
     if (layersInsetFor(viewportSize, { open: true }) === 0) setLayersForced(true);
+    else if (layersPanel !== "open") rememberLayersPanel("open");
   }
   function collapseLayersPanel() {
     setHoverId(null);
@@ -973,7 +971,7 @@ export default function EditorOverlay({
   // selected.
   function deleteRows(ids) {
     const doc = editRef.current.doc;
-    const gone = new Set(ids.filter((id) => DELETED.includes(kindOf(doc, id))));
+    const gone = new Set(ids.filter((id) => deletable(doc, id)));
     if (!gone.size) return;
     deleteNodesStep(ids);
     setSelectedIds((prev) => {
@@ -982,15 +980,6 @@ export default function EditorOverlay({
     });
   }
   const deleteSelection = () => deleteRows([...selectedIds]);
-
-  function deleteLayer(id) {
-    deleteNodesStep([id]);
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      next.delete(id);
-      return next;
-    });
-  }
 
   // A row's fields: shown, locked, its name. The photo and the artboard are neither
   // hidden nor locked (layerCommands).
@@ -1008,23 +997,9 @@ export default function EditorOverlay({
   // (layerCommands.toggleShown, toggleLocked).
   const toggleRows = (toggle, ids) => layersCommand((doc) => toggle(doc, ids), { frame: namesFrame(ids) });
 
-  // A row the keyboard was on when its row moved (⌘] ⌘[): React moving it lets go of
-  // the focus, and it is put back once the rows are drawn again.
-  const refocusRowRef = useRef(null);
-  function stepRows(ids, by) {
-    const focused = document.activeElement;
-    const row = focused?.closest?.('[data-testid="layers-panel"] [role="treeitem"]');
-    if (row === focused && !focused.hasAttribute(POINTER_FOCUS_ATTR)) refocusRowRef.current = focused.getAttribute("data-layer-id");
-    if (!layersCommand((doc) => stepSiblings(doc, ids, by))) refocusRowRef.current = null;
-  }
-  useLayoutEffect(() => {
-    const id = refocusRowRef.current;
-    if (!id) return;
-    refocusRowRef.current = null;
-    const rows = editorRootRef.current?.querySelectorAll('[data-testid="layers-panel"] [role="treeitem"]') ?? [];
-    const row = [...rows].find((el) => el.getAttribute("data-layer-id") === id);
-    if (row && document.activeElement !== row) row.focus();
-  }, [edit.doc]);
+  // ⌘] ⌘[: one step up or down among their siblings. A row the keyboard was on keeps the
+  // focus (LayersPanel).
+  const stepRows = (ids, by) => layersCommand((doc) => stepSiblings(doc, ids, by));
 
   // An item of the layers panel's menu, on these rows (LayerMenu).
   function layerMenuAction(key, ids) {
@@ -1098,13 +1073,10 @@ export default function EditorOverlay({
     cropRect, displayLayers, selectedIds, historyIndexRef, historyRef,
     imageRect, screenOutputRect, screenOutputView, viewTransform: shownTransform, placement, viewportSize,
     commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef, layoutEnv, blobs, transformedPreview, normalizedCrop,
-    deleteLayer, moveLayer: handleMoveLayer, selectLayers, undo: handleUndo, redo: handleRedo,
-    setLayerFields, deleteLayers: (ids) => {
-      deleteNodesStep(ids);
-      setSelectedIds((prev) => new Set([...prev].filter((id) => !ids.includes(id))));
-    },
+    deleteLayer: (id) => deleteRows([id]), deleteLayers: deleteRows,
+    moveLayer: handleMoveLayer, selectLayers, undo: handleUndo, redo: handleRedo, setLayerFields,
     orderLayers: (parentId, ids) => layersCommand((doc) => orderSiblings(doc, parentId, ids)),
-    stepLayers: (ids, by) => layersCommand((doc) => stepSiblings(doc, ids, by)),
+    stepLayers: stepRows,
     lutTool, stickerTool, sourcePath, imageCanvasRef, roi, roiCanvasRef, roiPaintedRef, frames, artboardRef,
     splitToolRef, splitDestRef, splitExportingRef, splitExportRef, saveBasePath,
     layersPanel: { open: layersPanel === "open", shown: layersShown },
@@ -1591,6 +1563,7 @@ export default function EditorOverlay({
           onOrder={(parentId, ids) => layersCommand((doc) => orderSiblings(doc, parentId, ids))}
           onAction={layerMenuAction}
           canPaste={() => getCopiedLayers().length > 0}
+          canCopy={canCopy}
           onOpen={openLayersPanel}
           onCollapse={collapseLayersPanel}
         />

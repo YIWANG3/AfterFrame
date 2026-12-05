@@ -208,6 +208,23 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     zoomTo(view);
   }
 
+  /** What copyNodes copies of these of the document's nodes (the layers panel's rows, an
+   *  array of ids), in the order they are drawn: what is attached to the photo and what
+   *  the user put on the artboard, hidden or not, and a template's elements that are
+   *  shown. Not the template, the photo or the artboard. */
+  function copiesOf(ids) {
+    const { doc } = live;
+    const chosen = new Set(ids);
+    const read = new Map(layersOf(live).map((layer) => [layer.id, layer]));
+    const attached = new Map(photoOf(doc).children.map((node) => [node.id, node]));
+    return drawnIds(doc).filter((id) => chosen.has(id)).flatMap((id) => {
+      const node = attached.get(id);
+      if (node) return [{ layer: transition.read(doc, node), node, onBoard: false }];
+      const layer = read.get(id) ?? transition.placedLayer(doc, id);
+      return layer ? [{ layer, node: null, onBoard: true }] : [];
+    });
+  }
+
   return {
     get live() { return live; },
     get state() { return stateOf(live); },
@@ -217,7 +234,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     get headLayers() {
       return index >= 0 && sameGeometry(head().doc, live.doc) ? layersOf(head()) : null;
     },
-    /** What was copied last (copyLayers), as layers of the photo as it is now. */
+    /** What was copied last (copyNodes), as layers of the photo as it is now. */
     get copiedLayers() {
       return copied.map(({ layer, node }) => (node ? transition.read(live.doc, node) : layer));
     },
@@ -347,31 +364,14 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     undo: () => step(-1),
     redo: () => step(1),
 
-    /** Copies these of the layers, if there are any: texts, as the pixels of a picture are
-     *  not kept for it. On the photo there is they stay at their points of it, whatever is
-     *  done to it, or to them, meanwhile. Each remembers whether it was on the photo or on
-     *  the artboard (copiedOnBoard). */
-    copyLayers(ids) {
-      const nodes = new Map(photoOf(live.doc).children.map((node) => [node.id, node]));
-      const chosen = layersOf(live).filter(({ id }) => ids.has(id));
-      if (chosen.length) copied = chosen.map((layer) => ({ layer, node: nodes.get(layer.id) ?? null, onBoard: !nodes.has(layer.id) }));
-    },
+    copiesOf,
 
-    /** Copies these of the document's nodes (the layers panel's rows, an array of ids), as
-     *  copyLayers does: what is attached to the photo and what the user put on the
-     *  artboard, hidden or not, and a template's elements that are shown. Not the template,
-     *  the photo or the artboard. A copy of a hidden one is shown. */
+    /** Copies these of the document's nodes, if copiesOf has any of them; else what was
+     *  copied stays. On the photo they stay at their points of it, whatever is done to it,
+     *  or to them, meanwhile. Each remembers whether it was on the photo or on the
+     *  artboard (copiedOnBoard). A copy of a hidden one is shown. */
     copyNodes(ids) {
-      const { doc } = live;
-      const chosen = new Set(ids);
-      const read = new Map(layersOf(live).map((layer) => [layer.id, layer]));
-      const attached = new Map(photoOf(doc).children.map((node) => [node.id, node]));
-      const copies = drawnIds(doc).filter((id) => chosen.has(id)).flatMap((id) => {
-        const node = attached.get(id);
-        if (node) return [{ layer: transition.read(doc, node), node, onBoard: false }];
-        const layer = read.get(id) ?? transition.placedLayer(doc, id);
-        return layer ? [{ layer, node: null, onBoard: true }] : [];
-      });
+      const copies = copiesOf(ids);
       if (copies.length) copied = copies;
     },
 

@@ -30,6 +30,8 @@ describe("the export's size", () => {
       [{}, { pad: { top: 0.1, right: 0.2, bottom: 0.3, left: 0.4 } }, null],
       [crop, {}, { mode: "factor", k: 0.5 }],
       [{}, {}, { mode: "width", px: 2100 }],
+      [crop, { pad: { top: 0.1, right: 0, bottom: 0.1, left: 0 } }, { mode: "long-edge", px: 1800 }],
+      [{}, {}, { mode: "native" }],
     ]) {
       const [known, worked] = sizes(plain(state, size, scale));
       expect(known).toMatch(/^\d+ × \d+$/);

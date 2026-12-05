@@ -345,7 +345,9 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
       // A copy, as tools hand over the layers they leave alone.
       if (was && valueEquals(was, layer)) continue;
       const { fields, whole } = node ? changesOf(was, layer, basis) : { whole: attachedFromLegacy(layer, basis.frames, { blobs }) };
-      out = whole ? putNode(out, whole) : setNodeFields(out, layer.id, fields);
+      // A lock is none of a v1 layer's fields: what comes off the artboard keeps its own.
+      const locked = !node && goes(layer.id, "photo") && placedOf(doc).some(({ id, locked: own }) => id === layer.id && own === true);
+      out = whole ? putNode(out, locked ? { ...whole, locked: true } : whole) : setNodeFields(out, layer.id, fields);
       const now = photoOf(out).children.find(({ id }) => id === layer.id);
       if (travels) travelled.add(now);
       // The same node, of what it has no place for, or of a number that is a last bit away
@@ -359,7 +361,9 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
     out = reorderChildren(out, photo.id, hidden.length ? putBack(order, hidden, [...before.keys(), ...live.keys()]) : order);
     const onTheBoard = shown.filter(isBoards).map((layer) => (goes(layer.id, "board") ? { ...layer, zPosition: 1 } : layer));
     const offPhoto = new Set([...moves.keys()].filter((id) => goes(id, "board")));
-    out = board.write(out, onTheBoard, head, { offPhoto });
+    // And what goes onto it keeps the lock it had on the photo.
+    const locked = new Set([...offPhoto].filter((id) => live.get(id)?.locked === true));
+    out = board.write(out, onTheBoard, head, { offPhoto, locked });
     // The depth mask comes and goes with the layers behind the subject.
     return out === doc ? doc : patchFeather(out, featherOf(out));
   }

@@ -531,7 +531,7 @@ function operations(chance, sides) {
     // Texts, stickers, washes, the user's own on the artboard and a template's elements.
     copied() {
       const ids = new Set(history.layers.filter(() => random() < 0.3).map(({ id }) => id));
-      history.copyLayers(ids);
+      history.copyNodes([...ids]);
       if (!ids.size) return;
       clip.layers = history.layers.filter((layer) => ids.has(layer.id));
       clipNodes(ids);
@@ -710,18 +710,32 @@ function operations(chance, sides) {
     remember() {
       stale = { layers: history.layers, state: history.state };
     },
-    // Hidden after a tool read the layers, and the tool writes what it read.
+    // Hidden after a tool read the layers, and the tool writes what it read: a node, the
+    // template's instance (one of its elements deleted first, at times) or an element.
     staleHidden() {
       const read = history.layers;
       const { doc } = history.live;
-      const chosen = pick([...photoOf(doc).children, ...placedOf(doc)].filter((node) => node.visible));
+      const frame = frameOf(doc);
+      const elements = idsOf(read).filter((id) => kindOf(doc, id) === "element");
+      const chosen = pick([
+        ...[...photoOf(doc).children, ...placedOf(doc)].filter((node) => node.visible).map(({ id }) => id),
+        ...(frame?.visible ? [frame.id] : []),
+        ...elements,
+      ]);
       if (!chosen) return;
-      history.command((now) => setShown(now, [chosen.id], false));
-      const hidden = nodeIn(history.live.doc, chosen.id);
+      if (chosen === frame?.id && elements.length && random() < 0.5) history.command((now) => deleteNodes(now, [pick(elements)]));
+      history.command((now) => setShown(now, [chosen], false));
+      // As it is now, of what is hidden: the node, the instance, or the element's change and
+      // whether it is deleted.
+      const kind = kindOf(history.live.doc, chosen);
+      const key = chosen.slice("frame/".length);
+      const hiddenOf = (now) => (kind === "instance" ? frameOf(now)
+        : kind === "element" ? [frameOf(now)?.overrides[key], frameOf(now)?.hidden.includes(key)] : nodeIn(now, chosen));
+      const hidden = hiddenOf(history.live.doc);
       commitLayers(edits[pick(["moved", "sized", "typed", "same", "copied", "added", "deleted", "reordered"])](read));
-      const now = nodeIn(history.live.doc, chosen.id);
-      if (!valueEquals(now, hidden)) throw new Error(`${chosen.id}, hidden, is written: ${difference(now, hidden)}`);
-      if (history.layers.some(({ id }) => id === chosen.id)) throw new Error(`${chosen.id} is hidden and read`);
+      const now = hiddenOf(history.live.doc);
+      if (!valueEquals(now, hidden)) throw new Error(`${chosen}, hidden, is written: ${difference(now, hidden)}`);
+      if (history.layers.some(({ id }) => id === chosen || (kind === "instance" && kindOf(history.live.doc, id) === "element"))) throw new Error(`${chosen} is hidden and read`);
       moved.stale += 1;
     },
     staleLayers: () => commitLayers(edits[pick(["moved", "sized", "typed", "putBehind", "same", "copied", "added", "deleted"])](stale.layers)),
@@ -911,6 +925,9 @@ const NEVER_MOVES = new Set([
 // What it is: all but those, and a crop carried over to another rendition.
 const LOSES_HIDDEN = new Set(["undo", "redo", "undoRedo", "dragUndone", "ratioUndone", "zoomedPanUndone", "zoomedOnTheWay", "photoLayersReset", "open"]);
 const TOUCHES = new Set(["shown", "locked", "renamed", "deletedNodes"]);
+// What puts another template on, takes it away or changes its camera: the template's and
+// its elements' hidden ones go with it.
+const CHANGES_FRAME = new Set(["template", "noTemplate", "camera"]);
 const ALTERS_HIDDEN = new Set([...LOSES_HIDDEN, "carried", "rendition", "softenedInARun", "carriedInARun"]);
 
 // ── What holds of a history, whatever was done to it ─────────────────────────
@@ -1065,21 +1082,37 @@ function expectSound({ history, photo, clip, env }, report, fail) {
   report.blobs = Math.max(report.blobs, keys.size);
 }
 
-// What is hidden of the photo's and on the artboard: id → { where, node }.
+// What is hidden of the photo's and on the artboard, the template's instance, and its
+// elements hidden by their changes: id → { where, node } (an element's: its change).
 function hiddenIn(doc) {
   const of = (where, nodes) => nodes.filter((node) => !node.visible).map((node) => [node.id, { where, node }]);
-  return new Map([...of("photo", photoOf(doc).children), ...of("board", placedOf(doc))]);
+  const frame = frameOf(doc);
+  const changes = Object.entries(frame?.overrides ?? {}).filter(([, change]) => change.visible === false);
+  return new Map([
+    ...of("photo", photoOf(doc).children), ...of("board", placedOf(doc)), ...of("frame", frame ? [frame] : []),
+    ...changes.map(([key, change]) => [`${frame.id}/${key}`, { where: "element", node: change }]),
+  ]);
 }
 
-// Hidden, a node stays where it is (`same`: and as it is) but where it was named.
-function expectHidden(hidden, now, { exempt, same }, fail) {
-  const there = { photo: photoOf(now).children, board: placedOf(now) };
+// Hidden, a node stays where it is (`same`: and as it is) but where it was named, or, of
+// the template and its elements, where the template was (`frames`: it was not, a command of
+// the frame's put another on, took it away or changed its camera).
+function expectHidden(hidden, now, { exempt, same, frames = true }, fail) {
+  const frame = frameOf(now);
+  const there = {
+    photo: photoOf(now).children, board: placedOf(now), frame: frame ? [frame] : [],
+    element: Object.entries(frame?.overrides ?? {}).map(([key, change]) => ({ ...change, id: `${frame.id}/${key}` })),
+  };
   for (const [id, { where, node }] of hidden) {
     if (exempt.has(id)) continue;
+    // The template's id, of it or of one of its elements.
+    const of = where === "frame" ? id : where === "element" ? id.slice(0, id.indexOf("/")) : null;
+    if (of && (!frames || exempt.has(of) || (where === "frame" && [...exempt].some((touched) => touched.startsWith(`${of}/`))))) continue;
     const found = there[where].find((other) => other.id === id);
     if (!found) fail(`${id}, hidden, is gone`);
-    if (found.visible) fail(`${id}, hidden, is shown`);
-    if (same && !valueEquals(found, node)) fail(`${id}, hidden, is another: ${difference(found, node)}`);
+    if (found.visible !== false) fail(`${id}, hidden, is shown`);
+    const as = where === "element" ? (({ id: _id, ...change }) => change)(found) : found;
+    if (same && !valueEquals(as, node)) fail(`${id}, hidden, is another: ${difference(as, node)}`);
   }
 }
 
@@ -1162,7 +1195,10 @@ export function runEdit(seed, report) {
     const hidden = hiddenIn(doc);
     ops[name]();
     expectSound(sides, report, fail);
-    if (!LOSES_HIDDEN.has(name)) expectHidden(hidden, history.live.doc, { exempt: TOUCHES.has(name) ? sides.touched : new Set(), same: !ALTERS_HIDDEN.has(name) }, fail);
+    if (!LOSES_HIDDEN.has(name)) {
+      const exempt = TOUCHES.has(name) ? sides.touched : new Set();
+      expectHidden(hidden, history.live.doc, { exempt, same: !ALTERS_HIDDEN.has(name), frames: !CHANGES_FRAME.has(name) }, fail);
+    }
     if (hidden.size && !LOSES_HIDDEN.has(name)) report.hidden += 1;
     expectCameraMargins(name, doc, history.live.doc, fail);
     expectParents(name, doc, history.live.doc, fail);

@@ -5,8 +5,9 @@
 // later among the photo's layers is drawn over what is earlier, and on the artboard what
 // the user put there is drawn over the template's lines; a row dragged turns each round.
 // Then the panel: its rows; hiding, locking, naming, ordering, deleting, copying and
-// pasting a row; Escape; beside the stage in CI's window, collapsed and remembered, the
-// wheel, ⌘ click and the keys.
+// pasting a row, and which of those is something to overwrite; the outlines on the stage;
+// Escape; beside the stage in CI's window, collapsed and remembered, the wheel, ⌘ click,
+// the keys and where their focus goes.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -56,6 +57,10 @@ const menuItem = (key) => menu().locator(`[data-menu-item="${key}"]`);
 const instanceRow = () => panel().locator('[data-layer-kind="instance"]');
 const edited = () => window().getByText("Edited", { exact: true });
 const content = () => window().locator('[data-editor-section="Content"]');
+const overwriteButton = () => window().locator("[data-layer='editor']").getByRole("button", { name: "Overwrite", exact: true });
+const question = () => window().locator("[data-layer='confirm']");
+const stageOutline = (kind) => window().locator(kind ? `[data-stage-outline="${kind}"]` : "[data-stage-outline]");
+const focusedTestId = () => window().evaluate(() => document.activeElement?.getAttribute("data-testid") ?? null);
 
 // A node of the edit's document: on the artboard, or attached to its photo.
 function nodeIn(doc, id) {
@@ -123,13 +128,13 @@ async function step(edit, count = 1) {
   return rendered();
 }
 
-// The editor on the photo, in a tool.
-async function open(tool = "text") {
+// The editor on the photo, or on another, in a tool.
+async function open(tool = "text", file = photo) {
   if (await call("getEditorOpen")) {
     await expectSoundDocument(window());
     await closeEditor(window());
   }
-  const item = await window().evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photo);
+  const item = await window().evaluate((p) => window.mediaWorkspace.getAssetDetail(p), file);
   await openEditorOn(window(), item, tool);
   await expect.poll(async () => (await state()).stageBounds.width).toBeGreaterThan(200);
   return rendered();
@@ -486,8 +491,8 @@ test("hidden by its eye or ⇧⌘H: not drawn, nor saved, a step each, undone; w
   await step(() => eye("blue-square").click());
   expect((await nodeNow("blue-square")).visible).toBe(false);
   await expect(wrapperOf("blue-square")).toHaveCount(0);
-  await expect(eye("blue-square")).toHaveAttribute("aria-pressed", "false");
-  await expect(edited()).toHaveCount(1);
+  // Pressed: it is hidden.
+  await expect(eye("blue-square")).toHaveAttribute("aria-pressed", "true");
   let file = await save();
   expect([0.4, 0.5, 0.6].map((fx) => colourOf(file.at(fx, 0.5))), "the blue square not saved").toEqual(["red", "red", "grey"]);
   await step(() => press("ControlOrMeta+z"), -1);
@@ -541,6 +546,95 @@ test("hidden by its eye or ⇧⌘H: not drawn, nor saved, a step each, undone; w
   await expect(wrapperOf(model.id)).toHaveCount(0);
   await expect(labelOf(model.id)).toHaveClass(/opacity-40/);
   expect(drawnOn((await save()).inBox(model.box)), "the camera's name not saved").toBeLessThan(3);
+});
+
+// Plan 12.2 #1: a name or a lock is the edit's, not the picture's. Each is a step and
+// Edited, and nothing to overwrite the photo with; hidden, a layer is not in the picture.
+test("named or locked, nothing is there to overwrite the photo with; hidden, there is", async () => {
+  test.setTimeout(90_000);
+  // A photo of its own: this one is written over.
+  const own = path.join(tmp, "grey-overwritten.jpg");
+  fs.copyFileSync(photo, own);
+  await window().evaluate((p) => window.mediaWorkspace.quickRegister(p, null), own);
+  await expect.poll(async () => !!(await window().evaluate((p) => window.mediaWorkspace.getAssetDetail(p), own))?.image_metadata?.camera_model, { timeout: 20_000 }).toBe(true);
+  await open("text", own);
+  await expect(edited()).toHaveCount(0);
+  await expect(overwriteButton()).toBeDisabled();
+
+  // The photo's row named: Edited, a step, and still nothing to overwrite.
+  await step(() => call("setLayerFields", ["photo"], { name: "Grey" }));
+  expect((await nodeNow("photo")).name).toBe("Grey");
+  await expect(edited()).toHaveCount(1);
+  await expect(overwriteButton()).toBeDisabled();
+
+  // Two squares, written into the photo: nothing new.
+  await step(() => call("setTestLayers", [square("red-square", "red", { x: 0.45 }), square("blue-square", "blue", { x: 0.55 })]));
+  await expect(overwriteButton()).toBeEnabled();
+  await overwriteButton().click();
+  await question().getByRole("button", { name: "Overwrite" }).click();
+  await expect(overwriteButton()).toBeDisabled({ timeout: 30_000 });
+
+  // One named in place, the other locked by its button: steps, nothing to overwrite.
+  await rowOf("red-square").dblclick();
+  const field = rowOf("red-square").locator("input");
+  await expect(field).toBeFocused();
+  await field.fill("Red");
+  await step(() => press("Enter"));
+  expect((await nodeNow("red-square")).name).toBe("Red");
+  await step(() => rowOf("blue-square").getByTestId("layer-lock").click());
+  expect((await nodeNow("blue-square")).locked).toBe(true);
+  await expect(edited()).toHaveCount(1);
+  await expect(overwriteButton()).toBeDisabled();
+
+  // Hidden by its eye: there is. Undone, there is not again.
+  await step(() => rowOf("red-square").getByTestId("layer-visibility").click());
+  await expect(overwriteButton()).toBeEnabled();
+  await step(() => press("ControlOrMeta+z"), -1);
+  await expect(overwriteButton()).toBeDisabled();
+});
+
+// 8.4: the photo and the artboard have no layer of their own on the stage; selected, their
+// row outlines them in Text and Frame. A row the pointer is over outlines its layer.
+test("a row selected outlines the photo or the artboard on the stage in Text; one the pointer is over, its layer", async () => {
+  await open();
+  await step(() => call("setTestLayers", [square("red-square", "red", { x: 0.3 }), square("blue-square", "blue", { x: 0.7 })]));
+  // A bar under the photo: the artboard is larger than it.
+  await step(() => call("applyFramePreset", "bar-id"));
+  await call("setTool", "text");
+  await expect.poll(async () => (await state()).tool).toBe("text");
+  await expect(stageOutline()).toHaveCount(0);
+  const at = await viewport().boundingBox();
+  const near = (box, rect) => [box.x - (at.x + rect.x), box.y - (at.y + rect.y), box.width - rect.width, box.height - rect.height]
+    .every((d) => Math.abs(d) <= 2);
+
+  await rowOf("photo").click();
+  await expect(stageOutline("photo")).toHaveCount(1);
+  await expect(stageOutline()).toHaveCount(1);
+  const { outputContentRect, outputRect } = await rendered();
+  expect(outputRect.height - outputContentRect.height, "the bar").toBeGreaterThan(10);
+  expect(near(await stageOutline("photo").boundingBox(), outputContentRect), "round the photo").toBe(true);
+
+  await rowOf("artboard").click();
+  await expect(stageOutline("artboard")).toHaveCount(1);
+  await expect(stageOutline()).toHaveCount(1);
+  expect(near(await stageOutline("artboard").boundingBox(), (await rendered()).outputRect), "round the artboard").toBe(true);
+
+  // Not in the crop tool.
+  await call("setTool", "crop");
+  await expect.poll(async () => (await state()).tool).toBe("crop");
+  await expect(stageOutline()).toHaveCount(0);
+  await call("setTool", "text");
+  await expect(stageOutline("artboard")).toHaveCount(1);
+
+  // The pointer over a row: its layer outlined, faintly; away from it, not.
+  const hoverOutlined = (id) => wrapperOf(id).evaluate((wrapper) => [wrapper, ...wrapper.querySelectorAll("*")]
+    .some((el) => getComputedStyle(el).outlineStyle === "solid" && getComputedStyle(el).outlineColor === "rgba(210, 160, 90, 0.5)"));
+  expect(await hoverOutlined("blue-square")).toBe(false);
+  await rowOf("blue-square").hover();
+  await expect.poll(() => hoverOutlined("blue-square")).toBe(true);
+  expect(await hoverOutlined("red-square")).toBe(false);
+  await window().getByTestId("layers-panel").locator("h2").hover();
+  await expect.poll(() => hoverOutlined("blue-square")).toBe(false);
 });
 
 test("the camera's template hidden: saved without its camera, as its row says; shown, with it again", async () => {
@@ -678,6 +772,12 @@ test("dragged among its siblings a row is drawn there; ⌘] and ⌘[ step it; th
 
 test("a row is not dropped among another parent's, under the photo, or into the template", async () => {
   await open();
+  // With nothing attached to it, the photo's row has nothing under it either.
+  await step(() => call("setTestLayers", [square("mine", "blue", { fromPreset: true, x: 0.2, scale: 0.1 })]));
+  await expect(rowOf("photo")).not.toHaveAttribute("aria-expanded", "true");
+  const bare = await call("getDocument");
+  await noStep(async () => expect(await dragRow("mine", "photo", "below"), "mine under a photo with nothing on it").toBeNull());
+  expect(await call("getDocument")).toEqual(bare);
   await step(() => call("setTestLayers", [square("on-photo", "red"), square("mine", "blue", { fromPreset: true, x: 0.2, scale: 0.1 })]));
   await step(() => call("applyFramePreset", "bar-id"));
   await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model")).toBe(true);
@@ -906,11 +1006,69 @@ test("on a row the keyboard is on, Return or F2 names it and the focus comes bac
   expect([await call("getEditorOpen"), await selected()]).toEqual([true, ["low"]]);
 
   // ⌘]: a place up, the keyboard still on its row, whose ↓ goes on from there.
-  const s = await step(() => press("ControlOrMeta+BracketRight"));
+  let s = await step(() => press("ControlOrMeta+BracketRight"));
   expect(s.attachedLayers).toEqual(["high", "low"]);
   await expect.poll(focusedRow).toBe("low");
   await press("ArrowDown");
   await expect.poll(focusedRow).toBe("high");
+
+  // Up and down again: the keys stay on the row, also where its own element is the one
+  // moved among the others (⌘[ here).
+  s = await step(() => press("ControlOrMeta+BracketRight"));
+  expect(s.attachedLayers).toEqual(["low", "high"]);
+  await expect.poll(focusedRow).toBe("high");
+  s = await step(() => press("ControlOrMeta+BracketLeft"));
+  expect(s.attachedLayers).toEqual(["high", "low"]);
+  await expect.poll(focusedRow).toBe("high");
+  expect(await selected()).toEqual(["high"]);
+});
+
+// docs/focus-design.md: a control that goes away hands the keys on, not to the page; and
+// while a row's menu is open the tree's keys are not the tree's (8.11).
+test("from the keys, collapsing and opening the panel hand the focus between its buttons; a row's menu keeps the tree's keys; a row deleted hands it to the next one", async () => {
+  await open();
+  await step(() => call("setTestLayers", [square("low", "red", { x: 0.3 }), square("mid", "blue", { x: 0.5 }), square("high", "red", { x: 0.7 })]));
+  expect(await rowIds()).toEqual(["artboard", "photo", "high", "mid", "low"]);
+
+  await collapseButton().focus();
+  await press("Enter");
+  await expect.poll(async () => (await state()).layersPanel.shown).toBe(false);
+  await expect.poll(focusedTestId).toBe("layers-panel-open");
+  await press("Enter");
+  await expect.poll(async () => (await state()).layersPanel.shown).toBe(true);
+  await expect.poll(focusedTestId).toBe("layers-panel-collapse");
+  expect(await remembered()).toBe('"open"');
+
+  // The menu from the keys (the menu key, ⇧F10 on Windows: a contextmenu at 0, 0): ↓ is
+  // not the tree's while it is open.
+  await call("selectLayers", ["mid"]);
+  // The tree's Tab stop is on it once that is drawn.
+  await expect(rowOf("mid")).toHaveAttribute("tabindex", "0");
+  await press("Tab");
+  expect(await focusedRow()).toBe("mid");
+  await rowOf("mid").dispatchEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 0, clientY: 0 });
+  await expect(menu()).toBeVisible();
+  await press("ArrowDown");
+  await press("F2");
+  await window().waitForTimeout(200);
+  expect([await focusedRow(), await selected()]).toEqual(["mid", ["mid"]]);
+  await expect(rowOf("mid").locator("input")).toHaveCount(0);
+  await press("Escape");
+  await expect(menu()).toHaveCount(0);
+  expect([await call("getEditorOpen"), await focusedRow(), await selected()]).toEqual([true, "mid", ["mid"]]);
+
+  // Delete: the next row down has the keys and is selected, else the one above.
+  let s = await step(() => press("Delete"));
+  expect(s.attachedLayers).toEqual(["low", "high"]);
+  await expect.poll(focusedRow).toBe("low");
+  await expect.poll(selected).toEqual(["low"]);
+  s = await step(() => press("Delete"));
+  expect(s.attachedLayers).toEqual(["high"]);
+  await expect.poll(focusedRow).toBe("high");
+  await expect.poll(selected).toEqual(["high"]);
+  // And on: ↓ goes from there.
+  await press("ArrowUp");
+  await expect.poll(focusedRow).toBe("photo");
 });
 
 test("in CI's window the panel is beside the stage: the angle ruler, Space and a drag, a sticker's box are of the stage; a larger UI collapses it, its button opens it", async () => {
@@ -985,9 +1143,23 @@ test("in CI's window the panel is beside the stage: the angle ruler, Space and a
       await collapseButton().click();
       await expect.poll(async () => (await state()).layersPanel).toEqual({ open: true, shown: false });
       expect(await remembered()).toBe('"open"');
+
+      // Chosen collapsed, it stays so: opened here, it is for this photo, and nothing is
+      // written over the choice (8.1).
+      await call("setLayersPanel", false);
+      await expect.poll(remembered).toBe('"collapsed"');
+      await openButton().click();
+      await expect.poll(async () => (await state()).layersPanel).toEqual({ open: false, shown: true });
+      expect(await remembered()).toBe('"collapsed"');
+      await collapseButton().click();
+      await expect.poll(async () => (await state()).layersPanel).toEqual({ open: false, shown: false });
+      expect(await remembered()).toBe('"collapsed"');
     } finally {
       await scale(1);
     }
+    // Wide enough again, as it was chosen.
+    await expect.poll(async () => (await state()).layersPanel).toEqual({ open: false, shown: false });
+    await call("setLayersPanel", true);
     await expect.poll(async () => (await state()).layersPanel).toEqual({ open: true, shown: true });
   });
 });

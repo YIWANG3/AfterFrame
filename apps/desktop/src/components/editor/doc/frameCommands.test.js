@@ -7,7 +7,7 @@ import { templateLayoutUnit } from "../render/frameRender";
 import { addAttached, boardOf, patchBoard, patchPhoto, photoOf, setBoardChildren, setGeometry, setNodeFields } from "./commands";
 import { componentId } from "./components";
 import {
-  addPlaced, applyTemplate, componentOf, frameOf, hasCameraLogo, orderPlaced, patchOverride, placedOf, removeFrame, replaceOnBoard, setHidden, setMockup,
+  addPlaced, applyTemplate, componentOf, frameOf, hasCameraLogo, patchOverride, placedOf, removeFrame, replaceOnBoard, setHidden, setMockup,
   setOverride, unitOf, withCameraPad, withUsedComponents,
 } from "./frameCommands";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
@@ -584,27 +584,6 @@ describe("what is the user's own on the artboard", () => {
     const other = text("a", { text: "other" });
     expect(placedOf(replaceOnBoard(doc, other))).toEqual([other, placedOf(doc)[1]]);
     expect(replaceOnBoard(doc, placedOf(doc)[0])).toBe(doc);
-  });
-
-  describe("orderPlaced", () => {
-    const doc = () => withOwn(of("bar-id"), "a", "b", "c");
-    const ordered = (ids, from = doc()) => idsOf(placedOf(orderPlaced(from, ids)));
-
-    it("has them in that order", () => expect(ordered(["b", "c", "a"])).toEqual(["b", "c", "a"]));
-    it("one that is not named keeps its place", () => expect(ordered(["c", "a"])).toEqual(["c", "b", "a"]));
-    it("passes over what is of none of them, and what is said twice", () => expect(ordered(["c", "x", "frame", PHOTO_ID, "c", "a"])).toEqual(["c", "b", "a"]));
-
-    it("leaves the photo and the template where they are", () => {
-      const base = doc();
-      const [photo, frame, a, b, c] = boardOf(base).children;
-      const mixed = deepFreeze(setBoardChildren(base, [a, photo, b, frame, c]));
-      expect(idsOnBoard(orderPlaced(mixed, ["c", "b", "a"]))).toEqual(["c", PHOTO_ID, "b", "frame", "a"]);
-    });
-
-    it("is the document itself in the order there is", () => {
-      const base = doc();
-      for (const ids of [["a", "b", "c"], ["a", "c"], []]) expect(orderPlaced(base, ids)).toBe(base);
-    });
   });
 
   it("is the very same over a turn, a mirror, another camera, margins, a template and none", () => {

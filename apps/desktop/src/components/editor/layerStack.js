@@ -2,8 +2,6 @@
 // Scene depth is image-level metadata managed separately in EditorOverlay,
 // not a layer.
 
-import { englishLabels } from "./layers/layerLabels";
-
 const LAYER_TYPES = {
   TEXT: "text",
   STICKER: "sticker",
@@ -31,12 +29,4 @@ export function moveLayerBy(layers, id, direction) {
   const [moved] = next.splice(idx, 1);
   next.splice(target, 0, moved);
   return next;
-}
-
-// `t`: the editor's translation (layers/layerLabels.js); without one, English.
-export function layerLabel(layer, t = englishLabels) {
-  if (isTextLayer(layer)) return layer.text?.trim() || t("layers.names.empty");
-  if (isStickerLayer(layer)) return layer.sourceLabel || t("layers.names.sticker");
-  if (isOverlayLayer(layer)) return layer.sourceLabel || t("layers.names.overlay");
-  return t("layers.names.layer");
 }

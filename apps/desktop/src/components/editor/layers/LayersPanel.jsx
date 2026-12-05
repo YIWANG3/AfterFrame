@@ -1,26 +1,28 @@
 // The layers panel (docs/edit-document.md 8.1, 8.2): a card on the left of the stage that
 // lists the whole document, the last drawn at the top. A click selects a row, ⇧ or ⌘
 // (Ctrl) adds it or takes it away. Tab comes into the tree on the selected row, and the
-// arrows go through it (treeKeys.js). A row is named in place (a double click, Return or
-// F2), dragged among its siblings, and has a menu. Collapsed, it is a small button in the
-// same corner and has no rows.
+// arrows go through it (treeKeys.js), unless something is open over the editor (its row
+// menu). A row is named in place (a double click, Return or F2), dragged among its
+// siblings, and has a menu. Collapsed, it is a small button in the same corner and has no
+// rows. A control the keyboard is on that goes away hands the focus on (docs/focus-
+// design.md): the button that collapses or opens it to the other, a row deleted to the
+// next one.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
-import { canRename, deletesOf, hidesOf, kindOf, locksOf, stepSiblings } from "../doc/layerCommands";
+import { keyboardFocused, useOwnsKeys } from "../../../ui/layers";
+import { canRename, deletesOf, hidesOf, locksOf, stepSiblings } from "../doc/layerCommands";
 import { LAYERS_PANEL_EDGE, LAYERS_PANEL_WIDTH } from "../imageMath";
+import { togglesSelection } from "../state/useLayerSelection";
 import LayerMenu from "./LayerMenu";
 import LayerRow from "./LayerRow";
 import { dropOf } from "./layerTree";
-import { onTreeKey, renames } from "./treeKeys";
+import { onTreeKey } from "./treeKeys";
 import { useLayerTree } from "./useLayerTree";
 
 // The same material as the tool's card on the right (PanelChrome): the editor's skin
 // gives it --pop and no border (index.css, 8b).
 const CARD = "pointer-events-auto rounded-xl border border-border/60 bg-chrome/95 shadow-overlay backdrop-blur-xl";
-
-// ⇧ toggles as it did in the Text tool's list; ⌘, Ctrl on Windows, too (8.2).
-export const togglesSelection = (event) => !!(event.shiftKey || event.metaKey || event.ctrlKey);
 
 // The row the tree's one Tab stop is on: the first selected one shown, else the first.
 export function focusableId(rows, selectedIds) {
@@ -36,11 +38,25 @@ export function dimmedIds(rows) {
 
 const rowOf = (list, id) => [...(list?.querySelectorAll("[data-layer-id]") ?? [])].find((el) => el.getAttribute("data-layer-id") === id);
 
-const COPIES = ["attached", "placed", "element"];
+/**
+ * Where the keyboard's focus goes once the rows are drawn again after a key pressed on
+ * the row `keys.id` (keys: { id, below, above }, the ids of the rows below and above it
+ * then, nearest first), if it was lost (`lost`): back to that row where it still is (a
+ * row moved, ⌘] ⌘[), else to the first of those below it still there, else above it (a
+ * row deleted), and that one is selected. → { id, select } or null.
+ */
+export function refocusOf(rows, keys, lost) {
+  if (!keys || !lost) return null;
+  const there = new Set(rows.map(({ id }) => id));
+  if (there.has(keys.id)) return { id: keys.id, select: false };
+  const next = [...keys.below, ...keys.above].find((id) => there.has(id));
+  return next ? { id: next, select: true } : null;
+}
 
 /** What the menu on these rows can do (LayerMenu.menuItems' state). `id`: the row it is on,
- *  the one named; `canPaste`: whether there is something copied. */
-export function menuStateOf(doc, ids, id, canPaste = false) {
+ *  the one named; `canPaste()`: whether there is something copied; `canCopy(ids)`: whether
+ *  Copy copies something of these (the edit's history says: editHistory.copiesOf). */
+export function menuStateOf(doc, ids, id, canPaste = false, canCopy = null) {
   return {
     hides: hidesOf(doc, ids),
     locks: locksOf(doc, ids),
@@ -48,7 +64,7 @@ export function menuStateOf(doc, ids, id, canPaste = false) {
       rename: canRename(doc, id),
       forward: stepSiblings(doc, ids, 1) !== doc,
       backward: stepSiblings(doc, ids, -1) !== doc,
-      copy: ids.some((one) => COPIES.includes(kindOf(doc, one))),
+      copy: !!canCopy?.(ids),
       paste: canPaste,
       delete: deletesOf(doc, ids),
     },
@@ -74,11 +90,12 @@ function halfOf(event) {
  *   onRename(id, name): a name typed ("" none); onOrder(parentId, ids): a row dropped,
  *     the children of its parent in their new order
  *   onAction(key, ids): an item of the menu but Rename, on these rows (LayerMenu's keys);
- *   canPaste(): whether there is something copied
+ *   canPaste(): whether there is something copied; canCopy(ids): whether Copy copies
+ *     something of these
  */
 export default function LayersPanel({
   shown, doc, layout, selectedIds, onSelectionChange, t, depth = false, size = null, frozen = false,
-  onHover, onShow, onLock, onOpen, onCollapse, onRename, onOrder, onAction, canPaste,
+  onHover, onShow, onLock, onOpen, onCollapse, onRename, onOrder, onAction, canPaste, canCopy,
 }) {
   const listRef = useRef(null);
   const tree = useLayerTree({ doc, layout, selectedIds, t, depth });
@@ -92,6 +109,16 @@ export default function LayersPanel({
   const [over, setOver] = useState(null);
   const dragRef = useRef(null);
   const refocusRef = useRef(null);
+  // The keys are the tree's only while nothing is open over the editor (its menu).
+  const ownsKeys = useOwnsKeys();
+  // A row the keyboard is on, as a key was pressed on it: { id, below, above }
+  // (refocusOf), till the rows are drawn again or the key let go of.
+  const keysRowRef = useRef(null);
+  // The button that collapses the panel and the one that opens it again: one pressed from
+  // the keys gives the focus to the other (keysButtonRef).
+  const collapseRef = useRef(null);
+  const openRef = useRef(null);
+  const keysButtonRef = useRef(false);
 
   // Collapsed, or in the Split tool, nothing is being named and there is no menu.
   const idle = !shown || frozen;
@@ -109,6 +136,42 @@ export default function LayersPanel({
     rowOf(listRef.current, id)?.focus();
   });
 
+  // A row the keyboard was on, deleted by a key: its element taken away let go of the
+  // focus, which goes on to the next row (or back to the row itself, should drawing it in
+  // another place have let go of it).
+  useLayoutEffect(() => {
+    const keys = keysRowRef.current;
+    if (!keys) return;
+    keysRowRef.current = null;
+    const active = document.activeElement;
+    const move = refocusOf(rows, keys, !active || active === document.body);
+    if (!move) return;
+    if (move.select) onSelectionChange(new Set([move.id]));
+    rowOf(listRef.current, move.id)?.focus();
+  });
+  // The key let go of, the pointer pressed, the window left: nothing to go back to.
+  useEffect(() => {
+    const forget = () => {
+      keysRowRef.current = null;
+    };
+    const on = [["keyup", false], ["pointerdown", true], ["blur", false]];
+    for (const [name, capture] of on) window.addEventListener(name, forget, capture);
+    return () => {
+      for (const [name, capture] of on) window.removeEventListener(name, forget, capture);
+    };
+  }, []);
+
+  // Collapsed or opened from the keys: the focus is on the button there now.
+  useLayoutEffect(() => {
+    if (!keysButtonRef.current) return;
+    keysButtonRef.current = false;
+    (shown ? collapseRef : openRef).current?.focus();
+  }, [shown]);
+  const pressButton = (then) => (event) => {
+    keysButtonRef.current = keyboardFocused(event.currentTarget);
+    then?.();
+  };
+
   // What is selected, on the canvas too, is scrolled to: within the list only, nothing
   // around it moves.
   useEffect(() => {
@@ -125,19 +188,31 @@ export default function LayersPanel({
   if (!shown) {
     return (
       <button
+        ref={openRef}
         type="button"
         data-testid="layers-panel-open"
         title={t("layers.expand")}
         aria-label={t("layers.expand")}
-        className={`${CARD} absolute z-20 flex h-8 w-8 items-center justify-center text-muted hover:text-text`}
+        // A button's corners (tailwind.config.js), not the card's: rounded-xl stays for the
+        // skin's material (index.css).
+        className={`${CARD} !rounded-md absolute z-20 flex h-8 w-8 items-center justify-center text-muted hover:text-text`}
         style={{ left: LAYERS_PANEL_EDGE, top: LAYERS_PANEL_EDGE }}
-        onClick={onOpen}
+        onClick={pressButton(onOpen)}
       >
         <PanelLeftOpen className="h-4 w-4" strokeWidth={1.75} />
       </button>
     );
   }
 
+  // A row of the tree the keyboard is on: where its focus goes if the rows drawn again
+  // have let go of it (refocusOf).
+  const rememberKeysRow = (target) => {
+    if (!keyboardFocused(target) || !target.matches('[role="treeitem"]')) return;
+    const at = rows.findIndex(({ id }) => id === target.getAttribute("data-layer-id"));
+    if (at < 0) return;
+    const ids = rows.map(({ id }) => id);
+    keysRowRef.current = { id: ids[at], below: ids.slice(at + 1), above: ids.slice(0, at).reverse() };
+  };
   const select = (id, event) => {
     if (!togglesSelection(event)) {
       onSelectionChange(new Set([id]));
@@ -150,7 +225,7 @@ export default function LayersPanel({
     });
   };
   const beginRename = (row, keys) => {
-    if (frozen || !renames(row)) return;
+    if (frozen || !row || !doc || !canRename(doc, row.id)) return;
     setMenu(null);
     setRenaming({ id: row.id, keys });
   };
@@ -250,12 +325,13 @@ export default function LayersPanel({
       <div className="flex h-9 flex-none items-center justify-between pl-3.5 pr-1.5">
         <h2 className="text-[11px] font-semibold tracking-[0.04em] text-muted">{t("layers.title")}</h2>
         <button
+          ref={collapseRef}
           type="button"
           data-testid="layers-panel-collapse"
           title={t("layers.collapse")}
           aria-label={t("layers.collapse")}
           className="flex h-6 w-6 items-center justify-center rounded-md text-muted2 transition-colors hover:bg-hover hover:text-text"
-          onClick={onCollapse}
+          onClick={pressButton(onCollapse)}
         >
           <PanelLeftClose className="h-3.5 w-3.5" strokeWidth={1.75} />
         </button>
@@ -266,7 +342,11 @@ export default function LayersPanel({
         aria-label={t("layers.title")}
         aria-multiselectable="true"
         className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-2"
-        onKeyDown={(event) => onTreeKey(event, rows, go)}
+        onKeyDown={(event) => {
+          if (!ownsKeys()) return;
+          rememberKeysRow(event.target);
+          onTreeKey(event, rows, go);
+        }}
       >
         {rows.map((row) => (
           <LayerRow
@@ -277,7 +357,7 @@ export default function LayersPanel({
             dimmed={dimmed.has(row.id)}
             size={row.kind === "artboard" ? size : null}
             focusable={row.id === tabStop}
-            locked={frozen || row.locked}
+            locked={frozen || row.locked || !!row.lockedBy}
             frozen={frozen}
             onSelect={(event) => select(row.id, event)}
             onToggleOpen={() => tree.toggle(row.id)}
@@ -305,7 +385,7 @@ export default function LayersPanel({
         <LayerMenu
           x={menu.x}
           y={menu.y}
-          state={menuStateOf(doc, menu.ids, menu.id, !!canPaste?.())}
+          state={menuStateOf(doc, menu.ids, menu.id, !!canPaste?.(), canCopy)}
           t={t}
           onAction={chooseMenu}
           onClose={() => setMenu(null)}

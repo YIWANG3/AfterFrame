@@ -328,3 +328,24 @@ describe("a command that changes nothing", () => {
     expect(orderSiblings(hidden, "artboard", boardIds(hidden))).toBe(hidden);
   });
 });
+
+// A tool writes the layers it read (layerEdits); what was hidden or deleted since is not
+// for that write to change (transition.writeLayers, boardTransition.write).
+describe("a template hidden after a tool read the layers", () => {
+  it("is not changed by the write of what it read: an element deleted since stays deleted", () => {
+    const h = opened();
+    const read = h.layers;
+    expect(idsOf(read)).toContain("frame/model");
+    h.command((doc) => deleteNodes(doc, ["frame/model"]));
+    h.command((doc) => setShown(doc, ["frame"], false));
+    const frame = frameOf(h.live.doc);
+    const moved = read.map((layer) => (layer.id === "frame/lens" ? { ...layer, x: layer.x + 0.05 } : layer));
+    for (const given of [read, moved]) {
+      h.commitLayers(given);
+      expect(frameOf(h.live.doc)).toBe(frame);
+    }
+    expect(frameOf(h.live.doc).hidden).toEqual(["model"]);
+    h.command((doc) => setShown(doc, ["frame"], true));
+    expect(idsOf(h.layers)).not.toContain("frame/model");
+  });
+});

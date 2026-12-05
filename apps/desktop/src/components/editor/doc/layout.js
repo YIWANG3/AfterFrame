@@ -143,10 +143,25 @@ function cameraAround(mockups, context) {
 
 function scaleOf(board, { size, mockups }, context) {
   const native = nativeSize(board, mockups, context);
-  const { mode, px, k } = board.export.scale;
-  if (mode === "width") return { R3: native.R3, pxPerR: px / size.w };
-  if (mode === "long-edge") return { R3: native.R3, pxPerR: px / Math.max(size.w, size.h) };
-  return { R3: native.R3, pxPerR: native.pxPerR && native.pxPerR * (mode === "factor" ? k : 1) };
+  return { R3: native.R3, pxPerR: exportPxPerR(board.export.scale, size, native.pxPerR) };
+}
+
+/** The export's px to the R by its scale ({ mode, px, k }), of an artboard `size` (in R):
+ *  a width or a long edge in px, else of the photo's own px to the R (`native`, null where
+ *  it is not known), times k. The artboard row's size goes by it too (layers/exportSize). */
+export function exportPxPerR({ mode, px, k }, size, native) {
+  if (mode === "width") return px / size.w;
+  if (mode === "long-edge") return px / Math.max(size.w, size.h);
+  return native && native * (mode === "factor" ? k : 1);
+}
+
+/** The photo as it is cropped and turned, of its pixels `s1` (the rendition edited): R3,
+ *  the px of its short side there; `saved`, its size saved at 1×; and pxPerR, the px to
+ *  the R that is, without a camera. */
+export function photoScale(geometry, s1) {
+  const frames = makeFrames(geometry, { s1 });
+  const saved = rasterize(frames, 1).size;
+  return { R3: Math.min(frames.s3.w, frames.s3.h), saved, pxPerR: Math.min(saved.w, saved.h) };
 }
 
 // The photo's own size, which a camera's picture may not be blown up to.
@@ -154,11 +169,10 @@ function nativeSize(board, mockups, context) {
   const driver = context.isFixed ? null : context.find(board.driver);
   const rendition = driver && context.env.renditions?.[context.ids.sids[driver.id]];
   if (!rendition) return { R3: null, pxPerR: null };
-  const frames = makeFrames(driver.geometry, { s1: rendition });
-  const saved = rasterize(frames, 1).size;
+  const { R3, saved, pxPerR } = photoScale(driver.geometry, rendition);
   const spec = cameraAround(mockups, context)?.spec;
   const limit = spec ? mockupOutputScale(mockupById(spec.id), spec, saved.w, saved.h) : 1;
-  return { R3: Math.min(frames.s3.w, frames.s3.h), pxPerR: Math.min(saved.w, saved.h) * limit };
+  return { R3, pxPerR: pxPerR * limit };
 }
 
 // ── The nodes ────────────────────────────────────────────────────────────────

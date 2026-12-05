@@ -104,8 +104,12 @@ export const canRename = (doc, id) => {
   return kind === "photo" || NODES.includes(kind);
 };
 
+/** Whether deleteNodes takes this away: a node, or an element of a template; not the
+ *  photo, nor the artboard. */
+export const deletable = (doc, id) => [...NODES, "element"].includes(kindOf(doc, id));
+
 /** Whether deleteNodes takes something of these away. */
-export const deletesOf = (doc, ids) => ids.some((id) => [...NODES, "element"].includes(kindOf(doc, id)));
+export const deletesOf = (doc, ids) => ids.some((id) => deletable(doc, id));
 
 /** A node's name, without the spaces around it; none is no name, which is what a row is
  *  called by otherwise. An element's is its template's, and the artboard has none here. */

@@ -12,7 +12,9 @@ import { photoOf, setNodeFields } from "./commands";
 import { componentFromBuiltin } from "./components";
 import { placedOf } from "./frameCommands";
 import { createEditHistory } from "./editHistory";
+import { renameNode, setLocked } from "./layerCommands";
 import { boardOf as boardBox, centreOnBoard } from "./legacyLayers";
+import { alignBottom } from "../textAlign";
 import { EXIF, envOf, measure } from "./testing/todaysFrame";
 import { userTemplateFromArtboard } from "./userTemplate";
 
@@ -670,5 +672,46 @@ describe("there and back in one drag", () => {
     dropped(h, "t", { y: 0.5 });
     expect([whose(h, "t"), attachedOf(h, "s"), ids()]).toEqual(["photo", hidden, ["a", "s", "t"]]);
     expect(h.index).toBe(index + 2);
+  });
+});
+
+// A lock is only the canvas's (docs/edit-document.md 8.2): what is written otherwise moves a
+// locked layer, the align bar's Bottom or a place typed, and it goes to the other side as
+// a drag would take it there. Locked it stays: no v1 layer says it is.
+describe("a locked layer a write takes to the other side", () => {
+  const locked = (h, id) => (attachedOf(h, id) ?? placedIn(h, id)).locked;
+
+  it("is locked on the artboard, named as it was; one undo gives it back to the photo as it was there", () => {
+    const h = opened();
+    added(h, text("t"));
+    h.command((doc) => renameNode(setLocked(doc, ["t"], true), "t", "My title"));
+    const before = attachedOf(h, "t");
+    const { index } = h;
+    h.commitLayers(h.layers.map((layer) => (layer.id === "t" ? { ...layer, y: 1 + 3 * HALF } : layer)));
+    expect(whose(h, "t")).toBe("board");
+    expect(placedIn(h, "t")).toMatchObject({ locked: true, name: "My title" });
+    expect(h.index).toBe(index + 1);
+    h.undo();
+    expect(attachedOf(h, "t")).toBe(before);
+  });
+
+  it("lined up by the align bar's Bottom with one in the bottom margin", () => {
+    const h = opened();
+    h.commitLayers([...h.layers, text("own", { y: 1 + 3 * HALF })], { onBoard: ["own"] });
+    added(h, text("t"));
+    h.command((doc) => setLocked(doc, ["t"], true));
+    const aligned = new Map(alignBottom(h.layers.filter(({ id }) => id === "t" || id === "own")).map((layer) => [layer.id, layer]));
+    h.commitLayers(h.layers.map((layer) => (aligned.has(layer.id) ? { ...layer, y: aligned.get(layer.id).y } : layer)));
+    expect([whose(h, "t"), locked(h, "t")]).toEqual(["board", true]);
+  });
+
+  it("and back onto the photo by a place typed, still locked", () => {
+    const h = opened();
+    added(h, text("t"));
+    h.command((doc) => setLocked(doc, ["t"], true));
+    h.commitLayers(h.layers.map((layer) => (layer.id === "t" ? { ...layer, y: 1 + 3 * HALF } : layer)));
+    expect([whose(h, "t"), locked(h, "t")]).toEqual(["board", true]);
+    h.commitLayers(h.layers.map((layer) => (layer.id === "t" ? { ...layer, y: 0.5 } : layer)));
+    expect([whose(h, "t"), locked(h, "t")]).toEqual(["photo", true]);
   });
 });

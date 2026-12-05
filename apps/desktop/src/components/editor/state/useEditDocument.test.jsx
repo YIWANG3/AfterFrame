@@ -662,6 +662,12 @@ for (const strict of [false, true]) {
       expect(editor.getCopiedOnBoard()).toEqual(new Set());
     });
 
+    // The layers panel's menu offers Copy by the same rule copyNodes copies by.
+    it("says whether a copy of these would copy something", () => {
+      run((h) => h.commitLayers(() => TEXT));
+      expect([editor.canCopy([TEXT[0].id]), editor.canCopy(["photo", "artboard"]), editor.canCopy(["gone"]), editor.canCopy([])]).toEqual([true, false, false, false]);
+    });
+
     // What a drag took off the photo into a margin goes back onto it (docs/edit-document.md,
     // 13.3 item 8): the session remembers it, whatever is rendered, until another photo.
     it("remembers what a drag took off the photo, until another photo is open", () => {

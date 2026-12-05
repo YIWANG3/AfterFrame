@@ -15,8 +15,8 @@ const ENGLISH = {
   "layers.photo": "Photo",
 };
 
-/** The English of these keys, as `t` gives them. */
-export const englishLabels = (key) => ENGLISH[key] ?? key;
+/** The English of these keys, as `t` gives them; else the default asked for, as `t` does. */
+export const englishLabels = (key, options) => ENGLISH[key] ?? options?.defaultValue ?? key;
 
 // A name that says something: not null, not only spaces.
 const nameOf = ({ name }) => (typeof name === "string" && name.trim() ? name.trim() : null);
@@ -43,6 +43,17 @@ export const photoLabel = (photo, t = englishLabels) => nameOf(photo) ?? t("laye
 
 /** The artboard's: what it is, whatever the file is called. */
 export const artboardLabel = (t = englishLabels) => t("layers.artboard");
+
+/** A built-in template's name, in the editor's language (border.templateNames); the one
+ *  it has where there is none for it. */
+export const builtinTemplateName = ({ id, name }, t = englishLabels) => t(`border.templateNames.${id}`, { defaultValue: name });
+
+/** The name of a document's template (doc/components.js): a built-in's in the editor's
+ *  language, a user's as they named it. */
+export function templateName(component, t = englishLabels) {
+  if (!component) return null;
+  return component.origin === "builtin" ? builtinTemplateName(component, t) : component.name ?? null;
+}
 
 /** A template's instance: "Frame · its template", and the camera it plays back on. */
 export function instanceLabel(instance, { template = null, camera = null } = {}, t = englishLabels) {

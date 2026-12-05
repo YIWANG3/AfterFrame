@@ -28,9 +28,12 @@ export function useLayerSelection({ doc, layout }) {
     selectedIds,
     setSelectedIds,
     selectLayers: (ids) => setSelectedIds(new Set(ids)),
-    clearSelection: () => setSelectedIds(new Set()),
   };
 }
+
+/** Whether a click adds what it is on to the selection or takes it away, on the canvas and
+ *  in the layers panel: ⇧ as it did in the Text tool's list, ⌘ too, Ctrl on Windows (8.2). */
+export const togglesSelection = (event) => !!(event.shiftKey || event.metaKey || event.ctrlKey);
 
 /** Whether a selected id can stay: it is a row of the document (layerTree.selectableIds),
  *  or an element of a template whose instance has nothing laid out yet and that was not

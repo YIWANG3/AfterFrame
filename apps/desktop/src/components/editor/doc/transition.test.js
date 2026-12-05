@@ -4,8 +4,8 @@ import { d4FromLegacy, geometryFromLegacy, makeFrames } from "../../../../shared
 import { BASE_STATE, cloneState } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { createBlobStore } from "./blobStore";
-import { addAttached, boardOf, patchPhoto, photoOf, reorderChildren, setBoardChildren, setGeometry, setNodeFields } from "./commands";
-import { frameOf, orderPlaced, placedOf, withCameraPad } from "./frameCommands";
+import { addAttached, boardOf, patchPhoto, photoOf, removeNode, reorderChildren, setBoardChildren, setGeometry, setNodeFields } from "./commands";
+import { frameOf, placedOf, withCameraPad } from "./frameCommands";
 import { docFromLegacy, legacyFromDoc } from "./legacy";
 import { PHOTO_ID } from "./photoDoc";
 import { EXIF, SCREEN, envOf, stubbedDocument } from "./testing/todaysFrame";
@@ -160,7 +160,9 @@ describe("reading", () => {
     const { T, doc } = open({ layers: [framed(text("f1")), text("a"), framed(text("f2")), wash("b")] });
     expect(idsOf(T.layers(doc))).toEqual(["a", "b", "f1", "f2"]);
     // Each in the order of its nodes.
-    const ordered = orderPlaced(reorderChildren(doc, PHOTO_ID, ["b", "a"]), ["f2", "f1"]);
+    const reordered = reorderChildren(doc, PHOTO_ID, ["b", "a"]);
+    const onBoard = boardOf(reordered).children;
+    const ordered = setBoardChildren(reordered, onBoard.map((node) => onBoard.find(({ id }) => id === ({ f1: "f2", f2: "f1" }[node.id] ?? node.id))));
     expect(idsOf(T.layers(ordered))).toEqual(["b", "a", "f2", "f1"]);
     expect(idsOf(T.layers(ordered))).toEqual(idsOf(legacyFromDoc(ordered, { s1: S1, blobs: createBlobStore(), layout: T.layoutOf(ordered) }).layers));
   });
@@ -502,6 +504,17 @@ describe("what is hidden", () => {
       expect(ownOf(out, "f")).toBe(ownOf(doc, "f"));
       expect(placedOf(out).filter((node) => node.id === "f")).toHaveLength(1);
     }
+  });
+
+  // The head's node is put back only where it is shown: written again, a layer is shown.
+  it("a layer the head has hidden, gone from the live doc and written again, comes back shown", () => {
+    const { T, doc: made } = open({ layers: [text("a"), sticker("b", pixels("cat")), text("c")] });
+    const shown = deepFreeze(made);
+    const head = deepFreeze(setNodeFields(made, "b", { visible: false }));
+    const live = deepFreeze(removeNode(head, "b"));
+    const out = T.writeLayers(live, T.layers(shown), head);
+    expect(nodeOf(out, "b").visible).toBe(true);
+    expect(idsOf(T.layers(out))).toEqual(["a", "b", "c"]);
   });
 
   // As commands.hasLayerBehind has it: shown again, it is behind the subject again.

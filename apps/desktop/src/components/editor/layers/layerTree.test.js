@@ -8,7 +8,11 @@ import { createEditHistory } from "../doc/editHistory";
 import { patchOverride, setHidden } from "../doc/frameCommands";
 import { renameNode, setLocked, setShown } from "../doc/layerCommands";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
+import en from "../../../i18n/locales/en/editor.json";
+import zh from "../../../i18n/locales/zh-CN/editor.json";
+import { FRAME_TEMPLATES } from "../frameTemplates";
 import { mockupById } from "../mockups";
+import { templateName } from "./layerLabels";
 import { dropOf, layerTreeOf, lockedIds, selectableIds } from "./layerTree";
 
 const ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
@@ -89,6 +93,20 @@ describe("layerTreeOf", () => {
     expect(flags("a")).toEqual([true, false]);
   });
 
+  // Shown locked, as the canvas has them (lockedIds), but not by a lock of their own.
+  it("says which elements are locked with their template: those of a locked instance", () => {
+    const h = opened();
+    const [doc, layout] = laidOut(h, (live) => setLocked(patchOverride(live, "lens", { locked: true }), ["frame"], true));
+    const rows = layerTreeOf(doc, layout, { expanded: new Set(["frame"]) });
+    const elements = rows.filter(({ kind }) => kind === "element");
+    expect(elements.length).toBeGreaterThan(1);
+    expect(elements.every(({ lockedBy }) => lockedBy === "frame")).toBe(true);
+    expect(elements.filter(({ locked }) => locked).map(({ id }) => id)).toEqual(["frame/lens"]);
+    expect(rows.filter(({ kind }) => kind !== "element").every(({ lockedBy }) => lockedBy === null)).toBe(true);
+    const [free, freeLayout] = laidOut(h);
+    expect(layerTreeOf(free, freeLayout, { expanded: new Set(["frame"]) }).every(({ lockedBy }) => lockedBy === null)).toBe(true);
+  });
+
   it("an instance that is hidden keeps its elements, as they are of their own", () => {
     const h = opened();
     const [doc, layout] = laidOut(h, (live) => setShown(live, ["frame"], false));
@@ -135,7 +153,31 @@ describe("layerTreeOf", () => {
     const rows = layerTreeOf(doc, layout, { t });
     expect([rowOf(rows, "b").label, rowOf(rows, "s").label]).toEqual(["<layers.names.empty>", "<layers.names.sticker>"]);
     expect([rowOf(rows, "artboard").label, rowOf(rows, "photo").label]).toEqual(["<layers.artboard>", "<layers.photo>"]);
-    expect(rowOf(rows, "frame").label).toBe("<layers.names.frame> · 信息条 · 全信息");
+    expect(rowOf(rows, "frame").label).toBe("<layers.names.frame> · <border.templateNames.bar-full>");
+  });
+
+  // The editor's strings, as i18next gives them.
+  const translated = (strings) => (key, options) => key.split(".").reduce((at, part) => at?.[part], strings) ?? options?.defaultValue ?? key;
+  const CJK = /[\u3000-\u9fff]/;
+
+  it("calls a built-in template by its name in the editor's language, a user's by the name it was given", () => {
+    for (const template of ["bar-full", "camera-screen"]) {
+      const [doc, layout] = laidOut(opened({ template }));
+      const english = rowOf(layerTreeOf(doc, layout, { t: translated(en) }), "frame").label;
+      expect(english).toMatch(/^Frame · /);
+      expect(english).not.toMatch(CJK);
+      expect(rowOf(layerTreeOf(doc, layout, { t: translated(zh) }), "frame").label).toContain(FRAME_TEMPLATES.find(({ id }) => id === template).name);
+    }
+    expect(templateName({ id: "user:1", name: "Mine", origin: "user" }, translated(en))).toBe("Mine");
+    expect(templateName(null)).toBe(null);
+  });
+
+  it("has a name in both languages for every built-in template, the Chinese one the template's own", () => {
+    for (const { id, name } of FRAME_TEMPLATES) {
+      expect(en.border.templateNames[id], id).toMatch(/\S/);
+      expect(en.border.templateNames[id], id).not.toMatch(CJK);
+      expect(zh.border.templateNames[id], id).toBe(name);
+    }
   });
 
   it("names the camera a template plays the photo back on", () => {
@@ -224,6 +266,13 @@ describe("dropOf", () => {
       expect(dropOf(rows, "E", "E2", half)).toBe(null);
       expect(dropOf(rows, "E2", "E", half)).toBe(null);
     }
+    expect(dropOf(rows, "S", "P", "above")).toEqual(BOARD_SF);
+  });
+
+  // With nothing attached to it the photo's row is closed: nothing goes under it either.
+  it("puts nothing under the photo, with nothing attached to it", () => {
+    const rows = [...ROWS.slice(0, 3), { ...ROWS[3], hasChildren: false, expanded: false }];
+    for (const id of ["S", "F"]) expect(dropOf(rows, id, "P", "below"), id).toBe(null);
     expect(dropOf(rows, "S", "P", "above")).toEqual(BOARD_SF);
   });
 

@@ -380,12 +380,14 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
   // A text the user puts on the artboard, a pasted copy too, goes by what is behind it until
   // a colour is picked for it: a copy of one that has a colour picked has it too, and one a
   // drag takes off the photo keeps the colour it had there. A copy of an element's layer is
-  // a node of the user's own: it keeps nothing of which template that was of.
-  function add(doc, layer, head, { offPhoto = false } = {}) {
+  // a node of the user's own: it keeps nothing of which template that was of. `locked`: it
+  // was locked on the photo, which no v1 layer says.
+  function add(doc, layer, head, { offPhoto = false, locked = false } = {}) {
     if (isOverlayLayer(layer)) throw new RangeError("A wash is the photo's");
     const { [TEMPLATES]: _templates, [PICKED]: picked, ...own } = layer;
     const node = placedFromLegacy(own, framesOf(doc), boardBox(layoutOf(doc)), { measure: env().measure, blobs });
-    return withHeads(addPlaced(doc, node.type === "text" ? { ...node, autoColor: !picked && !offPhoto } : node), layer, head);
+    const placed = node.type === "text" ? { ...node, autoColor: !picked && !offPhoto } : node;
+    return withHeads(addPlaced(doc, locked ? { ...placed, locked: true } : placed), layer, head);
   }
 
   /**
@@ -401,16 +403,17 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
    * has put the template back, hides every element of it.
    *
    * `offPhoto`: the ids of those a drag takes off the photo onto the artboard (parentsOf),
-   * no longer on `doc`'s photo.
+   * no longer on `doc`'s photo; `locked`: those of them that were locked there.
    */
-  function write(doc, given, head = null, { offPhoto = NO_IDS } = {}) {
+  function write(doc, given, head = null, { offPhoto = NO_IDS, locked = NO_IDS } = {}) {
     const was = new Map(layersOf(doc).map((layer) => [layer.id, layer]));
     const named = given.filter(({ id }) => isElementId(id));
     // Templates have elements by the same keys (model, lens, logo): those of another, which
     // was put on in this one's place and undone, change nothing of this one, nor do copies
-    // of them, changed or not.
+    // of them, changed or not. Nor do they of one that is hidden, whose elements were not
+    // read: one deleted since it was is not brought back.
     const frame = frameOf(doc);
-    const isOfAnother = !frame || named.some((layer) => layer[TEMPLATES] && !layer[TEMPLATES].has(componentOf(doc, frame).id));
+    const isOfAnother = !frame || !frame.visible || named.some((layer) => layer[TEMPLATES] && !layer[TEMPLATES].has(componentOf(doc, frame).id));
     const elements = isOfAnother ? [] : named;
     const taken = [FRAME_ID, photoOf(doc).id, ...idsOf(photoOf(doc).children)];
     const inDoc = [];
@@ -436,7 +439,7 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
     for (const layer of own) {
       const before = was.get(layer.id);
       if (!before) {
-        if (!nodeIn(out, layer.id)) out = add(out, layer, head, { offPhoto: offPhoto.has(layer.id) });
+        if (!nodeIn(out, layer.id)) out = add(out, layer, head, { offPhoto: offPhoto.has(layer.id), locked: locked.has(layer.id) });
       } else if (!valueEquals(before, layer)) {
         out = setNodeFields(out, layer.id, placedFields(nodeIn(out, layer.id), before, layer, contextOf(doc, layoutOf(doc))));
         written.push(layer);

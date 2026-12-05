@@ -112,13 +112,6 @@ describe("useLayerSelection", () => {
     show(edit(h));
     expect(selected()).toEqual([stays]);
   });
-
-  it("clears", () => {
-    mount(edit(opened()));
-    act(() => selection.selectLayers(["a"]));
-    act(() => selection.clearSelection());
-    expect(selected()).toEqual([]);
-  });
 });
 
 describe("kept", () => {

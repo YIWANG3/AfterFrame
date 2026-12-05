@@ -7,6 +7,7 @@ import { snapAngle, resizeRatio, snapAxis } from "./selectionMath";
 import { hexToRgba, releaseCanvasImage, scrimCoverageRect, scrimToCss } from "./render/canvasHelpers";
 import { buildDepthOcclusion, projectDepthMask } from "./render/depthProjection";
 import { textBgRadius } from "./render/frameBackdrop";
+import { togglesSelection } from "./state/useLayerSelection";
 
 // How many depth masks are kept, each about 130 KB of data URL: those shown, and
 // what there was before them (see maskUrls). More where more layers are shown.
@@ -133,9 +134,6 @@ const ACCENT = "rgb(210, 160, 90)";
 // control, so it takes no pointer.
 const HOVER_OUTLINE = "1px solid rgba(210, 160, 90, 0.5)";
 
-// ⇧ toggles a layer in or out of the selection, and ⌘ (Ctrl on Windows) does too (8.2).
-const toggles = (e) => e.shiftKey || e.metaKey || e.ctrlKey;
-
 /**
  * Where a text's box is while it is edited: grown from the edge it is pinned to across, so
  * that edge stays where it is as the words get longer or shorter, and where the layout
@@ -230,7 +228,7 @@ export default function TextCanvas({
     // onSelect has just run for this pointerdown; a shift- or cmd-click added the
     // layer to the selection and must not be collapsed back to a single one
     // here (this closure's selectedIds predates that add).
-    if (!selectedIds.has(layerId) && !toggles(e)) {
+    if (!selectedIds.has(layerId) && !togglesSelection(e)) {
       onSelectionChange(new Set([layerId]));
     }
 
@@ -441,7 +439,7 @@ export default function TextCanvas({
 
         const onSelect = (e) => {
           e.stopPropagation();
-          if (toggles(e)) {
+          if (togglesSelection(e)) {
             const next = new Set(selectedIds);
             next.has(layer.id) ? next.delete(layer.id) : next.add(layer.id);
             onSelectionChange(next);

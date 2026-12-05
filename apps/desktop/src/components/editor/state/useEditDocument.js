@@ -147,6 +147,8 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT } = {}) {
     blobs: edits.blobs,
 
     copyNodes: edits.copyNodes,
+    /** Whether copyNodes would copy something of these: the menu's Copy, by the same rule. */
+    canCopy: (ids) => edits.copiesOf(ids).length > 0,
     getCopiedLayers: () => edits.copiedLayers,
     getCopiedOnBoard: () => edits.copiedOnBoard,
   };

@@ -3,7 +3,7 @@
 // each press another. What can't be moved on the canvas is not nudged either, and the
 // arrows a slider, a field or the LUT tool has stay theirs. A row clicked or dragged in
 // the layers panel leaves the arrows to the nudge; only a row the keyboard is on walks
-// the tree (149).
+// the tree (150).
 
 const fs = require("node:fs");
 const os = require("node:os");

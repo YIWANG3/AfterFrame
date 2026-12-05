@@ -4,8 +4,8 @@
 // with what is attached to it. Pure functions of the document and of where its layout
 // puts things (doc/layout.js); none of the panel's own state but which rows are open.
 //
-// A row: { id, kind, type, icon, parentId, depth, name, label, visible, locked, draggable,
-//   hasChildren, expanded, marks }
+// A row: { id, kind, type, icon, parentId, depth, name, label, auto, visible, locked,
+//   lockedBy, draggable, hasChildren, expanded, marks }
 //   kind: "artboard", a node's type ("image", "text", "shape", "instance", "group") or
 //     "element"; type: the node's type, an element's too (null for the artboard)
 //   icon: what kind of thing it shows ("artboard", "photo", "text", "sticker", "logo",
@@ -14,12 +14,14 @@
 //     says without a name of its own (what a name cleared goes back to)
 //   marks: { lut, depth } of the photo, { z } of what is attached to it and goes behind
 //     its subject (null where it does not)
+//   lockedBy: of an element, its instance's id where that is locked, and the element with
+//     it (lockedIds); else null
 
 import { walkNodes } from "../../../../shared/editDocument.mjs";
 import { boardOf } from "../doc/commands";
 import { componentOf } from "../doc/frameCommands";
 import { lutToLegacy } from "../doc/legacy";
-import { artboardLabel, englishLabels, instanceLabel, isLogo, nodeLabel, photoLabel } from "./layerLabels";
+import { artboardLabel, englishLabels, instanceLabel, isLogo, nodeLabel, photoLabel, templateName } from "./layerLabels";
 
 const NO_MARKS = Object.freeze({ lut: false, depth: false, z: null });
 const NONE = Object.freeze(new Set());
@@ -47,7 +49,7 @@ export function layerTreeOf(doc, layout, { expanded = NONE, t = englishLabels, d
   const board = boardOf(doc);
   const rows = [];
   const row = (fields) => rows.push({
-    type: null, name: null, visible: true, locked: false, draggable: false,
+    type: null, name: null, visible: true, locked: false, lockedBy: null, draggable: false,
     hasChildren: false, expanded: false, marks: NO_MARKS, auto: fields.label, ...fields,
   });
   const unnamed = (node) => ({ ...node, name: null });
@@ -73,7 +75,7 @@ export function layerTreeOf(doc, layout, { expanded = NONE, t = englishLabels, d
     } else if (node.type === "instance") {
       const parts = layout?.resolved?.[node.id] ?? [];
       const open = expanded.has(node.id);
-      const template = componentOf(doc, node)?.name ?? null;
+      const template = templateName(componentOf(doc, node), t);
       const camera = layout?.mockups?.[node.id]?.spec?.id ?? null;
       row({
         ...own, label: instanceLabel(node, { template, camera }, t), auto: instanceLabel(unnamed(node), { template, camera }, t),
@@ -85,7 +87,7 @@ export function layerTreeOf(doc, layout, { expanded = NONE, t = englishLabels, d
         row({
           id: part.id, kind: "element", type: part.type, icon: iconOf({ type: part.type }), parentId: node.id, depth: 2, name: null,
           label: nodeLabel({ ...part, name: null }, t, layout.texts?.[part.id] ?? part.text),
-          visible: part.visible !== false, locked: part.locked === true,
+          visible: part.visible !== false, locked: part.locked === true, lockedBy: node.locked === true ? node.id : null,
         });
       }
     } else {

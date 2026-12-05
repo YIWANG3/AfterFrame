@@ -59,13 +59,27 @@ describe("a row", () => {
     expect(button(shown({ row: ELEMENT }), "layer-lock")).toBeDefined();
   });
 
-  it("has its two buttons always there, pressed as it is shown and locked, and out of the Tab order", () => {
+  // A toggle (Lightbox.jsx too): its name stays, pressed says whether it is on, and only
+  // the tooltip says what a click does.
+  it("has its two buttons always there, named for what they turn on, pressed as it is hidden and locked, and out of the Tab order", () => {
     const plain = shown({ row: row() });
-    expect(button(plain, "layer-visibility").props).toMatchObject({ "aria-pressed": true, tabIndex: -1, "aria-label": "layers.hide Tokyo" });
-    expect(button(plain, "layer-lock").props).toMatchObject({ "aria-pressed": false, tabIndex: -1, "aria-label": "layers.lock Tokyo" });
+    expect(button(plain, "layer-visibility").props).toMatchObject({ "aria-pressed": false, tabIndex: -1, "aria-label": "layers.hide Tokyo", title: "layers.hide Tokyo" });
+    expect(button(plain, "layer-lock").props).toMatchObject({ "aria-pressed": false, tabIndex: -1, "aria-label": "layers.lock Tokyo", title: "layers.lock Tokyo" });
     const hidden = shown({ row: row({ visible: false, locked: true }) });
-    expect(button(hidden, "layer-visibility").props).toMatchObject({ "aria-pressed": false, "aria-label": "layers.show Tokyo" });
-    expect(button(hidden, "layer-lock").props).toMatchObject({ "aria-pressed": true, "aria-label": "layers.unlock Tokyo" });
+    expect(button(hidden, "layer-visibility").props).toMatchObject({ "aria-pressed": true, "aria-label": "layers.hide Tokyo", title: "layers.show Tokyo" });
+    expect(button(hidden, "layer-lock").props).toMatchObject({ "aria-pressed": true, "aria-label": "layers.lock Tokyo", title: "layers.unlock Tokyo" });
+  });
+
+  // Locked with its template (layerTree's lockedBy): a click would lock it on its own.
+  it("in a template that is locked shows it locked, its lock not to be pressed", () => {
+    const onLock = vi.fn();
+    const tree = shown({ row: { ...ELEMENT, lockedBy: "frame" }, locked: true, onLock });
+    expect(button(tree, "layer-lock").props).toMatchObject({ "aria-pressed": true, "aria-disabled": true });
+    expect(button(tree, "layer-visibility").props["aria-disabled"]).toBeUndefined();
+    button(tree, "layer-lock").props.onClick(click());
+    expect(onLock).not.toHaveBeenCalled();
+    button(shown({ row: ELEMENT, onLock }), "layer-lock").props.onClick(click());
+    expect(onLock).toHaveBeenCalledTimes(1);
   });
 
   it("a button does what it is for and does not select the row", () => {

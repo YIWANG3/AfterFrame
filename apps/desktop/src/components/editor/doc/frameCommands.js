@@ -262,13 +262,3 @@ export function addPlaced(doc, node) {
 export function replaceOnBoard(doc, node) {
   return setBoardChildren(doc, boardOf(doc).children.map((other) => (other.id === node.id ? node : other)));
 }
-
-/** The user's own in the order of `ids`, in the places those have: one that is not
- *  among them, the photo and the template keep theirs. An id that is of none is passed
- *  over. */
-export function orderPlaced(doc, ids) {
-  const own = new Map(placedOf(doc).map((node) => [node.id, node]));
-  const left = [...new Set(ids)].filter((id) => own.has(id));
-  const named = new Set(left);
-  return setBoardChildren(doc, boardOf(doc).children.map((node) => (named.has(node.id) ? own.get(left.shift()) : node)));
-}

@@ -551,7 +551,7 @@ describe("what is copied", () => {
 
   it("is to the bit what it was, whatever is done to it or to the layer it is of", () => {
     const [layer] = h.layers;
-    h.copyLayers(new Set(["a"]));
+    h.copyNodes(["a"]);
     h.commitLayers(withLayer(h.layers, "a", { x: 0.9, text: "other" }));
     expect(h.copiedLayers).toEqual([layer]);
     h.commitLayers([]);
@@ -561,15 +561,15 @@ describe("what is copied", () => {
 
   it("is in the order the layers are in, and nothing copied leaves what was", () => {
     const { layers } = h;
-    h.copyLayers(new Set(["b", "a"]));
+    h.copyNodes(["b", "a"]);
     expect(h.copiedLayers).toEqual(layers);
-    h.copyLayers(new Set(["gone"]));
-    h.copyLayers(new Set());
+    h.copyNodes(["gone"]);
+    h.copyNodes([]);
     expect(h.copiedLayers).toEqual(layers);
   });
 
   it("stays at its point of a photo that is turned and straightened meanwhile", () => {
-    h.copyLayers(new Set(["a"]));
+    h.copyNodes(["a"]);
     h.recordGeometry(turnGeometry(geometryOf(h.live), 1));
     h.record({ ...h.state, freeAngle: -4 });
     expect(h.copiedLayers).toEqual([h.layers[0]]);
@@ -577,7 +577,7 @@ describe("what is copied", () => {
   });
 
   it("goes with the photo to another rendition of it", () => {
-    h.copyLayers(new Set(["a"]));
+    h.copyNodes(["a"]);
     carryTo({ w: 6000, h: 3376 });
     h.setPhoto({ s1: { w: 6000, h: 3376 } });
     expect(h.copiedLayers).toEqual([h.layers[0]]);
@@ -586,23 +586,13 @@ describe("what is copied", () => {
   it("is as it was shown on another photo, whatever its shape", () => {
     h.applyLayers(withLayer(h.layers, "a", { x: 0.35 })); // no step yet
     const [layer] = h.layers;
-    h.copyLayers(new Set(["a"]));
+    h.copyNodes(["a"]);
     h.recordGeometry(turnGeometry(geometryOf(h.live), 1));
     h.end();
     open({ w: 3000, h: 3000 }, "/b.jpg");
     expect(h.copiedLayers).toEqual([layer]);
     h.record({ ...ANGLED, quarterTurns: 1 });
     expect(h.copiedLayers).toEqual([layer]);
-  });
-
-  // The layers panel's Copy, by its rows.
-  it("by the document's nodes is what copyLayers copies of those it reads", () => {
-    const { layers } = h;
-    h.copyNodes(["b", "a"]);
-    expect(h.copiedLayers).toEqual(layers);
-    h.copyNodes(["gone"]);
-    h.copyNodes([]);
-    expect(h.copiedLayers).toEqual(layers);
   });
 
   // Its node is another object, read anew: on a straightened photo the numbers are a last
@@ -668,7 +658,7 @@ describe("what is pasted on another photo", () => {
     h = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => env });
     open();
     h.commitLayers([text("m", { text: "Canon EOS R5", tokenSource: { content: "{camera_model}" } })], onBoard("m"));
-    h.copyLayers(new Set(["m"]));
+    h.copyNodes(["m"]);
     h.end();
     env = { ...envOf(EXIF["Ricoh GR"]), version: 2 };
     open(OTHER_SHAPE, "/b.jpg");
@@ -686,7 +676,7 @@ describe("what is pasted on another photo", () => {
     h.applyTemplate(builtin("bar-id"), { exif: EXIF["Canon R5"] });
     h.commitLayers([...h.layers, text("a"), text("own")], onBoard("own"));
     expect(h.copiedOnBoard).toEqual(new Set());
-    h.copyLayers(new Set(["a", "own", "frame/model"]));
+    h.copyNodes(["a", "own", "frame/model"]);
     expect(h.copiedLayers.map(({ id }) => id)).toEqual(["a", "frame/model", "own"]);
     expect(h.copiedOnBoard).toEqual(new Set(["frame/model", "own"]));
     h.commitLayers(h.layers.filter(({ id }) => id !== "own"));
@@ -694,7 +684,7 @@ describe("what is pasted on another photo", () => {
     open(OTHER_SHAPE, "/b.jpg");
     expect(h.copiedOnBoard).toEqual(new Set(["frame/model", "own"]));
     h.commitLayers([text("c")]);
-    h.copyLayers(new Set(["c"]));
+    h.copyNodes(["c"]);
     expect(h.copiedOnBoard).toEqual(new Set());
   });
 
@@ -705,7 +695,7 @@ describe("what is pasted on another photo", () => {
     h.applyTemplate(builtin("bar-id"), { exif: EXIF["Canon R5"] });
     h.commitLayers([...h.layers, text("picked", { y: 1.06 }), text("auto", { x: 0.7, y: 1.06 })], onBoard("picked", "auto"));
     h.commitLayers(withLayer(h.layers, "picked", { fillColor: "#e04030" }));
-    h.copyLayers(new Set(["picked", "auto"]));
+    h.copyNodes(["picked", "auto"]);
     h.end();
     open(OTHER_SHAPE, "/b.jpg");
     h.applyTemplate(builtin("bar-id"), { exif: EXIF["Canon R5"] });
@@ -727,7 +717,7 @@ describe("what is pasted on another photo", () => {
     open();
     h.applyTemplate(builtin(template), { exif: EXIF["Canon R5"] });
     h.commitLayers(withLayer(h.layers, line, { fillColor: "#e04030" }));
-    h.copyLayers(new Set([line]));
+    h.copyNodes([line]);
     expect(h.copiedOnBoard).toEqual(new Set([line]));
     const pasted = h.copiedLayers.map(({ id: _id, ...copy }) => createDefaultLayer({ ...copy, id: "copy", y: copy.y - 0.05 }));
     h.commitLayers([...h.layers, ...pasted], onBoard("copy"));
@@ -1431,12 +1421,9 @@ describe("pixels", () => {
     expect(h.layers[0].stickerPath).toBe(pixels("200"));
   });
 
-  it.each([
-    ["copyLayers", (ids) => h.copyLayers(new Set(ids))],
-    ["copyNodes", (ids) => h.copyNodes(ids)],
-  ])("of a sticker that is copied (%s) are kept while it is, though no step has it any more", (_name, copy) => {
+  it("of a sticker that is copied are kept while it is, though no step has it any more", () => {
     h.commitLayers([sticker("cat", pixels("cat"))]);
-    copy(["cat"]);
+    h.copyNodes(["cat"]);
     h.undo();
     h.commitLayers([text("t")]);
     expect(h.blobs.size()).toBe(1);
@@ -1445,7 +1432,7 @@ describe("pixels", () => {
     expect(h.layers.find(({ id }) => id === "pasted").stickerPath).toBe(pixels("cat"));
     // The paste undone and something else copied: nothing has them.
     h.undo();
-    copy(["t"]);
+    h.copyNodes(["t"]);
     h.commitLayers([text("t", { x: 0.6 })]);
     expect(h.blobs.size()).toBe(0);
   });

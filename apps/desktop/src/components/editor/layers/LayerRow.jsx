@@ -17,16 +17,17 @@ export const ROW_HEIGHT = 30;
 // Each level in from the artboard's row.
 export const ROW_INDENT = 14;
 
-// A button of a row: 22 px, drawn faintly until it is on (hidden, locked).
-function RowButton({ testId, on, label, pressed, disabled, onClick, children }) {
+// A button of a row: 22 px, drawn faintly until it is on (hidden, locked). A toggle: its
+// name stays and aria-pressed says whether it is on; its title says what a click does.
+function RowButton({ testId, on, label, title, disabled, onClick, children }) {
   return (
     <button
       type="button"
       data-testid={testId}
       tabIndex={-1}
-      title={label}
+      title={title}
       aria-label={label}
-      aria-pressed={pressed}
+      aria-pressed={on}
       aria-disabled={disabled || undefined}
       draggable={false}
       onClick={(event) => {
@@ -50,8 +51,9 @@ function RowButton({ testId, on, label, pressed, disabled, onClick, children }) 
  *   row: layerTree's; selected; dimmed: hidden, or in what is hidden; size: the
  *     artboard's export size ("3000 × 2000"), on its row
  *   focusable: the tree's one Tab stop
- *   locked: as it is shown (every row is in the Split tool); frozen: its buttons can't be
- *     pressed, nor is it dragged or named (the Split tool)
+ *   locked: as it is shown (every row is in the Split tool, an element of a locked
+ *     template is); frozen: its buttons can't be pressed, nor is it dragged or named (the
+ *     Split tool). An element of a locked template has no lock of its own to press.
  *   renaming: its name is being typed; dropLine: "above" or "below", where a row dragged
  *     over it goes
  *   onSelect(event), onToggleOpen(), onShow(), onLock(), onHover(entered)
@@ -171,9 +173,9 @@ export default function LayerRow({
           <RowButton
             testId="layer-visibility"
             on={!row.visible}
-            pressed={row.visible}
             disabled={frozen}
-            label={t(row.visible ? "layers.hide" : "layers.show", { name: row.label })}
+            label={t("layers.hide", { name: row.label })}
+            title={t(row.visible ? "layers.hide" : "layers.show", { name: row.label })}
             onClick={onShow}
           >
             {row.visible ? <Eye className="h-[13px] w-[13px]" strokeWidth={1.75} /> : <EyeOff className="h-[13px] w-[13px]" strokeWidth={1.75} />}
@@ -181,9 +183,9 @@ export default function LayerRow({
           <RowButton
             testId="layer-lock"
             on={locked}
-            pressed={locked}
-            disabled={frozen}
-            label={t(locked ? "layers.unlock" : "layers.lock", { name: row.label })}
+            disabled={frozen || !!row.lockedBy}
+            label={t("layers.lock", { name: row.label })}
+            title={t(locked ? "layers.unlock" : "layers.lock", { name: row.label })}
             onClick={onLock}
           >
             {locked ? <Lock className="h-[13px] w-[13px]" strokeWidth={1.75} /> : <LockOpen className="h-[13px] w-[13px]" strokeWidth={1.75} />}
