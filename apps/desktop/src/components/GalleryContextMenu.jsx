@@ -1,7 +1,7 @@
 // The gallery's right-click menu: its items, the submenus a few of them open,
 // and the menu itself, portaled to the body and kept inside the window.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { FolderInput, FolderPlus, FolderMinus, ChevronRight, Columns2, LayoutGrid, Eye, LocateFixed, Pencil, Trash2, Trash, Sparkles, Link2, Type, ExternalLink, RefreshCw, Flag, FlagOff, Tag, X, Copy, ScanSearch, Album } from "lucide-react";
@@ -11,15 +11,28 @@ import useDismiss from "../ui/useDismiss";
 import { LOCKED_HINT_KEY } from "./DesktopOnly";
 import { formatKeys, shortcutLabel } from "../shortcuts/store";
 import { flattenForPicker } from "./folderTree";
+import { submenuPlacement } from "./submenuPlacement";
 
 function MenuItem({ icon: Icon, label, shortcut, onClick, locked = false, children }) {
   const { t: tc } = useTranslation("common");
   const [subOpen, setSubOpen] = useState(false);
+  // Where the open submenu sits, once measured (submenuPlacement).
+  const [placement, setPlacement] = useState(null);
+  const subRef = useRef(null);
   const timerRef = useRef(null);
   // Locked = desktop-only on this bridge: stays visible (so the entry
   // advertises the desktop app), loses its submenu, and clicks open the
   // download page.
   const hasSub = !!children && !locked;
+
+  // Measured before it is painted, so it never shows past the window's edge.
+  useLayoutEffect(() => {
+    if (!subOpen || !subRef.current) {
+      setPlacement(null);
+      return;
+    }
+    setPlacement(submenuPlacement(subRef.current.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight }));
+  }, [subOpen]);
 
   function enterItem() {
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -44,7 +57,15 @@ function MenuItem({ icon: Icon, label, shortcut, onClick, locked = false, childr
           <ChevronRight className="h-3 w-3 text-muted2" />
         </button>
         {subOpen && (
-          <div className="absolute left-full top-0 z-50 ml-1 w-max min-w-[160px] rounded-md border border-border/60 bg-chrome p-1 shadow-menu">
+          <div
+            ref={subRef}
+            data-submenu="true"
+            className={[
+              "absolute top-0 z-50 w-max min-w-[160px] rounded-md border border-border/60 bg-chrome p-1 shadow-menu",
+              placement?.toLeft ? "right-full mr-1" : "left-full ml-1",
+            ].join(" ")}
+            style={placement?.top ? { top: `${placement.top}px` } : undefined}
+          >
             {children}
           </div>
         )}

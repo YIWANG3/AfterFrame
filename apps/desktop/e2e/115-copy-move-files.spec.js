@@ -185,4 +185,38 @@ test.describe("copy and move a collection's files", () => {
     // The card follows without a reload.
     await expect(card(soloId)).toHaveAttribute("data-image-path", path.join(out, "solo.jpg"), { timeout: 15_000 });
   });
+
+  // The two items made the menu taller: in a small window its last items sit
+  // near the bottom, and a submenu opening there went past the window's edge
+  // (Windows CI's 1024×720 window, 80-nested-folders). A submenu stays inside.
+  test("in a small window a submenu stays inside it, every entry reachable", async () => {
+    const names = Array.from({ length: 12 }, (_, i) => `Shelf ${String(i + 1).padStart(2, "0")}`);
+    await w().evaluate(async (list) => {
+      for (const name of list) await window.mediaWorkspace.createCollection(name, "manual");
+    }, names);
+    // As small as the window goes: its minimum size holds it there.
+    await ctx.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(800, 500));
+    await w().reload();
+    await expect(galleryCards(w()).first()).toBeVisible({ timeout: 15_000 });
+    await w().locator(`[data-collection-id='${collectionId}']`).click();
+    await expect(card(soloId)).toBeVisible({ timeout: 15_000 });
+
+    // Near the photo's right and bottom edges: the menu opens to the left
+    // and is pushed up, its last items low in the window.
+    const box = await card(soloId).boundingBox();
+    await card(soloId).click({ button: "right", position: { x: box.width - 6, y: box.height - 6 } });
+    await w().getByRole("button", { name: "Add to Collection", exact: true }).hover();
+    const submenu = w().locator("[data-submenu='true']");
+    await expect(submenu).toBeVisible();
+    const view = await w().evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+    const sub = await submenu.boundingBox();
+    expect(sub.y).toBeGreaterThanOrEqual(0);
+    expect(sub.y + sub.height).toBeLessThanOrEqual(view.height);
+    expect(sub.x).toBeGreaterThanOrEqual(0);
+    expect(sub.x + sub.width).toBeLessThanOrEqual(view.width);
+
+    await submenu.getByRole("button", { name: "Shelf 12", exact: true }).click();
+    const shelf = await w().evaluate(async () => (await window.mediaWorkspace.listCollections()).find((c) => c.name === "Shelf 12").collection_id);
+    await expect.poll(() => w().evaluate((id) => window.mediaWorkspace.browseCollection(id, { limit: 10 }).then((rows) => rows.map((row) => row.asset_id)), shelf)).toEqual([soloId]);
+  });
 });
