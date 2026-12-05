@@ -5,7 +5,7 @@ import { URL } from "node:url";
 import {
   ADJUSTMENT_KINDS, BIND_EXIF_FIELDS, BIND_TOKENS, COMPONENT_FORMATS, DEFAULT_FEATHER, DEFAULT_GEOMETRY, DOC_SCHEMA, DOC_VERSION,
   LAYER_SIZE_FIELDS, MASK_KINDS, SOURCE_KINDS,
-  createArtboard, createDoc, createGroup, createImageLayer, createInstance, createShapeLayer, createTextLayer,
+  adjustmentProblem, createArtboard, createDoc, createGroup, createImageLayer, createInstance, createShapeLayer, createTextLayer,
   docEquals, findNode, migrateDoc, normalizeDoc, stableHash, validateDoc, valueEquals, walkNodes, withoutIds,
 } from "./editDocument.mjs";
 
@@ -506,6 +506,18 @@ test("what this build cannot do is read-only too", () => {
   assert.deepEqual(normalizeDoc(local, { capabilities: { depth: false } }).readOnly, { reason: "mask-unavailable", at: "artboards[0].children[0].adjustments[0].mask" });
   const unused = changed((d) => { node(d, "t1").occlusion = null; });
   assert.equal(normalizeDoc(unused, { capabilities: { depth: false } }).readOnly, null);
+});
+
+// The render executors choose by the same function (render/executors/index.js).
+test("why an adjustment cannot be drawn is one function's answer", () => {
+  const lut = { kind: "lut", v: 1, enabled: true };
+  assert.equal(adjustmentProblem(lut), null);
+  assert.equal(adjustmentProblem(lut, { lut: true }), null);
+  assert.equal(adjustmentProblem(lut, { lut: false }), "no-executor");
+  assert.equal(adjustmentProblem({ ...lut, v: 2 }), "newer-adjustment");
+  assert.equal(adjustmentProblem({ kind: "exposure", v: 1 }), "unimplemented-adjustment");
+  assert.equal(adjustmentProblem({ kind: "later", v: 1 }), "unknown-adjustment");
+  assert.equal(adjustmentProblem(null), "unknown-adjustment");
 });
 
 test("fields nobody knows stay, everywhere", () => {

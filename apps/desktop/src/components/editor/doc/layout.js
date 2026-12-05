@@ -155,6 +155,21 @@ export function exportPxPerR({ mode, px, k }, size, native) {
   return native && native * (mode === "factor" ? k : 1);
 }
 
+/**
+ * The export's px to the R: the layout's, and where the layout was made without the photo's
+ * pixels (nothing but the photo on the artboard, useLayoutEnv), worked out here by the same
+ * rule (exportPxPerR, photoScale) of `s1`, the photo's own pixels (the rendition edited), as
+ * it is cropped and turned and without a camera, which takes a template. Null where neither
+ * is known.
+ */
+export function exportScaleOf(doc, layout, s1) {
+  if (layout.pxPerR) return layout.pxPerR;
+  if (!(s1?.w > 0 && s1?.h > 0)) return null;
+  const [board] = doc.artboards;
+  const driver = board.children.find(({ id }) => id === board.driver);
+  return (driver?.geometry && exportPxPerR(board.export.scale, layout.size, photoScale(driver.geometry, s1).pxPerR)) || null;
+}
+
 /** The photo as it is cropped and turned, of its pixels `s1` (the rendition edited): R3,
  *  the px of its short side there; `saved`, its size saved at 1×; and pxPerR, the px to
  *  the R that is, without a camera. */

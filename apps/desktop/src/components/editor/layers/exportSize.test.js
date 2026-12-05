@@ -3,7 +3,8 @@
 
 import { describe, expect, it } from "vitest";
 import { geometryFromLegacy } from "../../../../shared/editGeometry.mjs";
-import { resolveArtboard } from "../doc/layout";
+import { boardOf } from "../doc/commands";
+import { exportPxPerR, exportScaleOf, photoScale, resolveArtboard } from "../doc/layout";
 import { photoDoc } from "../doc/photoDoc";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
 import { exportSizeOf } from "./exportSize";
@@ -38,6 +39,38 @@ describe("the export's size", () => {
       expect(worked).toBe(known);
     }
     expect(sizes(plain())[0]).toBe("6000 × 4000");
+  });
+
+  // exportSizeOf as it was before its px to the R moved to doc/layout.js (exportScaleOf).
+  function before(doc, layout, s1) {
+    if (!layout?.size) return null;
+    let pxPerR = layout.pxPerR ?? null;
+    if (!pxPerR && s1?.w > 0 && s1?.h > 0) {
+      const board = boardOf(doc);
+      const driver = board.children.find(({ id }) => id === board.driver);
+      if (driver?.geometry) pxPerR = exportPxPerR(board.export.scale, layout.size, photoScale(driver.geometry, s1).pxPerR);
+    }
+    if (!pxPerR) return null;
+    return `${Math.round(layout.size.w * pxPerR)} × ${Math.round(layout.size.h * pxPerR)}`;
+  }
+
+  it("is the artboard times the export's px to the R, as it was before that moved to the layout", () => {
+    const crop = { freeAngle: -7, quarterTurns: 3, flipX: true, normalizedCrop: { x: 0.1, y: 0.25, width: 0.6203, height: 0.4111 } };
+    for (const [state, size, scale] of [
+      [{}, {}, null],
+      [crop, {}, null],
+      [crop, { pad: { top: 0.05, right: 0.1, bottom: 0.2, left: 0 } }, { mode: "factor", k: 0.25 }],
+      [{}, { aspect: "4:5" }, { mode: "width", px: 1080 }],
+      [crop, {}, { mode: "long-edge", px: 2048 }],
+    ]) {
+      const doc = plain(state, size, scale);
+      for (const [layout, s1] of [[resolveArtboard(doc, { ...env, renditions: { s1: S1 } }), null], [resolveArtboard(doc, env), S1], [resolveArtboard(doc, env), null]]) {
+        expect(exportSizeOf(doc, layout, s1)).toBe(before(doc, layout, s1));
+        const pxPerR = exportScaleOf(doc, layout, s1);
+        if (pxPerR) expect(exportSizeOf(doc, layout, s1)).toBe(`${Math.round(layout.size.w * pxPerR)} × ${Math.round(layout.size.h * pxPerR)}`);
+        else expect(exportSizeOf(doc, layout, s1)).toBeNull();
+      }
+    }
   });
 
   it("is not known without the photo's pixels or a layout", () => {

@@ -1,0 +1,86 @@
+// What the plan draws over the photo (drawables.js), projected straight from the document,
+// is where the save before it put each layer (saveImage.js's mapLayer, of the editor's v1
+// layers): over the save's whole corpus, to the last digits a sum of floats can differ in.
+// doc/projectLayers.test.js proves the same of one attached layer and its numbers alone.
+
+import { describe, expect, it } from "vitest";
+import { photoOf } from "../doc/commands";
+import { createTransition } from "../doc/transition";
+import { scaledSizes } from "../layerSizeFields";
+import { drawablesOf, projectPlaced } from "./drawables";
+import { imageOf, planDocument } from "./renderPlan";
+import { differences } from "./testing/nearly";
+import { corpusEnv, corpusGroups } from "./testing/saveCorpus";
+
+const GROUPS = corpusGroups();
+
+const transitionOf = (entry) => createTransition({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) });
+
+/** saveImage.js's mapLayer, on the output the plan has (renderPlan.test.js holds that to
+ *  today's): a photo pixel (X, Y) of the turned photo lands at the photo's box plus its
+ *  distance from the cut's corner, and sizes go by the output's width. */
+function mapLayerOf(plan) {
+  const image = imageOf(plan);
+  const { cut, edit: { quarterTurns } } = image.source;
+  const fullW = quarterTurns % 2 ? image.s1.h : image.s1.w;
+  const fullH = quarterTurns % 2 ? image.s1.w : image.s1.h;
+  const { w: compW, h: compH } = plan.size;
+  const { x, y, w, h } = image.place;
+  const outScale = image.k;
+  return (layer) => {
+    if (layer.type === "overlay") return { ...layer, overlayRect: { x: x / compW, y: y / compH, width: w / compW, height: h / compH } };
+    const k = (fullW * outScale) / compW;
+    return {
+      ...layer,
+      x: (x + (layer.x * fullW - cut.x) * outScale) / compW,
+      y: (y + (layer.y * fullH - cut.y) * outScale) / compH,
+      ...scaledSizes(layer, k),
+    };
+  };
+}
+
+function drawnBoth(entry) {
+  const transition = transitionOf(entry);
+  const layout = transition.layoutOf(entry.doc);
+  const sources = { [photoOf(entry.doc).source.sid]: { ...entry.s1, downsampled: false } };
+  const plan = planDocument(entry.doc, layout, { kind: "export" }, { sources });
+  return {
+    planned: drawablesOf(plan, { layout, blobs: entry.blobs }).map(({ layer }) => layer),
+    today: transition.layers(entry.doc).map(mapLayerOf(plan)),
+  };
+}
+
+describe("what the plan draws over the photo", () => {
+  for (const [group, make] of Object.entries(GROUPS)) {
+    it(`is where today's save drew it, to 1e-9: ${group}`, () => {
+      const wrong = make().flatMap((entry) => {
+        const { planned, today } = drawnBoth(entry);
+        return differences(planned, today, { at: entry.name });
+      });
+      expect(wrong).toEqual([]);
+    });
+  }
+
+  it("has every kind of layer in it", () => {
+    const types = new Set(Object.values(GROUPS).flatMap((make) => make()).flatMap((entry) => drawnBoth(entry).planned.map(({ type }) => type)));
+    expect([...types].sort()).toEqual(["overlay", "sticker", "text"]);
+  });
+});
+
+describe("a node on the artboard, projected", () => {
+  it("is at the centre of its box, as big as the box is wide, and turned with the target", () => {
+    const frames = { s3: { w: 400, h: 200 } };
+    const layout = { photo: { box: { x: 0.5, y: 0.25 } }, boxes: { n: { matrix: [0.5, 0, 1, 0, 0.25, 2, 0, 0, 1] } } };
+    const node = { id: "n", type: "image", rotation: 10, shadowX: 2, scale: 99 };
+    // The target is the content, twice as big and a quarter turn round.
+    const toTarget = [0, -2, 400, 2, 0, 0, 0, 0, 1];
+    const target = { w: 400, h: 800 };
+    const placed = projectPlaced(node, { frames, toTarget, target, layout });
+    // Its centre is at (1.25, 2.125) of the artboard: (150, 375) of the content.
+    expect(placed.x * target.w).toBeCloseTo(400 - 2 * 375, 9);
+    expect(placed.y * target.h).toBeCloseTo(2 * 150, 9);
+    expect(placed.rotation).toBeCloseTo(100, 9);
+    expect(placed.scale).toBeCloseTo((0.5 * 200 * 2) / 400, 9);
+    expect(placed.shadowX).toBeCloseTo((2 * 200 * 2) / 400, 9);
+  });
+});

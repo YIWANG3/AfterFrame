@@ -1,0 +1,77 @@
+// What of a plan (renderPlan.js) the layer renderer draws (drawLayers.js): each node over
+// the photo in the form it takes (`type` text, sticker or overlay, a sticker's picture at
+// `stickerPath`, `zPosition` for what is behind the subject), its words, logo and colours
+// those the layout gives it (doc/legacyLayers.js, legacyFromNode), and its place and sizes
+// on the target: fractions of the target, sizes against its width.
+//
+// A node is projected straight from where the document has it to the target, through the
+// plan's M(S3 → target) (projectAttached): not through the turned photo, as the save
+// before the plan went. A wash covers the photo's box on the target. R4's preview of text
+// on a canvas of its own maps a node the same way, so this is a file of its own.
+
+import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { legacyFromAttached, legacyFromNode } from "../doc/legacyLayers";
+import { scaledNodeSizes } from "../doc/nodeSizes";
+import { projectAttached } from "../doc/projectLayers";
+import { sizeFieldsOf } from "../layerSizeFields";
+import { drawnNodes, imageOf } from "./renderPlan";
+
+const degrees = (radians) => (radians * 180) / Math.PI;
+
+/**
+ * A node on the artboard (with `place`), where it is drawn on the target, as
+ * projectAttached has one attached to the photo: its centre and sizes, and the scale of a
+ * picture, which is its box's width.
+ * @param {object} node
+ * @param {object} options
+ *   frames: makeFrames() of the photo; toTarget: M(S3 → target px); target { w, h }
+ *   layout: doc/layout.js's, which has its box
+ */
+export function projectPlaced(node, { frames, toTarget, target, layout }) {
+  const { matrix } = layout.boxes[node.id];
+  const { box } = layout.photo;
+  const R = Math.min(frames.s3.w, frames.s3.h);
+  const fromBoard = affine.mul(toTarget, affine.scale(R), affine.translate(-box.x, -box.y));
+  const [x, y] = affine.apply(fromBoard, affine.apply(matrix, [0.5, 0.5]));
+  const [a, , , b] = fromBoard;
+  const k = Math.hypot(a, b) / target.w;
+  return {
+    ...node,
+    rotation: (node.rotation ?? 0) + degrees(Math.atan2(b, a)),
+    x: x / target.w,
+    y: y / target.h,
+    ...scaledNodeSizes(node, k),
+    ...(node.type === "image" ? { scale: Math.hypot(matrix[0], matrix[3]) * k } : null),
+  };
+}
+
+// The layer's fields, with the place and the sizes of where it is drawn, turned by as
+// much as the target is turned against the photo (today it is not).
+function onTarget(layer, projected, { place, target, turn }) {
+  if (layer.type === "overlay") {
+    return { ...layer, overlayRect: { x: place.x / target.w, y: place.y / target.h, width: place.w / target.w, height: place.h / target.h } };
+  }
+  const sizes = {};
+  for (const field of sizeFieldsOf(layer)) sizes[field] = projected[field];
+  if (layer.type === "sticker") sizes.scale = projected.scale;
+  return { ...layer, x: projected.x, y: projected.y, ...(turn ? { rotation: (layer.rotation ?? 0) + turn } : null), ...sizes };
+}
+
+/**
+ * What a plan draws over its photo, in the order it is drawn: { id, layer }, the layer as
+ * drawLayersOnCanvas takes it on a canvas of the target's size.
+ * @param {object} plan  planDocument's, of a photo whose picture is known
+ * @param {object} options
+ *   layout: the one the plan was made with; blobs: the document's pixels (blobStore)
+ */
+export function drawablesOf(plan, { layout, blobs }) {
+  const image = imageOf(plan);
+  const frames = makeFrames(image.geometry, { s1: image.s1 });
+  const [a, , , b] = image.toTarget;
+  const ctx = { frames, toTarget: image.toTarget, target: plan.size, layout, place: image.place, turn: degrees(Math.atan2(b, a)) };
+  return drawnNodes(plan).map(({ id, from, node }) => {
+    if (from === "attached") return { id, layer: onTarget(legacyFromAttached(node, frames, { blobs }), projectAttached(node, ctx), ctx) };
+    const projected = node.place ? projectPlaced(node, ctx) : projectAttached(node, ctx);
+    return { id, layer: onTarget(legacyFromNode(node, frames, layout, { blobs }), projected, ctx) };
+  });
+}
