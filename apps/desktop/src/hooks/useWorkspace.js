@@ -332,8 +332,17 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
       })
       .catch(() => {});
   }, []);
+  // Not on a change of the counts while an import runs: they change every few
+  // seconds then, and on a large library the options take a third of a second
+  // each time (docs/review/2026-12-05-前后台资源争用梳理.md, B6). They are asked
+  // when it ends (refreshAll), and whenever the view changes.
+  const facetViewRef = useRef(null);
+  const importing = useEffectEvent(() => Boolean(importTask?.running));
   useEffect(() => {
     if (!browserReady) return;
+    const sameView = facetViewRef.current === scopeKey;
+    facetViewRef.current = scopeKey;
+    if (sameView && importing()) return;
     loadFacetValues();
   }, [browserReady, summary?.browse_assets, summary?.image_assets, scopeKey, loadFacetValues]);
 
