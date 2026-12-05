@@ -470,6 +470,52 @@ test("wholly past the artboard's edge a text stays the photo's: listed in the Te
   expect((await rendered()).attachedLayers).toEqual(["words"]);
 });
 
+// Through bar-full's bar and on past the artboard's bottom in one drag: the artboard's while
+// it is in the bar, and the photo's again where it is let go of, as deep as it was.
+test("through the bar and on past the artboard's edge in one drag a text is the photo's at the end: behind the subject, in the Text tool, one step", async () => {
+  await open();
+  await put([words()]);
+  await step(() => call("applyFramePreset", "bar-full"));
+  await expect.poll(async () => (await state()).artboardLayers.some(({ kind }) => kind === "element")).toBe(true);
+  const screen = await onScreen();
+  await expect(hint()).toBeVisible();
+  const counted = await hint().textContent();
+  const was = await documentNow();
+  const head = await rendered();
+  const { height } = await drawn("words").boundingBox();
+  const start = middleOf(await drawn("words").boundingBox());
+  const [below, bottom] = [screen.photo.y + screen.photo.h, screen.board.y + screen.board.h];
+  // Wholly in the bar at its middle, though the canvas snaps it by up to 6 px (TextCanvas).
+  expect((bottom - below - height) / 2, "room in the bar").toBeGreaterThan(6);
+  const x = screen.board.x + screen.board.w / 2;
+
+  await window().mouse.move(start.x, start.y);
+  await window().mouse.down();
+  await window().mouse.move(x, (below + bottom) / 2, { steps: 8 });
+  const there = await rendered();
+  expect(there.attachedLayers, "the artboard's in the bar").toEqual([]);
+  expect(isOwnOnBoard(there, "words")).toBe(true);
+  // All of it past the artboard's bottom, clear of where the canvas snaps.
+  await window().mouse.move(x, bottom + CLEAR_OF_SNAP_PX + height / 2, { steps: 4 });
+  await window().mouse.up();
+  await expect.poll(async () => (await state()).historyIndex).toBe(head.historyIndex + 1);
+
+  const s = await rendered();
+  const box = await drawn("words").boundingBox();
+  expect(box.y, `${JSON.stringify(box)} below the artboard's bottom at ${bottom}`).toBeGreaterThan(bottom);
+  expect(s.attachedLayers).toEqual(["words"]);
+  expect(isOwnOnBoard(s, "words")).toBe(false);
+  expect(attachedIn(await documentNow(), "words")?.occlusion?.z, "as deep as it was").toBe(0.5);
+  await expect(wrapper("words")).not.toHaveCSS("mask-image", "none");
+  await expect(row("words")).toBeVisible();
+  await expect(hint(), "the margin's count without it").toHaveText(counted);
+
+  await window().keyboard.press("ControlOrMeta+z");
+  await expect.poll(async () => (await state()).historyIndex).toBe(head.historyIndex);
+  expect(await documentNow()).toEqual(was);
+  expect((await rendered()).attachedLayers).toEqual(["words"]);
+});
+
 test("a sticker and handwriting go into the margin and back as a text does", async () => {
   await open();
   const screen = await withMargin();
