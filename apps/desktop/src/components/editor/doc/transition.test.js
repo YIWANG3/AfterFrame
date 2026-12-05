@@ -430,6 +430,90 @@ describe("the array as a whole", () => {
   });
 });
 
+// A node the user hid is in no v1 layer: today's tools neither change it nor take it away.
+describe("what is hidden", () => {
+  // `b` hidden between `a` and `c`, and `f` the user's own on the artboard.
+  const start = () => {
+    const { T, doc } = open({ layers: [text("a"), sticker("b", pixels("cat")), text("c"), framed(text("f"))] });
+    return { T, shown: doc, doc: deepFreeze(setNodeFields(doc, "b", { visible: false })) };
+  };
+
+  it("is not read, and is where it was", () => {
+    const { T, doc, shown } = start();
+    expect(idsOf(T.layers(shown))).toEqual(["a", "b", "c", "f"]);
+    expect(idsOf(T.layers(doc))).toEqual(["a", "c", "f"]);
+    expect(idsOf(photoOf(doc).children)).toEqual(["a", "b", "c"]);
+    expect(T.writeLayers(doc, T.layers(doc))).toBe(doc);
+    expect(T.writeLayers(doc, cloneLayers(T.layers(doc)))).toBe(doc);
+  });
+
+  it("stays as it is, above what it was above, whatever is written of the others", () => {
+    const { T, doc } = start();
+    const [a, c, f] = T.layers(doc);
+    const cases = [
+      [[{ ...a, text: "A" }, c, f], ["a", "b", "c"]],
+      [[{ ...a, x: 0.4, y: 0.1 }, c, f], ["a", "b", "c"]], // dragged
+      [[c, a, f], ["c", "a", "b"]],
+      [[a, f], ["a", "b"]],
+      [[c, f], ["b", "c"]],
+      [[], ["b"]],
+      [[a, c, { ...c, id: "pasted", x: c.x + 0.03 }, f], ["a", "b", "c", "pasted"]],
+      [[text("new"), a, c, f], ["new", "a", "b", "c"]],
+    ];
+    for (const [given, children] of cases) {
+      const out = T.writeLayers(doc, given);
+      expect(nodeOf(out, "b")).toBe(nodeOf(doc, "b"));
+      expect(idsOf(photoOf(out).children)).toEqual(children);
+      expect(idsOf(T.layers(out))).toEqual(idsOf(given));
+    }
+  });
+
+  it("keeps its id: a new layer is named past it", () => {
+    const { T, doc: made } = open({ layers: [text("a"), text("legacy-1")] });
+    const doc = deepFreeze(setNodeFields(made, "legacy-1", { visible: false }));
+    const out = T.writeLayers(doc, [...T.layers(doc), text(undefined), text("")]);
+    expect(idsOf(photoOf(out).children)).toEqual(["a", "legacy-1", "legacy-2", "legacy-3"]);
+    expect(nodeOf(out, "legacy-1")).toBe(nodeOf(doc, "legacy-1"));
+  });
+
+  // An array read before it was hidden, of a tool that has not read anew (a drag going on,
+  // an undo it missed): what it says of the hidden one is nothing.
+  it("is left as it is by a write of layers read while it was shown, and no copy of it is made", () => {
+    const { T, doc, shown } = start();
+    const stale = T.layers(shown);
+    for (const given of [stale, cloneLayers(stale), withLayer(stale, "b", { x: 0.2, scale: 0.5 }), withLayer(stale, "a", { text: "A" })]) {
+      for (const head of [null, shown, doc]) {
+        const out = T.writeLayers(doc, given, head);
+        expect(nodeOf(out, "b")).toBe(nodeOf(doc, "b"));
+        expect(idsOf(photoOf(out).children)).toEqual(["a", "b", "c"]);
+        expect(idsOf(T.layers(out))).toEqual(["a", "c", "f"]);
+      }
+    }
+    expect(T.writeLayers(doc, stale)).toBe(doc);
+  });
+
+  it("on the artboard too", () => {
+    const { T, doc: made } = open({ layers: [text("a"), framed(text("f")), framed(text("g"))] });
+    const stale = T.layers(made);
+    const doc = deepFreeze(setNodeFields(made, "f", { visible: false }));
+    expect(idsOf(T.layers(doc))).toEqual(["a", "g"]);
+    for (const given of [stale, [], T.layers(doc).toReversed(), [...T.layers(doc), text(undefined)]]) {
+      const out = T.writeLayers(doc, given);
+      expect(ownOf(out, "f")).toBe(ownOf(doc, "f"));
+      expect(placedOf(out).filter((node) => node.id === "f")).toHaveLength(1);
+    }
+  });
+
+  // As commands.hasLayerBehind has it: shown again, it is behind the subject again.
+  it("behind the subject keeps the depth mask", () => {
+    const { T, doc: made } = open({ layers: [text("a", { zPosition: 0.4 }), text("c")] });
+    const doc = deepFreeze(setNodeFields(made, "a", { visible: false }));
+    const out = T.writeLayers(doc, withLayer(T.layers(doc), "c", { text: "C" }));
+    expect(photoOf(out).masks).toBe(photoOf(doc).masks);
+    expect(photoOf(out).masks).toHaveLength(1);
+  });
+});
+
 describe("the frame's layers", () => {
   // A camera's template, and what the user put on the artboard: words and a logo.
   const start = () => open({ state: { canvas: CANVAS }, layers: [framed(text("f")), text("a"), framed(sticker("g", pixels("sony")))] });

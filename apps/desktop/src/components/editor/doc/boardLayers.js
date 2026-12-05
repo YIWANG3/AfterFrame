@@ -16,10 +16,10 @@ import { logoPicture, pictureFromLegacy } from "./pictures";
 /**
  * What is on an artboard, but for its photo and what is attached to that, as v1 layers in
  * the order they are drawn: { onPhoto, onBoard }, what a template has on the photo, which
- * is under what is attached to it, and what is over it. One that is not shown, and a logo
- * this photo's camera has none of, is no layer, and neither is what today's tools have
- * nothing like. Whose a layer is, the template's or the user's, is where its node is: an
- * element's id is its instance's and its key (`frame/model`).
+ * is under what is attached to it, and what is over it. One that is not shown (an element
+ * by its override), and a logo this photo's camera has none of, is no layer, and neither
+ * is what today's tools have nothing like. Whose a layer is, the template's or the user's,
+ * is where its node is: an element's id is its instance's and its key (`frame/model`).
  * @param {object} frames  makeFrames() of the photo, at any size
  * @param {object} layout  resolveArtboard's
  */
@@ -29,7 +29,9 @@ export function layersOnBoard(doc, frames, layout, blobs) {
   for (const node of doc.artboards[0].children) {
     if (!node.visible) continue;
     if (node.type === "instance") {
-      for (const part of layout.resolved[node.id]) (part.place ? onBoard : onPhoto).push(legacyFromNode(part, frames, layout, { blobs }));
+      for (const part of layout.resolved[node.id]) {
+        if (part.visible !== false) (part.place ? onBoard : onPhoto).push(legacyFromNode(part, frames, layout, { blobs }));
+      }
     } else if (isLayer(node) && layout.logos[node.id] !== null) {
       onBoard.push(legacyFromNode(node, frames, layout, { blobs }));
     }

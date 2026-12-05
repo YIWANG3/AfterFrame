@@ -93,23 +93,25 @@ function seenArtboard(artboard) {
 // ── What is on the artboard ──────────────────────────────────────────────────
 
 /**
- * What is drawn on the artboard of `doc` as `layout` (the history's) has it, in the order
- * it is drawn: a template's elements (`kind` "element", `element` its key), then what
- * the user put there ("own"). `box`: where it is, in fractions of the artboard, of its
- * box as it is turned. A logo the camera has none of is not drawn, and not here.
+ * What is on the artboard of `doc` as `layout` (the history's) has it, in the order it is
+ * drawn: a template's elements (`kind` "element", `element` its key), then what the user
+ * put there ("own"). Hidden ones too (`shown` false: the node, its template's instance or
+ * the element's override is), as the layers panel lists them. `box`: where it is, in
+ * fractions of the artboard, of its box as it is turned; null for what is not drawn. A
+ * logo the camera has none of is not drawn, and not here: that is the layout's doing.
  */
 export function artboardLayersOf(doc, layout) {
-  const entry = (kind, id, element) => {
+  const entry = (kind, id, element, shown) => {
     const { x, y, w, h } = affine.bbox(layout.boxes[id].quad);
     const { w: W, h: H } = layout.size;
-    return { id, kind, element, box: { x: x / W, y: y / H, w: w / W, h: h / H } };
+    return { id, kind, element, shown, box: shown ? { x: x / W, y: y / H, w: w / W, h: h / H } : null };
   };
   return boardOf(doc).children.flatMap((node) => {
-    if (!node.visible) return [];
     if (node.type === "instance") {
-      return (layout.resolved[node.id] ?? []).filter(({ id }) => layout.boxes[id]).map(({ id, element }) => entry("element", id, element));
+      return (layout.resolved[node.id] ?? []).filter(({ id }) => layout.boxes[id])
+        .map(({ id, element, visible }) => entry("element", id, element, !!node.visible && visible !== false));
     }
-    return isLayer(node) && layout.logos[node.id] !== null && layout.boxes[node.id] ? [entry("own", node.id, null)] : [];
+    return isLayer(node) && layout.logos[node.id] !== null && layout.boxes[node.id] ? [entry("own", node.id, null, !!node.visible)] : [];
   });
 }
 

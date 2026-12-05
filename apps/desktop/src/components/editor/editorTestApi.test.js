@@ -5,11 +5,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { validateDoc } from "../../../shared/editDocument.mjs";
 import { geometryFromLegacy, makeFrames } from "../../../shared/editGeometry.mjs";
-import { boardOf, photoOf } from "./doc/commands";
+import { boardOf, photoOf, setNodeFields } from "./doc/commands";
 import { componentFromBuiltin } from "./doc/components";
 import { createEditHistory } from "./doc/editHistory";
 import { resolveArtboard } from "./doc/layout";
-import { frameOf, setHidden } from "./doc/frameCommands";
+import { frameOf, patchOverride, setHidden } from "./doc/frameCommands";
 import { UNKNOWN_CAMERA, openBoard, ownText } from "./doc/testing/boardEdit";
 import { artboardLayersOf, asWritten, buildEditorTestApi, framedLike, withUnseen } from "./editorTestApi";
 import { FRAME_TEMPLATES } from "./frameTemplates";
@@ -501,5 +501,28 @@ describe("what the specs read and write of the layers", () => {
   it("are not a logo the camera has none of", () => {
     const edit = openBoard({ exif: UNKNOWN_CAMERA }).template(componentFromBuiltin({ id: "bar-id" }));
     expect(artboardLayersOf(edit.doc, edit.board.layoutOf(edit.doc)).map(({ id }) => id)).toEqual(["frame/model", "frame/lens"]);
+  });
+
+  // As the layers panel lists them: the elements of a template that is hidden too.
+  it("are all there is on it, each saying whether it is drawn: what is not has no box", () => {
+    const edit = openBoard().template(componentFromBuiltin({ id: "bar-id" })).add(ownText());
+    const said = (doc) => artboardLayersOf(doc, edit.board.layoutOf(doc)).map(({ id, shown, box }) => [id, shown, box && "box"]);
+    const ids = ["frame/model", "frame/lens", "frame/logo", "mine"];
+    const all = artboardLayersOf(edit.doc, edit.board.layoutOf(edit.doc));
+    expect(said(edit.doc)).toEqual(ids.map((id) => [id, true, "box"]));
+    const cases = [
+      [patchOverride(edit.doc, "lens", { visible: false }), ["frame/lens"]],
+      [setNodeFields(edit.doc, "frame", { visible: false }), ["frame/model", "frame/lens", "frame/logo"]],
+      [setNodeFields(edit.doc, "mine", { visible: false }), ["mine"]],
+      [patchOverride(edit.doc, "lens", { locked: true }), []],
+    ];
+    for (const [doc, hidden] of cases) {
+      expect(said(doc)).toEqual(ids.map((id) => (hidden.includes(id) ? [id, false, null] : [id, true, "box"])));
+      // What is drawn is where it was.
+      const shown = artboardLayersOf(doc, edit.board.layoutOf(doc)).filter((layer) => layer.shown);
+      expect(shown).toEqual(all.filter(({ id }) => !hidden.includes(id)));
+    }
+    // A deleted element is none of them.
+    expect(said(setHidden(edit.doc, "lens", true)).map(([id]) => id)).toEqual(["frame/model", "frame/logo", "mine"]);
   });
 });

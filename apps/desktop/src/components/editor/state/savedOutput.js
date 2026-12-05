@@ -27,6 +27,8 @@ function fieldId(field) {
   return fieldIds.get(field);
 }
 
+const unnamed = ({ sourceLabel: _name, ...layer }) => layer;
+
 export function outputOf({
   quarterTurns = 0, flipX = false, flipY = false, freeAngle = 0, normalizedCrop = null,
   canvasPad = null, canvasBg = null, canvasScrim = null, canvasAspect = null, canvasPhoto = null, canvasMockup = null,
@@ -35,8 +37,9 @@ export function outputOf({
   // A template is on the artboard whether or not it draws anything: what counts is what does,
   // a margin, a ratio, a camera, or one of its elements.
   const framed = canvasActive({ pad: canvasPad, aspect: canvasAspect, mockup: canvasMockup });
-  // What is wholly off the artboard is not seen (saveArgs.savedEdit).
-  const drawn = layers.filter((layer) => isLayerRenderable(layer) && !offBoard.includes(layer.id));
+  // What is wholly off the artboard is not seen (saveArgs.savedEdit), and a layer's name
+  // is the panel's alone: no renderer reads it.
+  const drawn = layers.filter((layer) => isLayerRenderable(layer) && !offBoard.includes(layer.id)).map(unnamed);
   const behind = depthField && drawn.some((layer) => layer.zPosition != null && layer.zPosition < 1);
   return {
     turn: d4FromLegacy({ quarterTurns, flipX, flipY }),

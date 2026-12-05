@@ -6,7 +6,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { valueEquals } from "../../../../shared/editDocument.mjs";
 import { newReport, runEdit, STEPS } from "./testing/editOperations";
 
-// 4,000 steps; EDIT_FUZZ_RUNS=40 makes it 160,000, EDIT_FUZZ_SEED others.
+// 4,000 steps; EDIT_FUZZ_RUNS=50 makes it 200,000, EDIT_FUZZ_SEED others.
 const EDITS = 20 * (Number(env.EDIT_FUZZ_RUNS) || 1);
 const SEED = Number(env.EDIT_FUZZ_SEED) || 1;
 
@@ -58,8 +58,9 @@ describe("the history over long edits", () => {
     expect(report.furthest).toBeLessThan(1e-9);
     // Off the photo into a margin and back onto it, by a drag sure to; there and back on the
     // artboard on the way, a depth looked at once it is back, one half past a margin's far
-    // edge that went, and one all past the artboard's edge that stayed whose it was.
-    const counts = ["off", "on", "dragged", "away", "depths", "edges", "beyond"].map((name) => [name, report[name]]);
+    // edge that went, and one all past the artboard's edge that stayed whose it was. And
+    // something hidden through what came after, once by a tool that read it before.
+    const counts = ["off", "on", "dragged", "away", "depths", "edges", "beyond", "hidden", "stale"].map((name) => [name, report[name]]);
     expect(counts.filter(([, count]) => !(count > 0))).toEqual([]);
   });
 });

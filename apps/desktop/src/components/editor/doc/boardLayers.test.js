@@ -3,7 +3,7 @@ import { createGroup, createImageLayer, createTextLayer } from "../../../../shar
 import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { apart, elementFields, isLayer, isOffBoard, layersOnBoard, placedFields } from "./boardLayers";
 import { boardOf, photoOf, setBoardChildren, setNodeFields } from "./commands";
-import { componentOf, placedOf } from "./frameCommands";
+import { componentOf, patchOverride, placedOf } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import { CANON, UNKNOWN_CAMERA, builtin, framed, openBoard, ownLogo, ownSticker, ownText, userTemplate } from "./testing/boardEdit";
 import { measure, stubbedDocument } from "./testing/todaysFrame";
@@ -54,6 +54,15 @@ describe("layersOnBoard", () => {
     withChildren(edit, (node) => (node.id === id ? { ...node, visible: false } : node));
     expect(idsOf(readOf(edit).onBoard).some((other) => other.startsWith(id))).toBe(false);
     expect(readOf(edit).onBoard.length).toBeGreaterThan(0);
+  });
+
+  // The layers panel's eye on one of a template's elements (U1): in its override.
+  it("has nothing of an element its override hides, and the others in their places", () => {
+    const edit = framed("bar-id").add(ownText());
+    edit.set(patchOverride(edit.doc, "lens", { visible: false, locked: true }));
+    expect(idsOf(readOf(edit).onBoard)).toEqual(["frame/model", "frame/logo", "mine"]);
+    edit.set(patchOverride(edit.doc, "lens", { visible: true }));
+    expect(idsOf(readOf(edit).onBoard)).toEqual(["frame/model", "frame/lens", "frame/logo", "mine"]);
   });
 
   it("has no logo of one's own that this photo's camera has none of", () => {

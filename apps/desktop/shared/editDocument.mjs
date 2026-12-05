@@ -578,6 +578,15 @@ function checkStrings(holder, fields, path, add) {
   }
 }
 
+// A yes or a no, where there is one: of another type it would be taken for one ("no" is
+// a yes).
+function checkBooleans(holder, fields, path, add) {
+  for (const field of fields) {
+    const value = own(holder, field);
+    if (value != null && typeof value !== "boolean") add(`${path}.${field}`, "not-a-boolean");
+  }
+}
+
 // A number, or a word CSS has for one.
 function checkWeight(holder, field, path, add) {
   if (isObject(own(holder, field))) add(`${path}.${field}`, "font-weight");
@@ -629,6 +638,8 @@ function checkArtboard(board, path, { doc, transition, add }) {
   const slotted = slotTargets(instances);
 
   if (board.driver != null && !driver) add(`${path}.driver`, "driver");
+  // Under all else: the old way of saving draws it first (R2 lets that go).
+  if (driver && list(board.children)[0] !== driver) add(`${path}.children`, "driver-order");
   if (size.mode === "hug") {
     if (board.driver == null) add(`${path}.driver`, "driver");
     if (driver && driver.fit !== "crop") add(`${path}.driver`, "driver-fit");
@@ -725,6 +736,8 @@ function checkChildren(container, path, { add }) {
 function checkNode(node, parent, path, context) {
   const { add } = context;
   checkChildren(node, path, context);
+  checkStrings(node, ["name"], path, add);
+  checkBooleans(node, ["visible", "locked"], path, add);
   if (node.blend !== "normal") add(`${path}.blend`, "blend");
   // The photo to hug has a rule of its own for how it is turned.
   if (["image", "text", "shape"].includes(node.type)) checkMeasures(node, path, add, { turned: node !== context.driver });

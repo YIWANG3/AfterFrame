@@ -11,7 +11,7 @@ import { dropEditedSources } from "../frameUserTemplates";
 import { BASE_STATE, cropEquals } from "../state/editorStateModel";
 import { blobKeysOf, createBlobStore } from "./blobStore";
 import { boardOf, featherOf, mapAttached, patchBoard, patchFeather, photoOf, removeNode } from "./commands";
-import { applyTemplate, removeFrame, setMockup } from "./frameCommands";
+import { applyTemplate, frameOf, removeFrame, setMockup } from "./frameCommands";
 import { docFromLegacy } from "./legacy";
 import { createTransition } from "./transition";
 
@@ -36,6 +36,7 @@ export function sameView(a, b) {
 }
 
 const sameGeometry = (a, b) => valueEquals(photoOf(a).geometry, photoOf(b).geometry);
+const idsOf = (items) => items.map(({ id }) => id);
 
 /**
  * @param {{ get: () => { zoom }, set: (view: { zoom }) => void }} cropView  where the
@@ -74,6 +75,18 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   live = { doc: blank, transition };
 
   const head = () => steps[index];
+  // The ids of what is drawn on the artboard, hidden ones too, in the order the v1 layers
+  // have: a template's elements on the photo, what is attached to it, what is over it.
+  function drawnIds(doc) {
+    const photo = photoOf(doc);
+    const frame = frameOf(doc);
+    const parts = frame ? transition.layoutOf(doc).resolved[frame.id] ?? [] : [];
+    return [
+      ...idsOf(parts.filter(({ place }) => !place)),
+      ...idsOf(photo.children),
+      ...boardOf(doc).children.filter((node) => node !== photo).flatMap((node) => (node === frame ? idsOf(parts.filter(({ place }) => place)) : [node.id])),
+    ];
+  }
   const stateOf = ({ doc }) => transition.state(doc);
   const layersOf = ({ doc }) => transition.layers(doc);
   // The photo's EXIF, as the layout has it.
@@ -83,12 +96,15 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     if (zoom !== cropView.get().zoom) cropView.set({ zoom });
   }
 
-  // Lets go of the pixels nothing can come back to any more.
+  // Lets go of the pixels nothing can come back to any more: what is copied of what is
+  // attached to the photo is read again to be pasted.
   function prune() {
     const keys = new Set();
     for (const { doc } of [live, ...steps]) {
       for (const key of blobKeysOf(boardOf(doc).children)) keys.add(key);
     }
+    const copiedNodes = copied.flatMap(({ node }) => (node ? [node] : []));
+    if (copiedNodes.length) for (const key of blobKeysOf(copiedNodes)) keys.add(key);
     blobs.prune(keys);
     kept = blobs.size();
   }
@@ -329,6 +345,24 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
       const nodes = new Map(photoOf(live.doc).children.map((node) => [node.id, node]));
       const chosen = layersOf(live).filter(({ id }) => ids.has(id));
       if (chosen.length) copied = chosen.map((layer) => ({ layer, node: nodes.get(layer.id) ?? null, onBoard: !nodes.has(layer.id) }));
+    },
+
+    /** Copies these of the document's nodes (the layers panel's rows, an array of ids), as
+     *  copyLayers does: what is attached to the photo and what the user put on the
+     *  artboard, hidden or not, and a template's elements that are shown. Not the template,
+     *  the photo or the artboard. A copy of a hidden one is shown. */
+    copyNodes(ids) {
+      const { doc } = live;
+      const chosen = new Set(ids);
+      const read = new Map(layersOf(live).map((layer) => [layer.id, layer]));
+      const attached = new Map(photoOf(doc).children.map((node) => [node.id, node]));
+      const copies = drawnIds(doc).filter((id) => chosen.has(id)).flatMap((id) => {
+        const node = attached.get(id);
+        if (node) return [{ layer: transition.read(doc, node), node, onBoard: false }];
+        const layer = read.get(id) ?? transition.placedLayer(doc, id);
+        return layer ? [{ layer, node: null, onBoard: true }] : [];
+      });
+      if (copies.length) copied = copies;
     },
 
     /**

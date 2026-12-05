@@ -8,7 +8,7 @@ import { makeFrames } from "../../../../shared/editGeometry.mjs";
 import { savedEdit } from "../render/saveArgs";
 import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
-import { photoOf } from "./commands";
+import { photoOf, setNodeFields } from "./commands";
 import { componentFromBuiltin } from "./components";
 import { placedOf } from "./frameCommands";
 import { createEditHistory } from "./editHistory";
@@ -647,5 +647,28 @@ describe("there and back in one drag", () => {
     expect(h.index).toBe(index);
     expect(placedOf(h.live.doc).map(({ id }) => id)).toEqual(order);
     expect(placedIn(h, "t")).toBe(placedOf(doc)[0]);
+  });
+
+  // Hidden, a layer is in none of the drag's arrays: it stays as it is, where it is.
+  it("leaves one the user hid as it is, above what it was above, also when it is let go of in the margin", () => {
+    const h = opened();
+    added(h, text("a"), sticker("s"), text("t"));
+    h.command((doc) => setNodeFields(doc, "s", { visible: false }));
+    const hidden = attachedOf(h, "s");
+    const { index, live: { doc } } = h;
+    const ids = () => photoOf(h.live.doc).children.map(({ id }) => id);
+    expect(h.layers.map(({ id }) => id).filter((id) => !id.startsWith("frame/"))).toEqual(["a", "t"]);
+    for (const y of [0.7, 1.08]) drag(h, "t", { y });
+    expect([whose(h, "t"), attachedOf(h, "s"), ids()]).toEqual(["board", hidden, ["a", "s"]]);
+    for (const y of [0.8, 0.5]) drag(h, "t", { y });
+    h.commitCurrent();
+    expect(h.index).toBe(index);
+    expect(docEquals(h.live.doc, doc)).toBe(true);
+    // Let go of in the margin, and dragged back afterwards.
+    dropped(h, "t", { y: 1.08 });
+    expect([whose(h, "t"), attachedOf(h, "s"), ids()]).toEqual(["board", hidden, ["a", "s"]]);
+    dropped(h, "t", { y: 0.5 });
+    expect([whose(h, "t"), attachedOf(h, "s"), ids()]).toEqual(["photo", hidden, ["a", "s", "t"]]);
+    expect(h.index).toBe(index + 2);
   });
 });

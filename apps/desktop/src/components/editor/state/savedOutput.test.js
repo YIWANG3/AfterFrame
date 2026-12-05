@@ -65,6 +65,16 @@ describe("what a save puts in the file", () => {
     expect(same({ layers: [text({ id: "a" }), text({ id: "b" })] }, { layers: [text({ id: "b" }), text({ id: "a" })] })).toBe(false);
   });
 
+  // A layer's name is the panel's, and drawn nowhere: a renamed one is the same output.
+  it("not by a layer's name", () => {
+    const sticker = text({ type: "sticker", stickerPath: "/cat.png", sourceLabel: "猫" });
+    expect(same({ layers: [sticker] }, { layers: [{ ...sticker, sourceLabel: "Mine" }] })).toBe(true);
+    expect(same({ layers: [sticker] }, { layers: [{ ...sticker, sourceLabel: null }] })).toBe(true);
+    expect(same({ layers: [text({ sourceLabel: "Sky" })] }, { layers: [text()] })).toBe(true);
+    expect(same({ layers: [sticker] }, { layers: [{ ...sticker, stickerPath: "/dog.png" }] })).toBe(false);
+    expect(isUnedited({ layers: [text({ sourceLabel: "Sky" })], isLayerRenderable: () => false })).toBe(true);
+  });
+
   // Turned there and back, or undone and done again, a layer is read off its place on the photo.
   it("takes a layer's number that ends in another digit for the same one", () => {
     const layer = text({ fontSize: 97, x: 0.3 });

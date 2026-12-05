@@ -549,6 +549,68 @@ describe("what is copied", () => {
     expect(h.copiedLayers).toEqual([layer]);
   });
 
+  // The layers panel's Copy, by its rows.
+  it("by the document's nodes is what copyLayers copies of those it reads", () => {
+    const { layers } = h;
+    h.copyNodes(["b", "a"]);
+    expect(h.copiedLayers).toEqual(layers);
+    h.copyNodes(["gone"]);
+    h.copyNodes([]);
+    expect(h.copiedLayers).toEqual(layers);
+  });
+
+  // Its node is another object, read anew: on a straightened photo the numbers are a last
+  // bit away.
+  it("by the document's nodes, of one that is hidden, is what it was while it was shown: and shown, pasted", () => {
+    const [a] = h.layers;
+    h.command((doc) => setNodeFields(doc, "a", { visible: false }));
+    expect(h.layers.map(({ id }) => id)).toEqual(["b"]);
+    h.copyNodes(["a"]);
+    expect(h.copiedLayers).toEqual([{ ...a, x: expect.closeTo(a.x, 12), y: expect.closeTo(a.y, 12) }]);
+    expect(h.copiedOnBoard).toEqual(new Set());
+    h.commitLayers([...h.layers, { ...h.copiedLayers[0], id: "pasted" }]);
+    expect([nodeOf(h.live.doc, "pasted").visible, nodeOf(h.live.doc, "a").visible]).toEqual([true, false]);
+  });
+});
+
+describe("what is copied by the document's nodes", () => {
+  beforeAll(() => vi.stubGlobal("document", stubbedDocument()));
+  afterAll(() => vi.unstubAllGlobals());
+  beforeEach(() => {
+    h = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => ({ ...envOf(EXIF["Canon R5"]), version: 1 }) });
+    open();
+    h.applyTemplate(builtin("bar-id"), { exif: EXIF["Canon R5"] });
+    h.commitLayers([...h.layers, text("a"), text("b"), text("own"), text("mine", { y: 0.2 })], onBoard("own", "mine"));
+  });
+
+  it("is what is attached to the photo, the user's own on the artboard and a template's element, hidden or not, in the order they are drawn", () => {
+    const read = new Map(h.layers.map((layer) => [layer.id, layer]));
+    h.command((doc) => setNodeFields(setNodeFields(doc, "a", { visible: false }), "own", { visible: false }));
+    h.copyNodes(["artboard", "photo", "frame", "own", "frame/model", "mine", "a"]);
+    expect(h.copiedLayers.map(({ id }) => id)).toEqual(["a", "frame/model", "own", "mine"]);
+    expect(h.copiedOnBoard).toEqual(new Set(["frame/model", "own", "mine"]));
+    for (const copy of h.copiedLayers) expect(copy).toEqual(read.get(copy.id));
+  });
+
+  it("not the template, the photo, the artboard, or an element of a template that is hidden", () => {
+    h.copyNodes(["b"]);
+    for (const ids of [["frame", "photo", "artboard"], ["frame/nothing"]]) h.copyNodes(ids);
+    h.command((doc) => setNodeFields(doc, "frame", { visible: false }));
+    h.copyNodes(["frame/model"]);
+    expect(h.copiedLayers.map(({ id }) => id)).toEqual(["b"]);
+  });
+
+  // As it was picked, its colour stays on a copy (F5).
+  it("of a text of the user's own that is hidden keeps the colour picked for it", () => {
+    h.commitLayers(withLayer(h.layers, "own", { fillColor: "#ff0000" }));
+    h.copyNodes(["own"]);
+    const [shown] = h.copiedLayers;
+    h.command((doc) => setNodeFields(doc, "own", { visible: false }));
+    h.copyNodes(["own"]);
+    expect(h.copiedLayers).toEqual([shown]);
+    h.commitLayers([...h.layers, { ...h.copiedLayers[0], id: "pasted" }], onBoard("pasted"));
+    expect(placedOf(h.live.doc).find(({ id }) => id === "pasted").autoColor).toBe(placedOf(h.live.doc).find(({ id }) => id === "own").autoColor);
+  });
 });
 
 describe("what is pasted on another photo", () => {
@@ -1321,6 +1383,25 @@ describe("pixels", () => {
     expect(h.layers[0].stickerPath).toBe(pixels("0"));
     h.redo();
     expect(h.layers[0].stickerPath).toBe(pixels("200"));
+  });
+
+  it.each([
+    ["copyLayers", (ids) => h.copyLayers(new Set(ids))],
+    ["copyNodes", (ids) => h.copyNodes(ids)],
+  ])("of a sticker that is copied (%s) are kept while it is, though no step has it any more", (_name, copy) => {
+    h.commitLayers([sticker("cat", pixels("cat"))]);
+    copy(["cat"]);
+    h.undo();
+    h.commitLayers([text("t")]);
+    expect(h.blobs.size()).toBe(1);
+    expect(h.copiedLayers[0].stickerPath).toBe(pixels("cat"));
+    h.commitLayers([...h.layers, { ...h.copiedLayers[0], id: "pasted" }]);
+    expect(h.layers.find(({ id }) => id === "pasted").stickerPath).toBe(pixels("cat"));
+    // The paste undone and something else copied: nothing has them.
+    h.undo();
+    copy(["t"]);
+    h.commitLayers([text("t", { x: 0.6 })]);
+    expect(h.blobs.size()).toBe(0);
   });
 
   it("go with the step that falls off, and with those that cannot be done again", () => {

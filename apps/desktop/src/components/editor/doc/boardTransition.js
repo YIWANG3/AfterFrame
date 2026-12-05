@@ -13,12 +13,12 @@
 import { valueEquals, walkNodes } from "../../../../shared/editDocument.mjs";
 import { makeFrames } from "../../../../shared/editGeometry.mjs";
 import { isOverlayLayer } from "../layerStack";
-import { apart, elementFields, layersOnBoard, placedFields, quadOfBox, quadOfLayer, within } from "./boardLayers";
-import { boardOf, photoOf, removeNode, sameItems, setBoardChildren, setNodeFields } from "./commands";
-import { addPlaced, componentOf, frameOf, orderPlaced, placedOf, replaceOnBoard, setHidden, setOverride } from "./frameCommands";
+import { apart, elementFields, isLayer, layersOnBoard, placedFields, quadOfBox, quadOfLayer, within } from "./boardLayers";
+import { boardOf, photoOf, putBack, removeNode, sameItems, setBoardChildren, setNodeFields } from "./commands";
+import { addPlaced, componentOf, frameOf, placedOf, replaceOnBoard, setHidden, setOverride } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import { FRAME_ID, withOwnIds } from "./legacy";
-import { boardOf as boardBox, isOnPhoto, placedFromLegacy } from "./legacyLayers";
+import { boardOf as boardBox, isOnPhoto, legacyFromNode, placedFromLegacy } from "./legacyLayers";
 
 // As many as a gesture goes back and forth between: the live document, the head, and the
 // live one with the head's own of something.
@@ -180,6 +180,20 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
     return [...onPhoto, ...onBoard];
   }
   const layerIn = (doc, id) => layersOf(doc).find((layer) => layer.id === id);
+
+  /** The v1 layer of one the user put on the artboard, shown or hidden: what is read of it,
+   *  and of a hidden one what would be. Null for none, for what today's tools have nothing
+   *  like, and for a logo with no picture. */
+  function placedLayer(doc, id) {
+    const node = nodeIn(doc, id);
+    if (!node || !isLayer(node)) return null;
+    if (node.visible) return layerIn(doc, id) ?? null;
+    const layout = layoutOf(doc);
+    if (layout.logos[id] === null) return null;
+    const layer = legacyFromNode(node, framesOf(doc), layout, { blobs });
+    if (node.type === "text" && node.autoColor === false) layer[PICKED] = true;
+    return layer;
+  }
 
   // ── Whose a layer is ────────────────────────────────────────────────────────
 
@@ -445,24 +459,27 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
   }
 
   // The user's own in the order they are given. One that was not read is again above what
-  // it was above, and so is one of the head's that a drag took to the photo and back.
+  // it was above, and so is one of the head's that a drag took to the photo and back, and
+  // the template's instance, which no layer is of: the layers panel can have the user's own
+  // under it.
   function inOrder(out, given, { doc, was, head, offPhoto }) {
     const unread = idsOf(placedOf(doc)).filter((id) => !was.has(id));
-    const before = [...(head ? idsOf(placedOf(head)) : []), ...idsOf(placedOf(doc))];
-    const again = [...unread, ...(head ? idsOf(placedOf(head)).filter((id) => offPhoto.has(id)) : [])];
-    let order = given.filter((id) => !again.includes(id));
-    for (const id of again) {
-      const below = before.slice(0, before.indexOf(id)).reverse().find((other) => order.includes(other));
-      const at = order.indexOf(below) + 1;
-      order = [...order.slice(0, at), id, ...order.slice(at)];
-    }
-    return orderPlaced(out, order);
+    const frame = frameOf(out);
+    const before = [...(head ? overPhoto(head) : []), ...overPhoto(doc)];
+    const again = [...unread, ...(frame ? [frame.id] : []), ...(head ? idsOf(placedOf(head)).filter((id) => offPhoto.has(id)) : [])];
+    const { driver, children } = boardOf(out);
+    const byId = new Map(children.map((node) => [node.id, node]));
+    const order = putBack(given, again, before).filter((id) => byId.has(id) && id !== driver);
+    const rest = children.filter((node) => node.id !== driver && !order.includes(node.id));
+    return setBoardChildren(out, [...children.filter((node) => node.id === driver), ...order.map((id) => byId.get(id)), ...rest]);
   }
 
-  return { layoutOf, read, owns, parentsOf, write };
+  return { layoutOf, read, placedLayer, owns, parentsOf, write };
 }
 
 const nodeIn = (doc, id) => placedOf(doc).find((node) => node.id === id);
+// What is on the artboard over its photo, hidden or not.
+const overPhoto = (doc) => boardOf(doc).children.filter((node) => node.id !== boardOf(doc).driver).map(({ id }) => id);
 const overrideOf = ({ overrides }, key) => (Object.hasOwn(overrides, key) ? overrides[key] : undefined);
 
 function defined(object) {

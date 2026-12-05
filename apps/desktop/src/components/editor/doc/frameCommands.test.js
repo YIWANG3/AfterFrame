@@ -7,8 +7,8 @@ import { templateLayoutUnit } from "../render/frameRender";
 import { addAttached, boardOf, patchBoard, patchPhoto, photoOf, setBoardChildren, setGeometry, setNodeFields } from "./commands";
 import { componentId } from "./components";
 import {
-  addPlaced, applyTemplate, componentOf, frameOf, hasCameraLogo, orderPlaced, placedOf, removeFrame, replaceOnBoard, setHidden, setMockup, setOverride,
-  unitOf, withCameraPad, withUsedComponents,
+  addPlaced, applyTemplate, componentOf, frameOf, hasCameraLogo, orderPlaced, patchOverride, placedOf, removeFrame, replaceOnBoard, setHidden, setMockup,
+  setOverride, unitOf, withCameraPad, withUsedComponents,
 } from "./frameCommands";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
 import { builtin, framed, openBoard, ownLogo, ownSticker, ownText, userTemplate } from "./testing/boardEdit";
@@ -488,9 +488,34 @@ describe("a template's elements", () => {
     expect(setHidden(doc, "model", false)).toBe(doc);
   });
 
+  // The layers panel's eye and lock on an element (docs/edit-document.md, 8.2): in its
+  // override, beside what else is changed of it.
+  it("patchOverride adds to what is changed of one, and leaves the rest of it and the others", () => {
+    const doc = deepFreeze(setOverride(setOverride(of("bar-full"), "model", { fontSize: 90 }), "lens", { text: "Lens" }));
+    const out = deepFreeze(patchOverride(doc, "model", { visible: false }));
+    expect(frameOf(out).overrides).toEqual({ model: { fontSize: 90, visible: false }, lens: { text: "Lens" } });
+    expect(frameOf(out).overrides.lens).toBe(frameOf(doc).overrides.lens);
+    expect(frameOf(patchOverride(out, "model", { locked: true })).overrides.model).toEqual({ fontSize: 90, visible: false, locked: true });
+  });
+
+  it("patchOverride of a field back to what it is unchanged takes the field away, and the override with its last one", () => {
+    const doc = deepFreeze(patchOverride(patchOverride(of("bar-full"), "model", { visible: false, locked: true }), "lens", { visible: false }));
+    expect(frameOf(patchOverride(doc, "model", { visible: true })).overrides.model).toEqual({ locked: true });
+    expect(frameOf(patchOverride(doc, "model", { visible: true, locked: false })).overrides).toEqual({ lens: { visible: false } });
+    expect(patchOverride(patchOverride(doc, "model", { visible: true, locked: false }), "lens", { visible: true })).toEqual(of("bar-full"));
+    expect(frameOf(patchOverride(doc, "lens", { visible: undefined })).overrides).toEqual({ model: { visible: false, locked: true } });
+  });
+
+  it("patchOverride is the document itself where nothing is another", () => {
+    const doc = deepFreeze(patchOverride(of("bar-full"), "model", { visible: false }));
+    expect(patchOverride(doc, "model", { visible: false })).toBe(doc);
+    expect(patchOverride(doc, "lens", { visible: true, locked: false })).toBe(doc);
+  });
+
   it("there are none without a template", () => {
     expect(() => setOverride(bare(), "model", { fontSize: 90 })).toThrow(RangeError);
     expect(() => setHidden(bare(), "model", true)).toThrow(RangeError);
+    expect(() => patchOverride(bare(), "model", { visible: false })).toThrow(RangeError);
   });
 });
 
@@ -500,10 +525,13 @@ describe("hasCameraLogo", () => {
   const logo = { source: { kind: "brand-logo", logoRef: { variant: "symbol", kind: null, strict: false }, bind: "driver" } };
   const mine = { source: { kind: "personal-logo", key: "me" } };
 
-  it("is the template's where it has one that is not deleted", () => {
+  // A hidden template still has its logo, which is there again once it is shown: one put
+  // in meanwhile would be one too many then (U1).
+  it("is the template's where it has one that is not deleted, shown or not", () => {
     expect(hasCameraLogo(of("bar-id"))).toBe(true);
     expect(hasCameraLogo(setHidden(of("bar-id"), "logo", true))).toBe(false);
-    expect(hasCameraLogo(setNodeFields(of("bar-id"), "frame", { visible: false }))).toBe(false);
+    expect(hasCameraLogo(setNodeFields(of("bar-id"), "frame", { visible: false }))).toBe(true);
+    expect(hasCameraLogo(patchOverride(of("bar-id"), "logo", { visible: false }))).toBe(true);
     expect([hasCameraLogo(of("text-margin")), hasCameraLogo(bare())]).toEqual([false, false]);
   });
 
