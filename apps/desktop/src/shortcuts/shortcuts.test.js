@@ -201,6 +201,28 @@ describe("shortcut bindings", () => {
     expect(matchBinding("Mod+BracketRight", ["editor"], rebound, "darwin")).toBeNull();
   });
 
+  it("the arrows, with Shift too, are the editor's nudge: no action of the editor or the whole app can have them, and one stored is let go", () => {
+    const nudge = FIXED_SHORTCUTS.find((entry) => entry.id === "fixed.nudge");
+    expect(nudge).toMatchObject({ group: "editor", scope: "editor" });
+    const arrows = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
+    expect(nudge.keys).toEqual([...arrows, ...arrows.map((code) => `Shift+${code}`)]);
+    expect(nudge.shown, "the name says what Shift does").toEqual(arrows);
+    for (const platform of ["darwin", "win32"]) {
+      for (const binding of nudge.keys) {
+        expect(bindingProblem(binding, "editor.bringForward", platform), binding).toBe("reserved");
+        expect(bindingProblem(binding, "app.shortcuts", platform), binding).toBe("reserved");
+      }
+      // The grid's arrows are its own, beside the editor's.
+      expect(bindingProblem("Shift+ArrowLeft", "photo.addTags", platform)).toBeNull();
+      // With ⌘ or ⌥ they are free.
+      expect(bindingProblem("Mod+Alt+ArrowUp", "editor.bringForward", platform)).toBeNull();
+    }
+    // Given before there was a nudge: dropped on the way in, and the action is on no key,
+    // not back on its default. Given to the grid, it stays.
+    const stored = { "editor.save": ["Shift+ArrowDown"], "app.settings": ["Shift+ArrowUp", "Mod+Comma"], "photo.addTags": ["Shift+ArrowLeft"] };
+    expect(sanitizeOverrides(stored, "darwin")).toEqual({ "editor.save": [], "app.settings": ["Mod+Comma"], "photo.addTags": ["Shift+ArrowLeft"] });
+  });
+
   it("keeps only valid overrides, and an empty list means no keys", () => {
     const clean = sanitizeOverrides({
       "flag.pick": ["Shift+Mod+KeyK", "Mod+KeyK", "Mod+KeyC", "nonsense"],

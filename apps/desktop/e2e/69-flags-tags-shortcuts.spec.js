@@ -427,6 +427,10 @@ test("the layers panel's four keys are the editor's in Settings; Bring Forward r
     await expect(shortcutRow(id)).toContainText(name);
     await expect(shortcutRow(id).locator(`[data-shortcut-key='${keys}']`)).toBeVisible();
   }
+  // The arrows' nudge is listed with the locked keys.
+  const nudge = ctx.window.locator("[data-shortcut-fixed='fixed.nudge']");
+  await expect(nudge).toContainText(process.platform === "darwin" ? "Nudge (⇧ for 10×)" : "Nudge (Shift for 10×)");
+  await expect(nudge.locator("[data-key-cap]"), "the four arrows; the name says what Shift does").toHaveCount(4);
   await shortcutRow("editor.bringForward").locator("[data-shortcut-key='Mod+BracketRight']").click();
   await expect(ctx.window.locator("[data-shortcut-recorder='true']")).toBeFocused();
   await ctx.window.keyboard.press("ControlOrMeta+Alt+BracketRight");

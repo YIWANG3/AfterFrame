@@ -504,6 +504,7 @@
       "deleteLayer": "Delete Layer",
       "done": "Finish Crop / Export Panels",
       "pan": "Hold to Pan",
+      "nudge": "Nudge ({{shift}} for 10×)",
       "copyPaste": "Copy (Photos as Files, or Text) / Paste / Cut",
       "quit": "Quit"
     }

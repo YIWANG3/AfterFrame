@@ -98,6 +98,30 @@ test.describe("Keyboard focus", () => {
     await closeEditor(window);
   });
 
+  test("a clicked layer row draws no ring, and an arrow after it nudges the layer", async () => {
+    const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 1 }).then((rows) => rows[0]));
+    await openEditorOn(window, row, "text");
+    const state = () => window.evaluate(() => window.__afterframeTest.getState());
+    await window.evaluate(() => window.__afterframeTest.setLayersPanel(true));
+    try {
+      await window.getByTitle("Add text layer", { exact: true }).click();
+      await expect.poll(async () => (await state()).attachedLayers.length).toBe(1);
+      const [id] = (await state()).attachedLayers;
+      const xOf = async () => (await state()).displayLayers.find((layer) => layer.id === id).x;
+      const layerRow = window.locator(`[data-testid="layers-panel"] [data-layer-row="${id}"]`);
+      const before = await xOf();
+
+      await layerRow.click();
+      await window.keyboard.press("ArrowRight");
+      await expect.poll(xOf).toBeGreaterThan(before);
+      expect((await focus()).anyVisible).toBe(false);
+      expect((await state()).selectedIds).toEqual([id]);
+    } finally {
+      await window.evaluate(() => window.__afterframeTest.setLayersPanel(false));
+      await closeEditor(window);
+    }
+  });
+
   test("a clicked sidebar row keeps the focus for its keys but draws no ring", async () => {
     await window.evaluate(() => window.mediaWorkspace.createCollection("Focus row", "manual"));
     await window.reload();

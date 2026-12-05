@@ -953,6 +953,39 @@ for (const strict of [false, true]) {
     });
   });
 
+  describe(`what the arrow keys move${strict ? " (StrictMode)" : ""}`, () => {
+    const nudged = (h) => h.nudgeLayers((now) => now.map((layer) => ({ ...layer, x: layer.x + 0.125 })), [TEXT[0].id]);
+    const letGo = (h) => h.endNudge();
+    beforeEach(() => {
+      mount(strict);
+      open();
+      run((h) => h.commitLayers(() => TEXT));
+    });
+
+    it("held down is one step however long, and the key's release ends it", () => {
+      run(nudged);
+      wait(1000);
+      run(nudged);
+      wait(1000);
+      expect([at(), editor.layers[0].x]).toEqual([[1, 2], 0.75]);
+      run(letGo);
+      expect(at()).toEqual([2, 3]);
+      run((h) => h.undo());
+      expect(editor.layers[0].x).toBe(0.5);
+    });
+
+    it("is not ended by the timer of a run of a layer's before it", () => {
+      run(movedTo(0.1));
+      run(nudged);
+      const [index] = at();
+      wait(1000);
+      run(nudged);
+      expect(at()).toEqual([index, index + 1]);
+      run(letGo);
+      expect(at()).toEqual([index + 1, index + 2]);
+    });
+  });
+
   describe(`the mark that says the photo is edited${strict ? " (StrictMode)" : ""}`, () => {
     beforeEach(() => {
       mount(strict);

@@ -118,6 +118,14 @@ export const FIXED_SHORTCUTS = [
   { id: "fixed.deleteLayer", group: "editor", scope: "editor", keys: ["Delete", "Backspace"] },
   { id: "fixed.done", group: "editor", scope: "editor", keys: ["Enter"] },
   { id: "fixed.pan", group: "editor", scope: "editor", keys: ["Space"] },
+  // What is selected moved by a screen pixel, ten with Shift (docs/edit-document.md 8.11).
+  // Fixed: the bare arrows are no one's to give, and Shift with them goes with them.
+  // Settings shows the arrows alone (`shown`): the row's name says what Shift does.
+  {
+    id: "fixed.nudge", group: "editor", scope: "editor",
+    keys: ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Shift+ArrowLeft", "Shift+ArrowRight", "Shift+ArrowUp", "Shift+ArrowDown"],
+    shown: ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"],
+  },
   { id: "fixed.copyPaste", group: "app", scope: "global", keys: ["Mod+KeyC", "Mod+KeyV", "Mod+KeyX"] },
   { id: "fixed.quit", group: "app", scope: "global", keys: ["Mod+KeyQ"], platforms: ["darwin"] },
 ];

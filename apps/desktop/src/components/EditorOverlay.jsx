@@ -29,7 +29,7 @@ import {
 } from "./editor/doc/layerCommands";
 import { cameraOf } from "./editor/doc/layout";
 import { FRAME_ID } from "./editor/doc/legacy";
-import { addLayers, orderLayers, patchLayers } from "./editor/layerEdits";
+import { addLayers, moveLayers, orderLayers, patchLayers } from "./editor/layerEdits";
 import { exportSizeOf } from "./editor/layers/exportSize";
 import LayersPanel from "./editor/layers/LayersPanel";
 import { lockedIds as lockedIdsOf } from "./editor/layers/layerTree";
@@ -119,6 +119,10 @@ const LAYER_SHORTCUTS = {
 // What a Delete takes away of a row (doc/layerCommands.deleteNodes): not the photo, nor
 // the artboard.
 const DELETED = ["attached", "placed", "instance", "element"];
+// Which way each arrow nudges what is selected (fixed.nudge), in screen pixels.
+const NUDGES = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+// A slider has the arrows of its own.
+const SLIDER = 'input[type="range"], [role="slider"]';
 
 // Whether a remembered folder is still there (an unplugged drive, a deleted
 // folder: back to the original's folder).
@@ -177,7 +181,7 @@ export default function EditorOverlay({
     end: endEdit, seed: seedEdit, setPhoto: setEditedPhoto, getProblems: getDocumentProblems, blobs,
     copyNodes, getCopiedLayers, getCopiedOnBoard,
     mapHistory, apply: applyState, applyLayers, record: recordState, recordGeometry, commitCurrent,
-    commitLayers, commitLayersCoalesced, resetPhotoLayers, flushLayerCommit,
+    commitLayers, commitLayersCoalesced, resetPhotoLayers, flushLayerCommit, nudgeLayers, endNudge,
     applyTemplate, removeFrame, setMockup, command: documentCommand,
     undo: rawHandleUndo, redo: rawHandleRedo,
   } = useEditDocument(editorView, { envRef: layoutEnvRef });
@@ -1209,6 +1213,21 @@ export default function EditorOverlay({
       deleteSelection();
       return;
     }
+    // What is selected moves a screen pixel, ten with Shift, as a drag of it would: in
+    // Text and Frame, where the canvas drags it (8.11). A row the keyboard walks has had
+    // its arrows already (layers/treeKeys.js).
+    const nudge = NUDGES[event.key];
+    if (nudge && layerTool && !event.metaKey && !event.ctrlKey && !event.altKey && !event.target?.closest?.(SLIDER)) {
+      const movable = new Set(displayLayers.filter((layer) => layer.type !== "overlay" && !lockedLayerIds.has(layer.id)).map(({ id }) => id));
+      const ids = [...selectedIds].filter((id) => movable.has(id));
+      const rect = screenOutputRect || screenImageRect;
+      if (!ids.length || !rect) return;
+      event.preventDefault();
+      const by = event.shiftKey ? 10 : 1;
+      const move = { dx: (nudge[0] * by) / rect.width, dy: (nudge[1] * by) / rect.height };
+      nudgeLayers((now, head) => moveLayers(now, ids, move, displayBasisRef.current, head), ids);
+      return;
+    }
     if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
       // Whatever the tool: a control the pointer left focused is not pressed.
       event.preventDefault();
@@ -1221,11 +1240,14 @@ export default function EditorOverlay({
     }
   });
   const onEditorKeyUp = useEffectEvent((event) => {
+    // An arrow let go of: what it nudged is a step, wherever the focus went meanwhile.
+    if (NUDGES[event.key]) endNudge();
     if (shouldIgnoreKey(event)) return;
     if (event.key === " ") {
       setSpacePressed(false);
     }
   });
+  const onReleaseArrows = useEffectEvent(() => endNudge());
   useEffect(() => {
     if (!open) return undefined;
     const handleKeyDown = (event) => onEditorKeyDown(event);
@@ -1233,13 +1255,18 @@ export default function EditorOverlay({
     // Let go of in another window, or after the editor closed, Space says nothing:
     // it would go on moving the view, and keep the pointer from the sticker's box.
     const releaseSpace = () => setSpacePressed(false);
+    // An arrow let go of in another window: the nudge it did is a step.
+    const releaseKeys = () => {
+      releaseSpace();
+      onReleaseArrows();
+    };
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("keyup", handleKeyUp);
-    window.addEventListener("blur", releaseSpace);
+    window.addEventListener("blur", releaseKeys);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
-      window.removeEventListener("blur", releaseSpace);
+      window.removeEventListener("blur", releaseKeys);
       releaseSpace();
     };
   }, [open]);

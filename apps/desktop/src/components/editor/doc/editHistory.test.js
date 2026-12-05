@@ -382,6 +382,52 @@ describe("a run of layer edits that is waiting", () => {
   });
 });
 
+// The arrow keys (EditorOverlay's nudge): a key held down repeats, and is one step.
+describe("what the arrow keys move", () => {
+  const nudge = (ids, by) => h.nudgeLayers(h.layers.map((layer) => (ids.includes(layer.id) ? { ...layer, x: layer.x + by } : layer)), ids);
+  beforeEach(() => h.commitLayers([text("a"), text("b")]));
+
+  it("held down, is one step however many times it repeats; one undo takes it all back", () => {
+    for (let i = 0; i < 12; i += 1) nudge(["a"], 0.01);
+    expect(h.index).toBe(1);
+    h.endNudge();
+    expect([h.index, h.steps.length]).toEqual([2, 3]);
+    expect(h.layers[0].x).toBeCloseTo(0.42, 12);
+    h.undo();
+    expect(h.layers[0].x).toBe(0.3);
+  });
+
+  it("pressed again, is a step of its own; and so is a move of others", () => {
+    nudge(["a"], 0.01);
+    h.endNudge();
+    nudge(["a"], 0.01);
+    h.endNudge();
+    nudge(["a", "b"], 0.01);
+    nudge(["b"], 0.01);
+    h.endNudge();
+    expect(h.index).toBe(5);
+    h.undo();
+    expect(h.layers.map(({ x }) => x)).toEqual([expect.closeTo(0.33, 12), expect.closeTo(0.31, 12)]);
+  });
+
+  it("ends with what is done next, and its key let go of then ends nothing of that", () => {
+    nudge(["a"], 0.01);
+    h.commitLayersCoalesced(withLayer(h.layers, "a", { text: "ab" }), "a:text");
+    expect(h.index).toBe(2);
+    h.endNudge();
+    expect(h.index).toBe(2);
+    h.flushLayerCommit();
+    expect(h.index).toBe(3);
+    h.undo();
+    expect([h.layers[0].x, h.layers[0].text]).toEqual([expect.closeTo(0.31, 12), "a"]);
+  });
+
+  it("let go of with nothing moved is no step", () => {
+    h.endNudge();
+    expect([h.index, h.steps.length]).toEqual([1, 2]);
+  });
+});
+
 describe("a frame's text that says what the photo's data say", () => {
   it("keeps its source while it is moved, and the words once it is retyped", () => {
     const tokenSource = { content: "{camera_model}" };

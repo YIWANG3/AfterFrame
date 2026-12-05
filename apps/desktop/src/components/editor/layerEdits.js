@@ -48,6 +48,18 @@ export function patchLayers(stored, patches, view, head = null) {
   return edited ? next : stored;
 }
 
+/** Those of `ids` there are moved by `dx`, `dy`, fractions of what they are displayed in,
+ *  from where each is by then: a move written twice before a render is two moves. A wash
+ *  has no place of its own: it stays. */
+export function moveLayers(stored, ids, { dx, dy }, view, head = null) {
+  const moved = (layer) => {
+    if (layer.type === "overlay") return {};
+    const [shown] = view.toDisplay([layer]);
+    return { x: shown.x + dx, y: shown.y + dy };
+  };
+  return patchLayers(stored, Object.fromEntries(ids.map((id) => [id, moved])), view, head);
+}
+
 /** New ones on top, as they are displayed.
  *  @param {{x, y}|null} at  where they go instead of where they say, as it is stored */
 export function addLayers(stored, layers, view, at = null) {
