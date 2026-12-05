@@ -83,6 +83,7 @@ from .job_runner import (
     run_orientation_job,
     run_people_index_job,
     run_preview_job,
+    run_verify_job,
     run_visual_job,
     run_watched_scan_job,
 )
@@ -522,7 +523,7 @@ def build_parser() -> argparse.ArgumentParser:
     register_roots_parser.add_argument("--path", type=Path, action="append", required=True)
 
     create_job_parser = subparsers.add_parser("create-job", parents=[common])
-    create_job_parser.add_argument("--job-type", choices=["import", "enrichment", "preview", "colors", "orientation", "ai_repaint", "text_image", "annotation", "people_model_download", "people_index", "visual", "watched_scan"], required=True)
+    create_job_parser.add_argument("--job-type", choices=["import", "enrichment", "preview", "colors", "orientation", "ai_repaint", "text_image", "annotation", "people_model_download", "people_index", "visual", "watched_scan", "verify"], required=True)
     create_job_parser.add_argument("--payload-json", default="{}")
     create_job_parser.add_argument("--priority", type=int, default=50)
 
@@ -530,7 +531,7 @@ def build_parser() -> argparse.ArgumentParser:
     get_job_parser.add_argument("--job-id", required=True)
 
     latest_job_parser = subparsers.add_parser("latest-job", parents=[common])
-    latest_job_parser.add_argument("--job-type", choices=["import", "enrichment", "preview", "colors", "orientation", "ai_repaint", "text_image", "annotation", "people_model_download", "people_index", "visual", "watched_scan"])
+    latest_job_parser.add_argument("--job-type", choices=["import", "enrichment", "preview", "colors", "orientation", "ai_repaint", "text_image", "annotation", "people_model_download", "people_index", "visual", "watched_scan", "verify"])
 
     cancel_job_parser = subparsers.add_parser("cancel-job", parents=[common])
     cancel_job_parser.add_argument("--job-id", required=True)
@@ -632,6 +633,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     run_watched_scan_job_parser = subparsers.add_parser("run-watched-scan-job", parents=[common])
     run_watched_scan_job_parser.add_argument("--job-id", required=True)
+    run_verify_job_parser = subparsers.add_parser("run-verify-job", parents=[common])
+    run_verify_job_parser.add_argument("--job-id", required=True)
     subparsers.add_parser("orientation-status", parents=[common])
 
     run_colors_job_parser = subparsers.add_parser("run-colors-job", parents=[common])
@@ -1618,6 +1621,11 @@ def _cmd_run_watched_scan_job(args, connection, catalog, parser):
     return 0
 
 
+def _cmd_run_verify_job(args, connection, catalog, parser):
+    print(json.dumps(run_verify_job(connection, catalog.root, args.job_id)))
+    return 0
+
+
 def _cmd_orientation_status(args, connection, catalog, parser):
     from .db import count_assets_missing_display_shape
 
@@ -2449,6 +2457,7 @@ COMMAND_HANDLERS = {
     "run-colors-job": _cmd_run_colors_job,
     "run-orientation-job": _cmd_run_orientation_job,
     "run-watched-scan-job": _cmd_run_watched_scan_job,
+    "run-verify-job": _cmd_run_verify_job,
     "orientation-status": _cmd_orientation_status,
     "color-status": _cmd_color_status,
     "run-people-index-job": _cmd_run_people_index_job,

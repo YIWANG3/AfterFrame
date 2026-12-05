@@ -160,6 +160,11 @@ function watchedScanJob({ jobId }) {
   return ["run-watched-scan-job", "--job-id", String(jobId)];
 }
 
+// File ▸ Verify Files. The scope (all | image | raw) is on the job row.
+function verifyJob({ jobId }) {
+  return ["run-verify-job", "--job-id", String(jobId)];
+}
+
 // pets: { modelId, modelVersion, modelPath, manifestHash, threshold?,
 // compiledModelPath? } runs the pet model in the same pass
 // (docs/pet-recognition-design.md), or null. compiledModelPath: where the
@@ -200,4 +205,5 @@ module.exports = {
   visualJob,
   orientationJob,
   watchedScanJob,
+  verifyJob,
 };

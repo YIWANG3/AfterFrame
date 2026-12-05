@@ -147,6 +147,8 @@ export const CORE_IPC_METHODS = [
   ["startOrientationScan", "workspace:orientation-start", 0],
   ["getWatchedScanStatus", "workspace:watched-scan-status", 0],
   ["startWatchedScan", "workspace:watched-scan-start", 1],
+  ["getVerifyStatus", "workspace:verify-status", 0],
+  ["startVerify", "workspace:verify-start", 1],
   ["getActiveJobs", "workspace:active-jobs", 0],
   ["cancelJob", "workspace:cancel-job", 1],
   ["pauseJob", "workspace:pause-job", 1],

@@ -314,6 +314,19 @@ function createTaskStarters({
     return formatJobStatus(job);
   }
 
+  // File ▸ Verify Files: every original statted, the missing ones marked.
+  // A job of its own, not a sidecar request: on a network share a large
+  // library takes half a minute and more, and the grid and the Inspector
+  // waited behind it (docs/review/2026-12-05-前后台资源争用梳理.md, B3).
+  // One at a time: asked again while one runs, the running one is the answer.
+  async function startVerifyTask({ scope = "all" } = {}) {
+    const current = await latestJobStatus("verify");
+    if (current.running) return current;
+    const job = await createJob("verify", { scope: ["image", "raw"].includes(scope) ? scope : "all" });
+    launchSidecarJob(jobArgv.verifyJob({ jobId: job.job_id }));
+    return formatJobStatus(job);
+  }
+
   function deriveAiRepaintOutputPath(sourcePath) {
     const source = path.resolve(sourcePath);
     const ext = ".png";
@@ -532,6 +545,7 @@ function createTaskStarters({
     startColorsTask, startVisualTask,
     startOrientationTask,
     startWatchedScanTask,
+    startVerifyTask,
     startTextImageTask,
     resolveProviderCredentials,
   };

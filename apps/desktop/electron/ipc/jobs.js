@@ -10,7 +10,7 @@ function register({
   commands,
   tasks: {
     formatJobStatus, latestJobStatus,
-    startImportTask, startEnrichmentTask, startPreviewTask, startColorsTask, startVisualTask, startOrientationTask, startWatchedScanTask,
+    startImportTask, startEnrichmentTask, startPreviewTask, startColorsTask, startVisualTask, startOrientationTask, startWatchedScanTask, startVerifyTask,
     listActiveJobsFormatted, resumeJob,
   },
 }) {
@@ -53,6 +53,10 @@ function register({
   // The catch-up of the watched folders on opening a catalog (tasks.js).
   ipcMain.handle("workspace:watched-scan-status", status("watched_scan"));
   ipcMain.handle("workspace:watched-scan-start", guarded(() => formatJobStatus(null), (_event, dirs) => startWatchedScanTask(dirs)));
+  // File ▸ Verify Files (tasks.js). verify-assets (ipc/assets.js) stays for
+  // a folder's Sync and the agents' maintain_library.
+  ipcMain.handle("workspace:verify-status", status("verify"));
+  ipcMain.handle("workspace:verify-start", guarded(() => formatJobStatus(null), (_event, options) => startVerifyTask(options || {})));
 
   // ── Unified job handling ───────────────────────────────────────────────────
   // All queued/running jobs across every type, formatted for the renderer.
