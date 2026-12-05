@@ -4,11 +4,16 @@
 // the brand matched from EXIF (symbol / wordmark / roundel), so these presets are
 // brand-agnostic. Verified against Hasselblad, Leica, Canon, Fujifilm.
 //
-// Units:
-//   text  `size`  = fraction of canvas WIDTH (resolution-independent)
-//   logo  `size`  = fraction of canvas WIDTH used as HEIGHT, then × the variant's
-//                   `h` multiplier (normalizes tall square symbols vs short wide
-//                   wordmarks) — so one size looks right across logo types.
+// Units: the canvas pad, an anchor's inset, dx and dy, and a text's or logo's
+// `size` are fractions of the layout unit, 1.5 × the photo's short edge
+// (frameRender.layoutRef); around a camera, the bigger of that and 1.5 × the
+// camera's short edge (frameRender.geometry). A scrim's `height` is a fraction
+// of the photo's height; `photo` radius and shadow and `bg.blur` are 0-100, as
+// on the editor's sliders.
+//   text  `size`  = the font size
+//   logo  `size`  = the logo's HEIGHT, then × the variant's `h` multiplier
+//                   (normalizes tall square symbols vs short wide wordmarks) —
+//                   so one size looks right across logo types.
 // anchor: { region: top|bottom|full, h: left|center|right,
 //           v: top|center|bottom | <number 0..1 within the band>,
 //           inset: <frac>, dy: <frac> }.
