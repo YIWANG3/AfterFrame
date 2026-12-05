@@ -208,3 +208,134 @@ test("the packaged sidecar is media-workspace.exe on Windows", () => {
   assert.match(packaged("win32"), /media-workspace[\\/]media-workspace\.exe$/);
   assert.match(packaged("darwin"), /media-workspace[\\/]media-workspace$/);
 });
+
+// ── lanes ─────────────────────────────────────────────────────────────────
+// A fake `serve` process for each spawn, recording the requests written to it.
+function laneHarness(options = {}) {
+  const children = [];
+  const lowered = [];
+  const transport = createSidecarTransport({
+    rootDir: "/tmp", sidecarSrc: "/tmp", isPackaged: false,
+    getCatalogPath: () => "/sample.afcatalog",
+    setPriority: (pid, priority) => lowered.push([pid, priority]),
+    spawnProcess: () => {
+      const child = new EventEmitter();
+      child.pid = 5000 + children.length;
+      child.stdout = new PassThrough();
+      child.stderr = new PassThrough();
+      child.stdin = new PassThrough();
+      child.requests = [];
+      child.stdin.on("data", (chunk) => {
+        for (const line of String(chunk).split("\n").filter(Boolean)) child.requests.push(JSON.parse(line));
+      });
+      child.answer = (id, stdout = "ok") => child.stdout.write(JSON.stringify({ id, code: 0, stdout }) + "\n");
+      child.kill = () => { child.killed = true; };
+      child.unref = () => {};
+      children.push(child);
+      return child;
+    },
+    ...options,
+  });
+  return { transport, children, lowered };
+}
+const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("browsing does not wait behind a background command: each lane has its own process", async () => {
+  const { transport, children, lowered } = laneHarness();
+  const verify = transport.callAsync(["verify-assets", "--scope", "all"]);
+  const page = transport.callAsync(["browse-images", "--limit", "180"]);
+  await tick();
+  assert.equal(children.length, 2, "a background process and an interactive one");
+  const [background, interactive] = children;
+  assert.deepEqual(background.requests.map((r) => r.argv[0]), ["verify-assets"]);
+  assert.deepEqual(interactive.requests.map((r) => r.argv[0]), ["browse-images"]);
+  interactive.answer(interactive.requests[0].id, "rows");
+  assert.equal(await page, "rows", "the grid page is answered while Verify still runs");
+  assert.deepEqual(lowered, [[background.pid, os.constants.priority.PRIORITY_BELOW_NORMAL]], "only the background lane runs below normal priority");
+  background.answer(background.requests[0].id, "verified");
+  assert.equal(await verify, "verified");
+  transport.stopResident();
+});
+
+test("a command's time limit counts from when it starts, not from when it was queued", async () => {
+  const { transport, children } = laneHarness();
+  const first = transport.callAsync(["summary"], 100);
+  const second = transport.callAsync(["facet-values"], 100);
+  await tick();
+  const [child] = children;
+  assert.equal(child.requests.length, 1, "one request at a time");
+  await tick(70);
+  child.answer(child.requests[0].id, "summary");
+  assert.equal(await first, "summary");
+  await tick(70); // 140 ms since it was queued, 70 ms since it started
+  assert.equal(child.requests.length, 2);
+  child.answer(child.requests[1].id, "facets");
+  assert.equal(await second, "facets");
+  transport.stopResident();
+});
+
+test("a command past its limit restarts its lane's process; the requests behind it carry on there", async () => {
+  const { transport, children } = laneHarness();
+  const stuck = transport.callAsync(["scan-new-media", "--image-dir", "/Volumes/nas"], 50);
+  const next = transport.callAsync(["list-folders"]);
+  await assert.rejects(stuck, /timed out after 50ms/);
+  assert.equal(children[0].killed, true);
+  await tick();
+  assert.equal(children.length, 2, "a new process, no one-shot per queued request");
+  assert.deepEqual(children[1].requests.map((r) => r.argv[0]), ["list-folders"]);
+  children[1].answer(children[1].requests[0].id, "folders");
+  assert.equal(await next, "folders");
+  transport.stopResident();
+});
+
+test("a lane's process that dies fails only the request it was running", async () => {
+  const { transport, children } = laneHarness();
+  const running = transport.callAsync(["browse-images"]);
+  const queued = transport.callAsync(["summary"]);
+  await tick();
+  children[0].emit("exit", 1);
+  await tick();
+  // The queued one goes to the lane's new process; the running one falls
+  // back to a process of its own.
+  assert.equal(children.length, 3);
+  const lane = children.find((child) => child.requests.some((r) => r.argv[0] === "summary"));
+  const oneShot = children.find((child) => child !== children[0] && child !== lane);
+  lane.answer(lane.requests[0].id, "summary");
+  assert.equal(await queued, "summary");
+  oneShot.stdout.end("rows");
+  oneShot.emit("close", 0);
+  assert.equal(await running, "rows");
+  transport.stopResident();
+});
+
+test("the background lane goes away once idle, and comes back when needed", async () => {
+  const { transport, children } = laneHarness({
+    laneConfig: { interactive: { timeoutMs: 1000 }, background: { timeoutMs: 1000, belowNormal: true, idleExitMs: 20 } },
+  });
+  const first = transport.callAsync(["list-folders"]);
+  await tick();
+  children[0].answer(children[0].requests[0].id, "a");
+  assert.equal(await first, "a");
+  await tick(50);
+  assert.equal(children[0].killed, true, "idle for longer than idleExitMs");
+  const second = transport.callAsync(["list-folders"]);
+  await tick();
+  assert.equal(children.length, 2);
+  children[1].answer(children[1].requests[0].id, "b");
+  assert.equal(await second, "b");
+  transport.stopResident();
+});
+
+test("a one-shot fallback of a background command runs below normal priority", async () => {
+  const { transport, children, lowered } = laneHarness();
+  const pending = transport.callAsync(["verify-assets"]);
+  await tick();
+  children[0].emit("exit", 1);
+  await tick();
+  assert.equal(children.length, 2);
+  assert.deepEqual(lowered.map(([pid]) => pid), [children[0].pid, children[1].pid]);
+  children[1].stdout.end("{}");
+  children[1].emit("close", 0);
+  assert.equal(await pending, "{}");
+  transport.stopResident();
+});
