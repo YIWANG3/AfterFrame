@@ -102,8 +102,9 @@ at the photo through it rather than at fixed offsets from the viewport.
 A selection made through the editor's test API (`selectLayers`) comes from
 outside any event, so React draws it a task later and a key pressed at once
 can get there first (the dev build showed it in `150`). Wait for the row to
-show it, `aria-selected="true"` or `tabindex="0"` for the tree's Tab stop,
-before pressing a key.
+show it (`aria-selected="true"`) before pressing a key. `tabindex="0"` is no
+sign on its own: with nothing selected the first row, the artboard, already
+has it.
 
 At `AFTERFRAME_E2E_WINDOW=1024x684` a few specs CI skips cannot pass locally:
 `17-watched-dirs` counts the cards of the virtualised gallery, which draws
