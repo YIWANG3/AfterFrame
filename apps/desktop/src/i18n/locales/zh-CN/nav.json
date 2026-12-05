@@ -481,7 +481,8 @@
       "generate_text_image": "生成文字图片",
       "read_orientation": "读取照片方向",
       "people_pets_index": "分析人物与宠物",
-      "people_pets_cluster": "整理人物与宠物分组"
+      "people_pets_cluster": "整理人物与宠物分组",
+      "check_watched_folders": "检查文件夹"
     },
     "jobs": {
       "import": "导入",
@@ -492,7 +493,8 @@
       "people_index": "人物与宠物识别",
       "colors": "色彩分析",
       "visual": "近似重复",
-      "orientation": "照片方向"
+      "orientation": "照片方向",
+      "watched_scan": "检查自动同步的文件夹"
     }
   },
   "lightbox": {

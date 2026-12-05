@@ -1,6 +1,6 @@
 // Background-task starters: turn a UI/MCP request into a job row plus a
 // detached sidecar runner (import / enrichment / previews / AI repaint /
-// text-to-image), and the one job-status shape every surface reads.
+// text-to-image / the watched-folder catch-up), and the one job-status shape every surface reads.
 // Extracted from main.js (review 2026-09-16 §2). Injected rather than
 // imported so tests can drive it with fakes:
 //   app                              userData path for the handwriting cache
@@ -298,6 +298,22 @@ function createTaskStarters({
     return { ...formatJobStatus(job), missing: count };
   }
 
+  // The catch-up on opening a catalog: which files landed in its watched
+  // folders while the app was closed. The renderer imports what it finds,
+  // once the job is over (App.jsx). A job of its own, not a sidecar request:
+  // listing watched folders on a network share takes longer than a request
+  // may hold the resident sidecar (docs/review/2026-12-05-前后台资源争用梳理.md,
+  // A1). One at a time: a run that is still going, from before the app was
+  // last quit even, is the one the renderer follows.
+  async function startWatchedScanTask(dirs) {
+    const list = [...new Set((Array.isArray(dirs) ? dirs : []).map(String).filter(Boolean))];
+    const current = await latestJobStatus("watched_scan");
+    if (current.running || !list.length) return current;
+    const job = await createJob("watched_scan", { dirs: list }, { priority: PRIORITY.auto });
+    launchSidecarJob(jobArgv.watchedScanJob({ jobId: job.job_id }));
+    return formatJobStatus(job);
+  }
+
   function deriveAiRepaintOutputPath(sourcePath) {
     const source = path.resolve(sourcePath);
     const ext = ".png";
@@ -515,6 +531,7 @@ function createTaskStarters({
     startAiRepaintTask,
     startColorsTask, startVisualTask,
     startOrientationTask,
+    startWatchedScanTask,
     startTextImageTask,
     resolveProviderCredentials,
   };

@@ -1,7 +1,8 @@
 """What the app asks about a watched folder.
 
 The folder watcher and the startup catch-up report files; before importing
-anything the app asks which of them are new to the catalog (scan_new_media),
+anything the app asks which of them are new to the catalog (scan_new_media,
+which the catch-up runs as a job: job_runner.run_watched_scan_job),
 which reported changes an import would act on (changed_media), and has the
 ones a user re-exported in place re-read (refresh_paths). None of this reads
 EXIF or matches RAWs: a normal start over an unchanged library does nothing
@@ -11,7 +12,9 @@ before the folder reports it.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -24,26 +27,48 @@ from .reverse_lookup import iter_image_files, resolve_image_batch, unchanged_ass
 from .source_readiness import validate_source_ready, validate_source_unchanged
 
 
-def scan_new_media(connection: sqlite3.Connection, directories: list[Path]) -> dict[str, Any]:
+def scan_new_media(
+    connection: sqlite3.Connection,
+    directories: list[Path],
+    progress: Callable[[dict[str, Any]], None] | None = None,
+) -> dict[str, Any]:
     """Which media files under these folders are not yet in the catalog (and
     not user-deleted). A directory walk plus indexed lookups; the caller
-    imports only `new_files`."""
+    imports only `new_files`.
+
+    A folder at a time: `progress` is told after each one, {processed: the
+    folders done, total, files: the files listed so far}. A folder that isn't
+    there, its drive not connected, is passed over and named in
+    `unreachable`."""
     known = {row["path"] for row in connection.execute("SELECT path FROM asset_files")}
     tombstoned = {row["path"] for row in connection.execute("SELECT path FROM deleted_files")}
     new_files: list[str] = []
+    unreachable: list[str] = []
     seen: set[str] = set()  # nested watched dirs (a dir inside another) yield dupes
     scanned = known_hit = tombstoned_hit = 0
-    for path in iter_image_files(directories):
-        scanned += 1
-        key = str(path)
-        if key in tombstoned:
-            tombstoned_hit += 1
-        elif key in known:
-            known_hit += 1
-        elif key not in seen:
-            seen.add(key)
-            new_files.append(key)
-    return {"new_files": new_files, "scanned": scanned, "known": known_hit, "tombstoned": tombstoned_hit}
+    for index, directory in enumerate(directories, start=1):
+        if not os.path.exists(directory):
+            unreachable.append(str(directory))
+        else:
+            for path in iter_image_files([directory]):
+                scanned += 1
+                key = str(path)
+                if key in tombstoned:
+                    tombstoned_hit += 1
+                elif key in known:
+                    known_hit += 1
+                elif key not in seen:
+                    seen.add(key)
+                    new_files.append(key)
+        if progress is not None:
+            progress({"processed": index, "total": len(directories), "files": scanned})
+    return {
+        "new_files": new_files,
+        "scanned": scanned,
+        "known": known_hit,
+        "tombstoned": tombstoned_hit,
+        "unreachable": unreachable,
+    }
 
 
 def changed_media(connection: sqlite3.Connection, paths: list[str]) -> dict[str, Any]:

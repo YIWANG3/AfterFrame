@@ -154,6 +154,12 @@ function orientationJob({ jobId }) {
   return ["run-orientation-job", "--job-id", String(jobId)];
 }
 
+// The folders to look in are on the job row (payload.dirs): there can be
+// many, and the runner reads them back with the rest of the job.
+function watchedScanJob({ jobId }) {
+  return ["run-watched-scan-job", "--job-id", String(jobId)];
+}
+
 // pets: { modelId, modelVersion, modelPath, manifestHash, threshold?,
 // compiledModelPath? } runs the pet model in the same pass
 // (docs/pet-recognition-design.md), or null. compiledModelPath: where the
@@ -193,4 +199,5 @@ module.exports = {
   colorsJob,
   visualJob,
   orientationJob,
+  watchedScanJob,
 };
