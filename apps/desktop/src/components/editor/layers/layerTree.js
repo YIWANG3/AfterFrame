@@ -4,10 +4,12 @@
 // with what is attached to it. Pure functions of the document and of where its layout
 // puts things (doc/layout.js); none of the panel's own state but which rows are open.
 //
-// A row: { id, kind, type, parentId, depth, name, label, visible, locked, draggable,
+// A row: { id, kind, type, icon, parentId, depth, name, label, visible, locked, draggable,
 //   hasChildren, expanded, marks }
 //   kind: "artboard", a node's type ("image", "text", "shape", "instance", "group") or
 //     "element"; type: the node's type, an element's too (null for the artboard)
+//   icon: what kind of thing it shows ("artboard", "photo", "text", "sticker", "logo",
+//     "overlay", "frame", "group")
 //   name: the node's own, null without one; label: what the row says
 //   marks: { lut, depth } of the photo, { z } of what is attached to it and goes behind
 //     its subject (null where it does not)
@@ -16,10 +18,15 @@ import { walkNodes } from "../../../../shared/editDocument.mjs";
 import { boardOf } from "../doc/commands";
 import { componentOf } from "../doc/frameCommands";
 import { lutToLegacy } from "../doc/legacy";
-import { artboardLabel, englishLabels, instanceLabel, nodeLabel, photoLabel } from "./layerLabels";
+import { artboardLabel, englishLabels, instanceLabel, isLogo, nodeLabel, photoLabel } from "./layerLabels";
 
 const NO_MARKS = Object.freeze({ lut: false, depth: false, z: null });
 const NONE = Object.freeze(new Set());
+
+// What a node shows, for its row's icon. An element's has no source: a picture in a
+// template is a logo.
+const ICONS = { text: "text", shape: "overlay", instance: "frame", group: "group" };
+const iconOf = (node) => (node.type === "image" ? (!node.source || isLogo(node) ? "logo" : "sticker") : ICONS[node.type] ?? "group");
 
 // The artboard's children as the panel lists them: the last drawn first, its photo last.
 function listed(board) {
@@ -42,21 +49,21 @@ export function layerTreeOf(doc, layout, { expanded = NONE, t = englishLabels, d
     type: null, name: null, visible: true, locked: false, draggable: false,
     hasChildren: false, expanded: false, marks: NO_MARKS, ...fields,
   });
-  row({ id: board.id, kind: "artboard", parentId: null, depth: 0, label: artboardLabel(t), hasChildren: board.children.length > 0, expanded: true });
+  row({ id: board.id, kind: "artboard", icon: "artboard", parentId: null, depth: 0, label: artboardLabel(t), hasChildren: board.children.length > 0, expanded: true });
   for (const node of listed(board)) {
     const own = {
-      id: node.id, kind: node.type, type: node.type, parentId: board.id, depth: 1, name: node.name ?? null,
+      id: node.id, kind: node.type, type: node.type, icon: iconOf(node), parentId: board.id, depth: 1, name: node.name ?? null,
       visible: node.visible !== false, locked: node.locked === true,
     };
     if (node.id === board.driver) {
       const attached = node.children ?? [];
       row({
-        ...own, label: photoLabel(node, t), hasChildren: attached.length > 0, expanded: true,
+        ...own, icon: "photo", label: photoLabel(node, t), hasChildren: attached.length > 0, expanded: true,
         marks: { ...NO_MARKS, lut: !!lutToLegacy(node.adjustments ?? []), depth: depth ?? node.masks?.some(({ kind }) => kind === "depth") ?? false },
       });
       for (const child of [...attached].reverse()) {
         row({
-          id: child.id, kind: child.type, type: child.type, parentId: node.id, depth: 2, name: child.name ?? null,
+          id: child.id, kind: child.type, type: child.type, icon: iconOf(child), parentId: node.id, depth: 2, name: child.name ?? null,
           label: nodeLabel(child, t), visible: child.visible !== false, locked: child.locked === true, draggable: true,
           marks: child.occlusion ? { ...NO_MARKS, z: child.occlusion.z } : NO_MARKS,
         });
@@ -71,7 +78,7 @@ export function layerTreeOf(doc, layout, { expanded = NONE, t = englishLabels, d
       // In the template's order: they are not to be put in another.
       for (const part of parts) {
         row({
-          id: part.id, kind: "element", type: part.type, parentId: node.id, depth: 2, name: null,
+          id: part.id, kind: "element", type: part.type, icon: iconOf({ type: part.type }), parentId: node.id, depth: 2, name: null,
           label: nodeLabel({ ...part, name: null }, t, layout.texts?.[part.id] ?? part.text),
           visible: part.visible !== false, locked: part.locked === true,
         });

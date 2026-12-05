@@ -7,7 +7,8 @@
 // (photo + rotation/flip, owned by EditorOverlay), `editorState`, how the edit is
 // looked at: the `kind` of view (editorView.js) and the crop tool's `cropZoom`, and
 // `pad`, the margins as the document's layout has them, which the file is saved with,
-// and `inset`, what the stage gives up on its left to the layers panel (none by default).
+// and `inset`, what the stage gives up on its left to the layers panel (none by default),
+// or a function of the measured size that says it (imageMath.layersInsetFor).
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getBasePlacement, getNormalizedCrop } from "../imageMath";
@@ -20,7 +21,10 @@ export function useEditorViewport({ open, transformedPreview, editorState, kind,
   const [measured, setViewportSize] = useState({ width: 0, height: 0 });
   // With what the stage gives up on its left to the layers panel (imageMath.layersInset):
   // the stage is laid out as in a window that much narrower, moved right by as much.
-  const viewportSize = useMemo(() => ({ ...measured, left: inset }), [measured, inset]);
+  const viewportSize = useMemo(
+    () => ({ ...measured, left: typeof inset === "function" ? inset(measured) : inset }),
+    [measured, inset],
+  );
 
   useEffect(() => {
     if (!open || typeof ResizeObserver === "undefined") return undefined;

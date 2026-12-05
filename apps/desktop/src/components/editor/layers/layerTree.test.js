@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { deepFreeze } from "../../../../shared/editDocument.mjs";
 import { BASE_STATE } from "../state/editorStateModel";
-import { createDefaultLayer, createStickerLayer } from "../textState";
+import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { boardOf, photoOf, setNodeFields } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
 import { createEditHistory } from "../doc/editHistory";
@@ -141,6 +141,17 @@ describe("layerTreeOf", () => {
     h.record({ ...h.state, lut: { id: "warm", name: "Warm", strength: 0.8 } });
     const [graded, gradedLayout] = laidOut(h);
     expect(rowOf(layerTreeOf(graded, gradedLayout), "photo").marks.lut).toBe(true);
+  });
+
+  it("says what each row shows by its icon: the photo, a text, a sticker, a wash, the frame and its words and logos", () => {
+    const h = opened();
+    h.commitLayers([...h.layers, createOverlayLayer({ id: "wash" })]);
+    const rows = layerTreeOf(...laidOut(h), { expanded: new Set(["frame"]) });
+    expect(["artboard", "mine", "frame", "photo", "wash", "b", "s", "a"].map((id) => rowOf(rows, id).icon))
+      .toEqual(["artboard", "text", "frame", "photo", "overlay", "text", "sticker", "text"]);
+    const elements = rows.filter(({ kind }) => kind === "element");
+    expect(elements.map(({ type }) => type)).toContain("image");
+    for (const { type, icon } of elements) expect(icon).toBe(type === "text" ? "text" : "logo");
   });
 
   it("without a template there is no instance", () => {

@@ -129,6 +129,12 @@ const EditableDiv = memo(function EditableDiv({ initialText, style, onDone, onCa
 }, () => true);
 
 const ACCENT = "rgb(210, 160, 90)";
+// A layer the pointer is over, here or on its row in the layers panel: a hint, not a
+// control, so it takes no pointer.
+const HOVER_OUTLINE = "1px solid rgba(210, 160, 90, 0.5)";
+
+// ⇧ toggles a layer in or out of the selection, and ⌘ (Ctrl on Windows) does too (8.2).
+const toggles = (e) => e.shiftKey || e.metaKey || e.ctrlKey;
 
 /**
  * Where a text's box is while it is edited: grown from the edge it is pinned to across, so
@@ -178,6 +184,12 @@ export default function TextCanvas({
   // The edge a layer on the artboard is pinned to across, by id ("left", "right",
   // "center"); null for one on the photo. What its box grows from as it is edited.
   pinnedSide = null,
+  // The ids of the layers that are locked (layerTree.lockedIds): the pointer goes through
+  // them to what is under them, and they show no handles.
+  lockedIds = null,
+  // The layer the pointer is over, here or on the layers panel's row, and what reports it.
+  hoverId = null,
+  onHover = null,
 }) {
   const dragRef = useRef(null);
   const containerRef = useRef(null);
@@ -209,16 +221,16 @@ export default function TextCanvas({
   }, [onSelectionChange, onBackgroundPointerDown]);
 
   const startDrag = useCallback((e, layerId, type) => {
-    if (editingId === layerId) return; // don't drag while editing
+    if (editingId === layerId || lockedIds?.has(layerId)) return; // not while editing, nor a locked one
     e.stopPropagation();
     e.preventDefault();
     const layer = layers.find((l) => l.id === layerId);
     if (!layer || !imageRect) return;
 
-    // onSelect has just run for this pointerdown; a shift-click added the
+    // onSelect has just run for this pointerdown; a shift- or cmd-click added the
     // layer to the selection and must not be collapsed back to a single one
     // here (this closure's selectedIds predates that add).
-    if (!selectedIds.has(layerId) && !e.shiftKey) {
+    if (!selectedIds.has(layerId) && !toggles(e)) {
       onSelectionChange(new Set([layerId]));
     }
 
@@ -312,7 +324,7 @@ export default function TextCanvas({
 
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
-  }, [layers, selectedIds, imageRect, onSelectionChange, onPatch, onLayersCommit, editingId]);
+  }, [layers, selectedIds, imageRect, onSelectionChange, onPatch, onLayersCommit, editingId, lockedIds]);
 
   // `width`: the box's, measured as it is double-clicked, before the words are in an
   // editor of their own.
@@ -429,7 +441,7 @@ export default function TextCanvas({
 
         const onSelect = (e) => {
           e.stopPropagation();
-          if (e.shiftKey) {
+          if (toggles(e)) {
             const next = new Set(selectedIds);
             next.has(layer.id) ? next.delete(layer.id) : next.add(layer.id);
             onSelectionChange(next);
@@ -438,10 +450,19 @@ export default function TextCanvas({
           }
         };
 
+        const locked = !!lockedIds?.has(layer.id);
+        const hovered = hoverId === layer.id && !isSelected;
+        const hover = onHover && {
+          onPointerEnter: () => onHover(layer.id, true),
+          onPointerLeave: () => onHover(layer.id, false),
+        };
+
         return (
           <div
             key={layer.id}
             data-editor-layer-wrapper={layer.id}
+            data-layer-locked={locked ? "true" : undefined}
+            className={locked ? "[&_*]:!pointer-events-none" : undefined}
             style={wrapperStyle}
           >
             {layer.type === "sticker" ? (
@@ -452,6 +473,9 @@ export default function TextCanvas({
                 py={py}
                 imageWidth={imageRect.width}
                 isSelected={isSelected}
+                locked={locked}
+                hovered={hovered}
+                hover={hover}
                 onDragStart={(e, type) => startDrag(e, layer.id, type)}
                 onSelect={onSelect}
               />
@@ -463,6 +487,9 @@ export default function TextCanvas({
                 px={px}
                 py={py}
                 isSelected={isSelected}
+                locked={locked}
+                hovered={hovered}
+                hover={hover}
                 isEditing={editingId === layer.id}
                 editFrom={editingId === layer.id ? editFrom : null}
                 onDragStart={(e, type) => startDrag(e, layer.id, type)}
@@ -509,7 +536,10 @@ function OverlayLayerEl({ layer, rect }) {
   );
 }
 
-function TextLayerEl({ layer, fontSize, scale, px, py, isSelected, isEditing, editFrom = null, onDragStart, onDoubleClick, onEditBlur, onSelect }) {
+function TextLayerEl({
+  layer, fontSize, scale, px, py, isSelected, locked = false, hovered = false, hover = null, isEditing, editFrom = null,
+  onDragStart, onDoubleClick, onEditBlur, onSelect,
+}) {
   const boxRef = useRef(null);
   const place = editBoxPlace({ px, rotation: layer.rotation || 0, ...(isEditing ? editFrom : null) });
   const fontStyle = layer.italic ? "italic" : "normal";
@@ -601,10 +631,12 @@ function TextLayerEl({ layer, fontSize, scale, px, py, isSelected, isEditing, ed
         cursor: isEditing ? "text" : "move",
         userSelect: isEditing ? "text" : "none",
         zIndex: isSelected ? 2 : 1,
+        outline: hovered ? HOVER_OUTLINE : undefined,
         // Re-enable pointer events; the parent wrapper sets pointerEvents: none
         // so clicks pass through transparent areas to layers below.
         pointerEvents: "auto",
       }}
+      {...hover}
       onPointerDown={(e) => {
         if (isEditing) { e.stopPropagation(); return; }
         onSelect(e);
@@ -701,14 +733,14 @@ function TextLayerEl({ layer, fontSize, scale, px, py, isSelected, isEditing, ed
         </svg>
       )}
 
-      {isSelected && !isEditing && (
+      {isSelected && !isEditing && !locked && (
         <SelectionHandles onResizeStart={(e) => onDragStart(e, "resize")} onRotateStart={(e) => onDragStart(e, "rotate")} />
       )}
     </div>
   );
 }
 
-function StickerLayerEl({ layer, scale, px, py, imageWidth, isSelected, onDragStart, onSelect }) {
+function StickerLayerEl({ layer, scale, px, py, imageWidth, isSelected, locked = false, hovered = false, hover = null, onDragStart, onSelect }) {
   // `scale` (the global preview/export scale) is *not* used to size the
   // sticker — sticker size is `layer.scale * imageWidth`, then scaled to the
   // current preview by virtue of being inside the imageRect-sized wrapper.
@@ -750,8 +782,10 @@ function StickerLayerEl({ layer, scale, px, py, imageWidth, isSelected, onDragSt
         zIndex: isSelected ? 2 : 1,
         opacity: layer.opacity / 100,
         filter: filterCss,
+        outline: hovered ? HOVER_OUTLINE : undefined,
         pointerEvents: "auto",
       }}
+      {...hover}
       onPointerDown={(e) => {
         onSelect(e);
         onDragStart(e, "move");
@@ -793,7 +827,7 @@ function StickerLayerEl({ layer, scale, px, py, imageWidth, isSelected, onDragSt
           style={{ objectFit: "contain", pointerEvents: "none" }}
         />
       )}
-      {isSelected && <SelectionHandles onResizeStart={(e) => onDragStart(e, "resize")} onRotateStart={(e) => onDragStart(e, "rotate")} />}
+      {isSelected && !locked && <SelectionHandles onResizeStart={(e) => onDragStart(e, "resize")} onRotateStart={(e) => onDragStart(e, "rotate")} />}
     </div>
   );
 }

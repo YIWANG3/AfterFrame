@@ -407,6 +407,9 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
         placement: h.placement,
         // `left`: where the stage begins, right of the layers panel while it is open.
         stageBounds: { ...getStageBounds(h.viewportSize), left: h.viewportSize.left ?? 0 },
+        // The layers panel: `open` as it is remembered (editor.layersPanel), `shown` as it
+        // is, collapsed in a window too narrow for it unless its button opened it there.
+        layersPanel: { ...h.layersPanel },
       };
     },
     // The document of the edit as it is now (shared/editDocument.mjs), a copy of it.
@@ -467,9 +470,9 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
       const expanded = new Set(boardOf(doc).children.filter(({ type }) => type === "instance").map(({ id }) => id));
       return structuredClone(layerTreeOf(doc, h.layoutRef.current, { expanded, t: h.t }));
     },
-    // The layers panel opened (true) or closed, as its button does. Nothing yet: there is
-    // no panel until it is put in (the stage already gives up stageBounds.left to it).
-    setLayersPanel: () => {},
+    // The layers panel opened (true) or collapsed, remembered as its buttons do, and shown
+    // so at once (collapsed all the same in a window too narrow for it).
+    setLayersPanel: (open) => h.setLayersPanel(open),
     undo: () => h.undo(),
     redo: () => h.redo(),
     // A template laid out on a document of the photo (framedLike), in place of the edit's

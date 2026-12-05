@@ -311,8 +311,8 @@ test("the zoom slider held is the same gesture in a smaller window, and one step
 });
 
 // The layers panel opened and closed is the stage made narrower and wider again: none of
-// the edit changes. Skipped until the panel is put in (its backdoor does nothing yet).
-test.skip("the layers panel opened and closed changes neither the crop nor a step, as a narrower window does not", async () => {
+// the edit changes.
+test("the layers panel opened and closed changes neither the crop nor a step, as a narrower window does not", async () => {
   await call("setLayersPanel", false);
   await expect.poll(async () => (await state()).stageBounds.left).toBe(0);
   await step(() => shrinkBox(0.6));

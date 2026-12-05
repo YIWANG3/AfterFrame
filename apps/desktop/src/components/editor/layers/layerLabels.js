@@ -24,7 +24,8 @@ const nameOf = ({ name }) => (typeof name === "string" && name.trim() ? name.tri
 // The first line of what a text says.
 const firstLine = (text) => (typeof text === "string" ? text.trim().split("\n")[0].trim() : "");
 
-const isLogo = ({ source }) => source?.kind === "brand-logo" || source?.kind === "personal-logo";
+/** Whether an image node is a logo: a brand's or one of the user's own. */
+export const isLogo = ({ source }) => source?.kind === "brand-logo" || source?.kind === "personal-logo";
 
 /** A node's, attached to the photo or on the artboard, or an element's of a template
  *  (`text` the words it is laid out with, where they are not its own). */

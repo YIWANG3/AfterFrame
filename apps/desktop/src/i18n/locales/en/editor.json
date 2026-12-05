@@ -307,6 +307,7 @@
     "uploadCameraHint": "Upload an SVG or PNG as this camera's logo"
   },
   "layers": {
+    "title": "Layers",
     "artboard": "Artboard",
     "photo": "Photo",
     "names": {
@@ -316,6 +317,19 @@
       "overlay": "Overlay",
       "layer": "Layer",
       "frame": "Frame"
+    },
+    "collapse": "Hide Layers",
+    "expand": "Show Layers",
+    "expandRow": "Expand",
+    "collapseRow": "Collapse",
+    "show": "Show {{name}}",
+    "hide": "Hide {{name}}",
+    "lock": "Lock {{name}}",
+    "unlock": "Unlock {{name}}",
+    "marks": {
+      "depth": "Depth",
+      "lut": "LUT",
+      "z": "Depth position {{value}}%"
     }
   }
 }

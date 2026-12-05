@@ -3,7 +3,7 @@ import { createCenteredCrop } from "./cropMath";
 import {
   aspectRatioOf, CANVAS_ASPECTS, canvasShapeEquals, displayScale, fitViewTransformToStage,
   getBasePlacement, getContentDims, getNormalizedCrop, getOutputDimensions, getStageBounds, IDENTITY_VIEW_TRANSFORM,
-  layersFromDisplay, layersInset, layersToDisplay, outputShapeEquals, padEquals, resolveCanvasPad, stageCenterX, styleBasisOf,
+  layersFromDisplay, layersInset, layersInsetFor, LAYERS_MIN_STAGE, layersToDisplay, outputShapeEquals, padEquals, resolveCanvasPad, stageCenterX, styleBasisOf,
   transformOutputView,
 } from "./imageMath";
 import { LAYER_SIZE_FIELDS } from "./layerSizeFields";
@@ -444,5 +444,19 @@ describe("the stage, with what it gives up on its left", () => {
     expect(getStageBounds({ ...narrow, left: 0 }).width).toBe(260);
     expect(getStageBounds({ ...narrow, left: 264 }).width).toBe(200);
     expect(stageCenterX({ ...narrow, left: 264 })).toBe(264 + 48 + 100 - 26);
+  });
+
+  it("gives the panel its room where that leaves the stage 280 px, and none in a narrower window unless forced", () => {
+    // CI's window keeps 320; 1080 pt at a UI scale of 1.25 is 864 px, which would keep 160.
+    expect(LAYERS_MIN_STAGE).toBe(280);
+    expect(layersInsetFor({ width: 1024, height: 684 }, { open: true })).toBe(264);
+    expect(layersInsetFor({ width: 984, height: 684 }, { open: true })).toBe(264);
+    expect(layersInsetFor({ width: 983.5, height: 684 }, { open: true })).toBe(0);
+    expect(layersInsetFor({ width: 864, height: 576 }, { open: true })).toBe(0);
+    expect(layersInsetFor({ width: 864, height: 576 }, { open: true, forced: true })).toBe(264);
+    // Collapsed is collapsed in any window; before it is measured, open is open.
+    expect(layersInsetFor({ width: 1440, height: 889 }, { open: false })).toBe(0);
+    expect(layersInsetFor({ width: 1440, height: 889 })).toBe(0);
+    expect(layersInsetFor({ width: 0, height: 0 }, { open: true })).toBe(264);
   });
 });

@@ -386,3 +386,22 @@ describe("the align bar", () => {
     expect(layer("h")).toBe(edits.headLayers[0]);
   });
 });
+
+// The layers panel selects what is no layer of the Text tool (the photo, the artboard, the
+// frame's instance, a hidden text): no other text stands in for it to be typed into.
+describe("the text the inspector is of", () => {
+  const sections = (selected) => {
+    const host = hookHost(TextPanel, { ...panelWrites(), layers: view.toDisplay(edits.layers), selectedIds: new Set(selected), onSelectionChange() {} });
+    return elementsOf(host.tree).filter((el) => el.type === Section).map((el) => el.props.label);
+  };
+
+  it("with nothing selected, or a text, is a text", () => {
+    expect(sections([])).toContain("text.content");
+    expect(sections(["a"])).toContain("text.content");
+    expect(sections(["a", "photo"])).toContain("text.content");
+  });
+
+  it("is none for a row that is no layer here", () => {
+    for (const id of ["photo", "artboard", "frame", "hidden"]) expect(sections([id])).not.toContain("text.content");
+  });
+});

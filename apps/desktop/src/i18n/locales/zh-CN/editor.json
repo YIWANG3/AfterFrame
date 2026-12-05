@@ -307,6 +307,7 @@
     "uploadCameraHint": "上传 SVG 或 PNG，作为这台相机的 logo"
   },
   "layers": {
+    "title": "图层",
     "artboard": "画板",
     "photo": "照片",
     "names": {
@@ -316,6 +317,19 @@
       "overlay": "蒙层",
       "layer": "图层",
       "frame": "边框"
+    },
+    "collapse": "收起图层",
+    "expand": "展开图层",
+    "expandRow": "展开",
+    "collapseRow": "收起",
+    "show": "显示{{name}}",
+    "hide": "隐藏{{name}}",
+    "lock": "锁定{{name}}",
+    "unlock": "解锁{{name}}",
+    "marks": {
+      "depth": "深度",
+      "lut": "LUT",
+      "z": "深度位置 {{value}}%"
     }
   }
 }

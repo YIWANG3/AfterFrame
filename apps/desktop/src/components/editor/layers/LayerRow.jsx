@@ -1,0 +1,154 @@
+// One row of the layers panel (docs/edit-document.md 8.2): an arrow where it has rows in
+// it, what kind of thing it is, its name, its marks, and two buttons that are always
+// there, to show or hide it and to lock it. The artboard and the photo are neither hidden
+// nor locked: their row keeps the buttons' room empty, so the names line up.
+
+import {
+  Blend, Cannabis, ChevronDown, Eye, EyeOff, Image, Layers, Lock, LockOpen, RectangleHorizontal, Type,
+} from "lucide-react";
+import { PhotoFrame } from "../photoFrameIcon";
+
+const ICONS = {
+  artboard: RectangleHorizontal, photo: Image, logo: Image, text: Type, sticker: Cannabis, overlay: Blend, frame: PhotoFrame, group: Layers,
+};
+
+export const ROW_HEIGHT = 30;
+// Each level in from the artboard's row.
+export const ROW_INDENT = 14;
+
+// A button of a row: 22 px, drawn faintly until it is on (hidden, locked).
+function RowButton({ testId, on, label, pressed, disabled, onClick, children }) {
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      tabIndex={-1}
+      title={label}
+      aria-label={label}
+      aria-pressed={pressed}
+      aria-disabled={disabled || undefined}
+      draggable={false}
+      onClick={(event) => {
+        event.stopPropagation();
+        if (!disabled) onClick?.();
+      }}
+      className={[
+        "flex h-[22px] w-[22px] flex-none items-center justify-center rounded transition-colors",
+        disabled ? "cursor-default text-muted2/50"
+          : on ? "bg-[var(--fill-2)] text-text" : "text-muted2 hover:bg-hover hover:text-text",
+      ].join(" ")}
+    >
+      {children}
+    </button>
+  );
+}
+
+/**
+ * @param {object} props
+ *   row: layerTree's; selected; dimmed: hidden, or in what is hidden; size: the
+ *     artboard's export size ("3000 × 2000"), on its row
+ *   focusable: the tree's one Tab stop
+ *   locked: as it is shown (every row is in the Split tool); frozen: its buttons can't be
+ *     pressed (the Split tool)
+ *   onSelect(event), onToggleOpen(), onShow(), onLock(), onHover(entered)
+ */
+export default function LayerRow({
+  row, selected = false, dimmed = false, size = null, focusable = false, locked = row.locked, frozen = false, t,
+  onSelect, onToggleOpen, onShow, onLock, onHover,
+}) {
+  const Icon = ICONS[row.icon] ?? Layers;
+  const fixed = row.icon === "artboard" || row.icon === "photo";
+  const opens = row.kind === "instance" && row.hasChildren;
+  const z = row.marks.z;
+  return (
+    <div
+      role="treeitem"
+      aria-level={row.depth + 1}
+      aria-selected={selected}
+      aria-expanded={row.hasChildren ? row.expanded : undefined}
+      tabIndex={focusable ? 0 : -1}
+      data-layer-row={row.id}
+      data-layer-id={row.id}
+      data-layer-kind={row.kind}
+      data-layer-depth={row.depth}
+      data-layer-parent={row.parentId ?? undefined}
+      data-testid={row.kind === "artboard" ? "artboard-row" : undefined}
+      draggable={row.draggable}
+      className={[
+        "flex flex-none items-center gap-1.5 rounded-md pr-1 outline-offset-[-2px] transition-colors",
+        selected ? "bg-[var(--fill-2)]" : "hover:bg-hover",
+      ].join(" ")}
+      style={{ height: ROW_HEIGHT, paddingLeft: 6 + ROW_INDENT * row.depth }}
+      onClick={onSelect}
+      // pointerFocus lets go of a press at dragstart, and no pointerup follows: a row
+      // dragged gives its focus up itself, so the arrows are not the tree's after it.
+      onDragEnd={(event) => event.currentTarget.blur()}
+      onPointerEnter={() => onHover?.(true)}
+      onPointerLeave={() => onHover?.(false)}
+    >
+      {opens ? (
+        <button
+          type="button"
+          tabIndex={-1}
+          draggable={false}
+          title={t(row.expanded ? "layers.collapseRow" : "layers.expandRow")}
+          aria-label={t(row.expanded ? "layers.collapseRow" : "layers.expandRow")}
+          className="flex h-3 w-3 flex-none items-center justify-center text-muted2 hover:text-text"
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggleOpen?.();
+          }}
+        >
+          <ChevronDown className={`h-3 w-3 transition-transform ${row.expanded ? "" : "-rotate-90"}`} strokeWidth={2} />
+        </button>
+      ) : <span className="w-3 flex-none" />}
+      <Icon className={`h-3.5 w-3.5 flex-none ${selected ? "text-text" : "text-muted"}${dimmed ? " opacity-40" : ""}`} strokeWidth={1.75} />
+      <span className={`min-w-0 flex-1 truncate text-[12px] ${selected ? "text-text" : "text-muted"}${dimmed ? " opacity-40" : ""}`}>
+        {row.label}
+      </span>
+      {size && <span className="flex-none text-[10px] tabular-nums text-muted2">{size}</span>}
+      {row.marks.lut && (
+        <span className="flex-none rounded bg-[var(--fill)] px-[5px] py-px text-[10px] text-muted" title={t("layers.marks.lut")}>
+          {t("layers.marks.lut")}
+        </span>
+      )}
+      {row.marks.depth && (
+        <span className="flex-none text-muted" title={t("layers.marks.depth")} aria-label={t("layers.marks.depth")}>
+          <Layers className="h-2.5 w-2.5" strokeWidth={2} />
+        </span>
+      )}
+      {z != null && (
+        <span
+          className="flex-none rounded bg-[var(--fill)] px-[5px] py-px text-[10px] tabular-nums text-muted"
+          title={t("layers.marks.z", { value: Math.round(z * 100) })}
+        >
+          {Math.round(z * 100)}%
+        </span>
+      )}
+      {fixed ? <span className="w-[50px] flex-none" /> : (
+        <>
+          <RowButton
+            testId="layer-visibility"
+            on={!row.visible}
+            pressed={row.visible}
+            disabled={frozen}
+            label={t(row.visible ? "layers.hide" : "layers.show", { name: row.label })}
+            onClick={onShow}
+          >
+            {row.visible ? <Eye className="h-[13px] w-[13px]" strokeWidth={1.75} /> : <EyeOff className="h-[13px] w-[13px]" strokeWidth={1.75} />}
+          </RowButton>
+          <RowButton
+            testId="layer-lock"
+            on={locked}
+            pressed={locked}
+            disabled={frozen}
+            label={t(locked ? "layers.unlock" : "layers.lock", { name: row.label })}
+            onClick={onLock}
+          >
+            {locked ? <Lock className="h-[13px] w-[13px]" strokeWidth={1.75} /> : <LockOpen className="h-[13px] w-[13px]" strokeWidth={1.75} />}
+          </RowButton>
+        </>
+      )}
+    </div>
+  );
+}

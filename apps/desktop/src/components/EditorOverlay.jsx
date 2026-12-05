@@ -1,5 +1,5 @@
 import api from "../api";
-import { Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { fileName } from "../utils/format";
 import { needsOnDemandHd, useOnDemandHdPreview } from "../hooks/useOnDemandHdPreviews";
@@ -21,13 +21,16 @@ import { paintRoi, roiRectInS2n } from "./editor/render/roiRaster";
 import ArtboardCanvas from "./editor/components/ArtboardCanvas";
 import { mockupHidesPhoto, mockupRotation } from "./editor/render/mockupLayout";
 import { isUserTemplate } from "./editor/frameUserTemplates";
-import { photoOf } from "./editor/doc/commands";
+import { boardOf, photoOf } from "./editor/doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./editor/doc/components";
 import { applyTemplate as withTemplate, frameOf, placedOf, setMockup as withMockup } from "./editor/doc/frameCommands";
 import { deleteNodes, kindOf, orderSiblings, renameNode, setLocked, setShown, stepSiblings } from "./editor/doc/layerCommands";
 import { cameraOf } from "./editor/doc/layout";
 import { FRAME_ID } from "./editor/doc/legacy";
 import { addLayers, orderLayers, patchLayers } from "./editor/layerEdits";
+import { exportSizeOf } from "./editor/layers/exportSize";
+import LayersPanel from "./editor/layers/LayersPanel";
+import { lockedIds as lockedIdsOf } from "./editor/layers/layerTree";
 import EditorHeader from "./editor/components/EditorHeader";
 import EditorLoading from "./editor/components/EditorLoading";
 import ToolRail from "./editor/components/ToolRail";
@@ -79,7 +82,7 @@ import { usePref } from "../hooks/usePref";
 import { Z } from "../ui";
 import { POINTER_FOCUS_ATTR } from "../ui/buttonLike";
 import { LayerScope, keyPressesControl, ownsKeys, useLayer } from "../ui/layers";
-import { bool, text } from "../utils/prefs";
+import { bool, oneOf, readPref, text, writePref } from "../utils/prefs";
 import { matchShortcut } from "../shortcuts/store";
 import { geometryFromLegacy, makeFrames, mirrorGeometry, turnGeometry } from "../../shared/editGeometry.mjs";
 import { enterAction, shouldIgnoreKey } from "./editor/keys";
@@ -92,6 +95,7 @@ import {
   hasPad,
   layersToDisplay,
   layersFromDisplay,
+  layersInsetFor,
   IDENTITY_VIEW_TRANSFORM,
   padEquals,
   stageCenterX,
@@ -100,6 +104,9 @@ import {
 
 const SPLIT_DIR_PREF = "split.outputDir";
 const SPLIT_SUBFOLDER_PREF = "split.subfolder";
+// The layers panel as the user left it: "open" (the default) or "collapsed".
+const LAYERS_PANEL_PREF = "editor.layersPanel";
+const readLayersPanel = () => readPref(LAYERS_PANEL_PREF, "open", oneOf(["open", "collapsed"]));
 
 // Whether a remembered folder is still there (an unplugged drive, a deleted
 // folder: back to the original's folder).
@@ -230,6 +237,25 @@ export default function EditorOverlay({
     setTool("crop");
   }
   const lastToolRef = useLastTool(tool, toolOwner);
+  // The layers panel, open or collapsed as it was left, read as the editor opens on a
+  // photo: it stays mounted, so not once (usePref). Where the window is too narrow for
+  // it (a large UI scale) it shows collapsed, and its button opens it for this photo only
+  // (`forced`); neither is remembered.
+  const [layersFor, setLayersFor] = useState(toolOwner);
+  const [layersPanel, setLayersPanel] = useState(readLayersPanel);
+  const [layersForced, setLayersForced] = useState(false);
+  if (layersFor !== toolOwner) {
+    setLayersFor(toolOwner);
+    setLayersPanel(readLayersPanel());
+    setLayersForced(false);
+  }
+  const layersInsetOf = useCallback(
+    (size) => layersInsetFor(size, { open: layersPanel === "open", forced: layersForced }),
+    [layersPanel, layersForced],
+  );
+  // The layer the pointer is over, on the canvas or on its row: outlined on the canvas.
+  const [hoverId, setHoverId] = useState(null);
+  const hoverLayer = useCallback((id, entered) => setHoverId((now) => (entered ? id : now === id ? null : now)), []);
   // Changes of the frame wait for different things (logos, fonts, a LUT's grade): they
   // are made in the order they were asked for, so a later choice is what stays. One
   // still waiting is not made any more after an undo, a Clear or another tool, on
@@ -499,7 +525,24 @@ export default function EditorOverlay({
   // Viewport geometry (ref, measured size, placement, crop and image rect,
   // normalized crop, composed output view, coord mapping).
   const { viewportRef, viewportSize, placement, cropRect, imageRect, normalizedCrop, outputView, pointFromClient } =
-    useEditorViewport({ open, transformedPreview, editorState, kind: view, cropZoom: cropView.zoom, pad: layoutPad });
+    useEditorViewport({ open, transformedPreview, editorState, kind: view, cropZoom: cropView.zoom, pad: layoutPad, inset: layersInsetOf });
+  // The panel shows open where the stage gives up its left to it.
+  const layersShown = viewportSize.left > 0;
+  function rememberLayersPanel(value) {
+    setLayersPanel(value);
+    writePref(LAYERS_PANEL_PREF, value);
+  }
+  function openLayersPanel() {
+    if (layersPanel !== "open") rememberLayersPanel("open");
+    if (layersInsetFor(viewportSize, { open: true }) === 0) setLayersForced(true);
+  }
+  function collapseLayersPanel() {
+    setHoverId(null);
+    setLayersForced(false);
+    // Opened only for this photo in a narrow window: back to how that shows it.
+    if (layersForced && layersInsetFor(viewportSize, { open: true }) === 0) return;
+    rememberLayersPanel("collapsed");
+  }
 
   const carriedCrop = useCarriedCrop({ previewSource, editorStateRef, apply: applyState, mapHistory });
 
@@ -556,6 +599,8 @@ export default function EditorOverlay({
   // the template's.
   const attachedIds = useMemo(() => new Set(photoOf(edit.doc).children.map(({ id }) => id)), [edit.doc]);
   const placedIds = useMemo(() => new Set(placedOf(edit.doc).map(({ id }) => id)), [edit.doc]);
+  // What the canvas lets the pointer through: what is locked, and a locked template's elements.
+  const lockedLayerIds = useMemo(() => lockedIdsOf(edit.doc, editLayout), [edit.doc, editLayout]);
   // The edge a layer on the artboard is pinned to across, as laid out: what its box grows
   // from as it is edited (TextCanvas). Null for one on the photo.
   function pinnedSide(id) {
@@ -1008,6 +1053,11 @@ export default function EditorOverlay({
     stepLayers: (ids, by) => layersCommand((doc) => stepSiblings(doc, ids, by)),
     lutTool, stickerTool, sourcePath, imageCanvasRef, roi, roiCanvasRef, roiPaintedRef, frames, artboardRef,
     splitToolRef, splitDestRef, splitExportingRef, splitExportRef, saveBasePath,
+    layersPanel: { open: layersPanel === "open", shown: layersShown },
+    setLayersPanel: (value) => {
+      setLayersForced(false);
+      rememberLayersPanel(value ? "open" : "collapsed");
+    },
   });
 
   // Switching tools resets the depth-map debug overlay for every tool except
@@ -1016,6 +1066,7 @@ export default function EditorOverlay({
   const selectTool = (next) => {
     if (next !== tool) dropFrameChanges();
     setTool(next);
+    setHoverId(null);
     if (next !== "text") setDepthMapVisible(false);
   };
 
@@ -1128,6 +1179,19 @@ export default function EditorOverlay({
   // Until this photo's edit begins (a RAW waits seconds for its picture) it is still the
   // one of the photo before.
   const edited = editIsEdited && resetItemRef.current === itemKey;
+  // The layers panel lists this photo's document once its edit has begun, not the last one's.
+  const editBegun = resetItemRef.current === itemKey;
+  const sourceSize = getSourceDimensions(sourceImage);
+  const exportSize = exportSizeOf(edit.doc, editLayout, { w: sourceSize.width, h: sourceSize.height });
+  // The photo and the artboard have no box of their own on the canvas: selected, or with
+  // the pointer on their row, they are outlined there (8.4), in Text and Frame.
+  const stageOutlines = [
+    { id: photoOf(edit.doc).id, kind: "photo", rect: screenOutputView?.contentRect },
+    { id: boardOf(edit.doc).id, kind: "artboard", rect: screenOutputRect },
+  ].flatMap(({ id, kind, rect }) => {
+    const how = selectedIds.has(id) ? "selected" : hoverId === id ? "hovered" : null;
+    return how && rect ? [{ kind, how, rect }] : [];
+  });
   const dimsLabel = (() => {
     if (!sourceImage || !imageRect) return null;
     // Scale between screen and source pixels: quarter turns only — the free
@@ -1364,7 +1428,21 @@ export default function EditorOverlay({
                   backgroundPanRect={screenOutputView?.contentRect || screenImageRect}
                   onBackgroundPointerDown={beginOutputViewPan}
                   onBackgroundDoubleClick={onPhotoDoubleClick}
+                  lockedIds={lockedLayerIds}
+                  hoverId={hoverId}
+                  onHover={hoverLayer}
                 />
+                {stageOutlines.map(({ kind, how, rect }) => (
+                  <div
+                    key={kind}
+                    data-stage-outline={kind}
+                    className="pointer-events-none absolute"
+                    style={{
+                      left: rect.x, top: rect.y, width: rect.width, height: rect.height, zIndex: 16,
+                      outline: `1px solid rgba(210, 160, 90, ${how === "selected" ? 1 : 0.5})`,
+                    }}
+                  />
+                ))}
               </div>
             )}
 
@@ -1400,6 +1478,21 @@ export default function EditorOverlay({
           </>
         ) : null}
 
+
+        <LayersPanel
+          shown={layersShown}
+          doc={editBegun ? edit.doc : null}
+          layout={editLayout}
+          selectedIds={selectedIds}
+          onSelectionChange={setSelectedIds}
+          t={t}
+          depth={!!depthField}
+          size={exportSize}
+          frozen={tool === "split"}
+          onHover={hoverLayer}
+          onOpen={openLayersPanel}
+          onCollapse={collapseLayersPanel}
+        />
 
         <div className="pointer-events-none absolute right-3 top-1/2 z-20 flex -translate-y-1/2 items-center gap-3">
           <PanelChrome ref={panelRef} width={PANEL_WIDTH}>

@@ -152,12 +152,16 @@ export default function TextPanel({
   const currentIsText = isTextLayer(current);
   const currentIsSticker = isStickerLayer(current);
   const currentIsOverlay = isOverlayLayer(current);
+  // Something selected that is no layer of this list (the photo, the artboard, the
+  // frame's instance, a hidden layer, all rows of the layers panel): no other text stands
+  // in for it, which typing here would change instead.
+  const foreign = [...selectedIds].some((id) => !layers.some((l) => l.id === id));
   // Inspector always shows text controls when applicable. If no text is selected
   // and no sticker is selected, fall back to the topmost text layer so the panel
   // layout never collapses (avoids jumpy UX).
   const editTarget = currentIsText
     ? current
-    : ((currentIsSticker || currentIsOverlay) ? null : (ownLayers.filter(isTextLayer).slice(-1)[0] || null));
+    : ((currentIsSticker || currentIsOverlay || foreign) ? null : (ownLayers.filter(isTextLayer).slice(-1)[0] || null));
 
   // Style edits (sliders, scrubbers, toggles, typing) apply live and coalesce
   // into ONE undo step per gesture — a run of same-target/same-field edits is
