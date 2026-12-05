@@ -58,19 +58,25 @@ class WalkTest(unittest.TestCase):
         self.assertEqual(dict(skipped["companion"]), {".xmp": 1})
 
     def test_walk_does_not_stat_each_file(self):
+        # Spied on in os, not on Path: from Python 3.14 Path.is_file() asks
+        # os.path.isfile and Path.resolve() os.path.realpath, neither through
+        # Path.stat, but both end in os.stat / os.lstat as Path.stat does.
         asked: list[Path] = []
-        real_stat = Path.stat
 
-        def spy(path, *args, **kwargs):
-            asked.append(path)
-            return real_stat(path, *args, **kwargs)
+        def spy(real):
+            def stat(path, *args, **kwargs):
+                if not isinstance(path, int):
+                    asked.append(Path(os.fsdecode(path)))
+                return real(path, *args, **kwargs)
+            return stat
 
-        with mock.patch.object(Path, "stat", spy):
+        with mock.patch.object(os, "stat", spy(os.stat)), mock.patch.object(os, "lstat", spy(os.lstat)):
             found = list(iter_image_files([self.root]))
         self.assertEqual(len(found), 7)
-        # Only the folder itself is asked (resolving it, and whether it is a
-        # file); nothing in it is.
-        self.assertEqual(set(asked), {self.root})
+        # The folder itself is asked (resolving it, and whether it is a
+        # file), and so may be the folders above it; nothing in it is.
+        self.assertIn(self.root, asked)
+        self.assertEqual([path for path in asked if self.root in path.parents], [])
 
     @unittest.skipIf(sys.platform == "win32" or os.geteuid() == 0, "permissions")
     def test_a_folder_that_cannot_be_listed_is_passed_over(self):
