@@ -136,13 +136,14 @@ describe("a pointer move", () => {
   });
 
   // Of what is on the photo. What is on the artboard is laid out on a crop or a margin, and
-  // a layout has a key (layoutKey).
+  // a layout has a key (layoutKey). The text stays on the photo: one dragged off it into a
+  // margin is the artboard's.
   it("makes no text of anything, a hundred times", () => {
     h.commitLayers(h.layers.filter(({ id }) => !ON_BOARD.onBoard.includes(id)));
     read();
     const stringify = vi.spyOn(JSON, "stringify");
     for (let i = 0; i < 100; i += 1) {
-      h.applyLayers(moved(cloneLayers(h.layers), "t3"));
+      h.applyLayers(cloneLayers(h.layers).map((layer) => (layer.id === "t3" ? { ...layer, x: 0.5 + (i % 2) / 100, y: 0.5 } : layer)));
       h.apply(cropWith({ w: 0.5 + i / 1000 }));
       h.apply(canvasWith({ pad: { top: i / 1000, right: 0, bottom: 0, left: 0 } }));
       h.apply({ ...h.state, lut: { id: "a", name: "A", strength: i / 100 } });

@@ -4,19 +4,20 @@
 // is worked out anew of the document. Only tests import this.
 
 import { DEFAULT_FEATHER, deepFreeze, docEquals, validateDoc, valueEquals } from "../../../../../shared/editDocument.mjs";
-import { geometryFromLegacy, mirrorGeometry, turnGeometry } from "../../../../../shared/editGeometry.mjs";
+import { geometryFromLegacy, makeFrames, mirrorGeometry, turnGeometry } from "../../../../../shared/editGeometry.mjs";
 import { FRAME_TEMPLATES } from "../../frameTemplates";
 import { MOCKUPS } from "../../mockups";
 import { carriedNodes, carryCrop } from "../../state/cropGestures";
 import { BASE_STATE, cloneState, withGeometryOf } from "../../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../../textState";
 import { blobKeysOf } from "../blobStore";
+import { quadOfLayer } from "../boardLayers";
 import { photoOf } from "../commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "../components";
 import { createEditHistory } from "../editHistory";
 import { componentOf, frameOf, placedOf, unitOf } from "../frameCommands";
 import { legacyFromDoc } from "../legacy";
-import { isBehindSubject } from "../legacyLayers";
+import { boardOf as boardBox, centreOnBoard, isBehindSubject } from "../legacyLayers";
 import { createTransition, layOutColoured } from "../transition";
 import { EXIF, envOf, logoOfNeed, measure, savedTemplate } from "./todaysFrame";
 
@@ -187,6 +188,23 @@ function statesFrom({ random, pick }) {
   };
 }
 
+// ── Where a layer is drawn, roughly (docs/edit-document.md, 13.3 item 8) ─────
+//
+// A circle about what is drawn of a v1 layer on the artboard, in R, has all of it: clear
+// of a box, none of it is in the box; its middle in a box, some of it is.
+
+// Its middle, and how far its farthest corner is from that.
+function roundOf(layer, { frames, layout, measure }) {
+  const quad = quadOfLayer(layer, { frames, layout, measure });
+  const [cx, cy] = [0, 1].map((k) => quad.reduce((sum, corner) => sum + corner[k], 0) / 4);
+  return { cx, cy, r: Math.max(...quad.map(([x, y]) => Math.hypot(x - cx, y - cy))) };
+}
+const isClearOf = ({ cx, cy, r }, box) => Math.hypot(Math.max(box.x - cx, 0, cx - box.x - box.w), Math.max(box.y - cy, 0, cy - box.y - box.h)) > r + 1e-6;
+const isWellIn = ({ cx, cy, r }, box) => Math.min(cx - box.x, box.x + box.w - cx, cy - box.y, box.y + box.h - cy) > r + 1e-6;
+const isMiddleIn = ({ cx, cy }, box) => isWellIn({ cx, cy, r: 0 }, box);
+const isMiddleOff = ({ cx, cy }, box) => isClearOf({ cx, cy, r: 0 }, box);
+const artboardOf = ({ size }) => ({ x: 0, y: 0, ...size });
+
 // ── What is done ─────────────────────────────────────────────────────────────
 
 /**
@@ -196,7 +214,7 @@ function statesFrom({ random, pick }) {
  *   photo: { s1 }, which the photo is at the time
  *   clip: { layers, nodes }, what was copied last; no nodes once they are not those any more
  */
-function operations(chance, { history, view, photo, clip, env }) {
+function operations(chance, { history, view, photo, clip, env, moved }) {
   const { random, pick } = chance;
   // What is the frame's: an element of the template's, or one of the user's own on the
   // artboard, as the document has it now.
@@ -237,8 +255,150 @@ function operations(chance, { history, view, photo, clip, env }) {
     history.setPhoto({ s1, source: { path: `/p${s1.w}.jpg` } });
   };
 
+  // ── Between the photo and a margin (docs/edit-document.md, 13.3 item 8) ──
+  const isAttached = (id) => photoOf(history.live.doc).children.some((node) => node.id === id);
+  const layerNow = (id) => history.layers.find((layer) => layer.id === id);
+  // Where a v1 layer's middle is on the artboard, in R, and back: along each axis a scale
+  // and a shift (legacyLayers.centreOnBoard), whatever the photo's angle.
+  const onBoard = () => {
+    const { doc } = history.live;
+    const frames = makeFrames(photoOf(doc).geometry, { s1: photo.s1 });
+    const layout = history.layoutOf(doc);
+    const board = boardBox(layout);
+    const [o, one] = [{ x: 0, y: 0 }, { x: 1, y: 1 }].map((at) => centreOnBoard(at, frames, board));
+    return { frames, layout, measure: env.measure, toLayer: ([x, y]) => ({ x: (x - o.x) / (one.x - o.x), y: (y - o.y) / (one.y - o.y) }) };
+  };
+  // The widest margin, or null where there is none: its middle, and the middle of its far
+  // edge, the artboard's, a hair inside it (a layer there is half past the artboard's edge).
+  const marginOf = ({ layout: { pad, size, photo: { box } } }) => {
+    const side = ["top", "right", "bottom", "left"].reduce((most, one) => (pad[one] > pad[most] ? one : most), "top");
+    if (!(pad[side] > 0)) return null;
+    const [mx, my] = [box.x + box.w / 2, box.y + box.h / 2];
+    const hair = pad[side] * 1e-3;
+    return {
+      top: { middle: [mx, box.y - pad.top / 2], edge: [mx, hair] },
+      bottom: { middle: [mx, box.y + box.h + pad.bottom / 2], edge: [mx, size.h - hair] },
+      left: { middle: [box.x - pad.left / 2, my], edge: [hair, my] },
+      right: { middle: [box.x + box.w + pad.right / 2, my], edge: [size.w - hair, my] },
+    }[side];
+  };
+  const marginPoint = (board) => marginOf(board)?.middle ?? null;
+  // Where a middle puts a layer as large as a circle of `r` all past the artboard's edge,
+  // on any side of it: in no margin.
+  const pastPoint = ({ layout: { size } }, r) => {
+    const out = r * (1.1 + random()) + 0.01;
+    const [x, y] = [random() * size.w, random() * size.h];
+    return pick([[x, -out], [x, size.h + out], [-out, y], [size.w + out, y]]);
+  };
+  const pastOf = (id) => {
+    const board = onBoard();
+    return board.toLayer(pastPoint(board, roundOf(layerNow(id), board).r));
+  };
+  // What may go off the photo and back: no wash, no words bound to the photo's data, no logo.
+  const mayGo = (layer) => layer.type !== "overlay" && !layer.tokenSource && !layer.logoRef && !layer.id.startsWith("frame/");
+  const dragTo = (chosen, to, moves = 3) => {
+    for (let i = 1; i <= moves; i += 1) {
+      const at = { x: chosen.x + ((to.x - chosen.x) * i) / moves, y: chosen.y + ((to.y - chosen.y) * i) / moves };
+      applyLayers(history.layers.map((layer) => (layer.id === chosen.id ? { ...layer, ...at } : layer)));
+    }
+  };
+
   const usual = {
     layers: () => commitLayers(layers.any(history.layers)),
+    // Off the photo: all of it in the widest margin, or half past that margin's far edge, or
+    // its middle on the photo's edge, or all of it past the artboard's edge.
+    dragOut() {
+      commit();
+      const chosen = pick(history.layers.filter((layer) => isAttached(layer.id) && layer.type !== "overlay"));
+      if (!chosen) return;
+      const board = onBoard();
+      const { box } = board.layout.photo;
+      const margin = marginOf(board);
+      const roll = random();
+      const where = margin && roll < 0.45 ? "middle" : margin && roll < 0.65 ? "edge" : roll < 0.8 ? "past" : "photo";
+      const to = {
+        middle: () => board.toLayer(margin.middle),
+        edge: () => board.toLayer(margin.edge),
+        past: () => pastOf(chosen.id),
+        photo: () => board.toLayer([box.x + random() * box.w, box.y + box.h]),
+      }[where]();
+      dragTo(chosen, to);
+      commit();
+      // Half on the photo, all past the artboard's edge, or what never goes, is the photo's;
+      // all off the photo and some of it in a margin is not.
+      const round = roundOf(layerNow(chosen.id), board);
+      const isPast = where === "past" && isClearOf(round, artboardOf(board.layout));
+      const stays = !mayGo(chosen) || where === "photo" || isPast;
+      const goes = !stays && where !== "past" && isClearOf(round, box);
+      if ((stays || goes) && isAttached(chosen.id) !== stays) {
+        throw new Error(`${chosen.id} dragged ${{ middle: "into a margin", edge: "onto a margin's far edge", past: "past the artboard's edge", photo: "onto the photo's edge" }[where]} is ${stays ? "not" : "still"} the photo's`);
+      }
+      if (goes) moved.dragged += 1;
+      if (goes && where === "edge") moved.edges += 1;
+      if (isPast && mayGo(chosen)) moved.beyond += 1;
+    },
+    // Onto the middle of the photo: the photo's again if it came from there while it is open.
+    dragIn() {
+      commit();
+      const chosen = pick(history.layers.filter((layer) => !isAttached(layer.id) && layer.type !== "overlay"));
+      if (!chosen) return;
+      const board = onBoard();
+      const { box } = board.layout.photo;
+      dragTo(chosen, board.toLayer([box.x + box.w / 2, box.y + box.h / 2]));
+      commit();
+      // What came off the photo while it is open goes back, margins or none (2a).
+      const mayCome = moved.fromPhoto.has(chosen.id) && mayGo(chosen);
+      const comes = mayCome && isWellIn(roundOf(layerNow(chosen.id), board), box);
+      if ((comes || !mayCome) && isAttached(chosen.id) !== comes) throw new Error(`${chosen.id} dragged onto the photo is ${comes ? "not " : ""}the photo's`);
+      if (comes) moved.dragged += 1;
+    },
+    // Into a margin and back where it was, in one drag, by way of past the artboard's edge or
+    // not: the head's own nodes, in their order. Past the edge it is the photo's on the way.
+    outAndBack() {
+      commit();
+      const chosen = pick(history.layers.filter((layer) => isAttached(layer.id) && mayGo(layer)));
+      const into = chosen && marginPoint(onBoard());
+      if (!into) return;
+      const { children } = photoOf(history.live.doc);
+      dragTo(chosen, onBoard().toLayer(into), 2);
+      if (!isAttached(chosen.id)) moved.away += 1;
+      if (random() < 0.5) {
+        dragTo(layerNow(chosen.id), pastOf(chosen.id), 1);
+        if (!isAttached(chosen.id)) throw new Error(`${chosen.id} dragged on past the artboard's edge is not the photo's`);
+        moved.beyond += 1;
+      }
+      applyLayers(history.layers.map((layer) => (layer.id === chosen.id ? { ...layer, x: chosen.x, y: chosen.y } : layer)));
+      commit();
+      const now = photoOf(history.live.doc).children;
+      if (now.length !== children.length || now.some((node, i) => node !== children[i])) throw new Error(`${chosen.id} there and back is not the head's own, where it was`);
+    },
+    // Into a margin, maybe past the artboard's edge in a drag of its own, where it is the
+    // artboard's still, and back in a drag of its own: the photo's again, as deep as it was.
+    outThenIn() {
+      commit();
+      const chosen = pick(history.layers.filter((layer) => isAttached(layer.id) && mayGo(layer)));
+      const into = chosen && marginPoint(onBoard());
+      if (!into) return;
+      const deep = pick([0.3, 0.6, 1]);
+      commitLayers(history.layers.map((layer) => (layer.id === chosen.id ? { ...layer, zPosition: deep } : layer)));
+      const was = layerNow(chosen.id);
+      dragTo(was, onBoard().toLayer(into));
+      commit();
+      if (isAttached(chosen.id)) return;
+      if (random() < 0.5) {
+        dragTo(layerNow(chosen.id), pastOf(chosen.id));
+        commit();
+        if (isAttached(chosen.id)) throw new Error(`${chosen.id} of the artboard's, dragged past its edge, is the photo's`);
+        moved.beyond += 1;
+      }
+      const back = onBoard();
+      dragTo(layerNow(chosen.id), { x: was.x, y: was.y });
+      commit();
+      if (!isWellIn(roundOf(layerNow(chosen.id), back), back.layout.photo.box)) return;
+      moved.depths += 1;
+      const node = photoOf(history.live.doc).children.find(({ id }) => id === chosen.id);
+      if ((node?.occlusion?.z ?? (node ? 1 : null)) !== deep) throw new Error(`${chosen.id} back on the photo is ${node ? `${node.occlusion?.z ?? 1} deep` : "not on it"}, not ${deep}`);
+    },
     coalesced() {
       const given = edits[pick(["sized", "moved", "copiedAndMoved", "typed", "putBehind", "recoloured", "same"])](history.layers);
       const signature = pick(["a", "b"]);
@@ -551,6 +711,7 @@ function operations(chance, { history, view, photo, clip, env }) {
       const base = { ...BASE_STATE, split: { ...BASE_STATE.split, aspectKey: pick(["3:4", "1:1"]) } };
       photo.s1 = S1;
       history.end();
+      moved.fromPhoto.clear();
       clip.nodes = null;
       history.setPhoto(photo);
       history.setBaseline(base);
@@ -586,11 +747,68 @@ const UNITS_KEPT = new Set(["geometry", "turnedByCommand", "ruler", "rulerBack",
 const PAD_KEPT = new Set(["carried", "rendition"]);
 // What is no step, where nothing was waiting to be one.
 const NO_STEP = new Set([
-  "dragBack", "rulerBack", "cropDragBack", "clearedAndBack", "behindAndBack", "softenedAndBack", "movedAndBackAtAnAngle", "clearedAndBackTurned", "unsaid",
+  "dragBack", "outAndBack", "rulerBack", "cropDragBack", "clearedAndBack", "behindAndBack", "softenedAndBack", "movedAndBackAtAnAngle", "clearedAndBackTurned", "unsaid",
   "commit", "waited", "wheel", "copied", "carried", "rendition",
 ]);
 
+// What takes nothing off the photo and puts nothing onto it: no layer is written, and a
+// crop, a turn or other margins are not a move.
+const NEVER_MOVES = new Set([...SAME_NODES, ...SAME_LAYERS, "template", "noTemplate", "camera", "surroundings", "carried", "rendition", "waited"]);
+
 // ── What holds of a history, whatever was done to it ─────────────────────────
+
+// Texts, stickers and handwriting go between the photo and the artboard; words bound to
+// the photo's data, logos and washes never do.
+const mayMove = (node) => ["text", "image"].includes(node.type) && !node.bind && !["brand-logo", "personal-logo"].includes(node.source?.kind);
+
+// What a write took off the photo, or put onto it (docs/edit-document.md, 13.3 item 8): a
+// node of the artboard's is the photo's only if a write took it off the photo while it is
+// open (`moved.fromPhoto`). Whose a layer is goes by the step the drag began on (`head`):
+// one the photo has there goes off it into a margin only, none of it on the photo and some
+// of it on the artboard, and else is the photo's, also on the way back where it was; one
+// the artboard has there comes onto the photo only all of it.
+// @param drawn  (id) → the layer as the live document draws it, roughly; null where that is not known
+function expectMoves(was, now, moved, report, fail, { head, drawn }) {
+  const of = (doc) => [photoOf(doc).children, placedOf(doc)].map((nodes) => new Map(nodes.map((node) => [node.id, node])));
+  const [[wasOn, wasOff], [nowOn, nowOff]] = [of(was), of(now)];
+  const [headsOn, headsOff] = head ? of(head) : [new Map(), new Map()];
+  for (const [id, node] of wasOn) {
+    if (!nowOff.has(id)) continue;
+    if (!mayMove(node)) fail(`${id} went off the photo, which a ${node.type} like it never does`);
+    if (nowOff.get(id).autoColor) fail(`${id} came off the photo and takes the ground's colour`);
+    const at = !headsOff.has(id) && drawn(id);
+    if (at && isClearOf(at, at.artboard)) fail(`${id} went off the photo all past the artboard's edge, in no margin`);
+    if (at && isMiddleIn(at, at.photo)) fail(`${id} went off the photo with its middle on it`);
+    moved.fromPhoto.add(id);
+    report.off += 1;
+  }
+  for (const [id, node] of wasOff) {
+    if (!nowOn.has(id)) continue;
+    if (!moved.fromPhoto.has(id)) fail(`${id} came onto the photo, which no drag took it off`);
+    if (!mayMove(node)) fail(`${id} came onto the photo, which a ${node.type} like it never does`);
+    const at = drawn(id);
+    if (at && !headsOn.has(id) && isMiddleOff(at, at.photo)) fail(`${id} came onto the photo with its middle off it`);
+    // Where the head has it, it is the head's; elsewhere all off the photo with its middle
+    // on the artboard, it is in a margin.
+    const heads = headsOn.get(id)?.anchor;
+    const isHeads = !!heads && Math.hypot(heads.u - nowOn.get(id).anchor?.u, heads.v - nowOn.get(id).anchor?.v) < 1e-6;
+    if (at && heads && !isHeads && isClearOf(at, at.photo) && isMiddleIn(at, at.artboard)) fail(`${id} came back onto the photo from a margin`);
+    report.on += 1;
+  }
+}
+
+// What is on the artboard is in front.
+function expectParents(name, was, now, fail) {
+  for (const node of placedOf(now)) {
+    if (node.occlusion) fail(`${node.id} is behind the subject on the artboard`);
+  }
+  if (!NEVER_MOVES.has(name)) return;
+  const attached = (doc) => new Set(photoOf(doc).children.map(({ id }) => id));
+  const [before, after] = [attached(was), attached(now)];
+  for (const node of [...placedOf(was), ...placedOf(now)]) {
+    if (before.has(node.id) || after.has(node.id)) fail(`${name} took ${node.id} between the photo and the artboard`);
+  }
+}
 
 // Where two values differ first, or null.
 function difference(actual, expected, path = "") {
@@ -704,7 +922,7 @@ function expectCameraMargins(name, was, now, fail) {
 export const STEPS = 200;
 
 /** What the edits of a run came to, for a run to see that it did what it is for. */
-export const newReport = () => ({ steps: 0, atCap: 0, furthest: 0, blobs: 0, done: new Set() });
+export const newReport = () => ({ steps: 0, atCap: 0, furthest: 0, blobs: 0, done: new Set(), off: 0, on: 0, dragged: 0, away: 0, depths: 0, edges: 0, beyond: 0 });
 
 /**
  * @returns {object} its sides (operations), the names of all operations as `ops`, and `fail`
@@ -714,12 +932,39 @@ export function runEdit(seed, report) {
   const view = { zoom: 1 };
   const env = newEnv();
   const history = createEditHistory({ get: () => ({ ...view }), set: (next) => Object.assign(view, next) }, { env: () => env });
-  const sides = { history, view, photo: { s1: S1 }, clip: { layers: [], nodes: null }, env };
+  // The ids of what a write took off the photo since it was opened, how often a drag of the
+  // ones for it was sure to take something off or onto the photo, how often there and back
+  // was on the artboard on the way, how often a depth was looked at on the way back, how
+  // often one half past a margin's far edge went, and how often one that may go was dragged
+  // all past the artboard's edge and stayed whose it was.
+  const moved = { fromPhoto: new Set(), dragged: 0, away: 0, depths: 0, edges: 0, beyond: 0 };
+  const sides = { history, view, photo: { s1: S1 }, clip: { layers: [], nodes: null }, env, moved };
   const { usual, unusual, rare } = operations(chance, sides);
   const ops = { ...usual, ...unusual, ...rare };
   const often = [...Object.keys(usual), ...Array(3).fill("layers"), ...Array(3).fill("coalesced"), "undo", ...Object.keys(unusual)];
   const trail = [];
   const fail = (what) => { throw new Error(`seed ${seed}, step ${trail.length}, ${trail.slice(-6).join(" > ")}: ${what}`); };
+  // Of a layer as the live document draws it: a circle about it, the photo's box and the
+  // artboard's, in R; null on an artboard of its own size, which has no photo's box.
+  const drawnNow = (id) => {
+    const { doc } = history.live;
+    const layout = history.layoutOf(doc);
+    const layer = history.layers.find((one) => one.id === id);
+    if (!layout.photo || !layer) return null;
+    const frames = makeFrames(photoOf(doc).geometry, { s1: sides.photo.s1 });
+    return { ...roundOf(layer, { frames, layout, measure: env.measure }), photo: layout.photo.box, artboard: artboardOf(layout) };
+  };
+  for (const write of ["applyLayers", "commitLayers", "commitLayersCoalesced"]) {
+    const own = history[write];
+    history[write] = (...args) => {
+      const { doc } = history.live;
+      // The step before the write. A commit makes a run of edits waiting a step first, but the
+      // checks of expectMoves that go by this hold of either.
+      const head = history.steps[history.index]?.doc ?? null;
+      own(...args);
+      expectMoves(doc, history.live.doc, moved, report, fail, { head, drawn: drawnNow });
+    };
+  }
 
   rare.open();
   for (let i = 0; i < STEPS; i += 1) {
@@ -731,6 +976,7 @@ export function runEdit(seed, report) {
     ops[name]();
     expectSound(sides, report, fail);
     expectCameraMargins(name, doc, history.live.doc, fail);
+    expectParents(name, doc, history.live.doc, fail);
     if (SAME_OWN.has(name) && !(placedOf(history.live.doc).length === placedOf(doc).length && placedOf(doc).every((node, n) => node === placedOf(history.live.doc)[n]))) fail("one's own on the artboard are other nodes");
     if (SAME_CHANGES.has(name) && frameOf(doc) && frameOf(history.live.doc)?.overrides !== frameOf(doc).overrides) fail("the changes of the template are others");
     if (SAME_NODES.has(name) && photoOf(history.live.doc).children !== photoOf(doc).children) fail("the layers are other nodes");
@@ -741,5 +987,10 @@ export function runEdit(seed, report) {
     if (history.steps.length === 80) report.atCap += 1;
     report.done.add(name);
   }
+  report.dragged += moved.dragged;
+  report.away += moved.away;
+  report.depths += moved.depths;
+  report.edges += moved.edges;
+  report.beyond += moved.beyond;
   return { ...sides, ops: Object.keys(ops), fail };
 }

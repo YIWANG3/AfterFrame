@@ -150,12 +150,16 @@ async function straighten(px) {
 }
 
 // A text of the frame selected, and its words written in the panel. Not a step yet: a
-// run of typing is one, once something else is done.
-async function writeInPanel(id, text) {
+// run of typing is one once something else is done, or once nothing more has come for a
+// moment (LAYER_COMMIT_MS). `stepped`: until it is, so that what comes next is a step of
+// its own however slow the machine is.
+async function writeInPanel(id, text, { stepped = false } = {}) {
   await call("selectLayers", [id]);
   await expect.poll(async () => (await state()).selectedIds).toEqual([id]);
+  const { historyIndex } = await rendered();
   await window().locator('[data-editor-section="Content"] textarea').fill(text);
   await expect.poll(async () => layerOf(await state(), id)?.text).toBe(text);
+  if (stepped) await expect.poll(async () => (await state()).historyIndex).toBe(historyIndex + 1);
 }
 
 // Where the photo is on the artboard, in fractions of it, as it was last drawn.
@@ -483,14 +487,18 @@ test("a crop, a turn, a mirror, a ratio, the margins and another camera lay the 
   await mark();
 
   // A1: the camera's name made larger, then other margins, then a crop: still in the bar.
+  // The size is a step once nothing more has come for a moment (LAYER_COMMIT_MS): waited
+  // for, so that the margins are one of their own on a slow machine too.
   await call("selectLayers", ["frame/model"]);
   await expect.poll(async () => (await state()).selectedIds).toEqual(["frame/model"]);
   const size = window().locator('[data-editor-section="Font"] input[type="number"]').first();
   const smaller = layerOf(await state(), "frame/model").fontSize;
+  const { historyIndex: unsized } = await rendered();
   await size.fill(String(Math.round(Number(await size.inputValue()) * 1.6)));
   await size.press("Enter");
   await expect.poll(async () => layerOf(await state(), "frame/model").fontSize).toBeGreaterThan(smaller * 1.4);
-  const grown = await step(() => call("setPad", { bottom: 0.2 }), 2);
+  await expect.poll(async () => (await state()).historyIndex).toBe(unsized + 1);
+  const grown = await step(() => call("setPad", { bottom: 0.2 }));
   expect(frameIn(grown).overrides.logo).toEqual(kept.overrides.logo);
   Object.assign(kept, { overrides: frameIn(grown).overrides, pad: boardIn(grown).size.pad });
   await expectKept("larger, in other margins");
@@ -506,11 +514,11 @@ test("a crop, a turn, a mirror, a ratio, the margins and another camera lay the 
   expect(ownIn(onCamera)).toEqual(kept.own);
   await expect.poll(async () => (await state()).canvasMockup?.id ?? null).not.toBeNull();
   await mark();
-  await writeInPanel("frame/model", "Mine");
+  await writeInPanel("frame/model", "Mine", { stepped: true });
   const changed = await documentNow();
   expect(frameIn(changed).overrides).toEqual({ model: expect.objectContaining({ text: "Mine" }) });
   const other = (await state()).canvasMockup.id === "canon-eos-r1" ? "sony-a7-iv" : "canon-eos-r1";
-  const anotherCamera = await step(() => window().locator("[data-frame-mockup-camera]").selectOption(other), 2);
+  const anotherCamera = await step(() => window().locator("[data-frame-mockup-camera]").selectOption(other));
   expect((await state()).canvasMockup.id).toBe(other);
   expect(frameIn(anotherCamera).overrides).toEqual(frameIn(changed).overrides);
   expect(ownIn(anotherCamera)).toEqual(kept.own);
@@ -531,9 +539,9 @@ test("another template keeps the user's own, not what was changed of the one bef
   test.setTimeout(120_000);
   await open(photos.framed);
   await step(() => call("applyFramePreset", "bar-full"));
-  await writeInPanel("frame/model", "Mine");
   // The words, then the lens's line deleted.
-  await step(() => call("deleteLayer", "frame/lens"), 2);
+  await writeInPanel("frame/model", "Mine", { stepped: true });
+  await step(() => call("deleteLayer", "frame/lens"));
   await step(() => frameText().click());
   await step(() => myLogo().click());
   await call("selectLayers", ["frame/model"]);

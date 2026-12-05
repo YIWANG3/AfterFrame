@@ -3,17 +3,18 @@
 // (Any order of edits: editHistory.sequences.test.js.)
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_FEATHER, deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
+import { DEFAULT_FEATHER, deepFreeze, docEquals, validateDoc, valueEquals } from "../../../../shared/editDocument.mjs";
 import { d4FromLegacy, d4ToLegacy, mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { carriedNodes, carryCrop } from "../state/cropGestures";
 import { BASE_STATE, cloneState } from "../state/editorStateModel";
 import { resolveTokens } from "../render/frameRender";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
-import { boardOf, featherOf, patchPhoto, photoOf } from "./commands";
+import { boardOf, featherOf, patchPhoto, photoOf, setNodeFields } from "./commands";
 import { componentFromBuiltin } from "./components";
-import { componentOf, frameOf, unitOf } from "./frameCommands";
+import { componentOf, frameOf, placedOf, unitOf } from "./frameCommands";
 import { createEditHistory, sameView } from "./editHistory";
 import { docFromLegacy, legacyFromDoc } from "./legacy";
+import { createTransition } from "./transition";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
 
 const S1 = { w: 6048, h: 4024 };
@@ -587,6 +588,65 @@ describe("what is pasted on another photo", () => {
     h.commitLayers([text("c")]);
     h.copyLayers(new Set(["c"]));
     expect(h.copiedOnBoard).toEqual(new Set());
+  });
+
+  // F5: a colour the user picked stays when the ground changes, and so it does on a copy.
+  it("as the user's own text keeps the colour picked for it, on another ground too, and one with none follows the ground", () => {
+    h = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => ({ ...envOf(EXIF["Canon R5"]), version: 1 }) });
+    open();
+    h.applyTemplate(builtin("bar-id"), { exif: EXIF["Canon R5"] });
+    h.commitLayers([...h.layers, text("picked", { y: 1.06 }), text("auto", { x: 0.7, y: 1.06 })], onBoard("picked", "auto"));
+    h.commitLayers(withLayer(h.layers, "picked", { fillColor: "#e04030" }));
+    h.copyLayers(new Set(["picked", "auto"]));
+    h.end();
+    open(OTHER_SHAPE, "/b.jpg");
+    h.applyTemplate(builtin("bar-id"), { exif: EXIF["Canon R5"] });
+    const pasted = h.copiedLayers.map(({ id, ...copy }) => createDefaultLayer({ ...copy, id: `${id}-copy` }));
+    h.commitLayers([...h.layers, ...pasted], onBoard("picked-copy", "auto-copy"));
+    const colours = () => ["picked-copy", "auto-copy"].map((id) => h.layers.find((layer) => layer.id === id).fillColor);
+    const [picked, light] = colours();
+    expect(picked).toBe("#e04030");
+    h.record({ ...h.state, canvas: { ...h.state.canvas, bg: { type: "solid", color: "#000000" } } });
+    const [still, dark] = colours();
+    expect(still).toBe("#e04030");
+    expect(dark).not.toBe(light);
+  });
+
+  // A template's line with a colour picked for it stays that colour (frameColors), in a
+  // margin or on the photo, and a copy of it, which is a text of the user's own, does too.
+  it.each([["bar-id", "frame/model"], ["overlay-exif", "frame/exif"]])("of a template's line whose colour was picked keeps that colour on another ground: %s", (template, line) => {
+    h = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => ({ ...envOf(EXIF["Canon R5"]), version: 1 }) });
+    open();
+    h.applyTemplate(builtin(template), { exif: EXIF["Canon R5"] });
+    h.commitLayers(withLayer(h.layers, line, { fillColor: "#e04030" }));
+    h.copyLayers(new Set([line]));
+    expect(h.copiedOnBoard).toEqual(new Set([line]));
+    const pasted = h.copiedLayers.map(({ id: _id, ...copy }) => createDefaultLayer({ ...copy, id: "copy", y: copy.y - 0.05 }));
+    h.commitLayers([...h.layers, ...pasted], onBoard("copy"));
+    expect(placedOf(h.live.doc).find(({ id }) => id === "copy").autoColor).toBe(false);
+    const colours = () => [line, "copy"].map((id) => h.layers.find((layer) => layer.id === id).fillColor);
+    expect(colours()).toEqual(["#e04030", "#e04030"]);
+    h.record({ ...h.state, canvas: { ...h.state.canvas, bg: { type: "solid", color: "#000000" } } });
+    expect(colours()).toEqual(["#e04030", "#e04030"]);
+  });
+
+  // Read just after the same text as the ground colours it, a text whose colour was picked
+  // is read as the same values, and its copy keeps the colour all the same.
+  it("of a text whose colour was picked keeps it, though it was read as one whose colour is the ground's", () => {
+    const env = { ...envOf(EXIF["Canon R5"]), version: 1 };
+    h = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => env });
+    open();
+    h.applyTemplate(builtin("bar-id"), { exif: EXIF["Canon R5"] });
+    h.commitLayers([...h.layers, text("t", { y: 1.06 })], onBoard("t"));
+    const auto = h.live.doc;
+    const transition = createTransition({ s1: S1, blobs: h.blobs, env: () => env });
+    const seen = transition.layers(auto).find(({ id }) => id === "t");
+    const picked = setNodeFields(auto, "t", { autoColor: false, fillColor: seen.fillColor, shadowColor: seen.shadowColor });
+    const layers = transition.layers(picked);
+    const read = layers.find(({ id }) => id === "t");
+    expect(valueEquals(read, seen)).toBe(true);
+    const out = transition.writeLayers(picked, [...layers, { ...read, id: "copy" }], null, onBoard("copy"));
+    expect(placedOf(out).find(({ id }) => id === "copy").autoColor).toBe(false);
   });
 });
 

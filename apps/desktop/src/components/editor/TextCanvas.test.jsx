@@ -145,3 +145,21 @@ describe("resizing a layer shown past the usual limits", () => {
     expect(inward({ ...sticker, scale: 0.02 }).scale).toBe(0.02);
   });
 });
+
+// A text dragged into a margin is the artboard's, and back onto the photo the photo's
+// (docs/edit-document.md 13.3 item 8): it comes in another place among the others and
+// without its depth, and is the element it was, so nothing of it is drawn anew.
+describe("a layer that changes hands", () => {
+  it("is drawn by the element it was drawn by, once, keyed by its id", () => {
+    const words = { ...text, id: "w", zPosition: 0.5 };
+    const canvas = hookHost(TextCanvas, {
+      tool: "text", layers: [words, sticker], selectedIds: new Set(["w"]), imageRect, onSelectionChange() {}, onPatch() {},
+    });
+    const wrappers = () => elementsOf(canvas.tree)
+      .filter((el) => el.props["data-editor-layer-wrapper"])
+      .map((el) => [el.key, el.props["data-editor-layer-wrapper"]]);
+    expect(wrappers()).toEqual([["w", "w"], ["s", "s"]]);
+    canvas.render({ layers: [sticker, { ...words, y: 0.95, zPosition: 1 }] });
+    expect(wrappers()).toEqual([["s", "s"], ["w", "w"]]);
+  });
+});

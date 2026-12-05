@@ -13,8 +13,9 @@
 
 import { valueEquals } from "../../../../shared/editDocument.mjs";
 import { geometryFromLegacy, legacyFromGeometry, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { scaledSizes } from "../layerSizeFields";
 import { bgEquals, cloneState, cropEquals, lutEquals, padEquals, photoStyleEquals } from "../state/editorStateModel";
-import { createBoardLayers } from "./boardTransition";
+import { createBoardLayers, near } from "./boardTransition";
 import {
   addAttached, boardOf, featherOf, patchBoard, patchFeather, patchPhoto, photoOf, removeNode, reorderChildren, sameItems,
   setGeometry, setNodeFields,
@@ -28,6 +29,11 @@ import {
 import { attachedFromLegacy, legacyFromAttached } from "./legacyLayers";
 
 const NONE = {};
+
+// On the artboard a layer says every size it is drawn with (boardLayers), so one that
+// has been there and back says what it left without: the same as drawn.
+const asDrawn = (layer) => ({ ...layer, ...scaledSizes(layer, 1) });
+const nearAsDrawn = (a, b) => near(asDrawn(a), asDrawn(b));
 
 const idsOf = (items) => items.map(({ id }) => id);
 
@@ -100,6 +106,19 @@ function putNode(doc, node) {
   return addAttached(rest, { layerId: id, node });
 }
 
+// The ids in their order, but those of `back`, each of which is again above what it was
+// above in `before` (or at the bottom).
+function inPlaceOf(ids, back, before) {
+  let out = ids;
+  for (const id of back) {
+    const rest = out.filter((other) => other !== id);
+    const below = before.slice(0, before.indexOf(id)).reverse().find((other) => rest.includes(other));
+    const at = below === undefined ? 0 : rest.indexOf(below) + 1;
+    out = [...rest.slice(0, at), id, ...rest.slice(at)];
+  }
+  return out;
+}
+
 /**
  * Reads and writes the documents of one photo. What writes returns the next document,
  * which is the same one where nothing of it is changed.
@@ -108,9 +127,10 @@ function putNode(doc, node) {
  *   blobs: createBlobStore()
  *   env: () => what the artboard is laid out with now, as in createBoardLayers
  *   layOut: as in createBoardLayers; by default with the colours the app gives
+ *   fromPhoto: as in createBoardLayers, which this keeps up to date
  */
-export function createTransition({ s1, blobs, env, layOut = layOutColoured }) {
-  const board = createBoardLayers({ s1, blobs, env, layOut });
+export function createTransition({ s1, blobs, env, layOut = layOutColoured, fromPhoto = new Map() }) {
+  const board = createBoardLayers({ s1, blobs, env, layOut, fromPhoto });
   // The photo's EXIF, which a template's camera is settled by.
   const exifOf = (doc) => env().exif?.[photoOf(doc).source.sid];
 
@@ -134,6 +154,10 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured }) {
   }
   // A wash covers the photo, whichever way up.
   const keyOf = (node, basis) => (node.anchor ? basis.key : "");
+
+  // What has been to the artboard and back since the current step, or is made of what has:
+  // its numbers have been through R and back, and are only the same to the last digits.
+  const travelled = new WeakSet();
 
   // node → { written, read }, so that on one basis a node always reads the same.
   //   written  { key, k, layer }: the layer as a tool gave it, on the basis it gave it on.
@@ -269,21 +293,34 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured }) {
   }
 
   /** The v1 layers are `given`. A layer stays where it is, on the photo or on the
-   *  artboard. A new one is attached to the photo, but those of `onBoard` (their ids),
-   *  which are put on the artboard as the user's own. */
+   *  artboard, but where a move takes it to the other side (boardTransition.parentsOf). A
+   *  new one is attached to the photo, but those of `onBoard` (their ids), which are put on
+   *  the artboard as the user's own. */
   function writeLayers(doc, given, head = null, { onBoard = [] } = {}) {
     const photo = photoOf(doc);
     const basis = basisOf(photo.geometry);
     const toBoard = new Set(onBoard);
-    const isBoards = (layer) => board.owns(doc, layer, head, toBoard);
-    // An id of the artboard's, or that a template's elements have, is none of these.
-    const attached = withOwnIds(given.filter((layer) => !isBoards(layer)), [photo.id, FRAME_ID, ...idsOf(placedOf(doc))], `${FRAME_ID}/`);
-    const ids = idsOf(attached);
+    const moves = board.parentsOf(doc, given, head, (node) => layerOf(node, basis));
+    const goes = (id, to) => moves.get(id) === to;
+    const isBoards = (layer) => (moves.has(layer.id) ? goes(layer.id, "board") : board.owns(doc, layer, head, toBoard));
     const live = new Map(photo.children.map((node) => [node.id, node]));
     // Wherever the head has the photo turned: its nodes are read on the basis there is now.
     const before = new Map(head ? photoOf(head).children.map((node) => [node.id, node]) : []);
+    // Off the artboard and onto the photo, a layer is as deep as it was when it left it,
+    // which the head need not have yet (a depth set just before is no step until nothing
+    // more comes); on the artboard nothing is behind the subject.
+    const deep = (layer) => ({ ...layer, zPosition: fromPhoto.get(layer.id) ?? before.get(layer.id)?.occlusion?.z ?? 1 });
+    const offBoard = given.filter((layer) => !isBoards(layer)).map((layer) => (goes(layer.id, "photo") ? deep(layer) : layer));
+    // An id of the artboard's, or that a template's elements have, is none of these.
+    const reserved = idsOf(placedOf(doc)).filter((id) => !goes(id, "photo"));
+    const attached = withOwnIds(offBoard, [photo.id, FRAME_ID, ...reserved], `${FRAME_ID}/`);
+    const ids = idsOf(attached);
 
     let out = doc;
+    for (const [id, to] of moves) {
+      if (to === "photo") out = removeNode(out, id);
+      else fromPhoto.set(id, live.get(id).occlusion?.z ?? 1);
+    }
     const kept = new Set(ids);
     for (const id of live.keys()) if (!kept.has(id)) out = removeNode(out, id);
     for (const layer of attached) {
@@ -291,8 +328,11 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured }) {
       const was = node && layerOf(node, basis);
       if (was === layer) continue;
       const own = before.get(layer.id);
+      // What has been to the artboard and back is the head's to the last digits, and as
+      // drawn.
+      const travels = goes(layer.id, "photo") || (!!node && travelled.has(node));
       // The head's, of a layer taken out and put back too.
-      if (own && own !== node && valueEquals(layerOf(own, basis), layer)) {
+      if (own && own !== node && (travels ? nearAsDrawn : valueEquals)(layerOf(own, basis), layer)) {
         out = putNode(out, own);
         continue;
       }
@@ -301,12 +341,17 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured }) {
       const { fields, whole } = node ? changesOf(was, layer, basis) : { whole: attachedFromLegacy(layer, basis.frames, { blobs }) };
       out = whole ? putNode(out, whole) : setNodeFields(out, layer.id, fields);
       const now = photoOf(out).children.find(({ id }) => id === layer.id);
+      if (travels) travelled.add(now);
       // The same node, of what it has no place for, or of a number that is a last bit away
       // at an angle: it goes on being read as it was.
       if (now !== node) remember(now, basis, settled(legacyFromAttached(now, basis.frames, { blobs }), layer));
     }
-    out = reorderChildren(out, photo.id, ids);
-    out = board.write(out, given.filter(isBoards), head);
+    // What came back onto the photo is again where the head has it among the others.
+    const back = [...moves.keys()].filter((id) => goes(id, "photo") && before.has(id));
+    out = reorderChildren(out, photo.id, inPlaceOf(ids, back, [...before.keys()]));
+    const onTheBoard = given.filter(isBoards).map((layer) => (goes(layer.id, "board") ? { ...layer, zPosition: 1 } : layer));
+    const offPhoto = new Set([...moves.keys()].filter((id) => goes(id, "board")));
+    out = board.write(out, onTheBoard, head, { offPhoto });
     // The depth mask comes and goes with the layers behind the subject.
     return out === doc ? doc : patchFeather(out, featherOf(out));
   }

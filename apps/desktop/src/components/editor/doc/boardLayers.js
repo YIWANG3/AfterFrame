@@ -6,7 +6,8 @@ import { LAYER_SIZE_FIELDS, valueEquals } from "../../../../shared/editDocument.
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { extent } from "../frameUserTemplates";
 import { layerSize, scaledSizes } from "../layerSizeFields";
-import { nodeSize, pinsAt } from "./boxes";
+import { applyTextCase } from "../textState";
+import { boxAbout, nodeSize, pinsAt } from "./boxes";
 import { boardOf as boardBox, centreOnBoard, legacyFromNode } from "./legacyLayers";
 import { logoPicture, pictureFromLegacy } from "./pictures";
 
@@ -43,7 +44,7 @@ export const isLayer = ({ type, place, source }) => !!place && (type === "text" 
  *  capitals, a background, an outline, a shadow or a glow draw past it is not counted. */
 export function isOffBoard(layout, id) {
   const box = layout.boxes[id];
-  return !!box && apart(box.quad, affine.quad(affine.identity(), { x: 0, y: 0, ...layout.size }));
+  return !!box && apart(box.quad, quadOfBox({ x: 0, y: 0, ...layout.size }));
 }
 
 /** Whether two rectangles, each by its corners in order and turned as it may be, have no
@@ -54,6 +55,23 @@ export function apart(a, b) {
     const slack = 1e-9 * Math.hypot(...axis);
     return one.end <= other.start + slack || other.end <= one.start + slack;
   });
+}
+
+/** Whether a rectangle, by its corners, is all in the box { x, y, w, h }; its edge is in it. */
+export function within(quad, { x, y, w, h }) {
+  const slack = 1e-9 * Math.max(1, w, h);
+  return quad.every(([px, py]) => px >= x - slack && px <= x + w + slack && py >= y - slack && py <= y + h + slack);
+}
+
+/** The corners of the box { x, y, w, h }, in order. */
+export const quadOfBox = (box) => affine.quad(affine.identity(), box);
+
+/** The corners of what a v1 text or picture is drawn in on the artboard, in R, turned as it
+ *  is: the words as they are shown, in capitals where they are (the layout measures them as
+ *  they are typed, 4.7), and not what a background, an outline or a shadow draws past them. */
+export function quadOfLayer(layer, { frames, layout, measure }) {
+  const shown = layer.type === "text" ? { ...layer, text: applyTextCase(layer.text, layer.textCase) } : layer;
+  return boxAbout(centreOnBoard(layer, frames, boardBox(layout)), sizeOf(shown, { frames, measure }), layer.rotation).quad;
 }
 
 // The directions of its sides, by the longer one: words that were deleted have no width.
