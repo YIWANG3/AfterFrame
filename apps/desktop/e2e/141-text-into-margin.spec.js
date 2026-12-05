@@ -6,8 +6,9 @@
 // not by its middle. One that a drag took off the photo while it is open is the photo's
 // again once it is dragged wholly back onto it, as deep as it was, also once the margins
 // are gone; there and back in one drag is no step. Where a template has no margins nothing
-// goes off the photo. While it changes hands it is drawn once at every frame, as large,
-// where the pointer has it.
+// goes off the photo, and wholly past the artboard's edge, in no margin, it stays the
+// photo's. While it changes hands it is drawn once at every frame, as large, where the
+// pointer has it.
 //
 // And a copy of the user's own text, or of a template's line, whose colour was picked
 // keeps that colour on another background, as the text does.
@@ -425,7 +426,7 @@ test("where a template has no margins nothing goes off the photo", async () => {
   const screen = await onScreen();
   expect(Math.abs(screen.board.h - screen.photo.h), "no margin drawn").toBeLessThan(1);
 
-  // All of it below the photo, which is not on the artboard either.
+  // All of it below the photo, which is past the artboard's edge too: in no margin.
   for (const id of ["words", "sticker"]) {
     const { height } = await drawn(id).boundingBox();
     const below = { x: screen.photo.x + screen.photo.w / 2 + (id === "words" ? -40 : 40), y: screen.photo.y + screen.photo.h + height };
@@ -434,6 +435,39 @@ test("where a template has no margins nothing goes off the photo", async () => {
     expect(s.attachedLayers, id).toContain(id);
     expect(isOwnOnBoard(s, id), id).toBe(false);
   }
+});
+
+// Off the photo and in no margin: above bar-full, which has none there, all of it past the
+// artboard's top. It stays the photo's, as it always was.
+test("wholly past the artboard's edge a text stays the photo's: listed in the Text tool, not counted in the margin, and one undo puts it back", async () => {
+  await open();
+  await put([words()]);
+  await step(() => call("applyFramePreset", "bar-full"));
+  await expect.poll(async () => (await state()).artboardLayers.some(({ kind }) => kind === "element")).toBe(true);
+  const screen = await onScreen();
+  expect(Math.abs(screen.photo.y - screen.board.y), "no margin above the photo").toBeLessThan(1);
+  await expect(row("words")).toBeVisible();
+  // The template's lines, which the Frame tool lists.
+  await expect(hint()).toBeVisible();
+  const counted = await hint().textContent();
+  const was = await documentNow();
+
+  // Straight up, its bottom well above the artboard's top, clear of where the canvas snaps.
+  const { height } = await drawn("words").boundingBox();
+  const to = { x: screen.board.x + screen.board.w / 2, y: screen.board.y - CLEAR_OF_SNAP_PX - height / 2 };
+  const s = await step(() => dragTo("words", to));
+  const box = await drawn("words").boundingBox();
+  expect(box.y + box.height, `${JSON.stringify(box)} above the artboard's top at ${screen.board.y}`).toBeLessThan(screen.board.y);
+  expect(s.attachedLayers).toEqual(["words"]);
+  expect(isOwnOnBoard(s, "words")).toBe(false);
+  expect(attachedIn(await documentNow(), "words")?.occlusion?.z, "behind the subject still").toBe(0.5);
+  await expect(row("words")).toBeVisible();
+  await expect(hint(), "the margin's count without it").toHaveText(counted);
+
+  await window().keyboard.press("ControlOrMeta+z");
+  await expect.poll(async () => (await state()).historyIndex).toBe(s.historyIndex - 1);
+  expect(await documentNow()).toEqual(was);
+  expect((await rendered()).attachedLayers).toEqual(["words"]);
 });
 
 test("a sticker and handwriting go into the margin and back as a text does", async () => {
