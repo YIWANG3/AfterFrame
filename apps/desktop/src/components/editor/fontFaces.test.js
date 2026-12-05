@@ -51,6 +51,45 @@ describe("whether the font of a text has loaded", () => {
     expect(loadedIn([face("Mono", 400, "unloaded", { unicodeRange: "U+4??" })], "Ж", { weight: 400, family: "Mono" })).toBe(false);
   });
 
+  it("is of the last face defined that has a letter, where two of one weight have it", () => {
+    // As Google's Noto Sans SC slices: each has the ASCII letters, and the browser loads
+    // only the last one defined for them.
+    const slices = (first, last) => [
+      face("Noto Sans SC", 400, first, { unicodeRange: "U+20-7E, U+4E00-4E80" }),
+      face("Noto Sans SC", 400, last, { unicodeRange: "U+20-7E, U+5E74" }),
+    ];
+    const sc = { weight: 400, family: "Noto Sans SC" };
+    expect(loadedIn(slices("unloaded", "loaded"), "2024年", sc)).toBe(true);
+    expect(loadedIn(slices("loaded", "unloaded"), "2024年", sc)).toBe(false);
+    // A letter only the first has is drawn in it.
+    expect(loadedIn(slices("unloaded", "loaded"), "2024 一", sc)).toBe(false);
+  });
+
+  it("is of the weight a text has as CSS names it", () => {
+    const faces = (s400, s700) => [face("Outfit", 400, s400), face("Outfit", 700, s700)];
+    expect(loadedIn(faces("loaded", "unloaded"), "Canon", { ...OUTFIT, weight: "bold" })).toBe(false);
+    expect(loadedIn(faces("unloaded", "loaded"), "Canon", { ...OUTFIT, weight: "bold" })).toBe(true);
+    expect(loadedIn(faces("loaded", "unloaded"), "Canon", { ...OUTFIT, weight: "normal" })).toBe(true);
+    expect(loadedIn(faces("loaded", "unloaded"), "Canon", { ...OUTFIT, weight: "700" })).toBe(false);
+  });
+
+  it("reads each face's unicode-range once, however many letters and texts", () => {
+    // 101 slices of one weight, as Noto Sans SC has: the text's letters are in one.
+    let reads = 0;
+    const slices = Array.from({ length: 101 }, (_, i) => {
+      const from = 0x4e00 + i * 64;
+      const range = `U+20-7E, U+${from.toString(16)}-${(from + 63).toString(16)}`;
+      const one = face("Noto Sans SC", 400, i === 7 ? "loaded" : "unloaded");
+      Object.defineProperty(one, "unicodeRange", { get: () => { reads += 1; return range; } });
+      return one;
+    });
+    const text = String.fromCodePoint(...Array.from({ length: 40 }, (_, i) => 0x4e00 + 7 * 64 + i));
+    const sc = { weight: 400, family: "Noto Sans SC" };
+    expect(loadedIn(slices, text, sc)).toBe(true);
+    expect(loadedIn(slices, `${text}!`, sc)).toBe(false);
+    expect(reads).toBeLessThanOrEqual(slices.length);
+  });
+
   it("is so for a font the page has no face of, however its name is written", () => {
     expect(loadedIn([face("Outfit", 400, "unloaded")], "Canon", { weight: 400, family: "Helvetica" })).toBe(true);
     expect(loadedIn([face('"Space Mono"', 400, "unloaded")], "Canon", { weight: 400, family: "space mono" })).toBe(false);
