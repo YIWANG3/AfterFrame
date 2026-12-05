@@ -15,6 +15,7 @@ const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, closeEditor, openEditorOn, expectSoundDocument, lacks } = require("./helpers/app");
 const { captureComposed } = require("./helpers/screenshot");
+const { stageBox } = require("./helpers/stage");
 
 // Four flat columns, left to right.
 const COLUMNS = [10, 90, 170, 250];
@@ -997,10 +998,10 @@ async function holdingSpace(gesture) {
   await expect(viewport()).toHaveCSS("cursor", "default");
 }
 
-// Beside the picture.
+// Beside the picture, and not on the layers panel.
 async function corner() {
-  const at = await viewport().boundingBox();
-  return { x: at.x + 20, y: at.y + at.height / 2 };
+  const { clear } = await stageBox(ctx.window);
+  return { x: clear.x + 20, y: clear.y + clear.height / 2 };
 }
 
 async function wheelSideways(by) {
@@ -1116,12 +1117,13 @@ test("in the text tool a sideways wheel pans the view and a wheel out zooms it, 
 });
 
 // The part of what is on screen that is in sight, on the page: not past the edges of
-// the stage, nor under the panel.
+// the stage, nor under either panel.
 async function inSight(label) {
   const { outputRect: r } = await rendered();
   const at = await viewport().boundingBox();
+  const { clear } = await stageBox(ctx.window);
   const panel = await ctx.window.locator("[data-editor-wheel-scope='panel']").boundingBox();
-  const left = Math.max(at.x + r.x, at.x);
+  const left = Math.max(at.x + r.x, clear.x);
   const top = Math.max(at.y + r.y, at.y);
   const width = Math.min(at.x + r.x + r.width, panel.x) - left;
   const height = Math.min(at.y + r.y + r.height, at.y + at.height) - top;
