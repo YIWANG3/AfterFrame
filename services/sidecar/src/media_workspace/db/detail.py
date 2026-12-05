@@ -9,11 +9,11 @@ once; browse.py cannot import assets.py (locations.py sits between them).
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
 from pathlib import Path
 from typing import Any
 
+from ..source_presence import probe
 from .assets import get_duplicate_assets, list_collage_sources, list_collages_using_asset
 from .browse import (
     description_fields,
@@ -57,8 +57,11 @@ def asset_detail(
     asset_id = str(row["asset_id"])
     set_id = row["resource_set_id"]
     # Read-only live stat of the one photo shown (browse leaves this to the
-    # grid's check-sources, for the cards in view) — no write-back here.
-    present = os.path.exists(row["image_path"]) if row["image_path"] else True
+    # grid's check-sources, for the cards in view) — no write-back here. On a
+    # drive that isn't connected it is offline, not missing (#518); with no
+    # answer in time, the stored flag stands.
+    state = probe([row["image_path"]])[row["image_path"]][0] if row["image_path"] else "present"
+    present = state == "present" if state != "unknown" else bool(row["exists_on_disk"])
     return {
         "asset_id": asset_id,
         "asset_type": row["asset_type"],
@@ -71,6 +74,7 @@ def asset_detail(
         "tags": row_tags(row),
         **description_fields(row),
         "exists_on_disk": present,
+        "source_offline": state == "offline",
         "imported_at": row["imported_at"],
         "match_status": row["match_status"],
         "score": row["score"],

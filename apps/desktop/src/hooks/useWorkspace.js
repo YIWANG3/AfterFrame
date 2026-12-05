@@ -992,23 +992,34 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
       } else if (action === "library:verify") {
         const result = await api.verifyAssets();
         if (result) {
-          const { missing = 0, checked = 0, recovered = 0 } = result;
+          const { missing = 0, checked = 0, recovered = 0, offline = 0 } = result;
+          // Photos on a drive or share that isn't connected were not checked:
+          // they are neither missing nor present (#518).
+          const notConnected = offline > 0 ? ` ${t("verifyOfflineMsg", { count: offline })}` : "";
           pushToast?.(
             missing > 0
               ? {
                   title: t("verifyMissing", { count: missing }),
-                  message: t("verifyMissingMsg", { checked }),
+                  message: t("verifyMissingMsg", { checked }) + notConnected,
                   ttl: 7000,
                   tone: "error",
                   ...(onShowMissing ? { actions: [{ label: t("verifyView"), primary: true, onClick: () => onShowMissing() }] } : {}),
                 }
-              : {
-                  title: t("verifyAllPresent"),
-                  message: recovered
-                    ? t("verifyCheckedRecoveredMsg", { checked, recovered })
-                    : t("verifyCheckedMsg", { checked }),
-                  ttl: 4000,
-                },
+              : offline > 0
+                ? {
+                    title: t("verifyOffline", { count: offline }),
+                    message: (recovered
+                      ? t("verifyCheckedRecoveredMsg", { checked, recovered })
+                      : t("verifyCheckedMsg", { checked })) + notConnected,
+                    ttl: 7000,
+                  }
+                : {
+                    title: t("verifyAllPresent"),
+                    message: recovered
+                      ? t("verifyCheckedRecoveredMsg", { checked, recovered })
+                      : t("verifyCheckedMsg", { checked }),
+                    ttl: 4000,
+                  },
           );
         }
         await refreshAll();

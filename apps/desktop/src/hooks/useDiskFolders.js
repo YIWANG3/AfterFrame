@@ -219,7 +219,8 @@ export default function useDiskFolders({ workspaceRef, pushToast, refreshKey }) 
       } else {
         const result = await workspaceRef.current.deleteImageAssetsFromDisk(ids, photos.map((photo) => photo.image_path).filter(Boolean));
         if (result?.failed?.length) pushToast?.({ title: tApp("diskDeleteFailed", { count: result.failed.length }), tone: "error", ttl: 5000 });
-        else pushToast?.({ title: t("diskFolders.trashed", { count: ids.length }), ttl: 4000 });
+        // (Photos whose drive isn't connected stayed; the delete said so, #518.)
+        else if (!result?.offline?.length) pushToast?.({ title: t("diskFolders.trashed", { count: ids.length }), ttl: 4000 });
       }
       // The folder on screen is gone from the tree: back to the library.
       if (chosen.some((folder) => isWithin(workspaceRef.current.activeFolderPath, folder.path))) workspaceRef.current.clearCollection();

@@ -134,16 +134,15 @@ class ProbeTest(unittest.TestCase):
         source_presence.forget_stalls()
         self.assertEqual(probe([other])[other], ("offline", None))
 
-    def test_many_files_are_asked_in_parallel(self) -> None:
-        paths = [str(self.root / f"{index}.jpg") for index in range(32)]
-        for path in paths:
-            Path(path).write_bytes(b"x")
-        real_stat = os.stat
+    def test_files_on_a_share_are_asked_in_parallel(self) -> None:
+        paths = [f"/Volumes/afterframe-test-share/{index}.jpg" for index in range(32)]
+        stat_of_a_file = os.stat(__file__)
 
         def slow_stat(target, *args, **kwargs):
             if str(target) in paths:
                 time.sleep(0.05)
-            return real_stat(target, *args, **kwargs)
+                return stat_of_a_file
+            return os.lstat(target)
 
         with mock.patch.object(source_presence.os, "stat", slow_stat):
             started = time.monotonic()

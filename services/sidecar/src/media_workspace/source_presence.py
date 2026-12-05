@@ -95,6 +95,17 @@ def forget_stalls() -> None:
         _stalled.clear()
 
 
+def failed_stat_state(path: str, error: OSError, root_present=None) -> str:
+    """"offline" or "missing", for a file whose stat failed with `error`: a
+    file is missing only when its volume answered and it isn't there."""
+    if error.errno in OFFLINE_ERRNOS:
+        return "offline"
+    root = volume_root(path)
+    if root is not None and not (root_present or os.path.isdir)(root):
+        return "offline"
+    return "missing"
+
+
 def probe(paths, *, budget: float = BUDGET_S, workers: int = WORKERS) -> dict[str, tuple[str, os.stat_result | None]]:
     """(state, stat result) for each path: present, missing, offline or
     unknown, as the module docstring says. Returns within about `budget`
@@ -107,7 +118,14 @@ def probe(paths, *, budget: float = BUDGET_S, workers: int = WORKERS) -> dict[st
     stalled = _stalled_roots(now)
     todo: deque[str] = deque()
     for path in paths:
-        if volume_root(path) in stalled:
+        root = volume_root(path)
+        if root is None:
+            # On the system disk: answered at once, and can't hang.
+            try:
+                results[path] = ("present", os.stat(path))
+            except OSError as error:
+                results[path] = (failed_stat_state(path, error), None)
+        elif root in stalled:
             results[path] = ("unknown", None)
         else:
             todo.append(path)
@@ -129,12 +147,7 @@ def probe(paths, *, budget: float = BUDGET_S, workers: int = WORKERS) -> dict[st
         try:
             return "present", os.stat(path)
         except OSError as error:
-            if error.errno in OFFLINE_ERRNOS:
-                return "offline", None
-            root = volume_root(path)
-            if root is not None and not root_present(root):
-                return "offline", None
-            return "missing", None
+            return failed_stat_state(path, error, root_present), None
 
     def work() -> None:
         while True:
@@ -162,3 +175,25 @@ def probe(paths, *, budget: float = BUDGET_S, workers: int = WORKERS) -> dict[st
         results[path] = ("unknown", None)
     _mark_stalled({root for root in (volume_root(path) for path in late) if root is not None}, time.monotonic())
     return results
+
+
+SWEEP_CHUNK = 256
+
+
+def probe_all(paths, *, chunk: int = SWEEP_CHUNK, budget: float = 2 * BUDGET_S) -> dict[str, tuple[str, os.stat_result | None]]:
+    """probe for a whole library (Verify Files, the Missing view): a chunk at
+    a time, each within its budget. A volume that stops answering is skipped
+    for the rest of the sweep (its files "unknown"), so one dead share costs
+    one budget, not one per file."""
+    paths = [str(path) for path in dict.fromkeys(paths) if path]
+    results: dict[str, tuple[str, os.stat_result | None]] = {}
+    for start in range(0, len(paths), chunk):
+        results.update(probe(paths[start:start + chunk], budget=budget))
+    return results
+
+
+def gone(paths) -> set[str]:
+    """Of these files, the ones gone for sure: their volume answered and they
+    aren't there. One on a drive that isn't connected, or that didn't answer
+    in time, is not gone: nothing may be done to its record on that basis."""
+    return {path for path, (state, _) in probe(paths).items() if state == "missing"}
