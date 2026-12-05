@@ -49,9 +49,9 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 - Metadata read with [ExifTool](https://exiftool.org/): camera, lens, exposure, capture time, GPS and colour space from JPEG, HEIF and RAW files, CR3 and IIQ included
 - RAW files from 1,200+ cameras read with [LibRaw](https://www.libraw.org/): the camera's embedded preview when it's big enough, a full decode when it isn't; RAW HD previews are made when you open the photo, not at import
 - Two preview tiers: fast 512px thumbnails always, plus optional 2000px HD previews (toggle in Settings → Library, off by default to save disk)
-- Optional RAW source indexing and matching by filename
+- Optional RAW source indexing and matching by file name, or, for a RAW renamed and kept somewhere else, by the camera's serial number and shot number; a likely match waits in the Inspector for you to confirm or rule out
 - **A RAW+JPG shot is one photo**: a camera's RAW and JPG of one shot, side by side in a folder, show as one photo badged JPG+RAW, and a rating, flag or tag applies to both files. Settings → Library shows them as two again, per catalog
-- **Missing originals as a filter**: photos whose files were moved or deleted show under the Original: Missing filter, in All Assets or any collection, folder or smart collection, to relink them all from a folder (by file name, and only where the content matches) or remove them from the library
+- **Missing originals as a filter**: photos whose files were moved or deleted show under the Missing files filter (Add filter → Library), in All Assets or any collection, folder or smart collection, to relink them all from a folder (by file name, and only where the content matches) or remove them from the library
 - **A moved photo keeps its record**: import a file you moved or renamed in Finder, or let a synced folder find it, and the photo you already had follows it there, with its rating, tags, collections and versions, instead of a second photo being added
 - Photos, RAW and video in the formats photographers actually shoot — JPEG, HEIF (`.heic` / `.hif`), TIFF, PSD, 38 RAW types, AVCHD and the usual containers; the full list is in Settings → Library → Supported formats, and an import tells you which files it skipped. Anything the viewer can't decode itself is rendered on demand, so it shows at full resolution everywhere
 - Unified background-activity dock: imports, previews, annotation, and AI jobs all report progress in one place and can be cancelled
@@ -69,13 +69,15 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 - Sort by imported time, captured time, rating, or name
 - Smart collections (a saved filter with a live count: exclude any filter, ratings below a value or unrated, either-or condition groups) and manual collections
 - Collection list you can sort (custom order, name, newest, most photos) and search by name; new collections go on top
-- **Collections nest**, any depth: the sidebar is a tree, dragging a collection onto another nests it, and a parent shows its own photos plus everything under it (a toolbar switch turns that to this collection only)
+- **Collections nest**, any depth: the sidebar is a tree, dragging a collection onto another nests it, and a parent shows its own photos plus everything under it (a toolbar switch turns that to this collection only). Inside a collection, the collections in it come first, and ⌘↑ goes up a level
+- **Move photos and collections**: Move to Collection, or a ⌘-drag (Shift-drag on Windows) onto another collection, takes photos out of one collection into another; several collections chosen in the sidebar move together. Every move has Undo
 - The sidebar's Smart collections, Collections and Folders sections each fold down to their heading and can be searched. A row's actions (rename, delete, new collection inside it and the rest) are in its right-click menu
 - **The sidebar is yours to arrange**: drag an entry to another place, or a section by its heading; hide what you don't use from its right-click menu, and show it again in Settings → General → Sidebar
 - **Target collection**: the collection you last made or last added to is marked with a `B` in the sidebar, and **B** adds the selected photos to it (Shift+B adds one and moves on), like Lightroom's target collection
 - **One shoot, one collection**: drag a folder from Finder onto the sidebar or the Collections page and it is imported and becomes a collection of that name (onto a collection's row or card, a collection inside it). A folder with subfolders can keep them as nested collections. Deleting a collection can take the photos only it holds out of the library, or move their files to the Trash
-- **A page for your collections** shows every collection at once, with a mosaic of its newest photos, its count and the span of capture dates. Sort by last added or capture date too, filter by status, count or dates, switch to a sortable table, and select several to annotate or delete
-- **Folders on disk**: a Folders section mirrors the folders your photos are in, drive by drive, and never changes them. Open one with or without the folders inside, Locate one you moved in Finder, Sync it or have it sync automatically, Save it as a collection, or Hide This Level to bring the folders under a top folder up to the top
+- **A page for your collections** shows every collection at once, with a mosaic of its newest photos, its count and the span of capture dates. Sort by last added or capture date too, filter by status, count or dates, switch to a sortable table, browse level by level, and select several to annotate, move or delete. Its Folders tab does the same for the folders on disk: select several to sync, save as collections or remove from the library
+- **Folders on disk**: a Folders section mirrors the folders your photos are in, drive by drive, and never renames, moves or deletes a folder. Open one with or without the folders inside, Locate one you moved in Finder, Sync it or have it sync automatically, Save it as a collection, or Hide This Level to bring the folders under a top folder up to the top
+- **Copy or move the files**: Copy Files To… and Move Files To… put the originals of the selected photos, or of a collection, in a folder you pick, each paired RAW with its photo and nothing overwritten. Moved photos keep their ratings, tags, collections and versions
 - **Statistics**: a page in the sidebar counts what you shot with and how, for all time, this year or the last 12 months: cameras and lenses with their keep rate, focal length, aperture, shutter and ISO, culling progress, top cities, a shooting calendar, and where the disk space goes. Most bars and numbers open their photos in the gallery when clicked
 - **Look-alikes**: every photo gets a perceptual hash and, on the Mac, Apple Vision's feature print, so another export, a re-encode or a crop of one picture is found. A Look-alikes view in the sidebar, **Find Similar** on any photo, and a Similar strip in the inspector
 - **Copy** (⌘C) puts the selected photos on the clipboard as files, like Finder: paste them in Finder, WeChat, Notes or anything that takes a file drop
@@ -92,7 +94,7 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 
 ### Search & Filter
 - Full-text search across filename, camera/lens, and AI annotations (caption, detected text/OCR, tags) — find photos by what's actually in them
-- Faceted filter bar: camera and lens, ISO / aperture / focal-length ranges, capture-date range, star rating, flag, orientation (landscape / portrait / square, as the photo shows), colour (any colour, matched against each photo's dominant colours), country and city, location source, and description / text in the picture / path — combined live. Tick several values of one facet, and choose which facets sit on the bar
+- Faceted filter bar: camera and lens, ISO / aperture / focal-length ranges, capture-date range, star rating, flag, orientation (landscape / portrait / square, as the photo shows), colour (any colour, matched against each photo's dominant colours), country and city, location source, people, faces and pets, and description / text in the picture / path — combined live. Tick several values of one facet. The bar starts with eight facets; Add filter lists every facet by group, ticked where it is on the bar, and chips drag into your own order
 - Filters refine where you are: inside a collection or a folder, the filter bar and search cover it, with counts to match
 - Tag filtering: click any tag in the inspector, or pick from a list grouped the way your tags are, searchable across groups and aliases, matching any tag, one per group, all, or none
 - **Find by List**: paste a list of numbers or file names (`1723, 1746 1754`, in whatever shape it arrives) and each one is looked up by file name, a photo's own or its RAW's. The list then filters the grid or goes into a collection
@@ -111,7 +113,8 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 *Demo portraits are AI-generated and do not depict real people.*
 
 ### Edit
-- **Crop** with preset aspect ratios, rotation, and flip
+- **Crop** with preset aspect ratios, rotation, straightening and flip. After Done the crop stays editable until you save, and the text, frame and LUT stay as they are
+- **Save As or Overwrite**: Save As writes the edit to a new file and leaves the photo as it is; Overwrite writes it back over a JPEG, PNG or WebP photo, which keeps its place, rating and tags in the library
 - **Split** a wide photo into N seamless panels for social-media carousels — per-panel aspect presets (3:4, 4:5, 1:1, 9:16, 2:3 or custom), automatic or manual panel count, a draggable covered region that honours the straighten angle, and full-resolution export into a `<name>_split` folder with every panel registered as a version of the original
 
 ![Crop Editor](docs/assets/en/editor-crop.webp)
@@ -142,7 +145,7 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 
 ![Single collage editor](docs/assets/en/collage.webp)
 
-- **Frame** — brand-aware camera watermark frames driven by EXIF, in a Frame tool of their own. Pick from 20+ presets (bottom bars, dual-logo, and vertical side-strip layouts) or save your own as templates, rendered with real brand logos and colors for Hasselblad, Sony, Canon, Nikon, Leica, Fujifilm, Lumix, Ricoh, Pentax, Sigma, Olympus / OM System, Phase One, DJI, Insta360, GoPro, Apple, Xiaomi, OPPO, vivo, OnePlus, Huawei, Honor and more, plus a clean generic set. Import your own logos (a signature, a studio mark), or give a camera brand or one model a logo of your own. Camera model codes show as product names (DJI FC9184 as DJI Air 3S), and any camera can be renamed. Adaptive light/dark contrast, a logo color picker (original / black / white / grey / gold), text and margin scaling, and export at the original resolution. The canvas can be made from the photo (its own colours, or the photo blurred), held to a ratio (1:1, 4:5, 3:4, 9:16), and the photo given soft corners and a shadow. **Camera mockups** show the photo on the screen of one of 75 cameras, the photo's own by its EXIF
+- **Frame** — brand-aware camera watermark frames driven by EXIF, in a Frame tool of their own. Pick from 20+ presets (bottom bars, dual-logo, and vertical side-strip layouts) or save your own as templates, rendered with real brand logos and colors for Hasselblad, Sony, Canon, Nikon, Leica, Fujifilm, Lumix, Ricoh, Pentax, Sigma, Olympus / OM System, Phase One, DJI, Insta360, GoPro, Apple, Xiaomi, OPPO, vivo, OnePlus, Huawei, Honor and more, plus a clean generic set. Import your own logos (a signature, a studio mark), or give a camera brand or one model a logo of your own. Camera model codes show as product names (DJI FC9184 as DJI Air 3S), and any camera can be renamed. Adaptive light/dark contrast, a logo color picker (original / black / white / grey / gold), text and margin scaling, and export at the original resolution. The canvas can be made from the photo (its own colours, or the photo blurred), held to a ratio (1:1, 4:5, 3:4, 9:16), and the photo given soft corners and a shadow. **Camera mockups** show the photo on the screen of one of 75 cameras, the photo's own by its EXIF. **The frame reflows with the photo**: after a crop, a turn, a mirror, new margins, another ratio or another camera it is laid out again from its template, and the words you changed, the logos you moved and what you added stay. A text dragged wholly off the photo into the margin becomes part of the frame
 
 ![Frame — Hasselblad wordmark](docs/assets/en/frame-hasselblad.webp)
 
@@ -166,7 +169,7 @@ Bring your own API key. AfterFrame does not bundle or proxy any AI service — y
 ![AI Repaint — Before & After](docs/assets/en/ai-repaint-compare.webp)
 
 ### AI Auto-Annotation (BYOK)
-Generate a caption, tags, and a location guess for your photos with your own LLM provider (Anthropic, OpenAI, or any OpenAI-compatible endpoint). As with AI Repaint, requests go directly from your machine to the API.
+Generate a caption, tags, and a location guess for your photos with your own LLM provider (Anthropic, OpenAI, or any OpenAI-compatible endpoint), or with your ChatGPT Plus or Pro plan instead of an API key. As with AI Repaint, requests go directly from your machine to the API.
 
 - Annotate one photo, a multi-selection, a whole folder, or every un-annotated asset — all as tracked background jobs with live progress
 - Optional auto-annotate on import, of the photos each import adds
@@ -179,12 +182,12 @@ AfterFrame embeds an [MCP](https://modelcontextprotocol.io) server, so any AI ag
 
 > "Import the photos on my Desktop" · "Find the vertical shots from last month and show them to me" · "Crop these to 4:3 for Xiaohongshu" · "Tag everything that has no tags yet" · "Export this collection at 2048px JPEG"
 
-- **38 tools**: search (full-text + EXIF facets), thumbnails the agent can actually see, look-alikes and similar photos, import, crop, export, tags/ratings, collections and smart collections, people, the map and locations, AI annotation & repaint jobs, collages, frames and text rendered by the app's own pipeline, library maintenance, deletion — plus job control
+- **40 tools**: search (full-text + EXIF facets), thumbnails the agent can actually see, look-alikes and similar photos, import, crop, export, tags/ratings, collections and smart collections, people, the map and locations, AI annotation & repaint jobs, collages, frames and text rendered by the app's own pipeline, library statistics, Find by List, library maintenance, deletion — plus job control
 - **Two-way selection bridge** — select photos in the app and say "these"; the agent's picks get highlighted and scrolled into view right in your gallery (`show_in_app`)
 - **Visible & cancellable** — agent-started work appears in the same background-activity dock as your own, with live progress and a Cancel button
 - **Local-only** — the server listens on `127.0.0.1:41706` while the app runs; same BYOK privacy stance as everything else
 
-**Connect an agent** (AfterFrame must be running):
+**Connect an agent** (AfterFrame must be running): Settings → Integrations adds AfterFrame to Claude Code, Codex and Cursor in one click, with a skill that tells the agent how to use it. Or by hand:
 
 ```bash
 # Claude Code
