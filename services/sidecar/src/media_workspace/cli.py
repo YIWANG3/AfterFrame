@@ -1853,7 +1853,7 @@ def _cmd_browse_images(args, connection, catalog, parser):
     # opening or refreshing it shows what is missing now (files put back drop
     # out, new ones come in).
     if not args.offset and _asks_for_missing(args.status, facet_filters, base):
-        verify_assets(connection)
+        verify_assets(connection, catalog_root=catalog.root)
     for row in list_image_assets(connection, status=args.status, limit=args.limit, offset=args.offset, search=args.search, sort=args.sort, filters=facet_filters, base=base, similar_to=args.similar_to):
         payload.append(_browse_row_payload(row, catalog))
     print(json.dumps(payload, indent=2))
@@ -2073,7 +2073,7 @@ def _cmd_export_assets(args, connection, catalog, parser):
 
 
 def _cmd_verify_assets(args, connection, catalog, parser):
-    payload = verify_assets(connection, scope=args.scope, under=args.under, paths=args.path)
+    payload = verify_assets(connection, scope=args.scope, under=args.under, paths=args.path, catalog_root=catalog.root)
     print(json.dumps(payload, indent=2))
     return 0
 
@@ -2332,7 +2332,7 @@ def _cmd_browse_collection(args, connection, catalog, parser):
     filters = json.loads(args.filters) if args.filters else None
     # The missing originals of a collection: checked first, as in browse-images.
     if not args.offset and _asks_for_missing(None, filters, None):
-        verify_assets(connection)
+        verify_assets(connection, catalog_root=catalog.root)
     rows = browse_collection(
         connection, args.collection_id, limit=args.limit, offset=args.offset,
         search=args.search, filters=filters, sort=args.sort,

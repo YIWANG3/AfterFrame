@@ -19,6 +19,7 @@ def verify_assets(
     scope: str = "all",
     under: str | None = None,
     paths: list[str] | None = None,
+    catalog_root: Path | None = None,
     commit: bool = True,
 ) -> dict[str, int]:
     """Stat every asset's original file and reconcile assets.exists_on_disk.
@@ -30,7 +31,11 @@ def verify_assets(
     scope: 'all' | 'image' | 'raw'. `under`: only the files in that folder on
     disk and below (a folder's Sync, db/folders.py). `paths`: only the assets
     whose original is one of these (a synced folder's watcher saw them go).
-    Returns {checked, present, missing, newly_missing, recovered}.
+
+    A missing record whose file was copied elsewhere and imported first (a
+    move between disks) takes its copy's place (fold_copies): it is then
+    present, not missing, and counted in `folded`.
+    Returns {checked, present, missing, newly_missing, recovered, folded}.
     """
     conditions: list[str] = []
     params: list[object] = []
@@ -47,7 +52,7 @@ def verify_assets(
         params.extend(clause_params)
     if paths is not None:
         if not paths:
-            return {"checked": 0, "present": 0, "missing": 0, "newly_missing": 0, "recovered": 0}
+            return {"checked": 0, "present": 0, "missing": 0, "newly_missing": 0, "recovered": 0, "folded": 0}
         conditions.append(f"canonical_path IN ({','.join('?' * len(paths))})")
         params.extend(paths)
     where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
@@ -57,18 +62,39 @@ def verify_assets(
         params,
     ).fetchall()
 
-    metrics = {"checked": 0, "present": 0, "missing": 0, "newly_missing": 0, "recovered": 0}
+    metrics = {"checked": 0, "present": 0, "missing": 0, "newly_missing": 0, "recovered": 0, "folded": 0}
+    missing: list[str] = []
+    was_missing: set[str] = set()
     for row in rows:
         metrics["checked"] += 1
         present = os.path.exists(str(row["canonical_path"]))
         flag = 1 if present else 0
         metrics["present" if present else "missing"] += 1
+        if not present:
+            missing.append(str(row["asset_id"]))
+            if not int(row["exists_on_disk"]):
+                was_missing.add(str(row["asset_id"]))
         if flag != int(row["exists_on_disk"]):
             connection.execute(
                 "UPDATE assets SET exists_on_disk = ?, updated_at = CURRENT_TIMESTAMP WHERE asset_id = ?",
                 (flag, str(row["asset_id"])),
             )
             metrics["recovered" if present else "newly_missing"] += 1
+
+    if missing:
+        folded = fold_copies(connection, catalog_root or _catalog_root(connection), missing)
+        metrics["folded"] = len(folded)
+        checked_missing = set(missing)
+        for asset_id in folded:
+            # A pair's other half may be folded along without having been checked here.
+            if asset_id not in checked_missing:
+                continue
+            metrics["missing"] -= 1
+            metrics["present"] += 1
+            if asset_id in was_missing:
+                metrics["recovered"] += 1
+            else:
+                metrics["newly_missing"] -= 1
 
     if commit:
         connection.commit()
@@ -222,6 +248,187 @@ def claim_moved_original(
     return asset_id if outcome["status"] == "relinked" else None
 
 
+def fold_copies(connection: sqlite3.Connection, catalog_root: Path, asset_ids: list[str]) -> list[str]:
+    """claim_moved_original from the other side (#504). A move between disks
+    is a copy, then a delete: when the copy arrives first, the original is
+    still there, so the copy is imported as a photo of its own; then the
+    original goes and its record (rating, tags, collections) is left missing
+    beside a bare new one. Here such a missing record takes its copy's place:
+    it is relinked to the copy's file, and the copy's record goes.
+
+    Only a sure match is folded: the record's file is gone; one other record
+    of the same type and content is present, imported after it (a copy that
+    was there first is a copy kept on purpose), and the user made nothing on
+    it (_user_made) that nothing but itself depends on (_held_elsewhere). A
+    photo's paired RAW is looked at with it, since the two can go in different
+    batches. Returns the ids of the records that took their copy's place.
+    Does not commit."""
+    from ..metadata import quick_fingerprint
+    from .raw_pairs import pair_asset
+
+    # Only a record whose content another record has can have a copy: one
+    # query each 500 for those, so a drive's worth of missing photos (an
+    # unplugged disk on Verify Files) costs next to nothing.
+    asked = list(dict.fromkeys(asset_ids))
+    ids: list[str] = []
+    for start in range(0, len(asked), 500):
+        chunk = asked[start:start + 500]
+        ids += [
+            str(row[0])
+            for row in connection.execute(
+                f"SELECT asset_id FROM assets AS a WHERE asset_id IN ({','.join('?' * len(chunk))}) AND EXISTS ("
+                "SELECT 1 FROM assets AS b WHERE b.fingerprint = a.fingerprint AND b.asset_type = a.asset_type"
+                " AND b.asset_id != a.asset_id)",
+                chunk,
+            )
+        ]
+    seen = set(ids)
+    for asset_id in list(ids):
+        for row in connection.execute(
+            "SELECT image_asset_id, raw_asset_id FROM raw_pairs WHERE image_asset_id = ? OR raw_asset_id = ?",
+            (asset_id, asset_id),
+        ):
+            partner = str(row["raw_asset_id"] if str(row["image_asset_id"]) == asset_id else row["image_asset_id"])
+            if partner not in seen:
+                seen.add(partner)
+                ids.append(partner)
+
+    plan: dict[str, str] = {}  # original → its copy
+    for asset_id in ids:
+        copy = _copy_imported_first(connection, asset_id)
+        if copy is not None:
+            plan[asset_id] = copy
+    # Leaving one out can leave another's copy depended on: until nothing changes.
+    while True:
+        copies = set(plan.values())
+        kept = {
+            original: copy
+            for original, copy in plan.items()
+            if not _user_made(connection, copy) and not _held_elsewhere(connection, original, copy, copies)
+        }
+        if len(kept) == len(plan):
+            break
+        plan = kept
+
+    folded: list[str] = []
+    for original, copy in plan.items():
+        path = str(connection.execute("SELECT canonical_path FROM assets WHERE asset_id = ?", (copy,)).fetchone()[0])
+        expected = str(connection.execute("SELECT fingerprint FROM assets WHERE asset_id = ?", (original,)).fetchone()[0])
+        try:
+            if quick_fingerprint(Path(path), mode="head-tail") != expected:
+                continue  # the copy changed since it was imported
+        except OSError:
+            continue
+        connection.execute("SAVEPOINT fold_copy")
+        try:
+            delete_image_asset_from_catalog(connection, catalog_root, copy, commit=False)
+            # The copy's record went to give its file to the original: no tombstone.
+            connection.execute("DELETE FROM deleted_files WHERE path = ?", (path,))
+            if relink_asset(connection, original, Path(path), commit=False)["status"] != "relinked":
+                raise LookupError(path)
+            # The copy's pair was undone with it: the original takes it over.
+            pair_asset(connection, original)
+        except (LookupError, ValueError, sqlite3.Error):
+            connection.execute("ROLLBACK TO fold_copy")
+            connection.execute("RELEASE fold_copy")
+            continue
+        connection.execute("RELEASE fold_copy")
+        folded.append(original)
+    return folded
+
+
+def _copy_imported_first(connection: sqlite3.Connection, asset_id: str) -> str | None:
+    """The one present record with this gone record's type and content,
+    imported after it, or None."""
+    row = connection.execute(
+        "SELECT asset_type, fingerprint, canonical_path, created_at FROM assets WHERE asset_id = ?", (asset_id,)
+    ).fetchone()
+    if row is None or os.path.exists(str(row["canonical_path"])):
+        return None
+    others = connection.execute(
+        "SELECT asset_id, canonical_path, created_at FROM assets WHERE fingerprint = ? AND asset_type = ? AND asset_id != ? LIMIT ?",
+        (row["fingerprint"], row["asset_type"], asset_id, CLAIM_MAX_COPIES + 1),
+    ).fetchall()
+    if len(others) > CLAIM_MAX_COPIES:
+        return None
+    present = [other for other in others if os.path.exists(str(other["canonical_path"]))]
+    if len(present) != 1 or not str(present[0]["created_at"]) > str(row["created_at"]):
+        return None
+    copy = present[0]
+    # Other gone records of the same content could be its original as well:
+    # the one with the copy's file name is, as an import claims; else none.
+    gone = [other for other in others if other is not copy]
+    if gone:
+        name = os.path.basename(str(copy["canonical_path"])).lower()
+        if os.path.basename(str(row["canonical_path"])).lower() != name:
+            return None
+        if any(os.path.basename(str(other["canonical_path"])).lower() == name for other in gone):
+            return None
+    return str(copy["asset_id"])
+
+
+# Something the user made on a record: a rating or flag set in the app (a
+# rating the file itself carries is the original's too), a description, a
+# tag, a collection, a place put on the map.
+_USER_MADE_SQL = """
+    SELECT 1 FROM assets
+    WHERE asset_id = :id AND (
+        app_rating IS NOT json_extract(metadata_json, '$.rating')
+        OR COALESCE(app_flag, 0) != 0
+        OR user_description IS NOT NULL
+        OR EXISTS (SELECT 1 FROM asset_tags WHERE asset_id = :id AND source = 'user')
+        OR EXISTS (SELECT 1 FROM collection_items WHERE asset_id = :id)
+        OR EXISTS (SELECT 1 FROM asset_locations WHERE asset_id = :id AND source = 'manual')
+    )
+"""
+
+
+def _user_made(connection: sqlite3.Connection, asset_id: str) -> bool:
+    return connection.execute(_USER_MADE_SQL, {"id": asset_id}).fetchone() is not None
+
+
+def _held_elsewhere(connection: sqlite3.Connection, original: str, copy: str, copies: set[str]) -> bool:
+    """Whether a record other than the copies being folded depends on this
+    copy, so removing it would take something from that record: a photo
+    that found its RAW source in it, an edit or collage made from it, a match
+    the user confirmed or turned down, or a pair the original can't take over
+    (it has one of its own)."""
+    def outside(asset_id: object) -> bool:
+        return str(asset_id) != copy and str(asset_id) not in copies
+
+    for row in connection.execute(
+        "SELECT image_asset_id FROM image_lookup_registry WHERE raw_asset_id = ?", (copy,)
+    ):
+        if outside(row["image_asset_id"]):
+            return True
+    for row in connection.execute(
+        "SELECT parent_asset_id, child_asset_id, relation_type, confirmed_by FROM asset_links "
+        "WHERE parent_asset_id = ? OR child_asset_id = ?",
+        (copy, copy),
+    ):
+        if str(row["parent_asset_id"]) == copy:
+            if outside(row["child_asset_id"]):
+                return True
+        # Its own match to a RAW, made on import, goes with it; one the user
+        # confirmed or turned down, or its use in a collage, does not.
+        elif not (row["relation_type"] == "source_of" and row["confirmed_by"] == "system"):
+            return True
+    for row in connection.execute("SELECT asset_id FROM resource_set_items WHERE parent_asset_id = ?", (copy,)):
+        if outside(row["asset_id"]):
+            return True
+    pair = connection.execute(
+        "SELECT image_asset_id, raw_asset_id FROM raw_pairs WHERE image_asset_id = ? OR raw_asset_id = ?",
+        (copy, copy),
+    ).fetchone()
+    if pair is not None:
+        partner = pair["raw_asset_id"] if str(pair["image_asset_id"]) == copy else pair["image_asset_id"]
+        if outside(partner) and connection.execute(
+            "SELECT 1 FROM raw_pairs WHERE image_asset_id = ? OR raw_asset_id = ?", (original, original)
+        ).fetchone() is not None:
+            return True
+    return False
+
+
 def _with_paired_raws(connection: sqlite3.Connection, asset_ids: list[str]) -> list[str]:
     """The ids, each photo followed by the RAW paired with it. The gallery
     shows a pair as its photo, so a view's ids leave the RAW out; its original
@@ -344,6 +551,15 @@ def relink_assets_from_folder(
     if commit:
         connection.commit()
     return {**counts, "items": items}
+
+
+def _catalog_root(connection: sqlite3.Connection) -> Path:
+    """The catalog folder (where its previews are), as the catalog records
+    it, else the database's own folder."""
+    row = connection.execute("SELECT catalog_path FROM catalog_info WHERE catalog_id = 1").fetchone()
+    if row is not None and row[0]:
+        return Path(str(row[0]))
+    return Path(str(connection.execute("PRAGMA database_list").fetchone()[2])).parent
 
 
 def _record_tombstone(connection: sqlite3.Connection, paths: list[str]) -> None:
