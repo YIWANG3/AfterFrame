@@ -1,8 +1,9 @@
-// Copy Files To… / Move Files To… on a collection (electron/fileTransfer.js):
-// the main process asks for the folder and copies or moves the originals of
-// the collection's photos there, a paired RAW with its photo. A toast says
-// how far it got, then what happened. After a move the records point at the
-// new paths, so the gallery and the folders on disk are asked again.
+// Copy Files To… / Move Files To… on a collection or on the photos selected
+// in the gallery (electron/fileTransfer.js): the main process asks for the
+// folder and copies or moves the originals of the photos there, a paired RAW
+// with its photo. A toast says how far it got, then what happened. After a
+// move the records point at the new paths, so the gallery and the folders on
+// disk are asked again.
 
 import { useRef } from "react";
 import { useTranslation } from "react-i18next";
@@ -31,9 +32,10 @@ export function transferSummary(result, t) {
 export default function useCollectionTransfer({ pushToast, updateToast, dismissToast, onMoved }) {
   const { t } = useTranslation("app");
   const busyRef = useRef(false);
-  const available = api.has("transferCollectionFiles");
+  const available = api.has("transferFiles");
 
-  async function transfer(collectionId, mode) {
+  // `target`: {collectionId} or {assetIds}.
+  async function run(target, mode) {
     if (busyRef.current) {
       pushToast?.({ title: t("transfer.busy"), ttl: 4000 });
       return;
@@ -48,7 +50,7 @@ export default function useCollectionTransfer({ pushToast, updateToast, dismissT
       else updateToast?.(toastId, { message });
     });
     try {
-      const result = await api.transferCollectionFiles({ collectionId, mode });
+      const result = await api.transferFiles({ ...target, mode });
       if (!result || result.status === "cancelled") return;
       if (result.status === "empty") {
         pushToast?.({ title: t("transfer.empty"), ttl: 4000 });
@@ -70,5 +72,9 @@ export default function useCollectionTransfer({ pushToast, updateToast, dismissT
     }
   }
 
-  return { available, transfer };
+  return {
+    available,
+    transfer: (collectionId, mode) => run({ collectionId }, mode),
+    transferAssets: (assetIds, mode) => run({ assetIds }, mode),
+  };
 }

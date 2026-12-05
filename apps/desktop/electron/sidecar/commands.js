@@ -228,9 +228,16 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
       return callJson(["raw-pair-files", ...ids.flatMap((id) => ["--asset-id", String(id)])]);
     },
 
-    // Copy Files To… / Move Files To… (../fileTransfer.js, db/transfer.py).
+    // Copy Files To… / Move Files To… (../fileTransfer.js, db/transfer.py):
+    // the files of a collection's photos, or of the photos selected.
     collectionFiles(collectionId) {
       return callJson(["collection-files", "--collection-id", String(collectionId)]);
+    },
+
+    assetFiles(assetIds) {
+      const ids = [...new Set((assetIds || []).filter(Boolean))];
+      if (!ids.length) return Promise.resolve([]);
+      return callJson(["asset-files", ...ids.flatMap((id) => ["--asset-id", String(id)])]);
     },
 
     relinkMoved(moves) {

@@ -498,10 +498,12 @@ def build_parser() -> argparse.ArgumentParser:
     relink_asset_p.add_argument("--force", action="store_true",
                                 help="Relink even if the new file's fingerprint differs from the original")
 
-    # Copy Files To… / Move Files To… on a collection (db/transfer.py): the
-    # files to copy or move, and the records following a move.
+    # Copy Files To… / Move Files To… on a collection or a selection
+    # (db/transfer.py): the files to copy or move, and the records following a move.
     col_files_p = subparsers.add_parser("collection-files", parents=[common])
     col_files_p.add_argument("--collection-id", required=True)
+    asset_files_p = subparsers.add_parser("asset-files", parents=[common])
+    asset_files_p.add_argument("--asset-id", action="append", required=True)
     relink_moved_p = subparsers.add_parser("relink-moved", parents=[common])
     relink_moved_p.add_argument("--moves-json", required=True, help="JSON array of {asset_id, new_path}")
 
@@ -2107,6 +2109,12 @@ def _cmd_collection_files(args, connection, catalog, parser):
     return 0
 
 
+def _cmd_asset_files(args, connection, catalog, parser):
+    from .db.transfer import asset_files
+    print(json.dumps(asset_files(connection, args.asset_id), ensure_ascii=False))
+    return 0
+
+
 def _cmd_relink_moved(args, connection, catalog, parser):
     from .db.transfer import relink_moved
     moves = json.loads(args.moves_json)
@@ -2432,6 +2440,7 @@ COMMAND_HANDLERS = {
     "relink-asset": _cmd_relink_asset,
     "relink-from-folder": _cmd_relink_from_folder,
     "collection-files": _cmd_collection_files,
+    "asset-files": _cmd_asset_files,
     "relink-moved": _cmd_relink_moved,
     "list-folders": _cmd_list_folders,
     "locate-folder": _cmd_locate_folder,

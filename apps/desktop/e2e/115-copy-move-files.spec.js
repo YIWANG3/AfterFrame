@@ -1,6 +1,7 @@
-// Copy Files To… / Move Files To… on a collection (electron/fileTransfer.js,
-// db/transfer.py): the right-click menu of a collection in the sidebar puts
-// the files of its photos in a folder on disk, a paired RAW with its photo.
+// Copy Files To… / Move Files To… (electron/fileTransfer.js, db/transfer.py):
+// the right-click menu of a collection in the sidebar, and of the photos
+// selected in the gallery (#502), puts the files of those photos in a folder
+// on disk, a paired RAW with its photo.
 // Copy leaves the originals and the library as they are, and a name already
 // taken gets a number instead of being overwritten. Move takes the files
 // there and the records follow: same photo, same rating, same collection,
@@ -53,6 +54,14 @@ test.describe("copy and move a collection's files", () => {
     const menu = w().getByTestId("sidebar-folder-menu");
     await expect(menu).toBeVisible();
     await menu.locator(`[data-menu-item='${key}']`).click();
+  }
+
+  const card = (id) => w().locator(`[data-gallery-item='true'][data-asset-id='${id}']`);
+
+  // The gallery's right-click menu on this photo, then one of its items.
+  async function fromGalleryMenu(id, label) {
+    await card(id).click({ button: "right" });
+    await w().getByRole("button", { name: label, exact: true }).click();
   }
 
   const detail = (id) => w().evaluate((assetId) => window.mediaWorkspace.getAssetDetailById(assetId), id);
@@ -136,6 +145,78 @@ test.describe("copy and move a collection's files", () => {
 
     // The gallery shows the moved photo from its new place.
     await w().locator(`[data-collection-id='${collectionId}']`).click();
-    await expect(w().locator(`[data-gallery-item='true'][data-asset-id='${photoId}']`)).toBeVisible({ timeout: 15_000 });
+    await expect(card(photoId)).toBeVisible({ timeout: 15_000 });
+  });
+
+  test("Copy Files To… on the photos selected in the gallery copies them, a pair's RAW too", async () => {
+    const archive = path.join(root, "Archive");
+    const out = path.join(root, "Selected");
+    await expect(card(soloId)).toBeVisible({ timeout: 15_000 });
+    await card(photoId).click();
+    await card(soloId).click({ modifiers: ["ControlOrMeta"] });
+    await pickFolder(out);
+    await fromGalleryMenu(soloId, "Copy Files To…");
+    await expect(toasts().filter({ hasText: "Copied 2 photos to “Selected”" })).toBeVisible({ timeout: 30_000 });
+    expect(listing(out)).toEqual(["DSC_0001.JPG", "DSC_0001.dng", "solo.jpg"]);
+    // The originals and their records stay where they were.
+    expect(listing(archive)).toEqual(["DSC_0001.JPG", "DSC_0001.dng", "solo.jpg"]);
+    expect((await detail(soloId)).image_path).toBe(path.join(archive, "solo.jpg"));
+  });
+
+  test("Move Files To… on one selected photo moves only it, and the photo follows its file", async () => {
+    const archive = path.join(root, "Archive");
+    const out = path.join(root, "Solo");
+    await card(soloId).click(); // the selection is this photo alone
+    await pickFolder(out);
+    await fromGalleryMenu(soloId, "Move Files To…");
+    await expect(toasts().filter({ hasText: "Moved 1 photo to “Solo”" })).toBeVisible({ timeout: 30_000 });
+    expect(listing(out)).toEqual(["solo.jpg"]);
+    expect(listing(archive)).toEqual(["DSC_0001.JPG", "DSC_0001.dng"]);
+
+    // Same photo at the new path: its rating and collection kept, nothing missing.
+    const solo = await detail(soloId);
+    expect(solo.image_path).toBe(path.join(out, "solo.jpg"));
+    expect(solo.app_rating).toBe(4);
+    expect(solo.exists_on_disk).toBeTruthy();
+    const members = await w().evaluate((id) => window.mediaWorkspace.browseCollection(id, { limit: 50 }), collectionId);
+    expect(members.map((row) => row.asset_id).sort()).toEqual([photoId, soloId].sort());
+    const missing = await w().evaluate(() => window.mediaWorkspace.browseImages({ status: "missing", limit: 50 }));
+    expect(missing.filter((row) => String(row.image_path || "").startsWith(root))).toEqual([]);
+    // The card follows without a reload.
+    await expect(card(soloId)).toHaveAttribute("data-image-path", path.join(out, "solo.jpg"), { timeout: 15_000 });
+  });
+
+  // The two items made the menu taller: in a small window its last items sit
+  // near the bottom, and a submenu opening there went past the window's edge
+  // (Windows CI's 1024×720 window, 80-nested-folders). A submenu stays inside.
+  test("in a small window a submenu stays inside it, every entry reachable", async () => {
+    const names = Array.from({ length: 12 }, (_, i) => `Shelf ${String(i + 1).padStart(2, "0")}`);
+    await w().evaluate(async (list) => {
+      for (const name of list) await window.mediaWorkspace.createCollection(name, "manual");
+    }, names);
+    // As small as the window goes: its minimum size holds it there.
+    await ctx.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(800, 500));
+    await w().reload();
+    await expect(galleryCards(w()).first()).toBeVisible({ timeout: 15_000 });
+    await w().locator(`[data-collection-id='${collectionId}']`).click();
+    await expect(card(soloId)).toBeVisible({ timeout: 15_000 });
+
+    // Near the photo's right and bottom edges: the menu opens to the left
+    // and is pushed up, its last items low in the window.
+    const box = await card(soloId).boundingBox();
+    await card(soloId).click({ button: "right", position: { x: box.width - 6, y: box.height - 6 } });
+    await w().getByRole("button", { name: "Add to Collection", exact: true }).hover();
+    const submenu = w().locator("[data-submenu='true']");
+    await expect(submenu).toBeVisible();
+    const view = await w().evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+    const sub = await submenu.boundingBox();
+    expect(sub.y).toBeGreaterThanOrEqual(0);
+    expect(sub.y + sub.height).toBeLessThanOrEqual(view.height);
+    expect(sub.x).toBeGreaterThanOrEqual(0);
+    expect(sub.x + sub.width).toBeLessThanOrEqual(view.width);
+
+    await submenu.getByRole("button", { name: "Shelf 12", exact: true }).click();
+    const shelf = await w().evaluate(async () => (await window.mediaWorkspace.listCollections()).find((c) => c.name === "Shelf 12").collection_id);
+    await expect.poll(() => w().evaluate((id) => window.mediaWorkspace.browseCollection(id, { limit: 10 }).then((rows) => rows.map((row) => row.asset_id)), shelf)).toEqual([soloId]);
   });
 });

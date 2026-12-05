@@ -123,8 +123,9 @@ export default function App() {
   // Folders on disk: the tree the sidebar mirrors, asked again whenever the
   // library's counts change (an import, a relink, a removal).
   const diskFolders = useDiskFolders({ workspaceRef, pushToast, refreshKey: workspace.summary });
-  // Copy Files To… / Move Files To… on a collection. A move changes paths,
-  // not counts, so the gallery and the folders on disk are asked again here.
+  // Copy Files To… / Move Files To… on a collection or the photos selected. A
+  // move changes paths, not counts, so the gallery and the folders on disk
+  // are asked again here.
   const collectionTransfer = useCollectionTransfer({
     pushToast, updateToast, dismissToast,
     onMoved: async () => {
@@ -133,6 +134,7 @@ export default function App() {
     },
   });
   const transferCollection = collectionTransfer.available ? collectionTransfer.transfer : undefined;
+  const transferAssets = collectionTransfer.available ? collectionTransfer.transferAssets : undefined;
   const managerCounts = {
     smart: (workspace.collections || []).filter((c) => c.kind === "smart").length,
     collections: (workspace.collections || []).filter((c) => c.kind === "manual").length,
@@ -1928,6 +1930,7 @@ export default function App() {
                   onCopy={copyAssets}
                   onCopyPath={(ids) => copyAssetField(ids, "path")}
                   onCopyName={(ids) => copyAssetField(ids, "name")}
+                  onTransferFiles={transferAssets}
                   onReveal={showInFinder}
                   onRefreshFromDisk={refreshAssetsFromDisk}
                   onEnsureThumbnails={ensureThumbnails}

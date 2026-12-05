@@ -100,16 +100,18 @@ function register({ ipcMain, shell, dialog, BrowserWindow, platform, nativeBin, 
     return outcome;
   }));
 
-  // Copy Files To… / Move Files To… on a collection (../fileTransfer.js):
+  // Copy Files To… / Move Files To… (../fileTransfer.js) on a collection
+  // (`collectionId`) or on the photos selected in the gallery (`assetIds`):
   // asks for the folder unless `folder` says, then copies or moves the files
-  // of its photos there, telling the window how far it got. Returns the
+  // of those photos there, telling the window how far it got. Returns the
   // counts, {status:"cancelled"}, {status:"empty"} (nothing to take) or
   // {status:"inside_catalog"} (a folder inside the library).
-  ipcMain.handle("workspace:transfer-collection-files", withCatalog(getCatalogState, null, async (event, options) => {
+  ipcMain.handle("workspace:transfer-files", withCatalog(getCatalogState, null, async (event, options) => {
     const opts = options || {};
     const mode = opts.mode === "move" ? "move" : "copy";
-    if (!opts.collectionId) return null;
-    const entries = await commands.collectionFiles(opts.collectionId);
+    const assetIds = Array.isArray(opts.assetIds) ? opts.assetIds.filter(Boolean) : [];
+    if (!opts.collectionId && !assetIds.length) return null;
+    const entries = opts.collectionId ? await commands.collectionFiles(opts.collectionId) : await commands.assetFiles(assetIds);
     if (!entries?.length) return { status: "empty" };
     let folder = opts.folder;
     if (!folder) {
