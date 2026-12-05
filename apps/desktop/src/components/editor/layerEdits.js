@@ -72,13 +72,3 @@ export function removeLayers(stored, ids) {
   const left = stored.filter(({ id }) => !gone.has(id));
   return left.length === stored.length ? stored : left;
 }
-
-/** In the order of `ids`, in the places those have. A layer that is not among them keeps
- *  its own; an id that is of none any more is passed over. */
-export function orderLayers(stored, ids) {
-  const layers = byId(stored);
-  const left = ids.filter((id) => layers.has(id));
-  const named = new Set(left);
-  const next = stored.map((layer) => (named.has(layer.id) ? layers.get(left.shift()) : layer));
-  return next.every((layer, i) => layer === stored[i]) ? stored : next;
-}

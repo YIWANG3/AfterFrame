@@ -2,7 +2,7 @@
 // scrub-to-adjust number cells, segmented groups, link toggles, the preset
 // chip and the alignment bar.
 
-import { useRef, useState } from "react";
+import { Children, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AlignHorizontalJustifyStart, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd,
@@ -18,10 +18,12 @@ import {
   distributeH, distributeV,
 } from "../textAlign";
 
+// A section with nothing under its heading (the text tool's Add) is the heading alone.
 export function Section({ label, action, right, children }) {
+  const empty = Children.toArray(children).length === 0;
   return (
     <div className="border-b border-border/60 px-4 py-3" data-editor-section={label}>
-      <div className="mb-2 flex items-center justify-between">
+      <div className={`${empty ? "" : "mb-2 "}flex items-center justify-between`}>
         <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{label}</span>
         {action || right || null}
       </div>
@@ -207,7 +209,7 @@ export function AlignBar({ layers, onPatch }) {
   const sep = "mx-0.5 h-3.5 w-px bg-border/60";
 
   return (
-    <div className="mt-2 flex items-center gap-0.5 rounded bg-app p-1">
+    <div className="flex items-center gap-0.5 rounded bg-app p-1">
       <button type="button" className={abtn} title={t("text.align.left")} onClick={() => apply(alignLeft)}><AlignHorizontalJustifyStart className="h-3.5 w-3.5" /></button>
       <button type="button" className={abtn} title={t("text.align.centerH")} onClick={() => apply(alignCenterH)}><AlignHorizontalJustifyCenter className="h-3.5 w-3.5" /></button>
       <button type="button" className={abtn} title={t("text.align.right")} onClick={() => apply(alignRight)}><AlignHorizontalJustifyEnd className="h-3.5 w-3.5" /></button>

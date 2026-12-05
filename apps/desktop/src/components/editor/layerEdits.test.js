@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createEditHistory } from "./doc/editHistory";
 import { layersFromDisplay, layersToDisplay } from "./imageMath";
-import { addLayers, moveLayers, orderLayers, patchLayers, removeLayers } from "./layerEdits";
+import { addLayers, moveLayers, patchLayers, removeLayers } from "./layerEdits";
 import { BASE_STATE } from "./state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "./textState";
 
@@ -155,28 +155,6 @@ describe("removed layers", () => {
     expect(removeLayers(STORED, ["s", "gone"])).toEqual([TEXT, WASH]);
     expect(removeLayers(STORED, new Set(["t", "o"]))[0]).toBe(STICKER);
     expect(removeLayers(STORED, ["gone"])).toBe(STORED);
-  });
-});
-
-describe("an order", () => {
-  const of = (...ids) => ids.map((id) => ({ id }));
-  const order = (stored, ids) => idsOf(orderLayers(of(...stored), ids));
-
-  // A tool lists its own layers, which another's can be in between.
-  it("is of the layers that are named, in the places they had", () => {
-    expect(order(["a", "b", "c"], ["c", "a", "b"])).toEqual(["c", "a", "b"]);
-    expect(order(["a", "f1", "b", "f2", "c"], ["c", "a", "b"])).toEqual(["c", "f1", "a", "f2", "b"]);
-  });
-
-  it("leaves one that came meanwhile where it is, and passes over one that is gone", () => {
-    expect(order(["a", "b", "new"], ["b", "a"])).toEqual(["b", "a", "new"]);
-    expect(order(["new", "a", "b"], ["b", "gone", "a"])).toEqual(["new", "b", "a"]);
-  });
-
-  it("there is already is the same array", () => {
-    const stored = of("a", "b", "c");
-    for (const ids of [["a", "b", "c"], ["a", "c"], ["b"], ["gone"], []]) expect(orderLayers(stored, ids)).toBe(stored);
-    expect(orderLayers(stored, ["b", "a"])[2]).toBe(stored[2]);
   });
 });
 

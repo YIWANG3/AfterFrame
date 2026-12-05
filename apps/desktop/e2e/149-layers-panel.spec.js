@@ -37,8 +37,7 @@ const call = (name, ...args) => window().evaluate(([n, a]) => window.__afterfram
 const state = () => call("getState");
 const viewport = () => window().locator("[data-editor-viewport='true']");
 
-// The panel and its rows: only its own, the Text and Frame tools list some of them too
-// until they no longer do.
+// The panel and its rows.
 const panel = () => window().getByTestId("layers-panel");
 const rowOf = (id) => panel().locator(`[data-layer-row="${id}"]`);
 const rowIds = () => panel().locator("[data-layer-row]").evaluateAll((els) => els.map((el) => el.dataset.layerId));
@@ -347,6 +346,11 @@ test("a template is a row, closed; open, its elements, which can't be dragged; o
   await expect(rowOf(modelId)).toBeInViewport();
   await expect(rowOf(modelId)).toHaveAttribute("aria-selected", "true");
   expect((await rendered()).historyIndex, "a click is no edit").toBe(before.historyIndex);
+
+  // The Text tool says nothing of what is in the margin any more: the panel lists it.
+  await call("setTool", "text");
+  await expect.poll(async () => (await state()).tool).toBe("text");
+  await expect(window().locator("[data-frame-layers-hint]")).toHaveCount(0);
 });
 
 test("the wheel over the rows scrolls them, and moves nothing of the photo", async () => {

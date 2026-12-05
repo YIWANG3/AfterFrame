@@ -79,7 +79,7 @@
   },
   "text": {
     "presets": "Presets",
-    "layers": "Layers",
+    "add": "Add",
     "addOverlayLayer": "Add overlay layer",
     "overlayLayer": "Overlay",
     "overlaySettings": "Overlay fill",
@@ -92,7 +92,6 @@
       "right": "From right"
     },
     "addTextLayer": "Add text layer",
-    "deleteLayer": "Delete layer",
     "content": "Content",
     "enterText": "Enter text…",
     "font": "Font",
@@ -287,10 +286,6 @@
     "info": "Photo info",
     "freeText": "Text",
     "newText": "Text",
-    "layers": "In the frame",
-    "layersEmpty": "Nothing in the frame yet: pick a template, or add from above.",
-    "inFrameTool_one": "{{count}} item in the margin, in the Frame tool",
-    "inFrameTool_other": "{{count}} items in the margin, in the Frame tool",
     "placeCameraLogo": "Put in the frame",
     "logoDefault": "Default",
     "logoNone": "None",

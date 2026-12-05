@@ -25,7 +25,6 @@ import { LOCKED_HINT_KEY } from "../DesktopOnly";
 import { Section, IconBtn, FieldCell, SegGroup, PairedFields, PresetPreview, AlignBar } from "./text/controls";
 import FontSelect, { WeightSelect } from "./text/FontSelect";
 import { PaintRow, StrokeFieldRow, ShadowFieldRow } from "./text/PaintRow";
-import LayerList from "./text/LayerList";
 import OverlayLayerInspector from "./text/OverlayLayerInspector";
 import StickerLayerInspector from "./text/StickerLayerInspector";
 import GlowSection from "./text/GlowSection";
@@ -62,21 +61,17 @@ export default function TextPanel({
   // A new text, which the editor finds the place of and selects; the rest go where they say.
   onAddText,
   onAdd,
-  onOrder,
   onSelectionChange,
   onReset,
   onUndo,
   onRedo,
   canUndo = false,
   canRedo = false,
-  onDeleteLayer,
   // Scene depth (single ML inference per image)
   hasSceneDepth = false,
   // Whether a layer, by id, is on the photo: one on the artboard around it goes behind
-  // nothing, so it has no depth to set. And whether one on the artboard is the user's own
-  // (the rest is the template's, which keeps its order).
+  // nothing, so it has no depth to set.
   isAttached = () => true,
-  isPlaced = () => false,
   depthGenerating = false,
   depthError = null,
   onComputeDepth,
@@ -139,13 +134,9 @@ export default function TextPanel({
 }) {
   const { t } = useTranslation("editor");
   const frameMode = mode === "frame";
-  // Each tool lists where it adds: the Text tool what is on the photo, the Frame tool
-  // what is on the artboard around it (the template's and the user's own). The Text tool
-  // says how many the Frame tool lists.
+  // What each tool adds to: the Text tool what is on the photo, the Frame tool what is on
+  // the artboard around it. Its top text is what the inspector shows when nothing is selected.
   const ownLayers = layers.filter((l) => isAttached(l.id) !== frameMode);
-  const frameCount = layers.length - ownLayers.length;
-  // What a row can be dragged among: the user's own, not a template's.
-  const canOrder = frameMode ? isPlaced : isAttached;
   const selected = layers.filter((l) => selectedIds.has(l.id));
   const selectedText = selected.filter(isTextLayer);
   const current = selected.length === 1 ? selected[0] : null;
@@ -249,16 +240,6 @@ export default function TextPanel({
     onAdd([nl]);
     onSelectionChange(new Set([nl.id]));
     setPickerSource(null);
-  };
-
-  const selectLayer = (id, e) => {
-    if (e.shiftKey) {
-      const next = new Set(selectedIds);
-      next.has(id) ? next.delete(id) : next.add(id);
-      onSelectionChange(next);
-    } else {
-      onSelectionChange(new Set([id]));
-    }
   };
 
   return (
@@ -392,17 +373,6 @@ export default function TextPanel({
                 </div>
               )}
             </Section>
-            <Section label={t("frame.layers")}>
-              {ownLayers.length === 0 && <div className="text-[10.5px] leading-snug text-muted2">{t("frame.layersEmpty")}</div>}
-              <LayerList
-                layers={ownLayers}
-                selectedIds={selectedIds}
-                onSelect={selectLayer}
-                onOrder={onOrder}
-                canOrder={canOrder}
-                onDelete={onDeleteLayer}
-              />
-            </Section>
           </>
         )}
 
@@ -516,9 +486,9 @@ export default function TextPanel({
           </div>
         </Section>}
 
-        {/* Layers written on the photo — overlay + text + sticker. The frame's
-            own layers are listed (and added) in the Frame tool. */}
-        {!frameMode && <Section label={t("text.layers")} action={
+        {/* What is written on the photo, added: a wash, handwriting, a sticker, a text. The
+            layers panel lists them; the frame's own are added in the Frame tool. */}
+        {!frameMode && <Section label={t("text.add")} action={
           <div className="flex items-center gap-0.5">
             <IconBtn
               icon={Blend}
@@ -546,18 +516,14 @@ export default function TextPanel({
             ))}
             <IconBtn icon={Type} title={t("text.addTextLayer")} onClick={addLayer} />
           </div>
-        }>
-          <LayerList
-            layers={ownLayers}
-            selectedIds={selectedIds}
-            onSelect={selectLayer}
-            onOrder={onOrder}
-            canOrder={canOrder}
-            onDelete={onDeleteLayer}
-          />
-          {frameCount > 0 && <div className="mt-1.5 text-[10.5px] text-muted2" data-frame-layers-hint="true">{t("frame.inFrameTool", { count: frameCount })}</div>}
-          {selectedText.length >= 2 && <AlignBar layers={selectedText} onPatch={onPatch} />}
-        </Section>}
+        } />}
+
+        {/* Two texts or more selected: the align bar, at the top of the inspector. */}
+        {!frameMode && selectedText.length >= 2 && (
+          <div className="border-b border-border/60 px-4 py-3">
+            <AlignBar layers={selectedText} onPatch={onPatch} />
+          </div>
+        )}
 
         {currentIsSticker && current && (
           <StickerLayerInspector

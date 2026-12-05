@@ -209,15 +209,21 @@ describe("dropOf", () => {
     }
   });
 
-  it("puts nothing between an open instance and its elements", () => {
+  // An element keeps the template's order: none is dragged, and nothing is dropped on one.
+  it("puts nothing between an open instance and its elements, nor among them", () => {
     const rows = [
       ...ROWS.slice(0, 2),
       { ...ROWS[2], expanded: true },
       { id: "E", parentId: "F", draggable: false, hasChildren: false, expanded: false },
+      { id: "E2", parentId: "F", draggable: false, hasChildren: false, expanded: false },
       ...ROWS.slice(3),
     ];
     expect(dropOf(rows, "S", "F", "below")).toBe(null);
     expect(dropOf(rows, "S", "E", "above")).toBe(null);
+    for (const half of ["above", "below"]) {
+      expect(dropOf(rows, "E", "E2", half)).toBe(null);
+      expect(dropOf(rows, "E2", "E", half)).toBe(null);
+    }
     expect(dropOf(rows, "S", "P", "above")).toEqual(BOARD_SF);
   });
 

@@ -79,7 +79,7 @@
   },
   "text": {
     "presets": "预设",
-    "layers": "图层",
+    "add": "添加",
     "addOverlayLayer": "添加蒙层",
     "overlayLayer": "蒙层",
     "overlaySettings": "蒙层填充",
@@ -92,7 +92,6 @@
       "right": "从右侧"
     },
     "addTextLayer": "添加文字图层",
-    "deleteLayer": "删除图层",
     "content": "内容",
     "enterText": "输入文字…",
     "font": "字体",
@@ -287,10 +286,6 @@
     "info": "照片信息",
     "freeText": "文字",
     "newText": "文字",
-    "layers": "边框上的元素",
-    "layersEmpty": "边框里还没有东西。选一个模板，或从上面添加。",
-    "inFrameTool_one": "留白里有 {{count}} 项，在边框工具里",
-    "inFrameTool_other": "留白里有 {{count}} 项，在边框工具里",
     "placeCameraLogo": "放进边框",
     "logoDefault": "默认",
     "logoNone": "无",

@@ -1,6 +1,6 @@
 // Text layers by hand: the on-canvas gestures (drag, resize and rotate
-// handles, inline edit) and the TextPanel controls (layer list, font
-// dropdown, stroke/shadow switches, align bar). 19-editor-layers drives the
+// handles, inline edit), the TextPanel controls (font dropdown, stroke/shadow
+// switches, align bar) and a text's rows in the layers panel. 19-editor-layers drives the
 // stack through the backdoor; TextCanvas's pointer handlers and most of
 // TextPanel had never run under e2e (coverage report B5). A shown layer's x/y
 // are fractions of outputRect (viewport space), the photo or what a crop leaves
@@ -36,6 +36,19 @@ async function pageCentre(id) {
   const box = await ctx.window.locator("[data-editor-viewport='true']").boundingBox();
   const d = s.displayLayers.find((l) => l.id === id);
   return { x: box.x + s.outputRect.x + d.x * s.outputRect.width, y: box.y + s.outputRect.y + d.y * s.outputRect.height, s, box };
+}
+
+// The layers panel open for what is done in its rows, and collapsed again: the rest of
+// the spec runs with it collapsed, as the stage was measured, in one app.
+const panelRow = (id) => ctx.window.locator(`[data-testid="layers-panel"] [data-layer-row="${id}"]`);
+async function withLayersPanel(run) {
+  await ctx.window.evaluate(() => window.__afterframeTest.setLayersPanel(true));
+  try {
+    await expect(ctx.window.locator('[data-testid="layers-panel"] [data-layer-row]').first()).toBeVisible();
+    await run();
+  } finally {
+    await ctx.window.evaluate(() => window.__afterframeTest.setLayersPanel(false));
+  }
 }
 
 async function drag(from, to, steps = 12) {
@@ -138,7 +151,7 @@ test("double-click edits the text inline", async () => {
   await ctx.window.keyboard.type("Edited");
   await ctx.window.keyboard.press("Meta+Enter"); // Escape cancels; Cmd+Enter commits
   await expect.poll(async () => (await layerById(layer.id)).text).toBe("Edited");
-  await expect(ctx.window.locator(`[data-layer-row="${layer.id}"]`)).toContainText("Edited");
+  await withLayersPanel(() => expect(panelRow(layer.id)).toContainText("Edited"));
 });
 
 test("a size scrubbed while the text is being edited inline stays when the edit ends", async () => {
@@ -168,37 +181,40 @@ test("a size scrubbed while the text is being edited inline stays when the edit 
   expect((await layerById(id)).fontSize).toBe(scrubbed);
 });
 
-test("the layer list selects, reorders by drag and deletes", async () => {
+test("a text's rows in the layers panel select, reorder by drag and delete", async () => {
   const first = await ensureLayer();
   const second = await addLayer("Bravo");
-  await ctx.window.locator(`[data-layer-row="${second}"]`).click();
-  await expect.poll(async () => (await state()).selectedIds).toEqual([second]);
-  await ctx.window.locator(`[data-layer-row="${first}"]`).click();
-  await expect.poll(async () => (await state()).selectedIds).toEqual([first]);
+  await withLayersPanel(async () => {
+    await panelRow(second).click();
+    await expect.poll(async () => (await state()).selectedIds).toEqual([second]);
+    await panelRow(first).click();
+    await expect.poll(async () => (await state()).selectedIds).toEqual([first]);
 
-  // HTML5 drag, dispatched by hand: the list decides the insertion side from
-  // the dragover position it saw last (state), so a single synthetic drop
-  // would land before that state exists. The list is displayed in reverse
-  // stack order — dropping on the LOWER half of the row that is displayed
-  // below moves the dragged layer under it in the stack (index 0).
-  const src = ctx.window.locator(`[data-layer-row="${second}"]`);
-  const dst = ctx.window.locator(`[data-layer-row="${first}"]`);
-  const dstBox = await dst.boundingBox();
-  const dt = await ctx.window.evaluateHandle(() => new DataTransfer());
-  await src.dispatchEvent("dragstart", { dataTransfer: dt });
-  for (let i = 0; i < 2; i += 1) {
-    await dst.dispatchEvent("dragover", { dataTransfer: dt, clientX: dstBox.x + 30, clientY: dstBox.y + dstBox.height - 3 });
-    // The drop target's state from this dragover is rendered before the next one.
-    await ctx.window.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
-  }
-  await dst.dispatchEvent("drop", { dataTransfer: dt, clientX: dstBox.x + 30, clientY: dstBox.y + dstBox.height - 3 });
-  await src.dispatchEvent("dragend", { dataTransfer: dt });
-  await expect.poll(async () => (await state()).layers.map((l) => l.id)).toEqual([second, first]);
+    // HTML5 drag, dispatched by hand: the panel decides the insertion side from
+    // the dragover position it saw last (state), so a single synthetic drop
+    // would land before that state exists. The rows are in reverse stack order:
+    // dropping on the LOWER half of the row that is displayed below moves the
+    // dragged layer under it in the stack (index 0).
+    const src = panelRow(second);
+    const dst = panelRow(first);
+    const dstBox = await dst.boundingBox();
+    const dt = await ctx.window.evaluateHandle(() => new DataTransfer());
+    await src.dispatchEvent("dragstart", { dataTransfer: dt });
+    for (let i = 0; i < 2; i += 1) {
+      await dst.dispatchEvent("dragover", { dataTransfer: dt, clientX: dstBox.x + 30, clientY: dstBox.y + dstBox.height - 3 });
+      // The drop target's state from this dragover is rendered before the next one.
+      await ctx.window.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+    }
+    await dst.dispatchEvent("drop", { dataTransfer: dt, clientX: dstBox.x + 30, clientY: dstBox.y + dstBox.height - 3 });
+    await src.dispatchEvent("dragend", { dataTransfer: dt });
+    await expect.poll(async () => (await state()).layers.map((l) => l.id)).toEqual([second, first]);
 
-  const row = ctx.window.locator(`[data-layer-row="${second}"]`);
-  await row.hover();
-  await row.getByTitle("Delete layer", { exact: true }).click();
-  await expect.poll(async () => (await state()).layers.map((l) => l.id)).toEqual([first]);
+    // Its row clicked, and Delete: a row has no delete button of its own.
+    await panelRow(second).click();
+    await expect.poll(async () => (await state()).selectedIds).toEqual([second]);
+    await ctx.window.keyboard.press("Delete");
+    await expect.poll(async () => (await state()).layers.map((l) => l.id)).toEqual([first]);
+  });
 });
 
 test("shift-click builds a multi-selection and the align bar centres it", async () => {

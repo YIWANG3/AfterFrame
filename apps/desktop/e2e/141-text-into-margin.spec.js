@@ -1,5 +1,5 @@
 // A text, a sticker or handwriting on the photo that is dragged wholly into a margin is the
-// artboard's from then on (docs/edit-document.md 13.3 item 8): the Frame tool lists it, it
+// artboard's from then on (docs/edit-document.md 13.3 item 8): it is among the artboard's, it
 // is in front of the subject, Save as template keeps it, and one undo puts it back on the
 // photo. Half over the margin it stays the photo's and is drawn as before, under the
 // template's lines; in the margin it is over them. Whose it is goes by what is drawn of it,
@@ -48,8 +48,6 @@ const viewport = () => window().locator("[data-editor-viewport='true']");
 // A layer as the stage draws it: the wrapper, and what is drawn in it.
 const wrapper = (id) => window().locator(`[data-editor-layer-wrapper="${id}"]`);
 const drawn = (id) => window().locator(`[data-editor-layer-wrapper="${id}"] > div`).first();
-const row = (id) => window().locator(`[data-layer-row="${id}"]`);
-const hint = () => window().locator("[data-frame-layers-hint]");
 const templates = () => window().evaluate(() => window.mediaWorkspace.listFrameTemplates());
 
 // The document's parts: the artboard, the photo on it and what is attached to the photo,
@@ -230,7 +228,7 @@ test("half over the margin a text is the photo's and drawn as before, behind the
   await expect(wrapper("words")).not.toHaveCSS("mask-image", "none");
 });
 
-test("wholly in the margin a text is the artboard's: drawn once at every frame where the pointer has it, listed in the Frame tool, in front, and one undo puts it back", async () => {
+test("wholly in the margin a text is the artboard's: drawn once at every frame where the pointer has it, among the artboard's, in front, and one undo puts it back", async () => {
   await open();
   const screen = await withMargin();
   // A sticker above it, high on the photo and out of the way.
@@ -307,12 +305,8 @@ test("wholly in the margin a text is the artboard's: drawn once at every frame w
   expect(ownIn(doc, "words").occlusion ?? null, "nothing is behind the subject on the artboard").toBeNull();
   await expect(wrapper("words")).toHaveCSS("mask-image", "none");
 
-  // The Text tool lists what is on the photo, and counts it among the Frame tool's.
-  await expect(row("words")).toHaveCount(0);
-  await expect(hint()).toHaveText("1 item in the margin, in the Frame tool");
-  await pickTool("frame");
-  await expect(row("words")).toBeVisible();
-  await pickTool("text");
+  // What is on the artboard, the margin's one item.
+  expect(s.artboardLayers.map(({ id }) => id)).toEqual(["words"]);
 
   await window().keyboard.press("ControlOrMeta+z");
   await expect.poll(async () => (await state()).historyIndex).toBe(before.historyIndex);
@@ -320,8 +314,7 @@ test("wholly in the margin a text is the artboard's: drawn once at every frame w
   expect(await documentNow()).toEqual(was);
   expect(back.attachedLayers).toEqual(["words", "sticker"]);
   expect(isOwnOnBoard(back, "words")).toBe(false);
-  await expect(row("words")).toBeVisible();
-  await expect(hint()).toHaveCount(0);
+  expect(back.artboardLayers, "nothing in the margin").toEqual([]);
   await expect(wrapper("words")).not.toHaveCSS("mask-image", "none");
 });
 
@@ -345,7 +338,7 @@ test("dragged back wholly onto the photo, a text that came off it is the photo's
   expect(isOwnOnBoard(s, "words")).toBe(false);
   expect(attachedIn(await documentNow(), "words")?.occlusion?.z, "as deep as it was").toBe(0.5);
   await expect(wrapper("words")).not.toHaveCSS("mask-image", "none");
-  await expect(row("words")).toBeVisible();
+  expect(s.artboardLayers.map(({ id }) => id)).not.toContain("words");
 
   // Into the margin again, and the margin taken away: pinned to the artboard's bottom, it is
   // over the photo now. Dragged onto its middle it is the photo's again all the same.
@@ -357,7 +350,7 @@ test("dragged back wholly onto the photo, a text that came off it is the photo's
   expect(s.attachedLayers).toEqual(["words"]);
   expect(isOwnOnBoard(s, "words")).toBe(false);
   expect(attachedIn(await documentNow(), "words")?.occlusion?.z, "as deep as it was").toBe(0.5);
-  await expect(row("words")).toBeVisible();
+  expect(s.artboardLayers.map(({ id }) => id)).not.toContain("words");
 });
 
 // The photo's are under the artboard's, the template's lines among them (plan 2 #11): half
@@ -439,19 +432,18 @@ test("where a template has no margins nothing goes off the photo", async () => {
 
 // Off the photo and in no margin: above bar-full, which has none there, all of it past the
 // artboard's top. It stays the photo's, as it always was.
-test("wholly past the artboard's edge a text stays the photo's: listed in the Text tool, not counted in the margin, and one undo puts it back", async () => {
+test("wholly past the artboard's edge a text stays the photo's: not among the artboard's, and one undo puts it back", async () => {
   await open();
   await put([words()]);
   await step(() => call("applyFramePreset", "bar-full"));
   await expect.poll(async () => (await state()).artboardLayers.some(({ kind }) => kind === "element")).toBe(true);
-  // A template put on turns the Frame tool on; the Text tool is the one that lists the text.
+  // A template put on turns the Frame tool on; the text is dragged in the Text tool.
   await pickTool("text");
   const screen = await onScreen();
   expect(Math.abs(screen.photo.y - screen.board.y), "no margin above the photo").toBeLessThan(1);
-  await expect(row("words")).toBeVisible();
-  // The template's lines, which the Frame tool lists.
-  await expect(hint()).toBeVisible();
-  const counted = await hint().textContent();
+  // What is on the artboard: the template's lines.
+  const counted = (await rendered()).artboardLayers.map(({ id }) => id);
+  expect(counted).not.toContain("words");
   const was = await documentNow();
 
   // Straight up, its bottom well above the artboard's top, clear of where the canvas snaps.
@@ -463,8 +455,7 @@ test("wholly past the artboard's edge a text stays the photo's: listed in the Te
   expect(s.attachedLayers).toEqual(["words"]);
   expect(isOwnOnBoard(s, "words")).toBe(false);
   expect(attachedIn(await documentNow(), "words")?.occlusion?.z, "behind the subject still").toBe(0.5);
-  await expect(row("words")).toBeVisible();
-  await expect(hint(), "the margin's count without it").toHaveText(counted);
+  expect(s.artboardLayers.map(({ id }) => id), "what is on the artboard, without it").toEqual(counted);
 
   await window().keyboard.press("ControlOrMeta+z");
   await expect.poll(async () => (await state()).historyIndex).toBe(s.historyIndex - 1);
@@ -474,16 +465,16 @@ test("wholly past the artboard's edge a text stays the photo's: listed in the Te
 
 // Through bar-full's bar and on past the artboard's bottom in one drag: the artboard's while
 // it is in the bar, and the photo's again where it is let go of, as deep as it was.
-test("through the bar and on past the artboard's edge in one drag a text is the photo's at the end: behind the subject, in the Text tool, one step", async () => {
+test("through the bar and on past the artboard's edge in one drag a text is the photo's at the end: behind the subject, one step", async () => {
   await open();
   await put([words()]);
   await step(() => call("applyFramePreset", "bar-full"));
   await expect.poll(async () => (await state()).artboardLayers.some(({ kind }) => kind === "element")).toBe(true);
-  // A template put on turns the Frame tool on; the Text tool is the one that lists the text.
+  // A template put on turns the Frame tool on; the text is dragged in the Text tool.
   await pickTool("text");
   const screen = await onScreen();
-  await expect(hint()).toBeVisible();
-  const counted = await hint().textContent();
+  const counted = (await rendered()).artboardLayers.map(({ id }) => id);
+  expect(counted).not.toContain("words");
   const was = await documentNow();
   const head = await rendered();
   const { height } = await drawn("words").boundingBox();
@@ -511,8 +502,7 @@ test("through the bar and on past the artboard's edge in one drag a text is the 
   expect(isOwnOnBoard(s, "words")).toBe(false);
   expect(attachedIn(await documentNow(), "words")?.occlusion?.z, "as deep as it was").toBe(0.5);
   await expect(wrapper("words")).not.toHaveCSS("mask-image", "none");
-  await expect(row("words")).toBeVisible();
-  await expect(hint(), "the margin's count without it").toHaveText(counted);
+  expect(s.artboardLayers.map(({ id }) => id), "what is on the artboard, without it").toEqual(counted);
 
   await window().keyboard.press("ControlOrMeta+z");
   await expect.poll(async () => (await state()).historyIndex).toBe(head.historyIndex);

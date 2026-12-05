@@ -29,7 +29,7 @@ import {
 } from "./editor/doc/layerCommands";
 import { cameraOf } from "./editor/doc/layout";
 import { FRAME_ID } from "./editor/doc/legacy";
-import { addLayers, moveLayers, orderLayers, patchLayers } from "./editor/layerEdits";
+import { addLayers, moveLayers, patchLayers } from "./editor/layerEdits";
 import { exportSizeOf } from "./editor/layers/exportSize";
 import LayersPanel from "./editor/layers/LayersPanel";
 import { lockedIds as lockedIdsOf } from "./editor/layers/layerTree";
@@ -611,10 +611,8 @@ export default function EditorOverlay({
   const baseView = baseViewFor(view, outputView);
 
   // What of the layers is attached to the photo, by id: the rest is on the artboard
-  // around it, where no depth goes over it. Of that, what the user put there; the rest is
-  // the template's.
+  // around it, where no depth goes over it.
   const attachedIds = useMemo(() => new Set(photoOf(edit.doc).children.map(({ id }) => id)), [edit.doc]);
-  const placedIds = useMemo(() => new Set(placedOf(edit.doc).map(({ id }) => id)), [edit.doc]);
   // What the canvas lets the pointer through: what is locked, and a locked template's elements.
   const lockedLayerIds = useMemo(() => lockedIdsOf(edit.doc, editLayout), [edit.doc, editLayout]);
   // The edge a layer on the artboard is pinned to across, as laid out: what its box grows
@@ -1637,17 +1635,14 @@ export default function EditorOverlay({
                 onPatchCoalesced={coalescePatch}
                 onAddText={addText}
                 onAdd={addShownLayers}
-                onOrder={(ids) => commitLayers((now) => orderLayers(now, ids))}
                 onSelectionChange={setSelectedIds}
                 onReset={tool === "frame" ? clearFramePreset : resetText}
                 onUndo={handleUndo}
                 onRedo={handleRedo}
                 canUndo={historyIndex > 0}
                 canRedo={historyIndex >= 0 && historyIndex < history.length - 1}
-                onDeleteLayer={deleteLayer}
                 hasSceneDepth={!!depthField}
                 isAttached={(id) => attachedIds.has(id)}
-                isPlaced={(id) => placedIds.has(id)}
                 depthGenerating={depthGenerating}
                 depthError={depthError}
                 onComputeDepth={rendition ? handleComputeDepth : null}

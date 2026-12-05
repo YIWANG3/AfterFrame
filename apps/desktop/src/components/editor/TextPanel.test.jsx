@@ -5,20 +5,20 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../testing/hookHost";
 import { photoOf } from "./doc/commands";
 import { createEditHistory } from "./doc/editHistory";
+import { deleteNodes } from "./doc/layerCommands";
 import { layersFromDisplay, layersToDisplay } from "./imageMath";
-import { addLayers, orderLayers, patchLayers, removeLayers } from "./layerEdits";
+import { addLayers, patchLayers } from "./layerEdits";
 import { BASE_STATE } from "./state/editorStateModel";
 import { createDefaultLayer, createStickerLayer, PRESETS } from "./textState";
 import { layerSources } from "../../../features/index.js";
 import HandwritingModal from "./handwriting/HandwritingModal";
 import { AlignBar, Section } from "./text/controls";
-import LayerList from "./text/LayerList";
 import { PaintRow } from "./text/PaintRow";
 import StickerLayerInspector from "./text/StickerLayerInspector";
 import StickerPickerModal from "./text/StickerPickerModal";
 import TextPanel from "./TextPanel";
 import api from "../../api";
-import { SliderRow } from "../../ui";
+import { SliderRow, TextArea } from "../../ui";
 
 // Effects run on every render while `effects.run` is so, as if what they depend on changed.
 const effects = vi.hoisted(() => ({ run: false }));
@@ -66,8 +66,6 @@ const panelWrites = () => ({
   onPatch: (patches) => write("commitLayers", (now, head) => patchLayers(now, patches, view, head)),
   onPatchCoalesced: (patches, signature) => write("commitLayersCoalesced", (now, head) => patchLayers(now, patches, view, head), signature),
   onAdd: (shown) => write("commitLayers", (now) => addLayers(now, shown, view)),
-  onOrder: (ids) => write("commitLayers", (now) => orderLayers(now, ids)),
-  onDeleteLayer: (id) => write("commitLayers", (now) => removeLayers(now, [id])),
 });
 function panel(selected, props = panelWrites()) {
   const host = hookHost(TextPanel, { layers: view.toDisplay(edits.layers), selectedIds: new Set(selected), onSelectionChange() {}, ...props });
@@ -189,7 +187,7 @@ describe("the colour of a handwriting, whose picture has to be read first", () =
 
   it("is nothing for a layer that is deleted by then", async () => {
     pick({ color: "#ff0000" });
-    panel(["h"])(LayerList).onDelete("h");
+    edits.command((doc) => deleteNodes(doc, ["h"]));
     const before = [edits.layers, edits.live, at()];
     await read();
     expect([edits.layers, edits.live, at()]).toEqual(before);
@@ -228,117 +226,23 @@ describe("the colour of a handwriting, whose picture has to be read first", () =
   });
 });
 
-describe("the layer list", () => {
-  // The source's row dragged over the target's, its lower half, and dropped there.
-  function drop(list, source, target) {
-    vi.stubGlobal("window", { addEventListener() {}, removeEventListener() {} });
-    const host = hookHost(LayerList, list);
-    const row = (id) => elementsOf(host.tree).find((el) => el.props["data-layer-row"] === id).props;
-    const event = {
-      dataTransfer: { setData() {} }, preventDefault() {}, clientY: 9,
-      currentTarget: { getBoundingClientRect: () => ({ top: 0, height: 10 }) },
-    };
-    row(source).onDragStart(event);
-    row(target).onDragOver(event);
-    host.render();
-    row(target).onDrop(event);
+// The family remembered for a next text when the selected one (`id`) is given another, in a tool.
+function remembered(mode, isAttached, id = "a") {
+  const stored = new Map();
+  vi.stubGlobal("localStorage", { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value), removeItem() {} });
+  effects.run = true;
+  try {
+    const host = hookHost(TextPanel, { ...panelWrites(), layers: view.toDisplay(edits.layers), selectedIds: new Set([id]), onSelectionChange() {}, mode, isAttached });
+    host.render({ layers: view.toDisplay(edits.layers.map((l) => (l.id === id ? { ...l, fontFamily: "Space Mono" } : l))) });
+    return [...stored].filter(([key]) => key.endsWith("text.style")).map(([, value]) => JSON.parse(value).fontFamily);
+  } finally {
+    effects.run = false;
     vi.unstubAllGlobals();
   }
-
-  it("says the order of its own layers: the others, and one that came meanwhile, stay in their places", () => {
-    edits.commitLayers([text("a"), text("f1"), text("b"), text("f2"), text("c")], { onBoard: ["f1", "f2"] });
-    const isAttached = (id) => photoOf(edits.live.doc).children.some((node) => node.id === id);
-    const list = panel([], { ...panelWrites(), isAttached })(LayerList);
-    expect(list.layers.map(({ id }) => id)).toEqual(["a", "b", "c"]);
-    const onOrder = vi.fn(list.onOrder);
-    panelWrites().onAdd([text("new")]);
-    drop({ ...list, onOrder }, "c", "a");
-    expect(onOrder.mock.calls).toEqual([[["c", "a", "b"]]]);
-    // The frame's are on the artboard, over all of the photo's, in their own order.
-    expect(edits.layers.map(({ id }) => id)).toEqual(["c", "a", "b", "new", "f1", "f2"]);
-  });
-});
-
-// The Text tool lists what is attached to the photo, the Frame tool what is on the artboard
-// around it: a template's elements, which keep their order, and the user's own.
-describe("what each tool lists", () => {
-  const LAYERS = [text("a"), text("b"), text("frame/model"), text("frame/lens"), text("own")];
-  const where = { isAttached: (id) => ["a", "b"].includes(id), isPlaced: (id) => id === "own" };
-  // The Frame tool's panel is there with what it sets of the canvas.
-  const opened = (mode, layers = LAYERS) => elementsOf(hookHost(TextPanel, {
-    ...panelWrites(), layers, selectedIds: new Set(), onSelectionChange() {}, mode, ...where, onCanvasPad() {},
-  }).tree);
-  const listOf = (mode) => {
-    const list = opened(mode).find((el) => el.type === LayerList).props;
-    return list.layers.map(({ id }) => [id, list.canOrder(id)]);
-  };
-  const hintOf = (mode, layers) => opened(mode, layers).find((el) => el.props["data-frame-layers-hint"])?.props.children ?? null;
-
-  it("is where it adds, and a row is dragged among the user's own", () => {
-    expect(listOf("text")).toEqual([["a", true], ["b", true]]);
-    expect(listOf("frame")).toEqual([["frame/model", false], ["frame/lens", false], ["own", true]]);
-  });
-
-  it("in the Text tool, says how many the Frame tool lists", () => {
-    expect(hintOf("text")).toBe("frame.inFrameTool 3");
-    expect(hintOf("text", LAYERS.slice(0, 2))).toBe(null);
-    expect(hintOf("frame")).toBe(null);
-  });
-
-  it("drops no row of the template's, and none on one", () => {
-    vi.stubGlobal("window", { addEventListener() {}, removeEventListener() {} });
-    try {
-      const onOrder = vi.fn();
-      const host = hookHost(LayerList, { layers: LAYERS.slice(2), selectedIds: new Set(), onSelect() {}, onOrder, onDelete() {}, canOrder: where.isPlaced });
-      const row = (id) => elementsOf(host.tree).find((el) => el.props["data-layer-row"] === id).props;
-      const event = () => ({
-        dataTransfer: { setData() {} }, preventDefault: vi.fn(), clientY: 9,
-        currentTarget: { getBoundingClientRect: () => ({ top: 0, height: 10 }) },
-      });
-      // The line a drop would go at.
-      const hasDropLine = () => elementsOf(host.tree).some((el) => String(el.props.className ?? "").includes("h-0.5"));
-      expect(["frame/model", "frame/lens", "own"].map((id) => row(id).draggable)).toEqual([false, false, true]);
-      const refused = event();
-      row("frame/model").onDragStart(refused);
-      expect(refused.preventDefault).toHaveBeenCalledTimes(1);
-      row("own").onDragStart(event());
-      // Over a template's row a drop is not taken (no preventDefault), and no line is drawn.
-      const overTemplate = event();
-      row("frame/model").onDragOver(overTemplate);
-      expect(overTemplate.preventDefault).not.toHaveBeenCalled();
-      host.render();
-      expect(hasDropLine()).toBe(false);
-      // Over one of the user's own it is, and the line is drawn.
-      const overOwn = event();
-      row("own").onDragOver(overOwn);
-      expect(overOwn.preventDefault).toHaveBeenCalledTimes(1);
-      host.render();
-      expect(hasDropLine()).toBe(true);
-      row("frame/model").onDrop(event());
-      expect(onOrder).not.toHaveBeenCalled();
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-});
+}
 
 // "+ Text" starts from the look of the text the user last styled (utils/prefs.js).
 describe("the look a next text starts with", () => {
-  const LOOK = "text.style";
-  // The family remembered when the selected text is given another, in a tool.
-  function remembered(mode, isAttached) {
-    const stored = new Map();
-    vi.stubGlobal("localStorage", { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value), removeItem() {} });
-    effects.run = true;
-    try {
-      const host = hookHost(TextPanel, { ...panelWrites(), layers: view.toDisplay(edits.layers), selectedIds: new Set(["a"]), onSelectionChange() {}, mode, isAttached });
-      host.render({ layers: view.toDisplay(edits.layers.map((l) => (l.id === "a" ? { ...l, fontFamily: "Space Mono" } : l))) });
-      return [...stored].filter(([key]) => key.endsWith(LOOK)).map(([, value]) => JSON.parse(value).fontFamily);
-    } finally {
-      effects.run = false;
-      vi.unstubAllGlobals();
-    }
-  }
 
   it("is of a text on the photo, in either tool, and not of one on the artboard", () => {
     expect(remembered("text", () => true)).toEqual(["Space Mono"]);
@@ -403,5 +307,45 @@ describe("the text the inspector is of", () => {
 
   it("is none for a row that is no layer here", () => {
     for (const id of ["photo", "artboard", "frame", "hidden"]) expect(sections([id])).not.toContain("text.content");
+  });
+});
+
+// No list in either tool says where a text is any more: what the panel does with one on
+// the artboard around the photo goes by isAttached, which the editor gives it.
+describe("a text on the artboard around the photo", () => {
+  const isAttached = (id) => photoOf(edits.live.doc).children.some((node) => node.id === id);
+  const opened = (selected, mode = "text") => elementsOf(hookHost(TextPanel, {
+    ...panelWrites(), layers: view.toDisplay(edits.layers), selectedIds: new Set(selected), onSelectionChange() {},
+    mode, isAttached, hasSceneDepth: true, onCanvasPad() {},
+  }).tree);
+  const typedInto = (elements) => elements.find((el) => el.type === TextArea)?.props.value ?? null;
+  beforeEach(() => {
+    edits.commitLayers([...edits.layers, text("own")], { onBoard: ["own"] });
+  });
+
+  it("has no place in the depth, is not the look of a next text, and stands in for no selection in the Text tool", () => {
+    Object.assign(api, { has: () => true, can: () => true });
+    try {
+      const sliders = (elements) => elements.filter((el) => el.type === SliderRow).map((el) => el.props.label);
+      expect(sliders(opened(["own"]))).not.toContain("text.position");
+      expect(sliders(opened(["b"]))).toContain("text.position");
+    } finally {
+      Object.assign(api, { has: () => false, can: () => false });
+    }
+    expect(remembered("text", isAttached, "own")).toEqual([]);
+    expect(remembered("text", isAttached, "b")).toEqual(["Space Mono"]);
+    // With nothing selected the inspector is of the top text of the tool's own.
+    expect(typedInto(opened([]))).toBe("b");
+    expect(typedInto(opened([], "frame"))).toBe("own");
+  });
+
+  it("is listed in neither tool: the layers panel lists it", () => {
+    for (const mode of ["text", "frame"]) {
+      const elements = opened([], mode);
+      expect(elements.some((el) => el.props?.["data-layer-row"]), mode).toBe(false);
+    }
+    const labels = (mode) => opened([], mode).filter((el) => el.type === Section).map((el) => el.props.label);
+    expect(labels("text")).toContain("text.add");
+    expect([...labels("text"), ...labels("frame")]).not.toContain("frame.layers");
   });
 });
