@@ -1,6 +1,7 @@
 // Static web build (npm run build:web) — same source tree as the desktop
 // renderer, web.html entry only. Output is a self-contained static site.
 const { defineConfig, searchForWorkspaceRoot } = require("vite");
+const { maplibreClassicWorker } = require("./vite.maplibre-worker");
 const react = require("@vitejs/plugin-react");
 const { resolve } = require("path");
 
@@ -24,7 +25,7 @@ const preloadApp = {
 
 module.exports = defineConfig({
   base: "./",
-  plugins: [react(), preloadApp],
+  plugins: [react(), maplibreClassicWorker(), preloadApp],
   resolve: { alias: { "@sidecar-data": SIDECAR_DATA } },
   server: { fs: { allow: [searchForWorkspaceRoot(__dirname), SIDECAR_DATA] } },
   build: {
