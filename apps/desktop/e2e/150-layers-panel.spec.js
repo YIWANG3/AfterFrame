@@ -477,6 +477,8 @@ test("in the LUT tool the arrows on a row the keyboard is on go through the tree
   await expect.poll(async () => (await call("getLutState")).lut?.name, { timeout: 5_000 }).toBe(first);
 
   await call("selectLayers", ["artboard"]);
+  // The tree's Tab stop is on it once that is drawn.
+  await expect(rowOf("artboard")).toHaveAttribute("tabindex", "0");
   await collapseButton().focus();
   await window().keyboard.press("Tab");
   expect(await focusedRow()).toBe("artboard");
@@ -845,6 +847,9 @@ test("Delete, and Delete in a row's menu, take away a text, a sticker, an elemen
   try {
     await window().evaluate(() => { window.__afterframeTest.applyFramePreset("camera-screen"); });
     await call("selectLayers", [await instanceRow().getAttribute("data-layer-id")]);
+    // Selected from outside any event, it is drawn a task later, and a key can come first
+    // (the dev build): Delete once it is.
+    await expect(instanceRow()).toHaveAttribute("aria-selected", "true");
     await press("Delete");
     await expect.poll(instanceNow).toBeNull();
     await window().waitForTimeout(3500);
@@ -982,6 +987,8 @@ test("on a row the keyboard is on, Return or F2 names it and the focus comes bac
   await open();
   await step(() => call("setTestLayers", [square("low", "red", { x: 0.3 }), square("high", "blue", { x: 0.7 })]));
   await call("selectLayers", ["low"]);
+  // The tree's Tab stop is on it once that is drawn.
+  await expect(rowOf("low")).toHaveAttribute("tabindex", "0");
   await collapseButton().focus();
   await press("Tab");
   expect(await focusedRow()).toBe("low");
