@@ -28,7 +28,7 @@ import { editOf, screenCrop } from "./state/cropGestures";
 import { resolveSplitOutputDir } from "./state/useSplitExport";
 import { lastEncode } from "./render/encodeCanvas";
 import { roiRectInS2n } from "./render/roiRaster";
-import { traceNextSave } from "./render/saveImage";
+import { traceNextSave } from "./render/saveDocument";
 
 // An edit lands in editRef at once and is rendered a render later. A backdoor call
 // runs outside React's events, so that render waits for a task of its own, and a spec

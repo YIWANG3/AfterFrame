@@ -3,6 +3,9 @@
 // saveDocument.parity.test.js; these are its ways one by one.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { makeFrames, mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
+import { photoPoint } from "../../../testing/photoPoint";
+import { SoftCanvas } from "../../../testing/softCanvas";
 import { recorder } from "./testing/recordingContext";
 
 const api = vi.hoisted(() => ({
@@ -17,12 +20,19 @@ vi.mock("../../../api", () => ({ default: api }));
 const encodeCanvas = vi.hoisted(() => vi.fn(async () => "bytes"));
 vi.mock("./encodeCanvas", () => ({ encodeCanvas }));
 
-const { saveDocument } = await import("./saveDocument");
+const { saveDocument, traceNextSave } = await import("./saveDocument");
 const { photoOf } = await import("../doc/commands");
 const { createTransition } = await import("../doc/transition");
 const { OverwriteRefused } = await import("../overwriteRefused");
 const { layerDrawer } = await import("./drawLayers");
 const { corpusEnv, layerGroups, sourceGroups } = await import("./testing/saveCorpus");
+const { createEditHistory } = await import("../doc/editHistory");
+const { resolveArtboard } = await import("../doc/layout");
+const { photoDoc } = await import("../doc/photoDoc");
+const { EXIF, envOf: frameEnvOf } = await import("../doc/testing/todaysFrame");
+const { turnEdit } = await import("../state/cropGestures");
+const { BASE_STATE } = await import("../state/editorStateModel");
+const { createDefaultLayer, createStickerLayer } = await import("../textState");
 
 // A 1200 × 800 photo cropped to 840 × 640, as is (`bare`), with a text, with a LUT.
 const bare = sourceGroups().read().find(({ name }) => name === "source/changed-bare");
@@ -91,6 +101,30 @@ describe("a document that is the photo turned and cut", () => {
     expect(api.processAndSave).not.toHaveBeenCalled();
   });
 
+  // Cut out of it, the edit would be of another picture than the one on screen.
+  it("nor out of a file that another program wrote after the editor loaded it", async () => {
+    api.fileVersion.mockResolvedValueOnce("as loaded");
+    expect(await saveDocument(bare.doc, envOf(bare), AS)).toMatchObject({ route: "sharp" });
+    expect(api.fileVersion.mock.calls).toEqual([["/photos/photo.jpg"]]);
+    expect(api.processAndSave).toHaveBeenCalledTimes(1);
+    api.fileVersion.mockResolvedValueOnce("another");
+    expect(await saveDocument(bare.doc, envOf(bare), AS)).toMatchObject({ route: "canvas" });
+    api.fileVersion.mockRejectedValueOnce(new Error("gone"));
+    expect(await saveDocument(bare.doc, envOf(bare), AS)).toMatchObject({ route: "canvas" });
+    expect(api.processAndSave).toHaveBeenCalledTimes(1);
+    // An edit that doesn't say which version it is of (an agent's) isn't asked about.
+    await saveDocument(bare.doc, envOf(bare, { version: null }), AS);
+    expect(api.fileVersion).toHaveBeenCalledTimes(3);
+    expect(api.processAndSave).toHaveBeenCalledTimes(2);
+  });
+
+  it("which has no pictures to wait for", async () => {
+    const loadLayerPictures = vi.fn();
+    await saveDocument(bare.doc, envOf(bare, { pictures: { ...layerDrawer(new Map()), loadLayerPictures } }), AS);
+    expect(api.processAndSave).toHaveBeenCalledTimes(1);
+    expect(loadLayerPictures).not.toHaveBeenCalled();
+  });
+
   it("over the photo is cut by the main process, which does not fall back to a canvas", async () => {
     expect(await saveDocument(bare.doc, envOf(bare), OVER)).toMatchObject({ assetId: "photo", catalog: { asset_id: "photo" }, route: "sharp" });
     expect(api.overwriteOriginal.mock.calls).toEqual([["1", { transform: { quarterTurns: 0, freeAngle: 0, flipX: false, flipY: false, crop: CROP } }]]);
@@ -99,8 +133,18 @@ describe("a document that is the photo turned and cut", () => {
     api.overwriteOriginal.mockResolvedValueOnce({ refused: "changed" });
     const refused = await saveDocument(bare.doc, envOf(bare), OVER).catch((err) => err);
     expect(refused).toBeInstanceOf(OverwriteRefused);
+    expect(refused.reason).toBe("changed");
     expect(api.saveImage).not.toHaveBeenCalled();
     expect(api.processAndSave).not.toHaveBeenCalled();
+    // The photo's own record is brought up to date, no version is added.
+    expect(api.quickRegister).not.toHaveBeenCalled();
+  });
+
+  it("over a photo the catalog doesn't have, or couldn't take in, is saved all the same", async () => {
+    api.overwriteOriginal.mockResolvedValueOnce({ path: "/photos/photo.jpg", catalog: null });
+    expect(await saveDocument(bare.doc, envOf(bare), OVER)).toMatchObject({ assetId: null, catalog: null });
+    api.overwriteOriginal.mockResolvedValueOnce({ path: "/photos/photo.jpg", catalog: { status: "not_in_catalog", asset_id: null } });
+    expect((await saveDocument(bare.doc, envOf(bare), OVER)).assetId).toBe(null);
   });
 
   it("with every edit undone is the photo's held copy put back, nothing drawn or planned", async () => {
@@ -150,6 +194,21 @@ describe("a document with more on it than the photo", () => {
   });
 });
 
+// The e2e backdoor's Save As logs each step of the save it makes: one that hangs says where.
+describe("the steps of a save", () => {
+  it("are said of the next save, the cut among them, and of no other", async () => {
+    const steps = [];
+    traceNextSave((step) => steps.push(step.replace(/ \+\d+ms$/, "")));
+    await saveDocument(text.doc, envOf(text), AS);
+    expect(steps).toEqual(["start", "fonts loaded", "decoded", "cut", "composed", "encoded", "written"]);
+    await saveDocument(bare.doc, envOf(bare), AS);
+    expect(steps).toHaveLength(7);
+    traceNextSave((step) => steps.push(step.replace(/ \+\d+ms$/, "")));
+    await saveDocument(bare.doc, envOf(bare), AS);
+    expect(steps.slice(7)).toEqual(["start"]);
+  });
+});
+
 describe("the catalog's record of the file", () => {
   it("is a nice-to-have for the editor, which has saved the file all the same", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -166,5 +225,343 @@ describe("the catalog's record of the file", () => {
     await expect(saveDocument(text.doc, envOf(text), required)).rejects.toThrow(/is not in the catalog/);
     expect(api.processAndSave).toHaveBeenCalledTimes(1);
     expect(api.saveImage).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ── The editor's edits, drawn ────────────────────────────────────────────────
+
+// A photo's edit as the editor makes it (doc/editHistory.js): its document and the layout
+// the preview has of it. `state` as editorStateModel has it, `layers` v1.
+function edited(s1, { state = {}, layers = [], feather = null } = {}) {
+  const history = createEditHistory({ get: () => ({ zoom: 1 }), set: () => {} });
+  history.setPhoto({ s1, source: null });
+  history.record({ ...BASE_STATE, ...state, canvas: { ...BASE_STATE.canvas, ...state.canvas } });
+  if (layers.length) history.commitLayers(layers);
+  if (feather != null) history.setFeather(feather);
+  return { doc: history.live.doc, layout: history.layoutOf(history.live.doc) };
+}
+// The state's crop of a crop by its corner (imageMath.getNormalizedCrop), of all of the
+// photo for none.
+const cropOf = (crop) => (crop ? { cx: crop.x + crop.width / 2, cy: crop.y + crop.height / 2, w: crop.width, h: crop.height } : BASE_STATE.crop);
+
+// The whole save, on canvases with real pixels: where a red layer over
+// everything shows on a blue photo, the red is the mask.
+describe("a layer behind part of the photo", () => {
+  const S1 = { width: 90, height: 60 };
+  // Four depths, one to a quarter of the photo, and the red (of 255) each
+  // leaves of a layer at 0.5 whose ramp goes from 0.25 to 0.75.
+  const DEPTHS = [10, 100, 160, 250];
+  const RED = [255, 183, 63, 0];
+  const quarter = (u, v) => (v < 0.5 ? 0 : 2) + (u < 0.5 ? 0 : 1);
+
+  const canvases = [];
+  let file = null;
+
+  function blue() {
+    const photo = new SoftCanvas(S1.width, S1.height);
+    const ctx = photo.getContext("2d");
+    ctx.fillStyle = "#0000ff";
+    ctx.fillRect(0, 0, S1.width, S1.height);
+    return photo;
+  }
+
+  // Not the photo's shape, as the model's is not.
+  function field() {
+    const [fw, fh] = [52, 40];
+    const canvas = new SoftCanvas(fw, fh);
+    for (let i = 0; i < fw * fh; i += 1) {
+      const depth = DEPTHS[quarter((i % fw + 0.5) / fw, (Math.floor(i / fw) + 0.5) / fh)];
+      canvas.pixels.set([depth, depth, depth, 255], i * 4);
+    }
+    return { canvas, fw, fh };
+  }
+
+  const paint = vi.fn((ctx, width, height) => {
+    ctx.fillStyle = "#ff0000";
+    ctx.fillRect(0, 0, width, height);
+  });
+
+  const WHOLE = { x: 0, y: 0, width: 1, height: 1 };
+  const sticker = (more) => createStickerLayer({ stickerPath: "/s.png", naturalWidth: 9, naturalHeight: 6 }, { x: 0.5, y: 0.5, ...more });
+  const BEHIND = { ...sticker({ zPosition: 0.5 }), id: "behind" };
+  const save = ({
+    quarterTurns = 0, flipX = false, flipY = false, freeAngle = 0, normalizedCrop = null, pad = null, lut = null,
+    layers = [BEHIND], depth = field(), pictures = { drawLayersToCtx: paint }, layout: laidOut = (layout) => layout, target = {},
+  } = {}) => {
+    const state = {
+      quarterTurns, flipX, flipY, freeAngle, crop: cropOf(normalizedCrop), lut,
+      canvas: { pad: pad ?? BASE_STATE.canvas.pad, bg: { mode: "solid", color: "#ffffff" } },
+    };
+    const { doc, layout } = edited({ w: S1.width, h: S1.height }, { state, layers, feather: 0.5 });
+    const { sid } = photoOf(doc).source;
+    return saveDocument(doc, {
+      layout: laidOut(layout),
+      sources: { [sid]: { picture: blue(), pixelPath: "/photos/photo.jpg", version: null } },
+      depth: { [sid]: depth },
+      pictures,
+      grade: (given) => given && (async (canvas) => {
+        const graded = new SoftCanvas(canvas.width, canvas.height);
+        graded.pixels.set(canvas.pixels);
+        return graded;
+      }),
+    }, { savePath: "/out/photo_edited.png", ...target });
+  };
+
+  beforeEach(() => {
+    canvases.length = 0;
+    paint.mockClear();
+    encodeCanvas.mockImplementation(async (canvas) => {
+      file = new SoftCanvas(canvas.width, canvas.height);
+      file.pixels.set(canvas.pixels);
+      return new Uint8Array();
+    });
+    vi.stubGlobal("document", {
+      createElement: () => {
+        const canvas = new SoftCanvas();
+        canvases.push(canvas);
+        return canvas;
+      },
+    });
+  });
+  afterEach(() => encodeCanvas.mockImplementation(async () => "bytes"));
+
+  // Every px of the file against the photo point under its middle; blends where
+  // two quarters or two edges meet are left out. How many of each were looked at.
+  function check(state, contentRect, label) {
+    const seen = [0, 0, 0, 0];
+    let margins = 0;
+    for (let y = 0; y < file.height; y += 1) {
+      for (let x = 0; x < file.width; x += 1) {
+        const [inX, inY] = [x + 0.5 - contentRect.x, y + 0.5 - contentRect.y];
+        const edge = Math.min(inX, contentRect.width - inX, inY, contentRect.height - inY);
+        const [red, green, blueness] = file.at(x, y);
+        if (edge < -1) {
+          if (red !== 255 || green || blueness) throw new Error(`${label}: ${file.at(x, y)} in the margin at ${x},${y}`);
+          margins += 1;
+        }
+        if (edge < 1) continue;
+        const [u, v] = photoPoint(inX, inY, state);
+        if (Math.min(u, v, 1 - u, 1 - v) < 0.04 || Math.abs(u - 0.5) < 0.04 || Math.abs(v - 0.5) < 0.04) continue;
+        const q = quarter(u, v);
+        if (Math.abs(red - RED[q]) > 2) throw new Error(`${label}: ${red} at ${x},${y}, not ${RED[q]}`);
+        if (Math.abs(red + blueness - 255) > 2) throw new Error(`${label}: ${file.at(x, y)} at ${x},${y}, not the photo under it`);
+        seen[q] += 1;
+      }
+    }
+    return { seen, margins };
+  }
+
+  // Half the turns a test, each well within a test's time.
+  const MARGINS = [["no margins", null], ["margins", { top: 0.1, right: 0.04, bottom: 0.31, left: 0.13 }]];
+  for (const [name, pad] of MARGINS) {
+    for (const turns of [[0, 1], [2, 3]]) {
+      it(`goes behind the photo's own near parts however it is turned, mirrored, straightened and cut: ${name}, turned ${turns.join(" and ")}`, async () => {
+        let cases = 0;
+        for (const quarterTurns of turns) {
+          for (const [flipX, flipY] of [[false, false], [true, false], [false, true], [true, true]]) {
+            for (const freeAngle of [0, 14]) {
+              for (const normalizedCrop of [null, { x: 0.3, y: 0.2, width: 0.5, height: 0.6 }]) {
+                const geometry = { quarterTurns, flipX, flipY, freeAngle, normalizedCrop };
+                await save({ ...geometry, pad });
+                const [w, h] = quarterTurns % 2 ? [S1.height, S1.width] : [S1.width, S1.height];
+                const crop = normalizedCrop || WHOLE;
+                const content = { width: w * crop.width, height: h * crop.height };
+                const short = Math.min(content.width, content.height);
+                const contentRect = { x: (pad?.left ?? 0) * short, y: (pad?.top ?? 0) * short, ...content };
+                const label = JSON.stringify({ ...geometry, pad });
+                const { seen, margins } = check({ ...geometry, s1: { w: S1.width, h: S1.height }, normalizedCrop: crop }, contentRect, label);
+                if (seen.some((n) => n < 20)) throw new Error(`${label}: too few px to tell, ${seen}`);
+                expect(margins > 100).toBe(!!pad);
+                cases += 1;
+              }
+            }
+          }
+        }
+        expect(cases).toBe(2 * 4 * 2 * 2);
+      });
+    }
+  }
+
+  it("is drawn the same on a photo with a LUT", async () => {
+    await save({ quarterTurns: 1, lut: { id: "L", name: "Look", strength: 1 } });
+    const { seen } = check({ quarterTurns: 1, s1: { w: 90, h: 60 }, normalizedCrop: WHOLE }, { x: 0, y: 0, width: 60, height: 90 }, "LUT");
+    expect(Math.min(...seen)).toBeGreaterThan(100);
+  });
+
+  it("is drawn the same over the photo itself, and no other file is written", async () => {
+    const target = { savePath: "/photos/photo.jpg", overwrite: { id: "1", restore: false, tooLargeLabel: "too large" } };
+    expect(await save({ quarterTurns: 1, target })).toMatchObject({ assetId: "photo" });
+    const { seen } = check({ quarterTurns: 1, s1: { w: 90, h: 60 }, normalizedCrop: WHOLE }, { x: 0, y: 0, width: 60, height: 90 }, "overwrite");
+    expect(Math.min(...seen)).toBeGreaterThan(100);
+    expect(api.overwriteOriginal.mock.calls).toEqual([["1", { bytes: new Uint8Array() }]]);
+    expect(api.saveImage).not.toHaveBeenCalled();
+    expect(api.quickRegister).not.toHaveBeenCalled();
+  });
+
+  it("takes one canvas of the output's size, and gives it back", async () => {
+    const text = (more) => createDefaultLayer({ text: "t", x: 0.5, y: 0.5, ...more });
+    await save({ layers: [text({ id: "a" }), text({ id: "b", zPosition: 1 }), text({ id: "c", zPosition: null })] });
+    expect(canvases.length).toBe(1); // the photo's cut: nothing here goes behind anything
+    canvases.length = 0;
+    await save({ layers: [text({ id: "a" }), text({ id: "b", zPosition: 0.5 }), text({ id: "c", zPosition: 0.5 }), text({ id: "d", zPosition: 0.2 })] });
+    // And one a layer that does, an occlusion a position.
+    expect(canvases.length).toBe(1 + 3 + 2);
+    expect(canvases.filter((canvas) => canvas.width === S1.width)).toEqual([]);
+  });
+
+  it("is drawn once the pictures of what is drawn are there", async () => {
+    let there;
+    const loadLayerPictures = vi.fn(() => new Promise((resolve) => { there = resolve; }));
+    const saving = save({ layers: [{ ...sticker(), id: "s" }], pictures: { drawLayersToCtx: paint, loadLayerPictures } });
+    await new Promise((resolve) => { setTimeout(resolve); });
+    expect(loadLayerPictures.mock.calls.map(([layers]) => layers.map(({ id }) => id))).toEqual([["s"]]);
+    expect(canvases).toEqual([]);
+    there();
+    await saving;
+    expect(paint.mock.calls.map(([, , , [{ id }]]) => id)).toEqual(["s"]);
+    expect(file.at(80, 50)).toEqual([255, 0, 0, 255]);
+  });
+
+  // The preview's margins are the layout's (doc/layout.js), worked out on a photo of no
+  // pixels of its own. Worked out again on the file's, a ratio's came out otherwise: on a
+  // 16:9 canvas of a 15519 × 8736 crop by 5.8 px. So the file has them.
+  it("has the margins of the layout it is given, in the content's short edges", async () => {
+    const pad = { top: 0.25, right: 0.1, bottom: 0.5, left: 0.4 };
+    await save({ layers: [], depth: null, pad: { top: 0.1, right: 0, bottom: 0, left: 0 }, layout: (layout) => ({ ...layout, pad }) });
+    // The photo's short edge is 60 px.
+    expect([file.width, file.height]).toEqual([90 + 0.5 * 60, 60 + 0.75 * 60]);
+    // The photo begins 24 px in and 15 down.
+    expect(file.at(25, 16)).toEqual([0, 0, 255, 255]);
+    expect(file.at(22, 16)).toEqual([255, 255, 255, 255]);
+    expect(file.at(25, 13)).toEqual([255, 255, 255, 255]);
+  });
+
+  it("is drawn whole on a photo without a depth field", async () => {
+    await save({ depth: null });
+    expect(file.at(80, 50)).toEqual([255, 0, 0, 255]);
+    await save();
+    expect(file.at(80, 50)).toEqual([0, 0, 255, 255]);
+  });
+});
+
+// The crop panel's buttons, then the whole save: the photo's red mark in the file, and
+// where the layers that were put on it are drawn.
+describe("layers on a photo that is turned", () => {
+  const S1 = { w: 120, h: 80 };
+  const MARK = { u: 0.3, v: 0.45 };
+  const BUTTONS = {
+    R: (from) => turnGeometry(from, 1), L: (from) => turnGeometry(from, -1), H: (from) => mirrorGeometry(from, "h"), V: (from) => mirrorGeometry(from, "v"),
+  };
+
+  beforeEach(() => {
+    encodeCanvas.mockImplementation(async () => new Uint8Array());
+    vi.stubGlobal("document", { createElement: () => new SoftCanvas() });
+  });
+  afterEach(() => encodeCanvas.mockImplementation(async () => "bytes"));
+
+  function photoWithMark() {
+    const photo = new SoftCanvas(S1.w, S1.h);
+    const ctx = photo.getContext("2d");
+    ctx.fillStyle = "#0000ff";
+    ctx.fillRect(0, 0, S1.w, S1.h);
+    ctx.fillStyle = "#ff0000";
+    ctx.fillRect(MARK.u * S1.w - 3, MARK.v * S1.h - 3, 6, 6);
+    return photo;
+  }
+
+  function middleOfRed(canvas) {
+    let [n, sumX, sumY] = [0, 0, 0];
+    for (let y = 0; y < canvas.height; y += 1) {
+      for (let x = 0; x < canvas.width; x += 1) {
+        const [red, green] = canvas.at(x, y);
+        if (red < 8 || green > 0) continue;
+        n += red;
+        sumX += red * (x + 0.5);
+        sumY += red * (y + 0.5);
+      }
+    }
+    return [sumX / n, sumY / n];
+  }
+
+  // How far from the mark each layer is, and how large and which way up, in px of the file.
+  async function save(history) {
+    let mark = null;
+    const drawn = [];
+    const { doc } = history.live;
+    const { sid } = photoOf(doc).source;
+    await saveDocument(doc, {
+      layout: history.layoutOf(doc),
+      sources: { [sid]: { picture: photoWithMark(), pixelPath: "/photos/photo.jpg", version: null } },
+      pictures: {
+        drawLayersToCtx(ctx, width, height, [{ x, y, rotation, scale, fontSize }]) {
+          mark ??= middleOfRed(ctx.canvas);
+          drawn.push({
+            off: Math.hypot(x * width - mark[0], y * height - mark[1]), rotation, size: (scale ?? fontSize / 1920) * width,
+          });
+        },
+      },
+    }, { savePath: "/out/photo_edited.png" });
+    return drawn;
+  }
+
+  const cases = [
+    ["whole", { cx: 0.5, cy: 0.5, w: 1, h: 1 }, 0, null],
+    ["cropped, with margins", { cx: 0.35, cy: 0.5, w: 0.5, h: 0.6 }, 0, { pad: { top: 0.1, right: 0.05, bottom: 0.3, left: 0.125 } }],
+    ["straightened", { cx: 0.4, cy: 0.5, w: 0.5, h: 0.5 }, 12, null],
+  ].flatMap(([name, crop, freeAngle, canvas]) => ["R", "LV", "RHR", "HVRL"].map((keys) => [name, keys, { crop, freeAngle, canvas }]));
+
+  it.each(cases)("%s, by %s: are on the same of it, upright and as large", async (_name, keys, { crop, freeAngle, canvas }) => {
+    const history = createEditHistory({ get: () => ({ zoom: 1 }), set: () => {} });
+    history.setPhoto({ s1: S1, source: null });
+    history.record({ ...BASE_STATE, crop, freeAngle, canvas: { ...BASE_STATE.canvas, ...canvas } });
+    const { P, s2, s3, crop: box } = makeFrames(photoOf(history.live.doc).geometry, { s1: S1 });
+    const [x, y] = P("S1n", "S3")([MARK.u, MARK.v]);
+    const at = { x: (x - s3.w / 2 + box.cx) / s2.w, y: (y - s3.h / 2 + box.cy) / s2.h, rotation: 20 };
+    history.commitLayers([
+      createDefaultLayer({ text: "A", fontSize: 80, ...at }),
+      createStickerLayer({ stickerPath: "/s.png", naturalWidth: 9, naturalHeight: 6 }, { scale: 0.2, ...at }),
+    ]);
+    const before = await save(history);
+    for (const key of keys) {
+      const { geometry } = photoOf(history.live.doc);
+      const to = turnEdit({ geometry, zoom: 1 }, BUTTONS[key](geometry), { width: S1.w, height: S1.h }, { width: 900, height: 700 });
+      history.recordGeometry(to.geometry, { zoom: to.zoom });
+    }
+    const after = await save(history);
+    expect([before.length, after.length]).toEqual([2, 2]);
+    after.forEach((layer, i) => {
+      // Straightened, the cut is off by its rounding, turned or not.
+      expect(layer.off).toBeLessThan(freeAngle ? 0.5 : 0.01);
+      expect(layer.rotation).toBe(20);
+      expect(layer.size).toBeCloseTo(before[i].size, 9);
+    });
+  });
+});
+
+// The margins of a ratio, as the preview lays them out (doc/layout.js) and as the file
+// would have them worked out on its own pixels: on a 16:9 canvas of a crop 15519 × 8736,
+// none, and 5.8 px a side. The file is the preview's.
+describe("a canvas ratio on a big photo", () => {
+  const S1 = { w: 15519, h: 8736 };
+  let written;
+  beforeEach(() => {
+    const ctx = new Proxy({}, { get: (target, key) => target[key] ?? (() => ({})), set: (target, key, value) => { target[key] = value; return true; } });
+    // Canvases of no pixels: only what size each is.
+    vi.stubGlobal("document", { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) });
+    encodeCanvas.mockImplementation(async ({ width, height }) => {
+      written = [width, height];
+      return new Uint8Array();
+    });
+  });
+  afterEach(() => encodeCanvas.mockImplementation(async () => "bytes"));
+
+  it("has the margins the preview is laid out with", async () => {
+    const doc = photoDoc({ s1: S1, size: { aspect: "16:9" }, artboard: { fill: { kind: "solid", color: "#ffffff" } } });
+    const layout = resolveArtboard(doc, frameEnvOf(EXIF["Canon R5"]));
+    expect(layout.pad).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
+    const { sid } = photoOf(doc).source;
+    const sources = { [sid]: { picture: { width: S1.w, height: S1.h }, pixelPath: "/photos/photo.jpg", version: null } };
+    await saveDocument(doc, { layout, sources, pictures: { drawLayersToCtx: () => {} } }, { savePath: "/out/photo_edited.png" });
+    expect(written).toEqual([S1.w, S1.h]);
   });
 });

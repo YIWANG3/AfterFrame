@@ -3,7 +3,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setNodeFields } from "../doc/commands";
+import { featherOf, setNodeFields } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
 import { frameOf } from "../doc/frameCommands";
 import { BASE_STATE } from "../state/editorStateModel";
@@ -83,7 +83,7 @@ afterEach(() => {
 describe("a save asked for in the tick of an edit", () => {
   // The camera is the template's, put on by its commands: the state's says nothing of it.
   // An old frame's scrim is that template's element, drawn as a layer (legacy.js).
-  function editAndAsk() {
+  function editAndAsk(alsoAsk = () => {}) {
     let args;
     act(() => {
       editor.applyTemplate(CAMERA);
@@ -92,10 +92,27 @@ describe("a save asked for in the tick of an edit", () => {
       editor.commitLayers(() => LAYERS);
       editor.setDepthFeather(0.2);
       args = editor.buildSaveArgs("/out/a.jpg");
+      alsoAsk();
       expect(editor.shown).toMatchObject({ quarterTurns: 0, layers: [], lut: null, depthFeather: 0.08 }); // not rendered yet
     });
     return args;
   }
+
+  // EditorOverlay's buildSave: the document, and the layout the preview has of it. The file
+  // is drawn of them (saveDocument), and Overwrite tells a change by what of the same edit
+  // goes into it.
+  it("is the document as it is, laid out as the preview has it", () => {
+    let doc, layout;
+    const args = editAndAsk(() => {
+      ({ doc } = editor.editRef.current);
+      layout = editor.layoutRef.current;
+    });
+    const { transition } = editor.editRef.current;
+    const { savePath, sourcePath, depthField, loadLayerPictures, drawLayersToCtx, gradeContent, ...edit } = args;
+    expect(savedEdit({ state: transition.state(doc), layers: transition.layers(doc), depthFeather: featherOf(doc), layout })).toEqual(edit);
+    expect(layout).toEqual(transition.layoutOf(doc));
+    expect(featherOf(doc)).toBe(0.2);
+  });
 
   it("is given all of it, and what it is told of the photo", () => {
     const {

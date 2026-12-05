@@ -14,7 +14,8 @@ import { useFrameTool } from "./editor/state/useFrameTool";
 import { useFramePlacement } from "./editor/state/useFramePlacement";
 import { useEditorTestApi } from "./editor/editorTestApi";
 import { getSourceDimensions, buildTransformedCanvas } from "./editor/render/canvasHelpers";
-import { savedEdit, saveArgs } from "./editor/render/saveArgs";
+import { savedEdit } from "./editor/render/saveArgs";
+import { layerDrawer } from "./editor/render/drawLayers";
 import { bgUsesPhoto, photoRadiusPx } from "./editor/render/frameBackdrop";
 import { depthMaskForView, depthPlacement, drawDepthField } from "./editor/render/depthProjection";
 import { paintRoi, roiRectInS2n } from "./editor/render/roiRaster";
@@ -815,25 +816,31 @@ export default function EditorOverlay({
     else recordState(next, { zoom: 1 });
   }
 
-  // Save / export pipeline. buildSaveArgs assembles the full saveEditedImage
-  // context: the edit as it is when a save asks for it, of the refs, and the photo
-  // and its depth as they are rendered. The hook reads it through a ref, for the
-  // latter of the latest render.
-  const buildSaveArgs = (savePath) => saveArgs({
-    savePath,
-    sourcePath: pixelPath,
-    // What the result is a version of. For a RAW that is the RAW, not the
-    // preview the pixels came from — or the export comes out unlinked.
-    originPath: saveBasePath,
-    sourceImage,
-    transformedPreview,
+  // Save / export pipeline (render/saveDocument.js). buildSave gives the document as it
+  // is when a save asks for it, of the refs, laid out as the preview has it, and the
+  // photo, its depth and the pictures it is drawn with as they are rendered; savedEdit
+  // what of the same edit goes into the file, which Overwrite tells a change by. The
+  // hook reads both through refs, for the latter of the latest render. What the result
+  // is a version of is saveBasePath: for a RAW that is the RAW, not the preview the
+  // pixels came from, or the export comes out unlinked.
+  const buildSave = () => {
+    const { doc } = editRef.current;
+    const { sid } = photoOf(doc).source;
+    return {
+      doc,
+      env: {
+        layout: layoutRef.current,
+        depth: { [sid]: depthField },
+        blobs,
+        pictures: layerDrawer(stickerImageCache),
+        grade: lutTool.grader,
+      },
+      photo: { sid, picture: sourceImage, pixelPath },
+    };
+  };
+  const savedEditNow = () => ({
+    ...savedEdit({ state: editorStateRef.current, layers: layersRef.current, depthFeather: depthFeatherRef.current, layout: layoutRef.current }),
     depthField,
-    state: editorStateRef.current,
-    layers: layersRef.current,
-    depthFeather: depthFeatherRef.current,
-    layout: layoutRef.current,
-    stickerImageCache,
-    grader: lutTool.grader,
   });
   const {
     saving, executeSaveRef, offersOverwrite, canOverwrite, hasChanges, handleSaveAs, handleOverwrite, handleSave,
@@ -843,7 +850,8 @@ export default function EditorOverlay({
     sourceVersion,
     original,
     shownEdit: { ...savedEdit({ state: editorState, layers, depthFeather, layout: editLayout }), depthField },
-    buildSaveArgs,
+    buildSave,
+    savedEdit: savedEditNow,
     canSave: () => loadState === "ready" && !!normalizedCrop,
     onSaveComplete,
     pushToast,
