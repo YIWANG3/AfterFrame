@@ -32,9 +32,9 @@ let tmp; // the photos made for the pixel tests
 // one and the width of the other. An edit's photo is big enough for its caption's strokes
 // to cover whole pixels across and down; a frame's comes to a canvas of whole pixels,
 // with no half pixel to round. The tall portrait's square canvas is 2183 wide against a
-// unit of 1500, so text sized by the canvas's width (as frameTemplates.js's header says)
-// would be off by far more than a rasteriser rounds; the 3:2 landscape's canvas is as
-// wide as the unit, so it cannot tell the two apart.
+// unit of 1500, so text sized by the canvas's width (as frameTemplates.js's header said
+// before 2026-12-04) would be off by far more than a rasteriser rounds; the 3:2
+// landscape's canvas is as wide as the unit, so it cannot tell the two apart.
 const SHAPES = { landscape: { width: 2250, height: 1500 }, portrait: { width: 1500, height: 2250 } };
 const FRAME_SHAPES = { landscape: { width: 1500, height: 1000 }, portrait: { width: 1000, height: 2000 } };
 const WHITE = [255, 255, 255];

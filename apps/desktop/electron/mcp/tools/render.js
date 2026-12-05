@@ -112,10 +112,11 @@ module.exports = (ctx) => {
       description:
         "Composite edit on one photo using the app's editor pipeline: geometry (crop rect / rotation / flip), " +
         "canvas margins with background color, and overlay layers (text with font/color/outline/glow/shadow, " +
-        "sticker from a PNG path). Positions are fractions of the whole photo as turned and flipped, before the " +
-        "crop: the crop's x, y, w, h and each layer's x, y, which may lie outside the crop to put a layer in a " +
-        "margin. A text's size and a sticker's scale are fractions of that photo's width; outline width, glow " +
-        "radius and shadow x, y, blur are in 1/1920 of it. " +
+        "sticker from a PNG path). Positions are fractions of the whole photo as quarter_turns and flip_x/flip_y " +
+        "leave it (free_angle turns the photo under the crop, not this frame), before the crop: the crop's x, y, " +
+        "w, h and each layer's x, y, which may lie outside the crop to put a layer in a margin. A text's size and " +
+        "a sticker's scale are fractions of that photo's width; outline width, glow radius and shadow x, y, blur " +
+        "are counted in 1/1920 of it. " +
         "Non-destructive: the result is a new derived version in the original's version stack. " +
         "Requires the app window to be open. For a plain crop use crop_assets; for one-line text add_text also works.",
       inputSchema: {
@@ -140,8 +141,8 @@ module.exports = (ctx) => {
               bg: { type: "string", description: "Margin color, default #ffffff" },
               scrim: {
                 type: "object",
-                description: "A wash over the photo, not over the margins, under the layers: keeps text on the photo " +
-                  "legible. It covers a band of the photo along one edge, or all of it",
+                description: "A wash over the cropped photo, not over the margins, under the layers: keeps text on " +
+                  "the photo legible. It covers a band of the cropped photo along one edge, or all of it",
                 properties: {
                   mode: { type: "string", enum: ["solid", "gradient"], description: "Default gradient" },
                   color: { type: "string", description: "With mode solid: its color, default #000000" },
@@ -166,7 +167,7 @@ module.exports = (ctx) => {
                     },
                   },
                   edge: { type: "string", enum: ["bottom", "top", "left", "right"], description: "The side of the photo the band is on, default bottom" },
-                  coverage: { type: "number", description: "How deep the band is, 0-1 of the photo's height (top, bottom) or width (left, right); default 1, all of it" },
+                  coverage: { type: "number", description: "How deep the band is, 0-1 of the cropped photo's height (top, bottom) or width (left, right); default 1, all of it" },
                 },
               },
             },

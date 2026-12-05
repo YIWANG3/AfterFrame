@@ -31,11 +31,32 @@ describe("edit_asset's canvas.scrim", () => {
   });
 
   it("has the defaults its descriptions state", () => {
-    expect(normalizeScrim({})).toMatchObject({
+    const read = normalizeScrim({});
+    expect(read).toMatchObject({
       mode: "gradient", color: "#000000", opacity: 100, edge: "bottom", coverage: 1,
       gradient: { angle: 180, stops: [{ pos: 0, color: "#000000", opacity: 0 }, { pos: 1, color: "#000000", opacity: 0.7 }] },
     });
-    expect(normalizeScrim({ gradient: { stops: [{ pos: 0, color: "#000000" }, { pos: 1, color: "#000000" }] } }).gradient.stops
-      .map((stop) => stop.opacity)).toEqual([1, 1]);
+    const stopOpacity = normalizeScrim({ gradient: { stops: [{ pos: 0, color: "#000000" }, { pos: 1, color: "#000000" }] } })
+      .gradient.stops.map((stop) => stop.opacity);
+    expect(stopOpacity).toEqual([1, 1]);
+
+    // What the descriptions an agent reads say: the defaults above, word for word.
+    const p = scrim.properties;
+    const { angle, stops: [from, to] } = read.gradient;
+    expectDefault(p.mode.description, read.mode);
+    expectDefault(p.color.description, read.color);
+    expectDefault(p.opacity.description, read.opacity);
+    expectDefault(p.edge.description, read.edge);
+    expectDefault(p.coverage.description, read.coverage);
+    expectDefault(p.gradient.properties.angle.description, angle);
+    expectDefault(p.gradient.properties.stops.items.properties.opacity.description, stopOpacity[0]);
+    expect(to.color).toBe(from.color);
+    expect(p.gradient.description).toContain(`Default: ${from.color} from opacity ${from.opacity} at the band's top to ${to.opacity} at its bottom`);
   });
 });
+
+// `description` says "default <value>", and not a longer number that starts with it.
+function expectDefault(description, value) {
+  const escaped = String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  expect(description).toMatch(new RegExp(`\\bdefault ${escaped}(?![\\w.])`, "i"));
+}
