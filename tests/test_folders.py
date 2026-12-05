@@ -147,13 +147,22 @@ class FoldersTest(unittest.TestCase):
         self.assertEqual(_volume_of("D:\\Shoots\\a.jpg"), ("D:\\", "D:"))
 
     # ── whether a folder is there (B4 in docs/review/2026-12-05-前后台资源争用梳理.md) ──
+    @staticmethod
+    def share_root() -> str:
+        """Where a share would be mounted, written as this system writes it:
+        /Volumes/<name> on a Mac (and Linux), a drive letter nobody uses on
+        Windows."""
+        if os.name == "nt":
+            return next(f"{letter}:" for letter in "QRSTUVWXYZ" if not os.path.exists(f"{letter}:\\"))
+        return f"/Volumes/AFTestShare{os.getpid()}"
+
     def on_a_share(self, folders: int) -> str:
         """`folders` folders of photos, moved (in the catalog) onto a network
         share whose stats are faked by `share_stats`."""
         for index in range(folders):
             self.jpeg(f"Shoot {index:02d}/a.jpg", index)
         resolve_image_batch(self.connection, [self.photos])
-        share = f"/Volumes/AFTestShare{os.getpid()}"
+        share = self.share_root()
         self.connection.execute(
             "UPDATE assets SET canonical_path = ? || substr(canonical_path, ?)",
             (share, len(str(self.photos)) + 1),
@@ -202,7 +211,9 @@ class FoldersTest(unittest.TestCase):
 
         self.assertLess(elapsed, source_presence.BUDGET_S + 1.5)
         # Not known to be gone: not called Not found.
-        self.assertTrue(all(row["exists"] for path, row in tree.items() if path.startswith(share)))
+        on_share = [row for path, row in tree.items() if path.startswith(share)]
+        self.assertEqual(len(on_share), 3)
+        self.assertTrue(all(row["exists"] for row in on_share))
         # The folders on this Mac were answered all the same.
         self.assertTrue(tree[str(local.parent)]["exists"])
         self.assertFalse(tree[str(gone.parent)]["exists"])
@@ -212,6 +223,7 @@ class FoldersTest(unittest.TestCase):
 
         tree = self.tree()
 
+        self.assertEqual(len(tree), 2)
         self.assertTrue(all(path.startswith(share) for path in tree))
         self.assertFalse(any(row["exists"] for row in tree.values()))
 
