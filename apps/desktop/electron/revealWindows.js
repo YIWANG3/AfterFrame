@@ -1,8 +1,9 @@
-// Windows: show several files in File Explorer with every one of them
-// selected (#503). Electron's shell.showItemInFolder selects one file;
-// SHOpenFolderAndSelectItems, which it calls, takes a folder and any number
-// of its files. This calls it once per folder, from Windows PowerShell with
-// Add-Type (the P/Invoke below), so it needs nothing built for Windows.
+// Windows: show files in File Explorer with every one of them selected
+// (#503), one photo's as well as several. Electron's shell.showItemInFolder
+// selects one file; SHOpenFolderAndSelectItems, which it calls, takes a
+// folder and any number of its files. This calls it once per folder, from
+// Windows PowerShell with Add-Type (the P/Invoke below), so it needs nothing
+// built for Windows.
 //
 // Measured on GitHub's Windows Server 2022 and 2025 runners (a desktop
 // session with Explorer running; 2025's Explorer is Windows 11's), reading
@@ -20,10 +21,11 @@
 // selected (LINGER_MS at most), and calls again for a window that is up
 // without them. On Server 2025 the first window Explorer opens for a folder
 // loses the selection: nothing selected, or only the files it had listed
-// (268 of 300). Electron's showItemInFolder, for one photo, does the same.
-// Called again 1.5 s later, the window has them all: on four fresh runners,
-// 64 of 64 right, every folder's first visit taking a second call and no
-// later one. Server 2022's Explorer selected them all the first time.
+// (268 of 300). Electron's showItemInFolder does the same with its one file,
+// so one photo comes here too. Called again 1.5 s later, the window has them
+// all: on four fresh runners, 64 of 64 right, every folder's first visit
+// taking a second call and no later one. Server 2022's Explorer selected them
+// all the first time.
 //
 // The folders and files go as base64 JSON on stdin: ASCII whatever the
 // console code page, and no limit to how many (a command line holds 32,767

@@ -27,11 +27,21 @@ test("planReveal: missing files and repeats are dropped; nothing left is null", 
     { files: ["/a/1.jpg", "/a/2.jpg"], finder: ["/a/1.jpg", "/a/2.jpg"] });
 });
 
-test("planReveal: one file is showItemInFolder, whatever the platform", () => {
-  for (const [platform, selectsMany] of [["darwin", true], ["darwin", false], ["win32", true], ["win32", false]]) {
+test("planReveal: one file is showItemInFolder on macOS and Linux, and on Windows without the Explorer call", () => {
+  for (const [platform, selectsMany] of [["darwin", true], ["darwin", false], ["linux", false], ["win32", false]]) {
     assert.deepEqual(planReveal(["/a/1.jpg"], { platform, selectsMany, exists: () => true }),
       { files: ["/a/1.jpg"], showItemInFolder: ["/a/1.jpg"] }, platform);
   }
+});
+
+// Windows 11's Explorer drops the selection the first time it opens a
+// folder, showItemInFolder's too; the Explorer call checks and calls again.
+test("planReveal: one file on Windows is the Explorer call too, its folder with it", () => {
+  assert.deepEqual(planReveal(["C:\\a\\1.jpg"], { platform: "win32", selectsMany: true, exists: () => true }),
+    { files: ["C:\\a\\1.jpg"], explorer: [{ folder: "C:\\a", files: ["C:\\a\\1.jpg"] }] });
+  // A folder (Settings › Library's catalog, a disk folder): selected in its parent.
+  assert.deepEqual(planReveal(["D:\\Photos\\main.afcatalog"], { platform: "win32", selectsMany: true, exists: () => true }),
+    { files: ["D:\\Photos\\main.afcatalog"], explorer: [{ folder: "D:\\Photos", files: ["D:\\Photos\\main.afcatalog"] }] });
 });
 
 test("planReveal: several on Windows are one Explorer call per folder, with that folder's files", () => {
@@ -84,7 +94,7 @@ test("macOS: an addon without reveal (built before it), none, or one that throws
 const winFiles = ["C:\\a\\1.jpg", "C:\\b\\1.jpg", "C:\\a\\2.jpg"];
 const winGroups = [{ folder: "C:\\a", files: ["C:\\a\\1.jpg", "C:\\a\\2.jpg"] }, { folder: "C:\\b", files: ["C:\\b\\1.jpg"] }];
 
-test("Windows: several files are one Explorer call per folder, never the addon; one file stays showItemInFolder", async () => {
+test("Windows: several files are one Explorer call per folder, never the addon; one file is an Explorer call too", async () => {
   const { calls, reveal } = revealer({ platform: "win32", explorer: () => [], addon: (c) => ({ reveal: ({ files }) => c.finder.push(files) }) });
   assert.equal(await reveal(winFiles), true);
   assert.equal(calls.loads, 0);
@@ -92,8 +102,8 @@ test("Windows: several files are one Explorer call per folder, never the addon; 
   assert.deepEqual(calls.explorer, [winGroups]);
   assert.deepEqual(calls.shown, []);
   assert.equal(await reveal(["C:\\a\\1.jpg"]), true);
-  assert.deepEqual(calls.shown, ["C:\\a\\1.jpg"]);
-  assert.equal(calls.explorer.length, 1);
+  assert.deepEqual(calls.explorer[1], [{ folder: "C:\\a", files: ["C:\\a\\1.jpg"] }]);
+  assert.deepEqual(calls.shown, []);
 });
 
 test("Windows: a folder Explorer refused shows its first file; the others stay as selected", async () => {
@@ -107,6 +117,23 @@ test("Windows: PowerShell failing, or no Explorer call at all: a file per folder
     const { calls, reveal } = revealer({ platform: "win32", explorer });
     assert.equal(await reveal(winFiles), true);
     assert.deepEqual(calls.shown, ["C:\\a\\1.jpg", "C:\\b\\1.jpg"]);
+  }
+});
+
+// One photo falls back to what it was before the Explorer call: Electron's
+// showItemInFolder on it.
+test("Windows: one file whose Explorer call fails or is refused is showItemInFolder", async () => {
+  const fails = [
+    () => { throw new Error("spawn powershell.exe ENOENT"); },
+    () => { throw new Error("powershell.exe timed out"); },
+    () => [0],
+    undefined,
+  ];
+  for (const explorer of fails) {
+    const { calls, reveal } = revealer({ platform: "win32", explorer });
+    assert.equal(await reveal(["C:\\a\\1.jpg"]), true);
+    assert.deepEqual(calls.shown, ["C:\\a\\1.jpg"]);
+    assert.equal(calls.explorer.length, explorer ? 1 : 0);
   }
 });
 
@@ -131,8 +158,12 @@ test("the e2e log records what was asked and what would be done, and opens nothi
 
   const win = revealer({ platform: "win32", log: "C:\\reveal.log", explorer: () => [] });
   assert.equal(await win.reveal(winFiles), true);
+  assert.equal(await win.reveal(["C:\\a\\1.jpg"]), true);
   assert.deepEqual([win.calls.shown, win.calls.explorer], [[], []]);
-  assert.deepEqual(win.calls.log, [["C:\\reveal.log", { requested: winFiles, files: winFiles, explorer: winGroups }]]);
+  assert.deepEqual(win.calls.log, [
+    ["C:\\reveal.log", { requested: winFiles, files: winFiles, explorer: winGroups }],
+    ["C:\\reveal.log", { requested: ["C:\\a\\1.jpg"], files: ["C:\\a\\1.jpg"], explorer: [{ folder: "C:\\a", files: ["C:\\a\\1.jpg"] }] }],
+  ]);
 });
 
 // The built addon (npm run build:native) has the Finder call. Calling it with

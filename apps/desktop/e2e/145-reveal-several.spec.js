@@ -5,12 +5,13 @@
 // what it would reveal to AFTERFRAME_REVEAL_LOG and opens no window
 // (electron/revealFiles.js): the paths the renderer sent, and what main does
 // with them — on macOS one Finder call selecting them all (the file-drag
-// addon's reveal), on Windows one Explorer call per folder with that folder's
-// files (electron/revealWindows.js), and for one photo showItemInFolder as
-// before. The file viewers' side was checked outside the specs: by hand in
-// Finder, and on a Windows runner's desktop by reading back every Explorer
-// window's selection; a window per folder, exactly those files selected in
-// each.
+// addon's reveal) and for one photo showItemInFolder as before; on Windows
+// one Explorer call per folder with that folder's files
+// (electron/revealWindows.js), for one photo too, since Windows 11's Explorer
+// drops showItemInFolder's selection the first time it opens a folder. The
+// file viewers' side was checked outside the specs: by hand in Finder, and on
+// a Windows runner's desktop by reading back every Explorer window's
+// selection; a window per folder, exactly those files selected in each.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -68,9 +69,14 @@ function expectEvery(reveal, files) {
   }
 }
 
-// One photo: showItemInFolder on it, the way it always went.
+// One photo: on macOS showItemInFolder on it, the way it always went; on
+// Windows the Explorer call with it alone, which checks the window shows it
+// selected.
 function expectOne(reveal, file) {
-  expect(reveal).toEqual({ requested: [file], files: [file], showItemInFolder: [file] });
+  const done = process.platform === "win32"
+    ? { explorer: [{ folder: path.win32.dirname(file), files: [file] }] }
+    : { showItemInFolder: [file] };
+  expect(reveal).toEqual({ requested: [file], files: [file], ...done });
 }
 
 async function revealFromMenu(card) {
@@ -90,7 +96,7 @@ test.afterAll(async () => {
   if (logDir) fs.rmSync(logDir, { recursive: true, force: true });
 });
 
-test("one photo: ⌘↩ and the right-click menu reveal just it, as before", async () => {
+test("one photo: ⌘↩ and the right-click menu reveal just it", async () => {
   const card = cards().nth(0);
   const file = await pathOf(card);
   await card.click();
