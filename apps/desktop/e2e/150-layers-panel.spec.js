@@ -329,7 +329,9 @@ test("a template is a row, closed; open, its elements, which can't be dragged; o
   const instance = panel().locator('[data-layer-kind="instance"]');
   await expect(instance).toHaveCount(1);
   await expect(instance).toHaveAttribute("aria-expanded", "false");
-  await expect(instance).toHaveText(/^Frame · /);
+  // The template's name in the editor's language, on its row and on its tile's tooltip.
+  await expect(instance).toHaveText("Frame · Bar · Model");
+  await expect(window().locator('[data-frame-template="bar-id"] > button')).toHaveAttribute("title", "Bar · Model");
   const elements = panel().locator('[data-layer-kind="element"]');
   await expect(elements).toHaveCount(0);
 
