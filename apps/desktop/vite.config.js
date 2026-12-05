@@ -1,6 +1,6 @@
 const { defineConfig, searchForWorkspaceRoot } = require("vite");
 const react = require("@vitejs/plugin-react");
-const { maplibreClassicWorker } = require("./vite.maplibre-worker");
+const { maplibreClassicWorker } = require("./vite.maplibre-worker.cjs");
 const { resolve } = require("path");
 
 // The annotation system prompt is the sidecar's file, read by src/api/browser/
@@ -26,7 +26,6 @@ async function coveragePlugins() {
     forceBuildInstrument: true,
   })];
 }
-
 
 module.exports = defineConfig(async () => ({
   base: "./",

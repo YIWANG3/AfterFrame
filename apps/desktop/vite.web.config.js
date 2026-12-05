@@ -1,7 +1,7 @@
 // Static web build (npm run build:web) — same source tree as the desktop
 // renderer, web.html entry only. Output is a self-contained static site.
 const { defineConfig, searchForWorkspaceRoot } = require("vite");
-const { maplibreClassicWorker } = require("./vite.maplibre-worker");
+const { maplibreClassicWorker } = require("./vite.maplibre-worker.cjs");
 const react = require("@vitejs/plugin-react");
 const { resolve } = require("path");
 

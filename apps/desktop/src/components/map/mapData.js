@@ -54,9 +54,13 @@ export function loadMaplibre() {
       import("maplibre-gl/dist/maplibre-gl.css"),
     ]).then(([module]) => {
       const maplibre = module.default || module;
-      // The Vite plugin emits/serves a classic self-contained worker. The .cjs
-      // suffix is intentional: MapLibre uses it to select classic-worker mode.
-      maplibre.setWorkerUrl(new URL("maplibre-worker.cjs", document.baseURI).href);
+      // The Vite plugin emits/serves a classic self-contained worker as a .js
+      // file (vite.maplibre-worker.cjs). MapLibre starts a classic worker only
+      // for a URL that ends in ".cjs", so the URL carries "#.cjs": the
+      // fragment never reaches the server, which serves the .js as JavaScript.
+      // A real .cjs file comes as application/node from static hosts, and
+      // Firefox refuses to run a worker of that type.
+      maplibre.setWorkerUrl(new URL("maplibre-worker.js#.cjs", document.baseURI).href);
       return maplibre;
     }).catch((error) => {
       maplibrePromise = null;

@@ -35,7 +35,7 @@ test.describe("Map drawer", () => {
     expect(await app.evaluate(({ app }) => {
       const fs = process.getBuiltinModule("fs");
       const path = process.getBuiltinModule("path");
-      return fs.existsSync(path.join(app.getAppPath(), "dist", "maplibre-worker.cjs"));
+      return fs.existsSync(path.join(app.getAppPath(), "dist", "maplibre-worker.js"));
     })).toBe(true);
     const pageErrors = [];
     const recordPageError = (error) => pageErrors.push(error.message);
