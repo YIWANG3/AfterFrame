@@ -11,6 +11,7 @@ import { createEditHistory } from "./doc/editHistory";
 import { resolveArtboard } from "./doc/layout";
 import { frameOf, patchOverride, setHidden } from "./doc/frameCommands";
 import { UNKNOWN_CAMERA, openBoard, ownText } from "./doc/testing/boardEdit";
+import { EXIF, envOf } from "./doc/testing/todaysFrame";
 import { artboardLayersOf, asWritten, buildEditorTestApi, framedLike, withUnseen } from "./editorTestApi";
 import { FRAME_TEMPLATES } from "./frameTemplates";
 import { getBasePlacement } from "./imageMath";
@@ -229,6 +230,7 @@ describe("the crop", () => {
 });
 
 describe("the edit", () => {
+  const FRAME_ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
   const FULL = { width: 6048, height: 4024 };
   const PREVIEW = { width: 2200, height: 1464 };
   const STATE = { ...BASE_STATE, quarterTurns: 1, freeAngle: 3, crop: { cx: 0.4, cy: 0.55, w: 0.3, h: 0.5 } };
@@ -248,6 +250,27 @@ describe("the edit", () => {
     });
     return { edits, api };
   }
+
+  it("has the layers panel's rows as they are now, every template's instance open, a copy of them", () => {
+    let view = { zoom: 1 };
+    const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => FRAME_ENV });
+    edits.setPhoto({ s1: { w: FULL.width, h: FULL.height }, source: { assetId: 7, path: "/a.jpg" } });
+    edits.setBaseline(BASE_STATE);
+    edits.record(BASE_STATE);
+    edits.applyTemplate(componentFromBuiltin({ id: "bar-id" }), { exif: EXIF["Canon R5"] });
+    edits.commitLayers([...edits.layers, createDefaultLayer({ id: "a", text: "a" })]);
+    const api = buildEditorTestApi({
+      lutTool: { testApi: {} }, stickerTool: { testApi: {} }, t: (key) => `<${key}>`,
+      editRef: { get current() { return edits.live; } }, layoutRef: { get current() { return edits.layoutOf(edits.live.doc); } },
+    });
+    const rows = api.getLayerTree();
+    const elements = edits.layoutOf(edits.live.doc).resolved.frame.map(({ id }) => id);
+    expect(elements.length).toBeGreaterThan(1);
+    expect(rows.map(({ id }) => id)).toEqual(["artboard", "frame", ...elements, "photo", "a"]);
+    expect(rows.slice(-2).map(({ label }) => label)).toEqual(["<layers.photo>", "a"]);
+    rows.length = 0;
+    expect(api.getLayerTree()).toHaveLength(elements.length + 4);
+  });
 
   it("is the document as it is now, a copy of it", () => {
     const { edits, api } = opened();

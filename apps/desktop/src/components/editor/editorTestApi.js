@@ -22,6 +22,7 @@ import { isUserTemplate } from "./frameUserTemplates";
 import { getSourceDimensions } from "./render/canvasHelpers";
 import { previewContentRect } from "./render/renderContent";
 import { getBasePlacement, getStageBounds } from "./imageMath";
+import { layerTreeOf } from "./layers/layerTree";
 import { editOf, screenCrop } from "./state/cropGestures";
 import { resolveSplitOutputDir } from "./state/useSplitExport";
 import { lastEncode } from "./render/encodeCanvas";
@@ -444,8 +445,27 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
       return tpl ? h.applyFramePreset(tpl) : undefined;
     },
     deleteLayer: (id) => h.deleteLayer(id),
+    // In the v1 array (the Text tool's order of old).
     moveLayer: (id, dir) => h.moveLayer(id, dir),
+    // Any of the rows of the layers panel (getLayerTree's ids).
     selectLayers: (ids) => h.selectLayers(ids),
+    // The layers panel's commands (doc/layerCommands.js), each a step, none where nothing
+    // changes. `fields`: { visible, locked, name }, each left as it is where undefined; the
+    // photo and the artboard are neither hidden nor locked.
+    setLayerFields: (ids, fields) => h.setLayerFields(ids, fields),
+    // The children of `parentId` (the photo's or the artboard's id) in this order, the
+    // first at the bottom.
+    orderLayers: (parentId, ids) => h.orderLayers(parentId, ids),
+    // Each one place up (1) or down (-1) among its siblings.
+    stepLayers: (ids, by) => h.stepLayers(ids, by),
+    deleteLayers: (ids) => h.deleteLayers(ids),
+    // The layers panel's rows, top to bottom (layers/layerTree.js), every template's
+    // instance open.
+    getLayerTree: () => {
+      const { doc } = h.editRef.current;
+      const expanded = new Set(boardOf(doc).children.filter(({ type }) => type === "instance").map(({ id }) => id));
+      return structuredClone(layerTreeOf(doc, h.layoutRef.current, { expanded, t: h.t }));
+    },
     undo: () => h.undo(),
     redo: () => h.redo(),
     // A template laid out on a document of the photo (framedLike), in place of the edit's

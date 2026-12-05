@@ -1,0 +1,51 @@
+// What is selected in the editor: one selection over the whole document (docs/edit-
+// document.md, 8.13), whichever tool or panel picks it, and across tools. Any row of the
+// layers panel can be: a hidden node, the photo, the artboard, the template's instance.
+//
+// Ids that name nothing any more (an undone add, a template taken away) are let go of
+// whenever the document changes. Not while it is not laid out: a template's elements
+// are none until it is, so one selected in another tool would be lost in that moment.
+// Letting go is the same however often it is done, so StrictMode's second run of the
+// effect changes nothing.
+
+import { useEffect, useState } from "react";
+import { boardOf } from "../doc/commands";
+import { kindOf } from "../doc/layerCommands";
+import { selectableIds } from "../layers/layerTree";
+
+/**
+ * @param {object} edit
+ *   doc: the document as it is now; layout: where its layout puts things (doc/layout.js)
+ */
+export function useLayerSelection({ doc, layout }) {
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  useEffect(() => {
+    if (!doc || !layout) return;
+    setSelectedIds((prev) => kept(prev, keepable(doc, layout)));
+  }, [doc, layout]);
+
+  return {
+    selectedIds,
+    setSelectedIds,
+    selectLayers: (ids) => setSelectedIds(new Set(ids)),
+    clearSelection: () => setSelectedIds(new Set()),
+  };
+}
+
+/** Whether a selected id can stay: it is a row of the document (layerTree.selectableIds),
+ *  or an element of a template whose instance has nothing laid out yet and that was not
+ *  deleted. */
+export function keepable(doc, layout) {
+  const there = selectableIds(doc, layout);
+  const waiting = boardOf(doc).children.filter((node) => node.type === "instance" && !layout.resolved?.[node.id]?.length);
+  const waits = (id) => waiting.some((node) => id.startsWith(`${node.id}/`)
+    && !node.hidden.includes(id.slice(node.id.length + 1)) && kindOf(doc, id) === "element");
+  return (id) => there.has(id) || waits(id);
+}
+
+/** Of `selected`, those `keep` says can stay; the same set where all of them can. */
+export function kept(selected, keep) {
+  if (selected.size === 0) return selected;
+  const next = new Set([...selected].filter(keep));
+  return next.size === selected.size ? selected : next;
+}

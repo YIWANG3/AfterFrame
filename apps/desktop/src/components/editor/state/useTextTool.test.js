@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { hookHost } from "../../../testing/hookHost";
 import { getNormalizedCrop, layersFromDisplay, layersToDisplay } from "../imageMath";
 import { applyPreset, createDefaultLayer, createStickerLayer, PRESETS } from "../textState";
+import { useLayerSelection } from "./useLayerSelection";
 import { useTextTool } from "./useTextTool";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/hookHost")).hooks }));
@@ -57,8 +58,14 @@ beforeEach(() => {
   layersRef.current = layers;
   basis = { current: null };
   show(null);
-  host = hookHost(useTextTool, { layers, layersRef, commit, copyLayers, getCopiedLayers, getCopiedOnBoard, displayBasisRef: basis });
+  host = hookHost(useTool, { layers, layersRef, commit, copyLayers, getCopiedLayers, getCopiedOnBoard, displayBasisRef: basis });
 });
+
+// The tool with the selection the editor gives it.
+function useTool(props) {
+  const selection = useLayerSelection({});
+  return { ...selection, ...useTextTool({ ...props, ...selection }) };
+}
 
 function add(text = "Hello") {
   const { id, count } = host.tree.addTextLayer(text);
@@ -273,10 +280,7 @@ it("goes on from the layers there are, rendered or not", () => {
   tool.addTextLayer("c");
   tool.pasteClipboard();
   expect(texts()).toEqual(["a", "b", "c", "a"]);
-  tool.deleteSelection(); // the first
   tool.moveLayer(b.id, 1);
   tool.addTextLayer("d");
-  expect(texts()).toEqual(["c", "b", "a", "d"]);
-  tool.deleteLayer(b.id);
-  expect(texts()).toEqual(["c", "a", "d"]);
+  expect(texts()).toEqual(["a", "c", "b", "a", "d"]);
 });

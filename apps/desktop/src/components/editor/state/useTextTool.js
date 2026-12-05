@@ -1,11 +1,11 @@
-// Text tool — selection + clipboard + layer CRUD actions. Owns which layers are
-// selected; the layer STACK + undo/redo, and what was copied, live in the unified
-// history, useEditDocument (commit is its commitLayers). Layer CRUD here commits a
+// Text tool — new texts, the clipboard and the order of the layers. What is selected
+// is the editor's (useLayerSelection), and so is a deletion, a command of the
+// document's; the layer STACK + undo/redo, and what was copied, live in the unified
+// history, useEditDocument (commit is its commitLayers). Each action here commits a
 // single history entry. Extracted from EditorOverlay (Phase 3b).
 
-import { useEffect, useState } from "react";
 import { createDefaultLayer } from "../textState";
-import { addLayers, removeLayers } from "../layerEdits";
+import { addLayers } from "../layerEdits";
 import { isTextLayer, moveLayerBy } from "../layerStack";
 
 // Where pasted layers land: a little off the ones they are copies of, or in the
@@ -26,40 +26,12 @@ function pastePositions(copied) {
 // screen, as of the last render (the editor derives it after this hook). `getCopiedOnBoard`:
 // the ids of the copied layers that were on the artboard (editHistory.copiedOnBoard). It has
 // no default: without it every paste would land on the photo, and nothing would say so.
-export function useTextTool({ layers, layersRef, commit, copyLayers, getCopiedLayers, getCopiedOnBoard, displayBasisRef }) {
-  const [selectedIds, setSelectedIds] = useState(new Set());
-  // The stack can lose layers without going through deleteLayer — undo of an
-  // add, a preset swap — and a selection pointing at a vanished id kept the
-  // inspector on a ghost layer. Drop ids that no longer exist whenever the
-  // stack changes.
-  useEffect(() => {
-    setSelectedIds((prev) => {
-      if (prev.size === 0) return prev;
-      const live = new Set(layers.map((l) => l.id));
-      const next = new Set([...prev].filter((id) => live.has(id)));
-      return next.size === prev.size ? prev : next;
-    });
-  }, [layers]);
-
+// `selectedIds`, `setSelectedIds`: the editor's selection (useLayerSelection).
+export function useTextTool({
+  layers, layersRef, commit, copyLayers, getCopiedLayers, getCopiedOnBoard, displayBasisRef, selectedIds, setSelectedIds,
+}) {
   function moveLayer(id, direction) {
     commit((now) => moveLayerBy(now, id, direction));
-  }
-
-  function deleteLayer(id) {
-    commit((now) => removeLayers(now, [id]));
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      next.delete(id);
-      return next;
-    });
-  }
-
-  function selectLayers(ids) {
-    setSelectedIds(new Set(ids));
-  }
-
-  function clearSelection() {
-    setSelectedIds(new Set());
   }
 
   // A new text: in the middle of what the crop keeps of the photo, which is not the
@@ -101,15 +73,5 @@ export function useTextTool({ layers, layersRef, commit, copyLayers, getCopiedLa
     setSelectedIds(new Set(pasted.map((p) => p.id)));
   }
 
-  function deleteSelection() {
-    if (selectedIds.size === 0) return;
-    commit((now) => removeLayers(now, selectedIds));
-    setSelectedIds(new Set());
-  }
-
-  return {
-    selectedIds, setSelectedIds,
-    moveLayer, deleteLayer, selectLayers, clearSelection, addText, addTextLayer,
-    copySelection, pasteClipboard, deleteSelection,
-  };
+  return { moveLayer, addText, addTextLayer, copySelection, pasteClipboard };
 }

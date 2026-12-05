@@ -305,5 +305,17 @@
     "uploadCustomHint": "Upload a signature, a studio mark… (SVG or PNG, several at once) to use on every photo",
     "uploadCamera": "Upload",
     "uploadCameraHint": "Upload an SVG or PNG as this camera's logo"
+  },
+  "layers": {
+    "artboard": "Artboard",
+    "photo": "Photo",
+    "names": {
+      "empty": "Empty",
+      "sticker": "Sticker",
+      "logo": "Logo",
+      "overlay": "Overlay",
+      "layer": "Layer",
+      "frame": "Frame"
+    }
   }
 }

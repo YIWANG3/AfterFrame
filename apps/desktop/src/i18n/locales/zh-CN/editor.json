@@ -305,5 +305,17 @@
     "uploadCustomHint": "上传签名、工作室标志等 SVG 或 PNG，可以一次选多张，所有照片都能用",
     "uploadCamera": "上传",
     "uploadCameraHint": "上传 SVG 或 PNG，作为这台相机的 logo"
+  },
+  "layers": {
+    "artboard": "画板",
+    "photo": "照片",
+    "names": {
+      "empty": "空",
+      "sticker": "贴纸",
+      "logo": "logo",
+      "overlay": "蒙层",
+      "layer": "图层",
+      "frame": "边框"
+    }
   }
 }

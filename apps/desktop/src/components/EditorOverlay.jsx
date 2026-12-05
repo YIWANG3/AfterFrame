@@ -24,6 +24,7 @@ import { isUserTemplate } from "./editor/frameUserTemplates";
 import { photoOf } from "./editor/doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./editor/doc/components";
 import { applyTemplate as withTemplate, frameOf, placedOf, setMockup as withMockup } from "./editor/doc/frameCommands";
+import { deleteNodes, kindOf, orderSiblings, renameNode, setLocked, setShown, stepSiblings } from "./editor/doc/layerCommands";
 import { cameraOf } from "./editor/doc/layout";
 import { FRAME_ID } from "./editor/doc/legacy";
 import { addLayers, orderLayers, patchLayers } from "./editor/layerEdits";
@@ -59,6 +60,7 @@ import { useCropTool } from "./editor/state/useCropTool";
 import { initialSplitState, useSplitTool } from "./editor/state/useSplitTool";
 import { canExportSplit, useSplitExport, resolveSplitOutputDir } from "./editor/state/useSplitExport";
 import { useTextTool } from "./editor/state/useTextTool";
+import { useLayerSelection } from "./editor/state/useLayerSelection";
 import { useLastTool } from "./editor/state/useLastTool";
 import {
   baseViewFor, fitTransformFor, isWindowView, maxScaleFor, movesView, panViewBy, screenViewFor, shownTransformFor,
@@ -180,13 +182,15 @@ export default function EditorOverlay({
   // Stored layers ⇄ the output on screen, for the Text tool's hook: set below,
   // once this render has derived the output.
   const displayBasisRef = useRef(null);
-  // Text tool — selection + clipboard + layer CRUD (commits into the shared
-  // history via commitLayers).
+  // What is selected, of the whole document, whichever tool or panel picks it.
+  const { selectedIds, setSelectedIds, selectLayers } = useLayerSelection({ doc: edit.doc, layout: editLayout });
+  // Text tool — new texts, the clipboard and the order of the layers (commits into the
+  // shared history via commitLayers).
   const {
-    selectedIds, setSelectedIds,
-    moveLayer: handleMoveLayer, deleteLayer: handleDeleteLayer, addText,
-    addTextLayer, selectLayers, copySelection, pasteClipboard, deleteSelection,
-  } = useTextTool({ layers, layersRef, commit: commitLayers, copyLayers, getCopiedLayers, getCopiedOnBoard, displayBasisRef });
+    moveLayer: handleMoveLayer, addText, addTextLayer, copySelection, pasteClipboard,
+  } = useTextTool({
+    layers, layersRef, commit: commitLayers, copyLayers, getCopiedLayers, getCopiedOnBoard, displayBasisRef, selectedIds, setSelectedIds,
+  });
   // RAW originals (.cr3/.3fr/…) can't be decoded by the renderer or sharp, so
   // edit from the HD preview: the camera's embedded JPEG, made when first
   // needed (one the lightbox already made is reused). Where that JPEG is
@@ -874,6 +878,67 @@ export default function EditorOverlay({
     setTool("frame");
   }
 
+  // Whether these rows have the template's instance among them.
+  const namesFrame = (ids) => ids.some((id) => kindOf(editRef.current.doc, id) === "instance");
+
+  // A command of the layers panel's, as one step; none where it changes nothing.
+  // `frame`: it hides, shows, locks or takes away the template's instance. Then the
+  // changes of the frame still waiting are dropped first, as Clear does (one would land
+  // after it), and the view is fitted again where the artboard has another size (a
+  // camera hidden or shown). → whether it was a step.
+  function layersCommand(make, { frame = false } = {}) {
+    const doc = editRef.current.doc;
+    if (make(doc) === doc) return false;
+    if (!frame) {
+      documentCommand(make);
+      return true;
+    }
+    dropFrameChanges();
+    const before = layoutRef.current.size;
+    documentCommand(make);
+    const after = layoutRef.current.size;
+    if (before.w !== after.w || before.h !== after.h) resetViewToFit();
+    return true;
+  }
+
+  // These deleted, as one step (doc/layerCommands.deleteNodes). The template's instance
+  // goes the way Clear takes it, whatever the tool: the view fitted to what is left, its
+  // elements let go of.
+  function deleteNodesStep(ids) {
+    const frame = namesFrame(ids);
+    if (!layersCommand((doc) => deleteNodes(doc, ids), { frame }) || !frame) return;
+    resetViewToFit();
+    letGoOfFrameElements();
+  }
+
+  // What is selected, deleted: nothing is selected then.
+  function deleteSelection() {
+    if (selectedIds.size === 0) return;
+    deleteNodesStep([...selectedIds]);
+    setSelectedIds(new Set());
+  }
+
+  function deleteLayer(id) {
+    deleteNodesStep([id]);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+  }
+
+  // A row's fields: shown, locked, its name. The photo and the artboard are neither
+  // hidden nor locked (layerCommands).
+  function setLayerFields(ids, { visible, locked, name } = {}) {
+    layersCommand((doc) => {
+      let out = doc;
+      if (visible !== undefined) out = setShown(out, ids, visible);
+      if (locked !== undefined) out = setLocked(out, ids, locked);
+      if (name !== undefined) for (const id of ids) out = renameNode(out, id, name);
+      return out;
+    }, { frame: namesFrame(ids) && (visible !== undefined || locked !== undefined) });
+  }
+
   // A command of the frame's once what it makes of the edit there is then can be drawn
   // whole (useLayoutEnv.prepare), with the photo's EXIF as a frame has it. The logos'
   // pictures go first where a save draws them from. In turn with the frame's other
@@ -929,13 +994,19 @@ export default function EditorOverlay({
   // e2e backdoor (editorTestApi.js): the handles are passed fresh each render.
   useEditorTestApi(open, {
     executeSaveRef, previewSource, resetItemRef, itemKey, baseSnapshotRef, sourceImageRef,
-    addTextLayer, commitLayers, adoptDepthField, layers, tool, setTool,
+    addTextLayer, commitLayers, adoptDepthField, layers, tool, setTool, t,
     edit, editRef, layoutRef, getDocumentProblems,
     editorState, editorStateRef, layersRef, cropView, cropViewRef, setCropView, artboardView,
     cropRect, displayLayers, selectedIds, historyIndexRef, historyRef,
     imageRect, screenOutputRect, screenOutputView, viewTransform: shownTransform, placement, viewportSize,
     commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef, layoutEnv, blobs, transformedPreview, normalizedCrop,
-    deleteLayer: handleDeleteLayer, moveLayer: handleMoveLayer, selectLayers, undo: handleUndo, redo: handleRedo,
+    deleteLayer, moveLayer: handleMoveLayer, selectLayers, undo: handleUndo, redo: handleRedo,
+    setLayerFields, deleteLayers: (ids) => {
+      deleteNodesStep(ids);
+      setSelectedIds((prev) => new Set([...prev].filter((id) => !ids.includes(id))));
+    },
+    orderLayers: (parentId, ids) => layersCommand((doc) => orderSiblings(doc, parentId, ids)),
+    stepLayers: (ids, by) => layersCommand((doc) => stepSiblings(doc, ids, by)),
     lutTool, stickerTool, sourcePath, imageCanvasRef, roi, roiCanvasRef, roiPaintedRef, frames, artboardRef,
     splitToolRef, splitDestRef, splitExportingRef, splitExportRef, saveBasePath,
   });
@@ -1378,7 +1449,7 @@ export default function EditorOverlay({
                 onRedo={handleRedo}
                 canUndo={historyIndex > 0}
                 canRedo={historyIndex >= 0 && historyIndex < history.length - 1}
-                onDeleteLayer={handleDeleteLayer}
+                onDeleteLayer={deleteLayer}
                 hasSceneDepth={!!depthField}
                 isAttached={(id) => attachedIds.has(id)}
                 isPlaced={(id) => placedIds.has(id)}
