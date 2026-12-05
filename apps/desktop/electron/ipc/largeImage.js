@@ -1,23 +1,28 @@
-// The lightbox's large JPEGs on Apple silicon: decoded in-process into an
-// IOSurface (native/large-image.swift), which the page draws with WebGPU
+// The lightbox's photos on Apple silicon: decoded in-process into an IOSurface
+// (native/large-image.swift), which the page draws with WebGPU
 // (src/components/lightbox/). The pixels don't go through IPC: Electron's
 // sharedTexture hands the surface to the GPU process, the preload turns it
 // into a VideoFrame and posts that to the page under the request's token.
 //
-// Answers null for whatever this can't do (another platform, a build without
-// the addon, a JPEG the decoder refuses, a failed hand-over); the lightbox then
-// shows an <img>, as it does everywhere else.
+// A build without the addon (Intel, macOS 12, another platform, a dev run
+// without build:native) doesn't offer the page these methods at all
+// (`available`, main.js). Answers null for whatever else this can't do (a
+// photo the decoder refuses, a failed hand-over); the lightbox then shows an
+// <img>, as it does everywhere else.
 //
 // A surface is the page's until it closes the VideoFrame (or goes away):
 // allReferencesReleased is when it is given back.
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { LARGE_IMAGE_MIN_PIXELS, LARGE_IMAGE_MAX_EDGE } = require("../../shared/largeImages.mjs");
+const { LARGE_IMAGE_MAX_EDGE } = require("../../shared/largeImages.mjs");
 
 // Each one decoding holds the photo twice (its own buffer and the surface), so a
-// photo stepped to waits for the one stepped past, a quarter of a second.
+// photo stepped to waits for the one stepped past: up to a quarter of a second,
+// for 100 MP.
 const AT_ONCE = 1;
+
+const CHANNELS = ["app:large-image-open", "app:large-image-cancel"];
 
 const PIXEL_FORMATS = ["nv12", "rgba"];
 // By native/large-image.swift's Profile.
@@ -43,7 +48,9 @@ function textureInfo(image) {
 
 function register({
   ipcMain, media: allowlist, nativeBin, sharedTexture,
-  addonPath = path.join(nativeBin || "", "large-image.node"),
+  // AFTERFRAME_LARGE_IMAGE_ADDON=none: as a build without it, for the specs of
+  // the <img> the lightbox falls back to (e2e/22, launchApp's lightboxGpu).
+  addonPath = process.env.AFTERFRAME_LARGE_IMAGE_ADDON || path.join(nativeBin || "", "large-image.node"),
   platform = process.platform, arch = process.arch, loadAddon = require,
 }) {
   const supported = platform === "darwin" && arch === "arm64" && Boolean(sharedTexture?.importSharedTexture);
@@ -72,7 +79,7 @@ function register({
   }
 
   async function open(event, page, { token, file }) {
-    const image = await decoder().decode({ path: file, minPixels: LARGE_IMAGE_MIN_PIXELS, maxEdge: LARGE_IMAGE_MAX_EDGE });
+    const image = await decoder().decode({ path: file, maxEdge: LARGE_IMAGE_MAX_EDGE });
     if (!image) return null;
     const giveBack = () => addon.release(image.surface);
     if (!page.wanted.has(token) || event.sender.isDestroyed()) { giveBack(); return null; }
@@ -128,6 +135,9 @@ function register({
     if (page.waiting?.request.token === token) { page.waiting.resolve(null); page.waiting = null; }
     return true;
   });
+
+  // Whether the page is offered the two methods: the addon is there to load.
+  return { available: supported && fs.existsSync(addonPath) };
 }
 
-module.exports = { register, textureInfo };
+module.exports = { register, textureInfo, CHANNELS };

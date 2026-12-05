@@ -1,6 +1,6 @@
 // In-process Node-API bridge to large-image.swift.
 //
-//   decode({path, minPixels, maxEdge}) → promise of null, or
+//   decode({path, maxEdge}) → promise of null, or
 //     {surface, width, height, orientation, layout, profile, codedWidth, codedHeight}
 //     `surface` is a Buffer holding the IOSurfaceRef, as Electron's sharedTexture
 //     takes it; give it back with release(surface), once.
@@ -10,7 +10,7 @@
 #include <string>
 
 extern "C" {
-void *af_large_image_decode(const char *, int64_t, int32_t, int32_t *);
+void *af_large_image_decode(const char *, int32_t, int32_t *);
 void af_large_image_release(void *);
 }
 
@@ -22,7 +22,6 @@ struct Job {
   napi_async_work work = nullptr;
   napi_deferred deferred = nullptr;
   std::string path;
-  int64_t min_pixels = 0;
   int32_t max_edge = 0;
   int32_t out[7] = {0};
   void *surface = nullptr;
@@ -50,7 +49,7 @@ void SetNumber(napi_env env, napi_value object, const char *name, double number)
 
 void Execute(napi_env, void *data) {
   Job *job = static_cast<Job *>(data);
-  job->surface = af_large_image_decode(job->path.c_str(), job->min_pixels, job->max_edge, job->out);
+  job->surface = af_large_image_decode(job->path.c_str(), job->max_edge, job->out);
 }
 
 void Complete(napi_env env, napi_status, void *data) {
@@ -81,14 +80,12 @@ napi_value Decode(napi_env env, napi_callback_info info) {
   napi_value argv[1], promise, name;
   napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
   Job *job = new Job;
-  double min_pixels = 0, max_edge = 0;
-  if (argc < 1 || !GetString(env, argv[0], "path", &job->path) || !GetNumber(env, argv[0], "minPixels", &min_pixels) ||
-      !GetNumber(env, argv[0], "maxEdge", &max_edge)) {
+  double max_edge = 0;
+  if (argc < 1 || !GetString(env, argv[0], "path", &job->path) || !GetNumber(env, argv[0], "maxEdge", &max_edge)) {
     delete job;
-    napi_throw_type_error(env, nullptr, "decode needs {path, minPixels, maxEdge}");
+    napi_throw_type_error(env, nullptr, "decode needs {path, maxEdge}");
     return nullptr;
   }
-  job->min_pixels = static_cast<int64_t>(min_pixels);
   job->max_edge = static_cast<int32_t>(max_edge);
   napi_create_promise(env, &job->deferred, &promise);
   napi_create_string_utf8(env, "large-image", NAPI_AUTO_LENGTH, &name);

@@ -1,14 +1,20 @@
 // Which photos the lightbox draws on the GPU (Mac, Apple silicon) instead of in
-// an <img>: the page asks for these, electron/ipc/largeImage.js decodes them.
+// an <img>: the page asks for these, electron/ipc/largeImage.js decodes them,
+// and what the decoder turns down (native/large-image.swift: an animation,
+// transparency, CMYK, HDR) is the <img> after all.
 
-// Below this an <img> is as quick: a 24 MP JPEG is sharp in 0.2 s there, a
-// 95 MP one in 0.7 s, and blurred for as long again at every new zoom.
-export const LARGE_IMAGE_MIN_PIXELS = 20_000_000;
+import { familyOf } from "./formats.mjs";
+
 // The largest texture of an Apple GPU.
 export const LARGE_IMAGE_MAX_EDGE = 16384;
 
-export function isLargeJpeg(filePath, width, height) {
-  return /\.jpe?g$/i.test(filePath || "")
-    && width * height >= LARGE_IMAGE_MIN_PIXELS
-    && Math.max(width, height) <= LARGE_IMAGE_MAX_EDGE;
+// What ImageIO reads as one still picture. Not GIF, which an <img> animates;
+// not PSD, which may have no picture of its own to read.
+const FAMILIES = new Set(["jpeg", "heif", "png", "tiff", "webp", "avif", "bmp"]);
+
+// width and height as the catalog has them; 0 where it doesn't know, for the
+// decoder to find out.
+export function drawableOnGpu(filePath, width = 0, height = 0) {
+  return FAMILIES.has(familyOf(filePath))
+    && Math.max(Number(width) || 0, Number(height) || 0) <= LARGE_IMAGE_MAX_EDGE;
 }

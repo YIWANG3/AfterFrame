@@ -129,7 +129,9 @@ test.beforeAll(async () => {
   fs.copyFileSync(HEIC_FIXTURE, path.join(dir, "IMG_4021.HEIC"));
   original = fs.readFileSync(photo);
 
-  ctx = await launchApp({ testName: "overwrite" });
+  // The lightbox's <img>, which is what can show a picture Chromium kept from
+  // before; the GPU path decodes the file again every time.
+  ctx = await launchApp({ testName: "overwrite", lightboxGpu: false });
   await waitForMcp(ctx.mcpPort);
   expect((await importAndWait(ctx.mcpPort, { image_dirs: [dir] })).status).toBe("succeeded");
   assetId = (await rows()).find((r) => r.stem === "columns").asset_id;

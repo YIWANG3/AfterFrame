@@ -24,7 +24,9 @@ const callTool = (name, args) => mcpTool(ctx.mcpPort, name, args);
 test.beforeAll(async () => {
   importDir = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-heic-"));
   fs.copyFileSync(HEIC_FIXTURE, path.join(importDir, "IMG_4021.HEIC"));
-  ctx = await launchApp({ testName: "heic" });
+  // The original through the JPEG render, as where the GPU can't draw it
+  // (Windows, Intel); a Mac with it draws a HEIC on the GPU (e2e/127).
+  ctx = await launchApp({ testName: "heic", lightboxGpu: false });
   await expect(galleryCards(ctx.window).first()).toBeVisible({ timeout: 15_000 });
 });
 

@@ -1,4 +1,4 @@
-// Draws one large photo, a VideoFrame on the GPU, as a rectangle in a canvas.
+// Draws one photo, a VideoFrame on the GPU, as a rectangle in a canvas.
 //
 // The frame is drawn once into a texture of the photo's own size, upright, and
 // closed: Chromium makes a copy of it to sample from anyway (importExternalTexture
