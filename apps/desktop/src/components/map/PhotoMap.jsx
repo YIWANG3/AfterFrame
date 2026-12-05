@@ -52,6 +52,23 @@ function pointsToGeoJSON(points) {
 // first time it could be applied: the open animation is 400 ms.
 const FIT_SETTLE_MS = 2500;
 
+// Framing the photos stops at a whole town: one photo, or all in one street,
+// would otherwise fill the map with a few blocks.
+const PHOTOS_MAX_ZOOM = 10;
+
+// The box around the points, or null when there are none.
+function pointBounds(points) {
+  let west = Infinity, south = Infinity, east = -Infinity, north = -Infinity;
+  for (const { latitude, longitude } of points || []) {
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) continue;
+    west = Math.min(west, longitude);
+    east = Math.max(east, longitude);
+    south = Math.min(south, latitude);
+    north = Math.max(north, latitude);
+  }
+  return Number.isFinite(west) ? { west, south, east, north } : null;
+}
+
 function markerMode(zoom) {
   return zoom < 2.45 ? "compact" : zoom < 5.6 ? "stack" : "detail";
 }
@@ -164,6 +181,7 @@ export default function PhotoMap({
     const state = stateRef.current;
     state.destroyed = false;
     state.baseReady = false;
+    state.cameraPlaced = false;
     let cancelled = false;
     let resizeObserver = null;
 
@@ -222,8 +240,10 @@ export default function PhotoMap({
       if (pendingFlyToRef.current) {
         const request = pendingFlyToRef.current;
         pendingFlyToRef.current = null;
+        state.cameraPlaced = true;
         map.flyTo({ center: [request.lon, request.lat], zoom: request.zoom ?? 12, duration: 900 });
       } else {
+        framePhotos();
         applyFit();
       }
       map.addControl(
@@ -580,6 +600,7 @@ export default function PhotoMap({
       pendingFlyToRef.current = flyTo;
       return;
     }
+    stateRef.current.cameraPlaced = true;
     map.flyTo({ center: [flyTo.lon, flyTo.lat], zoom: flyTo.zoom ?? 12, duration: 900 });
   }, [flyTo]);
 
@@ -598,20 +619,44 @@ export default function PhotoMap({
     if (container.clientWidth < 160 || container.clientHeight < 160) return;
     request.until ??= Date.now() + FIT_SETTLE_MS;
     const { west, south, east, north } = request.bounds;
-    map.fitBounds([[west, south], [east, north]], { padding: 48, maxZoom: 11, duration: 0 });
+    map.fitBounds([[west, south], [east, north]], { padding: 48, maxZoom: request.maxZoom ?? 11, duration: 0 });
     // The first fit can land before the map's zoom listener exists.
     syncMarkerMode(stageRef.current, map);
   }
   useEffect(() => {
     const bounds = fitBounds;
     if (!bounds || ![bounds.west, bounds.south, bounds.east, bounds.north].every(Number.isFinite)) return;
+    stateRef.current.cameraPlaced = true;
     fitRef.current = { bounds, until: null };
     applyFit();
   }, [fitBounds]);
 
-  // Point data changes → swap the GeoJSON source, keep the camera. The
-  // generation bump invalidates in-flight getClusterLeaves resolutions.
+  // Until something has placed the camera (the user, a fly-to, a place to
+  // frame), the map frames the photos it shows the first time it has some,
+  // instead of the world view: a library shot in one part of the world would
+  // otherwise open with its photos off screen. Once: re-opening the drawer
+  // keeps the camera where it was. A move of the map's own, like a place's
+  // frame, so it never filters the gallery. Asks for the frame; applyFit
+  // makes it.
+  function framePhotos() {
+    const state = stateRef.current;
+    if (state.cameraPlaced || !mapRef.current) return;
+    if (state.interacted || fitRef.current || pendingFlyToRef.current) {
+      state.cameraPlaced = true;
+      return;
+    }
+    const bounds = pointBounds(state.points);
+    if (!bounds) return;
+    state.cameraPlaced = true;
+    fitRef.current = { bounds, maxZoom: PHOTOS_MAX_ZOOM, until: null };
+  }
+
+  // Point data changes → swap the GeoJSON source, keep the camera (once the
+  // first points have been framed, framePhotos). The generation bump
+  // invalidates in-flight getClusterLeaves resolutions.
   useEffect(() => {
+    framePhotos();
+    applyFit();
     const map = mapRef.current;
     const source = map?.getSource?.("photo-locations");
     if (!source) return;

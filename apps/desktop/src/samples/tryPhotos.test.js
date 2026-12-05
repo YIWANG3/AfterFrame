@@ -76,6 +76,22 @@ describe("the try page's photos", () => {
     for (const tag of tryPhotos().flatMap((photo) => photo.tags)) expect(chinese.has(tag), tag).toBe(true);
   });
 
+  // The map has points to show, and none closer than a tenth of a degree
+  // (about 11 km): the city or the stretch of coast, never the spot. The
+  // files themselves carry no place at all (the test below).
+  it("places some of them, only to a tenth of a degree", () => {
+    const placed = tryPhotos().filter((photo) => photo.metadata.gps_latitude != null || photo.metadata.gps_longitude != null);
+    expect(placed.length).toBeGreaterThan(0);
+    for (const { name, metadata } of placed) {
+      for (const value of [metadata.gps_latitude, metadata.gps_longitude]) {
+        expect(typeof value, name).toBe("number");
+        expect(Math.abs(value * 10 - Math.round(value * 10)), name).toBeLessThan(1e-9);
+      }
+      expect(Math.abs(metadata.gps_latitude), name).toBeLessThanOrEqual(90);
+      expect(Math.abs(metadata.gps_longitude), name).toBeLessThanOrEqual(180);
+    }
+  });
+
   // The repository and the site are public.
   it("keeps only the camera, the exposure and the time in the files", async () => {
     const allowed = new Set([

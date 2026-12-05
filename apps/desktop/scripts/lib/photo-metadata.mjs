@@ -38,6 +38,18 @@ export function manifestEntry(exif, { width, height }) {
   return Object.fromEntries(Object.entries(entry).filter(([, value]) => value != null));
 }
 
+// Where a photo was taken, to a tenth of a degree (about 11 km): the city or the
+// stretch of coast, never the spot. For a public sample library's manifest, so
+// its map has points. A phone without a fix writes 0, 0, which is nowhere.
+export function coarsePlace(exif) {
+  const latitude = Number(exif.latitude);
+  const longitude = Number(exif.longitude);
+  if (exif.latitude == null || exif.longitude == null || !Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
+  if (latitude === 0 && longitude === 0) return null;
+  const tenth = (value) => Math.round(value * 10) / 10 || 0; // never -0
+  return { gps_latitude: tenth(latitude), gps_longitude: tenth(longitude) };
+}
+
 // `xmp: true` reads XMP too: where a PNG has its camera, and the stars of any
 // photo.
 export async function readExif(file, { xmp = false } = {}) {
