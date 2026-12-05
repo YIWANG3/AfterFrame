@@ -75,6 +75,24 @@ it("another window moves it on the stage, and none of the crop", () => {
   expect(result.normalizedCrop).toBe(normalizedCrop);
 });
 
+it("the layers panel opened moves it on the stage as a narrower window would, and none of the crop", () => {
+  show();
+  measure(SIZE);
+  expect(result.viewportSize).toEqual({ ...SIZE, left: 0 });
+  const { normalizedCrop, placement } = result;
+  expect(placement).toEqual(getBasePlacement(SIZE, PREVIEW));
+  show({ inset: 264 });
+  expect(result.viewportSize).toEqual({ ...SIZE, left: 264 });
+  expect(result.placement).toEqual(getBasePlacement({ ...SIZE, left: 264 }, PREVIEW));
+  expect(result.placement.centerX - placement.centerX).toBeCloseTo(132, 9);
+  expect(result.placement.fitScale).toBeLessThan(placement.fitScale);
+  expect(result).toMatchObject(placeEdit(STATE, 1, PREVIEW, result.placement));
+  expect(result.normalizedCrop).toBe(normalizedCrop);
+  // Closed again: as it was.
+  show({ inset: 0 });
+  expect(result.placement).toEqual(placement);
+});
+
 it("another margin, ratio, angle or crop moves what is shown of it", () => {
   show({ kind: "artboard" });
   measure(SIZE);

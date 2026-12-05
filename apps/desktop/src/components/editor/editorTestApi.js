@@ -405,7 +405,8 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
         outputContentRect: h.screenOutputView?.contentRect || null,
         viewTransform: h.viewTransform, // as it is shown
         placement: h.placement,
-        stageBounds: getStageBounds(h.viewportSize),
+        // `left`: where the stage begins, right of the layers panel while it is open.
+        stageBounds: { ...getStageBounds(h.viewportSize), left: h.viewportSize.left ?? 0 },
       };
     },
     // The document of the edit as it is now (shared/editDocument.mjs), a copy of it.
@@ -466,6 +467,9 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
       const expanded = new Set(boardOf(doc).children.filter(({ type }) => type === "instance").map(({ id }) => id));
       return structuredClone(layerTreeOf(doc, h.layoutRef.current, { expanded, t: h.t }));
     },
+    // The layers panel opened (true) or closed, as its button does. Nothing yet: there is
+    // no panel until it is put in (the stage already gives up stageBounds.left to it).
+    setLayersPanel: () => {},
     undo: () => h.undo(),
     redo: () => h.redo(),
     // A template laid out on a document of the photo (framedLike), in place of the edit's

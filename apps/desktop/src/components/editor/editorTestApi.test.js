@@ -14,7 +14,7 @@ import { UNKNOWN_CAMERA, openBoard, ownText } from "./doc/testing/boardEdit";
 import { EXIF, envOf } from "./doc/testing/todaysFrame";
 import { artboardLayersOf, asWritten, buildEditorTestApi, framedLike, withUnseen } from "./editorTestApi";
 import { FRAME_TEMPLATES } from "./frameTemplates";
-import { getBasePlacement } from "./imageMath";
+import { getBasePlacement, getStageBounds } from "./imageMath";
 import { roiRectInS2n } from "./render/roiRaster";
 import { editOf, screenCrop } from "./state/cropGestures";
 import { BASE_STATE } from "./state/editorStateModel";
@@ -168,6 +168,14 @@ describe("the crop", () => {
     const now = api.getState();
     expect(now).toMatchObject({ ...on(turned, 2.5, { width: 1467, height: 2200 }), crop: turned.crop, hasCrop: true, imageZoom: 2.5 });
     expect([now.historyIndex, now.historyLength]).toEqual([1, 2]);
+  });
+
+  it("has the stage, and where it begins: right of the layers panel while it is open", () => {
+    expect(opened().getState().stageBounds).toEqual({ ...getStageBounds(SIZE), left: 0 });
+    const api = opened({ viewportSize: { ...SIZE, left: 264 } });
+    expect(api.getState().stageBounds).toEqual({ width: 1440 - 264 - 440, height: 860 - 140, left: 264 });
+    // There is no panel yet to open.
+    expect(api.setLayersPanel(true)).toBeUndefined();
   });
 
   it("is nowhere before the photo is opened and the stage measured", () => {

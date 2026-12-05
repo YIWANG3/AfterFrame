@@ -85,8 +85,6 @@ import { geometryFromLegacy, makeFrames, mirrorGeometry, turnGeometry } from "..
 import { enterAction, shouldIgnoreKey } from "./editor/keys";
 import {
   PANEL_WIDTH,
-  PANEL_GAP,
-  CANVAS_SIDE_PADDING,
   canvasActive,
   canvasMockupAsset,
   canvasShapeEquals,
@@ -96,6 +94,7 @@ import {
   layersFromDisplay,
   IDENTITY_VIEW_TRANSFORM,
   padEquals,
+  stageCenterX,
   styleBasisOf,
 } from "./editor/imageMath";
 
@@ -1612,7 +1611,7 @@ export default function EditorOverlay({
             value={freeAngle}
             viewportWidth={viewportSize.width}
             viewportHeight={viewportSize.height}
-            centerX={placement?.centerX ?? (CANVAS_SIDE_PADDING + Math.max(200, viewportSize.width - PANEL_WIDTH - PANEL_GAP - CANVAS_SIDE_PADDING * 2) / 2 - 26)}
+            centerX={placement?.centerX ?? stageCenterX(viewportSize)}
             onChangeStart={beginAngleDrag}
             onChange={updateAngle}
             onChangeEnd={endAngleDrag}
