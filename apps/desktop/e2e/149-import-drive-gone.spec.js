@@ -7,12 +7,12 @@
 // each file of an import is followed by a wait, so it can be ejected mid-way.
 
 const { test, expect } = require("@playwright/test");
-const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { launchApp, closeApp, byImagePath, importThroughToolbar, galleryCards } = require("./helpers/app");
 const { writeUniqueJpeg } = require("./helpers/images");
+const { createDiskImage, attachDiskImage, detachDiskImage } = require("./helpers/disk-image");
 
 const FILE_DELAY_MS = 700;
 
@@ -53,21 +53,16 @@ test.describe("an import whose drive isn't there", () => {
     item.click(undefined, win, win?.webContents);
     return true;
   });
-  const attach = () => {
-    const out = execFileSync("hdiutil", ["attach", image, "-nobrowse"], { encoding: "utf8" });
-    const mount = out.split("\n").map((line) => line.split("\t").pop().trim()).find((field) => field.startsWith("/Volumes/"));
-    if (!mount) throw new Error(`no mount point in: ${out}`);
-    return mount;
-  };
-  const detach = () => {
-    if (volume && fs.existsSync(volume)) execFileSync("hdiutil", ["detach", volume, "-force"], { stdio: "ignore" });
+  const attach = () => attachDiskImage(image);
+  const detach = async () => {
+    if (volume) await detachDiskImage(image, volume);
   };
 
   test.beforeAll(async () => {
     test.setTimeout(150_000);
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-drive-gone-")));
     image = path.join(root, "drive.dmg");
-    execFileSync("hdiutil", ["create", "-size", "24m", "-fs", "HFS+", "-volname", `AFE2EGONE${process.pid}${Date.now().toString(36)}`, image], { stdio: "ignore" });
+    createDiskImage(image, { sizeMb: 24, volumeName: `AFE2EGONE${process.pid}${Date.now().toString(36)}` });
     volume = attach();
     shoot = path.join(volume, "Shoot");
     trip = path.join(volume, "Trip");
@@ -86,7 +81,7 @@ test.describe("an import whose drive isn't there", () => {
 
   test.afterAll(async () => {
     if (ctx.app) await closeApp(ctx.app, ctx.userDataDir);
-    detach();
+    await detach();
     fs.rmSync(root, { recursive: true, force: true });
   });
 
@@ -96,7 +91,7 @@ test.describe("an import whose drive isn't there", () => {
     await expect.poll(async () => Number((await importStatus())?.result?.current_phase?.result?.processed || 0), {
       timeout: 30_000, intervals: [100],
     }).toBeGreaterThanOrEqual(1);
-    detach();
+    await detach();
     expect(fs.existsSync(volume)).toBe(false);
 
     await expect(failedToast("Trip")).toBeVisible({ timeout: 30_000 });
