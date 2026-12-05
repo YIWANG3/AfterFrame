@@ -444,6 +444,8 @@ test("wholly past the artboard's edge a text stays the photo's: listed in the Te
   await put([words()]);
   await step(() => call("applyFramePreset", "bar-full"));
   await expect.poll(async () => (await state()).artboardLayers.some(({ kind }) => kind === "element")).toBe(true);
+  // A template put on turns the Frame tool on; the Text tool is the one that lists the text.
+  await pickTool("text");
   const screen = await onScreen();
   expect(Math.abs(screen.photo.y - screen.board.y), "no margin above the photo").toBeLessThan(1);
   await expect(row("words")).toBeVisible();
@@ -477,6 +479,8 @@ test("through the bar and on past the artboard's edge in one drag a text is the 
   await put([words()]);
   await step(() => call("applyFramePreset", "bar-full"));
   await expect.poll(async () => (await state()).artboardLayers.some(({ kind }) => kind === "element")).toBe(true);
+  // A template put on turns the Frame tool on; the Text tool is the one that lists the text.
+  await pickTool("text");
   const screen = await onScreen();
   await expect(hint()).toBeVisible();
   const counted = await hint().textContent();
