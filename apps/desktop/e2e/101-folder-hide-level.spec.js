@@ -45,8 +45,10 @@ test.describe("folders on disk: hiding a level", () => {
     fs.mkdirSync(work, { recursive: true });
     await writeUniqueJpeg(path.join(trips, "HideLevel_a.jpg"));
     await writeUniqueJpeg(path.join(work, "HideLevel_b.jpg"));
-    ctx = await launchApp({ testName: "folder-hide-level" });
-    await expect(galleryCards(w()).first()).toBeVisible({ timeout: 15_000 });
+    // An empty catalog: Shoots is a top folder wherever the checkout is (see
+    // e2e/95: the seeded fixtures under /private would share it with os.tmpdir()).
+    ctx = await launchApp({ testName: "folder-hide-level", catalogFixture: "empty" });
+    await expect(w().getByText("No indexed assets yet")).toBeVisible({ timeout: 15_000 });
     await importThroughToolbar(ctx.app, w(), [shoots]);
     await expect.poll(async () => (await ours()).length, { timeout: 90_000 }).toBe(2);
   });
