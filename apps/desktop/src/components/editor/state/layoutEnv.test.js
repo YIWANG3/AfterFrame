@@ -80,6 +80,19 @@ describe("the measure", () => {
     store.env.measure("Canon", FONT);
     expect([asked, store.measured]).toEqual([["Canon", "Canon"], 2]);
   });
+
+  it("keeps a width measured in a font that had loaded when others load: another version all the same", () => {
+    const { asked, measure } = dom();
+    // Leica's font has not loaded: it is measured in another.
+    const store = createLayoutEnv({ dom: measure, isLoaded: (text) => text !== "Leica" });
+    store.env.measure("Canon", FONT);
+    store.env.measure("Leica", FONT);
+    store.fontsLoaded();
+    expect(store.env.version).toBe(1);
+    store.env.measure("Canon", FONT);
+    store.env.measure("Leica", FONT);
+    expect([asked, store.measured]).toEqual([["Canon", "Leica", "Leica"], 3]);
+  });
 });
 
 describe("samePart", () => {

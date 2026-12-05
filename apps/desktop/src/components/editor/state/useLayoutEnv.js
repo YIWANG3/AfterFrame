@@ -18,6 +18,7 @@ import { boardOf } from "../doc/commands";
 import { withColors } from "../doc/frameColors";
 import { needsResources, resolveArtboard } from "../doc/layout";
 import { sampledBoard } from "../doc/sampledBoard";
+import { fontLoaded } from "../fontFaces";
 import { labelledExif } from "../render/brandLogos";
 import { getSourceDimensions } from "../render/canvasHelpers";
 import { fontHasGlyph } from "../render/frameGlyphs";
@@ -96,7 +97,7 @@ export function useLayoutEnv({
 
   const resources = useFrameResources({ active, needed, item, photoKey, blobs });
   const { exif, exifKey, profile, logos: read, frame } = resources;
-  const [store] = useState(() => createLayoutEnv({ dom: measureTextWidthDOM }));
+  const [store] = useState(() => createLayoutEnv({ dom: measureTextWidthDOM, isLoaded: fontLoaded }));
   const [samples] = useState(() => createSampleBase({ onChange: () => store.touch() }));
 
   // The logos a frame is laid out with. Read again (a brand given another logo), they are
@@ -133,9 +134,10 @@ export function useLayoutEnv({
   } : {});
   const parts = useMemo(() => partsWith(logos, labelled), [sid, labelled, profile, logos, width, height, logoImage, pictureSize, samples]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // A picture came, or a font a text is in (every width is measured again). Fonts that
-  // nobody waited for are told by the page, later. One that was waited for is told by
-  // both: the widths are forgotten once for each face that loaded.
+  // A picture came, or a font a text is in (every width measured before its font had is
+  // measured again). Fonts that nobody waited for are told by the page, later. One that
+  // was waited for is told by both: the widths are forgotten once for each face that
+  // loaded.
   const facesRef = useRef(null);
   const fontsLoaded = useCallback(() => {
     const faces = loadedFonts();
