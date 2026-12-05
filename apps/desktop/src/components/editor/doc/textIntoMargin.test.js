@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { docEquals } from "../../../../shared/editDocument.mjs";
 import { makeFrames } from "../../../../shared/editGeometry.mjs";
+import { savedEdit } from "../render/saveArgs";
 import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { photoOf } from "./commands";
@@ -262,6 +263,63 @@ describe("a photo's text dragged past the artboard's edge", () => {
     dropped(h, "t", { y: farEdge(h) });
     expect(whose(h, "t")).toBe("board");
     expect(placedIn(h, "t").place.of).toBe("parent");
+  });
+
+  it("as a sticker or handwriting does", () => {
+    const h = opened();
+    const handwriting = { ...sticker("hw"), handwriting: { rawPath: "/h/raw.png", text: "hi", fill: "#336699" } };
+    added(h, sticker("s"), handwriting);
+    for (const id of ["s", "hw"]) {
+      // Half as tall as 0.1 of the photo's width at 3:1, in heights of the photo: 0.025.
+      dropped(h, id, { y: -0.05 });
+      expect(whose(h, id)).toBe("photo");
+      dropped(h, id, { y: farEdge(h) + 0.05 });
+      expect(whose(h, id)).toBe("photo");
+      dropped(h, id, { y: farEdge(h) });
+      expect(whose(h, id)).toBe("board");
+    }
+  });
+
+  // A bar at the side is a margin as one below is: in it the artboard's, all past its far
+  // edge the photo's.
+  it.each(["vbar-left", "vbar-right"])("on %s, in the bar is the artboard's and past its far edge the photo's", (template) => {
+    const h = opened({ template });
+    const { pad, photo: { box } } = h.layoutOf(h.live.doc);
+    const side = pad.left > 0 ? -1 : 1;
+    const bar = side < 0 ? pad.left : pad.right;
+    expect(bar).toBeGreaterThan(0);
+    // In widths of the photo, from its nearer edge: the bar's middle, and 0.1 R past it.
+    const at = (r) => (side < 0 ? -r / box.w : 1 + r / box.w);
+    added(h, text("t"), text("u"));
+    dropped(h, "t", { x: at(bar / 2) });
+    dropped(h, "u", { x: at(bar + 0.1) });
+    expect([whose(h, "t"), whose(h, "u")]).toEqual(["board", "photo"]);
+  });
+
+  // A save leaves out what is off the artboard by its words as they are typed (isOffBoard);
+  // in capitals or small letters what is drawn is wider or narrower than those. In a margin
+  // by both, or it stays the photo's.
+  it.each([
+    ["in capitals, with its words as typed all past the edge", "abcd", "upper"],
+    ["in small letters, with what is drawn all past the edge", "ABCD", "lower"],
+  ])("%s, is the photo's: the file draws what of it is in the margin", (_how, words, textCase) => {
+    // A capital twice as wide as a small letter.
+    const measure = (chars, { fontPx }) => [...(chars || " ")].reduce((sum, char) => sum + fontPx * (char === char.toLowerCase() ? 0.4 : 0.8), 0);
+    const h = opened({ template: null, pad: { right: 0.5 }, env: { ...ENV, measure } });
+    added(h, text("t", { text: words, textCase }));
+    const offBoard = () => savedEdit({ state: h.state, layers: h.layers, depthFeather: 0, layout: h.layoutOf(h.live.doc) }).offBoard;
+    // In widths of the photo: the artboard's right edge, and the words in small letters and
+    // in capitals. Its middle half of the one and half of the other past that edge: the
+    // narrower all past it, the wider partly in the margin.
+    const edge = 2 / 1.5;
+    const [narrow, wide] = [(4 * 0.4 * 40) / 1920, (4 * 0.8 * 40) / 1920];
+    dropped(h, "t", { x: edge + (narrow + wide) / 4 });
+    expect(whose(h, "t")).toBe("photo");
+    expect(offBoard()).not.toContain("t");
+    // A quarter of the narrower nearer: both partly in the margin.
+    dropped(h, "t", { x: edge + narrow / 4 });
+    expect(whose(h, "t")).toBe("board");
+    expect(offBoard()).not.toContain("t");
   });
 
   // Turned 45° below the bar, its top corner is (a + b) / √2 above its middle and the next

@@ -248,9 +248,15 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
     if (!box) return wasAttached ? "photo" : "board";
     // What came off it goes back all the same once the margins are gone (2a).
     if (wasAttached && !Object.values(layout.pad).some((value) => value > 0)) return "photo";
-    const quad = quadOfLayer(layer, contextOf(doc, layout));
-    if (wasAttached) return apart(quad, quadOfBox(box)) && !apart(quad, quadOfBox({ x: 0, y: 0, ...layout.size })) ? "board" : "photo";
-    return within(quad, box) ? "photo" : "board";
+    const ctx = contextOf(doc, layout);
+    const quad = quadOfLayer(layer, ctx);
+    if (!wasAttached) return within(quad, box) ? "photo" : "board";
+    // On the artboard as it is drawn, and by the words as they are typed too: a save leaves
+    // out what is off the artboard by those (isOffBoard), and would leave out what only
+    // capitals put in a margin.
+    const board = quadOfBox({ x: 0, y: 0, ...layout.size });
+    const typed = layer.type === "text" && layer.textCase ? quadOfLayer({ ...layer, textCase: null }, ctx) : quad;
+    return apart(quad, quadOfBox(box)) && !apart(quad, board) && !apart(typed, board) ? "board" : "photo";
   }
 
   // ── Writing ─────────────────────────────────────────────────────────────────
