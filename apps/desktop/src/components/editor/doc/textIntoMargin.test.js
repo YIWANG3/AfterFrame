@@ -4,12 +4,14 @@
 
 import { describe, expect, it } from "vitest";
 import { docEquals } from "../../../../shared/editDocument.mjs";
+import { makeFrames } from "../../../../shared/editGeometry.mjs";
 import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { photoOf } from "./commands";
 import { componentFromBuiltin } from "./components";
 import { placedOf } from "./frameCommands";
 import { createEditHistory } from "./editHistory";
+import { boardOf as boardBox, centreOnBoard } from "./legacyLayers";
 import { EXIF, envOf, measure } from "./testing/todaysFrame";
 import { userTemplateFromArtboard } from "./userTemplate";
 
@@ -41,6 +43,15 @@ const dropped = (h, id, at) => {
 const attachedOf = (h, id) => photoOf(h.live.doc).children.find((node) => node.id === id);
 const placedIn = (h, id) => placedOf(h.live.doc).find((node) => node.id === id);
 const whose = (h, id) => (attachedOf(h, id) ? "photo" : placedIn(h, id) ? "board" : null);
+// Where a layer is for its middle to be at [x, y] on the artboard, in R: along each axis a
+// scale and a shift (legacyLayers.centreOnBoard), however the photo is cropped or turned.
+function layerAt(h, [x, y]) {
+  const { doc } = h.live;
+  const frames = makeFrames(photoOf(doc).geometry, { s1: S1 });
+  const board = boardBox(h.layoutOf(doc));
+  const [o, one] = [{ x: 0, y: 0 }, { x: 1, y: 1 }].map((at) => centreOnBoard(at, frames, board));
+  return { x: (x - o.x) / (one.x - o.x), y: (y - o.y) / (one.y - o.y) };
+}
 
 // Half the height of `text` above, in heights of the photo: 40 / 1920 of its width, 1.2 lines.
 const HALF = (40 * 1.2 / 1920) * 1.5 / 2;
@@ -211,6 +222,124 @@ describe("a photo's text dragged towards a margin", () => {
   });
 });
 
+// Into a margin is off the photo and on the artboard: wholly past the artboard's edge it is
+// in no margin, and stays the photo's, as it always was.
+describe("a photo's text dragged past the artboard's edge", () => {
+  // In R, as `text` is drawn: 0.53 em a character, 1.2 lines, at 40 × 1.5 / 1920.
+  const EM = (40 * 1.5) / 1920;
+  const halves = (words) => [(words.length * 0.53 * EM) / 2, (1.2 * EM) / 2];
+  // The bar's far edge, the artboard's bottom, as a layer has it: bar-full's photo is 1 R high.
+  const farEdge = (h) => {
+    const { size, photo: { box } } = h.layoutOf(h.live.doc);
+    expect([box.y, box.h]).toEqual([0, 1]);
+    return size.h;
+  };
+
+  it("above bar-full, which has no margin there, stays the photo's: behind the subject, not saved with the template, one step", () => {
+    const h = opened();
+    added(h, text("t", { text: "Above", zPosition: 0.4 }));
+    expect(h.layoutOf(h.live.doc).pad.top).toBe(0);
+    const { index } = h;
+    dropped(h, "t", { y: -3 * HALF });
+    expect(whose(h, "t")).toBe("photo");
+    expect(layerOf(h, "t").y).toBe(-3 * HALF);
+    expect(attachedOf(h, "t").occlusion).toMatchObject({ z: 0.4 });
+    expect(h.index).toBe(index + 1);
+    const { template } = userTemplateFromArtboard(h.live.doc, h.layoutOf(h.live.doc), { id: "user:9", name: "Mine", measure, exif: EXIF["Canon R5"] });
+    expect(template.layers.map(({ text: words }) => words)).not.toContain("Above");
+  });
+
+  it("past the far edge of the bar below the photo stays the photo's", () => {
+    const h = opened();
+    added(h, text("t"));
+    dropped(h, "t", { y: farEdge(h) + 1.5 * HALF });
+    expect(whose(h, "t")).toBe("photo");
+  });
+
+  it("partly in the bar and partly past its far edge is the artboard's", () => {
+    const h = opened();
+    added(h, text("t"));
+    dropped(h, "t", { y: farEdge(h) });
+    expect(whose(h, "t")).toBe("board");
+    expect(placedIn(h, "t").place.of).toBe("parent");
+  });
+
+  // Turned 45° below the bar, its top corner is (a + b) / √2 above its middle and the next
+  // highest √2 b below that: half of b of that corner in the bar is the rest of it past it.
+  it("turned 45°, only its top corner in the bar, is the artboard's; that corner past the edge too, the photo's", () => {
+    const h = opened();
+    const words = "Text text text text";
+    added(h, text("t", { text: words, rotation: 45 }));
+    const [a, b] = halves(words);
+    const top = (a + b) * Math.SQRT1_2;
+    const by = (poke) => ({ y: farEdge(h) + top - poke });
+    expect(Math.SQRT2 * b).toBeGreaterThan(b / 2);
+    dropped(h, "t", by(-b / 2));
+    expect(whose(h, "t")).toBe("photo");
+    dropped(h, "t", by(b / 2));
+    expect(whose(h, "t")).toBe("board");
+  });
+
+  // Turned at about 45° just past the artboard's bottom-left corner, its long side along the
+  // corner's diagonal: clear of the artboard by its corners, though the box around it has
+  // the artboard's corner in it; a little nearer, that corner of the bar is in it.
+  it.each([40, 45, 50])("at %s° by the artboard's corner, goes by the corners of what is drawn, not the box around it", (rotation) => {
+    const h = opened();
+    const words = "Text text text text";
+    added(h, text("t", { text: words }));
+    const [a, b] = halves(words);
+    const turn = (rotation * Math.PI) / 180;
+    const [u, v] = [[Math.cos(turn), Math.sin(turn)], [-Math.sin(turn), Math.cos(turn)]];
+    const corner = [0, farEdge(h)];
+    const away = [-Math.SQRT1_2, Math.SQRT1_2];
+    const reach = b / Math.cos(((rotation - 45) * Math.PI) / 180);
+    const centreAt = (k) => corner.map((at, i) => at + k * reach * away[i]);
+    const corners = (c) => [[1, 1], [1, -1], [-1, -1], [-1, 1]].map(([i, j]) => [0, 1].map((k) => c[k] + i * a * u[k] + j * b * v[k]));
+    const off = centreAt(1.15);
+    // The box around it has the artboard's corner in it, and none of it is on the photo.
+    expect(Math.max(...corners(off).map(([x]) => x))).toBeGreaterThan(0);
+    expect(Math.min(...corners(off).map(([, y]) => y))).toBeLessThan(corner[1]);
+    expect(Math.min(...corners(centreAt(0.85)).map(([, y]) => y))).toBeGreaterThan(1);
+    dropped(h, "t", { x: off[0] / 1.5, y: off[1], rotation });
+    expect(whose(h, "t")).toBe("photo");
+    const near = centreAt(0.85);
+    dropped(h, "t", { x: near[0] / 1.5, y: near[1], rotation });
+    expect(whose(h, "t")).toBe("board");
+  });
+
+  it("through the bar and on past it in one drag, is the artboard's on the way and the photo's at the end, as deep as it was", () => {
+    const h = opened();
+    added(h, text("t", { zPosition: 0.4 }));
+    const { index } = h;
+    drag(h, "t", { y: 1.1 });
+    expect(whose(h, "t")).toBe("board");
+    drag(h, "t", { y: farEdge(h) + 2 * HALF });
+    expect(whose(h, "t")).toBe("photo");
+    h.commitCurrent();
+    expect(whose(h, "t")).toBe("photo");
+    expect(attachedOf(h, "t").occlusion).toMatchObject({ z: 0.4 });
+    expect(h.index).toBe(index + 1);
+  });
+
+  // Whose it is goes the other way only onto the photo.
+  it("already the artboard's, the user's own or one off the photo, stays the artboard's", () => {
+    const h = opened();
+    h.commitLayers([...h.layers, text("own", { x: 0.2, y: 1.1 })], { onBoard: ["own"] });
+    added(h, text("t", { zPosition: 0.4 }));
+    dropped(h, "t", { y: 1.1 });
+    for (const id of ["own", "t"]) {
+      dropped(h, id, { y: farEdge(h) + 2 * HALF });
+      expect(whose(h, id)).toBe("board");
+      dropped(h, id, { y: -3 * HALF });
+      expect(whose(h, id)).toBe("board");
+    }
+    // And the one off the photo is the photo's again once it is all on it.
+    dropped(h, "t", { y: 0.5 });
+    expect(whose(h, "t")).toBe("photo");
+    expect(attachedOf(h, "t").occlusion).toMatchObject({ z: 0.4 });
+  });
+});
+
 const attachedOfDoc = (children, id) => children.find((node) => node.id === id);
 
 // One the drag took into a margin of 0.3 below the photo, that the margin, made 0.05,
@@ -288,6 +417,18 @@ describe("a text the drag took into the margin, dragged back", () => {
     expect(whose(h, "t")).toBe("board");
   });
 
+  // Another shape is another reading of the layers (editHistory.setPhoto): what came off the
+  // photo is the history's to remember, not the reading's.
+  it("also after another rendition of the photo, of another shape, is shown", () => {
+    const h = opened();
+    added(h, text("t", { zPosition: 0.4 }));
+    dropped(h, "t", { y: 1.08 });
+    h.setPhoto({ s1: { w: 6048, h: 4024 }, source: { assetId: 1, path: "/a.jpg" } });
+    dropped(h, "t", { y: 0.5 });
+    expect(whose(h, "t")).toBe("photo");
+    expect(attachedOf(h, "t").occlusion).toMatchObject({ z: 0.4 });
+  });
+
   it("and one of another opening of the photo stays there too", () => {
     const h = opened();
     added(h, text("t"));
@@ -315,9 +456,12 @@ describe("there and back in one drag", () => {
     added(h, text("a"), text("t", { x: 0.437, y: 0.513, fontSize, rotation, tracking: 0.013 }), text("b"));
     const { index, live: { doc } } = h;
     const { x, y } = layerOf(h, "t");
-    for (let i = 1; i < 9; i += 1) drag(h, "t", { x: x + i * 0.013, y: y + i * 0.08 });
+    // Down to the middle of the bar below the photo, in it and not past it.
+    const { pad, photo: { box } } = h.layoutOf(doc);
+    const down = (layerAt(h, [box.x + box.w / 2, box.y + box.h + pad.bottom / 2]).y - y) / 8;
+    for (let i = 1; i < 9; i += 1) drag(h, "t", { x: x + i * 0.013, y: y + i * down });
     expect(whose(h, "t")).toBe("board");
-    for (let i = 8; i >= 0; i -= 1) drag(h, "t", { x: x + i * 0.013, y: y + i * 0.08 });
+    for (let i = 8; i >= 0; i -= 1) drag(h, "t", { x: x + i * 0.013, y: y + i * down });
     h.commitCurrent();
     expect(h.index).toBe(index);
     expect(docEquals(h.live.doc, doc)).toBe(true);
@@ -407,6 +551,29 @@ describe("there and back in one drag", () => {
     h.commitCurrent();
     expect(h.index).toBe(index);
     expect(placedOf(h.live.doc)).toEqual(placedOf(doc));
+  });
+
+  // On the photo on the way it is as deep as it was; on the artboard again it is in front,
+  // and so the artboard's own as the head has it, though its numbers come back a last bit
+  // away from a photo cropped and at an angle.
+  it.each([[0, 17], [11, 23.3], [-12.5, 31.7], [33, 40.2]])("from the artboard, behind the subject on the photo on the way, is no step and its own node, at %s° and %s", (rotation, fontSize) => {
+    const h = straightened();
+    // Sizes the crop scales, which come back from the photo a last bit away.
+    const sizes = { shadow: true, shadowX: 3.7, shadowY: 25.119417059361638, shadowBlur: 7.3, glowBlur: 4.1 };
+    added(h, text("t", { x: 0.437, y: 0.513, fontSize, rotation, tracking: 0.013, zPosition: 0.4, ...sizes }));
+    const { x, y } = layerOf(h, "t");
+    const { pad, photo: { box } } = h.layoutOf(h.live.doc);
+    const bar = layerAt(h, [box.x + box.w / 2, box.y + box.h + pad.bottom / 2]);
+    dropped(h, "t", { x: x + 0.1, y: bar.y });
+    expect(whose(h, "t")).toBe("board");
+    const { index, live: { doc } } = h;
+    const there = layerOf(h, "t");
+    drag(h, "t", { x, y });
+    expect(attachedOf(h, "t").occlusion).toMatchObject({ z: 0.4 });
+    drag(h, "t", { x: there.x, y: there.y });
+    h.commitCurrent();
+    expect(h.index).toBe(index);
+    expect(placedIn(h, "t")).toBe(placedOf(doc).find(({ id }) => id === "t"));
   });
 
   it("from the artboard is no step either, and its node is the artboard's own where it was among the others", () => {

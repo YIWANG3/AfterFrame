@@ -226,10 +226,11 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
   }
 
   // Where the head has it, it is where the head has it: there and back is no step. Else
-  // one of the photo's is the artboard's once nothing of it is on the photo (by the corners
-  // of what is drawn: a turned one's box around it is larger), and one that came off the
-  // photo while it is open is the photo's again once all of it is on it. Without margins
-  // nothing goes off the photo.
+  // one of the photo's is the artboard's once nothing of it is on the photo and some of it
+  // is in a margin (by the corners of what is drawn: a turned one's box around it is
+  // larger), and one that came off the photo while it is open is the photo's again once
+  // all of it is on it. Wholly past the artboard's edge it is in no margin and stays the
+  // photo's, as it always was. Without margins nothing goes off the photo.
   function parentOf(doc, layer, head, { isAttached, attachedLayer }) {
     const { id } = layer;
     const headsAttached = head && photoOf(head).children.find((node) => node.id === id);
@@ -248,7 +249,7 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
     // What came off it goes back all the same once the margins are gone (2a).
     if (wasAttached && !Object.values(layout.pad).some((value) => value > 0)) return "photo";
     const quad = quadOfLayer(layer, contextOf(doc, layout));
-    if (wasAttached) return apart(quad, quadOfBox(box)) ? "board" : "photo";
+    if (wasAttached) return apart(quad, quadOfBox(box)) && !apart(quad, quadOfBox({ x: 0, y: 0, ...layout.size })) ? "board" : "photo";
     return within(quad, box) ? "photo" : "board";
   }
 
