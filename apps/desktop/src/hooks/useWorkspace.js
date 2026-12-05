@@ -8,7 +8,7 @@ import useCollections from "./useCollections";
 import useAssetMutations from "./useAssetMutations";
 import useImportPipeline from "./useImportPipeline";
 import { usePref } from "./usePref";
-import { createSourcePresence } from "./sourcePresence";
+import { askDetailSource, createSourcePresence, detailWithSeenSource } from "./sourcePresence";
 import { adoptLegacyPref, bool, intIn, oneOf, readPref, writePref } from "../utils/prefs";
 import { isEmptyValue,
   DEFAULT_SCOPE, LIBRARY_SORTS, appendPage, folderBase, chooseSelectionAfterReload, detailIsStale, editScopeFromRules, filterItemsByQuery, facetScopeOf, hasRefinement, isNarrowedScope, rulesDirty,
@@ -342,13 +342,24 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
   // without competing with navigation: the result is applied only if that
   // photo is still the one shown, and a loadDetail issued meanwhile is not
   // outranked, since this never bumps the request counter.
+  //
+  // Here and in loadDetail: a photo whose original is off the system disk
+  // comes without it checked (source_pending, db/detail.py), so a click
+  // doesn't wait on a network share. What the grid last saw of that original
+  // stands in (detailWithSeenSource), and when that is stale it is asked
+  // about now, the Inspector and its card following the answer
+  // (askDetailSource).
   function refreshShownDetail() {
     const assetId = detailRef.current?.asset_id;
     if (!assetId) return;
     void api.getAssetDetailById(assetId)
       .then((payload) => {
         if (!payload) return;
-        setDetail((current) => (current?.asset_id === payload.asset_id ? payload : current));
+        setDetail((current) => (current?.asset_id === payload.asset_id ? detailWithSeenSource(sourcePresenceRef.current, payload) : current));
+        void askDetailSource(sourcePresenceRef.current, payload, api.has("checkSources") ? (options) => api.checkSources(options) : null, () => {
+          setItems((current) => sourcePresenceRef.current.overlay(current));
+          setDetail((current) => (current?.asset_id === payload.asset_id ? detailWithSeenSource(sourcePresenceRef.current, current) : current));
+        });
       })
       .catch(() => {});
   }
@@ -362,7 +373,13 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
     const startedAt = Date.now();
     const payload = await api.getAssetDetailById(assetId);
     if (Date.now() - startedAt > 1000) console.warn(`[detail] ${assetId} took ${Date.now() - startedAt}ms`);
-    if (requestId === detailRequestRef.current) setDetail(payload);
+    if (requestId === detailRequestRef.current) {
+      setDetail(detailWithSeenSource(sourcePresenceRef.current, payload));
+      void askDetailSource(sourcePresenceRef.current, payload, api.has("checkSources") ? (options) => api.checkSources(options) : null, () => {
+        setItems((current) => sourcePresenceRef.current.overlay(current));
+        setDetail((current) => (current?.asset_id === payload.asset_id ? detailWithSeenSource(sourcePresenceRef.current, current) : current));
+      });
+    }
   }
 
   // `scope` is always explicit: the caller says what to browse, this function

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { ABSENT_TTL_MS, PRESENT_TTL_MS, applySourceState, createSourcePresence, sourceFields } from "./sourcePresence";
+import {
+  ABSENT_TTL_MS, PRESENT_TTL_MS, applySourceState, askDetailSource, createSourcePresence, detailSourceToAsk, detailWithSeenSource,
+  sourceFields,
+} from "./sourcePresence";
 
 const row = (assetId, fields = {}) => ({
   asset_id: assetId,
@@ -85,5 +88,55 @@ describe("the answers kept for the grid", () => {
     expect(presence.stale(["a"], 1)).toEqual(["a"]);
     const rows = [row("a")];
     expect(presence.overlay(rows, 1)).toBe(rows);
+  });
+});
+
+describe("the Inspector's photo, its original off the system disk", () => {
+  const detail = (fields = {}) => row("a", { source_pending: true, ...fields });
+
+  it("shows what the grid last saw of the original, and asks only when that is stale", () => {
+    const presence = createSourcePresence();
+    const shown = detail();
+    // Nothing seen yet: the catalog's word stands, and the original is asked about.
+    expect(detailWithSeenSource(presence, shown, 0)).toBe(shown);
+    expect(detailSourceToAsk(presence, shown, 0)).toBe(true);
+    presence.remember({ a: answer("a", "missing") }, 0);
+    expect(detailWithSeenSource(presence, shown, 1000)).toMatchObject({ exists_on_disk: false, source_offline: false });
+    expect(detailSourceToAsk(presence, shown, 1000)).toBe(false);
+    expect(detailSourceToAsk(presence, shown, ABSENT_TTL_MS + 1)).toBe(true);
+  });
+
+  it("leaves a detail that was checked live (on the system disk) alone", () => {
+    const presence = createSourcePresence();
+    presence.remember({ a: answer("a", "offline") }, 0);
+    const live = row("a", { source_pending: false });
+    expect(detailWithSeenSource(presence, live, 1)).toBe(live);
+    expect(detailSourceToAsk(presence, live, 1)).toBe(false);
+    expect(detailWithSeenSource(presence, null, 1)).toBeNull();
+  });
+});
+
+describe("asking about the Inspector's photo's original", () => {
+  it("asks once nothing fresh is known, remembers the answer and applies it", async () => {
+    const presence = createSourcePresence();
+    const asked = [];
+    const checkSources = async ({ assetIds }) => { asked.push(assetIds); return { a: answer("a", "offline") }; };
+    let applied = 0;
+    await askDetailSource(presence, row("a", { source_pending: true }), checkSources, () => { applied += 1; });
+    expect([asked, applied]).toEqual([[["a"]], 1]);
+    expect(detailWithSeenSource(presence, row("a", { source_pending: true }))).toMatchObject({ source_offline: true });
+    // Fresh now: not asked again.
+    await askDetailSource(presence, row("a", { source_pending: true }), checkSources, () => { applied += 1; });
+    expect([asked.length, applied]).toEqual([1, 1]);
+  });
+
+  it("doesn't ask for a photo checked live, or when there is no one to ask, or when asking fails", async () => {
+    const presence = createSourcePresence();
+    let applied = 0;
+    const apply = () => { applied += 1; };
+    await askDetailSource(presence, row("a", { source_pending: false }), async () => { throw new Error("asked"); }, apply);
+    await askDetailSource(presence, row("a", { source_pending: true }), null, apply);
+    await askDetailSource(presence, row("a", { source_pending: true }), async () => { throw new Error("sidecar"); }, apply);
+    expect(applied).toBe(0);
   });
 });

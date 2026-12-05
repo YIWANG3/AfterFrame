@@ -70,3 +70,27 @@ export function createSourcePresence() {
     },
   };
 }
+
+// The Inspector's photo, when its original is off the system disk: it comes
+// without that original checked (source_pending, db/detail.py), so a click
+// doesn't wait on a network share. What the grid last saw of the original
+// stands in for it.
+export function detailWithSeenSource(presence, detail, now = Date.now()) {
+  return detail?.source_pending ? presence.overlay([detail], now)[0] : detail;
+}
+
+// Whether that original is to be asked about now (check-sources, as for a
+// card): nothing fresh was seen of it.
+export function detailSourceToAsk(presence, detail, now = Date.now()) {
+  return Boolean(detail?.source_pending && detail.asset_id && presence.stale([detail.asset_id], now).length);
+}
+
+// Asks check-sources about it when that is so, then calls `apply` with the
+// answer remembered (the card and the Inspector lay it over their rows).
+export async function askDetailSource(presence, detail, checkSources, apply) {
+  if (!checkSources || !detailSourceToAsk(presence, detail)) return;
+  const states = await Promise.resolve(checkSources({ assetIds: [detail.asset_id] })).catch(() => null);
+  if (!states) return;
+  presence.remember(states);
+  apply();
+}
