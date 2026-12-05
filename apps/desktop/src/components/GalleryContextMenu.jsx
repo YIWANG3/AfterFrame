@@ -192,7 +192,7 @@ export default function ContextMenu({ x, y, item, assetIds, collections, activeC
           ))}
         </MenuItem>
       )}
-      <MenuItem icon={Eye} label={t("gallery.menu.reveal")} shortcut={shortcutLabel("photo.reveal")} locked={!api.can("fileSystem")} onClick={() => { onReveal?.(item.image_path); onClose(); }} />
+      <MenuItem icon={Eye} label={t("gallery.menu.reveal")} shortcut={shortcutLabel("photo.reveal")} locked={!api.can("fileSystem")} onClick={() => { onReveal?.(); onClose(); }} />
       <MenuItem
         icon={RefreshCw}
         label={t("gallery.menu.refreshFromDisk", { count: assetIds?.length || 1 })}
