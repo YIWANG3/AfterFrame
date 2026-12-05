@@ -27,3 +27,15 @@ test("the files of a selection are asked for once per photo, and not at all for 
   assert.deepEqual(await commands.assetFiles([]), []);
   assert.deepEqual(asked, [["asset-files", "--asset-id", "a", "--asset-id", "b"]]);
 });
+
+test("the originals of the cards in view are asked about once each, at most 500, and not at all for none", async () => {
+  const asked = [];
+  const commands = createSidecarCommands(async (argv) => { asked.push(argv); return { a: { state: "present" } }; });
+  assert.deepEqual(await commands.checkSources({ assetIds: [] }), {});
+  assert.deepEqual(await commands.checkSources(), {});
+  assert.deepEqual(await commands.checkSources({ assetIds: ["a", "b", "a", null, ""] }), { a: { state: "present" } });
+  await commands.checkSources({ assetIds: Array.from({ length: 600 }, (_, index) => `id${index}`) });
+  assert.deepEqual(asked[0], ["check-sources", "--asset-ids", JSON.stringify(["a", "b"])]);
+  assert.equal(JSON.parse(asked[1][2]).length, 500);
+  assert.equal(asked.length, 2);
+});

@@ -8,6 +8,7 @@ import useCollections from "./useCollections";
 import useAssetMutations from "./useAssetMutations";
 import useImportPipeline from "./useImportPipeline";
 import { usePref } from "./usePref";
+import { createSourcePresence } from "./sourcePresence";
 import { adoptLegacyPref, bool, intIn, oneOf, readPref, writePref } from "../utils/prefs";
 import { isEmptyValue,
   DEFAULT_SCOPE, LIBRARY_SORTS, appendPage, folderBase, chooseSelectionAfterReload, detailIsStale, editScopeFromRules, filterItemsByQuery, facetScopeOf, hasRefinement, isNarrowedScope, rulesDirty,
@@ -50,6 +51,12 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
   const [items, setItems] = useState([]);
   const itemsRef = useRef(items);
   itemsRef.current = items;
+  // Whether the cards' originals are there, as last asked (sourcePresence.js):
+  // browse rows carry the catalog's stored flag, the grid asks about the cards
+  // in view, and a refreshed page keeps what was seen.
+  const sourcePresenceRef = useRef(null);
+  if (!sourcePresenceRef.current) sourcePresenceRef.current = createSourcePresence();
+  const sourceCheckRef = useRef({ running: false, next: null });
   const [detail, setDetail] = useState(null);
   // What the Inspector shows right now, for code that runs after an await.
   const detailRef = useRef(null);
@@ -416,6 +423,7 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
           browserRequestIdRef.current === requestId ? "(current)" : "(SUPERSEDED — discarded)");
       }
       if (browserRequestIdRef.current !== requestId) return;
+      payload = sourcePresenceRef.current.overlay(payload);
       loadedScopeRef.current = scopeKeyOf(target);
       seedAnnotations(payload);
       seedTags(payload);
@@ -465,6 +473,30 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
   // Re-browse what the grid shows, keeping scroll and selection. Background
   // callers (jobs, catalog-changed, addToCollection) use this.
   const refreshBrowse = () => loadBrowser({ scope: scopeRef.current, preserveView: true });
+
+  // The grid asks whether the originals of the cards in view are there
+  // (Gallery, as it scrolls). One request at a time, the latest cards next;
+  // cards with a fresh answer aren't asked again.
+  const checkSources = useCallback(async (assetIds) => {
+    if (!api.has("checkSources")) return; // the web build has no originals to ask about
+    const queue = sourceCheckRef.current;
+    queue.next = assetIds;
+    if (queue.running) return;
+    queue.running = true;
+    try {
+      while (queue.next) {
+        const wanted = sourcePresenceRef.current.stale(queue.next);
+        queue.next = null;
+        if (!wanted.length) continue;
+        const states = await Promise.resolve(api.checkSources({ assetIds: wanted })).catch(() => null);
+        if (!states) continue;
+        sourcePresenceRef.current.remember(states);
+        setItems((current) => sourcePresenceRef.current.overlay(current));
+      }
+    } finally {
+      queue.running = false;
+    }
+  }, []);
 
   // Agent write tools (MCP update_assets / manage_collections) mutated the
   // catalog out-of-band — refresh the affected views. Ref pattern so the IPC
@@ -863,6 +895,10 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
       afterReveal = true;
     }
     const target = explicitScope || scopeRef.current;
+    // A full refresh (the toolbar's Refresh, a relink, an import's end): ask
+    // about the originals in view again too (a drive plugged back in, a file
+    // put back or deleted).
+    if (browse && !preserveView) sourcePresenceRef.current.forget();
     // Issue the browse first: it is the answer the user is waiting for, and
     // the sidecar is serial.
     const browsing = browse ? loadBrowser({ scope: target, preserveView: preserveView || afterReveal }) : Promise.resolve();
@@ -1006,6 +1042,7 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
     detail,
     reloadDetail: () => loadDetail(selectedAssetId),
     refreshShownDetail,
+    checkSources,
     selectedAssetId,
     setSelectedAssetId,
     revealAsset,

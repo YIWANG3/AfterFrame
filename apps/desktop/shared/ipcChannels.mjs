@@ -37,6 +37,7 @@ export const CORE_IPC_METHODS = [
   ["switchCatalog", "workspace:switch-catalog", 1],
   // ── browse & assets ──
   ["browseImages", "workspace:browse", 1],
+  ["checkSources", "workspace:check-sources", 1],
   ["locateImageAsset", "workspace:locate-image-asset", 1],
   ["findByKeywords", "workspace:find-by-keywords", 1],
   ["browseMapPoints", "workspace:browse-map-points", 1],

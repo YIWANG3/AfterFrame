@@ -265,7 +265,10 @@ test("byte-identical RAW copies are two photos, and their cards hold still", asy
   expect(cards.map((rows) => rows.length)).toEqual([1, 1]);
   const [original, copy] = cards.map(([row]) => row);
   expect(original.asset_id).not.toBe(copy.asset_id);
-  expect([original.source_changed, copy.source_changed]).toEqual([false, false]);
+  // Neither reads as changed on disk, as the grid asks for the cards in view
+  // (browse answers from the catalog alone).
+  const live = await ctx.window.evaluate((ids) => window.mediaWorkspace.checkSources({ assetIds: ids }), [original.asset_id, copy.asset_id]);
+  expect([live[original.asset_id]?.source_changed, live[copy.asset_id]?.source_changed]).toEqual([false, false]);
 
   // Their previews load once and stay put: no repair re-renders them. Cards
   // are found by file, since a shared asset id is the bug.

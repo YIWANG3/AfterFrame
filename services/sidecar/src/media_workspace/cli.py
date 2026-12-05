@@ -88,6 +88,7 @@ from .job_runner import (
 from .metadata import extract_image_candidate, iso_mtime
 from .preview_service import PreviewService
 from .scanner import enrich_raw_assets, scan_raw_directory
+from .source_presence import is_local_path
 from .watched import changed_media, refresh_overwritten, refresh_paths, scan_new_media
 
 # run-import-job, run-preview-job, … : the detached background job runners.
@@ -425,6 +426,8 @@ def build_parser() -> argparse.ArgumentParser:
     set_flag.add_argument("--asset-id", action="append", required=True)
     set_flag.add_argument("--flag", choices=["pick", "reject", "none"], required=True)
 
+    check_sources = subparsers.add_parser("check-sources", parents=[common], help="Whether the originals of these photos are there now (the cards on screen)")
+    check_sources.add_argument("--asset-ids", required=True, help="JSON array of asset ids")
     browse_col = subparsers.add_parser("browse-collection", parents=[common])
     browse_col.add_argument("--collection-id", required=True)
     browse_col.add_argument("--include-descendants", action="store_true", help="Read the folders under --collection-id too (each photo once)")
@@ -1733,27 +1736,53 @@ def _cmd_search_facet(args, connection, catalog, parser):
     return 0
 
 
-def _live_source_state(row) -> tuple[bool, bool]:
-    """Return live presence + whether disk contents differ from the catalog.
-
-    Browse already stats each visible source for the missing-file badge. Reuse
-    that same stat to expose legacy/stale imports: a completed editor overwrite
-    can leave a perfectly decodable but partial preview, so <img onError> alone
-    cannot discover it.
-    """
-    image_path = row["image_path"]
-    if not image_path:
-        return True, False
-    path = Path(image_path)
-    try:
-        stat = path.stat()
-    except OSError:
-        return False, False
-    source_changed = (
+def _source_changed(row, stat) -> bool:
+    """Whether the file on disk differs from what the catalog read. A completed
+    editor overwrite can leave a perfectly decodable but partial preview, so
+    <img onError> alone cannot discover it."""
+    return (
         int(stat.st_size) != int(row["catalog_file_size"] or 0)
-        or iso_mtime(path, stat) != str(row["modified_time"] or "")
+        or iso_mtime(Path(row["image_path"]), stat) != str(row["modified_time"] or "")
     )
-    return True, source_changed
+
+
+CHECK_SOURCES_MAX = 500
+
+
+def _cmd_check_sources(args, connection, catalog, parser):
+    """Whether the originals of these photos are there now, for the cards on
+    screen: browse answers from the catalog without touching them, which over
+    a network share cost a round trip a row. Read-only like browse:
+    reconciling assets.exists_on_disk is left to verify-assets."""
+    from .source_presence import probe
+
+    asset_ids = [str(asset_id) for asset_id in json.loads(args.asset_ids or "[]")][:CHECK_SOURCES_MAX]
+    rows = []
+    for start in range(0, len(asset_ids), 400):
+        chunk = asset_ids[start:start + 400]
+        rows += connection.execute(
+            "SELECT registry.image_asset_id AS asset_id, registry.image_path, assets.file_size AS catalog_file_size,"
+            " assets.modified_time FROM image_lookup_registry AS registry"
+            " JOIN assets ON assets.asset_id = registry.image_asset_id"
+            f" WHERE registry.image_asset_id IN ({','.join('?' * len(chunk))})",
+            chunk,
+        ).fetchall()
+    states = probe([row["image_path"] for row in rows if row["image_path"]])
+    payload = {}
+    for row in rows:
+        if not row["image_path"]:
+            continue
+        state, stat = states.get(str(row["image_path"]), ("unknown", None))
+        payload[str(row["asset_id"])] = {
+            "image_path": row["image_path"],
+            "state": state,
+            "source_changed": bool(stat is not None and _source_changed(row, stat)),
+            # What it was compared with: once the catalog has taken the file
+            # in again (the grid repairs a changed source), the answer is old.
+            "catalog_modified_time": row["modified_time"],
+        }
+    print(json.dumps(payload, ensure_ascii=False))
+    return 0
 
 
 def _cmd_find_by_keywords(args, connection, catalog, parser):
@@ -1790,7 +1819,11 @@ def _browse_row_payload(row, catalog) -> dict:
     preview_hd_path = None
     if row["preview_hd_relative_path"]:
         preview_hd_path = str((catalog.root / row["preview_hd_relative_path"]).resolve())
-    present, source_changed = _live_source_state(row)
+    # From the catalog only: the original isn't touched here. A stat a row cost
+    # a network round trip each on a NAS (seconds for a 180-row page over
+    # Wi-Fi, tens of seconds for a refresh of everything scrolled through). The
+    # grid asks about the cards in view afterwards (check-sources), and that
+    # answer replaces these.
     return {
         "asset_id": row["asset_id"],
         "asset_type": row["asset_type"],
@@ -1802,8 +1835,12 @@ def _browse_row_payload(row, catalog) -> dict:
         "display_shape": row["display_shape"] or None,
         "tags": row_tags(row),
         **description_fields(row),
-        "exists_on_disk": present,
-        "source_changed": source_changed,
+        "exists_on_disk": bool(row["exists_on_disk"]),
+        "source_changed": False,
+        # On the system disk: a card may show the original while its
+        # thumbnail is on the way. Elsewhere that is a NAS or drive read of the
+        # whole file, or a hang when the drive is gone.
+        "source_local": is_local_path(row["image_path"]),
         "imported_at": row["imported_at"],
         "modified_time": row["modified_time"],
         "match_status": row["match_status"],
@@ -1845,11 +1882,10 @@ def _cmd_browse_images(args, connection, catalog, parser):
     facet_filters = json.loads(args.filters) if args.filters else None
     base = json.loads(args.base) if args.base else None
     payload = []
-    # Lazy detection (layer 1): stat the visible page so missing badges appear
-    # just by scrolling. This is the read path (re-run on every page/scroll), so
-    # it must stay read-only — reconciling assets.exists_on_disk is left to the
-    # explicit verify-assets sweep. The live `present` value below is what the
-    # UI badges/blocks read; the DB flag only gates preview/export batches.
+    # Rows carry the stored exists_on_disk; the originals aren't touched (see
+    # _browse_row_payload). Missing badges still appear just by scrolling: the
+    # grid asks check-sources about the cards in view, also read-only —
+    # reconciling assets.exists_on_disk is left to the verify-assets sweep.
     # The one exception is a view that asks for missing originals, whose
     # membership IS the flag: its first page sweeps the library first, so
     # opening or refreshing it shows what is missing now (files put back drop
@@ -2470,6 +2506,7 @@ COMMAND_HANDLERS = {
     "set-asset-flag": _cmd_set_asset_flag,
     "set-asset-description": _cmd_set_asset_description,
     "browse-collection": _cmd_browse_collection,
+    "check-sources": _cmd_check_sources,
 }
 
 

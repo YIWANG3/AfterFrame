@@ -7,6 +7,8 @@ import ContextMenu from "./GalleryContextMenu";
 import { CAPTION_HEIGHT, buildGalleryGridLayout, buildJustifiedGalleryLayout, buildTileLayout, buildWaterfallLayout } from "./galleryLayout";
 
 const OVERSCAN_PX = 800;
+// How long the cards on screen hold still before their originals are asked about.
+const SOURCE_CHECK_DELAY_MS = 250;
 
 export default function Gallery({
   items,
@@ -49,6 +51,9 @@ export default function Gallery({
   onReveal,
   onRefreshFromDisk,
   onEnsureThumbnails,
+  // (assetIds): ask whether the originals of these cards are there now
+  // (useWorkspace.checkSources); browse answered from the catalog alone.
+  onCheckSources,
   importRunning = false,
   onEdit,
   onOpenWith,
@@ -398,6 +403,20 @@ export default function Gallery({
       : [];
 
   const fit = displayMode === "justified" ? "contain" : "cover";
+
+  // The cards on screen (and the overscan around them): once the set has held
+  // still for a moment, ask whether their originals are there. A missing file
+  // is marked as its card scrolls into view, without browse having to stat
+  // every row it returns (a network round trip each on a NAS). Asked again
+  // when a browse lands too; cards with a fresh answer aren't (useWorkspace).
+  const checkSourcesRef = useRef(onCheckSources);
+  checkSourcesRef.current = onCheckSources;
+  const shownIdsKey = visibleItems.map((entry) => entry.item.asset_id).join("\n");
+  useEffect(() => {
+    if (!shownIdsKey) return undefined;
+    const timer = setTimeout(() => { void checkSourcesRef.current?.(shownIdsKey.split("\n")); }, SOURCE_CHECK_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [shownIdsKey, items]);
 
   // Marquee and layout boxes are positioned inside the content div, which sits
   // inside the scroller's padding — measure from it, not the scroller, or the

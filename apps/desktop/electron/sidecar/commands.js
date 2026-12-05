@@ -51,6 +51,16 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
       if (similarTo) argv.push("--similar-to", String(similarTo));
       return callJson(argv).then((rows) => rows || []);
     },
+    // Whether the originals of these photos are there now:
+    // { asset_id: { image_path, state, source_changed } }, state one of
+    // present / missing / offline / unknown (source_presence.py). Browse rows
+    // carry the catalog's stored flag; the grid asks this about the cards in
+    // view. The sidecar answers within about 2 s whatever the drives do.
+    checkSources({ assetIds = [] } = {}) {
+      const ids = [...new Set((assetIds || []).filter(Boolean).map(String))].slice(0, 500);
+      if (!ids.length) return Promise.resolve({});
+      return callJson(["check-sources", "--asset-ids", JSON.stringify(ids)]).then((states) => states || {});
+    },
 
     // Find by list: each keyword looked up by file name inside one place (a
     // status, a smart collection's `base`, or a folder); db/browse.py

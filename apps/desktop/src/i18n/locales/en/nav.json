@@ -548,6 +548,8 @@
     "noAssets": "No assets in this view",
     "missing": "Missing",
     "missingTip": "Original file moved or deleted",
+    "offline": "Not connected",
+    "offlineTip": "The drive or network share this photo is on isn't connected",
     "rawPair": "JPG+RAW",
     "rawPairTip": "Shown together with its RAW",
     "hasPerson": "Contains a detected face",

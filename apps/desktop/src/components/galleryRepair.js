@@ -53,9 +53,24 @@ export function dropHealthyRepairs(pending, healthyIds) {
 // preview: a full refresh from disk on the resident sidecar, during an
 // import, for thumbnails the import was about to make. A missing file never
 // gets one.
+//
+// An original that isn't on the system disk is waited for too (`source_local`
+// false, from browse): on a NAS showing it meant reading the whole file over
+// the network for every card in view (50 MB for a 100 MP JPEG), and on a
+// drive that went away, a stat that blocks the main process.
 export function awaitingThumbnail(item) {
   if (!item?.asset_id || item.preview_path || item.exists_on_disk === false) return false;
-  return item.asset_type === "raw" || item.asset_type === "video" || !browserDecodesOriginal(item.image_path);
+  return item.asset_type === "raw" || item.asset_type === "video" || item.source_local === false
+    || !browserDecodesOriginal(item.image_path);
+}
+
+// The file a card shows: its thumbnail, else the original while the
+// thumbnail is on the way, if that is something a card may load (see
+// awaitingThumbnail); else nothing.
+export function cardImagePath(item) {
+  if (item?.preview_path) return item.preview_path;
+  if (!item?.image_path || item.exists_on_disk === false || item.source_local === false) return null;
+  return item.image_path;
 }
 
 // Which loaded assets await a thumbnail, and which don't (their budget of
