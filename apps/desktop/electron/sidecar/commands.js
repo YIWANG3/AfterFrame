@@ -144,9 +144,13 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
       return callJson(argv).then((rows) => rows || []);
     },
 
-    assetDetail({ assetId, imagePath } = {}) {
-      if (assetId) return callJson(["asset-detail", "--asset-id", String(assetId)]);
-      return callJson(["asset-detail", "--image-path", String(imagePath)]);
+    // `catalogSource`: the Inspector's, which answers an original off the
+    // system disk from the catalog and asks check-sources about it after
+    // (source_pending, db/detail.py). The agents' tools stat it live.
+    assetDetail({ assetId, imagePath, catalogSource = false } = {}) {
+      const argv = assetId ? ["asset-detail", "--asset-id", String(assetId)] : ["asset-detail", "--image-path", String(imagePath)];
+      if (catalogSource) argv.push("--catalog-source");
+      return callJson(argv);
     },
 
     listPeopleGroups({ state } = {}) {

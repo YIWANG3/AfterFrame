@@ -95,6 +95,16 @@ def forget_stalls() -> None:
         _stalled.clear()
 
 
+# For the end-to-end specs only: how long a stat of a file on a removable or
+# network volume takes (AFTERFRAME_E2E_SOURCE_STAT_DELAY_MS, unset in the
+# app), standing in for a busy network share.
+def _e2e_stat_delay() -> float:
+    try:
+        return max(0.0, float(os.environ.get("AFTERFRAME_E2E_SOURCE_STAT_DELAY_MS", "0")) / 1000)
+    except ValueError:
+        return 0.0
+
+
 def failed_stat_state(path: str, error: OSError, root_present=None) -> str:
     """"offline" or "missing", for a file whose stat failed with `error`: a
     file is missing only when its volume answered and it isn't there."""
@@ -143,7 +153,11 @@ def probe(paths, *, budget: float = BUDGET_S, workers: int = WORKERS) -> dict[st
             roots_present[root] = os.path.isdir(root)
         return roots_present[root]
 
+    delay = _e2e_stat_delay()
+
     def classify(path: str) -> tuple[str, os.stat_result | None]:
+        if delay:
+            time.sleep(delay)
         try:
             return "present", os.stat(path)
         except OSError as error:

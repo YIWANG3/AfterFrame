@@ -60,8 +60,11 @@ function register({ ipcMain, commands, catalog: { state: getCatalogState }, held
 
   ipcMain.handle("workspace:locate-image-asset", guarded({ index: null }, (_event, options) => commands.locateImageAsset(options)));
   ipcMain.handle("workspace:browse", guarded([], (_event, options) => commands.browseImages(options)));
-  ipcMain.handle("workspace:detail", (_event, imagePath) => commands.assetDetail({ imagePath }));
-  ipcMain.handle("workspace:detail-by-id", (_event, assetId) => commands.assetDetail({ assetId }));
+  // The Inspector doesn't wait on a network share: an original off the
+  // system disk comes from the catalog, and the renderer asks check-sources
+  // about it after (docs/review/2026-12-05-前后台资源争用梳理.md, B5).
+  ipcMain.handle("workspace:detail", (_event, imagePath) => commands.assetDetail({ imagePath, catalogSource: true }));
+  ipcMain.handle("workspace:detail-by-id", (_event, assetId) => commands.assetDetail({ assetId, catalogSource: true }));
 
   // On-demand HD previews for specific source paths (collage cells). Skips files
   // that already have an HD preview, so it's cheap to call on every open.

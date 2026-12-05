@@ -345,6 +345,9 @@ def build_parser() -> argparse.ArgumentParser:
     detail_group = detail.add_mutually_exclusive_group(required=True)
     detail_group.add_argument("--asset-id")
     detail_group.add_argument("--image-path", type=Path)
+    # The app's Inspector: an original off the system disk is answered from
+    # the catalog, and the app asks check-sources about it (db/detail.py).
+    detail.add_argument("--catalog-source", action="store_true")
 
     subparsers.add_parser("list-pending", parents=[common])
 
@@ -1995,10 +1998,12 @@ def _cmd_browse_map_points(args, connection, catalog, parser):
 
 def _cmd_asset_detail(args, connection, catalog, parser):
     if args.image_path:
-        payload = asset_detail(connection, catalog.root, image_path=str(args.image_path.resolve()))
+        payload = asset_detail(
+            connection, catalog.root, image_path=str(args.image_path.resolve()), live_source=not args.catalog_source,
+        )
         identifier = str(args.image_path)
     else:
-        payload = asset_detail(connection, catalog.root, asset_id=args.asset_id)
+        payload = asset_detail(connection, catalog.root, asset_id=args.asset_id, live_source=not args.catalog_source)
         identifier = args.asset_id
     if payload is None:
         raise SystemExit(f"unknown export asset: {identifier}")
