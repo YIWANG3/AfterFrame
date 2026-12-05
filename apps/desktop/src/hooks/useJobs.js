@@ -36,6 +36,7 @@ export default function useJobs(bridgeRef) {
       else if (meta.jobType === "colors") final = await api.getColorsStatus();
       else if (meta.jobType === "visual") final = await api.getVisualStatus();
       else if (meta.jobType === "orientation") final = await api.getOrientationStatus();
+      else if (meta.jobType === "watched_scan") final = await api.getWatchedScanStatus();
     } catch { /* sidecar hiccup — still emit the finish event below */ }
     const cancelled = final?.status === "cancelled";
 

@@ -10,7 +10,7 @@ function register({
   commands,
   tasks: {
     formatJobStatus, latestJobStatus,
-    startImportTask, startEnrichmentTask, startPreviewTask, startColorsTask, startVisualTask, startOrientationTask,
+    startImportTask, startEnrichmentTask, startPreviewTask, startColorsTask, startVisualTask, startOrientationTask, startWatchedScanTask,
     listActiveJobsFormatted, resumeJob,
   },
 }) {
@@ -49,6 +49,10 @@ function register({
   // Reading the shape of older thumbnails (portrait / landscape).
   ipcMain.handle("workspace:orientation-status", status("orientation"));
   ipcMain.handle("workspace:orientation-start", () => startOrientationTask());
+
+  // The catch-up of the watched folders on opening a catalog (tasks.js).
+  ipcMain.handle("workspace:watched-scan-status", status("watched_scan"));
+  ipcMain.handle("workspace:watched-scan-start", guarded(() => formatJobStatus(null), (_event, dirs) => startWatchedScanTask(dirs)));
 
   // ── Unified job handling ───────────────────────────────────────────────────
   // All queued/running jobs across every type, formatted for the renderer.
