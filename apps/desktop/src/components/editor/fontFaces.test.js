@@ -90,6 +90,23 @@ describe("whether the font of a text has loaded", () => {
     expect(reads).toBeLessThanOrEqual(slices.length);
   });
 
+  it("reads no unicode-range of the faces of another family or weight", () => {
+    // Google's Noto Sans SC: 101 slices of each of 4 weights, not yet loaded.
+    let reads = 0;
+    const noto = [300, 400, 500, 700].flatMap((weight) => Array.from({ length: 101 }, (_, i) => {
+      const from = 0x4e00 + i * 64;
+      const range = `U+20-7E, U+${from.toString(16)}-${(from + 63).toString(16)}`;
+      const one = face("Noto Sans SC", weight, "unloaded");
+      Object.defineProperty(one, "unicodeRange", { get: () => { reads += 1; return range; } });
+      return one;
+    }));
+    const faces = [...noto, face("Outfit", 400, "loaded")];
+    expect(loadedIn(faces, "Canon EOS R5", OUTFIT)).toBe(true);
+    expect(reads).toBe(0);
+    expect(loadedIn(faces, String.fromCodePoint(0x4e00 + 7 * 64), { weight: 400, family: "Noto Sans SC" })).toBe(false);
+    expect(reads).toBeLessThanOrEqual(101);
+  });
+
   it("is so for a font the page has no face of, however its name is written", () => {
     expect(loadedIn([face("Outfit", 400, "unloaded")], "Canon", { weight: 400, family: "Helvetica" })).toBe(true);
     expect(loadedIn([face('"Space Mono"', 400, "unloaded")], "Canon", { weight: 400, family: "space mono" })).toBe(false);

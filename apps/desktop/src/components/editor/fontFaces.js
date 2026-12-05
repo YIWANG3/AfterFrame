@@ -44,19 +44,22 @@ function rangesOf(range) {
 
 // What a face is, read once: a FontFace writes its unicode-range out again on every read
 // (about 6 µs in Chromium), and Noto Sans SC has 101 faces of each weight, most of which
-// no text has letters of. Its status is read each time.
+// no text has letters of. Its unicode-range is read only once a letter is looked for in
+// it, so a text in another family or weight reads none of those. Its status is read each
+// time.
 const DESCRIBED = new WeakMap();
 function describe(face) {
   let about = DESCRIBED.get(face);
   if (!about) {
-    about = { family: unquoted(face.family), style: styleOf(face.style), weight: weightOf(face.weight), ranges: rangesOf(face.unicodeRange) };
+    about = { family: unquoted(face.family), style: styleOf(face.style), weight: weightOf(face.weight), ranges: null };
     DESCRIBED.set(face, about);
   }
   return about;
 }
 
 function covers(face, code) {
-  const { ranges } = describe(face);
+  const about = describe(face);
+  const ranges = (about.ranges ??= rangesOf(face.unicodeRange));
   let lo = 0;
   let hi = ranges.length - 1;
   while (lo <= hi) {
