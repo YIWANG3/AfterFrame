@@ -19,7 +19,7 @@ from PIL import Image
 from media_workspace import reverse_lookup
 from media_workspace.catalog import ensure_catalog
 from media_workspace.db import connect, init_db, set_catalog_path
-from media_workspace.reverse_lookup import iter_image_files, new_skip_counts, resolve_image_batch
+from media_workspace.reverse_lookup import ImportSourceUnavailable, iter_image_files, new_skip_counts, resolve_image_batch
 
 
 def jpeg(path: Path, colour=(120, 90, 60)) -> Path:
@@ -170,8 +170,11 @@ class UnreadableFileTest(unittest.TestCase):
             return real(path, *args, **kwargs)
 
         with mock.patch.object(reverse_lookup, "extract_image_candidate", read):
-            with self.assertRaises(FileNotFoundError):
+            with self.assertRaises(ImportSourceUnavailable) as raised:
                 resolve_image_batch(self.connection, [self.folder], refresh=True)
+        # Named by its folder, which the app says isn't connected (#518).
+        self.assertEqual(raised.exception.path, str(self.folder))
+        self.assertIsInstance(raised.exception.__cause__, FileNotFoundError)
 
     @unittest.skipIf(sys.platform == "win32", "os.path.exists doesn't go through os.stat on Windows (nt._path_exists)")
     def test_a_drive_that_dropped_off_the_network_still_ends_the_import(self):
@@ -194,10 +197,11 @@ class UnreadableFileTest(unittest.TestCase):
             return real_stat(path, *args, **kwargs)
 
         with mock.patch.object(reverse_lookup, "extract_image_candidate", read), mock.patch.object(os, "stat", stat):
-            with self.assertRaises(OSError) as raised:
+            with self.assertRaises(ImportSourceUnavailable) as raised:
                 resolve_image_batch(self.connection, [self.folder], refresh=True)
-        self.assertEqual(raised.exception.errno, errno.ENOTCONN)
-        self.assertEqual(raised.exception.filename, str(self.photos[1]))
+        self.assertEqual(raised.exception.path, str(self.folder))
+        self.assertEqual(raised.exception.__cause__.errno, errno.ENOTCONN)
+        self.assertEqual(raised.exception.__cause__.filename, str(self.photos[1]))
 
     def test_another_process_writing_mid_file_does_not_fail_the_import(self):
         # The resident sidecar writes while an import reads a file (cancel-job

@@ -119,6 +119,8 @@
   "importUnreadable_other": "有 {{count}} 个文件读不出来",
   "importUnreadableMsg": "{{names}}。其余文件已导入。如果用别的程序也打不开，到存放它们的磁盘或 NAS 上重命名或重新拷贝一次，通常就能读了。",
   "importUnreadableMore": "等另外 {{count}} 个",
+  "importSourceGone": "无法导入「{{name}}」",
+  "importSourceGoneMsg": "它所在的硬盘或网络共享没有连接（或中途断开了），也可能文件夹被挪走了。连上后重新导入即可，已导入的照片会保留。",
   "importSupportedFormats": "支持的格式",
   "openWithFailed": "无法在编辑器中打开",
   "watchPromptTitle": "保持这个文件夹同步？",

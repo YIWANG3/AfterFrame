@@ -1010,6 +1010,11 @@ def run_import_job(
                 # that didn't is still matched against the RAW sources, from
                 # the metadata the catalog holds ("Match with RAW").
                 skip_unchanged=True,
+                # One the user asked for fails on a folder that isn't there
+                # (a drive that isn't connected) rather than "succeeding" with
+                # nothing; an automatic one (watched folders, the catch-up)
+                # passes it over (#518).
+                require_sources=not respect_tombstones,
             )
             batched_thumbnails = batch_previews is not None
             changed_paths = [Path(path) for path in resolve_result.get("changed_paths", [])]
