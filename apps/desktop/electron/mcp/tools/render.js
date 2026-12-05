@@ -112,7 +112,10 @@ module.exports = (ctx) => {
       description:
         "Composite edit on one photo using the app's editor pipeline: geometry (crop rect / rotation / flip), " +
         "canvas margins with background color, and overlay layers (text with font/color/outline/glow/shadow, " +
-        "sticker from a PNG path). Positions are normalized 0-1; text size is a fraction of image width. " +
+        "sticker from a PNG path). Positions are fractions of the whole photo as turned and flipped, before the " +
+        "crop: the crop's x, y, w, h and each layer's x, y, which may lie outside the crop to put a layer in a " +
+        "margin. A text's size and a sticker's scale are fractions of that photo's width; outline width, glow " +
+        "radius and shadow x, y, blur are in 1/1920 of it. " +
         "Non-destructive: the result is a new derived version in the original's version stack. " +
         "Requires the app window to be open. For a plain crop use crop_assets; for one-line text add_text also works.",
       inputSchema: {
@@ -131,10 +134,41 @@ module.exports = (ctx) => {
           },
           canvas: {
             type: "object",
-            description: "Optional margins: pad fractions of the photo's short edge, bg color",
+            description: "Optional margins: pad fractions of the cropped photo's short edge, bg color; and a scrim",
             properties: {
               pad: { type: "object", properties: { top: { type: "number" }, right: { type: "number" }, bottom: { type: "number" }, left: { type: "number" } } },
               bg: { type: "string", description: "Margin color, default #ffffff" },
+              scrim: {
+                type: "object",
+                description: "A wash over the photo, not over the margins, under the layers: keeps text on the photo " +
+                  "legible. It covers a band of the photo along one edge, or all of it",
+                properties: {
+                  mode: { type: "string", enum: ["solid", "gradient"], description: "Default gradient" },
+                  color: { type: "string", description: "With mode solid: its color, default #000000" },
+                  opacity: { type: "number", description: "Of the whole wash, 0-100, default 100" },
+                  gradient: {
+                    type: "object",
+                    description: "With mode gradient. Default: #000000 from opacity 0 at the band's top to 0.7 at its bottom",
+                    properties: {
+                      angle: { type: "number", description: "The way the stops run, in degrees: 0 up, 90 right, default 180 (down)" },
+                      stops: {
+                        type: "array",
+                        description: "Two or more",
+                        items: {
+                          type: "object",
+                          properties: {
+                            pos: { type: "number", description: "0-1, in the direction of angle" },
+                            color: { type: "string", description: "#rrggbb" },
+                            opacity: { type: "number", description: "0-1, default 1" },
+                          },
+                        },
+                      },
+                    },
+                  },
+                  edge: { type: "string", enum: ["bottom", "top", "left", "right"], description: "The side of the photo the band is on, default bottom" },
+                  coverage: { type: "number", description: "How deep the band is, 0-1 of the photo's height (top, bottom) or width (left, right); default 1, all of it" },
+                },
+              },
             },
           },
           layers: {
