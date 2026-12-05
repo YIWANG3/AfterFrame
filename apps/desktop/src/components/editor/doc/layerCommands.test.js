@@ -6,7 +6,9 @@ import { boardOf, featherOf, patchFeather, photoOf, setNodeFields } from "./comm
 import { componentFromBuiltin, componentFromUserTemplate } from "./components";
 import { createEditHistory } from "./editHistory";
 import { frameOf, placedOf, removeFrame, setHidden } from "./frameCommands";
-import { deleteNodes, kindOf, orderSiblings, renameNode, setLocked, setShown, stepSiblings } from "./layerCommands";
+import {
+  canRename, deleteNodes, deletesOf, hidesOf, kindOf, locksOf, orderSiblings, renameNode, setLocked, setShown, stepSiblings, toggleLocked, toggleShown,
+} from "./layerCommands";
 import { EXIF, envOf, savedTemplate } from "./testing/todaysFrame";
 
 const ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
@@ -109,6 +111,59 @@ describe.each([
     expect(command(doc, [], set)).toBe(doc);
     const bare = docOf({ template: null });
     expect(command(bare, ["frame/model"], set)).toBe(bare);
+  });
+});
+
+// ⇧⌘H and ⇧⌘L, the eye and the lock of a row, the menu's Show or Hide, Lock or Unlock.
+describe("toggleShown, toggleLocked", () => {
+  it("hide all of them where one is shown, else show them all", () => {
+    const doc = docOf();
+    expect(hidesOf(doc, ["a", "own", "frame/lens"])).toBe(true);
+    const hidden = toggleShown(doc, ["a", "own", "frame/lens"]);
+    expect([nodeIn(hidden, "a").visible, nodeIn(hidden, "own").visible, frameOf(hidden).overrides.lens.visible]).toEqual([false, false, false]);
+    const one = setShown(doc, ["a"], false);
+    expect(hidesOf(one, ["a", "s"])).toBe(true);
+    expect(nodeIn(toggleShown(one, ["a", "s"]), "s").visible).toBe(false);
+    expect(hidesOf(hidden, ["a", "own", "frame/lens"])).toBe(false);
+    expect(docEquals(toggleShown(hidden, ["a", "own", "frame/lens"]), doc)).toBe(true);
+  });
+
+  it("lock all of them where one is not, else unlock them all", () => {
+    const base = docOf();
+    const doc = setLocked(base, ["a"], true);
+    expect(locksOf(doc, ["a", "s"])).toBe(true);
+    const locked = toggleLocked(doc, ["a", "s"]);
+    expect([nodeIn(locked, "a").locked, nodeIn(locked, "s").locked]).toEqual([true, true]);
+    expect(locksOf(locked, ["a", "s"])).toBe(false);
+    expect(docEquals(toggleLocked(locked, ["a", "s"]), base)).toBe(true);
+  });
+
+  it("go by the instance, not by its elements, where both are chosen", () => {
+    const doc = setShown(docOf(), ["frame/lens"], false);
+    expect(hidesOf(doc, ["frame", "frame/lens"])).toBe(true);
+    const out = toggleShown(doc, ["frame/lens", "frame"]);
+    expect([frameOf(out).visible, frameOf(out).overrides.lens.visible]).toEqual([false, false]);
+    expect(hidesOf(doc, ["frame/lens"])).toBe(false);
+  });
+
+  it("of the photo and the artboard are nothing: they skip them among others", () => {
+    const doc = docOf();
+    for (const toggle of [toggleShown, toggleLocked]) expect(toggle(doc, ["photo", "artboard", "nothing"])).toBe(doc);
+    expect([hidesOf(doc, ["photo", "artboard"]), locksOf(doc, ["photo"]), hidesOf(doc, [])]).toEqual([null, null, null]);
+    const out = toggleShown(doc, ["photo", "a"]);
+    expect([nodeIn(out, "a").visible, photoOf(out).visible]).toEqual([false, photoOf(doc).visible]);
+  });
+});
+
+describe("canRename, deletesOf", () => {
+  it("the photo and every node can be named, not an element or the artboard", () => {
+    const doc = docOf();
+    expect(["photo", "a", "own", "frame", "frame/model", "artboard", "nothing"].map((id) => canRename(doc, id))).toEqual([true, true, true, true, false, false, false]);
+  });
+
+  it("a Delete takes something away where one of them is a node or an element", () => {
+    const doc = docOf();
+    expect([["photo", "artboard"], ["photo", "a"], ["frame/model"], ["frame"], ["nothing"], []].map((ids) => deletesOf(doc, ids))).toEqual([false, true, true, true, false, false]);
   });
 });
 

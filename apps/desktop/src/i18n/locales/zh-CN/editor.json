@@ -330,6 +330,18 @@
       "depth": "深度",
       "lut": "LUT",
       "z": "深度位置 {{value}}%"
+    },
+    "menu": {
+      "rename": "改名",
+      "show": "显示",
+      "hide": "隐藏",
+      "lock": "锁定",
+      "unlock": "解锁",
+      "bringForward": "上移一层",
+      "sendBackward": "下移一层",
+      "copy": "拷贝",
+      "paste": "粘贴",
+      "delete": "删除"
     }
   }
 }

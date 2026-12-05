@@ -638,7 +638,7 @@ for (const strict of [false, true]) {
       const before = rendered;
       act(() => {
         editor.commitLayers((now) => now.map((layer) => ({ ...layer, x: 0.3 })));
-        editor.copyLayers(new Set([TEXT[0].id]));
+        editor.copyNodes([TEXT[0].id]);
         expect(editor.getCopiedLayers()).toEqual([{ ...TEXT[0], x: 0.3 }]);
       });
       expect(rendered).toBe(before + 1);
@@ -654,11 +654,11 @@ for (const strict of [false, true]) {
       const own = createDefaultLayer({ id: "own", text: "own", x: 0.5, y: 0.5, fontSize: 40 });
       run((h) => h.commitLayers(() => [...TEXT, own], { onBoard: ["own"] }));
       expect(photoOf(editor.edit.doc).children.map(({ id }) => id)).toEqual([TEXT[0].id]);
-      editor.copyLayers(new Set(["own"]));
+      editor.copyNodes(["own"]);
       expect(editor.getCopiedOnBoard()).toEqual(new Set(["own"]));
-      editor.copyLayers(new Set([TEXT[0].id, "own"]));
+      editor.copyNodes([TEXT[0].id, "own"]);
       expect(editor.getCopiedOnBoard()).toEqual(new Set(["own"]));
-      editor.copyLayers(new Set([TEXT[0].id]));
+      editor.copyNodes([TEXT[0].id]);
       expect(editor.getCopiedOnBoard()).toEqual(new Set());
     });
 

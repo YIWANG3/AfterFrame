@@ -6,6 +6,7 @@
 import {
   Blend, Cannabis, ChevronDown, Eye, EyeOff, Image, Layers, Lock, LockOpen, RectangleHorizontal, Type,
 } from "lucide-react";
+import InlineEdit from "../../InlineEdit";
 import { PhotoFrame } from "../photoFrameIcon";
 
 const ICONS = {
@@ -32,6 +33,7 @@ function RowButton({ testId, on, label, pressed, disabled, onClick, children }) 
         event.stopPropagation();
         if (!disabled) onClick?.();
       }}
+      onDoubleClick={(event) => event.stopPropagation()}
       className={[
         "flex h-[22px] w-[22px] flex-none items-center justify-center rounded transition-colors",
         disabled ? "cursor-default text-muted2/50"
@@ -49,12 +51,18 @@ function RowButton({ testId, on, label, pressed, disabled, onClick, children }) 
  *     artboard's export size ("3000 × 2000"), on its row
  *   focusable: the tree's one Tab stop
  *   locked: as it is shown (every row is in the Split tool); frozen: its buttons can't be
- *     pressed (the Split tool)
+ *     pressed, nor is it dragged or named (the Split tool)
+ *   renaming: its name is being typed; dropLine: "above" or "below", where a row dragged
+ *     over it goes
  *   onSelect(event), onToggleOpen(), onShow(), onLock(), onHover(entered)
+ *   onBeginRename(), onRename(name), onCancelRename(); onMenu(event): a right click
+ *   onDragStart(event), onDragOver(event), onDragLeave(event), onDrop(event), onDragEnd()
  */
 export default function LayerRow({
   row, selected = false, dimmed = false, size = null, focusable = false, locked = row.locked, frozen = false, t,
-  onSelect, onToggleOpen, onShow, onLock, onHover,
+  renaming = false, dropLine = null,
+  onSelect, onToggleOpen, onShow, onLock, onHover, onBeginRename, onRename, onCancelRename, onMenu,
+  onDragStart, onDragOver, onDragLeave, onDrop, onDragEnd,
 }) {
   const Icon = ICONS[row.icon] ?? Layers;
   const fixed = row.icon === "artboard" || row.icon === "photo";
@@ -73,19 +81,39 @@ export default function LayerRow({
       data-layer-depth={row.depth}
       data-layer-parent={row.parentId ?? undefined}
       data-testid={row.kind === "artboard" ? "artboard-row" : undefined}
-      draggable={row.draggable}
+      draggable={row.draggable && !frozen && !renaming}
       className={[
-        "flex flex-none items-center gap-1.5 rounded-md pr-1 outline-offset-[-2px] transition-colors",
+        "relative flex flex-none items-center gap-1.5 rounded-md pr-1 outline-offset-[-2px] transition-colors",
         selected ? "bg-[var(--fill-2)]" : "hover:bg-hover",
       ].join(" ")}
       style={{ height: ROW_HEIGHT, paddingLeft: 6 + ROW_INDENT * row.depth }}
       onClick={onSelect}
+      onDoubleClick={() => {
+        if (!renaming && !frozen) onBeginRename?.();
+      }}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        onMenu?.(event);
+      }}
+      onDragStart={onDragStart}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
       // pointerFocus lets go of a press at dragstart, and no pointerup follows: a row
       // dragged gives its focus up itself, so the arrows are not the tree's after it.
-      onDragEnd={(event) => event.currentTarget.blur()}
+      onDragEnd={(event) => {
+        event.currentTarget.blur();
+        onDragEnd?.();
+      }}
       onPointerEnter={() => onHover?.(true)}
       onPointerLeave={() => onHover?.(false)}
     >
+      {dropLine && (
+        <span
+          data-layer-drop-line={dropLine}
+          className={`pointer-events-none absolute left-2 right-2 h-0.5 rounded-full bg-[rgb(var(--accent-color))] ${dropLine === "above" ? "-top-px" : "-bottom-px"}`}
+        />
+      )}
       {opens ? (
         <button
           type="button"
@@ -98,14 +126,27 @@ export default function LayerRow({
             event.stopPropagation();
             onToggleOpen?.();
           }}
+          onDoubleClick={(event) => event.stopPropagation()}
         >
           <ChevronDown className={`h-3 w-3 transition-transform ${row.expanded ? "" : "-rotate-90"}`} strokeWidth={2} />
         </button>
       ) : <span className="w-3 flex-none" />}
       <Icon className={`h-3.5 w-3.5 flex-none ${selected ? "text-text" : "text-muted"}${dimmed ? " opacity-40" : ""}`} strokeWidth={1.75} />
-      <span className={`min-w-0 flex-1 truncate text-[12px] ${selected ? "text-text" : "text-muted"}${dimmed ? " opacity-40" : ""}`}>
-        {row.label}
-      </span>
+      {renaming ? (
+        // A click in the field is the field's: it neither selects nor opens the menu.
+        <span
+          className="min-w-0 flex-1"
+          onClick={(event) => event.stopPropagation()}
+          onDoubleClick={(event) => event.stopPropagation()}
+          onContextMenu={(event) => event.stopPropagation()}
+        >
+          <InlineEdit initial={row.label} placeholder={row.auto} allowEmpty onConfirm={onRename} onCancel={onCancelRename} />
+        </span>
+      ) : (
+        <span className={`min-w-0 flex-1 truncate text-[12px] ${selected ? "text-text" : "text-muted"}${dimmed ? " opacity-40" : ""}`}>
+          {row.label}
+        </span>
+      )}
       {size && <span className="flex-none text-[10px] tabular-nums text-muted2">{size}</span>}
       {row.marks.lut && (
         <span className="flex-none rounded bg-[var(--fill)] px-[5px] py-px text-[10px] text-muted" title={t("layers.marks.lut")}>

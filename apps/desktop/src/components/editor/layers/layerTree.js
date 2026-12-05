@@ -10,7 +10,8 @@
 //     "element"; type: the node's type, an element's too (null for the artboard)
 //   icon: what kind of thing it shows ("artboard", "photo", "text", "sticker", "logo",
 //     "overlay", "frame", "group")
-//   name: the node's own, null without one; label: what the row says
+//   name: the node's own, null without one; label: what the row says; auto: what it
+//     says without a name of its own (what a name cleared goes back to)
 //   marks: { lut, depth } of the photo, { z } of what is attached to it and goes behind
 //     its subject (null where it does not)
 
@@ -47,8 +48,9 @@ export function layerTreeOf(doc, layout, { expanded = NONE, t = englishLabels, d
   const rows = [];
   const row = (fields) => rows.push({
     type: null, name: null, visible: true, locked: false, draggable: false,
-    hasChildren: false, expanded: false, marks: NO_MARKS, ...fields,
+    hasChildren: false, expanded: false, marks: NO_MARKS, auto: fields.label, ...fields,
   });
+  const unnamed = (node) => ({ ...node, name: null });
   row({ id: board.id, kind: "artboard", icon: "artboard", parentId: null, depth: 0, label: artboardLabel(t), hasChildren: board.children.length > 0, expanded: true });
   for (const node of listed(board)) {
     const own = {
@@ -58,13 +60,13 @@ export function layerTreeOf(doc, layout, { expanded = NONE, t = englishLabels, d
     if (node.id === board.driver) {
       const attached = node.children ?? [];
       row({
-        ...own, icon: "photo", label: photoLabel(node, t), hasChildren: attached.length > 0, expanded: true,
+        ...own, icon: "photo", label: photoLabel(node, t), auto: photoLabel(unnamed(node), t), hasChildren: attached.length > 0, expanded: true,
         marks: { ...NO_MARKS, lut: !!lutToLegacy(node.adjustments ?? []), depth: depth ?? node.masks?.some(({ kind }) => kind === "depth") ?? false },
       });
       for (const child of [...attached].reverse()) {
         row({
           id: child.id, kind: child.type, type: child.type, icon: iconOf(child), parentId: node.id, depth: 2, name: child.name ?? null,
-          label: nodeLabel(child, t), visible: child.visible !== false, locked: child.locked === true, draggable: true,
+          label: nodeLabel(child, t), auto: nodeLabel(unnamed(child), t), visible: child.visible !== false, locked: child.locked === true, draggable: true,
           marks: child.occlusion ? { ...NO_MARKS, z: child.occlusion.z } : NO_MARKS,
         });
       }
@@ -73,7 +75,10 @@ export function layerTreeOf(doc, layout, { expanded = NONE, t = englishLabels, d
       const open = expanded.has(node.id);
       const template = componentOf(doc, node)?.name ?? null;
       const camera = layout?.mockups?.[node.id]?.spec?.id ?? null;
-      row({ ...own, label: instanceLabel(node, { template, camera }, t), draggable: true, hasChildren: parts.length > 0, expanded: open });
+      row({
+        ...own, label: instanceLabel(node, { template, camera }, t), auto: instanceLabel(unnamed(node), { template, camera }, t),
+        draggable: true, hasChildren: parts.length > 0, expanded: open,
+      });
       if (!open) continue;
       // In the template's order: they are not to be put in another.
       for (const part of parts) {
@@ -84,7 +89,8 @@ export function layerTreeOf(doc, layout, { expanded = NONE, t = englishLabels, d
         });
       }
     } else {
-      row({ ...own, label: nodeLabel(node, t, layout?.texts?.[node.id] ?? node.text), draggable: true });
+      const text = layout?.texts?.[node.id] ?? node.text;
+      row({ ...own, label: nodeLabel(node, t, text), auto: nodeLabel(unnamed(node), t, text), draggable: true });
     }
   }
   return rows;

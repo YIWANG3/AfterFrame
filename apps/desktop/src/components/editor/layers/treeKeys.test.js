@@ -38,9 +38,16 @@ describe("a key on a row", () => {
     expect(treeMove(opened, "photo", "ArrowLeft")).toEqual({ focus: "artboard" });
   });
 
+  it("Return and F2 name a row that can be named, and are taken on one that can't", () => {
+    for (const key of ["Enter", "F2"]) {
+      for (const id of ["a", "photo", "frame"]) expect(treeMove(opened, id, key)).toEqual({ rename: id });
+      for (const id of ["artboard", "frame/model"]) expect(treeMove(opened, id, key)).toEqual({ stay: true });
+    }
+  });
+
   it("Space is taken and does nothing; other keys, and rows that are not there, are not taken", () => {
     expect(treeMove(opened, "a", " ")).toEqual({ stay: true });
-    for (const key of ["Enter", "Delete", "a", "Escape", "Tab"]) expect(treeMove(opened, "a", key)).toBeNull();
+    for (const key of ["Delete", "a", "Escape", "Tab"]) expect(treeMove(opened, "a", key)).toBeNull();
     expect(treeMove(opened, "gone", "ArrowDown")).toBeNull();
   });
 });
@@ -95,7 +102,10 @@ describe("the tree's keydown", () => {
     focused("b");
     expect(press(row, "ArrowUp").took).toBe(false);
     for (const mod of ["metaKey", "ctrlKey", "altKey", "shiftKey"]) expect(press(focused("a"), "ArrowUp", { [mod]: true }).took).toBe(false);
-    expect(press(focused("a"), "Enter").took).toBe(false);
+    expect(press(focused("a"), "Delete").took).toBe(false);
+    // Return names it: not Done in the crop tool.
+    const enter = press(focused("a"), "Enter");
+    expect([enter.took, enter.go.mock.lastCall[0], enter.event.stopPropagation.mock.calls.length]).toEqual([true, { rename: "a" }, 1]);
   });
 
   it("leaves the keys of a name being typed in a row: Space and the arrows go into it", () => {

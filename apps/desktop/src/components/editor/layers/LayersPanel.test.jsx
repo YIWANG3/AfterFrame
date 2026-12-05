@@ -1,20 +1,26 @@
 // The layers panel: its rows, what a click on one selects, which instance is open, and
 // the panel collapsed.
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { deepFreeze } from "../../../../shared/editDocument.mjs";
 import { elementsOf, hookHost } from "../../../testing/hookHost";
 import { componentFromBuiltin } from "../doc/components";
 import { createEditHistory } from "../doc/editHistory";
-import { setShown } from "../doc/layerCommands";
+import { setLocked, setShown } from "../doc/layerCommands";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
 import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createStickerLayer } from "../textState";
+import LayerMenu from "./LayerMenu";
 import LayerRow from "./LayerRow";
-import LayersPanel, { dimmedIds, focusableId, togglesSelection } from "./LayersPanel";
+import LayersPanel, { dimmedIds, focusableId, menuStateOf, togglesSelection } from "./LayersPanel";
 import { layerTreeOf } from "./layerTree";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/hookHost")).hooks }));
+vi.mock("react-dom", () => ({ createPortal: (element) => element }));
+vi.mock("../../../ui/useDismiss", () => ({ default: vi.fn() }));
+vi.mock("../../../shortcuts/store", () => ({
+  useShortcuts: () => 0, shortcutPlatform: () => "darwin", shortcutLabel: (id) => id, formatKeys: (keys) => keys,
+}));
 
 const ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
 const t = (key) => key;
@@ -137,5 +143,174 @@ describe("the panel", () => {
 
   it("has no rows before the photo's edit has begun", () => {
     expect(rowsOf(panel({ doc: null }))).toEqual([]);
+  });
+});
+
+// A row's box on the screen, 30 px high from `top`, for a drag over it.
+const dragEvent = (clientY, top = 100) => ({
+  clientY, preventDefault: vi.fn(), dataTransfer: { setData: vi.fn() }, currentTarget: { getBoundingClientRect: () => ({ top, height: 30 }) },
+});
+
+describe("naming a row", () => {
+  it("a double click names it; the name typed is the row's, and it is a row again", () => {
+    const onRename = vi.fn();
+    const host = panel({ onRename });
+    rowProps(host, "a").onBeginRename();
+    host.render();
+    expect(rowsOf(host).filter(({ renaming }) => renaming).map(({ row }) => row.id)).toEqual(["a"]);
+    rowProps(host, "a").onRename("Title");
+    host.render();
+    expect(onRename.mock.calls).toEqual([["a", "Title"]]);
+    expect(rowsOf(host).some(({ renaming }) => renaming)).toBe(false);
+    rowProps(host, "a").onBeginRename();
+    host.render();
+    rowProps(host, "a").onCancelRename();
+    host.render();
+    expect([onRename.mock.calls.length, rowsOf(host).some(({ renaming }) => renaming)]).toEqual([1, false]);
+  });
+
+  it("not the artboard, an element of a template, nor any row in the Split tool", () => {
+    const host = panel({ selectedIds: new Set(["frame/model"]) });
+    host.render();
+    for (const id of ["artboard", "frame/model"]) rowProps(host, id).onBeginRename();
+    host.render();
+    expect(rowsOf(host).some(({ renaming }) => renaming)).toBe(false);
+    host.render({ frozen: true });
+    rowProps(host, "a").onBeginRename();
+    host.render();
+    expect(rowsOf(host).some(({ renaming }) => renaming)).toBe(false);
+  });
+
+  it("Return on a row the keyboard is on names it", () => {
+    class FakeElement {
+      constructor(id) { this.id = id; }
+      matches() { return true; }
+      getAttribute() { return this.id; }
+      hasAttribute() { return false; }
+    }
+    const target = new FakeElement("s");
+    vi.stubGlobal("Element", FakeElement);
+    vi.stubGlobal("HTMLElement", FakeElement);
+    vi.stubGlobal("document", { activeElement: target });
+    try {
+      const host = panel();
+      const tree = elementsOf(host.tree).find((el) => el.props.role === "tree");
+      const event = { key: "F2", target, preventDefault: vi.fn(), stopPropagation: vi.fn() };
+      tree.props.onKeyDown(event);
+      host.render();
+      expect(rowsOf(host).filter(({ renaming }) => renaming).map(({ row }) => row.id)).toEqual(["s"]);
+      expect(event.preventDefault).toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("a row dragged", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  function dragged(id, over, clientY) {
+    vi.stubGlobal("window", { addEventListener: vi.fn(), removeEventListener: vi.fn() });
+    const onOrder = vi.fn();
+    const host = panel({ onOrder });
+    rowProps(host, id).onDragStart(dragEvent(0));
+    const event = dragEvent(clientY);
+    rowProps(host, over).onDragOver(event);
+    host.render();
+    return { host, onOrder, event };
+  }
+
+  it("over the upper half of a sibling, goes above it: the line is there, and the drop is the parent's new order", () => {
+    const { host, onOrder, event } = dragged("a", "s", 105);
+    expect(event.preventDefault).toHaveBeenCalled();
+    expect(rowsOf(host).filter(({ dropLine }) => dropLine).map(({ row, dropLine }) => [row.id, dropLine])).toEqual([["s", "above"]]);
+    rowProps(host, "s").onDrop(dragEvent(105));
+    host.render();
+    expect(onOrder.mock.calls).toEqual([["photo", ["s", "a"]]]);
+    expect(rowsOf(host).some(({ dropLine }) => dropLine)).toBe(false);
+  });
+
+  it("where it can't go, or where it would stay, has no line and is not dropped", () => {
+    for (const [id, over, y] of [["a", "frame", 105], ["frame", "photo", 125], ["a", "s", 125]]) {
+      const { host, onOrder, event } = dragged(id, over, y);
+      expect([event.preventDefault.mock.calls.length, rowsOf(host).some(({ dropLine }) => dropLine)]).toEqual([0, false]);
+      rowProps(host, over).onDrop(dragEvent(y));
+      expect(onOrder).not.toHaveBeenCalled();
+    }
+  });
+
+  it("an instance dragged under the photo can't go; above the photo is where it is", () => {
+    const { onOrder, host } = dragged("frame", "photo", 125);
+    rowProps(host, "photo").onDrop(dragEvent(125));
+    expect(onOrder).not.toHaveBeenCalled();
+  });
+
+  it("a drag that is not of a row is not the panel's", () => {
+    const host = panel();
+    const event = dragEvent(105);
+    rowProps(host, "s").onDragOver(event);
+    rowProps(host, "s").onDrop(event);
+    expect(event.preventDefault).not.toHaveBeenCalled();
+  });
+});
+
+describe("the menu on a row", () => {
+  const menuOf = (host) => elementsOf(host.tree).find((el) => el.type === LayerMenu);
+  const rightClick = (x = 40, y = 50) => ({ clientX: x, clientY: y, currentTarget: { getBoundingClientRect: () => ({ left: 0, bottom: 0 }) } });
+
+  it("on a row not selected, selects it and is for it alone; on a selected one, for what is selected", () => {
+    const [onAction, onSelectionChange] = [vi.fn(), vi.fn()];
+    const host = panel({ onAction, onSelectionChange, selectedIds: new Set(["a", "s"]), canPaste: () => true });
+    rowProps(host, "frame").onMenu(rightClick());
+    host.render();
+    expect(onSelectionChange).toHaveBeenLastCalledWith(new Set(["frame"]));
+    expect(menuOf(host).props).toMatchObject({ x: 40, y: 50 });
+    menuOf(host).props.onAction("toggleVisible");
+    expect(onAction).toHaveBeenLastCalledWith("toggleVisible", ["frame"]);
+    rowProps(host, "a").onMenu(rightClick());
+    host.render();
+    menuOf(host).props.onAction("delete");
+    expect(onAction).toHaveBeenLastCalledWith("delete", ["s", "a"]);
+    expect(menuOf(host).props.state.can.paste).toBe(true);
+    menuOf(host).props.onClose();
+    host.render();
+    expect(menuOf(host)).toBeUndefined();
+  });
+
+  it("Rename names the row it is on", () => {
+    const host = panel({ onAction: vi.fn() });
+    rowProps(host, "s").onMenu(rightClick());
+    host.render();
+    menuOf(host).props.onAction("rename");
+    host.render();
+    expect(rowsOf(host).filter(({ renaming }) => renaming).map(({ row }) => row.id)).toEqual(["s"]);
+  });
+
+  it("from the keys, is by the row", () => {
+    const host = panel({ onAction: vi.fn() });
+    rowProps(host, "s").onMenu({ clientX: 0, clientY: 0, currentTarget: { getBoundingClientRect: () => ({ left: 10, bottom: 90 }) } });
+    host.render();
+    expect(menuOf(host).props).toMatchObject({ x: 34, y: 90 });
+  });
+
+  it("is none in the Split tool", () => {
+    const host = panel({ onAction: vi.fn(), frozen: true });
+    rowProps(host, "s").onMenu(rightClick());
+    host.render();
+    expect(menuOf(host)).toBeUndefined();
+  });
+
+  it("says what can be done to these rows", () => {
+    const { doc } = edited();
+    expect(menuStateOf(doc, ["a"], "a")).toEqual({
+      hides: true, locks: true, can: { rename: true, forward: true, backward: false, copy: true, paste: false, delete: true },
+    });
+    const locked = setLocked(setShown(doc, ["s"], false), ["s"], true);
+    expect(menuStateOf(locked, ["s"], "s", true)).toMatchObject({ hides: false, locks: false, can: { forward: false, backward: true, paste: true } });
+    expect(menuStateOf(doc, ["photo"], "photo")).toEqual({
+      hides: null, locks: null, can: { rename: true, forward: false, backward: false, copy: false, paste: false, delete: false },
+    });
+    expect(menuStateOf(doc, ["artboard"], "artboard").can).toMatchObject({ rename: false, delete: false });
+    expect(menuStateOf(doc, ["frame/model"], "frame/model").can).toMatchObject({ rename: false, copy: true, delete: true });
+    expect(menuStateOf(doc, ["frame"], "frame").can).toMatchObject({ rename: true, copy: false, delete: true });
   });
 });

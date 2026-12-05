@@ -330,6 +330,18 @@
       "depth": "Depth",
       "lut": "LUT",
       "z": "Depth position {{value}}%"
+    },
+    "menu": {
+      "rename": "Rename",
+      "show": "Show",
+      "hide": "Hide",
+      "lock": "Lock",
+      "unlock": "Unlock",
+      "bringForward": "Bring Forward",
+      "sendBackward": "Send Backward",
+      "copy": "Copy",
+      "paste": "Paste",
+      "delete": "Delete"
     }
   }
 }

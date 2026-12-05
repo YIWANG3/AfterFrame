@@ -53,6 +53,60 @@ export const setShown = (doc, ids, shown) => setFlag(doc, ids, "visible", !!show
 /** Locks or unlocks these: a locked one is not moved on the stage. */
 export const setLocked = (doc, ids, locked) => setFlag(doc, ids, "locked", !!locked);
 
+// A node attached to the photo or on the artboard.
+function nodeIn(doc, id) {
+  const { driver, children } = boardOf(doc);
+  const photo = children.find((node) => node.id === driver);
+  return children.find((node) => node.id === id) ?? photo?.children?.find((node) => node.id === id);
+}
+
+// What these have of a field, each that has a say of its own: as setFlag goes.
+function flagsOf(doc, ids, field) {
+  const frame = frameOf(doc);
+  const withFrame = frame && ids.includes(frame.id);
+  return [...new Set(ids)].flatMap((id) => {
+    const kind = kindOf(doc, id);
+    if (NODES.includes(kind)) return [nodeIn(doc, id)[field]];
+    if (kind === "element" && !withFrame) return [frame.overrides[keyOf(id)]?.[field]];
+    return [];
+  });
+}
+
+/** What showing or hiding these at once does: true hides them (one of them is shown),
+ *  false shows them, null where none of them can be (the photo, the artboard). */
+export function hidesOf(doc, ids) {
+  const shown = flagsOf(doc, ids, "visible").map((visible) => visible !== false);
+  return shown.length ? shown.includes(true) : null;
+}
+
+/** Likewise of locking: true locks them (one of them is not), false unlocks them. */
+export function locksOf(doc, ids) {
+  const locked = flagsOf(doc, ids, "locked").map((value) => value === true);
+  return locked.length ? locked.includes(false) : null;
+}
+
+/** ⇧⌘H: hides these if one of them is shown, else shows them all. */
+export function toggleShown(doc, ids) {
+  const hides = hidesOf(doc, ids);
+  return hides === null ? doc : setShown(doc, ids, !hides);
+}
+
+/** ⇧⌘L: locks these if one of them is not, else unlocks them all. */
+export function toggleLocked(doc, ids) {
+  const locks = locksOf(doc, ids);
+  return locks === null ? doc : setLocked(doc, ids, locks);
+}
+
+/** Whether a row's node can be named: the photo's and every node's, not an element's of a
+ *  template or the artboard's. */
+export const canRename = (doc, id) => {
+  const kind = kindOf(doc, id);
+  return kind === "photo" || NODES.includes(kind);
+};
+
+/** Whether deleteNodes takes something of these away. */
+export const deletesOf = (doc, ids) => ids.some((id) => [...NODES, "element"].includes(kindOf(doc, id)));
+
 /** A node's name, without the spaces around it; none is no name, which is what a row is
  *  called by otherwise. An element's is its template's, and the artboard has none here. */
 export function renameNode(doc, id, name) {

@@ -487,7 +487,11 @@
       "editor": {
         "save": "覆盖",
         "save_web": "保存",
-        "saveAs": "另存为…"
+        "saveAs": "另存为…",
+        "bringForward": "上移一层",
+        "sendBackward": "下移一层",
+        "toggleVisible": "显示或隐藏",
+        "toggleLock": "锁定或解锁"
       }
     },
     "fixed": {

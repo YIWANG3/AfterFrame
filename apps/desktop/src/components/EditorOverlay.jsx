@@ -24,7 +24,9 @@ import { isUserTemplate } from "./editor/frameUserTemplates";
 import { boardOf, photoOf } from "./editor/doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./editor/doc/components";
 import { applyTemplate as withTemplate, frameOf, placedOf, setMockup as withMockup } from "./editor/doc/frameCommands";
-import { deleteNodes, kindOf, orderSiblings, renameNode, setLocked, setShown, stepSiblings } from "./editor/doc/layerCommands";
+import {
+  deleteNodes, kindOf, orderSiblings, renameNode, setLocked, setShown, stepSiblings, toggleLocked, toggleShown,
+} from "./editor/doc/layerCommands";
 import { cameraOf } from "./editor/doc/layout";
 import { FRAME_ID } from "./editor/doc/legacy";
 import { addLayers, orderLayers, patchLayers } from "./editor/layerEdits";
@@ -107,6 +109,16 @@ const SPLIT_SUBFOLDER_PREF = "split.subfolder";
 // The layers panel as the user left it: "open" (the default) or "collapsed".
 const LAYERS_PANEL_PREF = "editor.layersPanel";
 const readLayersPanel = () => readPref(LAYERS_PANEL_PREF, "open", oneOf(["open", "collapsed"]));
+// The layers panel's keys (shared/shortcuts.mjs), as the items of its menu they are.
+const LAYER_SHORTCUTS = {
+  "editor.bringForward": "bringForward",
+  "editor.sendBackward": "sendBackward",
+  "editor.toggleVisible": "toggleVisible",
+  "editor.toggleLock": "toggleLock",
+};
+// What a Delete takes away of a row (doc/layerCommands.deleteNodes): not the photo, nor
+// the artboard.
+const DELETED = ["attached", "placed", "instance", "element"];
 
 // Whether a remembered folder is still there (an unplugged drive, a deleted
 // folder: back to the original's folder).
@@ -163,7 +175,7 @@ export default function EditorOverlay({
     depthFeather, depthFeatherRef, setDepthFeather,
     history, historyIndex, historyRef, historyIndexRef, baseSnapshotRef,
     end: endEdit, seed: seedEdit, setPhoto: setEditedPhoto, getProblems: getDocumentProblems, blobs,
-    copyLayers, getCopiedLayers, getCopiedOnBoard,
+    copyNodes, getCopiedLayers, getCopiedOnBoard,
     mapHistory, apply: applyState, applyLayers, record: recordState, recordGeometry, commitCurrent,
     commitLayers, commitLayersCoalesced, resetPhotoLayers, flushLayerCommit,
     applyTemplate, removeFrame, setMockup, command: documentCommand,
@@ -195,7 +207,7 @@ export default function EditorOverlay({
   const {
     moveLayer: handleMoveLayer, addText, addTextLayer, copySelection, pasteClipboard,
   } = useTextTool({
-    layers, layersRef, commit: commitLayers, copyLayers, getCopiedLayers, getCopiedOnBoard, displayBasisRef, selectedIds, setSelectedIds,
+    layersRef, commit: commitLayers, copyNodes, getCopiedLayers, getCopiedOnBoard, displayBasisRef, selectedIds, setSelectedIds,
   });
   // RAW originals (.cr3/.3fr/…) can't be decoded by the renderer or sharp, so
   // edit from the HD preview: the camera's embedded JPEG, made when first
@@ -955,12 +967,19 @@ export default function EditorOverlay({
     letGoOfFrameElements();
   }
 
-  // What is selected, deleted: nothing is selected then.
-  function deleteSelection() {
-    if (selectedIds.size === 0) return;
-    deleteNodesStep([...selectedIds]);
-    setSelectedIds(new Set());
+  // These deleted, and let go of: what is not deleted (the photo, the artboard) stays
+  // selected.
+  function deleteRows(ids) {
+    const doc = editRef.current.doc;
+    const gone = new Set(ids.filter((id) => DELETED.includes(kindOf(doc, id))));
+    if (!gone.size) return;
+    deleteNodesStep(ids);
+    setSelectedIds((prev) => {
+      const kept = [...prev].filter((id) => !gone.has(id));
+      return kept.length === prev.size ? prev : new Set(kept);
+    });
   }
+  const deleteSelection = () => deleteRows([...selectedIds]);
 
   function deleteLayer(id) {
     deleteNodesStep([id]);
@@ -981,6 +1000,39 @@ export default function EditorOverlay({
       if (name !== undefined) for (const id of ids) out = renameNode(out, id, name);
       return out;
     }, { frame: namesFrame(ids) && (visible !== undefined || locked !== undefined) });
+  }
+
+  // The layers panel's toggles: hidden or shown, locked or not, all of these at once
+  // (layerCommands.toggleShown, toggleLocked).
+  const toggleRows = (toggle, ids) => layersCommand((doc) => toggle(doc, ids), { frame: namesFrame(ids) });
+
+  // A row the keyboard was on when its row moved (⌘] ⌘[): React moving it lets go of
+  // the focus, and it is put back once the rows are drawn again.
+  const refocusRowRef = useRef(null);
+  function stepRows(ids, by) {
+    const focused = document.activeElement;
+    const row = focused?.closest?.('[data-testid="layers-panel"] [role="treeitem"]');
+    if (row === focused && !focused.hasAttribute(POINTER_FOCUS_ATTR)) refocusRowRef.current = focused.getAttribute("data-layer-id");
+    if (!layersCommand((doc) => stepSiblings(doc, ids, by))) refocusRowRef.current = null;
+  }
+  useLayoutEffect(() => {
+    const id = refocusRowRef.current;
+    if (!id) return;
+    refocusRowRef.current = null;
+    const rows = editorRootRef.current?.querySelectorAll('[data-testid="layers-panel"] [role="treeitem"]') ?? [];
+    const row = [...rows].find((el) => el.getAttribute("data-layer-id") === id);
+    if (row && document.activeElement !== row) row.focus();
+  }, [edit.doc]);
+
+  // An item of the layers panel's menu, on these rows (LayerMenu).
+  function layerMenuAction(key, ids) {
+    if (key === "toggleVisible") toggleRows(toggleShown, ids);
+    else if (key === "toggleLock") toggleRows(toggleLocked, ids);
+    else if (key === "bringForward") stepRows(ids, 1);
+    else if (key === "sendBackward") stepRows(ids, -1);
+    else if (key === "copy") copyNodes(ids);
+    else if (key === "paste") pasteClipboard();
+    else if (key === "delete") deleteRows(ids);
   }
 
   // A command of the frame's once what it makes of the edit there is then can be drawn
@@ -1098,7 +1150,16 @@ export default function EditorOverlay({
   // A surface layer (ui/layers.js): Escape closes the editor unless a field
   // has the focus or something is open over the editor (a dialog, a picker,
   // Settings), and then the editor's shortcuts stand aside too.
-  const editorLayer = useLayer(open, { kind: "surface", z: Z.editor, escapeFromFields: false, onEscape: () => onClose?.() });
+  // With something selected it is let go of first (docs/edit-document.md 8.11).
+  const editorLayer = useLayer(open, {
+    kind: "surface",
+    z: Z.editor,
+    escapeFromFields: false,
+    onEscape: () => {
+      if (selectedIds.size) setSelectedIds(new Set());
+      else onClose?.();
+    },
+  });
 
   // Shortcut handlers are effect events: they read whatever state is current
   // when a key arrives, while the listener itself is bound once per open.
@@ -1118,23 +1179,32 @@ export default function EditorOverlay({
     }
     // Overwrite and Save As (⌘S and ⇧⌘S unless rebound in Settings → Keyboard
     // Shortcuts).
-    const saveKey = matchShortcut(event, ["editor"])?.id;
-    if (saveKey === "editor.save" || (saveKey === "editor.saveAs" && offersOverwrite)) {
+    const shortcut = matchShortcut(event, ["editor"])?.id;
+    if (shortcut === "editor.save" || (shortcut === "editor.saveAs" && offersOverwrite)) {
       event.preventDefault();
-      void (saveKey === "editor.save" ? handleSave : handleSaveAs)();
+      void (shortcut === "editor.save" ? handleSave : handleSaveAs)();
       return;
     }
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "c" && layerTool && selectedIds.size > 0) {
+    // What is selected, in the layers panel or on the canvas, in every tool but Split
+    // (docs/edit-document.md 8.11).
+    const onLayers = tool !== "split";
+    if (LAYER_SHORTCUTS[shortcut]) {
+      // Not the page's either (⌘[ is Back in a browser).
+      event.preventDefault();
+      if (onLayers && selectedIds.size > 0) layerMenuAction(LAYER_SHORTCUTS[shortcut], [...selectedIds]);
+      return;
+    }
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "c" && onLayers && selectedIds.size > 0) {
       event.preventDefault();
       copySelection();
       return;
     }
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "v" && layerTool) {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "v" && onLayers) {
       event.preventDefault();
       pasteClipboard();
       return;
     }
-    if ((event.key === "Delete" || event.key === "Backspace") && layerTool && selectedIds.size > 0) {
+    if ((event.key === "Delete" || event.key === "Backspace") && onLayers && selectedIds.size > 0) {
       event.preventDefault();
       deleteSelection();
       return;
@@ -1490,6 +1560,12 @@ export default function EditorOverlay({
           size={exportSize}
           frozen={tool === "split"}
           onHover={hoverLayer}
+          onShow={(id) => toggleRows(toggleShown, [id])}
+          onLock={(id) => toggleRows(toggleLocked, [id])}
+          onRename={(id, name) => layersCommand((doc) => renameNode(doc, id, name))}
+          onOrder={(parentId, ids) => layersCommand((doc) => orderSiblings(doc, parentId, ids))}
+          onAction={layerMenuAction}
+          canPaste={() => getCopiedLayers().length > 0}
           onOpen={openLayersPanel}
           onCollapse={collapseLayersPanel}
         />

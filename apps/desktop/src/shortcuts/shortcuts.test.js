@@ -173,6 +173,34 @@ describe("shortcut bindings", () => {
     expect(both({ "photo.addTags": ["Mod+Shift+KeyS"] })[1]).toEqual(["Mod+Shift+KeyS"]);
   });
 
+  it("the layers panel's four are the editor's, on ⌘] ⌘[ ⇧⌘H ⇧⌘L, and give way to keys of the whole app the user set", () => {
+    const keys = {
+      "editor.bringForward": ["Mod+BracketRight", "⌘]", "Ctrl+]"],
+      "editor.sendBackward": ["Mod+BracketLeft", "⌘[", "Ctrl+["],
+      "editor.toggleVisible": ["Mod+Shift+KeyH", "⇧⌘H", "Ctrl+Shift+H"],
+      "editor.toggleLock": ["Mod+Shift+KeyL", "⇧⌘L", "Ctrl+Shift+L"],
+    };
+    for (const [id, [binding, mac, windows]] of Object.entries(keys)) {
+      expect(SHORTCUT_ACTIONS.find((action) => action.id === id)).toMatchObject({ group: "editor", scope: "editor", yields: true });
+      expect(bindingsFor(id, {}, "darwin")).toEqual([binding]);
+      expect([formatBinding(binding, "darwin"), formatBinding(binding, "win32")]).toEqual([mac, windows]);
+      for (const platform of ["darwin", "win32"]) expect(matchBinding(binding, ["editor"], {}, platform)).toEqual({ id, advance: false });
+      // Not in the library: the editor's keys and the grid's don't meet.
+      expect(matchBinding(binding, ["global", "library", "gallery"], {}, "darwin")).toBeNull();
+      expect(SHORTCUT_ACTIONS.find((action) => action.id === id).menu).toBeUndefined();
+    }
+    // A key of the whole app the user set before is still that action's.
+    const before = { "app.settings": ["Mod+Shift+KeyH"] };
+    expect(bindingsFor("editor.toggleVisible", before, "darwin")).toEqual([]);
+    expect(matchBinding("Mod+Shift+KeyH", ["global", "editor"], before, "darwin")).toEqual({ id: "app.settings", advance: false });
+    // ⌘H is the system's: Hide can't be on it.
+    expect(bindingProblem("Mod+KeyH", "editor.toggleVisible", "darwin")).toBe("reserved");
+    // Rebound, the new key does it and the old one doesn't.
+    const rebound = { "editor.bringForward": ["Mod+Alt+ArrowUp"] };
+    expect(matchBinding("Mod+Alt+ArrowUp", ["editor"], rebound, "darwin")).toEqual({ id: "editor.bringForward", advance: false });
+    expect(matchBinding("Mod+BracketRight", ["editor"], rebound, "darwin")).toBeNull();
+  });
+
   it("keeps only valid overrides, and an empty list means no keys", () => {
     const clean = sanitizeOverrides({
       "flag.pick": ["Shift+Mod+KeyK", "Mod+KeyK", "Mod+KeyC", "nonsense"],

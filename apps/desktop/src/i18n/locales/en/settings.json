@@ -488,7 +488,11 @@
       "editor": {
         "save": "Overwrite",
         "save_web": "Save",
-        "saveAs": "Save As…"
+        "saveAs": "Save As…",
+        "bringForward": "Bring Forward",
+        "sendBackward": "Send Backward",
+        "toggleVisible": "Show or Hide",
+        "toggleLock": "Lock or Unlock"
       }
     },
     "fixed": {

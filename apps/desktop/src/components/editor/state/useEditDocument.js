@@ -138,7 +138,7 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT } = {}) {
     /** The pixels the documents name by their hash (doc/blobStore.js). */
     blobs: edits.blobs,
 
-    copyLayers: edits.copyLayers,
+    copyNodes: edits.copyNodes,
     getCopiedLayers: () => edits.copiedLayers,
     getCopiedOnBoard: () => edits.copiedOnBoard,
   };

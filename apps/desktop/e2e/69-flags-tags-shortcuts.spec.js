@@ -2,7 +2,8 @@
 // moves on to the next photo), Delete Rejected Photos…, Add Tags… for a
 // selection, ⌘P for proof in the lightbox, and Settings → Keyboard Shortcuts,
 // where keys are rebound, conflicts and system keys are caught, the menu
-// follows, and the change outlives a restart. Last, the orientation filter,
+// follows, and the change outlives a restart; the editor's layer keys are
+// rebound there too. Last, the orientation filter,
 // which goes by how a photo shows (a camera's upright shot is landscape
 // pixels with a "rotate 90°" tag). One app; tests build in order.
 
@@ -12,7 +13,7 @@ const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, collectCoverage, mcpCall, galleryCards, showFacet } = require("./helpers/app");
+const { launchApp, closeApp, collectCoverage, mcpCall, galleryCards, showFacet, openEditorOn, closeEditor } = require("./helpers/app");
 const { revealLightboxControl } = require("./helpers/lightbox");
 const { devPython } = require("../electron/sidecar/transport");
 
@@ -410,6 +411,48 @@ test("rebound keys outlive a restart, and Restore Defaults brings the old ones b
   await expect(shortcutRow("photo.edit").locator("[data-shortcut-key='KeyE']")).toBeVisible();
   await expect(shortcutRow("flag.reject").locator("[data-shortcut-key='KeyX']")).toBeVisible();
   await expect.poll(settingsAccelerator).toBe("CmdOrCtrl+,");
+  await ctx.window.keyboard.press("Escape");
+  await expect(ctx.window.getByTestId("shortcuts-settings")).toHaveCount(0);
+});
+
+test("the layers panel's four keys are the editor's in Settings; Bring Forward rebound moves a layer up in the editor, ⌘] no longer", async () => {
+  await ctx.window.keyboard.press("ControlOrMeta+Slash");
+  await expect(ctx.window.getByTestId("shortcuts-settings")).toBeVisible();
+  for (const [id, name, keys] of [
+    ["editor.bringForward", "Bring Forward", "Mod+BracketRight"],
+    ["editor.sendBackward", "Send Backward", "Mod+BracketLeft"],
+    ["editor.toggleVisible", "Show or Hide", "Mod+Shift+KeyH"],
+    ["editor.toggleLock", "Lock or Unlock", "Mod+Shift+KeyL"],
+  ]) {
+    await expect(shortcutRow(id)).toContainText(name);
+    await expect(shortcutRow(id).locator(`[data-shortcut-key='${keys}']`)).toBeVisible();
+  }
+  await shortcutRow("editor.bringForward").locator("[data-shortcut-key='Mod+BracketRight']").click();
+  await expect(ctx.window.locator("[data-shortcut-recorder='true']")).toBeFocused();
+  await ctx.window.keyboard.press("ControlOrMeta+Alt+BracketRight");
+  await expect(shortcutRow("editor.bringForward").locator("[data-shortcut-key='Mod+Alt+BracketRight']")).toBeVisible();
+  await ctx.window.keyboard.press("Escape");
+  await expect(ctx.window.getByTestId("shortcuts-settings")).toHaveCount(0);
+
+  const row = (await rows())[0];
+  await openEditorOn(ctx.window, row, "text");
+  const editor = (name, ...args) => ctx.window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
+  const order = async () => (await editor("getState")).attachedLayers;
+  const low = await editor("addTextLayer", "low");
+  const high = await editor("addTextLayer", "high");
+  await expect.poll(order).toEqual([low.id, high.id]);
+  await editor("selectLayers", [low.id]);
+  const before = (await editor("getState")).historyIndex;
+  await ctx.window.keyboard.press("ControlOrMeta+BracketRight");
+  await ctx.window.waitForTimeout(400);
+  expect([await order(), (await editor("getState")).historyIndex], "the old key does nothing").toEqual([[low.id, high.id], before]);
+  await ctx.window.keyboard.press("ControlOrMeta+Alt+BracketRight");
+  await expect.poll(order).toEqual([high.id, low.id]);
+  await closeEditor(ctx.window);
+
+  await ctx.window.keyboard.press("ControlOrMeta+Slash");
+  await shortcutRow("editor.bringForward").locator("[data-shortcut-reset='editor.bringForward']").click();
+  await expect(shortcutRow("editor.bringForward").locator("[data-shortcut-key='Mod+BracketRight']")).toBeVisible();
   await ctx.window.keyboard.press("Escape");
   await expect(ctx.window.getByTestId("shortcuts-settings")).toHaveCount(0);
 });

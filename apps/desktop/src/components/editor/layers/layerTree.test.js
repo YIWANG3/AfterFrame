@@ -112,6 +112,22 @@ describe("layerTreeOf", () => {
     expect(label("frame/model")).toMatch(/\S/);
   });
 
+  it("says what a row is called without a name of its own: what a name cleared goes back to", () => {
+    const h = opened();
+    const named = (live) => ["mine", "a", "photo", "frame"].reduce((doc, id) => renameNode(doc, id, `my ${id}`), live);
+    const [doc, layout] = laidOut(h, named);
+    const rows = layerTreeOf(doc, layout, { expanded: new Set(["frame"]) });
+    const [plain, plainLayout] = laidOut(h);
+    const before = layerTreeOf(plain, plainLayout, { expanded: new Set(["frame"]) });
+    for (const id of ["mine", "a", "photo", "frame"]) {
+      expect(rowOf(rows, id).label).toBe(`my ${id}`);
+      expect(rowOf(rows, id).auto).toBe(rowOf(before, id).label);
+    }
+    for (const row of before.filter(({ name }) => !name)) expect(row.auto).toBe(row.label);
+    // A sticker's name is the library's for it: without it, a Sticker.
+    expect([rowOf(before, "s").label, rowOf(before, "s").auto]).toEqual(["cat", "Sticker"]);
+  });
+
   it("a text with nothing in it is Empty, a sticker without a name a Sticker, in the editor's words", () => {
     const h = opened();
     const [doc, layout] = laidOut(h, (live) => setNodeFields(setNodeFields(live, "b", { text: "  " }), "s", { name: null }));

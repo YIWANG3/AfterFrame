@@ -2,6 +2,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../../testing/hookHost";
+import InlineEdit from "../../InlineEdit";
 import LayerRow from "./LayerRow";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/hookHost")).hooks }));
@@ -116,5 +117,52 @@ describe("a row", () => {
     expect(words(shown({ row: { ...PHOTO, marks: { lut: true, depth: true, z: null } } }))).toEqual(expect.arrayContaining(["layers.marks.lut", "layers.marks.depth"]));
     const z = elementsOf(shown({ row: row({ marks: { ...NO_MARKS, z: 0.4 } }) })).find((el) => el.props.title === "layers.marks.z");
     expect(z.props.children).toEqual([40, "%"]);
+  });
+
+  it("is named in place: a double click begins it, the field says the name it has and, empty, the one it would have", () => {
+    const onBeginRename = vi.fn();
+    shown({ row: row(), onBeginRename }).props.onDoubleClick();
+    expect(onBeginRename).toHaveBeenCalledTimes(1);
+    const [onRename, onCancelRename] = [vi.fn(), vi.fn()];
+    const tree = shown({ row: row({ name: "Title", label: "Title", auto: "Tokyo" }), renaming: true, onRename, onCancelRename });
+    const field = elementsOf(tree).find((el) => el.type === InlineEdit);
+    expect(field.props).toMatchObject({ initial: "Title", placeholder: "Tokyo", allowEmpty: true, onConfirm: onRename, onCancel: onCancelRename });
+    expect(elementsOf(tree).some((el) => el.props.children === "Title")).toBe(false);
+    // Being named, it is not dragged, and a click in the field is the field's.
+    expect(tree.props.draggable).toBe(false);
+    const box = elementsOf(tree).find((el) => el.props.children === field);
+    for (const name of ["onClick", "onDoubleClick", "onContextMenu"]) {
+      const event = click();
+      box.props[name](event);
+      expect(event.stopPropagation).toHaveBeenCalledTimes(1);
+    }
+    shown({ row: row(), renaming: true, onBeginRename }).props.onDoubleClick();
+    expect(onBeginRename).toHaveBeenCalledTimes(1);
+  });
+
+  it("in the Split tool is neither named nor dragged", () => {
+    const onBeginRename = vi.fn();
+    const tree = shown({ row: row(), frozen: true, onBeginRename });
+    tree.props.onDoubleClick();
+    expect([onBeginRename.mock.calls.length, tree.props.draggable]).toEqual([0, false]);
+  });
+
+  it("a right click opens its menu, not the page's", () => {
+    const onMenu = vi.fn();
+    const event = { preventDefault: vi.fn(), clientX: 4, clientY: 5 };
+    shown({ row: row(), onMenu }).props.onContextMenu(event);
+    expect([event.preventDefault.mock.calls.length, onMenu.mock.calls]).toEqual([1, [[event]]]);
+  });
+
+  it("draws the line where a row dragged over it goes, above or below it", () => {
+    const line = (tree) => elementsOf(tree).find((el) => el.props["data-layer-drop-line"]);
+    expect(line(shown({ row: row() }))).toBeUndefined();
+    expect(line(shown({ row: row(), dropLine: "above" })).props.className).toContain("-top-px");
+    expect(line(shown({ row: row(), dropLine: "below" })).props).toMatchObject({ "data-layer-drop-line": "below" });
+    const handlers = { onDragStart: vi.fn(), onDragOver: vi.fn(), onDragLeave: vi.fn(), onDrop: vi.fn(), onDragEnd: vi.fn() };
+    const tree = shown({ row: row(), ...handlers });
+    for (const name of ["onDragStart", "onDragOver", "onDragLeave", "onDrop"]) expect(tree.props[name]).toBe(handlers[name]);
+    tree.props.onDragEnd({ currentTarget: { blur: vi.fn() } });
+    expect(handlers.onDragEnd).toHaveBeenCalledTimes(1);
   });
 });
