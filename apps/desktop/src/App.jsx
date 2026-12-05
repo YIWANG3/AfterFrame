@@ -1727,6 +1727,7 @@ export default function App() {
                 query={workspace.query}
                 setQuery={workspace.setQuery}
                 onFindByList={() => setFindListOpen(true)}
+                onDeleteSelected={selectedIds.length ? () => void deleteAssets(shownTargetIds()) : null}
                 onPickTag={(tag) => {
                   workspace.setQuery("");
                   workspace.setFilters(filtersWith(workspace.filters, "tag", tag));

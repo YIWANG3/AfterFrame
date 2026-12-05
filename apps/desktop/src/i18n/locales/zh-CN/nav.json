@@ -73,7 +73,8 @@
     "displayMode": "布局",
     "withSubfolders": "正在显示子合集的照片",
     "thisFolderOnly": "只显示本层的照片",
-    "findList": "按清单找图…"
+    "findList": "按清单找图…",
+    "delete": "从图库移除"
   },
   "discover": {
     "recentTitle": "最近添加",
