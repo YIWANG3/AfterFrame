@@ -140,16 +140,20 @@ async function checkFiles(files) {
 // What left a synced folder: the photos whose files went (`files`) or that
 // were in a folder that went (`dirs`) are checked, so they show as missing.
 // A file moved within the folder arrives too; its import relinks the record
-// (db.maintenance.claim_moved_original), whatever order the two come in.
+// (db.maintenance.claim_moved_original), whatever order the two come in. A
+// record whose copy was imported first takes the copy's place instead
+// (db.maintenance.fold_copies): the copy leaves the grid. Returns how many
+// photos changed so.
 async function verifyGone(files, dirs) {
-  let missing = 0;
+  let changed = 0;
+  const count = (result) => (result?.newly_missing || 0) + (result?.folded || 0);
   try {
-    if (files.length) missing += (await catalog.verify({ paths: files }))?.newly_missing || 0;
-    for (const dir of dirs) missing += (await catalog.verify({ under: dir }))?.newly_missing || 0;
+    if (files.length) changed += count(await catalog.verify({ paths: files }));
+    for (const dir of dirs) changed += count(await catalog.verify({ under: dir }));
   } catch (err) {
     console.warn("[watcher] can't check what went:", err?.message || err);
   }
-  return missing;
+  return changed;
 }
 
 async function flush(eventGeneration, catalogPath) {
@@ -174,9 +178,9 @@ async function flush(eventGeneration, catalogPath) {
   const arrivedDirs = reportedDirs.filter((dir) => isDir(dir) && !reported.some((file) => isInside(file, dir)) && holdsMedia(dir));
   const goneDirs = reportedDirs.filter((dir) => !fs.existsSync(dir));
   if (gone.length || goneDirs.length) {
-    const missing = await verifyGone(gone, goneDirs);
+    const updated = await verifyGone(gone, goneDirs);
     if (eventGeneration !== generation) return;
-    if (missing) send("workspace:catalog-changed", { scope: "assets", reason: "watcher" }, catalogPath);
+    if (updated) send("workspace:catalog-changed", { scope: "assets", reason: "watcher" }, catalogPath);
   }
   if (!files.length && !arrivedDirs.length) return;
   const { changed, present } = files.length ? await checkFiles(files) : { changed: [], present: [] };
