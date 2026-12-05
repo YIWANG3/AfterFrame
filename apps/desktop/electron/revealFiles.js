@@ -11,43 +11,63 @@
 // a1 and a3 selected, B with b1 and b2, C with c1, C in front; a window
 // already showing one of the folders is reused rather than a second opened.
 //
-// Windows, and a Mac build without the addon (or one built before it had
-// reveal), show the first file of each folder: one window per folder, as
-// Finder opens, with one file selected in each. Selecting them all there is
-// SHOpenFolderAndSelectItems, which needs a native helper Windows doesn't have.
+// On Windows several files are SHOpenFolderAndSelectItems once per folder
+// (./revealWindows.js): a window per folder, as Finder opens, with that
+// folder's files selected in it.
+//
+// Where that can't be done — a Mac build without the addon (or one built
+// before it had reveal), PowerShell failing on Windows — each folder shows
+// its first file: one window per folder, one file selected in each.
 
 const path = require("node:path");
 
-// One file per folder, the first given of each, in the order given.
-function firstPerFolder(files, platform) {
-  const { dirname } = platform === "win32" ? path.win32 : path.posix;
+function dirnameOf(platform) {
+  return (platform === "win32" ? path.win32 : path.posix).dirname;
+}
+
+// [{ folder, files }]: the files by folder, folders in the order first given.
+function groupByFolder(files, platform) {
+  const dirname = dirnameOf(platform);
   const byFolder = new Map();
   for (const file of files) {
     const folder = dirname(file);
-    if (!byFolder.has(folder)) byFolder.set(folder, file);
+    if (!byFolder.has(folder)) byFolder.set(folder, []);
+    byFolder.get(folder).push(file);
   }
-  return [...byFolder.values()];
+  return [...byFolder].map(([folder, list]) => ({ folder, files: list }));
+}
+
+// One file per folder, the first given of each, in the order given.
+function firstPerFolder(files, platform) {
+  return groupByFolder(files, platform).map((group) => group.files[0]);
 }
 
 // What to do for `paths`: null when none of them is a file on disk, else
 // { files, finder } — one Finder call selecting every file — or
-// { files, showItemInFolder } — one call per file listed (one file: itself).
+// { files, explorer } — one Explorer call per folder, [{ folder, files }] —
+// or { files, showItemInFolder } — one call per file listed (one file:
+// itself).
 function planReveal(paths, { platform, selectsMany, exists }) {
   const files = [...new Set((Array.isArray(paths) ? paths : [paths]).filter((p) => typeof p === "string" && p))]
     .filter((file) => exists(file));
   if (!files.length) return null;
-  if (files.length > 1 && selectsMany) return { files, finder: files };
+  if (files.length > 1 && selectsMany) {
+    return platform === "win32" ? { files, explorer: groupByFolder(files, platform) } : { files, finder: files };
+  }
   return { files, showItemInFolder: firstPerFolder(files, platform) };
 }
 
-// reveal(paths) → true when it showed something. `loadAddon()` returns the
-// file-drag addon or null. `log`, a file path, is for the e2e specs: each
-// call appends { requested, ...plan } as a JSON line there and opens no
-// window (AFTERFRAME_REVEAL_LOG).
-function createRevealer({ shell, platform, exists, loadAddon, log, appendFile }) {
-  return function reveal(paths) {
+// reveal(paths) → a promise of true when it showed something. `loadAddon()`
+// returns the file-drag addon or null (macOS); `selectInExplorer(groups)`
+// selects each group's files in its folder's window and answers the indices
+// of the groups that failed (Windows, ./revealWindows.js). `log`, a file
+// path, is for the e2e specs: each call appends { requested, ...plan } as a
+// JSON line there and opens no window (AFTERFRAME_REVEAL_LOG).
+function createRevealer({ shell, platform, exists, loadAddon, selectInExplorer, log, appendFile }) {
+  return async function reveal(paths) {
     const addon = platform === "darwin" ? loadAddon() : null;
-    const plan = planReveal(paths, { platform, exists, selectsMany: typeof addon?.reveal === "function" });
+    const selectsMany = platform === "win32" ? typeof selectInExplorer === "function" : typeof addon?.reveal === "function";
+    const plan = planReveal(paths, { platform, exists, selectsMany });
     if (log) appendFile(log, `${JSON.stringify({ requested: Array.isArray(paths) ? paths : [paths], ...plan })}\n`);
     if (!plan) return false;
     if (log) return true;
@@ -59,9 +79,18 @@ function createRevealer({ shell, platform, exists, loadAddon, log, appendFile })
         console.warn("[reveal] addon failed, one file per folder:", err?.message || err);
       }
     }
+    if (plan.explorer) {
+      try {
+        const failed = await selectInExplorer(plan.explorer);
+        for (const index of failed) shell.showItemInFolder(plan.explorer[index].files[0]);
+        return true;
+      } catch (err) {
+        console.warn("[reveal] Explorer selection failed, one file per folder:", err?.message || err);
+      }
+    }
     for (const file of plan.showItemInFolder || firstPerFolder(plan.files, platform)) shell.showItemInFolder(file);
     return true;
   };
 }
 
-module.exports = { createRevealer, planReveal, firstPerFolder };
+module.exports = { createRevealer, planReveal, firstPerFolder, groupByFolder };
