@@ -8,6 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const readline = require("node:readline");
 const { spawnSafely } = require("../spawnSafely");
+const { LANES, laneOf } = require("./lanes");
 
 // Every sidecar process: UTF-8 on its pipes whatever the system code page
 // (Windows pipes default to the ANSI one, cp1252 or GBK, and Chinese text
@@ -24,7 +25,7 @@ function devPython(platform, env = process.env) {
   return env.AFTERFRAME_PYTHON || (platform === "win32" ? "python" : "python3");
 }
 
-function createSidecarTransport({ rootDir, sidecarSrc, isPackaged, resourcesPath, getCatalogPath, spawnProcess = spawn, platform = process.platform, setPriority = os.setPriority }) {
+function createSidecarTransport({ rootDir, sidecarSrc, isPackaged, resourcesPath, getCatalogPath, spawnProcess = spawn, platform = process.platform, setPriority = os.setPriority, laneConfig = LANES }) {
   const processes = new Set();
   const pausedCatalogs = new Set();
   const catalogGenerations = new Map();
@@ -49,7 +50,7 @@ function createSidecarTransport({ rootDir, sidecarSrc, isPackaged, resourcesPath
     catalogGenerations.set(catalogPath, generationOf(catalogPath) + 1);
     try {
       const active = [...processes].filter((state) => state.catalogPath === catalogPath);
-      if (residentSidecar?.catalogPath === catalogPath) stopResidentSidecar();
+      stopResidentSidecar(catalogPath);
       await Promise.all(active.map(async (state) => {
         const kill = (signal) => {
           try {
@@ -92,126 +93,199 @@ function createSidecarTransport({ rootDir, sidecarSrc, isPackaged, resourcesPath
       .join(" ");
   }
 
-  // ---- Resident sidecar ------------------------------------------------------
-  // One long-lived `serve` process per catalog answers commands over line-
-  // delimited JSON, skipping the ~150ms Python spawn+import cost per call.
-  // Job runners still spawn detached (launchSidecarJob); any resident failure
-  // falls back to the one-shot path below.
-  let residentSidecar = null; // { child, pending: Map<id,{resolve,reject,timer}>, nextId, catalogPath }
+  // ---- Resident sidecar lanes -------------------------------------------------
+  // Long-lived `serve` processes answer commands over line-delimited JSON,
+  // skipping the ~150ms Python spawn+import cost per call. Each answers one
+  // command at a time, so there are two, one per lane (./lanes.js): browsing
+  // (a grid page, the Inspector) never waits behind a folder scan, a Verify
+  // or an AI call. The background lane runs below normal priority and goes
+  // away when it has been idle a while.
+  //
+  // Requests wait here, not in the process's stdin, and go one at a time: a
+  // command's time limit counts from when it starts, not from when it was
+  // queued, and a command past its limit restarts its lane's process while the
+  // requests behind it carry on in the new one. A process that dies on its own
+  // fails only the request it was running, which falls back to the one-shot
+  // path below. Job runners still spawn detached (launchSidecarJob).
+  const lanes = new Map(); // lane name -> { name, config, catalogPath, child, queue, running, nextId, idleTimer }
 
-  function stopResidentSidecar() {
-    if (!residentSidecar) return;
-    const state = residentSidecar;
-    residentSidecar = null;
-    for (const entry of state.pending.values()) {
-      clearTimeout(entry.timer);
-      entry.reject(new Error("resident sidecar stopped"));
-    }
-    state.pending.clear();
-    try { state.child.kill(); } catch (_) { /* already gone */ }
+  function killLaneChild(state) {
+    const child = state.child;
+    state.child = null;
+    try { child?.kill(); } catch (_) { /* already gone */ }
   }
 
-  function ensureResidentSidecar() {
-    if (process.env.AFTERFRAME_SIDECAR_RESIDENT === "0") return null;
-    if (!getCatalogPath()) return null;
-    if (residentSidecar && residentSidecar.catalogPath === getCatalogPath()) return residentSidecar;
-    stopResidentSidecar();
-    let spawned;
+  function stopLane(state, reason) {
+    if (lanes.get(state.name) === state) lanes.delete(state.name);
+    clearTimeout(state.idleTimer);
+    const entries = [...(state.running ? [state.running] : []), ...state.queue];
+    state.running = null;
+    state.queue = [];
+    for (const entry of entries) {
+      clearTimeout(entry.timer);
+      entry.reject(new Error(reason));
+    }
+    killLaneChild(state);
+  }
+
+  function stopResidentSidecar(catalogPath = null) {
+    for (const state of [...lanes.values()]) {
+      if (catalogPath == null || state.catalogPath === catalogPath) stopLane(state, "resident sidecar stopped");
+    }
+  }
+
+  function startLaneProcess(state) {
+    let child;
     try {
       const { cmd, args, env } = sidecarCommand(["serve"]);
-      spawned = trackProcess(startProcess(cmd, args, { cwd: rootDir, env, ...HIDDEN }), getCatalogPath());
+      child = trackProcess(startProcess(cmd, args, { cwd: rootDir, env, ...HIDDEN }), state.catalogPath);
     } catch (err) {
-      console.warn("[sidecar:resident] failed to start:", err.message);
-      return null;
+      console.warn(`[sidecar:resident] ${state.name} lane failed to start:`, err.message);
+      return false;
     }
-    const state = { child: spawned, pending: new Map(), nextId: 1, catalogPath: getCatalogPath() };
-    const rl = readline.createInterface({ input: spawned.stdout });
+    if (state.config.belowNormal && child.pid) {
+      try { setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* it has already exited */ }
+    }
+    state.child = child;
+    // Events of a process this lane has since let go of (restarted after a
+    // time-out, stopped) are not this lane's business.
+    const current = () => state.child === child;
+    const gone = (reason) => {
+      if (!current()) return;
+      state.child = null;
+      const entry = state.running;
+      state.running = null;
+      if (entry) {
+        clearTimeout(entry.timer);
+        entry.reject(new Error(reason));
+      }
+      pump(state);
+    };
+    const rl = readline.createInterface({ input: child.stdout });
     rl.on("line", (line) => {
       let msg;
       try { msg = JSON.parse(line); } catch { return; }
       if (msg.ready) {
-        console.log("[sidecar:resident] ready for", state.catalogPath);
+        console.log(`[sidecar:resident] ${state.name} lane ready for`, state.catalogPath);
         return;
       }
-      const entry = state.pending.get(msg.id);
-      if (!entry) return;
-      state.pending.delete(msg.id);
+      const entry = state.running;
+      if (!current() || !entry || entry.id !== msg.id) return;
+      state.running = null;
       clearTimeout(entry.timer);
-      state.consecutiveTimeouts = 0; // any completed response proves the server is alive
-      entry.trace?.(msg.code !== 0 ? "FAILED" : "done");
-      if (msg.code !== 0) {
-        entry.reject(new Error(msg.error || msg.stdout || "sidecar command failed"));
-      } else {
-        entry.resolve((msg.stdout || "").trim());
-      }
+      entry.trace(msg.code !== 0 ? "FAILED" : "done");
+      if (msg.code !== 0) entry.reject(new Error(msg.error || msg.stdout || "sidecar command failed"));
+      else entry.resolve((msg.stdout || "").trim());
+      pump(state);
     });
-    spawned.stderr.on("data", (d) => console.warn("[sidecar:resident:stderr]", String(d).slice(0, 300)));
+    child.stderr.on("data", (d) => console.warn("[sidecar:resident:stderr]", String(d).slice(0, 300)));
     // Async spawn failures (ENOENT etc.) arrive as 'error' events, not throws —
     // without a handler they'd crash the whole main process.
-    spawned.on("error", (err) => {
-      console.warn("[sidecar:resident] process error:", err.message);
-      for (const entry of state.pending.values()) {
-        clearTimeout(entry.timer);
-        entry.reject(new Error(`resident sidecar error: ${err.message}`));
-      }
-      state.pending.clear();
-      if (residentSidecar === state) residentSidecar = null;
+    child.on("error", (err) => {
+      console.warn(`[sidecar:resident] ${state.name} lane process error:`, err.message);
+      gone(`resident sidecar error: ${err.message}`);
     });
     // Late EPIPE on stdin (child died mid-write) is likewise an async event.
-    spawned.stdin.on("error", (err) => {
+    child.stdin.on("error", (err) => {
       console.warn("[sidecar:resident] stdin error:", err.message);
     });
-    spawned.on("exit", (code) => {
-      console.warn("[sidecar:resident] exited with code", code);
-      for (const entry of state.pending.values()) {
-        clearTimeout(entry.timer);
-        entry.reject(new Error("resident sidecar exited"));
-      }
-      state.pending.clear();
-      if (residentSidecar === state) residentSidecar = null;
+    child.on("exit", (code) => {
+      if (!current()) return;
+      console.warn(`[sidecar:resident] ${state.name} lane exited with code`, code);
+      gone("resident sidecar exited");
     });
-    residentSidecar = state;
+    return true;
+  }
+
+  // Send the next queued request, if the lane is free.
+  function pump(state) {
+    if (state.running || lanes.get(state.name) !== state) return;
+    if (!state.queue.length) {
+      scheduleIdleExit(state);
+      return;
+    }
+    clearTimeout(state.idleTimer);
+    if (!state.child && !startLaneProcess(state)) {
+      stopLane(state, "resident sidecar failed to start");
+      return;
+    }
+    const entry = state.queue.shift();
+    state.running = entry;
+    entry.startedAt = Date.now();
+    entry.timer = setTimeout(() => timeOut(state, entry), entry.timeoutMs);
+    try {
+      state.child.stdin.write(JSON.stringify({ id: entry.id, argv: entry.command.map(String) }) + "\n");
+    } catch (err) {
+      clearTimeout(entry.timer);
+      state.running = null;
+      killLaneChild(state);
+      entry.reject(err);
+      pump(state);
+    }
+  }
+
+  // The running command is past its limit: its process is likely stuck (a
+  // drive that stopped answering). Fail it, and give the requests queued
+  // behind it a new process instead of failing them too.
+  function timeOut(state, entry) {
+    if (state.running !== entry) return;
+    state.running = null;
+    entry.trace("TIMEOUT");
+    console.error(`[sidecar:resident] ${state.name} lane: ${entry.command[0]} still running after ${entry.timeoutMs} ms — restarting its process`);
+    killLaneChild(state);
+    entry.reject(new Error(`sidecar timed out after ${entry.timeoutMs}ms: ${redactCommand(entry.command)}`));
+    pump(state);
+  }
+
+  function scheduleIdleExit(state) {
+    const idleMs = state.config.idleExitMs;
+    if (!idleMs || !state.child) return;
+    clearTimeout(state.idleTimer);
+    state.idleTimer = setTimeout(() => {
+      if (lanes.get(state.name) === state && !state.running && !state.queue.length) stopLane(state, "resident sidecar idle");
+    }, idleMs);
+    state.idleTimer.unref?.();
+  }
+
+  function ensureLane(name) {
+    if (process.env.AFTERFRAME_SIDECAR_RESIDENT === "0") return null;
+    const catalogPath = getCatalogPath();
+    if (!catalogPath) return null;
+    // Another catalog's processes go: a lane answers for one catalog.
+    for (const state of [...lanes.values()]) {
+      if (state.catalogPath !== catalogPath) stopLane(state, "resident sidecar stopped");
+    }
+    const existing = lanes.get(name);
+    if (existing) return existing;
+    const state = { name, config: laneConfig[name], catalogPath, child: null, queue: [], running: null, nextId: 1, idleTimer: null };
+    if (!startLaneProcess(state)) return null;
+    lanes.set(name, state);
     return state;
   }
 
   function callSidecarResident(command, timeoutMs) {
-    const state = ensureResidentSidecar();
+    const name = laneOf(command);
+    const state = ensureLane(name);
     if (!state) return null;
     return new Promise((resolve, reject) => {
-      const id = state.nextId++;
-      const startedAt = Date.now();
-      // Opt-in per-command trace (E2E runs set it): the resident server is
-      // strictly serial, so one slow command silently delays every caller.
-      const trace = process.env.AFTERFRAME_SIDECAR_TRACE === "1"
-        ? (outcome) => console.log(`[sidecar:resident] ${outcome} ${command[0]} in ${Date.now() - startedAt}ms (queued: ${state.pending.size})`)
-        : () => {};
-      const timer = setTimeout(() => {
-        state.pending.delete(id);
-        trace("TIMEOUT");
-        console.error("[sidecar:resident] timeout after", timeoutMs, "ms");
-        // One slow command shouldn't nuke every other in-flight request — only
-        // restart the resident process after consecutive timeouts (it's likely
-        // wedged at that point, not just busy).
-        state.consecutiveTimeouts = (state.consecutiveTimeouts || 0) + 1;
-        if (state.consecutiveTimeouts >= 2) {
-          console.error("[sidecar:resident] consecutive timeouts — restarting resident server");
-          stopResidentSidecar();
+      const entry = {
+        id: state.nextId++, command, resolve, reject, timer: null,
+        timeoutMs: timeoutMs ?? state.config.timeoutMs, queuedAt: Date.now(), startedAt: 0,
+      };
+      // Opt-in per-command trace (E2E runs set it): how long the caller
+      // waited in all, of which how long the command itself ran.
+      entry.trace = process.env.AFTERFRAME_SIDECAR_TRACE === "1"
+        ? (outcome) => {
+          const at = Date.now();
+          console.log(`[sidecar:resident] ${outcome} ${command[0]} in ${at - entry.queuedAt}ms (${name}, ran ${at - entry.startedAt}ms, queued: ${state.queue.length})`);
         }
-        reject(new Error(`sidecar timed out after ${timeoutMs}ms: ${redactCommand(command)}`));
-      }, timeoutMs);
-      state.pending.set(id, { resolve, reject, timer, trace });
-      try {
-        state.child.stdin.write(JSON.stringify({ id, argv: command.map(String) }) + "\n");
-      } catch (err) {
-        clearTimeout(timer);
-        state.pending.delete(id);
-        stopResidentSidecar();
-        reject(err);
-      }
+        : () => {};
+      state.queue.push(entry);
+      pump(state);
     });
   }
 
-  async function callSidecarAsync(command, timeoutMs = 30000) {
+  async function callSidecarAsync(command, timeoutMs) {
     // Bind the call to the catalog it was issued against: a catalog switch
     // mid-flight rejects resident requests, and retrying via one-shot would
     // silently rebuild --catalog against the NEW path — wrong-library writes.
@@ -238,7 +312,8 @@ function createSidecarTransport({ rootDir, sidecarSrc, isPackaged, resourcesPath
       }
     }
     assertCurrentCatalog();
-    const result = await callSidecarOneShot(command, timeoutMs);
+    const lane = laneOf(command);
+    const result = await callSidecarOneShot(command, timeoutMs ?? laneConfig[lane].timeoutMs, { background: lane === "background" });
     assertCurrentCatalog();
     return result;
   }
@@ -437,7 +512,7 @@ function createSidecarTransport({ rootDir, sidecarSrc, isPackaged, resourcesPath
     callJsonOneShot: callSidecarJsonOneShot,
     launchJob: launchSidecarJob,
     onJobExit,
-    stopResident: stopResidentSidecar,
+    stopResident: () => stopResidentSidecar(),
     withCatalogPaused,
   };
 }
