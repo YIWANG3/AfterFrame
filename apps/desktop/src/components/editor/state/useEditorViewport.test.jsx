@@ -4,7 +4,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getBasePlacement } from "../imageMath";
+import { getBasePlacement, layersInsetFor } from "../imageMath";
 import { BASE_STATE } from "./editorStateModel";
 import { placeEdit } from "./editorView";
 import { useEditorViewport } from "./useEditorViewport";
@@ -73,6 +73,40 @@ it("another window moves it on the stage, and none of the crop", () => {
   measure({ width: 1000, height: 600 });
   expect(result.imageRect.width).toBeLessThan(imageRect.width);
   expect(result.normalizedCrop).toBe(normalizedCrop);
+});
+
+it("the layers panel opened moves it on the stage as a narrower window would, and none of the crop", () => {
+  show();
+  measure(SIZE);
+  expect(result.viewportSize).toEqual({ ...SIZE, left: 0 });
+  const { normalizedCrop, placement } = result;
+  expect(placement).toEqual(getBasePlacement(SIZE, PREVIEW));
+  show({ inset: 264 });
+  expect(result.viewportSize).toEqual({ ...SIZE, left: 264 });
+  expect(result.placement).toEqual(getBasePlacement({ ...SIZE, left: 264 }, PREVIEW));
+  expect(result.placement.centerX - placement.centerX).toBeCloseTo(132, 9);
+  expect(result.placement.fitScale).toBeLessThan(placement.fitScale);
+  expect(result).toMatchObject(placeEdit(STATE, 1, PREVIEW, result.placement));
+  expect(result.normalizedCrop).toBe(normalizedCrop);
+  // Closed again: as it was.
+  show({ inset: 0 });
+  expect(result.placement).toEqual(placement);
+});
+
+it("what the panel takes may be of the size measured: it is asked again for another", () => {
+  const asked = [];
+  const inset = (size) => {
+    asked.push(size);
+    return layersInsetFor(size, { open: true });
+  };
+  show({ inset });
+  expect(result.viewportSize).toEqual({ width: 0, height: 0, left: 264 });
+  measure(SIZE);
+  expect(result.viewportSize).toEqual({ ...SIZE, left: 264 });
+  measure({ width: 864, height: 576 });
+  expect(result.viewportSize).toEqual({ width: 864, height: 576, left: 0 });
+  expect(result.placement).toEqual(getBasePlacement({ width: 864, height: 576, left: 0 }, PREVIEW));
+  expect(asked.at(-1)).toEqual({ width: 864, height: 576 });
 });
 
 it("another margin, ratio, angle or crop moves what is shown of it", () => {

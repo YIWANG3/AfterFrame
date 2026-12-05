@@ -91,12 +91,14 @@ const PAN_MIN_VISIBLE = 80;
 export function clampViewPan(transform, rect, viewport) {
   if (!rect || !viewport?.width) return transform;
   const { scale } = transform;
-  // Where the panel and, in the stage's right padding, the tools begin: they lie
-  // over the picture, and it cannot be taken hold of there.
-  const right = CANVAS_SIDE_PADDING + getStageBounds(viewport).width;
+  // Where the stage begins, right of the layers panel while it is open (imageMath's
+  // getStageBounds), and where the panel and, in the stage's right padding, the tools
+  // begin: they lie over the picture, and it cannot be taken hold of there.
+  const left = viewport.left ?? 0;
+  const right = left + CANVAS_SIDE_PADDING + getStageBounds(viewport).width;
   return {
     scale,
-    x: clamp(transform.x, PAN_MIN_VISIBLE - (rect.x + rect.width) * scale, right - PAN_MIN_VISIBLE - rect.x * scale),
+    x: clamp(transform.x, left + PAN_MIN_VISIBLE - (rect.x + rect.width) * scale, right - PAN_MIN_VISIBLE - rect.x * scale),
     y: clamp(transform.y, PAN_MIN_VISIBLE - (rect.y + rect.height) * scale, viewport.height - PAN_MIN_VISIBLE - rect.y * scale),
   };
 }

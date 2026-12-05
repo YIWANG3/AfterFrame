@@ -15,12 +15,12 @@ export function useArtboardFit({ kind, hasPicture, viewportSize, turned, editorS
     fit(editorState);
   }
 
-  // The stage made another size (a window resize) or the photo laid on its side (review
-  // F5). Before the paint: the picture is in its new place already, and would be seen
+  // The stage made another size (a window resize, the layers panel opened or closed) or
+  // the photo laid on its side (review F5). Before the paint: the picture is in its new place already, and would be seen
   // there moved and scaled as for the old one. After useCarriedCrop's effect, whose crop
   // it goes by when the picture comes back.
   useLayoutEffect(() => {
     fit(editorStateRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewportSize.width, viewportSize.height, turned, hasPicture]);
+  }, [viewportSize.width, viewportSize.height, viewportSize.left, turned, hasPicture]);
 }

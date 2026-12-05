@@ -242,6 +242,23 @@ describe("panning the view", () => {
     }
   });
 
+  it("holds it right of the layers panel while it is open, and left of the other panel as before", () => {
+    const wide = { width: 1440, height: 800 };
+    const held = (transform, size) => clampViewPan({ scale: 1, x: 0, y: 0, ...transform }, rect, size);
+    // At 0, to the bit as without a left.
+    for (const x of [-2000, -420, 0, 428, 2000]) expect(held({ x, y: 5 }, { ...viewport, left: 0 })).toEqual(at({ x, y: 5 }));
+    for (const x of [-2000, 0, 2000]) expect(held({ x, y: 5 }, { ...wide, left: 0 })).toEqual(held({ x, y: 5 }, wide));
+    const opened = { ...wide, left: 264 };
+    // The left bound: 80 px of the picture stay in sight right of the panel, 264 px
+    // further right than without it.
+    expect(held({ x: -2000, y: -2000 }, opened)).toEqual({ scale: 1, x: -420 + 264, y: -270 });
+    const t = held({ scale: 2, x: -5000, y: 0 }, opened);
+    expect(rect.x * 2 + t.x + rect.width * 2).toBeCloseTo(264 + 80, 9);
+    // The right one where it was: the stage, 264 px narrower, begins 264 px further right.
+    expect(held({ x: 5000, y: 10 }, opened)).toEqual(held({ x: 5000, y: 10 }, wide));
+    expect(held({ x: 5000, y: 10 }, opened).x).toBe(1440 - PANEL - 80 - rect.x);
+  });
+
   it("is not held before there is a picture or a stage", () => {
     const transform = { scale: 1, x: 9999, y: 0 };
     expect(clampViewPan(transform, null, viewport)).toBe(transform);

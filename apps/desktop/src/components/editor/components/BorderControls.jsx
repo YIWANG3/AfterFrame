@@ -20,6 +20,7 @@ import { DEFAULT_BG_BLUR, bgUsesPhoto, paletteGradient } from "../render/frameBa
 import { CANVAS_ASPECTS } from "../imageMath";
 import { SegGroup } from "../text/controls";
 import { isUserTemplate } from "../frameUserTemplates";
+import { builtinTemplateName } from "../layers/layerLabels";
 import InlineEdit from "../../InlineEdit";
 import { confirm } from "../../confirm";
 
@@ -73,7 +74,7 @@ export default function BorderControls({
     return (
       <div key={tpl.id} className="group relative" data-frame-template={tpl.id}>
         <button
-          type="button" title={tpl.name}
+          type="button" title={mine ? tpl.name : builtinTemplateName(tpl, t)}
           onClick={() => onApplyPreset?.(tpl)}
           style={{ aspectRatio: String(cellAspect || 0.8) }}
           // The picture fills the cell's box and is contained in it: a tall

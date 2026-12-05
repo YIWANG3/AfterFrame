@@ -3,6 +3,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setNodeFields } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
 import { frameOf } from "../doc/frameCommands";
 import { BASE_STATE } from "../state/editorStateModel";
@@ -137,6 +138,27 @@ describe("a save asked for in the tick of an edit", () => {
     });
     expect({ layers, normalizedCrop, canvasPad, lut }).toEqual(before);
     expect(args).toMatchObject({ quarterTurns: 1, flipX: true, freeAngle: 7 });
+  });
+
+  // A template around a camera, hidden in the layers panel (U1): the artboard is the photo
+  // and the margins, and so is the file, without the camera the template still has.
+  it("of a hidden camera is the artboard without it, as the preview has it", () => {
+    act(() => {
+      editor.applyTemplate(CAMERA);
+      editor.record({ ...BASE_STATE, canvas: { ...BASE_STATE.canvas, pad: { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 } } });
+    });
+    const shown = editor.buildSaveArgs("/out/a.jpg");
+    act(() => editor.command((doc) => setNodeFields(doc, "frame", { visible: false })));
+    const hidden = editor.buildSaveArgs("/out/a.jpg");
+    expect(frameOf(editor.edit.doc).params.mockup).toBeTruthy();
+    expect(shown.canvasMockup).toMatchObject({ layout: "screen" });
+    expect(hidden.canvasMockup).toBe(null);
+    expect(hidden.layoutPad).toBe(editor.layoutRef.current.pad);
+    for (const edge of ["top", "right", "bottom", "left"]) {
+      expect(hidden.layoutPad[edge]).toBeCloseTo(0.1, 12);
+      expect(shown.layoutPad[edge]).toBeGreaterThan(hidden.layoutPad[edge]);
+    }
+    expect(editor.shown).toMatchObject({ canvasMockup: null, layoutPad: hidden.layoutPad });
   });
 
   it("has the stickers' pictures there were, when the editor has let go of them", async () => {

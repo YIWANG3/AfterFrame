@@ -119,6 +119,14 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT } = {}) {
       clearTimeout(session.layerCommitTimer);
       edits.setFeather(feather);
     }),
+    /** What the arrow keys move (editHistory.nudgeLayers), as the layers are written:
+     *  `ids`, those moved. A key held down is one step however long, so no timer ends
+     *  it: the key's release does (endNudge), or the next thing that is done. */
+    nudgeLayers: changing((layers, ids) => {
+      clearTimeout(session.layerCommitTimer);
+      edits.nudgeLayers(layers, ids);
+    }),
+    endNudge: rendering(edits.endNudge),
     flushLayerCommit: rendering(edits.flushLayerCommit),
     commitCurrent: rendering(edits.commitCurrent),
     recordGeometry: rendering(edits.recordGeometry),
@@ -138,7 +146,9 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT } = {}) {
     /** The pixels the documents name by their hash (doc/blobStore.js). */
     blobs: edits.blobs,
 
-    copyLayers: edits.copyLayers,
+    copyNodes: edits.copyNodes,
+    /** Whether copyNodes would copy something of these: the menu's Copy, by the same rule. */
+    canCopy: (ids) => edits.copiesOf(ids).length > 0,
     getCopiedLayers: () => edits.copiedLayers,
     getCopiedOnBoard: () => edits.copiedOnBoard,
   };

@@ -62,6 +62,8 @@ const BROKEN = [
   ["two masks with one id", (d) => { photo(d).masks.push(copy(photo(d).masks[0])); }, "artboards[0].children[0].masks[1]", "mask-id"],
   ["a mask with half a version", (d) => { photo(d).masks[0].v = 1.5; }, "artboards[0].children[0].masks[0]", "mask-v"],
   ["no photo to hug", (d) => { board(d).driver = null; }, "artboards[0].driver", "driver"],
+  ["a photo to hug over what is on the artboard", (d) => { board(d).children.push(board(d).children.shift()); }, "artboards[0].children", "driver-order"],
+  ["a photo to hug between what is on the artboard", (d) => { board(d).children.reverse(); }, "artboards[0].children", "driver-order"],
   ["a photo to hug that is a text", (d) => { board(d).driver = "sig"; }, "artboards[0].driver", "driver"],
   ["a photo to hug that fills a box", (d) => { photo(d).fit = "fill"; }, "artboards[0].driver", "driver-fit"],
   ["a photo to hug that is turned as a layer", (d) => { photo(d).rotation = 3; }, "artboards[0].driver", "driver-rotation"],
@@ -255,6 +257,11 @@ const MISTYPED = [
   ["a template of a list", (d) => { d.components[BAR].def = d.components[BAR].def.elements; }, `components["${BAR}"].def`, "not-an-object"],
   ["a template's elements that are no list", (d) => { d.components[BAR].def.elements = { 0: { type: "text", content: "{weather}" } }; }, `components["${BAR}"].def.elements`, "not-a-list"],
   ["a template's element that is a word", (d) => { d.components[BAR].def.elements[1] = "{weather}"; }, `components["${BAR}"].def.elements[1]`, "not-an-object"],
+  ["a layer shown by a word", (d) => { node(d, "sig").visible = "yes"; }, "artboards[0].children[2].visible", "not-a-boolean"],
+  ["an attached layer locked by a number", (d) => { node(d, "t1").locked = 1; }, "artboards[0].children[0].children[0].locked", "not-a-boolean"],
+  ["a template hidden by a list", (d) => { node(d, "frame").visible = []; }, "artboards[0].children[1].visible", "not-a-boolean"],
+  ["a layer named by a number", (d) => { node(d, "k1").name = 5; }, "artboards[0].children[0].children[1].name", "not-a-string"],
+  ["a photo named by a table", (d) => { photo(d).name = NO_WORD; }, "artboards[0].children[0].name", "not-a-string"],
   ["a template of the user's whose layers are no list", (d) => { Object.assign(d.components[BAR], { format: "frame-user@1", def: { layers: { 0: { type: "text", tokenSource: { content: "{weather}" } } } } }); }, `components["${BAR}"].def.layers`, "not-a-list"],
   ["a template of the user's with nothing for a layer", (d) => { Object.assign(d.components[BAR], { format: "frame-user@1", def: { layers: [null] } }); }, `components["${BAR}"].def.layers[0]`, "not-an-object"],
   ["deleted elements that are no list", (d) => { node(d, "frame").hidden = { lens: true }; }, "artboards[0].children[1].hidden", "not-a-list"],
@@ -337,6 +344,7 @@ test("sound: what looks like one of those and is not", () => {
     ["a picture of next to no size", (d) => { board(d).children.push(createImageLayer({ id: "x", source: { kind: "source", sid: "s1" }, width: 1e-300, place: place() })); }],
     ["a pin of a template of the user's that is left out", (d) => { Object.assign(d.components[BAR], { format: "frame-user@1", def: { layers: [{ type: "text", pin: { h: null } }, { type: "text", pin: null, sizeS: null }] } }); }],
     ["a crop wider than its picture, turned: on a 3:2 picture it fits", (d) => { Object.assign(node(d, "k1").geometry, { angle: 30, crop: { cx: 0.5, cy: 0.5, w: 1.1, h: 0.1 } }); }],
+    ["hidden, locked and named, and none of it said", (d) => { Object.assign(node(d, "sig"), { visible: false, locked: true, name: "Mine" }); Object.assign(node(d, "frame"), { visible: false, name: "" }); Object.assign(node(d, "t1"), { visible: null, locked: null, name: null }); delete node(d, "k1").visible; delete node(d, "k1").locked; delete node(d, "k1").name; }],
   ];
   for (const [what, change] of SOUND) assert.deepEqual(validateDoc(changed(change)), [], what);
 });

@@ -1,0 +1,182 @@
+// A row of the layers panel: what it says of its layer, and what its parts do.
+
+import { describe, expect, it, vi } from "vitest";
+import { elementsOf, hookHost } from "../../../testing/hookHost";
+import InlineEdit from "../../InlineEdit";
+import LayerRow from "./LayerRow";
+
+vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/hookHost")).hooks }));
+
+const t = (key, options) => (options?.name ? `${key} ${options.name}` : key);
+const NO_MARKS = { lut: false, depth: false, z: null };
+const row = (fields) => ({
+  id: "a", kind: "text", type: "text", icon: "text", parentId: "photo", depth: 2, name: null, label: "Tokyo",
+  visible: true, locked: false, draggable: true, hasChildren: false, expanded: false, marks: NO_MARKS, ...fields,
+});
+const ARTBOARD = row({ id: "artboard", kind: "artboard", type: null, icon: "artboard", parentId: null, depth: 0, label: "Artboard", draggable: false, hasChildren: true, expanded: true });
+const PHOTO = row({ id: "photo", kind: "image", type: "image", icon: "photo", parentId: "artboard", depth: 1, label: "Photo", draggable: false, hasChildren: true, expanded: true });
+const INSTANCE = row({ id: "frame", kind: "instance", type: "instance", icon: "frame", parentId: "artboard", depth: 1, label: "Frame · Bar", hasChildren: true });
+const ELEMENT = row({ id: "frame/model", kind: "element", parentId: "frame", draggable: false, label: "EOS R5" });
+
+const shown = (props) => hookHost(LayerRow, { t, ...props }).tree;
+// A row's button as it is drawn (it is a component of its own, which is not rendered here).
+const button = (tree, testId) => {
+  const element = elementsOf(tree).find((el) => el.props.testId === testId);
+  return element && element.type(element.props);
+};
+const click = () => ({ stopPropagation: vi.fn() });
+
+describe("a row", () => {
+  it("is a tree item of its level, selected or not, and the tree's one Tab stop only where it is told", () => {
+    const tree = shown({ row: row(), selected: true });
+    expect(tree.props).toMatchObject({
+      role: "treeitem", "aria-level": 3, "aria-selected": true, tabIndex: -1,
+      "data-layer-row": "a", "data-layer-id": "a", "data-layer-kind": "text", "data-layer-depth": 2, "data-layer-parent": "photo",
+    });
+    expect(tree.props["aria-expanded"]).toBeUndefined();
+    expect(shown({ row: row(), focusable: true }).props.tabIndex).toBe(0);
+    expect(shown({ row: ARTBOARD }).props).toMatchObject({ "aria-level": 1, "aria-expanded": true, "data-testid": "artboard-row" });
+    expect(shown({ row: ARTBOARD }).props["data-layer-parent"]).toBeUndefined();
+  });
+
+  it("can be dragged where the tree says: what is attached, the instance; not an element, the photo or the artboard", () => {
+    expect([row(), INSTANCE, ELEMENT, PHOTO, ARTBOARD].map((r) => shown({ row: r }).props.draggable)).toEqual([true, true, false, false, false]);
+  });
+
+  it("dragged, gives up the focus its press gave it", () => {
+    const blur = vi.fn();
+    shown({ row: row() }).props.onDragEnd({ currentTarget: { blur } });
+    expect(blur).toHaveBeenCalledTimes(1);
+  });
+
+  it("of the artboard and the photo has no buttons, which are neither hidden nor locked; the artboard's says its size", () => {
+    for (const r of [ARTBOARD, PHOTO]) {
+      const tree = shown({ row: r, size: "6000 × 4000" });
+      expect([button(tree, "layer-visibility"), button(tree, "layer-lock")]).toEqual([undefined, undefined]);
+    }
+    expect(elementsOf(shown({ row: ARTBOARD, size: "6000 × 4000" })).some((el) => el.props.children === "6000 × 4000")).toBe(true);
+    expect(button(shown({ row: row() }), "layer-visibility")).toBeDefined();
+    expect(button(shown({ row: ELEMENT }), "layer-lock")).toBeDefined();
+  });
+
+  // A toggle (Lightbox.jsx too): its name stays, pressed says whether it is on, and only
+  // the tooltip says what a click does.
+  it("has its two buttons always there, named for what they turn on, pressed as it is hidden and locked, and out of the Tab order", () => {
+    const plain = shown({ row: row() });
+    expect(button(plain, "layer-visibility").props).toMatchObject({ "aria-pressed": false, tabIndex: -1, "aria-label": "layers.hide Tokyo", title: "layers.hide Tokyo" });
+    expect(button(plain, "layer-lock").props).toMatchObject({ "aria-pressed": false, tabIndex: -1, "aria-label": "layers.lock Tokyo", title: "layers.lock Tokyo" });
+    const hidden = shown({ row: row({ visible: false, locked: true }) });
+    expect(button(hidden, "layer-visibility").props).toMatchObject({ "aria-pressed": true, "aria-label": "layers.hide Tokyo", title: "layers.show Tokyo" });
+    expect(button(hidden, "layer-lock").props).toMatchObject({ "aria-pressed": true, "aria-label": "layers.lock Tokyo", title: "layers.unlock Tokyo" });
+  });
+
+  // Locked with its template (layerTree's lockedBy): a click would lock it on its own.
+  it("in a template that is locked shows it locked, its lock not to be pressed", () => {
+    const onLock = vi.fn();
+    const tree = shown({ row: { ...ELEMENT, lockedBy: "frame" }, locked: true, onLock });
+    expect(button(tree, "layer-lock").props).toMatchObject({ "aria-pressed": true, "aria-disabled": true });
+    expect(button(tree, "layer-visibility").props["aria-disabled"]).toBeUndefined();
+    button(tree, "layer-lock").props.onClick(click());
+    expect(onLock).not.toHaveBeenCalled();
+    button(shown({ row: ELEMENT, onLock }), "layer-lock").props.onClick(click());
+    expect(onLock).toHaveBeenCalledTimes(1);
+  });
+
+  it("a button does what it is for and does not select the row", () => {
+    const onShow = vi.fn();
+    const onLock = vi.fn();
+    const tree = shown({ row: row(), onShow, onLock });
+    const event = click();
+    button(tree, "layer-visibility").props.onClick(event);
+    button(tree, "layer-lock").props.onClick(click());
+    expect([onShow.mock.calls.length, onLock.mock.calls.length, event.stopPropagation.mock.calls.length]).toEqual([1, 1, 1]);
+  });
+
+  it("in the Split tool is locked, and its buttons can't be pressed", () => {
+    const onShow = vi.fn();
+    const tree = shown({ row: row(), locked: true, frozen: true, onShow });
+    expect(button(tree, "layer-lock").props).toMatchObject({ "aria-pressed": true, "aria-disabled": true });
+    expect(button(tree, "layer-visibility").props["aria-disabled"]).toBe(true);
+    button(tree, "layer-visibility").props.onClick(click());
+    expect(onShow).not.toHaveBeenCalled();
+  });
+
+  it("of an instance has an arrow that opens and closes it, and selects nothing", () => {
+    const onToggleOpen = vi.fn();
+    const arrow = (tree) => elementsOf(tree).find((el) => el.type === "button" && el.props["aria-label"]?.startsWith("layers.") && !el.props["data-testid"]);
+    const tree = shown({ row: INSTANCE, onToggleOpen });
+    expect(tree.props["aria-expanded"]).toBe(false);
+    expect(arrow(tree).props["aria-label"]).toBe("layers.expandRow");
+    const event = click();
+    arrow(tree).props.onClick(event);
+    expect([onToggleOpen.mock.calls.length, event.stopPropagation.mock.calls.length]).toEqual([1, 1]);
+    expect(arrow(shown({ row: { ...INSTANCE, expanded: true } })).props["aria-label"]).toBe("layers.collapseRow");
+    for (const r of [ARTBOARD, PHOTO, row(), ELEMENT]) expect(arrow(shown({ row: r }))).toBeUndefined();
+  });
+
+  it("selects with the click it was given, and says when the pointer is over it", () => {
+    const onSelect = vi.fn();
+    const onHover = vi.fn();
+    const tree = shown({ row: row(), onSelect, onHover });
+    const event = { metaKey: true };
+    tree.props.onClick(event);
+    tree.props.onPointerEnter();
+    tree.props.onPointerLeave();
+    expect(onSelect).toHaveBeenCalledWith(event);
+    expect(onHover.mock.calls).toEqual([[true], [false]]);
+  });
+
+  it("marks the photo's LUT and depth, and how deep what is attached goes", () => {
+    const words = (tree) => elementsOf(tree).map((el) => el.props.title).filter(Boolean);
+    expect(words(shown({ row: { ...PHOTO, marks: { lut: true, depth: true, z: null } } }))).toEqual(expect.arrayContaining(["layers.marks.lut", "layers.marks.depth"]));
+    const z = elementsOf(shown({ row: row({ marks: { ...NO_MARKS, z: 0.4 } }) })).find((el) => el.props.title === "layers.marks.z");
+    expect(z.props.children).toEqual([40, "%"]);
+  });
+
+  it("is named in place: a double click begins it, the field says the name it has and, empty, the one it would have", () => {
+    const onBeginRename = vi.fn();
+    shown({ row: row(), onBeginRename }).props.onDoubleClick();
+    expect(onBeginRename).toHaveBeenCalledTimes(1);
+    const [onRename, onCancelRename] = [vi.fn(), vi.fn()];
+    const tree = shown({ row: row({ name: "Title", label: "Title", auto: "Tokyo" }), renaming: true, onRename, onCancelRename });
+    const field = elementsOf(tree).find((el) => el.type === InlineEdit);
+    expect(field.props).toMatchObject({ initial: "Title", placeholder: "Tokyo", allowEmpty: true, onConfirm: onRename, onCancel: onCancelRename });
+    expect(elementsOf(tree).some((el) => el.props.children === "Title")).toBe(false);
+    // Being named, it is not dragged, and a click in the field is the field's.
+    expect(tree.props.draggable).toBe(false);
+    const box = elementsOf(tree).find((el) => el.props.children === field);
+    for (const name of ["onClick", "onDoubleClick", "onContextMenu"]) {
+      const event = click();
+      box.props[name](event);
+      expect(event.stopPropagation).toHaveBeenCalledTimes(1);
+    }
+    shown({ row: row(), renaming: true, onBeginRename }).props.onDoubleClick();
+    expect(onBeginRename).toHaveBeenCalledTimes(1);
+  });
+
+  it("in the Split tool is neither named nor dragged", () => {
+    const onBeginRename = vi.fn();
+    const tree = shown({ row: row(), frozen: true, onBeginRename });
+    tree.props.onDoubleClick();
+    expect([onBeginRename.mock.calls.length, tree.props.draggable]).toEqual([0, false]);
+  });
+
+  it("a right click opens its menu, not the page's", () => {
+    const onMenu = vi.fn();
+    const event = { preventDefault: vi.fn(), clientX: 4, clientY: 5 };
+    shown({ row: row(), onMenu }).props.onContextMenu(event);
+    expect([event.preventDefault.mock.calls.length, onMenu.mock.calls]).toEqual([1, [[event]]]);
+  });
+
+  it("draws the line where a row dragged over it goes, above or below it", () => {
+    const line = (tree) => elementsOf(tree).find((el) => el.props["data-layer-drop-line"]);
+    expect(line(shown({ row: row() }))).toBeUndefined();
+    expect(line(shown({ row: row(), dropLine: "above" })).props.className).toContain("-top-px");
+    expect(line(shown({ row: row(), dropLine: "below" })).props).toMatchObject({ "data-layer-drop-line": "below" });
+    const handlers = { onDragStart: vi.fn(), onDragOver: vi.fn(), onDragLeave: vi.fn(), onDrop: vi.fn(), onDragEnd: vi.fn() };
+    const tree = shown({ row: row(), ...handlers });
+    for (const name of ["onDragStart", "onDragOver", "onDragLeave", "onDrop"]) expect(tree.props[name]).toBe(handlers[name]);
+    tree.props.onDragEnd({ currentTarget: { blur: vi.fn() } });
+    expect(handlers.onDragEnd).toHaveBeenCalledTimes(1);
+  });
+});

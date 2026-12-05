@@ -103,6 +103,15 @@ export function instanceNeeds(node, component, { driver, sids }, env) {
   return needs;
 }
 
+/** The keys of a template's elements, deleted ones too: a built-in one's scrim is one. */
+export function elementKeys(component) {
+  if (component?.format === BUILTIN_FRAME_FORMAT) {
+    return [...(component.def.canvas?.scrim ? ["scrim"] : []), ...elementsOf(component.def).map(({ key }) => key)];
+  }
+  if (component?.format === USER_FRAME_FORMAT) return layersOf(component.def).map((_, i) => `l${i}`);
+  return [];
+}
+
 /**
  * The keys of an instance's elements that are a camera's logo as it has them (an element
  * can be given another picture), whether or not the photo's camera has one, and whether

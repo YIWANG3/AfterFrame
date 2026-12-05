@@ -1,0 +1,428 @@
+// The layers panel: its rows, what a click on one selects, which instance is open, the
+// panel collapsed, and where the keyboard's focus goes.
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { deepFreeze } from "../../../../shared/editDocument.mjs";
+import { elementsOf, hookHost } from "../../../testing/hookHost";
+import { componentFromBuiltin } from "../doc/components";
+import { createEditHistory } from "../doc/editHistory";
+import { setLocked, setShown } from "../doc/layerCommands";
+import { EXIF, envOf } from "../doc/testing/todaysFrame";
+import { BASE_STATE } from "../state/editorStateModel";
+import { createDefaultLayer, createStickerLayer } from "../textState";
+import LayerMenu from "./LayerMenu";
+import LayerRow from "./LayerRow";
+import { togglesSelection } from "../state/useLayerSelection";
+import LayersPanel, { dimmedIds, focusableId, menuStateOf, refocusOf } from "./LayersPanel";
+import { layerTreeOf } from "./layerTree";
+
+// Whether the editor has the keys (ui/layers.js), or something open over it does.
+const keys = vi.hoisted(() => ({ owns: true }));
+
+vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/hookHost")).hooks }));
+vi.mock("react-dom", () => ({ createPortal: (element) => element }));
+vi.mock("../../../ui/useDismiss", () => ({ default: vi.fn() }));
+vi.mock("../../../ui/layers", async (original) => ({ ...(await original()), useOwnsKeys: () => () => keys.owns }));
+vi.mock("../../../shortcuts/store", () => ({
+  useShortcuts: () => 0, shortcutPlatform: () => "darwin", shortcutLabel: (id) => id, formatKeys: (keys) => keys,
+}));
+
+const ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
+const t = (key) => key;
+
+// A photo in a template, a text and a sticker on it: its history.
+function history() {
+  let view = { zoom: 1 };
+  const h = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => ENV });
+  h.setPhoto({ s1: { w: 6000, h: 4000 }, source: { assetId: 1, path: "/a.jpg" } });
+  h.setBaseline(BASE_STATE);
+  h.record(BASE_STATE);
+  h.applyTemplate(componentFromBuiltin({ id: "bar-full" }), { exif: EXIF["Canon R5"] });
+  h.commitLayers([
+    ...h.layers,
+    createDefaultLayer({ id: "a", text: "a", x: 0.5, y: 0.5, fontSize: 40 }),
+    createStickerLayer({ stickerPath: "data:image/png;base64,s", naturalWidth: 9, naturalHeight: 3, sourceLabel: "cat" }, { id: "s", x: 0.3, y: 0.4, scale: 0.1 }),
+  ]);
+  return h;
+}
+
+// Its document, as `change` makes it, and that laid out.
+function edited(change = (doc) => doc) {
+  const h = history();
+  const doc = deepFreeze(change(h.live.doc));
+  return { doc, layout: h.layoutOf(doc) };
+}
+
+// A click on a button the pointer pressed (no element is the keyboard's here).
+const click = (element) => {
+  vi.stubGlobal("Element", class {});
+  try {
+    element.props.onClick({ currentTarget: {} });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+};
+
+// A row of the tree the keyboard is on (keyboardFocused, ui/layers.js), and a key on it.
+class FakeElement {
+  constructor(id) { this.id = id; }
+  matches() { return true; }
+  getAttribute() { return this.id; }
+  hasAttribute() { return false; }
+}
+function pressOnRow(host, id, key) {
+  const target = new FakeElement(id);
+  vi.stubGlobal("Element", FakeElement);
+  vi.stubGlobal("HTMLElement", FakeElement);
+  vi.stubGlobal("document", { activeElement: target });
+  try {
+    const tree = elementsOf(host.tree).find((el) => el.props.role === "tree");
+    const event = { key, target, preventDefault: vi.fn(), stopPropagation: vi.fn() };
+    tree.props.onKeyDown(event);
+    host.render();
+    return event;
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}
+
+function panel(props = {}) {
+  return hookHost(LayersPanel, {
+    shown: true, ...edited(), selectedIds: new Set(), onSelectionChange: vi.fn(), t, size: "6000 × 4500", ...props,
+  });
+}
+const rowsOf = (host) => elementsOf(host.tree).filter((el) => el.type === LayerRow).map((el) => el.props);
+const rowProps = (host, id) => rowsOf(host).find(({ row }) => row.id === id);
+
+describe("the panel", () => {
+  it("lists the document's rows, the template's instance closed, in a tree", () => {
+    const host = panel();
+    const { doc, layout } = edited();
+    expect(rowsOf(host).map(({ row }) => row)).toEqual(layerTreeOf(doc, layout, { t }));
+    expect(rowsOf(host).map(({ row }) => row.id)).toEqual(["artboard", "frame", "photo", "s", "a"]);
+    const tree = elementsOf(host.tree).find((el) => el.props.role === "tree");
+    expect(tree.props).toMatchObject({ "aria-label": "layers.title", "aria-multiselectable": "true" });
+    expect(host.tree.props).toMatchObject({ "data-testid": "layers-panel", "data-editor-wheel-scope": "layers" });
+  });
+
+  it("has one Tab stop: the first selected row shown, else the first", () => {
+    const stops = (host) => rowsOf(host).filter(({ focusable }) => focusable).map(({ row }) => row.id);
+    expect(stops(panel())).toEqual(["artboard"]);
+    expect(stops(panel({ selectedIds: new Set(["a", "s"]) }))).toEqual(["s"]);
+    expect(focusableId([], new Set())).toBeNull();
+  });
+
+  it("puts the export's size on the artboard's row only", () => {
+    expect(rowsOf(panel()).map(({ size }) => size)).toEqual(["6000 × 4500", null, null, null, null]);
+  });
+
+  it("selects the row clicked; ⇧, ⌘ or Ctrl adds it or takes it away", () => {
+    const onSelectionChange = vi.fn();
+    const host = panel({ selectedIds: new Set(["a"]), onSelectionChange });
+    rowProps(host, "s").onSelect({});
+    expect(onSelectionChange).toHaveBeenLastCalledWith(new Set(["s"]));
+    for (const mod of ["shiftKey", "metaKey", "ctrlKey"]) {
+      expect(togglesSelection({ [mod]: true })).toBe(true);
+      rowProps(host, "s").onSelect({ [mod]: true });
+      const toggle = onSelectionChange.mock.lastCall[0];
+      expect(toggle(new Set(["a"]))).toEqual(new Set(["a", "s"]));
+      expect(toggle(new Set(["a", "s"]))).toEqual(new Set(["a"]));
+    }
+    expect(togglesSelection({ altKey: true })).toBe(false);
+  });
+
+  it("opens an instance whose element is selected on the canvas, once: closed again, it stays closed", () => {
+    const host = panel();
+    expect(rowsOf(host).some(({ row }) => row.kind === "element")).toBe(false);
+    const selected = new Set(["frame/model"]);
+    host.render({ selectedIds: selected });
+    host.render();
+    const elements = rowsOf(host).filter(({ row }) => row.kind === "element");
+    expect(elements.map(({ row }) => row.id)).toContain("frame/model");
+    expect(rowProps(host, "frame/model")).toMatchObject({ selected: true, focusable: true });
+    rowProps(host, "frame").onToggleOpen();
+    host.render();
+    expect(rowsOf(host).some(({ row }) => row.kind === "element")).toBe(false);
+    host.render({ layout: { ...host.props.layout } });
+    expect(rowsOf(host).some(({ row }) => row.kind === "element")).toBe(false);
+    // Selected anew, it opens again.
+    host.render({ selectedIds: new Set(["frame/model"]) });
+    expect(rowsOf(host).some(({ row }) => row.kind === "element")).toBe(true);
+  });
+
+  it("dims a hidden row, and what is in one", () => {
+    const host = panel({ ...edited((doc) => setShown(doc, ["frame", "s"], false)), selectedIds: new Set(["frame/model"]) });
+    host.render();
+    const dim = rowsOf(host).filter(({ dimmed }) => dimmed).map(({ row }) => row.id);
+    expect(dim).toEqual(expect.arrayContaining(["frame", "frame/model", "s"]));
+    expect(dim).not.toContain("a");
+    expect(dimmedIds([])).toEqual(new Set());
+  });
+
+  it("in the Split tool shows every row locked, its buttons not to be pressed", () => {
+    const rows = rowsOf(panel({ frozen: true }));
+    expect(rows.every(({ locked, frozen }) => locked && frozen)).toBe(true);
+    expect(rowsOf(panel()).some(({ locked }) => locked)).toBe(false);
+  });
+
+  it("shows what is in a template that is locked locked too", () => {
+    const host = panel({ ...edited((doc) => setLocked(doc, ["frame"], true)), selectedIds: new Set(["frame/model"]) });
+    host.render();
+    const elements = rowsOf(host).filter(({ row }) => row.kind === "element");
+    expect(elements.length).toBeGreaterThan(0);
+    expect(elements.every(({ locked, row }) => locked && row.lockedBy === "frame")).toBe(true);
+    expect(rowsOf(host).filter(({ locked }) => locked).map(({ row }) => row.id)).toEqual(["frame", ...elements.map(({ row }) => row.id)]);
+  });
+
+  it("says which row the pointer is over, and passes on what its buttons and its own are for", () => {
+    const [onHover, onShow, onLock, onCollapse] = [vi.fn(), vi.fn(), vi.fn(), vi.fn()];
+    const host = panel({ onHover, onShow, onLock, onCollapse });
+    rowProps(host, "s").onHover(true);
+    rowProps(host, "s").onShow();
+    rowProps(host, "a").onLock();
+    click(elementsOf(host.tree).find((el) => el.props["data-testid"] === "layers-panel-collapse"));
+    expect([onHover.mock.calls, onShow.mock.calls, onLock.mock.calls, onCollapse.mock.calls.length]).toEqual([[["s", true]], [["s"]], [["a"]], 1]);
+  });
+
+  it("collapsed, is only the button that opens it, in the same corner: no rows", () => {
+    const onOpen = vi.fn();
+    const host = panel({ shown: false, onOpen });
+    expect(rowsOf(host)).toEqual([]);
+    expect(host.tree.props).toMatchObject({ "data-testid": "layers-panel-open", "aria-label": "layers.expand" });
+    expect(host.tree.props.style).toEqual({ left: 8, top: 8 });
+    // A button's corners, not the card's.
+    expect(host.tree.props.className).toContain("!rounded-md");
+    click(host.tree);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("has no rows before the photo's edit has begun", () => {
+    expect(rowsOf(panel({ doc: null }))).toEqual([]);
+  });
+});
+
+// A row's box on the screen, 30 px high from `top`, for a drag over it.
+const dragEvent = (clientY, top = 100) => ({
+  clientY, preventDefault: vi.fn(), dataTransfer: { setData: vi.fn() }, currentTarget: { getBoundingClientRect: () => ({ top, height: 30 }) },
+});
+
+describe("naming a row", () => {
+  it("a double click names it; the name typed is the row's, and it is a row again", () => {
+    const onRename = vi.fn();
+    const host = panel({ onRename });
+    rowProps(host, "a").onBeginRename();
+    host.render();
+    expect(rowsOf(host).filter(({ renaming }) => renaming).map(({ row }) => row.id)).toEqual(["a"]);
+    rowProps(host, "a").onRename("Title");
+    host.render();
+    expect(onRename.mock.calls).toEqual([["a", "Title"]]);
+    expect(rowsOf(host).some(({ renaming }) => renaming)).toBe(false);
+    rowProps(host, "a").onBeginRename();
+    host.render();
+    rowProps(host, "a").onCancelRename();
+    host.render();
+    expect([onRename.mock.calls.length, rowsOf(host).some(({ renaming }) => renaming)]).toEqual([1, false]);
+  });
+
+  it("not the artboard, an element of a template, nor any row in the Split tool", () => {
+    const host = panel({ selectedIds: new Set(["frame/model"]) });
+    host.render();
+    for (const id of ["artboard", "frame/model"]) rowProps(host, id).onBeginRename();
+    host.render();
+    expect(rowsOf(host).some(({ renaming }) => renaming)).toBe(false);
+    host.render({ frozen: true });
+    rowProps(host, "a").onBeginRename();
+    host.render();
+    expect(rowsOf(host).some(({ renaming }) => renaming)).toBe(false);
+  });
+
+  it("Return on a row the keyboard is on names it", () => {
+    const host = panel();
+    const event = pressOnRow(host, "s", "F2");
+    expect(rowsOf(host).filter(({ renaming }) => renaming).map(({ row }) => row.id)).toEqual(["s"]);
+    expect(event.preventDefault).toHaveBeenCalled();
+  });
+});
+
+describe("the keys on a row", () => {
+  afterEach(() => {
+    keys.owns = true;
+  });
+
+  it("are the tree's: ↓ goes to the next row, and selects it", () => {
+    const onSelectionChange = vi.fn();
+    const event = pressOnRow(panel({ onSelectionChange }), "s", "ArrowDown");
+    expect(onSelectionChange.mock.calls).toEqual([[new Set(["a"])]]);
+    expect(event.preventDefault).toHaveBeenCalled();
+  });
+
+  // Its menu, opened from the keys, takes no focus: it is still on the row.
+  it("are not, while something is open over the editor: the row's menu", () => {
+    keys.owns = false;
+    const onSelectionChange = vi.fn();
+    const host = panel({ onSelectionChange });
+    for (const key of ["ArrowDown", "ArrowUp", "F2", "Enter"]) {
+      const event = pressOnRow(host, "s", key);
+      expect(event.preventDefault).not.toHaveBeenCalled();
+    }
+    expect(onSelectionChange).not.toHaveBeenCalled();
+    expect(rowsOf(host).some(({ renaming }) => renaming)).toBe(false);
+  });
+});
+
+describe("where the keyboard's focus goes", () => {
+  const rows = ["artboard", "frame", "photo", "s", "a"].map((id) => ({ id }));
+  const on = (id) => {
+    const at = rows.findIndex((row) => row.id === id);
+    return { id, below: rows.slice(at + 1).map((row) => row.id), above: rows.slice(0, at).reverse().map((row) => row.id) };
+  };
+  const without = (...ids) => rows.filter(({ id }) => !ids.includes(id));
+
+  it("back to a row a key moved, where it was lost", () => {
+    expect(refocusOf(rows, on("s"), true)).toEqual({ id: "s", select: false });
+    expect(refocusOf(rows, on("s"), false)).toBeNull();
+    expect(refocusOf(rows, null, true)).toBeNull();
+  });
+
+  it("from a row deleted to the next one still there, else the one above it, and selects it", () => {
+    expect(refocusOf(without("s"), on("s"), true)).toEqual({ id: "a", select: true });
+    expect(refocusOf(without("s", "a"), on("s"), true)).toEqual({ id: "photo", select: true });
+    expect(refocusOf(without("a"), on("a"), true)).toEqual({ id: "s", select: true });
+    expect(refocusOf(without("frame", "s"), on("frame"), true)).toEqual({ id: "photo", select: true });
+    expect(refocusOf([], on("a"), true)).toBeNull();
+  });
+});
+
+describe("a row dragged", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  function dragged(id, over, clientY) {
+    vi.stubGlobal("window", { addEventListener: vi.fn(), removeEventListener: vi.fn() });
+    const onOrder = vi.fn();
+    const host = panel({ onOrder });
+    rowProps(host, id).onDragStart(dragEvent(0));
+    const event = dragEvent(clientY);
+    rowProps(host, over).onDragOver(event);
+    host.render();
+    return { host, onOrder, event };
+  }
+
+  it("over the upper half of a sibling, goes above it: the line is there, and the drop is the parent's new order", () => {
+    const { host, onOrder, event } = dragged("a", "s", 105);
+    expect(event.preventDefault).toHaveBeenCalled();
+    expect(rowsOf(host).filter(({ dropLine }) => dropLine).map(({ row, dropLine }) => [row.id, dropLine])).toEqual([["s", "above"]]);
+    rowProps(host, "s").onDrop(dragEvent(105));
+    host.render();
+    expect(onOrder.mock.calls).toEqual([["photo", ["s", "a"]]]);
+    expect(rowsOf(host).some(({ dropLine }) => dropLine)).toBe(false);
+  });
+
+  it("where it can't go, or where it would stay, has no line and is not dropped", () => {
+    for (const [id, over, y] of [["a", "frame", 105], ["frame", "photo", 125], ["a", "s", 125]]) {
+      const { host, onOrder, event } = dragged(id, over, y);
+      expect([event.preventDefault.mock.calls.length, rowsOf(host).some(({ dropLine }) => dropLine)]).toEqual([0, false]);
+      rowProps(host, over).onDrop(dragEvent(y));
+      expect(onOrder).not.toHaveBeenCalled();
+    }
+  });
+
+  it("an instance dragged under the photo can't go; above the photo is where it is", () => {
+    const { onOrder, host } = dragged("frame", "photo", 125);
+    rowProps(host, "photo").onDrop(dragEvent(125));
+    expect(onOrder).not.toHaveBeenCalled();
+  });
+
+  it("a drag that is not of a row is not the panel's", () => {
+    const host = panel();
+    const event = dragEvent(105);
+    rowProps(host, "s").onDragOver(event);
+    rowProps(host, "s").onDrop(event);
+    expect(event.preventDefault).not.toHaveBeenCalled();
+  });
+});
+
+describe("the menu on a row", () => {
+  const menuOf = (host) => elementsOf(host.tree).find((el) => el.type === LayerMenu);
+  const rightClick = (x = 40, y = 50) => ({ clientX: x, clientY: y, currentTarget: { getBoundingClientRect: () => ({ left: 0, bottom: 0 }) } });
+
+  it("on a row not selected, selects it and is for it alone; on a selected one, for what is selected", () => {
+    const [onAction, onSelectionChange] = [vi.fn(), vi.fn()];
+    const host = panel({ onAction, onSelectionChange, selectedIds: new Set(["a", "s"]), canPaste: () => true });
+    rowProps(host, "frame").onMenu(rightClick());
+    host.render();
+    expect(onSelectionChange).toHaveBeenLastCalledWith(new Set(["frame"]));
+    expect(menuOf(host).props).toMatchObject({ x: 40, y: 50 });
+    menuOf(host).props.onAction("toggleVisible");
+    expect(onAction).toHaveBeenLastCalledWith("toggleVisible", ["frame"]);
+    rowProps(host, "a").onMenu(rightClick());
+    host.render();
+    menuOf(host).props.onAction("delete");
+    expect(onAction).toHaveBeenLastCalledWith("delete", ["s", "a"]);
+    expect(menuOf(host).props.state.can.paste).toBe(true);
+    menuOf(host).props.onClose();
+    host.render();
+    expect(menuOf(host)).toBeUndefined();
+  });
+
+  it("Rename names the row it is on", () => {
+    const host = panel({ onAction: vi.fn() });
+    rowProps(host, "s").onMenu(rightClick());
+    host.render();
+    menuOf(host).props.onAction("rename");
+    host.render();
+    expect(rowsOf(host).filter(({ renaming }) => renaming).map(({ row }) => row.id)).toEqual(["s"]);
+  });
+
+  it("from the keys, is by the row", () => {
+    const host = panel({ onAction: vi.fn() });
+    rowProps(host, "s").onMenu({ clientX: 0, clientY: 0, currentTarget: { getBoundingClientRect: () => ({ left: 10, bottom: 90 }) } });
+    host.render();
+    expect(menuOf(host).props).toMatchObject({ x: 34, y: 90 });
+  });
+
+  it("is none in the Split tool", () => {
+    const host = panel({ onAction: vi.fn(), frozen: true });
+    rowProps(host, "s").onMenu(rightClick());
+    host.render();
+    expect(menuOf(host)).toBeUndefined();
+  });
+
+  it("says what can be done to these rows", () => {
+    const { doc } = edited();
+    const canCopy = (ids) => ids.includes("a");
+    expect(menuStateOf(doc, ["a"], "a", false, canCopy)).toEqual({
+      hides: true, locks: true, can: { rename: true, forward: true, backward: false, copy: true, paste: false, delete: true },
+    });
+    const locked = setLocked(setShown(doc, ["s"], false), ["s"], true);
+    expect(menuStateOf(locked, ["s"], "s", true)).toMatchObject({ hides: false, locks: false, can: { forward: false, backward: true, copy: false, paste: true } });
+    expect(menuStateOf(doc, ["photo"], "photo", false, canCopy)).toEqual({
+      hides: null, locks: null, can: { rename: true, forward: false, backward: false, copy: false, paste: false, delete: false },
+    });
+    expect(menuStateOf(doc, ["artboard"], "artboard").can).toMatchObject({ rename: false, delete: false });
+    expect(menuStateOf(doc, ["frame/model"], "frame/model").can).toMatchObject({ rename: false, delete: true });
+    expect(menuStateOf(doc, ["frame"], "frame").can).toMatchObject({ rename: true, delete: true });
+  });
+
+  // One rule, the history's (editHistory.copiesOf): what a Copy would copy nothing of is
+  // not offered.
+  it("offers Copy where the edit's history copies something: not of an element hidden, nor of the template", () => {
+    const h = history();
+    const canCopy = (ids) => h.copiesOf(ids).length > 0;
+    const copies = (ids) => menuStateOf(h.live.doc, ids, ids[0], false, canCopy).can.copy;
+    expect([copies(["a"]), copies(["s"]), copies(["frame/model"]), copies(["frame"]), copies(["photo", "artboard"])]).toEqual([true, true, true, false, false]);
+    h.command((doc) => setShown(doc, ["frame/model"], false));
+    expect([copies(["frame/model"]), copies(["frame/model", "a"])]).toEqual([false, true]);
+    // Shown again, in a template that is hidden.
+    h.command((doc) => setShown(doc, ["frame/model"], true));
+    expect(copies(["frame/model"])).toBe(true);
+    h.command((doc) => setShown(doc, ["frame"], false));
+    expect(copies(["frame/model"])).toBe(false);
+  });
+
+  it("passes on to the menu whether these can be copied", () => {
+    const canCopy = vi.fn(() => true);
+    const host = panel({ onAction: vi.fn(), canCopy });
+    rowProps(host, "s").onMenu(rightClick());
+    host.render();
+    expect([menuOf(host).props.state.can.copy, canCopy.mock.lastCall]).toEqual([true, [["s"]]]);
+  });
+});

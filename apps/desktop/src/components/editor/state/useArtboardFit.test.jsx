@@ -54,13 +54,13 @@ async function rest() {
   }
 }
 
-function Editor({ source, kind }) {
+function Editor({ source, kind, inset = 0 }) {
   const view = useEditorView();
   const edits = useEditDocument(view);
   const { editorState, editorStateRef, apply, mapHistory } = edits;
   const { quarterTurns } = editorState;
   const transformedPreview = useMemo(() => source && turnedSize({ quarterTurns }, source), [source, quarterTurns]);
-  const viewport = useEditorViewport({ open: true, transformedPreview, editorState, kind, cropZoom: view.cropView.zoom });
+  const viewport = useEditorViewport({ open: true, transformedPreview, editorState, kind, cropZoom: view.cropView.zoom, inset });
   const { viewportSize, placement, outputView } = viewport;
   const carried = useCarriedCrop({ previewSource: source, editorStateRef, apply, mapHistory });
   useArtboardFit({
@@ -73,7 +73,7 @@ function Editor({ source, kind }) {
   editor = { ...view, ...edits, ...viewport, carried };
   return <div ref={viewport.viewportRef} />;
 }
-const show = (source = EMBEDDED, kind = "artboard") => root.render(<Editor source={source} kind={kind} />);
+const show = (source = EMBEDDED, kind = "artboard", inset = 0) => root.render(<Editor source={source} kind={kind} inset={inset} />);
 const fitted = (state, source, viewportSize) => {
   const transformedPreview = turnedSize(state, source);
   const placement = getBasePlacement(viewportSize, transformedPreview);
@@ -110,6 +110,25 @@ describe("the artboard's view", () => {
       // next: in the same task.
       expect([...new Set(commits.map((commit) => commit.turn))]).toHaveLength(1);
     }
+  });
+
+  it("of the layers panel opened or closed is fitted as for a window made another size", async () => {
+    await open("artboard");
+    editor.setArtboardView({ scale: 3, x: 9, y: 9 });
+    await rest();
+    for (const inset of [264, 0]) {
+      commits.length = 0;
+      show(EMBEDDED, "artboard", inset);
+      await rest();
+      expect(editor.viewportSize).toEqual({ ...LARGE, left: inset });
+      expect(commits.at(-1).rect).toEqual(fitted(CROPPED, EMBEDDED, { ...LARGE, left: inset }));
+      expect([...new Set(commits.map((commit) => commit.turn))]).toHaveLength(1);
+    }
+    // Open, it is right of the panel: as wide as a window 264 px narrower, as far right.
+    const narrower = fitted(CROPPED, EMBEDDED, { ...LARGE, width: LARGE.width - 264 });
+    const opened = fitted(CROPPED, EMBEDDED, { ...LARGE, left: 264 });
+    expect(opened.width).toBeCloseTo(narrower.width, 9);
+    expect(opened.x - narrower.x).toBeCloseTo(264, 9);
   });
 
   it("of another tool is fitted in the commit that shows it", async () => {

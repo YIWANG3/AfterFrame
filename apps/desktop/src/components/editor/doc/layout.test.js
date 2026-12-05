@@ -13,7 +13,7 @@ import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../t
 import { docFromAgentRecipe } from "./agentRecipe";
 import { componentFromBuiltin, componentFromUserTemplate, componentId } from "./components";
 import { withColors } from "./frameColors";
-import { layoutKey, needsResources, resolveArtboard, resolveInstance } from "./layout";
+import { cameraOf, layoutKey, needsResources, resolveArtboard, resolveInstance } from "./layout";
 import { docFromLegacy } from "./legacy";
 import { legacyFromAttached } from "./legacyLayers";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
@@ -303,11 +303,17 @@ describe("the artboard", () => {
     expect(layout.boxes.frame.quad[0]).toEqual([near(PAD.left), near(PAD.top)]);
     expect(sizeOfBox(layout.boxes.frame)).toEqual([near(camera.width), near(camera.height)]);
 
-    // Not when the camera is not shown.
+    // The camera that is drawn, as settled.
+    expect(cameraOf(layout)).toBe(spec);
+
+    // Not when the camera is not shown: nothing is drawn around the photo, and what is
+    // laid out of it is there for when it is shown again.
     const bare = nearRect({ w: 1.5 + PAD.left + PAD.right, h: 1 + PAD.top + PAD.bottom });
     const hidden = resolveArtboard(docOf({ visible: false }), env);
     expect(hidden.size).toEqual(bare);
     expect(hidden.bands).toEqual(hidden.pad);
+    expect([hidden.camera, cameraOf(hidden)]).toEqual([null, null]);
+    expect(hidden.mockups.frame.spec.id).toBe("canon-eos-r5");
 
     // Nor does it matter how deep in groups it is, if they are shown.
     const inGroups = (...groups) => {
@@ -329,6 +335,7 @@ describe("the artboard", () => {
       expect(resolveArtboard(doc, env).size).toEqual(bare);
       expect(resolveArtboard(doc, { ...env, ...rendition }).pxPerR).toBe(4000);
       expect(resolveArtboard(doc, env).mockups.frame.spec.id).toBe("canon-eos-r5");
+      expect(cameraOf(resolveArtboard(doc, env))).toBe(null);
     }
   });
 

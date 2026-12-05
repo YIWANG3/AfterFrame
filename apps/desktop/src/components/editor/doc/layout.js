@@ -27,9 +27,10 @@ const NO_MARGINS = Object.freeze({ top: 0, right: 0, bottom: 0, left: 0 });
 /** Is this background made from the photo? */
 export const isSampledFill = (fill) => fill?.kind === "derived";
 
-/** The camera's spec (canvas.mockup), as a layout has it settled; null without one. A
- *  frame is one instance, and the camera is its. */
-export const cameraOf = (layout) => Object.values(layout.mockups)[0]?.spec ?? null;
+/** The camera's spec (canvas.mockup) that is drawn, as a layout has it settled; null
+ *  without one, or where its instance is hidden. A frame is one instance, and the camera
+ *  is its. */
+export const cameraOf = (layout) => layout.camera ?? null;
 
 /**
  * @param {object} doc  as normalizeDoc gives it, and validateDoc has nothing against.
@@ -56,7 +57,8 @@ export const cameraOf = (layout) => Object.values(layout.mockups)[0]?.spec ?? nu
  *   logos: { [nodeId]: { src, natural, height } | null } of the stored logos of a camera that are on the artboard: what
  *     this photo's camera has, null where it has none and there is nothing. `src` is undefined until it is loaded: it is
  *     as it is stored until then, and has no entry where the photo's EXIF or the logos are not at hand
- *   mockups: { [instanceId]: mockupLayout on the artboard, and its settled `spec` }
+ *   mockups: { [instanceId]: mockupLayout on the artboard, and its settled `spec` }, shown or not
+ *   camera: the settled spec of the one that is drawn: of the first instance that is shown, or null
  *   driver, photo: the driver's id, and its { sid, box, toS1n, unit }: its content, M(artboard → S1n), and its width (S1) in R; null on a fixed artboard
  *   sids: { [imageId]: sid }, derivedFill: is the artboard's background made from the photo
  *   R3, pxPerR: px of the driver's photo to the R, and of the export; null when the rendition is not known
@@ -76,7 +78,7 @@ export function resolveArtboard(doc, env) {
 function fixed({ size: { aspect } }) {
   const known = typeof aspect === "string" ? aspectRatioOf(aspect) : aspect?.w / aspect?.h;
   const ratio = known > 0 ? known : 1;
-  return { size: { w: Math.max(1, ratio), h: Math.max(1, 1 / ratio) }, pad: NO_MARGINS, bands: NO_MARGINS, mockups: {}, photo: null };
+  return { size: { w: Math.max(1, ratio), h: Math.max(1, 1 / ratio) }, pad: NO_MARGINS, bands: NO_MARGINS, mockups: {}, camera: null, photo: null };
 }
 
 // The artboard is the photo, or the camera around it, and the margins.
@@ -97,6 +99,7 @@ function hug(board, context) {
     mockups: Object.fromEntries(Object.entries(mockups).map(([id, { spec, asset }]) => [
       id, { spec, ...mockupLayout(asset, spec, { x: box.x, y: box.y, width: box.w, height: box.h }) },
     ])),
+    camera: Object.entries(mockups).find(([id]) => context.isShown(id))?.[1].spec ?? null,
     photo: { sid: context.ids.sids[driver.id] ?? null, box, toS1n: frames.M("A", "S1n"), unit: frames.unit.attached / Math.min(s3.w, s3.h) },
   };
 }
@@ -140,10 +143,25 @@ function cameraAround(mockups, context) {
 
 function scaleOf(board, { size, mockups }, context) {
   const native = nativeSize(board, mockups, context);
-  const { mode, px, k } = board.export.scale;
-  if (mode === "width") return { R3: native.R3, pxPerR: px / size.w };
-  if (mode === "long-edge") return { R3: native.R3, pxPerR: px / Math.max(size.w, size.h) };
-  return { R3: native.R3, pxPerR: native.pxPerR && native.pxPerR * (mode === "factor" ? k : 1) };
+  return { R3: native.R3, pxPerR: exportPxPerR(board.export.scale, size, native.pxPerR) };
+}
+
+/** The export's px to the R by its scale ({ mode, px, k }), of an artboard `size` (in R):
+ *  a width or a long edge in px, else of the photo's own px to the R (`native`, null where
+ *  it is not known), times k. The artboard row's size goes by it too (layers/exportSize). */
+export function exportPxPerR({ mode, px, k }, size, native) {
+  if (mode === "width") return px / size.w;
+  if (mode === "long-edge") return px / Math.max(size.w, size.h);
+  return native && native * (mode === "factor" ? k : 1);
+}
+
+/** The photo as it is cropped and turned, of its pixels `s1` (the rendition edited): R3,
+ *  the px of its short side there; `saved`, its size saved at 1×; and pxPerR, the px to
+ *  the R that is, without a camera. */
+export function photoScale(geometry, s1) {
+  const frames = makeFrames(geometry, { s1 });
+  const saved = rasterize(frames, 1).size;
+  return { R3: Math.min(frames.s3.w, frames.s3.h), saved, pxPerR: Math.min(saved.w, saved.h) };
 }
 
 // The photo's own size, which a camera's picture may not be blown up to.
@@ -151,11 +169,10 @@ function nativeSize(board, mockups, context) {
   const driver = context.isFixed ? null : context.find(board.driver);
   const rendition = driver && context.env.renditions?.[context.ids.sids[driver.id]];
   if (!rendition) return { R3: null, pxPerR: null };
-  const frames = makeFrames(driver.geometry, { s1: rendition });
-  const saved = rasterize(frames, 1).size;
+  const { R3, saved, pxPerR } = photoScale(driver.geometry, rendition);
   const spec = cameraAround(mockups, context)?.spec;
   const limit = spec ? mockupOutputScale(mockupById(spec.id), spec, saved.w, saved.h) : 1;
-  return { R3: Math.min(frames.s3.w, frames.s3.h), pxPerR: Math.min(saved.w, saved.h) * limit };
+  return { R3, pxPerR: pxPerR * limit };
 }
 
 // ── The nodes ────────────────────────────────────────────────────────────────

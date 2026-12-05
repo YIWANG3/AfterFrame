@@ -77,7 +77,7 @@ export function useViewportWheel({
     function onWheel(event) {
       if (
         event.target instanceof Element &&
-        event.target.closest("[data-editor-wheel-scope='panel'], [data-editor-wheel-scope='toolbar']")
+        event.target.closest("[data-editor-wheel-scope='panel'], [data-editor-wheel-scope='toolbar'], [data-editor-wheel-scope='layers']")
       ) {
         return;
       }

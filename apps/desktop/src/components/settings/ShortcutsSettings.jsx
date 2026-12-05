@@ -176,11 +176,13 @@ function ActionRow({ action, recording, onStartRecording, onRecorded, onCancelRe
 
 function FixedRow({ entry }) {
   const { t } = useTranslation("settings");
+  // A name may say what Shift does: ⇧ on a Mac, as the key caps beside it.
+  const shift = shortcutPlatform() === "darwin" ? "⇧" : "Shift";
   return (
     <div className="flex min-h-[28px] items-center justify-between gap-4 border-b border-border/50 py-2 last:border-b-0" data-shortcut-fixed={entry.id}>
-      <div className="min-w-0 flex-1 text-[12px] text-muted">{t(`shortcuts.fixed.${entry.id.slice("fixed.".length)}`)}</div>
+      <div className="min-w-0 flex-1 text-[12px] text-muted">{t(`shortcuts.fixed.${entry.id.slice("fixed.".length)}`, { shift })}</div>
       <div className="flex shrink-0 items-center gap-2.5" title={t("shortcuts.locked")}>
-        {entry.keys.map((binding) => <KeyCaps key={binding} binding={binding} muted />)}
+        {(entry.shown ?? entry.keys).map((binding) => <KeyCaps key={binding} binding={binding} muted />)}
         <span className="inline-flex h-6 w-6 items-center justify-center text-muted2/70"><Lock className="h-3 w-3" /></span>
       </div>
     </div>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createOverlayLayer } from "./textState";
-import { isOverlayLayer, layerLabel, moveLayerBy } from "./layerStack";
+import { isOverlayLayer, moveLayerBy } from "./layerStack";
 import { layersFromDisplay, layersToDisplay } from "./imageMath";
 
 describe("overlay layers", () => {
@@ -10,7 +10,6 @@ describe("overlay layers", () => {
 
     expect(first.id).not.toBe(second.id);
     expect(isOverlayLayer(first)).toBe(true);
-    expect(layerLabel(first)).toBe("Overlay");
     expect(moveLayerBy([first, second], first.id, 1).map((layer) => layer.id))
       .toEqual([second.id, first.id]);
   });

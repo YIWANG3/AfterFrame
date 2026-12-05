@@ -18,16 +18,16 @@ vi.mock("../render/personalLogos", async (original) => ({
 }));
 
 import { affine } from "../../../../shared/editGeometry.mjs";
-import { photoOf } from "../doc/commands";
-import { placedOf, setHidden } from "../doc/frameCommands";
-import { builtin, openBoard, ownLogo } from "../doc/testing/boardEdit";
+import { photoOf, setNodeFields } from "../doc/commands";
+import { patchOverride, placedOf, setHidden } from "../doc/frameCommands";
+import { builtin, framed, openBoard, ownLogo, ownText } from "../doc/testing/boardEdit";
 import { measure } from "../doc/testing/todaysFrame";
 import { FRAME_FONTS } from "../frameTemplates";
 import { outputGeometry } from "../frameUserTemplates";
 import { placeLogo, placeText } from "../logoPlacement";
 import { createDefaultLayer } from "../textState";
 import { createTurns } from "./useTurns";
-import { useFramePlacement } from "./useFramePlacement";
+import { occupiedOn, useFramePlacement } from "./useFramePlacement";
 
 const BASE = { width: 3000, height: 2000 }; // the photo as it is seen, half its 6000 × 4000
 const CROP = { x: 0.5, y: 0, width: 0.5, height: 1 }; // 1500×2000 of it
@@ -171,6 +171,33 @@ function cameraLogo() {
   };
   return asked;
 }
+
+// What a logo or a text put in the frame goes clear of: what is drawn on the artboard.
+describe("what is in the way", () => {
+  const SHORT = 1000;
+  const boxOf = (layout, id) => {
+    const { x, y, w, h } = affine.bbox(layout.boxes[id].quad);
+    return { x: x * SHORT, y: y * SHORT, w: w * SHORT, h: h * SHORT };
+  };
+  const inTheWay = (doc, edit) => occupiedOn({ short: SHORT }, { doc, layout: edit.board.layoutOf(doc), layers: [], measure });
+  const boxesOf = (doc, edit, ids) => ids.map((id) => boxOf(edit.board.layoutOf(doc), id));
+
+  it("is the template's elements and the user's own there, but not what is hidden", () => {
+    const edit = framed("bar-id").add(ownText());
+    const { doc } = edit;
+    const elements = edit.board.layoutOf(doc).resolved.frame.filter(({ type }) => type !== "shape").map(({ id }) => id);
+    expect(elements.length).toBeGreaterThan(1);
+    expect(inTheWay(doc, edit)).toEqual(boxesOf(doc, edit, [...elements, "mine"]));
+    const [first, ...others] = elements;
+    const cases = [
+      [setNodeFields(doc, "mine", { visible: false }), elements],
+      [patchOverride(doc, first.slice("frame/".length), { visible: false }), [...others, "mine"]],
+      [setNodeFields(doc, "frame", { visible: false }), ["mine"]],
+      [patchOverride(doc, first.slice("frame/".length), { locked: true }), [...elements, "mine"]],
+    ];
+    for (const [hidden, shown] of cases) expect(inTheWay(hidden, edit)).toEqual(boxesOf(hidden, edit, shown));
+  });
+});
 
 describe("what is put in the frame", () => {
   // The artboard as the hook works it out: 1500 × 2000 px of the photo as it is seen.

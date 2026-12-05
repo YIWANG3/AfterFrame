@@ -4,7 +4,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { hookHost } from "../../../testing/hookHost";
 import { getNormalizedCrop, layersFromDisplay, layersToDisplay } from "../imageMath";
-import { applyPreset, createDefaultLayer, createStickerLayer, PRESETS } from "../textState";
+import { applyPreset, createDefaultLayer, createOverlayLayer, createStickerLayer, PRESETS } from "../textState";
+import { useLayerSelection } from "./useLayerSelection";
 import { useTextTool } from "./useTextTool";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/hookHost")).hooks }));
@@ -37,13 +38,14 @@ const commit = (change, given) => {
   layers = change(layers);
   layersRef.current = layers;
   options = given;
-  host.render({ layers });
+  host.render();
 };
 const shown = (layer) => basis.current.toDisplay([layer])[0];
-// The history's clipboard, of a photo nothing is done to.
+// The history's clipboard, of a photo nothing is done to (editHistory.copyNodes: the ids of
+// the layers panel's rows).
 let copied;
-const copyLayers = (ids) => {
-  const chosen = layers.filter(({ id }) => ids.has(id));
+const copyNodes = (ids) => {
+  const chosen = layers.filter(({ id }) => ids.includes(id));
   if (chosen.length) copied = chosen;
 };
 const getCopiedLayers = () => copied;
@@ -57,8 +59,14 @@ beforeEach(() => {
   layersRef.current = layers;
   basis = { current: null };
   show(null);
-  host = hookHost(useTextTool, { layers, layersRef, commit, copyLayers, getCopiedLayers, getCopiedOnBoard, displayBasisRef: basis });
+  host = hookHost(useTool, { layersRef, commit, copyNodes, getCopiedLayers, getCopiedOnBoard, displayBasisRef: basis });
 });
+
+// The tool with the selection the editor gives it.
+function useTool(props) {
+  const selection = useLayerSelection({});
+  return { ...selection, ...useTextTool({ ...props, ...selection }) };
+}
 
 function add(text = "Hello") {
   const { id, count } = host.tree.addTextLayer(text);
@@ -213,15 +221,47 @@ describe("a pasted text", () => {
     expect(layers).toEqual([]);
   });
 
-  it("is one of a text: of a sticker that is selected too there is no copy", () => {
+  // What is selected is the layers panel's rows, of every kind (docs/edit-document.md 8.2).
+  it("is of the kind of what was copied: a sticker is a sticker, a wash a wash", () => {
     const text = add();
-    const sticker = createStickerLayer({ stickerPath: "/l/cat.png", naturalWidth: 9, naturalHeight: 6 }, { id: "s" });
-    commit((now) => [...now, sticker]);
-    host.tree.selectLayers([text.id, "s"]);
+    const sticker = createStickerLayer({ stickerPath: "/l/cat.png", naturalWidth: 9, naturalHeight: 6, sourceLabel: "cat" }, { id: "s", x: 0.3, y: 0.4, scale: 0.2 });
+    const wash = createOverlayLayer({ id: "w", edge: "bottom", coverage: 0.4, color: "#123456", opacity: 70 });
+    commit((now) => [...now, sticker, wash]);
+    host.tree.selectLayers([text.id, "s", "w"]);
     host.render();
     host.tree.copySelection();
     paste();
-    expect(layers.map(({ type }) => type)).toEqual(["text", "sticker", "text"]);
+    expect(layers.map(({ type }) => type)).toEqual(["text", "sticker", "overlay", "text", "sticker", "overlay"]);
+    const [ofText, ofSticker, ofWash] = layers.slice(-3);
+    expect(ofText).toMatchObject({ x: 0.52, y: 0.52, text: "Hello" });
+    expect(ofSticker.id).toMatch(/^sticker-/);
+    expect(ofSticker).toMatchObject({ stickerPath: "/l/cat.png", naturalWidth: 9, naturalHeight: 6, sourceLabel: "cat", scale: 0.2 });
+    expect([ofSticker.x, ofSticker.y]).toEqual([expect.closeTo(0.32, 9), expect.closeTo(0.42, 9)]);
+    expect(["text", "fontSize", "fontFamily"].filter((field) => field in ofSticker)).toEqual([]);
+    // A wash has no place: it is where the one copied is, over the photo from its edge.
+    expect(ofWash.id).toMatch(/^overlay-/);
+    expect({ ...ofWash, id: "w" }).toEqual(wash);
+    host.render();
+    expect(host.tree.selectedIds).toEqual(new Set([ofText.id, ofSticker.id, ofWash.id]));
+  });
+
+  it("of a wash alone is one more of it", () => {
+    commit(() => [createOverlayLayer({ id: "w", edge: "top", coverage: 0.3 })]);
+    host.tree.selectLayers(["w"]);
+    host.render();
+    host.tree.copySelection();
+    expect(paste()).toEqual({ ...layers[0], id: expect.stringMatching(/^overlay-/) });
+    expect(layers).toHaveLength(2);
+  });
+
+  it("is pasted with nothing selected too, where what was copied was", () => {
+    copy(add());
+    host.tree.selectLayers([]);
+    const pasted = paste();
+    expect(pasted).toMatchObject({ x: 0.52, y: 0.52 });
+    expect(options).toEqual({ onBoard: [] });
+    host.render();
+    expect(host.tree.selectedIds).toEqual(new Set([pasted.id]));
   });
 
   // What was copied can be on another place of the photo by now (editHistory.js).
@@ -273,10 +313,7 @@ it("goes on from the layers there are, rendered or not", () => {
   tool.addTextLayer("c");
   tool.pasteClipboard();
   expect(texts()).toEqual(["a", "b", "c", "a"]);
-  tool.deleteSelection(); // the first
   tool.moveLayer(b.id, 1);
   tool.addTextLayer("d");
-  expect(texts()).toEqual(["c", "b", "a", "d"]);
-  tool.deleteLayer(b.id);
-  expect(texts()).toEqual(["c", "a", "d"]);
+  expect(texts()).toEqual(["a", "c", "b", "a", "d"]);
 });

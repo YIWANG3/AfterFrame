@@ -17,8 +17,8 @@ import { scaledSizes } from "../layerSizeFields";
 import { bgEquals, cloneState, cropEquals, lutEquals, padEquals, photoStyleEquals } from "../state/editorStateModel";
 import { createBoardLayers, near } from "./boardTransition";
 import {
-  addAttached, boardOf, featherOf, patchBoard, patchFeather, patchPhoto, photoOf, removeNode, reorderChildren, sameItems,
-  setGeometry, setNodeFields,
+  addAttached, boardOf, featherOf, patchBoard, patchFeather, patchPhoto, photoOf, putBack, removeNode, reorderChildren,
+  sameItems, setGeometry, setNodeFields,
 } from "./commands";
 import { withColors } from "./frameColors";
 import { frameOf, placedOf, withCameraPad } from "./frameCommands";
@@ -190,7 +190,7 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
   const arraysFor = memoizedBy();
 
   /** The v1 layers, in the order they are drawn: what the template has on the photo,
-   *  what is attached to it, what is on the artboard. */
+   *  what is attached to it, what is on the artboard. What is hidden is in none. */
   function layers(doc) {
     const { geometry, children } = photoOf(doc);
     const basis = basisOf(geometry);
@@ -198,7 +198,8 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
     const memo = arraysFor([children, ofBoard], () => ({ key: null, array: [] }));
     if (memo.key !== basis.key) {
       memo.key = basis.key;
-      memo.array = sameItems(memo.array, [...ofBoard.onPhoto, ...children.map((node) => layerOf(node, basis)), ...ofBoard.onBoard]);
+      const attached = children.filter((node) => node.visible).map((node) => layerOf(node, basis));
+      memo.array = sameItems(memo.array, [...ofBoard.onPhoto, ...attached, ...ofBoard.onBoard]);
     }
     return memo.array;
   }
@@ -295,12 +296,16 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
   /** The v1 layers are `given`. A layer stays where it is, on the photo or on the
    *  artboard, but where a move takes it to the other side (boardTransition.parentsOf). A
    *  new one is attached to the photo, but those of `onBoard` (their ids), which are put on
-   *  the artboard as the user's own. */
+   *  the artboard as the user's own. What is hidden was not read (layers): it is neither
+   *  changed nor taken away, and a layer by its id, of an array read before it was hidden,
+   *  is none. */
   function writeLayers(doc, given, head = null, { onBoard = [] } = {}) {
     const photo = photoOf(doc);
     const basis = basisOf(photo.geometry);
     const toBoard = new Set(onBoard);
-    const moves = board.parentsOf(doc, given, head, (node) => layerOf(node, basis));
+    const hidden = idsOf(photo.children.filter((node) => !node.visible));
+    const shown = hidden.length ? given.filter(({ id }) => !hidden.includes(id)) : given;
+    const moves = board.parentsOf(doc, shown, head, (node) => layerOf(node, basis));
     const goes = (id, to) => moves.get(id) === to;
     const isBoards = (layer) => (moves.has(layer.id) ? goes(layer.id, "board") : board.owns(doc, layer, head, toBoard));
     const live = new Map(photo.children.map((node) => [node.id, node]));
@@ -310,10 +315,11 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
     // which the head need not have yet (a depth set just before is no step until nothing
     // more comes); on the artboard nothing is behind the subject.
     const deep = (layer) => ({ ...layer, zPosition: fromPhoto.get(layer.id) ?? before.get(layer.id)?.occlusion?.z ?? 1 });
-    const offBoard = given.filter((layer) => !isBoards(layer)).map((layer) => (goes(layer.id, "photo") ? deep(layer) : layer));
-    // An id of the artboard's, or that a template's elements have, is none of these.
+    const offBoard = shown.filter((layer) => !isBoards(layer)).map((layer) => (goes(layer.id, "photo") ? deep(layer) : layer));
+    // An id of the artboard's, or that a template's elements have, is none of these, and
+    // a new one is not named as what is hidden is.
     const reserved = idsOf(placedOf(doc)).filter((id) => !goes(id, "photo"));
-    const attached = withOwnIds(offBoard, [photo.id, FRAME_ID, ...reserved], `${FRAME_ID}/`);
+    const attached = withOwnIds(offBoard, [photo.id, FRAME_ID, ...reserved], `${FRAME_ID}/`, hidden);
     const ids = idsOf(attached);
 
     let out = doc;
@@ -322,7 +328,7 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
       else fromPhoto.set(id, live.get(id).occlusion?.z ?? 1);
     }
     const kept = new Set(ids);
-    for (const id of live.keys()) if (!kept.has(id)) out = removeNode(out, id);
+    for (const id of live.keys()) if (!kept.has(id) && !hidden.includes(id)) out = removeNode(out, id);
     for (const layer of attached) {
       const node = live.get(layer.id);
       const was = node && layerOf(node, basis);
@@ -331,15 +337,17 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
       // What has been to the artboard and back is the head's to the last digits, and as
       // drawn.
       const travels = goes(layer.id, "photo") || (!!node && travelled.has(node));
-      // The head's, of a layer taken out and put back too.
-      if (own && own !== node && (travels ? nearAsDrawn : valueEquals)(layerOf(own, basis), layer)) {
+      // The head's, of a layer taken out and put back too; not one the head has hidden.
+      if (own && own !== node && own.visible && (travels ? nearAsDrawn : valueEquals)(layerOf(own, basis), layer)) {
         out = putNode(out, own);
         continue;
       }
       // A copy, as tools hand over the layers they leave alone.
       if (was && valueEquals(was, layer)) continue;
       const { fields, whole } = node ? changesOf(was, layer, basis) : { whole: attachedFromLegacy(layer, basis.frames, { blobs }) };
-      out = whole ? putNode(out, whole) : setNodeFields(out, layer.id, fields);
+      // A lock is none of a v1 layer's fields: what comes off the artboard keeps its own.
+      const locked = !node && goes(layer.id, "photo") && placedOf(doc).some(({ id, locked: own }) => id === layer.id && own === true);
+      out = whole ? putNode(out, locked ? { ...whole, locked: true } : whole) : setNodeFields(out, layer.id, fields);
       const now = photoOf(out).children.find(({ id }) => id === layer.id);
       if (travels) travelled.add(now);
       // The same node, of what it has no place for, or of a number that is a last bit away
@@ -348,13 +356,19 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
     }
     // What came back onto the photo is again where the head has it among the others.
     const back = [...moves.keys()].filter((id) => goes(id, "photo") && before.has(id));
-    out = reorderChildren(out, photo.id, inPlaceOf(ids, back, [...before.keys()]));
-    const onTheBoard = given.filter(isBoards).map((layer) => (goes(layer.id, "board") ? { ...layer, zPosition: 1 } : layer));
+    const order = inPlaceOf(ids, back, [...before.keys()]);
+    // What is hidden is above what it was above where the head has it, or here.
+    out = reorderChildren(out, photo.id, hidden.length ? putBack(order, hidden, [...before.keys(), ...live.keys()]) : order);
+    const onTheBoard = shown.filter(isBoards).map((layer) => (goes(layer.id, "board") ? { ...layer, zPosition: 1 } : layer));
     const offPhoto = new Set([...moves.keys()].filter((id) => goes(id, "board")));
-    out = board.write(out, onTheBoard, head, { offPhoto });
+    // And what goes onto it keeps the lock it had on the photo.
+    const locked = new Set([...offPhoto].filter((id) => live.get(id)?.locked === true));
+    out = board.write(out, onTheBoard, head, { offPhoto, locked });
     // The depth mask comes and goes with the layers behind the subject.
     return out === doc ? doc : patchFeather(out, featherOf(out));
   }
 
-  return { layers, read, sizeBasis, state, writeLayers, writeState, writeGeometry, layoutOf: board.layoutOf };
+  return {
+    layers, read, sizeBasis, state, writeLayers, writeState, writeGeometry, layoutOf: board.layoutOf, placedLayer: board.placedLayer,
+  };
 }

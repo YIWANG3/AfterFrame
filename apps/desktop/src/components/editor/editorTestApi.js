@@ -22,6 +22,7 @@ import { isUserTemplate } from "./frameUserTemplates";
 import { getSourceDimensions } from "./render/canvasHelpers";
 import { previewContentRect } from "./render/renderContent";
 import { getBasePlacement, getStageBounds } from "./imageMath";
+import { layerTreeOf } from "./layers/layerTree";
 import { editOf, screenCrop } from "./state/cropGestures";
 import { resolveSplitOutputDir } from "./state/useSplitExport";
 import { lastEncode } from "./render/encodeCanvas";
@@ -93,23 +94,25 @@ function seenArtboard(artboard) {
 // ── What is on the artboard ──────────────────────────────────────────────────
 
 /**
- * What is drawn on the artboard of `doc` as `layout` (the history's) has it, in the order
- * it is drawn: a template's elements (`kind` "element", `element` its key), then what
- * the user put there ("own"). `box`: where it is, in fractions of the artboard, of its
- * box as it is turned. A logo the camera has none of is not drawn, and not here.
+ * What is on the artboard of `doc` as `layout` (the history's) has it, in the order it is
+ * drawn: a template's elements (`kind` "element", `element` its key), then what the user
+ * put there ("own"). Hidden ones too (`shown` false: the node, its template's instance or
+ * the element's override is), as the layers panel lists them. `box`: where it is, in
+ * fractions of the artboard, of its box as it is turned; null for what is not drawn. A
+ * logo the camera has none of is not drawn, and not here: that is the layout's doing.
  */
 export function artboardLayersOf(doc, layout) {
-  const entry = (kind, id, element) => {
+  const entry = (kind, id, element, shown) => {
     const { x, y, w, h } = affine.bbox(layout.boxes[id].quad);
     const { w: W, h: H } = layout.size;
-    return { id, kind, element, box: { x: x / W, y: y / H, w: w / W, h: h / H } };
+    return { id, kind, element, shown, box: shown ? { x: x / W, y: y / H, w: w / W, h: h / H } : null };
   };
   return boardOf(doc).children.flatMap((node) => {
-    if (!node.visible) return [];
     if (node.type === "instance") {
-      return (layout.resolved[node.id] ?? []).filter(({ id }) => layout.boxes[id]).map(({ id, element }) => entry("element", id, element));
+      return (layout.resolved[node.id] ?? []).filter(({ id }) => layout.boxes[id])
+        .map(({ id, element, visible }) => entry("element", id, element, !!node.visible && visible !== false));
     }
-    return isLayer(node) && layout.logos[node.id] !== null && layout.boxes[node.id] ? [entry("own", node.id, null)] : [];
+    return isLayer(node) && layout.logos[node.id] !== null && layout.boxes[node.id] ? [entry("own", node.id, null, !!node.visible)] : [];
   });
 }
 
@@ -402,7 +405,11 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
         outputContentRect: h.screenOutputView?.contentRect || null,
         viewTransform: h.viewTransform, // as it is shown
         placement: h.placement,
-        stageBounds: getStageBounds(h.viewportSize),
+        // `left`: where the stage begins, right of the layers panel while it is open.
+        stageBounds: { ...getStageBounds(h.viewportSize), left: h.viewportSize.left ?? 0 },
+        // The layers panel: `open` as it is remembered (editor.layersPanel), `shown` as it
+        // is, collapsed in a window too narrow for it unless its button opened it there.
+        layersPanel: { ...h.layersPanel },
       };
     },
     // The document of the edit as it is now (shared/editDocument.mjs), a copy of it.
@@ -442,8 +449,30 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
       return tpl ? h.applyFramePreset(tpl) : undefined;
     },
     deleteLayer: (id) => h.deleteLayer(id),
+    // In the v1 array (the Text tool's order of old).
     moveLayer: (id, dir) => h.moveLayer(id, dir),
+    // Any of the rows of the layers panel (getLayerTree's ids).
     selectLayers: (ids) => h.selectLayers(ids),
+    // The layers panel's commands (doc/layerCommands.js), each a step, none where nothing
+    // changes. `fields`: { visible, locked, name }, each left as it is where undefined; the
+    // photo and the artboard are neither hidden nor locked.
+    setLayerFields: (ids, fields) => h.setLayerFields(ids, fields),
+    // The children of `parentId` (the photo's or the artboard's id) in this order, the
+    // first at the bottom.
+    orderLayers: (parentId, ids) => h.orderLayers(parentId, ids),
+    // Each one place up (1) or down (-1) among its siblings.
+    stepLayers: (ids, by) => h.stepLayers(ids, by),
+    deleteLayers: (ids) => h.deleteLayers(ids),
+    // The layers panel's rows, top to bottom (layers/layerTree.js), every template's
+    // instance open.
+    getLayerTree: () => {
+      const { doc } = h.editRef.current;
+      const expanded = new Set(boardOf(doc).children.filter(({ type }) => type === "instance").map(({ id }) => id));
+      return structuredClone(layerTreeOf(doc, h.layoutRef.current, { expanded, t: h.t }));
+    },
+    // The layers panel opened (true) or collapsed, remembered as its buttons do, and shown
+    // so at once (collapsed all the same in a window too narrow for it).
+    setLayersPanel: (open) => h.setLayersPanel(open),
     undo: () => h.undo(),
     redo: () => h.redo(),
     // A template laid out on a document of the photo (framedLike), in place of the edit's

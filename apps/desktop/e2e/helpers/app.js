@@ -105,6 +105,11 @@ const SEEDED_PEOPLE_CATALOG = path.resolve(__dirname, "..", "fixtures", "people-
  *   (docs/pet-recognition-design.md), the same three ways; "real" =
  *   native/PetEmbedding.mlpackage.
  * @param {object} [opts.env] - extra environment for the app, e.g. { TZ }.
+ * @param {"open"|"collapsed"|null} [opts.layersPanel="collapsed"] - the editor's layers
+ *   panel as the user left it (the editor.layersPanel preference), written once the app
+ *   has mounted. Collapsed, so a spec written before there was one has the stage it was
+ *   written for; null writes nothing (a first run, or a relaunch that must see what was
+ *   remembered). AFTERFRAME_E2E_LAYERS_PANEL=open makes "open" the default.
  * @returns {Promise<{ app: import('playwright').ElectronApplication, window: import('playwright').Page, userDataDir: string }>}
  */
 // Each launch gets its own MCP port: the dev app holds the default 41706, and
@@ -157,7 +162,29 @@ async function collectCoverage(app) {
   }
 }
 
-async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = false, catalogFixture = "default", prepareCatalog, reuseUserDataDir, keepCatalog = false, peopleModel = "none", petModel = "none", env: extraEnv = {} } = {}) {
+// The editor's layers panel, which a launch leaves collapsed unless told otherwise.
+const LAYERS_PANEL_PREF = "afterframe.pref.editor.layersPanel";
+const LAYERS_PANEL_STATES = ["open", "collapsed"];
+const DEFAULT_LAYERS_PANEL = process.env.AFTERFRAME_E2E_LAYERS_PANEL || "collapsed";
+
+// The window CI's runners give the app: their display's work area, which
+// electron/windowChrome.js's sizeFor makes its minimum too.
+const CI_WINDOW = [1024, 684];
+
+// AFTERFRAME_E2E_WINDOW=1024x684: every launch in a window of that size, the
+// smallest the window can be with it, for running locally what CI sees.
+const E2E_WINDOW = (() => {
+  const value = process.env.AFTERFRAME_E2E_WINDOW;
+  if (!value) return null;
+  const match = /^(\d+)x(\d+)$/.exec(value);
+  if (!match) throw new Error(`AFTERFRAME_E2E_WINDOW is <width>x<height>, like 1024x684, not ${value}`);
+  return [Number(match[1]), Number(match[2])];
+})();
+
+async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = false, catalogFixture = "default", prepareCatalog, reuseUserDataDir, keepCatalog = false, peopleModel = "none", petModel = "none", env: extraEnv = {}, layersPanel = DEFAULT_LAYERS_PANEL } = {}) {
+  if (layersPanel !== null && !LAYERS_PANEL_STATES.includes(layersPanel)) {
+    throw new Error(`launchApp: layersPanel is "open", "collapsed" or null, not ${JSON.stringify(layersPanel)}`);
+  }
   // Fresh userData so each run starts from a clean slate
   if (reuseUserDataDir && (!path.basename(reuseUserDataDir).startsWith("afterframe-e2e-")
     || fs.realpathSync(path.dirname(reuseUserDataDir)) !== fs.realpathSync(os.tmpdir()))) {
@@ -240,7 +267,41 @@ async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = fal
   const window = await app.firstWindow();
   captureAppLogs(app, window, testName);
   await waitForAppMounted(window);
+  if (layersPanel !== null) {
+    // Read as the editor opens, so it holds from the first photo on.
+    await window.evaluate(([key, value]) => localStorage.setItem(key, JSON.stringify(value)), [LAYERS_PANEL_PREF, layersPanel]);
+  }
+  if (E2E_WINDOW) await sizeWindow(app, window, E2E_WINDOW);
   return { app, window, userDataDir, catalogDir: workCatalog, mcpPort };
+}
+
+// The app's window at `size` ([width, height]) and no smaller than `minimum`, once
+// the page has been laid out at it.
+async function sizeWindow(app, window, size, minimum = size) {
+  const win = await app.browserWindow(window);
+  const page = await win.evaluate((w, [to, least]) => {
+    w.setMinimumSize(...least);
+    w.setSize(...to);
+    const [width, height] = w.getContentSize();
+    const zoom = w.webContents.getZoomFactor();
+    return [width / zoom, height / zoom];
+  }, [size, minimum]);
+  await window.waitForFunction(
+    ([width, height]) => Math.abs(window.innerWidth - width) <= 1 && Math.abs(window.innerHeight - height) <= 1,
+    page,
+  );
+}
+
+// `check` in the window CI's runners give the app, and the window put back after it.
+async function atCiWindow({ app, window }, check) {
+  const win = await app.browserWindow(window);
+  const was = await win.evaluate((w) => ({ size: w.getSize(), minimum: w.getMinimumSize() }));
+  try {
+    await sizeWindow(app, window, CI_WINDOW);
+    return await check();
+  } finally {
+    await sizeWindow(app, window, was.size, was.minimum);
+  }
 }
 
 // firstWindow() resolves once the BrowserWindow exists, before its page has
@@ -514,6 +575,6 @@ async function showFacet(window, id) {
 
 module.exports = {
   showFacet,
-  launchApp, closeApp, collectCoverage, waitForEditor, openEditorOn, closeEditor, expectSoundDocument, mcpCall, callTool, callToolOk, importAndWait, waitForMcp, lacks, onMacOS14,
+  launchApp, atCiWindow, closeApp, collectCoverage, waitForEditor, openEditorOn, closeEditor, expectSoundDocument, mcpCall, callTool, callToolOk, importAndWait, waitForMcp, lacks, onMacOS14,
   byImagePath, galleryCards, importThroughToolbar, restoreSeededMtimes,
 };

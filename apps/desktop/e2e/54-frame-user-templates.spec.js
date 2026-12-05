@@ -27,17 +27,30 @@ const rendered = async () => {
   return editorState();
 };
 const templates = () => window.evaluate(() => window.mediaWorkspace.listFrameTemplates());
-// The Text tool's line under its list: how many the Frame tool lists.
-const inFrameTool = (count) => `${count} ${count === 1 ? "item" : "items"} in the margin, in the Frame tool`;
-// That line says as many as the document has on the artboard by then: a template's logo
-// can come after its words.
-async function expectFrameCountShown() {
-  const hint = window.locator("[data-frame-layers-hint]");
-  await expect.poll(async () => {
-    const [shown, { layers }] = await Promise.all([hint.textContent(), editorState()]);
-    const counted = inFrameTool(layers.filter((l) => l.fromPreset).length);
-    return shown === counted || `"${shown}", not "${counted}"`;
-  }).toBe(true);
+// The rows of the layers panel, which lists the whole edit: open for the tests that look
+// at them, and collapsed again after, as the rest of the spec has it (one app runs them all).
+const panelRow = (id) => window.locator(`[data-testid="layers-panel"] [data-layer-row="${id}"]`);
+const instanceRow = () => window.locator('[data-testid="layers-panel"] [data-layer-kind="instance"]');
+async function withLayersPanel(run) {
+  await window.evaluate(() => window.__afterframeTest.setLayersPanel(true));
+  try {
+    await run();
+  } finally {
+    // Closed with the editor, it is collapsed as it is remembered.
+    await window.evaluate((key) => {
+      if (window.__afterframeTest.setLayersPanel) window.__afterframeTest.setLayersPanel(false);
+      else localStorage.setItem(key, JSON.stringify("collapsed"));
+    }, "afterframe.pref.editor.layersPanel");
+  }
+}
+// The template's row open, its elements under it.
+async function openInstanceRow() {
+  await expect(instanceRow()).toHaveCount(1);
+  if ((await instanceRow().getAttribute("aria-expanded")) !== "true") {
+    await instanceRow().getByRole("button", { name: "Expand", exact: true }).click();
+  }
+  await expect(instanceRow()).toHaveAttribute("aria-expanded", "true");
+  return instanceRow().getAttribute("data-layer-id");
 }
 
 // A tool, by the tool rail, as the user switches (the backdoor's setTool is only the state).
@@ -106,7 +119,7 @@ test("a preset plus your own text saves as a template that keeps where each part
   await closeEditor(window);
 });
 
-test("the Frame and Text tools each list their own layers; the frame changes, the photo's text stays", async () => {
+test("in the layers panel the photo's text is the photo's and the template's are its own; the frame changes, the photo's text stays", async () => {
   await openFrameToolOn(LANDSCAPE);
   await window.evaluate(() => window.__afterframeTest.setTool("text"));
   await window.evaluate(() => window.__afterframeTest.addTextLayer("On the photo"));
@@ -117,14 +130,16 @@ test("the Frame and Text tools each list their own layers; the frame changes, th
   // Each of its layers knows its place in the template.
   expect((await editorState()).layers.filter((l) => l.fromPreset).map((l) => [l.presetId, l.presetKey]))
     .toEqual(tpl.layers.map((_, i) => [tpl.id, `l${i}`]));
-  // The Text tool points at the frame's items instead of listing them: it lists what is
-  // on the photo, and says how many the Frame tool lists.
+  // The layers panel lists the photo's text under the photo, and the template's under its
+  // row, opened.
   await window.evaluate(() => window.__afterframeTest.setTool("text"));
   const { layers } = await editorState();
   const photoText = layers.find((l) => l.text === "On the photo");
-  await expectFrameCountShown();
-  await expect(window.locator(`[data-layer-row="${photoText.id}"]`)).toBeVisible();
-  await expect(window.locator("[data-layer-row]")).toHaveCount(layers.filter((l) => !l.fromPreset).length);
+  await withLayersPanel(async () => {
+    await expect(panelRow(photoText.id)).toHaveAttribute("data-layer-parent", "photo");
+    const instance = await openInstanceRow();
+    for (const { id } of layers.filter((l) => l.presetId === tpl.id)) await expect(panelRow(id)).toHaveAttribute("data-layer-parent", instance);
+  });
   // Another template, then no frame at all: the photo's text is still there.
   await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-dark"));
   await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toContain("On the photo");
@@ -134,9 +149,9 @@ test("the Frame and Text tools each list their own layers; the frame changes, th
 });
 
 // Either tool edits what is in the frame: in the Text tool a click selects a frame's text
-// as it does one of the photo's. Its row is the Frame tool's. What is selected stays so
-// from one tool to the other, either way.
-test("in the Text tool a click on a frame's text selects it; the Frame tool lists it, and it stays selected", async () => {
+// as it does one of the photo's, and the layers panel opens the template's row to show
+// its own. What is selected stays so from one tool to the other, either way.
+test("in the Text tool a click on a frame's text selects it; its row is shown, and it stays selected", async () => {
   await openFrameToolOn(LANDSCAPE);
   await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
   await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toContain("Canon EOS R6 Mark II");
@@ -147,18 +162,19 @@ test("in the Text tool a click on a frame's text selects it; the Frame tool list
   const model = before.layers.find((l) => l.text === "Canon EOS R6 Mark II");
   expect([model.fromPreset, model.presetKey]).toEqual([true, "model"]);
 
-  await window.locator(`[data-editor-layer-wrapper="${model.id}"]`).locator("div").first().click();
-  await expect.poll(async () => (await editorState()).selectedIds).toEqual([model.id]);
-  // A click is no edit.
-  const after = await editorState();
-  expect([after.historyIndex, after.historyLength]).toEqual([before.historyIndex, before.historyLength]);
-  // The Text tool has no row of it, and says how many the Frame tool lists.
-  await expect(window.locator(`[data-layer-row="${model.id}"]`)).toHaveCount(0);
-  await expectFrameCountShown();
+  await withLayersPanel(async () => {
+    await window.locator(`[data-editor-layer-wrapper="${model.id}"]`).locator("div").first().click();
+    await expect.poll(async () => (await editorState()).selectedIds).toEqual([model.id]);
+    // A click is no edit.
+    const after = await editorState();
+    expect([after.historyIndex, after.historyLength]).toEqual([before.historyIndex, before.historyLength]);
+    await expect(instanceRow()).toHaveAttribute("aria-expanded", "true");
+    await expect(panelRow(model.id)).toBeVisible();
+    await expect(panelRow(model.id)).toHaveAttribute("aria-selected", "true");
+  });
 
-  // In the Frame tool it is listed, and still selected; back in the Text tool, still so.
+  // In the Frame tool it is still selected; back in the Text tool, still so.
   await pickTool("frame");
-  await expect(window.locator(`[data-layer-row="${model.id}"]`)).toBeVisible();
   expect((await editorState()).selectedIds).toEqual([model.id]);
   await pickTool("text");
   expect((await editorState()).selectedIds).toEqual([model.id]);
@@ -189,10 +205,9 @@ test("in the Frame tool a text on the photo is picked and dragged, and an undo p
   await pickTool("text");
   const { id } = await window.evaluate(() => window.__afterframeTest.addTextLayer("On the photo"));
   await expect.poll(async () => (await editorState()).selectedIds).toEqual([id]);
-  // Selected in the Text tool, it still is in the Frame tool, which does not list it.
+  // Selected in the Text tool, it still is in the Frame tool.
   await pickTool("frame");
   expect((await editorState()).selectedIds).toEqual([id]);
-  await expect(window.locator(`[data-layer-row="${id}"]`)).toHaveCount(0);
 
   await window.evaluate(() => window.__afterframeTest.selectLayers([]));
   await expect.poll(async () => (await editorState()).selectedIds).toEqual([]);
@@ -221,9 +236,10 @@ test("in the Frame tool a text on the photo is picked and dragged, and an undo p
   await closeEditor(window);
 });
 
-// The Frame tool's list: a template's rows keep the order it has them in (no grip, not
-// dragged, nothing dropped on them); the user's own are dragged among themselves.
-test("in the Frame list only the user's own rows are dragged, and dropped only among themselves", async () => {
+// In the layers panel a template's elements keep the order it has them in (not dragged,
+// nothing dropped on them); the user's own on the artboard are dragged among themselves,
+// and the template's row among them.
+test("in the layers panel a template's elements are not dragged; the user's own and the template are", async () => {
   await openFrameToolOn(LANDSCAPE);
   await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
   await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toContain("Canon EOS R6 Mark II");
@@ -234,43 +250,53 @@ test("in the Frame list only the user's own rows are dragged, and dropped only a
   }
   const [first, second] = await ownIds();
 
-  const row = (id) => window.locator(`[data-layer-row="${id}"]`);
-  await expect(row("frame/model")).toHaveAttribute("draggable", "false");
-  await expect(row("frame/model").locator("svg").first()).toBeHidden(); // its grip
-  for (const id of [first, second]) {
-    await expect(row(id)).toHaveAttribute("draggable", "true");
-    await expect(row(id).locator("svg").first()).toBeVisible();
-  }
+  await withLayersPanel(async () => {
+    const instance = await openInstanceRow();
+    await expect(panelRow("frame/model")).toHaveAttribute("draggable", "false");
+    for (const id of [first, second, instance]) await expect(panelRow(id)).toHaveAttribute("draggable", "true");
 
-  // HTML5 drag, dispatched by hand as in 41-text-layer-panel: over the lower half of the
-  // target's row, twice, so that the list has seen it before the drop.
-  async function dragRow(source, target) {
-    const box = await row(target).boundingBox();
-    const at = { clientX: box.x + 30, clientY: box.y + box.height - 3 };
-    const dataTransfer = await window.evaluateHandle(() => new DataTransfer());
-    await row(source).dispatchEvent("dragstart", { dataTransfer });
-    for (let i = 0; i < 2; i += 1) {
-      await row(target).dispatchEvent("dragover", { dataTransfer, ...at });
-      await window.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+    // HTML5 drag, dispatched by hand as in 41-text-layer-panel: over the upper or the lower
+    // half of the target's row, twice, so that the panel has seen it before the drop.
+    async function dragRow(source, target, half = "below") {
+      const box = await panelRow(target).boundingBox();
+      const at = { clientX: box.x + 30, clientY: half === "below" ? box.y + box.height - 3 : box.y + 3 };
+      const dataTransfer = await window.evaluateHandle(() => new DataTransfer());
+      await panelRow(source).dispatchEvent("dragstart", { dataTransfer });
+      for (let i = 0; i < 2; i += 1) {
+        await panelRow(target).dispatchEvent("dragover", { dataTransfer, ...at });
+        await window.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+      }
+      await panelRow(target).dispatchEvent("drop", { dataTransfer, ...at });
+      await panelRow(source).dispatchEvent("dragend", { dataTransfer });
     }
-    await row(target).dispatchEvent("drop", { dataTransfer, ...at });
-    await row(source).dispatchEvent("dragend", { dataTransfer });
-  }
-  const before = await rendered();
-  const ids = (s) => s.layers.map((l) => l.id);
-  const ownOrder = (s) => ids(s).filter((id) => id === first || id === second);
-  const templateOrder = (s) => ids(s).filter((id) => id.startsWith("frame/"));
-  const [under, over] = ownOrder(before); // the list shows the one over the other above it
-  // Onto a template's row: nothing.
-  await dragRow(over, "frame/model");
-  const refused = await rendered();
-  expect(ids(refused)).toEqual(ids(before));
-  expect(refused.historyLength).toBe(before.historyLength);
-  // Onto the lower half of the other of the user's own: it goes under that one. The
-  // template's stay in their order.
-  await dragRow(over, under);
-  await expect.poll(async () => ownOrder(await editorState())).toEqual([over, under]);
-  expect(templateOrder(await editorState())).toEqual(templateOrder(before));
+    const before = await rendered();
+    const ids = (s) => s.layers.map((l) => l.id);
+    const ownOrder = (s) => ids(s).filter((id) => id === first || id === second);
+    const templateOrder = (s) => ids(s).filter((id) => id.startsWith("frame/"));
+    const [under, over] = ownOrder(before); // the panel shows the one over the other above it
+    // Onto an element's row: nothing.
+    await dragRow(over, "frame/model");
+    const refused = await rendered();
+    expect(ids(refused)).toEqual(ids(before));
+    expect(refused.historyLength).toBe(before.historyLength);
+    // Onto the lower half of the other of the user's own: it goes under that one. The
+    // template's stay in their order.
+    await dragRow(over, under);
+    await expect.poll(async () => ownOrder(await editorState())).toEqual([over, under]);
+    expect(templateOrder(await editorState())).toEqual(templateOrder(before));
+
+    // The template's row onto the upper half of the top one of the user's own: the
+    // template is drawn over them, its elements in their order.
+    const board = async () => (await window.evaluate(() => window.__afterframeTest.getDocument())).artboards[0].children.map(({ id }) => id);
+    const onBoard = await board();
+    const moved = await rendered();
+    await dragRow(instance, under, "above");
+    await expect.poll(board).toEqual([...onBoard.filter((id) => id !== instance), instance]);
+    const after = await rendered();
+    expect(after.historyIndex).toBe(moved.historyIndex + 1);
+    expect(ownOrder(after)).toEqual([over, under]);
+    expect(templateOrder(after)).toEqual(templateOrder(before));
+  });
   await closeEditor(window);
 });
 

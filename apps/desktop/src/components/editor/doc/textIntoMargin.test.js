@@ -8,11 +8,13 @@ import { makeFrames } from "../../../../shared/editGeometry.mjs";
 import { savedEdit } from "../render/saveArgs";
 import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
-import { photoOf } from "./commands";
+import { photoOf, setNodeFields } from "./commands";
 import { componentFromBuiltin } from "./components";
 import { placedOf } from "./frameCommands";
 import { createEditHistory } from "./editHistory";
+import { renameNode, setLocked } from "./layerCommands";
 import { boardOf as boardBox, centreOnBoard } from "./legacyLayers";
+import { alignBottom } from "../textAlign";
 import { EXIF, envOf, measure } from "./testing/todaysFrame";
 import { userTemplateFromArtboard } from "./userTemplate";
 
@@ -647,5 +649,69 @@ describe("there and back in one drag", () => {
     expect(h.index).toBe(index);
     expect(placedOf(h.live.doc).map(({ id }) => id)).toEqual(order);
     expect(placedIn(h, "t")).toBe(placedOf(doc)[0]);
+  });
+
+  // Hidden, a layer is in none of the drag's arrays: it stays as it is, where it is.
+  it("leaves one the user hid as it is, above what it was above, also when it is let go of in the margin", () => {
+    const h = opened();
+    added(h, text("a"), sticker("s"), text("t"));
+    h.command((doc) => setNodeFields(doc, "s", { visible: false }));
+    const hidden = attachedOf(h, "s");
+    const { index, live: { doc } } = h;
+    const ids = () => photoOf(h.live.doc).children.map(({ id }) => id);
+    expect(h.layers.map(({ id }) => id).filter((id) => !id.startsWith("frame/"))).toEqual(["a", "t"]);
+    for (const y of [0.7, 1.08]) drag(h, "t", { y });
+    expect([whose(h, "t"), attachedOf(h, "s"), ids()]).toEqual(["board", hidden, ["a", "s"]]);
+    for (const y of [0.8, 0.5]) drag(h, "t", { y });
+    h.commitCurrent();
+    expect(h.index).toBe(index);
+    expect(docEquals(h.live.doc, doc)).toBe(true);
+    // Let go of in the margin, and dragged back afterwards.
+    dropped(h, "t", { y: 1.08 });
+    expect([whose(h, "t"), attachedOf(h, "s"), ids()]).toEqual(["board", hidden, ["a", "s"]]);
+    dropped(h, "t", { y: 0.5 });
+    expect([whose(h, "t"), attachedOf(h, "s"), ids()]).toEqual(["photo", hidden, ["a", "s", "t"]]);
+    expect(h.index).toBe(index + 2);
+  });
+});
+
+// A lock is only the canvas's (docs/edit-document.md 8.2): what is written otherwise moves a
+// locked layer, the align bar's Bottom or a place typed, and it goes to the other side as
+// a drag would take it there. Locked it stays: no v1 layer says it is.
+describe("a locked layer a write takes to the other side", () => {
+  const locked = (h, id) => (attachedOf(h, id) ?? placedIn(h, id)).locked;
+
+  it("is locked on the artboard, named as it was; one undo gives it back to the photo as it was there", () => {
+    const h = opened();
+    added(h, text("t"));
+    h.command((doc) => renameNode(setLocked(doc, ["t"], true), "t", "My title"));
+    const before = attachedOf(h, "t");
+    const { index } = h;
+    h.commitLayers(h.layers.map((layer) => (layer.id === "t" ? { ...layer, y: 1 + 3 * HALF } : layer)));
+    expect(whose(h, "t")).toBe("board");
+    expect(placedIn(h, "t")).toMatchObject({ locked: true, name: "My title" });
+    expect(h.index).toBe(index + 1);
+    h.undo();
+    expect(attachedOf(h, "t")).toBe(before);
+  });
+
+  it("lined up by the align bar's Bottom with one in the bottom margin", () => {
+    const h = opened();
+    h.commitLayers([...h.layers, text("own", { y: 1 + 3 * HALF })], { onBoard: ["own"] });
+    added(h, text("t"));
+    h.command((doc) => setLocked(doc, ["t"], true));
+    const aligned = new Map(alignBottom(h.layers.filter(({ id }) => id === "t" || id === "own")).map((layer) => [layer.id, layer]));
+    h.commitLayers(h.layers.map((layer) => (aligned.has(layer.id) ? { ...layer, y: aligned.get(layer.id).y } : layer)));
+    expect([whose(h, "t"), locked(h, "t")]).toEqual(["board", true]);
+  });
+
+  it("and back onto the photo by a place typed, still locked", () => {
+    const h = opened();
+    added(h, text("t"));
+    h.command((doc) => setLocked(doc, ["t"], true));
+    h.commitLayers(h.layers.map((layer) => (layer.id === "t" ? { ...layer, y: 1 + 3 * HALF } : layer)));
+    expect([whose(h, "t"), locked(h, "t")]).toEqual(["board", true]);
+    h.commitLayers(h.layers.map((layer) => (layer.id === "t" ? { ...layer, y: 0.5 } : layer)));
+    expect([whose(h, "t"), locked(h, "t")]).toEqual(["photo", true]);
   });
 });

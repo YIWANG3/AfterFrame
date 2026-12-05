@@ -26,6 +26,18 @@ export function sameItems(before, after) {
   return before.length === after.length && after.every((item, i) => item === before[i]) ? before : after;
 }
 
+/** The ids of `order`, with each of `again` above what it was above in `before` (or at
+ *  the bottom): where a write puts back what it did not read. */
+export function putBack(order, again, before) {
+  let out = order.filter((id) => !again.includes(id));
+  for (const id of again) {
+    const below = before.slice(0, before.indexOf(id)).reverse().find((other) => out.includes(other));
+    const at = out.indexOf(below) + 1;
+    out = [...out.slice(0, at), id, ...out.slice(at)];
+  }
+  return out;
+}
+
 // `object` with the members of `patch`, undefined taking one away.
 function patched(object, patch, same = Object.is) {
   const keys = Object.keys(patch).filter((key) => !same(object[key], patch[key]));

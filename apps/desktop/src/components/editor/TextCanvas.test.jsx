@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../testing/hookHost";
+import SelectionHandles from "./components/SelectionHandles";
 import TextCanvas, { editBoxPlace } from "./TextCanvas";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../testing/hookHost")).hooks }));
@@ -161,5 +162,59 @@ describe("a layer that changes hands", () => {
     expect(wrappers()).toEqual([["w", "w"], ["s", "s"]]);
     canvas.render({ layers: [sticker, { ...words, y: 0.95, zPosition: 1 }] });
     expect(wrappers()).toEqual([["s", "s"], ["w", "w"]]);
+  });
+});
+
+// What the layers panel says of a layer, on the canvas (docs/edit-document.md 8.2, 8.4).
+describe("a layer locked, hovered, or toggled into the selection", () => {
+  const canvasOf = (props) => hookHost(TextCanvas, {
+    tool: "text", layers: [text, sticker], selectedIds: new Set(["t", "s"]), imageRect, onSelectionChange: vi.fn(), onPatch() {}, ...props,
+  });
+  const wrapper = (canvas, id) => elementsOf(canvas.tree).find((el) => el.props["data-editor-layer-wrapper"] === id);
+  const layerEl = (canvas, id) => elementsOf(canvas.tree).find((el) => el.props.layer?.id === id);
+  // A layer's element as it is drawn, and whether it has the handles that resize and turn it.
+  const handles = (element) => elementsOf(hookHost(element.type, element.props).tree).some((el) => el.type === SelectionHandles);
+  const pointer = (mods = {}) => ({ clientX: 10, clientY: 10, stopPropagation: vi.fn(), preventDefault: vi.fn(), ...mods });
+
+  it("locked, lets the pointer through to what is under it, shows no handles and is not dragged", () => {
+    const canvas = canvasOf({ lockedIds: new Set(["t", "s"]) });
+    for (const id of ["t", "s"]) {
+      expect(wrapper(canvas, id).props).toMatchObject({ "data-layer-locked": "true", className: "[&_*]:!pointer-events-none" });
+      expect(handles(layerEl(canvas, id))).toBe(false);
+      layerEl(canvas, id).props.onDragStart(pointer(), "move");
+    }
+    expect(listeners.pointermove).toBeUndefined();
+    const free = canvasOf();
+    expect(wrapper(free, "t").props["data-layer-locked"]).toBeUndefined();
+    expect([handles(layerEl(free, "t")), handles(layerEl(free, "s"))]).toEqual([true, true]);
+  });
+
+  it("⌘ or Ctrl click adds a layer to the selection or takes it away, as ⇧ does; a plain one selects it alone", () => {
+    for (const mod of ["shiftKey", "metaKey", "ctrlKey"]) {
+      const canvas = canvasOf({ selectedIds: new Set(["t"]) });
+      layerEl(canvas, "s").props.onSelect(pointer({ [mod]: true }));
+      layerEl(canvas, "t").props.onSelect(pointer({ [mod]: true }));
+      expect(canvas.props.onSelectionChange.mock.calls).toEqual([[new Set(["t", "s"])], [new Set()]]);
+      // The drag it begins does not take the selection back to the one.
+      layerEl(canvas, "s").props.onDragStart(pointer({ [mod]: true }), "move");
+      expect(canvas.props.onSelectionChange).toHaveBeenCalledTimes(2);
+      listeners.pointerup(pointer());
+    }
+    const canvas = canvasOf({ selectedIds: new Set(["t"]) });
+    layerEl(canvas, "s").props.onSelect(pointer());
+    expect(canvas.props.onSelectionChange.mock.calls).toEqual([[new Set(["s"])]]);
+  });
+
+  it("the pointer over one says so; one hovered, here or on its row, is outlined unless it is selected", () => {
+    const onHover = vi.fn();
+    const canvas = canvasOf({ selectedIds: new Set(["t"]), hoverId: "s", onHover });
+    layerEl(canvas, "t").props.hover.onPointerEnter();
+    layerEl(canvas, "t").props.hover.onPointerLeave();
+    expect(onHover.mock.calls).toEqual([["t", true], ["t", false]]);
+    expect([layerEl(canvas, "s").props.hovered, layerEl(canvas, "t").props.hovered]).toEqual([true, false]);
+    canvas.render({ hoverId: "t" });
+    expect([layerEl(canvas, "s").props.hovered, layerEl(canvas, "t").props.hovered]).toEqual([false, false]);
+    const drawn = hookHost(layerEl(canvas, "s").type, { ...layerEl(canvas, "s").props, hovered: true }).tree;
+    expect(drawn.props.style.outline).toBe("1px solid rgba(210, 160, 90, 0.5)");
   });
 });

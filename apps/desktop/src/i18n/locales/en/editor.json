@@ -79,7 +79,7 @@
   },
   "text": {
     "presets": "Presets",
-    "layers": "Layers",
+    "add": "Add",
     "addOverlayLayer": "Add overlay layer",
     "overlayLayer": "Overlay",
     "overlaySettings": "Overlay fill",
@@ -92,7 +92,6 @@
       "right": "From right"
     },
     "addTextLayer": "Add text layer",
-    "deleteLayer": "Delete layer",
     "content": "Content",
     "enterText": "Enter text…",
     "font": "Font",
@@ -239,6 +238,38 @@
       "exposure": "Exposure",
       "missing": "No camera picture for {{camera}}",
       "unknown": "Camera not recognised"
+    },
+    "templateNames": {
+      "camera-screen": "Camera · Screen",
+      "camera-screen-plain": "Camera · No Text",
+      "camera-screen-stack": "Camera · Stacked",
+      "camera-screen-stack-plain": "Camera · Stacked, No Text",
+      "bar-id": "Bar · Model",
+      "bar-dark": "Bar · Black",
+      "bar-exif": "Bar · Settings",
+      "bar-full": "Bar · Everything",
+      "blur-card": "Blur · Card",
+      "palette-card": "Photo Colors · Card",
+      "blur-story": "Blur · 9:16",
+      "palette-45": "Photo Colors · 4:5",
+      "margin-logo": "Margin · Logo Centered",
+      "margin-gold": "Margin · Gold Logo",
+      "border-stack": "White Border · Centered",
+      "gallery-split": "Gallery · Justified",
+      "margin-tb": "Margin · Top and Bottom",
+      "text-margin": "Margin · Model Only",
+      "mag-cover": "Magazine Cover",
+      "overlay-exif": "Overlay · Centered",
+      "overlay-stack": "Overlay · Bottom Left",
+      "overlay-corners": "Overlay · Corners",
+      "overlay-top": "Overlay · Logo on Top",
+      "overlay-min": "Overlay · Settings Only",
+      "corner-logo": "Overlay · Corner Logo",
+      "dual-stack": "Two Logos · Centered",
+      "dual-bar": "Two Logos · Bar",
+      "vbar-right": "Vertical · Right Bar",
+      "vbar-left": "Vertical · Left Bar",
+      "corner-vert": "Wide Margin · Corner Logo, Vertical Settings"
     }
   },
   "handwriting": {
@@ -287,10 +318,6 @@
     "info": "Photo info",
     "freeText": "Text",
     "newText": "Text",
-    "layers": "In the frame",
-    "layersEmpty": "Nothing in the frame yet: pick a template, or add from above.",
-    "inFrameTool_one": "{{count}} item in the margin, in the Frame tool",
-    "inFrameTool_other": "{{count}} items in the margin, in the Frame tool",
     "placeCameraLogo": "Put in the frame",
     "logoDefault": "Default",
     "logoNone": "None",
@@ -305,5 +332,43 @@
     "uploadCustomHint": "Upload a signature, a studio mark… (SVG or PNG, several at once) to use on every photo",
     "uploadCamera": "Upload",
     "uploadCameraHint": "Upload an SVG or PNG as this camera's logo"
+  },
+  "layers": {
+    "title": "Layers",
+    "artboard": "Artboard",
+    "photo": "Photo",
+    "names": {
+      "empty": "Empty",
+      "sticker": "Sticker",
+      "logo": "Logo",
+      "overlay": "Overlay",
+      "layer": "Layer",
+      "frame": "Frame"
+    },
+    "collapse": "Hide Layers",
+    "expand": "Show Layers",
+    "expandRow": "Expand",
+    "collapseRow": "Collapse",
+    "show": "Show {{name}}",
+    "hide": "Hide {{name}}",
+    "lock": "Lock {{name}}",
+    "unlock": "Unlock {{name}}",
+    "marks": {
+      "depth": "Depth",
+      "lut": "LUT",
+      "z": "Depth position {{value}}%"
+    },
+    "menu": {
+      "rename": "Rename",
+      "show": "Show",
+      "hide": "Hide",
+      "lock": "Lock",
+      "unlock": "Unlock",
+      "bringForward": "Bring Forward",
+      "sendBackward": "Send Backward",
+      "copy": "Copy",
+      "paste": "Paste",
+      "delete": "Delete"
+    }
   }
 }

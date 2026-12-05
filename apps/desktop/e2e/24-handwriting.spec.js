@@ -204,9 +204,9 @@ test.describe("AI handwriting sticker (mock provider)", () => {
     await holdGenerations(window);
     await pickInk(window);
     await expect.poll(async () => (await heldGenerations(window)).waiting).toBe(1);
-    const row = window.locator(`[data-layer-row="${sticker}"]`);
-    await row.hover();
-    await row.getByTitle("Delete layer", { exact: true }).click();
+    // Selected and deleted by its key: the Text tool lists no rows any more.
+    await window.evaluate((id) => window.__afterframeTest.selectLayers([id]), sticker);
+    await window.keyboard.press("Delete");
     const ids = async () => (await state(window)).layers.map((l) => l.id);
     await expect.poll(ids).not.toContain(sticker);
 

@@ -13,11 +13,42 @@ export const CANVAS_SIDE_PADDING = 48;
 export const MIN_IMAGE_ZOOM = 0.72;
 export const MAX_IMAGE_ZOOM = 20;
 
+// The layers panel's card on the left of the stage, and the gap from it to the stage's
+// edge: what the stage gives up to it while it is open.
+export const LAYERS_PANEL_WIDTH = 256;
+export const LAYERS_PANEL_EDGE = 8;
+export const layersInset = (open) => (open ? LAYERS_PANEL_WIDTH + LAYERS_PANEL_EDGE : 0);
+// The least the stage keeps with the panel open: in a window narrower than that leaves
+// (a large UI scale), the panel is shown collapsed. CI's 1024 px window keeps 320.
+export const LAYERS_MIN_STAGE = 280;
+
+// `viewportSize.left`: what the stage gives up on its left (layersInset), none by default.
+// The stage begins there, as the window would if it were that much narrower.
 export function getStageBounds(viewportSize) {
+  const left = viewportSize.left ?? 0;
   return {
-    width: Math.max(200, viewportSize.width - PANEL_WIDTH - PANEL_GAP - CANVAS_SIDE_PADDING * 2),
+    width: Math.max(200, viewportSize.width - left - PANEL_WIDTH - PANEL_GAP - CANVAS_SIDE_PADDING * 2),
     height: Math.max(200, viewportSize.height - 140),
   };
+}
+
+/**
+ * What the stage gives up to the layers panel in a viewport of `size` (measured, no left):
+ * as much as layersInset while the panel is `open`, none where that would leave the stage
+ * less than LAYERS_MIN_STAGE, unless it is `forced` open there. Open before the viewport
+ * is measured: nothing is laid out on it yet.
+ */
+export function layersInsetFor(size, { open = false, forced = false } = {}) {
+  if (!open && !forced) return 0;
+  const inset = layersInset(true);
+  if (forced || !(size.width > 0)) return inset;
+  return getStageBounds({ ...size, left: inset }).width < LAYERS_MIN_STAGE ? 0 : inset;
+}
+
+// Where across the viewport the middle of the stage is, which the whole photo is fitted
+// about (getBasePlacement); the angle ruler's too before there is a photo.
+export function stageCenterX(viewportSize) {
+  return (viewportSize.left ?? 0) + CANVAS_SIDE_PADDING + getStageBounds(viewportSize).width / 2 - 26;
 }
 
 // Single source of truth for "is a canvas margin active" — save, crop and
@@ -158,7 +189,7 @@ export function getBasePlacement(viewportSize, transformedPreview) {
     stage.width / transformedPreview.width,
     stage.height / transformedPreview.height,
   ) * 0.94;
-  const centerX = CANVAS_SIDE_PADDING + stage.width / 2 - 26;
+  const centerX = stageCenterX(viewportSize);
   const centerY = viewportSize.height / 2 - 30;
   return { fitScale, centerX, centerY };
 }

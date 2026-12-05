@@ -5,15 +5,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { validateDoc } from "../../../shared/editDocument.mjs";
 import { geometryFromLegacy, makeFrames } from "../../../shared/editGeometry.mjs";
-import { boardOf, photoOf } from "./doc/commands";
+import { boardOf, photoOf, setNodeFields } from "./doc/commands";
 import { componentFromBuiltin } from "./doc/components";
 import { createEditHistory } from "./doc/editHistory";
 import { resolveArtboard } from "./doc/layout";
-import { frameOf, setHidden } from "./doc/frameCommands";
+import { frameOf, patchOverride, setHidden } from "./doc/frameCommands";
 import { UNKNOWN_CAMERA, openBoard, ownText } from "./doc/testing/boardEdit";
+import { EXIF, envOf } from "./doc/testing/todaysFrame";
 import { artboardLayersOf, asWritten, buildEditorTestApi, framedLike, withUnseen } from "./editorTestApi";
 import { FRAME_TEMPLATES } from "./frameTemplates";
-import { getBasePlacement } from "./imageMath";
+import { getBasePlacement, getStageBounds } from "./imageMath";
 import { roiRectInS2n } from "./render/roiRaster";
 import { editOf, screenCrop } from "./state/cropGestures";
 import { BASE_STATE } from "./state/editorStateModel";
@@ -169,6 +170,16 @@ describe("the crop", () => {
     expect([now.historyIndex, now.historyLength]).toEqual([1, 2]);
   });
 
+  it("has the stage, and where it begins: right of the layers panel while it is open", () => {
+    expect(opened().getState().stageBounds).toEqual({ ...getStageBounds(SIZE), left: 0 });
+    const setLayersPanel = vi.fn();
+    const api = opened({ viewportSize: { ...SIZE, left: 264 }, layersPanel: { open: true, shown: true }, setLayersPanel });
+    expect(api.getState().stageBounds).toEqual({ width: 1440 - 264 - 440, height: 860 - 140, left: 264 });
+    expect(api.getState().layersPanel).toEqual({ open: true, shown: true });
+    api.setLayersPanel(false);
+    expect(setLayersPanel).toHaveBeenCalledWith(false);
+  });
+
   it("is nowhere before the photo is opened and the stage measured", () => {
     for (const patch of [{ previewSource: null }, { viewportSize: { width: 0, height: 0 } }, { baseSnapshotRef: ref() }]) {
       expect(opened(patch).getState()).toMatchObject({ cropRect: null, hasCrop: false, imageZoom: 1, crop: STATE.crop });
@@ -229,6 +240,7 @@ describe("the crop", () => {
 });
 
 describe("the edit", () => {
+  const FRAME_ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
   const FULL = { width: 6048, height: 4024 };
   const PREVIEW = { width: 2200, height: 1464 };
   const STATE = { ...BASE_STATE, quarterTurns: 1, freeAngle: 3, crop: { cx: 0.4, cy: 0.55, w: 0.3, h: 0.5 } };
@@ -248,6 +260,27 @@ describe("the edit", () => {
     });
     return { edits, api };
   }
+
+  it("has the layers panel's rows as they are now, every template's instance open, a copy of them", () => {
+    let view = { zoom: 1 };
+    const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => FRAME_ENV });
+    edits.setPhoto({ s1: { w: FULL.width, h: FULL.height }, source: { assetId: 7, path: "/a.jpg" } });
+    edits.setBaseline(BASE_STATE);
+    edits.record(BASE_STATE);
+    edits.applyTemplate(componentFromBuiltin({ id: "bar-id" }), { exif: EXIF["Canon R5"] });
+    edits.commitLayers([...edits.layers, createDefaultLayer({ id: "a", text: "a" })]);
+    const api = buildEditorTestApi({
+      lutTool: { testApi: {} }, stickerTool: { testApi: {} }, t: (key) => `<${key}>`,
+      editRef: { get current() { return edits.live; } }, layoutRef: { get current() { return edits.layoutOf(edits.live.doc); } },
+    });
+    const rows = api.getLayerTree();
+    const elements = edits.layoutOf(edits.live.doc).resolved.frame.map(({ id }) => id);
+    expect(elements.length).toBeGreaterThan(1);
+    expect(rows.map(({ id }) => id)).toEqual(["artboard", "frame", ...elements, "photo", "a"]);
+    expect(rows.slice(-2).map(({ label }) => label)).toEqual(["<layers.photo>", "a"]);
+    rows.length = 0;
+    expect(api.getLayerTree()).toHaveLength(elements.length + 4);
+  });
 
   it("is the document as it is now, a copy of it", () => {
     const { edits, api } = opened();
@@ -501,5 +534,28 @@ describe("what the specs read and write of the layers", () => {
   it("are not a logo the camera has none of", () => {
     const edit = openBoard({ exif: UNKNOWN_CAMERA }).template(componentFromBuiltin({ id: "bar-id" }));
     expect(artboardLayersOf(edit.doc, edit.board.layoutOf(edit.doc)).map(({ id }) => id)).toEqual(["frame/model", "frame/lens"]);
+  });
+
+  // As the layers panel lists them: the elements of a template that is hidden too.
+  it("are all there is on it, each saying whether it is drawn: what is not has no box", () => {
+    const edit = openBoard().template(componentFromBuiltin({ id: "bar-id" })).add(ownText());
+    const said = (doc) => artboardLayersOf(doc, edit.board.layoutOf(doc)).map(({ id, shown, box }) => [id, shown, box && "box"]);
+    const ids = ["frame/model", "frame/lens", "frame/logo", "mine"];
+    const all = artboardLayersOf(edit.doc, edit.board.layoutOf(edit.doc));
+    expect(said(edit.doc)).toEqual(ids.map((id) => [id, true, "box"]));
+    const cases = [
+      [patchOverride(edit.doc, "lens", { visible: false }), ["frame/lens"]],
+      [setNodeFields(edit.doc, "frame", { visible: false }), ["frame/model", "frame/lens", "frame/logo"]],
+      [setNodeFields(edit.doc, "mine", { visible: false }), ["mine"]],
+      [patchOverride(edit.doc, "lens", { locked: true }), []],
+    ];
+    for (const [doc, hidden] of cases) {
+      expect(said(doc)).toEqual(ids.map((id) => (hidden.includes(id) ? [id, false, null] : [id, true, "box"])));
+      // What is drawn is where it was.
+      const shown = artboardLayersOf(doc, edit.board.layoutOf(doc)).filter((layer) => layer.shown);
+      expect(shown).toEqual(all.filter(({ id }) => !hidden.includes(id)));
+    }
+    // A deleted element is none of them.
+    expect(said(setHidden(edit.doc, "lens", true)).map(([id]) => id)).toEqual(["frame/model", "frame/logo", "mine"]);
   });
 });

@@ -118,7 +118,9 @@ export default function AngleRuler({ value, viewportWidth, viewportHeight, cente
   return (
     <div
       className="pointer-events-auto absolute select-none"
-      style={{ left: `${left}px`, top: `${top}px`, width: `${RULER_W}px`, zIndex: 60 }}
+      // Over the photo and the crop's box (10), under the cards on either side (20): in a
+      // narrow stage its ends go under them, its middle is what is dragged.
+      style={{ left: `${left}px`, top: `${top}px`, width: `${RULER_W}px`, zIndex: 19 }}
     >
       <div
         ref={trackRef}

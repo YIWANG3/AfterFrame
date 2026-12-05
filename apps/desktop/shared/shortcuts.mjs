@@ -92,6 +92,13 @@ export const SHORTCUT_ACTIONS = [
   // Overwrite, or Save As for a photo that can't be overwritten (useEditorSave).
   { id: "editor.save", group: "editor", scope: "editor", defaults: ["Mod+KeyS"] },
   { id: "editor.saveAs", group: "editor", scope: "editor", defaults: ["Mod+Shift+KeyS"], desktop: true, yields: true },
+  // The layers panel's, on what is selected, in every tool but Split (docs/edit-document.md
+  // 8.11). Not in the menu: a menu's key would reach the library too. They give way to keys
+  // the user gave an action of the whole app before there were these.
+  { id: "editor.bringForward", group: "editor", scope: "editor", defaults: ["Mod+BracketRight"], yields: true },
+  { id: "editor.sendBackward", group: "editor", scope: "editor", defaults: ["Mod+BracketLeft"], yields: true },
+  { id: "editor.toggleVisible", group: "editor", scope: "editor", defaults: ["Mod+Shift+KeyH"], yields: true },
+  { id: "editor.toggleLock", group: "editor", scope: "editor", defaults: ["Mod+Shift+KeyL"], yields: true },
 ];
 
 const ACTION_BY_ID = new Map(SHORTCUT_ACTIONS.map((action) => [action.id, action]));
@@ -111,6 +118,14 @@ export const FIXED_SHORTCUTS = [
   { id: "fixed.deleteLayer", group: "editor", scope: "editor", keys: ["Delete", "Backspace"] },
   { id: "fixed.done", group: "editor", scope: "editor", keys: ["Enter"] },
   { id: "fixed.pan", group: "editor", scope: "editor", keys: ["Space"] },
+  // What is selected moved by a screen pixel, ten with Shift (docs/edit-document.md 8.11).
+  // Fixed: the bare arrows are no one's to give, and Shift with them goes with them.
+  // Settings shows the arrows alone (`shown`): the row's name says what Shift does.
+  {
+    id: "fixed.nudge", group: "editor", scope: "editor",
+    keys: ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Shift+ArrowLeft", "Shift+ArrowRight", "Shift+ArrowUp", "Shift+ArrowDown"],
+    shown: ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"],
+  },
   { id: "fixed.copyPaste", group: "app", scope: "global", keys: ["Mod+KeyC", "Mod+KeyV", "Mod+KeyX"] },
   { id: "fixed.quit", group: "app", scope: "global", keys: ["Mod+KeyQ"], platforms: ["darwin"] },
 ];

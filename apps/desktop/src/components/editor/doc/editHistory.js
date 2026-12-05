@@ -11,13 +11,16 @@ import { dropEditedSources } from "../frameUserTemplates";
 import { BASE_STATE, cropEquals } from "../state/editorStateModel";
 import { blobKeysOf, createBlobStore } from "./blobStore";
 import { boardOf, featherOf, mapAttached, patchBoard, patchFeather, photoOf, removeNode } from "./commands";
-import { applyTemplate, removeFrame, setMockup } from "./frameCommands";
+import { applyTemplate, frameOf, removeFrame, setMockup } from "./frameCommands";
 import { docFromLegacy } from "./legacy";
 import { createTransition } from "./transition";
 
 // Further back than anyone undoes; past it the oldest step falls off.
 const MAX_STEPS = 80;
 const MAX_PROBLEMS = 20;
+
+// What a run of the arrow keys' moves is called (nudgeLayers): no panel's field is.
+const NUDGE = "nudge:";
 
 // As long as nothing is turned or straightened, nothing depends on the photo's size.
 const NO_PHOTO = { s1: { w: 1, h: 1 }, source: null };
@@ -36,6 +39,7 @@ export function sameView(a, b) {
 }
 
 const sameGeometry = (a, b) => valueEquals(photoOf(a).geometry, photoOf(b).geometry);
+const idsOf = (items) => items.map(({ id }) => id);
 
 /**
  * @param {{ get: () => { zoom }, set: (view: { zoom }) => void }} cropView  where the
@@ -74,6 +78,18 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   live = { doc: blank, transition };
 
   const head = () => steps[index];
+  // The ids of what is drawn on the artboard, hidden ones too, in the order the v1 layers
+  // have: a template's elements on the photo, what is attached to it, what is over it.
+  function drawnIds(doc) {
+    const photo = photoOf(doc);
+    const frame = frameOf(doc);
+    const parts = frame ? transition.layoutOf(doc).resolved[frame.id] ?? [] : [];
+    return [
+      ...idsOf(parts.filter(({ place }) => !place)),
+      ...idsOf(photo.children),
+      ...boardOf(doc).children.filter((node) => node !== photo).flatMap((node) => (node === frame ? idsOf(parts.filter(({ place }) => place)) : [node.id])),
+    ];
+  }
   const stateOf = ({ doc }) => transition.state(doc);
   const layersOf = ({ doc }) => transition.layers(doc);
   // The photo's EXIF, as the layout has it.
@@ -83,12 +99,15 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     if (zoom !== cropView.get().zoom) cropView.set({ zoom });
   }
 
-  // Lets go of the pixels nothing can come back to any more.
+  // Lets go of the pixels nothing can come back to any more: what is copied of what is
+  // attached to the photo is read again to be pasted.
   function prune() {
     const keys = new Set();
     for (const { doc } of [live, ...steps]) {
       for (const key of blobKeysOf(boardOf(doc).children)) keys.add(key);
     }
+    const copiedNodes = copied.flatMap(({ node }) => (node ? [node] : []));
+    if (copiedNodes.length) for (const key of blobKeysOf(copiedNodes)) keys.add(key);
     blobs.prune(keys);
     kept = blobs.size();
   }
@@ -189,6 +208,23 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     zoomTo(view);
   }
 
+  /** What copyNodes copies of these of the document's nodes (the layers panel's rows, an
+   *  array of ids), in the order they are drawn: what is attached to the photo and what
+   *  the user put on the artboard, hidden or not, and a template's elements that are
+   *  shown. Not the template, the photo or the artboard. */
+  function copiesOf(ids) {
+    const { doc } = live;
+    const chosen = new Set(ids);
+    const read = new Map(layersOf(live).map((layer) => [layer.id, layer]));
+    const attached = new Map(photoOf(doc).children.map((node) => [node.id, node]));
+    return drawnIds(doc).filter((id) => chosen.has(id)).flatMap((id) => {
+      const node = attached.get(id);
+      if (node) return [{ layer: transition.read(doc, node), node, onBoard: false }];
+      const layer = read.get(id) ?? transition.placedLayer(doc, id);
+      return layer ? [{ layer, node: null, onBoard: true }] : [];
+    });
+  }
+
   return {
     get live() { return live; },
     get state() { return stateOf(live); },
@@ -198,7 +234,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     get headLayers() {
       return index >= 0 && sameGeometry(head().doc, live.doc) ? layersOf(head()) : null;
     },
-    /** What was copied last (copyLayers), as layers of the photo as it is now. */
+    /** What was copied last (copyNodes), as layers of the photo as it is now. */
     get copiedLayers() {
       return copied.map(({ layer, node }) => (node ? transition.read(live.doc, node) : layer));
     },
@@ -311,6 +347,13 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     },
     /** `signature`: the layer, and what of it. */
     commitLayersCoalesced: (layers, signature, options) => coalesce(signature, () => applyLayers(layers, options)),
+    /** These moved by the arrow keys: all a key held down does to them is one step. No
+     *  time ends it, its release does (endNudge), or whatever is done next. */
+    nudgeLayers: (layers, ids) => coalesce(`${NUDGE}${[...ids].join(",")}`, () => applyLayers(layers)),
+    /** An arrow key let go of: the nudge it did is a step, and the next press another. */
+    endNudge() {
+      if (pending?.startsWith(NUDGE)) flushLayerCommit();
+    },
     /** How softly what is behind the subject goes behind it. */
     setFeather: (feather) => coalesce("feather", () => {
       stashView();
@@ -321,14 +364,15 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     undo: () => step(-1),
     redo: () => step(1),
 
-    /** Copies these of the layers, if there are any: texts, as the pixels of a picture are
-     *  not kept for it. On the photo there is they stay at their points of it, whatever is
-     *  done to it, or to them, meanwhile. Each remembers whether it was on the photo or on
-     *  the artboard (copiedOnBoard). */
-    copyLayers(ids) {
-      const nodes = new Map(photoOf(live.doc).children.map((node) => [node.id, node]));
-      const chosen = layersOf(live).filter(({ id }) => ids.has(id));
-      if (chosen.length) copied = chosen.map((layer) => ({ layer, node: nodes.get(layer.id) ?? null, onBoard: !nodes.has(layer.id) }));
+    copiesOf,
+
+    /** Copies these of the document's nodes, if copiesOf has any of them; else what was
+     *  copied stays. On the photo they stay at their points of it, whatever is done to it,
+     *  or to them, meanwhile. Each remembers whether it was on the photo or on the
+     *  artboard (copiedOnBoard). A copy of a hidden one is shown. */
+    copyNodes(ids) {
+      const copies = copiesOf(ids);
+      if (copies.length) copied = copies;
     },
 
     /**

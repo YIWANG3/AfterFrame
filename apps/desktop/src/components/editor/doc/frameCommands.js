@@ -206,10 +206,11 @@ const nearPads = (a, b) => EDGES.every((edge) => Math.abs(a[edge] - b[edge]) <= 
 
 /** Whether there is a camera's logo on the artboard: one of the template's elements that
  *  is not deleted, or one of the user's own, whether or not the photo's camera has a
- *  picture for it now. */
+ *  picture for it now. Hidden or not: it is there again once it is shown, and one put in
+ *  meanwhile would be one too many then. */
 export function hasCameraLogo(doc) {
   const frame = frameOf(doc);
-  const ofTemplate = frame?.visible && cameraLogoKeys(frame, componentOf(doc, frame)).some((key) => !frame.hidden.includes(key));
+  const ofTemplate = frame && cameraLogoKeys(frame, componentOf(doc, frame)).some((key) => !frame.hidden.includes(key));
   return !!ofTemplate || placedOf(doc).some(({ source }) => source?.kind === "brand-logo");
 }
 
@@ -221,6 +222,22 @@ export function setOverride(doc, key, override) {
   const { [key]: _was, ...others } = frame.overrides;
   const overrides = override && Object.keys(override).length ? { ...others, [key]: override } : others;
   return setNodeFields(doc, frame.id, { overrides });
+}
+
+// What an element is when its override says nothing of it.
+const UNCHANGED = { visible: true, locked: false };
+
+/** Some of what is changed of one element: the rest of its override stays. A field that
+ *  is undefined, or as the element is unchanged, is taken away, and the override with
+ *  its last one. */
+export function patchOverride(doc, key, patch) {
+  const frame = frameIn(doc);
+  const override = { ...(Object.hasOwn(frame.overrides, key) ? frame.overrides[key] : null) };
+  for (const [field, value] of Object.entries(patch)) {
+    if (value === undefined || (Object.hasOwn(UNCHANGED, field) && value === UNCHANGED[field])) delete override[field];
+    else override[field] = value;
+  }
+  return setOverride(doc, key, override);
 }
 
 /** Whether an element is deleted. */
@@ -244,14 +261,4 @@ export function addPlaced(doc, node) {
 /** The artboard with another node in place of the one of its id. */
 export function replaceOnBoard(doc, node) {
   return setBoardChildren(doc, boardOf(doc).children.map((other) => (other.id === node.id ? node : other)));
-}
-
-/** The user's own in the order of `ids`, in the places those have: one that is not
- *  among them, the photo and the template keep theirs. An id that is of none is passed
- *  over. */
-export function orderPlaced(doc, ids) {
-  const own = new Map(placedOf(doc).map((node) => [node.id, node]));
-  const left = [...new Set(ids)].filter((id) => own.has(id));
-  const named = new Set(left);
-  return setBoardChildren(doc, boardOf(doc).children.map((node) => (named.has(node.id) ? own.get(left.shift()) : node)));
 }

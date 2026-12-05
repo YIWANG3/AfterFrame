@@ -39,13 +39,15 @@ function insideBands(geom, bands) {
 
 // The rectangles what is on the artboard covers (logoPlacement.layerBoxes), in output px
 // of `geom`: what is on the photo by its layer, the rest by its box as laid out. A wash
-// is nothing a logo would collide with.
-function occupiedOn(geom, { doc, layout, layers, measure }) {
+// is nothing a logo would collide with, and what is hidden is not drawn (the layout has
+// a box for it all the same). `layers`: the v1 layers, which have nothing hidden.
+export function occupiedOn(geom, { doc, layout, layers, measure }) {
   const attached = new Set(photoOf(doc).children.map(({ id }) => id));
   const frame = frameOf(doc);
+  const elements = frame?.visible ? layout.resolved[frame.id] ?? [] : [];
   const ids = [
-    ...(frame ? layout.resolved[frame.id] ?? [] : []).filter(({ type }) => type !== "shape").map(({ id }) => id),
-    ...placedOf(doc).map(({ id }) => id),
+    ...elements.filter(({ type, visible }) => type !== "shape" && visible !== false).map(({ id }) => id),
+    ...placedOf(doc).filter(({ visible }) => visible).map(({ id }) => id),
   ];
   const boxes = ids.flatMap((id) => {
     const box = layout.boxes[id];

@@ -3,7 +3,8 @@ import { createCenteredCrop } from "./cropMath";
 import {
   aspectRatioOf, CANVAS_ASPECTS, canvasShapeEquals, displayScale, fitViewTransformToStage,
   getBasePlacement, getContentDims, getNormalizedCrop, getOutputDimensions, getStageBounds, IDENTITY_VIEW_TRANSFORM,
-  layersFromDisplay, layersToDisplay, outputShapeEquals, padEquals, resolveCanvasPad, styleBasisOf, transformOutputView,
+  layersFromDisplay, layersInset, layersInsetFor, LAYERS_MIN_STAGE, layersToDisplay, outputShapeEquals, padEquals, resolveCanvasPad, stageCenterX, styleBasisOf,
+  transformOutputView,
 } from "./imageMath";
 import { LAYER_SIZE_FIELDS } from "./layerSizeFields";
 import { contentRect } from "./render/renderContent";
@@ -397,5 +398,65 @@ describe("outputs of one shape", () => {
     expect(canvasShapeEquals(undefined, base.canvas)).toBe(true);
     expect(padEquals(null, { top: 0 })).toBe(true);
     expect(padEquals({ top: 0.1 }, {})).toBe(false);
+  });
+});
+
+// The layers panel open on the stage's left: the stage is laid out as in a window that
+// much narrower, moved right by as much.
+describe("the stage, with what it gives up on its left", () => {
+  const WINDOWS = [{ width: 1440, height: 889 }, { width: 1024, height: 684 }, { width: 1080, height: 720 }, { width: 1440.5, height: 900.25 }];
+  const preview = { width: 2200, height: 1467 };
+
+  it("gives up 264 px to the panel while it is open, none while it is closed", () => {
+    expect([layersInset(true), layersInset(false)]).toEqual([264, 0]);
+  });
+
+  it("is to the bit what it was without a left, at 0", () => {
+    for (const size of WINDOWS) {
+      const at0 = { ...size, left: 0 };
+      // As it was worked out before there was a left.
+      const width = Math.max(200, size.width - 320 - 24 - 48 * 2);
+      expect(getStageBounds(at0)).toEqual(getStageBounds(size));
+      expect(getStageBounds(size).width).toBe(width);
+      expect(getBasePlacement(at0, preview)).toEqual(getBasePlacement(size, preview));
+      expect(getBasePlacement(size, preview).centerX).toBe(48 + width / 2 - 26);
+      expect(stageCenterX(size)).toBe(getBasePlacement(size, preview).centerX);
+    }
+  });
+
+  it("is 264 px narrower with the panel open, and its middle half that further right", () => {
+    for (const size of WINDOWS) {
+      const closed = { ...size, left: 0 };
+      const opened = { ...size, left: layersInset(true) };
+      expect(getStageBounds(closed).width - getStageBounds(opened).width).toBeCloseTo(264, 9);
+      expect(getStageBounds(opened).height).toBe(getStageBounds(closed).height);
+      const [a, b] = [getBasePlacement(closed, preview), getBasePlacement(opened, preview)];
+      expect(b.centerX - a.centerX).toBeCloseTo(132, 9);
+      expect(b.centerY).toBe(a.centerY);
+      expect(stageCenterX(opened)).toBe(b.centerX);
+      // Its right edge stays where it was: the stage gives up its left only.
+      expect(b.centerX + getStageBounds(opened).width / 2).toBeCloseTo(a.centerX + getStageBounds(closed).width / 2, 9);
+    }
+  });
+
+  it("is no narrower than 200 px however much it gives up, and begins where it is given up", () => {
+    const narrow = { width: 700, height: 500 };
+    expect(getStageBounds({ ...narrow, left: 0 }).width).toBe(260);
+    expect(getStageBounds({ ...narrow, left: 264 }).width).toBe(200);
+    expect(stageCenterX({ ...narrow, left: 264 })).toBe(264 + 48 + 100 - 26);
+  });
+
+  it("gives the panel its room where that leaves the stage 280 px, and none in a narrower window unless forced", () => {
+    // CI's window keeps 320; 1080 pt at a UI scale of 1.25 is 864 px, which would keep 160.
+    expect(LAYERS_MIN_STAGE).toBe(280);
+    expect(layersInsetFor({ width: 1024, height: 684 }, { open: true })).toBe(264);
+    expect(layersInsetFor({ width: 984, height: 684 }, { open: true })).toBe(264);
+    expect(layersInsetFor({ width: 983.5, height: 684 }, { open: true })).toBe(0);
+    expect(layersInsetFor({ width: 864, height: 576 }, { open: true })).toBe(0);
+    expect(layersInsetFor({ width: 864, height: 576 }, { open: true, forced: true })).toBe(264);
+    // Collapsed is collapsed in any window; before it is measured, open is open.
+    expect(layersInsetFor({ width: 1440, height: 889 }, { open: false })).toBe(0);
+    expect(layersInsetFor({ width: 1440, height: 889 })).toBe(0);
+    expect(layersInsetFor({ width: 0, height: 0 }, { open: true })).toBe(264);
   });
 });

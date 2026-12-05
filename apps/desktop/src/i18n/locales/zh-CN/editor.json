@@ -79,7 +79,7 @@
   },
   "text": {
     "presets": "预设",
-    "layers": "图层",
+    "add": "添加",
     "addOverlayLayer": "添加蒙层",
     "overlayLayer": "蒙层",
     "overlaySettings": "蒙层填充",
@@ -92,7 +92,6 @@
       "right": "从右侧"
     },
     "addTextLayer": "添加文字图层",
-    "deleteLayer": "删除图层",
     "content": "内容",
     "enterText": "输入文字…",
     "font": "字体",
@@ -239,6 +238,38 @@
       "exposure": "曝光",
       "missing": "没有 {{camera}} 的机模",
       "unknown": "认不出拍摄设备"
+    },
+    "templateNames": {
+      "camera-screen": "机模 · 相机屏幕",
+      "camera-screen-plain": "机模 · 无字",
+      "camera-screen-stack": "机模 · 上下",
+      "camera-screen-stack-plain": "机模 · 上下无字",
+      "bar-id": "信息条 · 机型",
+      "bar-dark": "信息条 · 黑",
+      "bar-exif": "信息条 · 参数",
+      "bar-full": "信息条 · 全信息",
+      "blur-card": "虚化 · 卡片",
+      "palette-card": "照片取色 · 卡片",
+      "blur-story": "虚化 · 9:16",
+      "palette-45": "照片取色 · 4:5",
+      "margin-logo": "留白 · 标志居中",
+      "margin-gold": "留白 · 金标",
+      "border-stack": "白边 · 居中",
+      "gallery-split": "画廊 · 两端对齐",
+      "margin-tb": "留白 · 上下分置",
+      "text-margin": "留白 · 仅机型",
+      "mag-cover": "杂志封面",
+      "overlay-exif": "图内叠加 · 居中",
+      "overlay-stack": "图内叠加 · 左下",
+      "overlay-corners": "图内叠加 · 四角",
+      "overlay-top": "图内叠加 · 顶标",
+      "overlay-min": "图内叠加 · 仅参数",
+      "corner-logo": "图内叠加 · 角标",
+      "dual-stack": "双标 · 居中",
+      "dual-bar": "双标 · 信息条",
+      "vbar-right": "竖排 · 右侧条",
+      "vbar-left": "竖排 · 左侧条",
+      "corner-vert": "大留白 · 角标竖参数"
     }
   },
   "handwriting": {
@@ -287,10 +318,6 @@
     "info": "照片信息",
     "freeText": "文字",
     "newText": "文字",
-    "layers": "边框上的元素",
-    "layersEmpty": "边框里还没有东西。选一个模板，或从上面添加。",
-    "inFrameTool_one": "留白里有 {{count}} 项，在边框工具里",
-    "inFrameTool_other": "留白里有 {{count}} 项，在边框工具里",
     "placeCameraLogo": "放进边框",
     "logoDefault": "默认",
     "logoNone": "无",
@@ -305,5 +332,43 @@
     "uploadCustomHint": "上传签名、工作室标志等 SVG 或 PNG，可以一次选多张，所有照片都能用",
     "uploadCamera": "上传",
     "uploadCameraHint": "上传 SVG 或 PNG，作为这台相机的 logo"
+  },
+  "layers": {
+    "title": "图层",
+    "artboard": "画板",
+    "photo": "照片",
+    "names": {
+      "empty": "空",
+      "sticker": "贴纸",
+      "logo": "logo",
+      "overlay": "蒙层",
+      "layer": "图层",
+      "frame": "边框"
+    },
+    "collapse": "收起图层",
+    "expand": "展开图层",
+    "expandRow": "展开",
+    "collapseRow": "收起",
+    "show": "显示{{name}}",
+    "hide": "隐藏{{name}}",
+    "lock": "锁定{{name}}",
+    "unlock": "解锁{{name}}",
+    "marks": {
+      "depth": "深度",
+      "lut": "LUT",
+      "z": "深度位置 {{value}}%"
+    },
+    "menu": {
+      "rename": "改名",
+      "show": "显示",
+      "hide": "隐藏",
+      "lock": "锁定",
+      "unlock": "解锁",
+      "bringForward": "上移一层",
+      "sendBackward": "下移一层",
+      "copy": "拷贝",
+      "paste": "粘贴",
+      "delete": "删除"
+    }
   }
 }

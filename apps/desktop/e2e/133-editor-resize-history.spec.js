@@ -309,3 +309,31 @@ test("the zoom slider held is the same gesture in a smaller window, and one step
     expect([undone.crop, undone.imageZoom]).toEqual([before.crop, before.imageZoom]);
   });
 });
+
+// The layers panel opened and closed is the stage made narrower and wider again: none of
+// the edit changes.
+test("the layers panel opened and closed changes neither the crop nor a step, as a narrower window does not", async () => {
+  await call("setLayersPanel", false);
+  await expect.poll(async () => (await state()).stageBounds.left).toBe(0);
+  await step(() => shrinkBox(0.6));
+  const closed = await rendered();
+  await expect(edited()).toHaveCount(1);
+
+  await call("setLayersPanel", true);
+  await expect.poll(async () => (await state()).stageBounds.left).toBe(264);
+  const open = await rendered();
+  expect(work(open)).toEqual(work(closed));
+  await expect(edited()).toHaveCount(1);
+  // The stage gives up 264 px on its left; its middle moves half that.
+  expect(closed.stageBounds.width - open.stageBounds.width).toBeCloseTo(264, 6);
+  expect(open.stageBounds.height).toBe(closed.stageBounds.height);
+  expect(open.placement.centerX - closed.placement.centerX).toBeCloseTo(132, 6);
+
+  await call("setLayersPanel", false);
+  await expect.poll(async () => (await state()).stageBounds.left).toBe(0);
+  const again = await rendered();
+  expect(work(again)).toEqual(work(closed));
+  expect(again.stageBounds).toEqual(closed.stageBounds);
+  expect(again.placement).toEqual(closed.placement);
+  await expect(edited()).toHaveCount(1);
+});

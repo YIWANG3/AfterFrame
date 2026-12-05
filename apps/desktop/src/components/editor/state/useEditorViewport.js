@@ -6,7 +6,9 @@
 // Inputs are the cross-cutting derived values it reads: `transformedPreview`
 // (photo + rotation/flip, owned by EditorOverlay), `editorState`, how the edit is
 // looked at: the `kind` of view (editorView.js) and the crop tool's `cropZoom`, and
-// `pad`, the margins as the document's layout has them, which the file is saved with.
+// `pad`, the margins as the document's layout has them, which the file is saved with,
+// and `inset`, what the stage gives up on its left to the layers panel (none by default),
+// or a function of the measured size that says it (imageMath.layersInsetFor).
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getBasePlacement, getNormalizedCrop } from "../imageMath";
@@ -14,9 +16,15 @@ import { placeEdit, zoomFor } from "./editorView";
 
 const NOWHERE = { cropRect: null, imageRect: null, outputView: null };
 
-export function useEditorViewport({ open, transformedPreview, editorState, kind, cropZoom, pad = null }) {
+export function useEditorViewport({ open, transformedPreview, editorState, kind, cropZoom, pad = null, inset = 0 }) {
   const viewportRef = useRef(null);
-  const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
+  const [measured, setViewportSize] = useState({ width: 0, height: 0 });
+  // With what the stage gives up on its left to the layers panel (imageMath.layersInset):
+  // the stage is laid out as in a window that much narrower, moved right by as much.
+  const viewportSize = useMemo(
+    () => ({ ...measured, left: typeof inset === "function" ? inset(measured) : inset }),
+    [measured, inset],
+  );
 
   useEffect(() => {
     if (!open || typeof ResizeObserver === "undefined") return undefined;
@@ -32,10 +40,10 @@ export function useEditorViewport({ open, transformedPreview, editorState, kind,
 
   // Where the whole photo is fitted: the same whatever the crop and the margins are.
   // Nowhere until there is a photo, and a stage that has been measured.
-  const { width, height } = viewportSize;
+  const { width, height, left } = viewportSize;
   const placement = useMemo(
-    () => (width > 0 && height > 0 ? getBasePlacement({ width, height }, transformedPreview) : null),
-    [width, height, transformedPreview],
+    () => (width > 0 && height > 0 ? getBasePlacement({ width, height, left }, transformedPreview) : null),
+    [width, height, left, transformedPreview],
   );
 
   // Of the crop's numbers, not of the state: what is cut and drawn goes by it, and is

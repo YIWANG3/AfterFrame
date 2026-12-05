@@ -14,6 +14,7 @@ const crypto = require("node:crypto");
 const sharp = require("sharp");
 const { launchApp, closeApp, closeEditor, openEditorOn, lacks, onMacOS14 } = require("./helpers/app");
 const { captureElement } = require("./helpers/screenshot");
+const { stageBox } = require("./helpers/stage");
 const { ensureFixture } = require("./fixtures/make-fixture");
 
 test.describe("Sticker tool", () => {
@@ -330,16 +331,17 @@ async function expectNoSelection(panel) {
 }
 
 // A screenshot of the stage, [r, g, b] at px of the page, and what there is of
-// `within` (px of the stage) that the panel does not lie over.
+// `within` (px of the stage) that neither panel lies over.
 async function shot(within) {
   const at = await viewport().boundingBox();
+  const { clear } = await stageBox(ctx.window);
   const panel = await ctx.window.locator("[data-editor-wheel-scope='panel']").boundingBox();
   const { data, info } = await sharp(await captureElement(ctx.app, ctx.window, viewport()))
     .removeAlpha().raw().toBuffer({ resolveWithObject: true });
   const k = info.width / at.width;
   return {
     k, at,
-    x0: Math.max(0, Math.ceil(within.x * k)),
+    x0: Math.max(0, Math.ceil((clear.x - at.x) * k), Math.ceil(within.x * k)),
     y0: Math.max(0, Math.ceil(within.y * k)),
     x1: Math.min(info.width, Math.floor((panel.x - at.x) * k), Math.floor((within.x + within.width) * k)),
     y1: Math.min(info.height, Math.floor((within.y + within.height) * k)),
@@ -519,11 +521,13 @@ test.describe("Sticker tool: what the detection is given", () => {
       await expect.poll(async () => (await state()).outputRect.width).toBeLessThan(width * 0.9);
     }
     await rendered();
+    // Out to the corners of the viewport, but not onto the layers panel.
+    const { clear } = await stageBox(ctx.window);
     for (const to of [
-      { x: at.x + at.width - 8, y: at.y + at.height - 8 },
-      { x: at.x + 8, y: at.y + 8 },
-      { x: at.x + at.width - 8, y: at.y + 8 },
-      { x: at.x + 8, y: middle.y - 60 },
+      { x: clear.x + clear.width - 8, y: clear.y + clear.height - 8 },
+      { x: clear.x + 8, y: clear.y + 8 },
+      { x: clear.x + clear.width - 8, y: clear.y + 8 },
+      { x: clear.x + 8, y: middle.y - 60 },
     ]) {
       const label = `to ${Math.round(to.x)}, ${Math.round(to.y)}`;
       const edge = await select(middle, to);

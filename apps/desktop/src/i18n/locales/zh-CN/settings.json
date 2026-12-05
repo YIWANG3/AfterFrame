@@ -487,7 +487,11 @@
       "editor": {
         "save": "覆盖",
         "save_web": "保存",
-        "saveAs": "另存为…"
+        "saveAs": "另存为…",
+        "bringForward": "上移一层",
+        "sendBackward": "下移一层",
+        "toggleVisible": "显示或隐藏",
+        "toggleLock": "锁定或解锁"
       }
     },
     "fixed": {
@@ -499,6 +503,7 @@
       "deleteLayer": "删除图层",
       "done": "完成裁剪 / 导出切图",
       "pan": "按住拖动画面",
+      "nudge": "微移（{{shift}} 时 10 倍）",
       "copyPaste": "拷贝（照片文件或文字）/ 粘贴 / 剪切",
       "quit": "退出"
     }

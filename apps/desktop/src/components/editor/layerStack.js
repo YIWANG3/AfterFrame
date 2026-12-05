@@ -30,10 +30,3 @@ export function moveLayerBy(layers, id, direction) {
   next.splice(target, 0, moved);
   return next;
 }
-
-export function layerLabel(layer) {
-  if (isTextLayer(layer)) return layer.text?.trim() || "Empty";
-  if (isStickerLayer(layer)) return layer.sourceLabel || "Sticker";
-  if (isOverlayLayer(layer)) return layer.sourceLabel || "Overlay";
-  return "Layer";
-}

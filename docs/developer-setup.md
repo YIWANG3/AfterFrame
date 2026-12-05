@@ -86,6 +86,38 @@ cannot run on the GitHub VMs (no GPU/WebGL, fs-watch timing) opts out in the
 file itself with `test.skip(!!process.env.CI, "why")` and runs locally only;
 the PR job fetches the depth model, and the nightly (`e2e-nightly.yml`) adds the
 face model, one retry and coverage.
+The editor's layers panel narrows the stage when it is open, so `launchApp`
+in `e2e/helpers/app.js` writes its preference before the first photo opens:
+`launchApp({ layersPanel })` is `"collapsed"` by default (a spec written
+before the panel keeps the stage it was written for), `"open"` opens it, and
+`null` writes nothing (a first run, or a relaunch that must see what was
+remembered). Two environment variables change a whole local run:
+`AFTERFRAME_E2E_LAYERS_PANEL=open` makes `"open"` the default, and
+`AFTERFRAME_E2E_WINDOW=1024x684` launches every app in a window of that size,
+which is also its minimum, as on CI's runners. In a spec, `atCiWindow(ctx,
+check)` runs `check` in CI's 1024×684 window and puts the window back after
+it, and `stageBox(window)` from `e2e/helpers/stage.js` gives the stage's box
+on the page and `clear`, the part of the viewport right of the panel; point
+at the photo through it rather than at fixed offsets from the viewport.
+A selection made through the editor's test API (`selectLayers`) comes from
+outside any event, so React draws it a task later and a key pressed at once
+can get there first (the dev build showed it in `150`). Wait for the row to
+show it (`aria-selected="true"`) before pressing a key. `tabindex="0"` is no
+sign on its own: with nothing selected the first row, the artboard, already
+has it.
+
+At `AFTERFRAME_E2E_WINDOW=1024x684` a few specs CI skips cannot pass locally:
+`17-watched-dirs` counts the cards of the virtualised gallery, which draws
+fewer of them in that window, and `23-map` and `60-map-cluster-covers` click
+the map button, which is hidden while the toolbar is under 640 px wide.
+`90-edit-survives-window-blur` fails while the Mac's screen is locked: the
+window's blur never reaches the page.
+
+`launchApp` drops `VITE_DEV_SERVER_URL`, so the specs always run against
+`dist/`. To run one against the Vite dev server (React StrictMode runs every
+effect twice on mount), pass it through in a local change to the launcher and
+leave that change out of the commit.
+
 ESLint has no suppression file any more (the last entry went in #54): every
 `no-unused-vars` and `react-hooks/exhaustive-deps` finding is a hard error
 locally and in CI.
