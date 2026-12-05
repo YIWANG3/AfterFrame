@@ -57,7 +57,8 @@ xcrun -sdk macosx clang++ -std=c++17 -fobjc-arc -O2 -arch "$ARCH" \
   -mmacosx-version-min=12.0 -bundle -undefined dynamic_lookup \
   -I "$NAPI_HEADERS" -framework AppKit -framework AVFoundation -framework QuartzCore \
   "$NATIVE_DIR/video-player.mm" -o "$OUT_DIR/video-player.node"
-# Dragging photos out of the window (electron/ipc/nativeDrag.js).
+# Dragging photos out of the window (electron/ipc/nativeDrag.js), and Reveal in
+# Finder on several (electron/revealFiles.js).
 xcrun -sdk macosx clang++ -std=c++17 -fobjc-arc -O2 -arch "$ARCH" \
   -mmacosx-version-min=12.0 -bundle -undefined dynamic_lookup \
   -I "$NAPI_HEADERS" -framework AppKit \

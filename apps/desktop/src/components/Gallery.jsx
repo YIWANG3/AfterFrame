@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
-import api from "../api";
 import { LoaderCircle, Images } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { addRepair, dropHealthyRepairs, staleSourceRepairs, thumbnailNeeds } from "./galleryRepair";
@@ -44,6 +43,8 @@ export default function Gallery({
   onCopy,
   onCopyPath,
   onCopyName,
+  // (assetIds): Reveal in Finder.
+  onReveal,
   onRefreshFromDisk,
   onEnsureThumbnails,
   importRunning = false,
@@ -581,7 +582,7 @@ export default function Gallery({
           onCopyPath={() => onCopyPath?.(contextMenu.assetIds || [contextMenu.item.asset_id])}
           onCopyName={() => onCopyName?.(contextMenu.assetIds || [contextMenu.item.asset_id])}
           onRefreshFromDisk={refreshFromDisk}
-          onReveal={(path) => api.revealPath(path)}
+          onReveal={() => onReveal?.(contextMenu.assetIds || [contextMenu.item.asset_id])}
           onShowInAllAssets={onShowInAllAssets}
           onFindSimilar={onFindSimilar}
           editors={editors}

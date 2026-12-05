@@ -1,4 +1,5 @@
-// In-process Node-API bridge: drags files out of the window. Electron's
+// In-process Node-API bridge: drags files out of the window, and (reveal, at
+// the end) shows several files in Finder at once. Electron's
 // webContents.startDrag runs the same AppKit session; this one differs in two
 // ways.
 //
@@ -189,11 +190,24 @@ static napi_value pasteboard(napi_env env, napi_callback_info info) {
   }
 }
 
+// reveal({ files }): Show in Finder with every file selected. Electron's
+// shell.showItemInFolder makes the same call with one URL; given several,
+// Finder selects them all, in one window per folder.
+static napi_value reveal(napi_env env, napi_callback_info info) {
+  @autoreleasepool {
+    NSArray<NSURL *> *urls = fileURLs(env, argument(env, info));
+    if (!urls.count) { napi_throw_error(env, nullptr, "No files to reveal"); return nullptr; }
+    [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:urls];
+    napi_value out; napi_get_boolean(env, true, &out); return out;
+  }
+}
+
 static napi_value init(napi_env env, napi_value exports) {
   napi_property_descriptor methods[] = {
     {"start", nullptr, start, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"pasteboard", nullptr, pasteboard, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"reveal", nullptr, reveal, nullptr, nullptr, nullptr, napi_default, nullptr},
   };
-  napi_define_properties(env, exports, 2, methods); return exports;
+  napi_define_properties(env, exports, 3, methods); return exports;
 }
 NAPI_MODULE(NODE_GYP_MODULE_NAME, init)

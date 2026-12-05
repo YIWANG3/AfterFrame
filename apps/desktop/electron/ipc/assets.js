@@ -4,22 +4,33 @@
 const { withCatalog } = require("./guard");
 const { removeFromLibrary } = require("../derivedFiles");
 const { transferFiles } = require("../fileTransfer");
+const { createRevealer } = require("../revealFiles");
 
-function register({ ipcMain, shell, dialog, BrowserWindow, commands, media: { addAllowedMediaDir }, catalog: { state: getCatalogState }, getUserDataPath, t }) {
+function register({ ipcMain, shell, dialog, BrowserWindow, platform, nativeBin, commands, media: { addAllowedMediaDir }, catalog: { state: getCatalogState }, getUserDataPath, t }) {
   const fs = require("node:fs");
   const path = require("node:path");
   const { cacheName, fullRenderNeeded, pruneCache, readRenderer, writeRenderer } = require("../rawEditSource");
   // t() returns a translator bound to the current locale.
   const tr = () => t();
 
-  ipcMain.handle("workspace:reveal", (_event, targetPath) => {
-    if (!targetPath) return false;
-    // Don't silently no-op on a moved/deleted original — report it so the
-    // renderer can toast instead of opening Finder with nothing selected.
-    if (!fs.existsSync(targetPath)) return false;
-    shell.showItemInFolder(targetPath);
-    return true;
+  // Show in Finder (../revealFiles.js). A moved or deleted original reveals
+  // nothing and answers false, rather than opening Finder with nothing
+  // selected.
+  let fileDragAddon;
+  const reveal = createRevealer({
+    shell, platform, exists: (file) => fs.existsSync(file),
+    loadAddon: () => {
+      if (fileDragAddon === undefined) {
+        fileDragAddon = null;
+        try { fileDragAddon = require(path.join(nativeBin || "", "file-drag.node")); } catch (err) { console.warn("[reveal] addon unavailable:", err?.message || err); }
+      }
+      return fileDragAddon;
+    },
+    log: process.env.AFTERFRAME_REVEAL_LOG, appendFile: fs.appendFileSync,
   });
+  ipcMain.handle("workspace:reveal", (_event, targetPath) => reveal(targetPath ? [targetPath] : []));
+  // Several photos, every one selected.
+  ipcMain.handle("workspace:reveal-paths", (_event, paths) => reveal(Array.isArray(paths) ? paths : []));
 
   // Full-library missing-file sweep (File ▸ Verify Files menu action).
   ipcMain.handle("workspace:verify-assets", withCatalog(getCatalogState, null, (_event, options) => commands.verifyAssets(options || {})));
