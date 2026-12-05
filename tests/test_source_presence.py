@@ -30,6 +30,16 @@ from media_workspace.source_presence import is_local_path, probe, volume_root
 ABSENT_VOLUME = "/Volumes/afterframe-test-absent-volume"
 
 
+def absent_volume_path(*parts: str) -> Path:
+    """A file on a volume that isn't mounted, as this platform writes it: a
+    path under /Volumes on a Mac, a free drive letter on Windows (where
+    Path("/Volumes/x") reads as \\Volumes\\x on the system drive)."""
+    if os.name == "nt":
+        letter = next(c for c in "ZYXWVUTSRQPONMLKJIHG" if not os.path.exists(f"{c}:\\"))
+        return Path(f"{letter}:\\", *parts)
+    return Path(ABSENT_VOLUME, *parts)
+
+
 class VolumeRootTest(unittest.TestCase):
     def test_mac_volumes_are_removable_or_network(self) -> None:
         self.assertEqual(volume_root("/Volumes/personal_folder/Photos/2025 Export/a.jpg"), "/Volumes/personal_folder")
@@ -156,7 +166,7 @@ class BrowseAndCheckSourcesTest(unittest.TestCase):
         init_db(self.connection)
         self.local = Path(self.directory.name) / "local.jpg"
         self.local.write_bytes(b"x")
-        self.remote = Path(f"{ABSENT_VOLUME}/Photos/remote.jpg")
+        self.remote = absent_volume_path("Photos", "remote.jpg")
         for asset_id, path in (("image_local", self.local), ("image_remote", self.remote)):
             stat = path.stat() if path.exists() else None
             candidate = ImageCandidate(
