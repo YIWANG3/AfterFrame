@@ -39,7 +39,9 @@ test.describe("Editor functional", () => {
   test("can switch to Text tool — TEXT panel renders", async () => {
     await window.getByRole("button", { name: /^Text$/i }).first().click();
     await expect(window.getByText(/PRESETS/i).first()).toBeVisible();
-    await expect(window.getByText(/LAYERS/i).first()).toBeVisible();
+    // The Text tool's own section is "Add" now; its layers are in the layers panel.
+    await expect(window.locator('[data-editor-section="Add"]')).toBeVisible();
+    await expect(window.getByRole("button", { name: "Add text layer" })).toBeVisible();
   });
 
   test("no tool has an Apply: the crop tool has Done, which goes back to the tool from before", async () => {
