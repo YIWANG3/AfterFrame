@@ -16,7 +16,7 @@ module.exports = defineConfig({
   use: { trace: "retain-on-failure" },
   projects: [
     { name: "dev", use: { baseURL: "http://127.0.0.1:5190" } },
-    { name: "built", testMatch: "08-try-phone.spec.js", use: { baseURL: "http://127.0.0.1:5192" } },
+    { name: "built", testMatch: /^(08-try-phone|09-web-map)\.spec\.js$/, use: { baseURL: "http://127.0.0.1:5192" } },
   ],
   webServer: [
     {
