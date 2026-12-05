@@ -23,4 +23,6 @@ test("the map comes ready on the built page", async ({ page }) => {
   // The 22 MB base-map chunk can take a moment on first open; a missing
   // worker instead never gets past "Loading map…".
   await expect(page.locator(".photo-map-stage[data-map-ready='true']")).toBeVisible({ timeout: 30_000 });
+  // The sample photos that have a place (web-photos/manifest.json) are on it.
+  await expect(page.locator(".photo-map-marker").first()).toBeVisible({ timeout: 15_000 });
 });
