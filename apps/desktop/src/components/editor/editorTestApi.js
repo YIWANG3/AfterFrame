@@ -12,6 +12,7 @@ import { useEffect, useRef } from "react";
 import { nextTask } from "../../utils/nextTask";
 import { stickerSrc } from "../../utils/format";
 import { affine, d4Dims, d4FromLegacy, makeFrames } from "../../../shared/editGeometry.mjs";
+import { validateDoc } from "../../../shared/editDocument.mjs";
 import { isLayer } from "./doc/boardLayers";
 import { boardOf, patchBoard, photoOf } from "./doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./doc/components";
@@ -414,6 +415,19 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     },
     // The document of the edit as it is now (shared/editDocument.mjs), a copy of it.
     getDocument: () => structuredClone(h.editRef.current.doc),
+    // A whole document as one step, once rendered: for what no other backdoor sets to the
+    // decimal (a crop, an angle, a turn or mirror, a ground, a template, in any mix). It is
+    // of the photo that is open: its sources are the live ones (getDocument's), and it is
+    // sound (validateDoc), or nothing is done.
+    loadDocument: async (doc) => {
+      const problems = validateDoc(doc, { transition: true });
+      if (problems.length) throw new Error(`loadDocument: ${JSON.stringify(problems)}`);
+      if (JSON.stringify(doc.sources) !== JSON.stringify(h.editRef.current.doc.sources)) {
+        throw new Error("loadDocument: the document is of another photo (its sources are not the open one's)");
+      }
+      h.command(() => structuredClone(doc));
+      await renderCaughtUp(latest, "loadDocument");
+    },
     // What is wrong with the documents that became steps since the photo was opened:
     // [{ code, path }], none unless there is a bug.
     getDocumentProblems: () => structuredClone(h.getDocumentProblems()),

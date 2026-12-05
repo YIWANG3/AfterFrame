@@ -4,8 +4,12 @@
 
 const METHODS = new Set([
   "save", "restore", "translate", "rotate", "scale", "setTransform", "beginPath", "rect", "roundRect",
-  "clip", "fill", "stroke", "fillRect", "clearRect", "drawImage", "putImageData",
+  "clip", "fill", "stroke", "fillRect", "clearRect", "drawImage", "putImageData", "fillText", "strokeText",
 ]);
+// What a context has before anything is set on it, as Chromium's: code asks
+// whether there is one ("letterSpacing" in ctx) and reads a value before it
+// sets its own (drawWithShadows' globalAlpha).
+const DEFAULTS = { globalAlpha: 1, letterSpacing: "0px", font: "10px sans-serif" };
 
 /** A fresh log and what writes to it: a `document` to stub the global with,
  *  and named pictures to draw from. Canvases are named c0, c1, … as they are
@@ -24,7 +28,7 @@ export function recorder() {
   };
 
   function context(name, canvas, options) {
-    const state = { canvas };
+    const state = { ...DEFAULTS, canvas };
     const record = (method) => (...args) => {
       log.push([name, method, ...args.map(value)]);
     };
@@ -40,7 +44,16 @@ export function recorder() {
         log.push([name, "getImageData", x, y, w, h]);
         return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4).map((_, i) => (i * 37 + (i >> 5) * 11 + w) % 256) };
       },
+      createImageData(w, h) {
+        log.push([name, "createImageData", w, h]);
+        return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) };
+      },
       getContextAttributes: () => ({ willReadFrequently: !!options?.willReadFrequently }),
+      // A text is as wide as its characters: 0.55 em each, at the font's px.
+      measureText(text) {
+        const px = Number(/([\d.e+-]+)px/.exec(state.font)?.[1] ?? 10);
+        return { width: [...String(text)].length * px * 0.55 };
+      },
     };
     return new Proxy({}, {
       get(_, key) {
@@ -49,6 +62,7 @@ export function recorder() {
         if (METHODS.has(key)) return record(key);
         throw new Error(`recordingContext has no ${String(key)}`);
       },
+      has: (_, key) => key in state || key in returning || METHODS.has(key),
       set(_, key, v) {
         state[key] = v;
         log.push([name, key, value(v)]);
@@ -85,10 +99,11 @@ export function recorder() {
   return {
     log,
     document: { createElement },
-    /** A loaded image (an <img>, as these files read one). */
+    /** A loaded image (an <img>, as these files read one): complete, and
+     *  decoded at once when asked. */
     picture(name, width, height) {
       sizes.set(name, { width, height });
-      return named(name, { width, height, naturalWidth: width, naturalHeight: height });
+      return named(name, { width, height, naturalWidth: width, naturalHeight: height, complete: true, decode: async () => {} });
     },
     nameOf: (object) => names.get(object),
     /** The log with every drawImage in its nine-argument form: drawing p at

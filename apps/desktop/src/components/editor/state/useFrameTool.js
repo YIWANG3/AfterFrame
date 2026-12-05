@@ -166,6 +166,8 @@ export function useFrameTool({ active, transformedPreview, normalizedCrop, freeA
     // without this a full-size cut + per-template renderFrame + JPEG encode
     // ran on each change. Coalesce to the last settled one (review F9).
     const timer = setTimeout(() => {
+    // How long a set of them takes, start to shown (scripts/bench-editor's reentry).
+    performance.mark("frame-thumbs:start");
     (async () => {
       await ensureFrameFontsLoaded(); // measure against Outfit, not a fallback
       if (!alive) return;
@@ -211,6 +213,7 @@ export function useFrameTool({ active, transformedPreview, normalizedCrop, freeA
       if (alive) {
         thumbsKeyRef.current = { key, logos, userTemplates, profile };
         setThumbs(next);
+        performance.mark("frame-thumbs:done");
         setCellAspect(repAspect);
       }
     })();

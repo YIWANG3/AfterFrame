@@ -1,0 +1,314 @@
+// Saves of a fixed corpus of edits (testing/saveCorpus.js), each made on canvases that
+// write down every call (testing/recordingContext.js), held one against another: what
+// the save does is the calls it makes to the canvas and to the main process.
+//
+// Today (R2's C0) the two sides are the frozen copy of the save (testing/legacySave.js)
+// and the live one, which must make the same calls: the copy is right. The frozen side's
+// calls over the fixed corpus are kept as hashes (testing/saveCorpus.calls.json): what
+// it draws with is the live code's, and a change there that moves it fails here.
+// R2_PARITY_UPDATE=1 writes them anew; R2_PARITY_RUNS=n saves n long random edits more.
+
+import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { env } from "node:process";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { recorder } from "./testing/recordingContext";
+
+const io = vi.hoisted(() => ({ log: null, entry: null, camera: null, nameOf: null }));
+vi.mock("../../../api", () => ({
+  default: {
+    has: (name) => !(io.entry.source === "web" && name === "processAndSave"),
+    fileVersion: async () => (io.entry.source === "changed" ? "written since" : "as loaded"),
+    processAndSave: async (args) => {
+      io.log.push(["api", "processAndSave", args]);
+      if (io.entry.source === "sharp-fails") throw new Error("unsupported image format");
+    },
+    saveImage: async (savePath, bytes, sourcePath) => { io.log.push(["api", "saveImage", savePath, bytes, sourcePath]); },
+    quickRegister: async (...args) => {
+      io.log.push(["api", "quickRegister", ...args]);
+      return { asset_id: "saved" };
+    },
+    overwriteOriginal: async (id, edit) => {
+      io.log.push(["api", "overwriteOriginal", id, edit]);
+      return { catalog: { asset_id: "photo" } };
+    },
+  },
+}));
+// The file's bytes: which canvas, encoded as what.
+vi.mock("./encodeCanvas", () => ({
+  encodeCanvas: async (canvas, mime) => {
+    io.log.push(["encode", io.nameOf(canvas), mime]);
+    return `bytes of ${io.nameOf(canvas)}`;
+  },
+}));
+vi.mock("../mockups", async (original) => ({
+  ...(await original()),
+  loadMockupImage: async () => io.camera,
+  mockupImageIfLoaded: () => io.camera,
+}));
+
+const { saveEditedImage } = await import("./saveImage");
+const { saveArgs: liveSaveArgs } = await import("./saveArgs");
+const { legacyEditArgs, legacyEditorArgs, legacySaveArgs, legacySaveEditedImage } = await import("./testing/legacySave");
+const { agentEntries, corpusEnv, corpusGroups } = await import("./testing/saveCorpus");
+const { createTransition } = await import("../doc/transition");
+const { validateDoc } = await import("../../../../shared/editDocument.mjs");
+const { canvasMockupAsset } = await import("../imageMath");
+const { cameraOf } = await import("../doc/layout");
+const { applyTextCase, isStickerLayer } = await import("../textState");
+const { isTextLayer } = await import("../layerStack");
+const { runEdit, newReport } = await import("../doc/testing/editOperations");
+
+const CALLS = new URL("./testing/saveCorpus.calls.json", import.meta.url);
+const UPDATE = env.R2_PARITY_UPDATE === "1";
+const RUNS = Number(env.R2_PARITY_RUNS) || 1;
+const kept = UPDATE ? {} : JSON.parse(readFileSync(CALLS, "utf8"));
+const seen = {};
+
+beforeEach(() => {
+  vi.spyOn(console, "error").mockImplementation((...args) => io.log?.push(["console.error", String(args[0])]));
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+afterAll(() => {
+  if (UPDATE) writeFileSync(CALLS, `${JSON.stringify(Object.fromEntries(Object.entries(seen).sort()), null, 2)}\n`);
+});
+
+// ── One save, on canvases of its own ─────────────────────────────────────────
+
+const PATHS = { savePath: "/out/saved.png", sourcePath: "/photos/photo.jpg", saveBasePath: "/photos/photo.jpg", sourceVersion: "as loaded" };
+const pathsOf = (entry) => ({ ...PATHS, savePath: entry.overwrite ? PATHS.saveBasePath : `/out/saved.${entry.format}` });
+
+// What the editor has of the photo, as pictures of this recorder's.
+function photoOf(r, entry, layers) {
+  const sourceImage = r.picture("photo", entry.s1.w, entry.s1.h);
+  if (entry.source === "downsampled") sourceImage.downsampled = true;
+  const stickerImageCache = new Map(layers.filter(isStickerLayer).map((layer) => [layer.stickerPath, r.picture(layer.stickerPath, layer.naturalWidth, layer.naturalHeight)]));
+  let depthField = null;
+  if (entry.depth) {
+    const canvas = r.document.createElement("canvas");
+    canvas.width = 48;
+    canvas.height = 32;
+    depthField = { canvas, fw: 48, fh: 32 };
+  }
+  // A LUT's grade: a copy of the cut, as gradeCanvas makes one.
+  const grader = (lut) => lut && (async (canvas) => {
+    const graded = document.createElement("canvas");
+    graded.width = canvas.width;
+    graded.height = canvas.height;
+    graded.getContext("2d").drawImage(canvas, 0, 0);
+    return graded;
+  });
+  return { sourceImage, transformedPreview: r.picture("preview", 600, 400), depthField, stickerImageCache, grader };
+}
+
+// `save(r)` on fresh recording canvases: what it called, and what it came to.
+async function recorded(entry, save) {
+  const r = recorder();
+  vi.stubGlobal("document", r.document);
+  io.entry = entry;
+  io.log = r.log;
+  io.nameOf = r.nameOf;
+  io.camera = r.picture("camera", 1143, 849);
+  let result;
+  try {
+    result = { saved: await save(r) };
+  } catch (error) {
+    result = { error: error.message };
+  }
+  return { log: r.log, ...result };
+}
+
+/** An entry of the corpus saved by the editor: frozen, or live. */
+function editorSave(entry, transition, { frozen }) {
+  return async (r) => {
+    const layers = transition.layers(entry.doc);
+    const overwrite = entry.overwrite && { id: "held-1", heldPath: "/held/1/photo.jpg", restore: entry.overwrite.restore, label: "too large" };
+    const args = legacyEditorArgs(
+      { doc: entry.doc, transition, photo: photoOf(r, entry, layers), paths: pathsOf(entry), overwrite },
+      { saveArgs: frozen ? legacySaveArgs : liveSaveArgs },
+    );
+    return (frozen ? legacySaveEditedImage : saveEditedImage)(args);
+  };
+}
+
+const transitionOf = (entry, { blobs = entry.blobs, env: given = corpusEnv(entry.exif) } = {}) => (
+  createTransition({ s1: entry.s1, blobs, env: () => given })
+);
+
+// ── What a save is held to ───────────────────────────────────────────────────
+
+// A number as far as the calls say it: what the last bits of a sum do is no difference.
+const settled = (value) => {
+  if (typeof value === "number") return Number.isFinite(value) ? Math.round(value * 1e6) / 1e6 : String(value);
+  if (Array.isArray(value)) return value.map(settled);
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, settled(v)]));
+  return value;
+};
+const hashOf = (run) => createHash("sha256").update(JSON.stringify(settled([run.log, run.saved ?? null, run.error ?? null]))).digest("hex").slice(0, 16);
+
+const isCanvas = (name) => /^c\d+$/.test(name);
+const routeOf = ({ log }) => {
+  if (log.some(([what]) => what === "encode")) return "canvas";
+  if (log.some(([, call, , edit]) => call === "overwriteOriginal" && edit?.original)) return "original";
+  return log.some(([, call]) => call === "processAndSave" || call === "overwriteOriginal") ? "sharp" : "none";
+};
+
+/**
+ * What a save of these layers must have drawn, whichever way it is made: the photo, the
+ * camera, every sticker and logo, every line of text. A save that draws none of it, or
+ * fails, is no save to hold another against.
+ */
+function expectDrawn(run, { layers, mockup, throws }) {
+  if (throws) {
+    expect(run.error).toMatch(throws);
+    return;
+  }
+  expect(run.error).toBeUndefined();
+  const route = routeOf(run);
+  if (route !== "canvas") {
+    expect(["sharp", "original"]).toContain(route);
+    expect(layers.filter((layer) => isTextLayer(layer) || isStickerLayer(layer))).toEqual([]);
+    return;
+  }
+  const pictures = new Set(run.log.filter(([, call]) => call === "drawImage").map(([, , picture]) => picture).filter((name) => !isCanvas(name)));
+  const camera = canvasMockupAsset({ mockup }) ? ["camera"] : [];
+  expect([...pictures].sort()).toEqual([...new Set(["photo", ...camera, ...layers.filter(isStickerLayer).map((l) => l.stickerPath)])].sort());
+  const lines = layers.filter(isTextLayer).flatMap((layer) => (applyTextCase(layer.text, layer.textCase) || " ").split("\n").filter(Boolean));
+  expect(run.log.filter(([, call]) => call === "fillText").length).toBe(lines.length);
+}
+
+/** The frozen save and the live one of a corpus entry: the same calls, of a save that
+ *  drew what it had to. The frozen one's hash is kept. */
+async function holdEditor(entry) {
+  const transition = transitionOf(entry);
+  const layers = transition.layers(entry.doc);
+  const mockup = cameraOf(transition.layoutOf(entry.doc));
+  const frozen = await recorded(entry, editorSave(entry, transition, { frozen: true }));
+  const live = await recorded(entry, editorSave(entry, transition, { frozen: false }));
+  expectDrawn(frozen, { layers, mockup, throws: entry.throws });
+  expect(live.log).toEqual(frozen.log);
+  expect(live.saved).toEqual(frozen.saved);
+  expect(live.error).toEqual(frozen.error);
+  return { route: routeOf(frozen), hash: hashOf(frozen) };
+}
+
+function checkKept(name, hash) {
+  seen[name] = hash;
+  if (UPDATE) return null;
+  if (!(name in kept)) return `${name}: not in saveCorpus.calls.json`;
+  return kept[name] === hash ? null : `${name}: the frozen save makes other calls`;
+}
+
+// ── The corpus ───────────────────────────────────────────────────────────────
+
+const GROUPS = corpusGroups();
+const routes = {};
+
+describe("the frozen save and the live one, over the corpus", () => {
+  // As the editor could have them: the built app's run of the corpus loads them whole
+  // (loadDocument), which takes nothing less.
+  it("are of documents the editor could have", () => {
+    const unsound = Object.values(GROUPS).flatMap((make) => make())
+      .map(({ name, doc }) => [name, validateDoc(doc, { transition: true })])
+      .filter(([, problems]) => problems.length);
+    expect(unsound).toEqual([]);
+  });
+
+  for (const [group, make] of Object.entries(GROUPS)) {
+    it(`make the same calls: ${group}`, async () => {
+      const drifted = [];
+      for (const entry of make()) {
+        const { route, hash } = await holdEditor(entry);
+        routes[entry.name] = route;
+        const wrong = checkKept(entry.name, hash);
+        if (wrong) drifted.push(wrong);
+      }
+      expect(drifted).toEqual([]);
+    });
+  }
+
+  it("make the same calls: the agent's recipes", async () => {
+    const drifted = [];
+    for (const { name, s1, recipe } of agentEntries()) {
+      const payload = { imagePath: "/photos/agent.jpg", savePath: "/out/agent.png", ...recipe };
+      const entry = { name, s1, source: "file" };
+      const saveWith = (save) => async (r) => {
+        const loadImage = async (path) => Object.assign(r.picture(path, 900, 600), { src: path });
+        return save(await legacyEditArgs(payload, r.picture("photo", s1.w, s1.h), { loadImage }));
+      };
+      const frozen = await recorded(entry, saveWith(legacySaveEditedImage));
+      const live = await recorded(entry, saveWith(saveEditedImage));
+      const layers = (await legacyEditArgs(payload, { width: s1.w, height: s1.h }, { loadImage: async (path) => ({ src: path, naturalWidth: 900, naturalHeight: 600 }) })).layers;
+      expectDrawn(frozen, { layers, mockup: null });
+      expect(live.log).toEqual(frozen.log);
+      routes[name] = routeOf(frozen);
+      const wrong = checkKept(name, hashOf(frozen));
+      if (wrong) drifted.push(wrong);
+    }
+    expect(drifted).toEqual([]);
+  });
+
+  // M2 of R2's plan: three documents the calls were first held on, each drawing what is
+  // in it (expectDrawn holds every entry to that; these name what it is).
+  it("draw a text, a template's logo, and a camera stacked with a sticker", async () => {
+    const named = (group, name) => GROUPS[group]().find((entry) => entry.name === name);
+    const drawn = async (entry) => {
+      const { log } = await recorded(entry, editorSave(entry, transitionOf(entry), { frozen: false }));
+      return {
+        pictures: [...new Set(log.filter(([, call]) => call === "drawImage").map(([, , picture]) => picture).filter((name) => !isCanvas(name)))].sort(),
+        texts: log.filter(([, call]) => call === "fillText").map(([, , text]) => text),
+      };
+    };
+    expect(await drawn(named("layers/photo", "layers/text-plain"))).toEqual({ pictures: ["photo"], texts: ["Afterframe"] });
+    expect(await drawn(named("frames/bar-id", "frame/bar-id/3x2"))).toEqual({
+      pictures: ["data:logo,canon:wordmark:#cc0011", "photo"],
+      texts: ["Canon EOS R5", "RF50mm F1.2 L USM"],
+    });
+    const stacked = await drawn(named("layers/frame", "layers/camera-stack-sticker"));
+    expect(stacked.pictures).toEqual(["/r2-corpus/stickers/cat.png", "camera", "photo"]);
+    expect(stacked.texts.length).toBeGreaterThan(0);
+  });
+
+  it("keep every hash there is, and no other", () => {
+    if (UPDATE) return;
+    expect(Object.keys(kept).filter((name) => !(name in seen))).toEqual([]);
+  });
+
+  // Each way a save goes is in it, and so are the ways it goes for the depth and a LUT.
+  it("go every way a save goes", () => {
+    const count = (route) => Object.values(routes).filter((one) => one === route).length;
+    expect(count("sharp")).toBeGreaterThan(50);
+    expect(count("canvas")).toBeGreaterThan(150);
+    expect(count("original")).toBe(1);
+    expect(routes["source/sharp-fails"]).toBe("canvas");
+    expect(routes["source/changed-bare"]).toBe("canvas");
+    expect(routes["source/web-bare"]).toBe("canvas");
+    expect(routes["source/downsampled-bare"]).toBe("sharp");
+    expect(routes["overwrite/bare"]).toBe("sharp");
+  });
+});
+
+// Long edits made at random, saved at steps along the way: not kept, as how many there
+// are is the run's (R2_PARITY_RUNS).
+describe("the frozen save and the live one, over long random edits", () => {
+  for (let run = 1; run <= RUNS; run += 1) {
+    it(`make the same calls: edit ${run}`, async () => {
+      const { history, env: given, photo } = runEdit(run, newReport());
+      const docs = history.steps.filter((_, i, all) => i % 16 === 15 || i === all.length - 1).map(({ doc }) => doc);
+      expect(docs.length).toBeGreaterThan(0);
+      for (const [i, doc] of docs.entries()) {
+        const entry = { name: `random/${run}/${i}`, doc, s1: photo.s1, source: "file", format: "png", overwrite: null };
+        const transition = transitionOf(entry, { blobs: history.blobs, env: given });
+        const layers = transition.layers(doc);
+        const frozen = await recorded(entry, editorSave(entry, transition, { frozen: true }));
+        const live = await recorded(entry, editorSave(entry, transition, { frozen: false }));
+        expectDrawn(frozen, { layers, mockup: cameraOf(transition.layoutOf(doc)) });
+        expect(live.log).toEqual(frozen.log);
+      }
+    });
+  }
+});
