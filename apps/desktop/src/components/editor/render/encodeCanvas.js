@@ -43,7 +43,7 @@ function canUseWorker() {
 
 // One worker per encode, ended when it answers: a save is seconds apart from
 // the next, and an idle worker would keep its GPU context alive.
-function encodeInWorker(bitmap, mimeType) {
+function encodeInWorker(bitmap, mimeType, quality) {
   return new Promise((resolve, reject) => {
     let worker;
     try {
@@ -72,7 +72,7 @@ function encodeInWorker(bitmap, mimeType) {
       workerUnavailable = true;
       reject(new Error(event.message || "encode worker failed to start"));
     };
-    worker.postMessage({ bitmap, type: mimeType, quality: encodeQuality(mimeType) }, [bitmap]);
+    worker.postMessage({ bitmap, type: mimeType, quality }, [bitmap]);
   });
 }
 
@@ -97,12 +97,13 @@ function snapshotCanvas(canvas) {
 }
 
 // Resolves to an ArrayBuffer of the encoded file. `canvas` is left as it is:
-// the caller releases it.
-export async function encodeCanvas(canvas, mimeType) {
+// the caller releases it. `quality`: 0..1, the editor's where it is not given
+// (encodeQuality), as toBlob takes it.
+export async function encodeCanvas(canvas, mimeType, quality = encodeQuality(mimeType)) {
   if (canUseWorker()) {
     try {
       const bitmap = await snapshotCanvas(canvas);
-      const buffer = await encodeInWorker(bitmap, mimeType);
+      const buffer = await encodeInWorker(bitmap, mimeType, quality);
       encodes += 1;
       lastPath = "worker";
       return buffer;
@@ -110,7 +111,7 @@ export async function encodeCanvas(canvas, mimeType) {
       console.warn("[encodeCanvas] encoding on the main thread instead:", error?.message || error);
     }
   }
-  const blob = await canvasToBlob(canvas, mimeType);
+  const blob = await canvasToBlob(canvas, mimeType, quality);
   encodes += 1;
   lastPath = "main";
   return blob.arrayBuffer();

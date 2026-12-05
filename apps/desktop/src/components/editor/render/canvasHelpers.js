@@ -379,7 +379,8 @@ export function decodeWithin(image, label, ms = DECODE_DEADLINE_MS) {
   });
 }
 
-export function canvasToBlob(canvas, mimeType) {
+// `quality`: 0..1, the editor's where it is not given (encodeQuality).
+export function canvasToBlob(canvas, mimeType, quality = encodeQuality(mimeType)) {
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {
       if (blob) {
@@ -387,6 +388,6 @@ export function canvasToBlob(canvas, mimeType) {
         return;
       }
       reject(new Error("Failed to encode canvas"));
-    }, mimeType, encodeQuality(mimeType));
+    }, mimeType, quality);
   });
 }

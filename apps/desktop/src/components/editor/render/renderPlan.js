@@ -124,6 +124,8 @@ function boardNodesOf(board, photo, layout) {
  *     first where the document is sound (driver-order), and what is on the artboard
  *     { op: "node", id, from, node }, from "element" (a template's) or "placed"
  *   encode { format, quality }: the document's, quality 92 where it says none
+ *   layout: the one given, whose words, logos, colours and boxes the nodes are drawn with
+ *     (drawables.js)
  *   exportScale: the artboard's export scale ({ mode, … }), need: what an executor needs
  */
 export function planDocument(doc, layout, target, env = {}) {
@@ -166,6 +168,7 @@ export function planDocument(doc, layout, target, env = {}) {
     fill: { drawn, bg: fillToLegacy(board.fill) },
     ops: [...(asset ? [{ op: "camera", spec: canvas.mockup, asset }] : []), ...order.map((item) => (item === PHOTO ? image : item))],
     encode: { format: doc.encode?.format ?? null, quality: doc.encode?.quality ?? 92 },
+    layout,
     exportScale: board.export?.scale ?? { mode: "native" },
     need: {
       process: photo.process ?? PROCESS_VERSION,

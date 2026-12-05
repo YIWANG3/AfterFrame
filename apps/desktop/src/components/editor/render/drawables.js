@@ -4,16 +4,16 @@
 // those the layout gives it (doc/legacyLayers.js, legacyFromNode), and its place and sizes
 // on the target: fractions of the target, sizes against its width.
 //
-// A node is projected straight from where the document has it to the target, through the
-// plan's M(S3 → target) (projectAttached): not through the turned photo, as the save
-// before the plan went. A wash covers the photo's box on the target. R4's preview of text
-// on a canvas of its own maps a node the same way, so this is a file of its own.
+// A node is placed straight from where the document has it on the target, through the
+// plan's M(S3 → target) (projectAttached, projectPlaced): not through the turned photo, as
+// the save before the plan went. A wash covers the photo's box on the target. R4's preview
+// of text on a canvas of its own maps a node the same way, so this is a file of its own.
 
 import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { legacyFromAttached, legacyFromNode } from "../doc/legacyLayers";
 import { scaledNodeSizes } from "../doc/nodeSizes";
 import { projectAttached } from "../doc/projectLayers";
-import { sizeFieldsOf } from "../layerSizeFields";
+import { scaledSizes } from "../layerSizeFields";
 import { drawnNodes, imageOf } from "./renderPlan";
 
 const degrees = (radians) => (radians * 180) / Math.PI;
@@ -45,16 +45,17 @@ export function projectPlaced(node, { frames, toTarget, target, layout }) {
   };
 }
 
-// The layer's fields, with the place and the sizes of where it is drawn, turned by as
-// much as the target is turned against the photo (today it is not).
-function onTarget(layer, projected, { place, target, turn }) {
+// The layer's fields, at the place it is projected to, turned by as much as the target is
+// turned against the photo (today it is not). Its sizes are the layer's (against the turned
+// photo's width) times the target's width against that, worked out in the order the save
+// before the plan did (saveImage.js, mapLayer): the same numbers to the last bit. A canvas
+// rounds some of them up (drawLayers: the scratch canvas a text or a sticker is drawn on),
+// and a size a bit over a whole number of pixels is a pixel more.
+function onTarget(layer, { x, y }, { place, target, turn, k }) {
   if (layer.type === "overlay") {
     return { ...layer, overlayRect: { x: place.x / target.w, y: place.y / target.h, width: place.w / target.w, height: place.h / target.h } };
   }
-  const sizes = {};
-  for (const field of sizeFieldsOf(layer)) sizes[field] = projected[field];
-  if (layer.type === "sticker") sizes.scale = projected.scale;
-  return { ...layer, x: projected.x, y: projected.y, ...(turn ? { rotation: (layer.rotation ?? 0) + turn } : null), ...sizes };
+  return { ...layer, x, y, ...(turn ? { rotation: (layer.rotation ?? 0) + turn } : null), ...scaledSizes(layer, k) };
 }
 
 /**
@@ -62,13 +63,17 @@ function onTarget(layer, projected, { place, target, turn }) {
  * drawLayersOnCanvas takes it on a canvas of the target's size.
  * @param {object} plan  planDocument's, of a photo whose picture is known
  * @param {object} options
- *   layout: the one the plan was made with; blobs: the document's pixels (blobStore)
+ *   layout: the one the plan was made with, which it has; blobs: the document's pixels
+ *     (blobStore)
  */
-export function drawablesOf(plan, { layout, blobs }) {
+export function drawablesOf(plan, { layout = plan.layout, blobs }) {
   const image = imageOf(plan);
   const frames = makeFrames(image.geometry, { s1: image.s1 });
   const [a, , , b] = image.toTarget;
-  const ctx = { frames, toTarget: image.toTarget, target: plan.size, layout, place: image.place, turn: degrees(Math.atan2(b, a)) };
+  const ctx = {
+    frames, toTarget: image.toTarget, target: plan.size, layout, place: image.place,
+    turn: degrees(Math.atan2(b, a)), k: (frames.s2.w * image.k) / plan.size.w,
+  };
   return drawnNodes(plan).map(({ id, from, node }) => {
     if (from === "attached") return { id, layer: onTarget(legacyFromAttached(node, frames, { blobs }), projectAttached(node, ctx), ctx) };
     const projected = node.place ? projectPlaced(node, ctx) : projectAttached(node, ctx);
