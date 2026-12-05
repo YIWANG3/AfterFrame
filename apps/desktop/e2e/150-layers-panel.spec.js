@@ -477,8 +477,8 @@ test("in the LUT tool the arrows on a row the keyboard is on go through the tree
   await expect.poll(async () => (await call("getLutState")).lut?.name, { timeout: 5_000 }).toBe(first);
 
   await call("selectLayers", ["artboard"]);
-  // The tree's Tab stop is on it once that is drawn.
-  await expect(rowOf("artboard")).toHaveAttribute("tabindex", "0");
+  // Selected from outside any event, it is drawn a task later.
+  await expect(rowOf("artboard")).toHaveAttribute("aria-selected", "true");
   await collapseButton().focus();
   await window().keyboard.press("Tab");
   expect(await focusedRow()).toBe("artboard");
