@@ -1,5 +1,5 @@
 // A saved file's pixels, read and compared, for the specs that hold a save to what it
-// must be (158-save-document). Every pixel is RGBA: a file with no alpha reads as opaque.
+// must be (159-save-document). Every pixel is RGBA: a file with no alpha reads as opaque.
 
 const sharp = require("sharp");
 

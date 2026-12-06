@@ -434,7 +434,7 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // sound (validateDoc), or nothing is done.
     loadDocument: (doc) => loadDocument(h, latest, doc),
     // edit_asset's recipe (doc/agentRecipe.js) as loadDocument's document of the photo
-    // that is open: what the agent's save draws, in the editor (e2e 158). Made as the
+    // that is open: what the agent's save draws, in the editor (e2e 159). Made as the
     // agent's save makes it (src/agent/editRecipe.js): the fonts loaded first, the
     // stickers for their sizes, the texts measured as the editor measures them; its
     // sources are the open photo's.

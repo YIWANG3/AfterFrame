@@ -1,6 +1,6 @@
 # AfterFrame Agent Native 设计：内嵌 MCP Server
 
-> 状态：2026-12-05 R2 渲染计划（`feat/render-plan`，docs/edit-document.md 第 11 节 R2）：`edit_asset`、`apply_frame` 不再有自己的画法，都建编辑器的图层文档、用编辑器自己的保存（`saveDocument`）画和存，Agent 做出来的和用户在编辑器里存的是同一张。`edit_asset` 在渲染端由 `src/agent/editRecipe.js` 建文档（`recipeDocument`，3.13 的规则）再存（`saveRecipe`），e2e 158 把同一份配方载进编辑器存，两个文件平均差 < 1；`apply_frame` 在 `src/agent/applyFrame.js`（`saveFrame`）：空配方的照片文档，套上模板，选项变成边框面板的命令（`src/agent/frameOptions.js` 的 `frameOptionsToCommands`），等字体、logo、机身图都到了再排版（`state/frameEnv.js` 的 `settle`），再存。看得到的变化：
+> 状态：2026-12-05 R2 渲染计划（`feat/render-plan`，docs/edit-document.md 第 11 节 R2）：`edit_asset`、`apply_frame` 不再有自己的画法，都建编辑器的图层文档、用编辑器自己的保存（`saveDocument`）画和存，Agent 做出来的和用户在编辑器里存的是同一张。`edit_asset` 在渲染端由 `src/agent/editRecipe.js` 建文档（`recipeDocument`，3.13 的规则）再存（`saveRecipe`），e2e 159 把同一份配方载进编辑器存，两个文件平均差 < 1；`apply_frame` 在 `src/agent/applyFrame.js`（`saveFrame`）：空配方的照片文档，套上模板，选项变成边框面板的命令（`src/agent/frameOptions.js` 的 `frameOptionsToCommands`），等字体、logo、机身图都到了再排版（`state/frameEnv.js` 的 `settle`），再存。看得到的变化：
 >
 > - `edit_asset`、`apply_frame` 都收 `quality`：JPEG 质量，1 到 100 的整数，缺省 92（以前固定 92）；PNG 不管；越界或不是整数直接报错，不夹（两个工具共用 `electron/mcp/tools/render.js` 的 `qualityOf`，在问渲染端之前查）。`crop_assets` 没有 `quality`，仍按 92 写（`export_assets` 的 `quality` 是另一个工具的，没动）。
 > - RAW 能编辑了：`edit_asset`、`apply_frame` 和 `crop_assets` 的矩形 / 旋转 / 翻转模式（mode 2）都从编辑器编辑这张 RAW 时用的那张图出发（`electron/rawEditSource.js` 的 `editSourceFor`）：HD 预览就是 RAW 原尺寸时用它，不然把 RAW 渲染成全尺寸，第一次要几秒（M3 Mac 上 45 MP 约 1 秒，渲染结果留着，下次直接用）。结果和编辑器存一张 RAW 的编辑一样：与这张 RAW 配对、带它的 EXIF、自己开一个版本族（以前 RAW 直接报错）。

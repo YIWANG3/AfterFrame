@@ -133,7 +133,7 @@ describe("offBoardIds", () => {
 
   // A layer's place is of the whole photo, and a crop takes the artboard to a part of it:
   // what the crop leaves out is off the artboard as much as what was dragged past it (e2e
-  // 158's odd width: the right half kept, a text at 0.15 not in it, at 0.6 in it).
+  // 159's odd width: the right half kept, a text at 0.15 not in it, at 0.6 in it).
   it("is what is attached where a crop leaves it off the artboard", () => {
     for (const [x, off] of [[0.15, ["mine"]], [0.6, []]]) {
       const edit = attachedAt(x, { text: "x", y: 0.15, fontSize: 40 }).crop({ cx: 0.75, cy: 0.5, w: 0.5, h: 1 }).commit();

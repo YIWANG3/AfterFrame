@@ -100,7 +100,7 @@ test.describe("Frame preset save (unified canvas)", () => {
   });
 
   // R2's question 1: a logo on the photo has a soft shadow, as apply_frame always drew it
-  // (black, 45 %: e2e 158 has it in the file); one in a margin has none.
+  // (black, 45 %: e2e 159 has it in the file); one in a margin has none.
   test("a template's logo has a soft shadow on the photo, and none in a margin", async () => {
     await closeEditor(window);
     const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 })

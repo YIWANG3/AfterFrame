@@ -107,7 +107,7 @@ sign on its own: with nothing selected the first row, the artboard, already
 has it.
 
 A few of the editor's test backdoors (`window.__afterframeTest`) exist for the
-specs that hold a save to what it must be (`158-save-document` and the frame
+specs that hold a save to what it must be (`159-save-document` and the frame
 specs):
 
 | Backdoor | What it does |
@@ -120,7 +120,7 @@ specs):
 
 `openEditor(path)` gives the frame layout no EXIF, so a template's texts and
 logo come out empty: a spec that checks them opens the photo by its catalog
-row (`getAssetDetail`), as 158 does. To compare saved files, use
+row (`getAssetDetail`), as 159 does. To compare saved files, use
 `e2e/helpers/pixels.js` (`readRaw`, `pixelAt`, `difference`, `bestOffset`,
 `meanOf`, `crop`, `markCentroid`, `columnAlpha`, `rowAlpha`): every file reads
 as RGBA, one with no alpha as opaque.

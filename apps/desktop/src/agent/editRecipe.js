@@ -1,6 +1,6 @@
 // edit_asset's recipe saved as a document (R2's C7): docFromAgentRecipe, laid out as the
 // editor lays a document out, and saved by saveDocument, the editor's own save. What it
-// draws is the editor's of the same document (e2e 158); how it differs from the save
+// draws is the editor's of the same document (e2e 159); how it differs from the save
 // before it is render/saveDocument.parity.test.js's K5, K6 and K7.
 
 import { createBlobStore } from "../components/editor/doc/blobStore";
