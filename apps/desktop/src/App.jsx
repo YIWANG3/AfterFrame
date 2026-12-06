@@ -1960,12 +1960,13 @@ export default function App() {
                 />
                 </div>
               </div>
-              {missingView && currentItems.length ? (
+              {missingView && (currentItems.length || workspace.missingChecking) ? (
                 <MissingFilesBar
                   selected={missingTargets().length}
                   busy={missingFiles.busy}
-                  onRelink={api.has("relinkFromFolder") ? () => missingFiles.relink(missingTargets()) : undefined}
-                  onRemove={() => missingFiles.remove(missingTargets())}
+                  checking={workspace.missingChecking}
+                  onRelink={currentItems.length && api.has("relinkFromFolder") ? () => missingFiles.relink(missingTargets()) : undefined}
+                  onRemove={currentItems.length ? () => missingFiles.remove(missingTargets()) : undefined}
                 />
               ) : null}
               {dropActive && (

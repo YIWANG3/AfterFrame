@@ -72,7 +72,6 @@ from .db import (
     upsert_catalog_root,
     verify_assets,
 )
-from .db.facets import names_facet
 from .db.folders import list_folders, locate_folder
 from .job_runner import (
     run_ai_repaint_job,
@@ -1884,19 +1883,6 @@ def _browse_row_payload(row, catalog) -> dict:
     }
 
 
-def _asks_for_missing(status, filters, base) -> bool:
-    """Whether a view's membership is the missing flag: the "missing" status,
-    the missing facet (an any_of group's too), in the view or in the smart
-    collection rules it sits in."""
-    if status == "missing" or names_facet(filters, "missing"):
-        return True
-    while isinstance(base, dict):
-        if base.get("status") == "missing" or names_facet(base.get("filters"), "missing"):
-            return True
-        base = base.get("base")
-    return False
-
-
 def _cmd_browse_images(args, connection, catalog, parser):
     facet_filters = json.loads(args.filters) if args.filters else None
     base = json.loads(args.base) if args.base else None
@@ -1905,12 +1891,11 @@ def _cmd_browse_images(args, connection, catalog, parser):
     # _browse_row_payload). Missing badges still appear just by scrolling: the
     # grid asks check-sources about the cards in view, also read-only —
     # reconciling assets.exists_on_disk is left to the verify-assets sweep.
-    # The one exception is a view that asks for missing originals, whose
-    # membership IS the flag: its first page sweeps the library first, so
-    # opening or refreshing it shows what is missing now (files put back drop
-    # out, new ones come in).
-    if not args.offset and _asks_for_missing(args.status, facet_filters, base):
-        verify_assets(connection, catalog_root=catalog.root)
+    # That holds for a view of missing originals too, whose membership is the
+    # flag: the app sweeps in the background when one is opened or refreshed
+    # and browses again if anything changed, and an agent's search sweeps
+    # before it browses. Sweeping here held up every click behind a stat of
+    # the whole library (docs/review/2026-12-05-前后台资源争用梳理.md, B8).
     for row in list_image_assets(connection, status=args.status, limit=args.limit, offset=args.offset, search=args.search, sort=args.sort, filters=facet_filters, base=base, similar_to=args.similar_to):
         payload.append(_browse_row_payload(row, catalog))
     print(json.dumps(payload, indent=2))
@@ -2395,9 +2380,8 @@ def _cmd_set_asset_flag(args, connection, catalog, parser):
 def _cmd_browse_collection(args, connection, catalog, parser):
     payload = []
     filters = json.loads(args.filters) if args.filters else None
-    # The missing originals of a collection: checked first, as in browse-images.
-    if not args.offset and _asks_for_missing(None, filters, None):
-        verify_assets(connection, catalog_root=catalog.root)
+    # The stored flags, as in browse-images: a view of a collection's missing
+    # originals is swept by its caller.
     rows = browse_collection(
         connection, args.collection_id, limit=args.limit, offset=args.offset,
         search=args.search, filters=filters, sort=args.sort,
