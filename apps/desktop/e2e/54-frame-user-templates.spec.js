@@ -114,8 +114,10 @@ test("a preset plus your own text saves as a template that keeps where each part
   expect(JSON.stringify(saved)).not.toContain("On the photo");
   // Nor which template they came from: the layers are this one's now.
   expect(JSON.stringify(saved)).not.toMatch(/presetKey|presetId/);
-  // It is first in the panel, named.
-  await expect(window.locator(`[data-frame-template="${saved.id}"]`).first()).toContainText("My bar");
+  // The name is available on hover. The panel shows only the thumbnail.
+  const preset = window.locator("[data-frame-template]").first();
+  await expect(preset.getByTitle("My bar", { exact: true })).toBeVisible();
+  await expect(preset).not.toContainText("My bar");
   await closeEditor(window);
 });
 

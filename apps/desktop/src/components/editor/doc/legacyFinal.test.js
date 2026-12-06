@@ -98,7 +98,7 @@ describe.each(FRAME_TEMPLATES.map((tpl) => [tpl.id, tpl]))("a template that was 
           // With no words for any of its lines, all that is left is the canvas: an
           // empty frame, or a camera.
           const plain = { screen: "builtin:camera-screen-plain@1", stack: "builtin:camera-screen-stack-plain@1" }[today.canvas.mockup?.layout];
-          const component = today.layers.length ? `builtin:${id}@1` : plain;
+          const component = today.layers.length ? `builtin:${id}@${tpl.version}` : plain;
           expect(Object.keys(made.doc.components), at).toEqual(component ? [component] : []);
           expect(made.frame?.component, at).toBe(component);
           if (component) expect(changesIn(made), at).toEqual({ overrides: {}, hidden: [] });

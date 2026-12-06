@@ -11,6 +11,8 @@ const KEYS = {
   "bar-dark": ["model", "lens", "logo"],
   "bar-exif": ["logo", "exif"],
   "bar-full": ["model", "lens", "logo", "exif"],
+  "border-inner-white": ["model", "lens", "exif"],
+  "bar-inner-gold": ["model", "lens", "logo"],
   "camera-screen": ["model", "exif"],
   "camera-screen-plain": [],
   "camera-screen-stack": ["model", "exif"],

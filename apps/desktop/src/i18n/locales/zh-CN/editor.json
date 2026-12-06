@@ -250,6 +250,8 @@
       "bar-dark": "信息条 · 黑",
       "bar-exif": "信息条 · 参数",
       "bar-full": "信息条 · 全信息",
+      "border-inner-white": "白边 · 黑色内描边",
+      "bar-inner-gold": "信息条 · 金色内描边",
       "blur-card": "虚化 · 卡片",
       "palette-card": "照片取色 · 卡片",
       "blur-story": "虚化 · 9:16",

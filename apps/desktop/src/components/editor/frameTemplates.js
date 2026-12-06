@@ -120,6 +120,25 @@ export const FRAME_TEMPLATES = [
     ],
   },
   {
+    id: "bar-inner-gold", version: 4, name: "信息条 · 金色内描边", family: "bar",
+    canvas: {
+      pad: { bottom: 0.122 },
+      bg: { type: "solid", color: "#0c0c0c" },
+      photo: { innerBorderStrength: 10, innerBorderColor: "#f5d45b" },
+    },
+    elements: [
+      { key: "model", type: "text", content: "{camera_model}",
+        anchor: { region: "bottom", h: "left", v: "center", inset: 0.05, dy: -0.0132 },
+        style: { font: "grotesk", weight: 400, size: 0.024, color: WHITE } },
+      { key: "lens", type: "text", content: "{lens_model}",
+        anchor: { region: "bottom", h: "left", v: "center", inset: 0.05, dy: 0.0192 },
+        style: { font: "grotesk", weight: 400, size: 0.0165, color: "#8a8a8a" } },
+      { key: "logo", type: "logo", variant: "symbol", color: WHITE,
+        anchor: { region: "bottom", h: "right", v: "center", inset: 0.05 },
+        style: { size: 0.062 } },
+    ],
+  },
+  {
     id: "bar-exif", version: 1, name: "信息条 · 参数", family: "bar",
     canvas: { pad: { bottom: 0.118 }, bg: { type: "solid", color: "#ffffff" } },
     elements: [
@@ -266,6 +285,25 @@ export const FRAME_TEMPLATES = [
       { key: "lens", type: "text", content: "{lens_model}", group: "info",
         anchor: { region: "bottom", h: "left", v: "center", inset: 0.055 },
         style: { font: "grotesk", weight: 400, size: 0.0145, color: SUB } },
+      { key: "exif", type: "exif", fields: ["focal", "aperture", "shutter", "iso"],
+        anchor: { region: "bottom", h: "right", v: "center", inset: 0.055 },
+        style: { font: "grotesk", weight: 400, size: 0.0145, color: "#8a8a8a" } },
+    ],
+  },
+  {
+    id: "border-inner-white", version: 1, name: "白边 · 黑色内描边", family: "margin",
+    canvas: {
+      pad: { top: 0.075, right: 0.075, bottom: 0.18, left: 0.075 },
+      bg: { type: "solid", color: "#ffffff" },
+      photo: { innerBorderStrength: 20 },
+    },
+    elements: [
+      { key: "model", type: "text", content: "{camera_model}",
+        anchor: { region: "bottom", h: "left", v: "center", inset: 0.055, dy: -0.0116 },
+        style: { font: "grotesk", weight: 400, size: 0.02, color: INK } },
+      { key: "lens", type: "text", content: "{lens_model}",
+        anchor: { region: "bottom", h: "left", v: "center", inset: 0.055, dy: 0.016 },
+        style: { font: "grotesk", weight: 400, size: 0.0145, color: "#6e6e6e" } },
       { key: "exif", type: "exif", fields: ["focal", "aperture", "shutter", "iso"],
         anchor: { region: "bottom", h: "right", v: "center", inset: 0.055 },
         style: { font: "grotesk", weight: 400, size: 0.0145, color: "#8a8a8a" } },

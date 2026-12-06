@@ -1,7 +1,7 @@
 // Border/frame controls, shown inside the Text tool (no separate frame tool).
 //  1. Frame presets — a compact strip (scroll horizontally; the chevron expands
 //     to a full grid). Click one to drop its text + logo layers + margins.
-//     The user's own templates come first, named, with rename / duplicate /
+//     The user's own templates come first, with rename / duplicate /
 //     delete on hover; "Save as template" keeps the current look as one.
 //  2. Manual border — four compact scrub-inputs (top/bottom/left/right; drag on
 //     the box or click to type) with a Sketch-style link toggle: linked (default)
@@ -88,7 +88,6 @@ export default function BorderControls({
             ? <img src={thumb} alt="" className="absolute inset-0 h-full w-full object-contain p-1" />
             : <div className="absolute inset-0 m-auto h-3.5 w-3.5 animate-pulse rounded-full bg-hover" />}
         </button>
-        {mine && <div className="truncate px-0.5 text-center text-[9.5px] text-muted2">{tpl.name}</div>}
         {mine && (
           <div className="absolute right-0.5 top-0.5 hidden gap-0.5 group-hover:flex">
             {action(Pencil, t("border.rename"), () => setNaming({ id: tpl.id, name: tpl.name }))}

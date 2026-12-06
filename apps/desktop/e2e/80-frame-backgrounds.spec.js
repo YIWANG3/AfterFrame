@@ -464,4 +464,31 @@ test.describe("Frame backgrounds made from the photo", () => {
     await window.evaluate(() => window.__afterframeTest.undo());
     await expect.poll(atTop).toEqual([0, 0, 0, 255]);
   });
+
+  test("the built-in inner-border presets apply their saved colors and margins", async () => {
+    await window.evaluate(() => window.__afterframeTest.closeEditor());
+    await window.evaluate((p) => window.__afterframeTest.openEditor(p), FIX);
+    await waitForEditor(window, { preview: true });
+    await window.evaluate(() => window.__afterframeTest.setTool("frame"));
+    const presets = window.locator("[data-frame-templates]");
+    const border = window.getByRole("slider", { name: "Inner border" });
+    const pixel = (y) => window.evaluate((fy) => window.__afterframeTest.sampleVisiblePixel(0.5, fy), y);
+
+    const white = presets.getByTitle("White margin · Black inner border", { exact: true });
+    await expect(white.locator("img")).toBeVisible();
+    await white.click();
+    await expect(border).toHaveValue("20");
+    await expect.poll(() => pixel(-0.003)).toEqual([0, 0, 0, 255]);
+    await expect.poll(() => pixel(-0.03)).toEqual([255, 255, 255, 255]);
+
+    const gold = presets.getByTitle("Bar · Gold inner border", { exact: true });
+    await expect(gold.locator("img")).toBeVisible();
+    await gold.click();
+    await expect(window.getByTitle("Bottom", { exact: true }).getByRole("spinbutton")).toHaveValue("18");
+    await expect(border).toHaveValue("10");
+    await expect.poll(() => pixel(1.004)).toEqual([245, 212, 91, 255]);
+    await expect.poll(() => pixel(1.04)).toEqual([12, 12, 12, 255]);
+    const exported = await readPixels(await saveTo("gold-inner-border.png"));
+    expect(exported.info.height).toBe(SRC_H + 183);
+  });
 });

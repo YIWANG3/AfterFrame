@@ -250,6 +250,8 @@
       "bar-dark": "Bar · Black",
       "bar-exif": "Bar · Settings",
       "bar-full": "Bar · Everything",
+      "border-inner-white": "White margin · Black inner border",
+      "bar-inner-gold": "Bar · Gold inner border",
       "blur-card": "Blur · Card",
       "palette-card": "Photo Colors · Card",
       "blur-story": "Blur · 9:16",
