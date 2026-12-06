@@ -70,7 +70,7 @@ function saveOf(i = 0) {
   const [doc, env, target] = saveDocument.mock.calls[i];
   return {
     layers: doc.layers, layout: env.layout, ...env.sources[SID], savePath: target.savePath, originPath: target.originPath,
-    register: target.register, overwrite: target.overwrite,
+    metadataPath: target.metadataPath, register: target.register, overwrite: target.overwrite,
   };
 }
 const savesOf = () => saveDocument.mock.calls.map((_, i) => saveOf(i));
@@ -357,6 +357,22 @@ describe("Save As", () => {
     const raw = mount({ item: { ...photo, asset_type: "raw", image_path: "/photos/a.cr3" }, sourcePath: "/renders/a.jpg" });
     await raw.result.handleSaveAs();
     expect(saveOf(3)).toMatchObject({ pixelPath: "/renders/a.jpg", version: null, originPath: "/photos/a.cr3" });
+  });
+
+  // The render may be gone by the save (an agent's batch prunes the app's renders): the
+  // camera's make, date and place are the RAW's all the same.
+  it("of a RAW has the RAW's EXIF, not that of the picture it is edited as", async () => {
+    const raw = mount({ item: { ...photo, asset_type: "raw", image_path: "/photos/a.cr3" }, layers: [layer("one")], sourcePath: "/renders/a.jpg" });
+    await raw.result.handleSaveAs();
+    expect(saveOf(0)).toMatchObject({ pixelPath: "/renders/a.jpg", metadataPath: "/photos/a.cr3", originPath: "/photos/a.cr3" });
+    // A photo's own file, and the copy of it Overwrite holds, are their own EXIF's.
+    const host = mount({ layers: [layer("one")] });
+    await host.result.handleSaveAs();
+    expect(saveOf(1)).toMatchObject({ pixelPath: photo.image_path, metadataPath: undefined });
+    await host.result.handleOverwrite();
+    expect(saveOf(2)).toMatchObject({ pixelPath: "/held/1/a.jpg", metadataPath: undefined });
+    await host.result.handleSaveAs();
+    expect(saveOf(3)).toMatchObject({ pixelPath: "/held/1/a.jpg", metadataPath: undefined });
   });
 
   it("does not need an edit, and is not one to Overwrite", async () => {

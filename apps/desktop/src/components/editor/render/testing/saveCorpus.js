@@ -14,7 +14,7 @@ import { FRAME_TEMPLATES } from "../../frameTemplates";
 import { BASE_STATE } from "../../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../../textState";
 import { createBlobStore } from "../../doc/blobStore";
-import { boardOf, patchBoard, patchPhoto, photoOf, setGeometry } from "../../doc/commands";
+import { boardOf, patchBoard, patchPhoto, photoOf, setGeometry, setNodeFields } from "../../doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "../../doc/components";
 import { applyTemplate, frameOf, setHidden, setMockup } from "../../doc/frameCommands";
 import { setShown } from "../../doc/layerCommands";
@@ -266,6 +266,12 @@ export function layerGroups() {
       on("off-board", [text({ x: 1.9, y: 0.5 })], { canvas: margins }),
       // The same on the photo only cropped: all there is to save is the photo (R2's C6).
       on("off-board-bare", [text({ x: 1.9, y: 0.5 })]),
+      // A text on the photo dragged wholly past its edge, where there is no margin: it is
+      // still the photo's (e2e 141), and all there is to save is the photo, cropped.
+      ((made) => {
+        const [words] = photoOf(made.doc).children;
+        return { ...made, doc: setNodeFields(made.doc, words.id, { anchor: { u: 1.6, v: 0.5 } }) };
+      })(on("off-board-attached", [text({ x: 0.5, y: 0.5 })])),
     ],
     frame: () => {
       const bar = () => framed(fromLegacy({ s1, state: { normalizedCrop: crop } }), componentFromBuiltin({ id: "bar-id" }));

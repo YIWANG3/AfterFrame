@@ -108,6 +108,18 @@ describe("the main process's save of a plan", () => {
     expect(argsOf(entry)).toMatchObject({ transform: { crop: expect.any(Object) }, quality: 92 });
   });
 
+  // And where it is a text attached to the photo, dragged wholly past its edge with no
+  // margin (e2e 141), as the layout's measure places it.
+  it("is where all that is on the photo is attached to it and wholly off the artboard", () => {
+    const entry = named("layers/off-board-attached");
+    const transition = createTransition({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) });
+    const sources = { [photoOf(entry.doc).source.sid]: entry.s1 };
+    const planWith = (more) => planDocument(entry.doc, transition.layoutOf(entry.doc), { kind: "export" }, { sources, ...more });
+    expect(transition.layers(entry.doc)).toHaveLength(1);
+    expect(sharpArgsOf(planWith({ measure: corpusEnv(entry.exif).measure }), { api: API, pixelPath: "/photos/photo.jpg" })).toMatchObject({ transform: { crop: expect.any(Object) }, quality: 92 });
+    expect(sharpArgsOf(planWith({}), { api: API, pixelPath: "/photos/photo.jpg" })).toBeNull();
+  });
+
   it("is not where there is no main process or no file", () => {
     const entry = named("source/changed-bare");
     expect(argsOf(entry)).not.toBeNull();

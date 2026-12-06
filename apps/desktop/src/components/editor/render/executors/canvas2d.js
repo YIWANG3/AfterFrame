@@ -5,8 +5,10 @@
 // photo, one that is behind the subject on a canvas of its own first. Every number is the
 // plan's; what it is given are the pictures, decoded.
 
+import { affine, rotatedBounds } from "../../../../../shared/editGeometry.mjs";
 import { applyDepthOcclusion, buildDepthOcclusion, depthPlacement } from "../depthProjection";
-import { IN_MEMORY, decodeWithin, releaseCanvasImage } from "../canvasHelpers";
+import { IN_MEMORY, decodeWithin, getSourceDimensions, releaseCanvasImage } from "../canvasHelpers";
+import { CANVAS_MAX_AREA, CANVAS_MAX_EDGE, fitsCanvas } from "../canvasLimit";
 import { composeArtboard } from "../composeArtboard";
 import { drawablesOf } from "../drawables";
 import { loadLayerFonts } from "../drawLayers";
@@ -28,6 +30,46 @@ function smooth(ctx) {
   ctx.imageSmoothingQuality = "high";
 }
 
+const LIMIT = { area: CANVAS_MAX_AREA, edge: CANVAS_MAX_EDGE };
+
+// Whether every canvas renderContent makes of the photo, at its own pixels, is one a canvas
+// draws (canvasLimit.js): the photo turned or mirrored whole, and the cut.
+function cutsWithin(picture, { quarterTurns, flipX, flipY, freeAngle }, cut, limit) {
+  const { width, height } = getSourceDimensions(picture);
+  const direct = ((quarterTurns % 4) + 4) % 4 === 0 && !flipX && !flipY && !freeAngle;
+  const turned = !direct && rotatedBounds(width, height, quarterTurns * 90);
+  return fitsCanvas({ w: Math.max(1, Math.round(cut.width)), h: Math.max(1, Math.round(cut.height)) }, limit)
+    && (!turned || fitsCanvas({ w: turned.width, h: turned.height }, limit));
+}
+
+// The photo cut and graded, at the photo's own pixels (renderContent), as the save before
+// the plan made it. Where a canvas that takes would be past the canvas's limit it would draw
+// nothing, and the file would have no photo: a photo whose own pixels are past it, turned or
+// not, drawn smaller to fit or only cut. Then the photo is drawn into its place in one go,
+// as large as it is there (M(S1 → target) less the place's corner), from the picture, which
+// a canvas draws whatever its size.
+async function contentOf(picture, image, { grade, trace, inMemory, attrs, limit }) {
+  const { edit, cut, matrix } = image.source;
+  if (cutsWithin(picture, edit, cut, limit)) {
+    const { quarterTurns, flipX, flipY, freeAngle, normalizedCrop } = edit;
+    const { canvas } = await renderContent({
+      sourceImage: picture, quarterTurns, flipX, flipY, freeAngle, normalizedCrop, cut, gradeContent: grade, trace, inMemory,
+    });
+    return canvas;
+  }
+  const { place, s1 } = image;
+  const canvas = canvasOf(place, attrs);
+  const ctx = canvas.getContext("2d");
+  smooth(ctx);
+  ctx.setTransform(...affine.toCanvas(affine.mul(affine.translate(-place.x, -place.y), matrix)));
+  ctx.drawImage(picture, 0, 0, s1.w, s1.h);
+  trace?.("cut");
+  if (!grade) return canvas;
+  const graded = await grade(canvas);
+  releaseCanvasImage(canvas);
+  return graded;
+}
+
 /**
  * Draws a plan, and hands on what was drawn.
  * @param {object} plan  planDocument's, of a photo whose picture is known
@@ -40,13 +82,15 @@ function smooth(ctx) {
  *   blobs: the document's pixels; trace: (step) => void, or null
  *   inMemory: every canvas it makes kept in memory (IN_MEMORY), for pictures that are
  *     (a template's thumbnail): nothing of it is read back from the GPU
+ *   limit: how large a canvas draws (canvasLimit.takeCanvasLimit), Chromium's by default:
+ *     no canvas it makes is larger
  * @param {object} sink  { kind: "encoded", format, quality, mainEncodes }: the file's
  *   bytes (encodeOutput), every canvas released; or { kind: "raster" }: the canvas, the
  *   caller's to release
  * @returns {Promise<{ bytes } | { canvas }>}
  */
 export async function run(plan, res, sink) {
-  const { picture, grade = null, depth = null, pictures, mockupImage, blobs, trace = null, inMemory = false } = res;
+  const { picture, grade = null, depth = null, pictures, mockupImage, blobs, trace = null, inMemory = false, limit = LIMIT } = res;
   const attrs = inMemory ? IN_MEMORY : undefined;
   const image = imageOf(plan);
   // The background, the camera and the photo are drawn at once (composeArtboard): what a
@@ -72,10 +116,7 @@ export async function run(plan, res, sink) {
     await decodeWithin(picture, "saveImage");
   }
   trace?.("decoded");
-  const { quarterTurns, flipX, flipY, freeAngle, normalizedCrop } = image.source.edit;
-  const { canvas: content } = await renderContent({
-    sourceImage: picture, quarterTurns, flipX, flipY, freeAngle, normalizedCrop, cut: image.source.cut, gradeContent: grade, trace, inMemory,
-  });
+  const content = await contentOf(picture, image, { grade, trace, inMemory, attrs, limit });
 
   // The photo in a larger output (margins, a ratio, a camera); the cut itself, its
   // context still turned as it was cut; or, graded or of another size, a copy of it on a

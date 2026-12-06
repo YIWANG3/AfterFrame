@@ -604,7 +604,8 @@ for (const strict of [false, true]) {
       expect(editor.history).toBe(editor.historyRef.current);
       expect(editor.edit).toBe(editor.editRef.current);
       expect(editor.layoutRef.current).toEqual(editor.layout);
-      expect(refs).toHaveLength(10);
+      expect(editor.offBoardRef.current).toEqual(editor.offBoard);
+      expect(refs).toHaveLength(11);
       for (const key of refs) expect(editor[key]).toBe(before[key]);
     });
 

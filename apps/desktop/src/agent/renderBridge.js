@@ -18,7 +18,7 @@ import { GROUP_SIZE_OPTIONS, MAX_TEMPLATE_COUNT } from "../components/collage/co
 import { FONT_OPTIONS } from "../components/editor/textState";
 import { FRAME_TEMPLATES } from "../components/editor/frameTemplates";
 import { loadLogoRegistry } from "../components/editor/render/brandLogos";
-import { frameTemplateOf, saveFrame } from "./applyFrame";
+import { checkFrame, frameTemplateOf, saveFrame } from "./applyFrame";
 import { FRAME_RATIOS, frameCameras } from "./frameOptions";
 import { saveRecipe } from "./editRecipe";
 import api from "../api";
@@ -102,6 +102,8 @@ async function handleEdit(payload) {
     width: saved.width,
     height: saved.height,
     route: saved.route,
+    // Drawn as large as a canvas draws, past its limit: the size the edit would have had.
+    smaller: saved.smaller,
   };
 }
 
@@ -123,8 +125,15 @@ async function handleFrame(payload) {
   const saved = await saveFrame(payload, { picture, mine, profile: profile || {}, logos });
   return {
     saved_path: saved.path, template_id: saved.template.id, camera: saved.camera,
-    width: saved.width, height: saved.height, asset: saved.asset,
+    width: saved.width, height: saved.height, asset: saved.asset, route: saved.route, smaller: saved.smaller,
   };
+}
+
+// apply_frame's template and options, checked once before any photo is read (a RAW's
+// first render takes seconds): throws as handleFrame would.
+async function handleFrameCheck(payload) {
+  checkFrame(payload, await userFrameTemplates());
+  return {};
 }
 
 // What an agent can ask for — enumerations for edit_asset / apply_frame /
@@ -159,6 +168,7 @@ const HANDLERS = {
   collage: handleCollage,
   edit: handleEdit,
   frame: handleFrame,
+  frameCheck: handleFrameCheck,
   capabilities: handleCapabilities,
   // open_view is injected via deps at registration time
 };

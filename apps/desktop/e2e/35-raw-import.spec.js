@@ -418,6 +418,13 @@ test("editing a RAW whose embedded preview is smaller than the RAW saves the RAW
   // The HD preview is the embedded 2000 px JPEG; the editor did not stop there.
   const hd = (await tool("get_asset", { asset_id: raw.asset_id })).image_preview_hd_path;
   expect(await sharp(hd).metadata()).toMatchObject({ width: 2000, height: 1125 });
+  // The render the editor edits is the app's own, and an agent's batch may prune it
+  // before the save: the saved file's EXIF is the RAW's, not the render's. Its EXIF made
+  // another camera's (the sidecar's render keeps the RAW's), as e2e 28 does for agents.
+  const cache = path.join(ctx.userDataDir, "raw-edit-cache");
+  const [render] = fs.readdirSync(cache).filter((name) => name.endsWith(".jpg")).map((name) => path.join(cache, name));
+  const renamed = await sharp(render).withExif({ IFD0: { Make: "Rendition", Model: "Not the RAW" } }).jpeg({ quality: 95 }).toBuffer();
+  fs.writeFileSync(render, renamed);
 
   const out = path.join(fs.realpathSync(work.root), "gfx-like_edited.jpg");
   await ctx.app.evaluate(({ dialog }, filePath) => {
@@ -427,9 +434,12 @@ test("editing a RAW whose embedded preview is smaller than the RAW saves the RAW
   await expect.poll(() => fs.existsSync(out), { timeout: 30_000 }).toBe(true);
   await expect.poll(async () => (await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), out))?.raw_path, { timeout: 15_000 })
     .toBe(raw.image_path);
-  expect(await sharp(out).metadata()).toMatchObject({ width: 2048, height: 1152 });
+  const saved = await sharp(out).metadata();
+  expect(saved).toMatchObject({ width: 2048, height: 1152 });
+  const exif = saved.exif?.toString("latin1") ?? "";
+  expect(exif, "the RAW's camera").toContain("Synthetic DNG");
+  expect(exif).not.toContain("Not the RAW");
   // Rendered once into the userData cache, not into the catalog.
-  const cache = path.join(ctx.userDataDir, "raw-edit-cache");
   expect(fs.readdirSync(cache).filter((name) => name.endsWith(".jpg"))).toHaveLength(1);
   await ctx.window.keyboard.press("Escape");
   await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(false);

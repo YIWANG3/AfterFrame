@@ -14,10 +14,11 @@
 // user dragged wholly off the artboard is in no file, and the photo alone is the main
 // process's to save; past the canvas's limit Save As is drawn as large as a canvas draws
 // and says how large, and Overwrite is refused, as it is for a photo the editor could only
-// decode smaller.
+// decode smaller; a photo whose own pixels are past it is in the file all the same.
 //
 // And edit_asset (R2's C7): the agent's recipe is the editor's document, saved as the
-// editor saves it, with what is in a margin over what is on the photo.
+// editor saves it, with what is in a margin over what is on the photo; past what a canvas
+// draws it says so, at the size it saved, and of a HEIC that it drew its transcode.
 //
 // And apply_frame (R2's C8): a template and its options are put on as the Frame panel puts
 // them on and saved as the editor saves them, so an agent's frame is the editor's file of
@@ -44,6 +45,7 @@ const GREY = [90, 90, 90];
 const MAGENTA = [255, 0, 255];
 const GREEN = [0, 255, 0];
 const WHITE = [255, 255, 255];
+const LONG = { w: 66000, h: 600 };
 const near = (pixel, colour, tolerance = 40) => colour.every((v, c) => Math.abs(pixel[c] - v) <= tolerance);
 // A pixel of a flat photo: its colour, as a JPEG keeps it, and opaque.
 const isBlue = (pixel) => near(pixel, BLUE, 6) && pixel[3] === 255;
@@ -134,6 +136,7 @@ test.beforeAll(async () => {
   photos.wide = path.join(tmp, "wide.jpg");
   photos.away = path.join(tmp, "away.jpg");
   photos.limit = path.join(tmp, "limit.jpg");
+  photos.long = path.join(tmp, "long.png");
   photos.ramp = path.join(tmp, "ramp.png");
   photos.recipe = path.join(tmp, "recipe.jpg");
   photos.camera = path.join(tmp, "camera.jpg");
@@ -145,8 +148,10 @@ test.beforeAll(async () => {
   await writeOdd(photos.odd);
   await writeFlat(photos.large, 4032, 3024, BLUE);
   await writeFlat(photos.wide, 3000, 2000, BLUE);
-  await writeFlat(photos.away, 3000, 2000, BLUE);
+  await writeFlat(photos.away, 2000, 3000, BLUE);
   await writeFlat(photos.limit, 3000, 2000, BLUE);
+  // Longer than a canvas draws (65535 px along an edge): small as a file, all one colour.
+  await sharp({ create: { width: LONG.w, height: LONG.h, channels: 3, background: { r: BLUE[0], g: BLUE[1], b: BLUE[2] } } }).png().toFile(photos.long);
   await writeRamp(photos.ramp, 1500, 1000);
   await writeFlat(photos.recipe, 1600, 1000, GREY);
   await writeCameraPhoto(photos.camera, 1600, 1000);
@@ -287,6 +292,9 @@ test("a white text on overlay-exif's scrim is white", async () => {
   await open(photos.grey, "frame");
   await applyTemplate("overlay-exif");
   const without = await readRaw(await saveTo("overlay.png"));
+  // The scrim is there: low on the left the photo's grey is darkened by it.
+  const under = meanOf(without, { x: Math.round(without.width * 0.15), y: Math.round(without.height * 0.93), w: 40, h: 20 });
+  expect(under[0], `the scrim: ${under}`).toBeLessThan(GREY[0] - 20);
   // Low on the left, in the scrim (its lowest 32 %) and clear of the template's own text.
   await addLayers(text("white", { fillColor: "#ffffff", x: 0.2, y: 0.95, fontSize: 120 }));
   const withText = await readRaw(await saveTo("overlay-text.png"));
@@ -451,8 +459,10 @@ test("the right half of an odd width is saved whole, on the native path and the 
   await layOut((board, photo) => { photo.geometry = { ...photo.geometry, crop: { cx: 0.75, cy: 0.5, w: 0.5, h: 1 } }; });
   const native = await saveTo("odd-native.png");
   expect(savedByTheMainProcess(native)).toBe(true);
-  // A small text far from the right edge sends the next save to the canvas.
-  await addLayers(text("far", { text: "x", fontSize: 40, fillColor: "#ffffff", x: 0.15, y: 0.15 }));
+  // A small text on the half that is kept, far from its right edge, sends the next save to
+  // the canvas. (A layer's x is of the whole photo: 0.6 is a fifth of the way into the right
+  // half. One at 0.15 is cropped away, wholly off the artboard, and in no file: R2's K8.)
+  await addLayers(text("far", { text: "x", fontSize: 40, fillColor: "#ffffff", x: 0.6, y: 0.15 }));
   const canvas = await saveTo("odd-canvas.png");
   expect(savedByTheMainProcess(canvas)).toBe(false);
   for (const file of [native, canvas]) {
@@ -600,36 +610,32 @@ const SAVED_SMALLER = "The photo is too large to draw at full size with these ed
 // Clear of where the canvas snaps what is dragged (TextCanvas, within 6 px), as 141 has it.
 const CLEAR_OF_SNAP_PX = 16;
 
-// R2's question 8: what the user dragged wholly off the artboard is in no file. A text
-// dragged into a margin is the artboard's (141); dragged on past the artboard's edge, and
-// the margin taken away, it is all there is besides the photo: the save is the main
-// process's, of the photo's own pixels, and Overwrite has nothing new to write.
+// R2's question 8: what the user dragged wholly off the artboard is in no file. A text on
+// the photo dragged past its edge where there is no margin is still the photo's (141), out
+// of sight; it is all there is besides the photo: the save is the main process's, of the
+// photo's own pixels, and Overwrite has nothing new to write. A portrait photo, for room
+// beside it on the screen.
 test("a text dragged wholly off the artboard is in no file: the photo alone, saved by the main process", async () => {
   await open(photos.away, "text");
-  await addLayers(text("away", { text: "Away", fontSize: 80, x: 0.5, y: 0.8, fillColor: "#ff00ff" }));
-  await backdoor("setPad", { bottom: 0.5 });
-  await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(0.5);
+  await addLayers(text("away", { text: "Away", fontSize: 80, x: 0.8, y: 0.5, fillColor: "#ff00ff" }));
+  await backdoor("waitForRender");
+  await expect(editorButton("Overwrite")).toBeEnabled();
 
-  let screen = await onScreen();
-  const x = screen.board.x + screen.board.w / 2;
-  await dragTo("away", { x, y: (screen.photo.y + screen.photo.h + screen.board.y + screen.board.h) / 2 });
-  await expect.poll(async () => isOwnOnBoard(await state(), "away"), "in the margin, the artboard's").toBe(true);
-  const { height } = await drawnBox("away");
-  await dragTo("away", { x, y: screen.board.y + screen.board.h + CLEAR_OF_SNAP_PX + height / 2 });
-  expect(isOwnOnBoard(await state(), "away"), "past the artboard's edge, the artboard's still").toBe(true);
-
-  await backdoor("setPad", { bottom: 0 });
-  await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(0);
-  screen = await onScreen();
+  const screen = await onScreen();
+  expect(Object.values((await state()).canvasPad ?? {}).every((side) => !side), "no margin").toBe(true);
+  // Straight right, its left edge well past the artboard's right, clear of where the canvas
+  // snaps.
+  const { width } = await drawnBox("away");
+  await dragTo("away", { x: screen.board.x + screen.board.w + CLEAR_OF_SNAP_PX + width / 2, y: screen.board.y + screen.board.h / 2 });
   const box = await drawnBox("away");
-  expect(box.y, `${JSON.stringify(box)} below the artboard's bottom at ${screen.board.y + screen.board.h}`).toBeGreaterThan(screen.board.y + screen.board.h);
-  expect(isOwnOnBoard(await state(), "away")).toBe(true);
+  expect(box.x, `${JSON.stringify(box)} right of the artboard's right at ${screen.board.x + screen.board.w}`).toBeGreaterThan(screen.board.x + screen.board.w);
+  expect(isOwnOnBoard(await state(), "away"), "the photo's still").toBe(false);
   await expect(editorButton("Overwrite")).toBeDisabled();
 
   const file = await saveTo("off-board.png");
   expect(savedByTheMainProcess(file)).toBe(true);
   const raw = await readRaw(file);
-  expect([raw.width, raw.height]).toEqual([3000, 2000]);
+  expect([raw.width, raw.height]).toEqual([2000, 3000]);
   let other = 0;
   for (let i = 0; i < raw.data.length; i += 4) if (!isBlue([...raw.data.subarray(i, i + 4)])) other += 1;
   expect(other, "pixels that are not the photo's").toBe(0);
@@ -675,6 +681,49 @@ test("too large for a canvas: Save As is as large as one draws and says how larg
   await dismissToasts();
   await overwriteRefused(OVERWRITE_TOO_LARGE);
   expect(fs.readFileSync(photos.limit).equals(was), "the photo as it was").toBe(true);
+  await dismissToasts();
+  await close();
+});
+
+// A photo whose own pixels are past what a canvas draws (here 66000 px along its long edge,
+// past the 65535 a canvas has): the photo cut at its own size first, or turned whole, would be
+// a canvas that draws nothing, and the file the text alone. Drawn smaller, it is drawn from
+// the picture in one go; turned a quarter and cut to what a canvas draws, whole, from it too.
+test("a photo longer than a canvas draws: drawn smaller, and turned and cut to fit, the photo is in the file", async () => {
+  test.setTimeout(180_000);
+  await open(photos.long, "text");
+  // Within the cut below, and clear of the file's middle.
+  await addLayers(text("words", { text: "x", fontSize: 8, x: 0.54, y: 0.5, fillColor: "#ff00ff" }));
+  await backdoor("waitForRender");
+  const smaller = await readRaw(await saveTo("long.png"));
+  expect(smaller.width).toBeLessThanOrEqual(65535);
+  expect(smaller.width).toBeGreaterThan(65400);
+  expect(Math.abs(smaller.height - (smaller.width * LONG.h) / LONG.w), `${smaller.width} × ${smaller.height}`).toBeLessThanOrEqual(1);
+  for (const x of [0.25, 0.5, 0.75]) {
+    const pixel = pixelAt(smaller, Math.round(smaller.width * x), smaller.height >> 1);
+    expect(isBlue(pixel), `the photo at ${x}: ${pixel}`).toBe(true);
+  }
+  await expect(toast(`Saved at ${smaller.width} × ${smaller.height}`)).toContainText(SAVED_SMALLER);
+  await dismissToasts();
+
+  // A quarter turn and a tenth of its length: 600 × 6600, which a canvas draws, of a photo
+  // turned whole that it does not.
+  await layOut((board, photo) => { photo.geometry = { ...photo.geometry, orient: { q: 1, flop: false }, crop: { cx: 0.5, cy: 0.5, w: 1, h: 0.1 } }; });
+  expect((await state()).quarterTurns).toBe(1);
+  const turned = await saveTo("long-turned.png");
+  expect(savedByTheMainProcess(turned)).toBe(false);
+  const raw = await readRaw(turned);
+  expect([raw.width, raw.height]).toEqual([LONG.h, LONG.w / 10]);
+  // (The text is at 0.9 of it, the photo's 0.54 turned.)
+  for (const y of [0.1, 0.5, 0.7]) {
+    const pixel = pixelAt(raw, raw.width >> 1, Math.round(raw.height * y));
+    expect(isBlue(pixel), `the photo at ${y}: ${pixel}`).toBe(true);
+  }
+  // The text, drawn on it.
+  let magenta = 0;
+  for (let i = 0; i < raw.data.length; i += 4) if (near([...raw.data.subarray(i, i + 3)], MAGENTA)) magenta += 1;
+  expect(magenta).toBeGreaterThan(500);
+  await expect(toast("Saved at")).toHaveCount(0);
   await dismissToasts();
   await close();
 });
@@ -737,6 +786,28 @@ test("edit_asset: a margin's text is over a text on the photo, whichever came fi
   }
   expect(overlap, "pixels both texts cover").toBeGreaterThan(200);
   expect(wrong, `pixels not the caption's colour where both are, of ${overlap}: ${first.join("; ")}`).toBe(0);
+});
+
+// Past what a canvas draws (the limit lowered here for one save, as above) an agent's edit
+// is saved as large as a canvas draws, the same shape, and the result says so (smaller,
+// the size it saved), as the editor's notice does. A HEIC, which the main process cannot
+// read, is drawn on a canvas from the JPEG the app makes of it, and the result says so, as
+// crop_assets' does; a JPEG is its own.
+test("edit_asset past what a canvas draws says it saved smaller, and at what size; a HEIC drawn on a canvas, that it was its transcode", async () => {
+  await backdoor("setCanvasAreaLimit", 1_000_000);
+  const limited = await callToolOk(ctx.mcpPort, "edit_asset", { asset_id: await assetIdOf(photos.recipe), layers: [UNDER], format: "png" });
+  expect(limited.width * limited.height, JSON.stringify(limited)).toBeLessThanOrEqual(1_000_000);
+  expect(limited.smaller).toEqual({ width: limited.width, height: limited.height });
+  expect(Math.abs(limited.width - limited.height * 1.6), `${limited.width} × ${limited.height}`).toBeLessThanOrEqual(1);
+  const raw = await readRaw(limited.path);
+  expect([raw.width, raw.height]).toEqual([limited.width, limited.height]);
+  const whole = await callToolOk(ctx.mcpPort, "edit_asset", { asset_id: await assetIdOf(photos.recipe), layers: [UNDER], format: "png" });
+  expect([whole.width, whole.height, whole.smaller]).toEqual([1600, 1000, undefined]);
+  expect(whole.source).toBe("original");
+
+  const heic = await callToolOk(ctx.mcpPort, "edit_asset", { asset_id: await assetIdOf(photos.heic), layers: [UNDER] });
+  expect(heic.source, JSON.stringify(heic)).toBe("transcode");
+  expect([heic.width, heic.height]).toEqual([HEIC_SIZE.width, HEIC_SIZE.height]);
 });
 
 // ── apply_frame (R2's C8) ────────────────────────────────────────────────────

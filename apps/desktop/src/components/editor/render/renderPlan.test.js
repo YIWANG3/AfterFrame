@@ -165,13 +165,22 @@ describe("a document's render plan", () => {
     // The same text on the artboard is drawn.
     expect(drawOrder(planOf(named("layers/margin-text")))).toHaveLength(2);
     // What is attached to the photo is the photo's wherever it is, also wholly past the
-    // artboard's edge (e2e 141): the layout has no box of it (boardTransition.layoutOf),
-    // and it is drawn, as today's save drew it.
+    // artboard's edge (e2e 141): the layout has no box of it (boardTransition.layoutOf), so
+    // where the photo puts it says, by its words' width (the layout's measure). Without one
+    // it is drawn, out of sight.
     const plain = named("layers/text-plain");
     const [words] = photoOf(plain.doc).children;
-    const away = mapAttached(plain.doc, (child) => ({ ...child, anchor: { u: 1.9, v: 0.5 } }));
-    expect(isOffBoard(transitionOf(plain).layoutOf(away), words.id)).toBe(false);
-    expect(drawOrder(planOf(plain, { doc: away }))).toEqual([words.id]);
+    const { measure } = corpusEnv(plain.exif);
+    const at = (u) => mapAttached(plain.doc, (child) => ({ ...child, anchor: { u, v: 0.5 } }));
+    const drawn = (doc, more) => drawOrder(planDocument(doc, transitionOf(plain).layoutOf(doc), EXPORT, { sources: sourcesOf(plain), ...more }));
+    expect(isOffBoard(transitionOf(plain).layoutOf(at(1.9)), words.id)).toBe(false);
+    expect(drawn(at(1.9), { measure })).toEqual([]);
+    expect(drawn(at(1.9))).toEqual([words.id]);
+    // Its words a little on the artboard still: drawn.
+    expect(drawn(at(1.02), { measure })).toEqual([words.id]);
+    const witness = named("layers/off-board-attached");
+    expect(drawn(witness.doc, { measure })).toEqual([]);
+    expect(transitionOf(witness).offBoardOf(witness.doc)).toEqual(photoOf(witness.doc).children.map(({ id }) => id));
   });
 
   it("reads a smaller picture of the photo as a preview, which is no pixel-for-pixel copy", () => {
@@ -348,6 +357,10 @@ describe("the plan's whole pixels", () => {
     ["bar-id 1:1 a pixel off the ratio", { s1: { w: 4032, h: 3024 }, crop: { x: 0.1380414993, y: 0.09204167617, width: 0.7239170015, height: 0.8159166477 }, tpl: "bar-id", aspect: "1:1" }, "2919x2919 photo 2919x2467@0,0", { right: 0, bottom: 452 }],
     ["vbar-right 1:1 a pixel off the ratio", { s1: { w: 6000, h: 4000 }, crop: { x: 0.2724841118, y: 0.09729788875, width: 0.4550317764, height: 0.8054042225 }, tpl: "vbar-right", aspect: "1:1" }, "3222x3222 photo 2730x3222@0,0", { right: 492, bottom: 0 }],
     ["a bottom margin, 1:1", { s1: { w: 6000, h: 4000 }, crop: { x: 0.2, y: 0.2, width: 0.44975, height: 0.6013 }, pad: { bottom: 0.122 }, aspect: "1:1" }, "2699x2699 photo 2699x2405@0,0", { bottom: 294 }],
+    // A margin on the near side alone, an odd number over: the odd pixel to the near side,
+    // so that the far side stays the photo's (nearShare).
+    ["a top margin alone, 1:1, an odd number over: the odd pixel to the near side", { s1: { w: 6000, h: 4000 }, crop: { x: 0.2, y: 0.2, width: 0.44975, height: 0.6013 }, pad: { top: 0.0601 }, aspect: "1:1" }, "2699x2699 photo 2699x2405@0,220", { bottom: 74 }],
+    ["a left margin alone, 1:1, an odd number over: the odd pixel to the near side", { s1: { w: 4000, h: 6000 }, crop: { x: 0.2, y: 0.2, width: 0.6013, height: 0.44975 }, pad: { left: 0.0601 }, aspect: "1:1" }, "2699x2699 photo 2405x2699@220,0", { right: 74 }],
     // Margins not alike (rule-5).
     ["uneven margins, 4:5", { s1: { w: 4032, h: 3024 }, aspect: "4:5", pad: UNEVEN }, "4425x5531 photo 4032x3024@151,1195", { right: 242, bottom: 1312 }],
     // No margin, an odd number over: the odd pixel to the far side (rule-5).

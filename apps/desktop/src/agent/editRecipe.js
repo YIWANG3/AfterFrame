@@ -72,6 +72,7 @@ export async function saveRecipe(payload, { picture, loadImage, measure = create
     sources: { [sid]: { picture, pixelPath, version: null } },
     blobs,
     pictures: layerDrawer(stickers),
+    measure,
     ...(api ? { api } : null),
   }, { savePath, originPath, metadataPath: originPath, register: "required", quality });
 }

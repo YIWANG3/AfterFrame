@@ -63,9 +63,9 @@ vi.mock("../mockups", async (original) => ({
 const { saveDocument } = await import("./saveDocument");
 const { layerDrawer } = await import("./drawLayers");
 const { differences } = await import("./testing/nearly");
-const { featherOf, photoOf: photoNodeOf } = await import("../doc/commands");
+const { photoOf: photoNodeOf } = await import("../doc/commands");
 const { deleteNodes } = await import("../doc/layerCommands");
-const { legacyEditArgs, legacyEditorArgs, legacySaveArgs, legacySaveEditedImage, legacySavedEdit } = await import("./testing/legacySave");
+const { legacyEditArgs, legacyEditorArgs, legacySaveArgs, legacySaveEditedImage } = await import("./testing/legacySave");
 const { agentEntries, corpusEnv, corpusGroups, marginGroups } = await import("./testing/saveCorpus");
 const { createTransition } = await import("../doc/transition");
 const { validateDoc } = await import("../../../../shared/editDocument.mjs");
@@ -76,6 +76,7 @@ const { isTextLayer } = await import("../layerStack");
 const { runEdit, newReport } = await import("../doc/testing/editOperations");
 const { imageOf, planDocument } = await import("./renderPlan");
 const { contentRect } = await import("./renderContent");
+const { MAIN_ENCODES_MAX_PIXELS } = await import("./encodeOutput");
 const { boardOf } = await import("../doc/commands");
 const { geometryFromLegacy, makeFrames, rasterize, sharpLattice } = await import("../../../../shared/editGeometry.mjs");
 const { recipeDocument, saveRecipe } = await import("../../../agent/editRecipe");
@@ -175,6 +176,7 @@ function documentSave(entry, transition, blobs = entry.blobs) {
       blobs,
       pictures: layerDrawer(photo.stickerImageCache),
       grade: photo.grader,
+      measure: corpusEnv(entry.exif).measure,
     };
     const overwrite = held && { id: held.id, restore: held.restore, tooLargeLabel: held.label };
     return saveDocument(entry.doc, env, { savePath: paths.savePath, originPath: paths.saveBasePath, register: "best-effort", overwrite });
@@ -187,9 +189,9 @@ const transitionOf = (entry, { blobs = entry.blobs, env: given = corpusEnv(entry
 
 // What the user moved wholly off the artboard: the save before drew it (its savedEdit's
 // `offBoard` is only what Overwrite compares without), the plan does not (R2's C6).
-const offBoardOf = (transition, doc) => legacySavedEdit({
-  state: transition.state(doc), layers: transition.layers(doc), depthFeather: featherOf(doc), layout: transition.layoutOf(doc),
-}).offBoard;
+// What the plan leaves out of a document as wholly off the artboard, attached to the photo or
+// not (boardLayers.offBoardIds).
+const offBoardOf = (transition, doc) => transition.offBoardOf(doc);
 
 /**
  * The frozen save the document's is held to, and the layers it must have drawn: the
@@ -370,6 +372,7 @@ function featuresOf(entry, transition, before) {
     offBoard: offBoardOf(transition, entry.doc).length,
     format: entry.format,
     web: entry.source === "web",
+    pixels: plan.size ? plan.size.w * plan.size.h : 0,
     downsampled,
     angle,
     camera: plan.ops.some(({ op }) => op === "camera"),
@@ -466,7 +469,7 @@ const KNOWN = [
   },
   {
     id: "K-webp", commit: "C5", witness: "layers/text-webp",
-    applies: ({ format, web }) => format === "webp" && !web,
+    applies: ({ format, web, pixels }) => format === "webp" && !web && pixels <= MAIN_ENCODES_MAX_PIXELS,
     explains: (delta) => delta.kind === "webp",
     why: "A WebP is handed to the desktop's main process as a PNG, which it encodes once: not the page's WebP encoded again.",
   },
@@ -489,7 +492,7 @@ const KNOWN = [
     why: "Half a quarter turn is refused: a document has no word for it, and the save before drew the photo askew.",
   },
   {
-    id: "K8", commit: "C6", witness: "layers/off-board-bare",
+    id: "K8", commit: "C6", witness: "layers/off-board-attached",
     applies: ({ offBoard }) => offBoard > 0,
     explains: (delta) => delta.kind === "off-board",
     why: "What the user moved wholly off the artboard is not drawn, nor keeps the save from the main process: the save is the frozen one of the document without it.",

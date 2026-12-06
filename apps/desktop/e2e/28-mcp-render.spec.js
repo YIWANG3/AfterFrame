@@ -501,12 +501,12 @@ test.describe("MCP render bridge tools", () => {
     await versionOfTheRaw(cut, { width: 1024, height: 576 });
     expect(mainLog).toContain(`[process-and-save] source: ${render.path}`);
 
-    // Framed: as wide as the RAW, not its embedded preview's 2000 px; square, to a row or two
-    // (as the frame at 1:1 above).
+    // Framed: as wide as the RAW, not its embedded preview's 2000 px; square: a ratio with a
+    // margin is exact (K-ratio).
     const framed = await callToolOk(ctx.mcpPort, "apply_frame", { asset_ids: [raw.asset_id], ...BAR_OPTIONS });
     const bar = barId({ width: 2048, height: 1152 });
     expect([bar.width, bar.height]).toEqual([2048, 2048]);
-    await versionOfTheRaw(framed.results[0], { width: bar.width, height: bar.height, slack: 2 });
+    await versionOfTheRaw(framed.results[0], { width: bar.width, height: bar.height });
   });
 
   test("apply_frame: EXIF watermark template renders with margins and registers", async () => {
@@ -555,8 +555,8 @@ test.describe("MCP render bridge tools", () => {
     const result = out.results[0];
     expect(result.error, JSON.stringify(out)).toBeUndefined();
     const meta = await imageMeta(result.path);
-    // The ratio widens the margins until the canvas is square.
-    expect(Math.abs(meta.width - meta.height)).toBeLessThanOrEqual(2);
+    // The ratio widens the margins until the canvas is square: exactly (K-ratio).
+    expect(meta.width).toBe(meta.height);
     // The margin is the black asked for, not the template's white.
     const sharp = require("sharp");
     const { data } = await sharp(result.path).extract({ left: 2, top: 2, width: 4, height: 4 }).raw().toBuffer({ resolveWithObject: true });

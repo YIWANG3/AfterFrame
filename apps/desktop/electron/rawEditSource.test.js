@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { cacheName, createRawEditSource, fullRenderNeeded, pruneCache, readRenderer, writeRenderer } = require("./rawEditSource");
+const { CACHE_GRACE_MS, cacheName, createRawEditSource, fullRenderNeeded, pruneCache, readRenderer, writeRenderer } = require("./rawEditSource");
 
 test("a RAW whose HD is the camera's smaller embedded JPEG gets a full render", () => {
   // Fuji GFX 100S: 4000×3000 embedded in 11648×8735.
@@ -59,6 +59,28 @@ test("the cache keeps the most recently used renders", () => {
     const removed = pruneCache(dir, 6).map((file) => path.basename(file)).sort();
     assert.deepEqual(removed, ["r0.jpg", "r1.jpg"]);
     assert.equal(fs.readdirSync(dir).length, 7);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// The editor and agents' calls, which run side by side, share the cache: a render used in
+// the last minutes is kept, however many there are; the rest go as before.
+test("the cache keeps every render used in the last ten minutes", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "raw-edit-cache-"));
+  try {
+    const now = 1_700_000_000_000;
+    const ages = [0, 1, 2, 3, 4, 5, 6, 9.5, 10.5, 60].map((minutes) => minutes * 60_000);
+    ages.forEach((age, i) => {
+      const file = path.join(dir, `r${i}.jpg`);
+      fs.writeFileSync(file, "x");
+      const when = new Date(now - age);
+      fs.utimesSync(file, when, when);
+    });
+    assert.equal(CACHE_GRACE_MS, 10 * 60_000);
+    const removed = pruneCache(dir, 6, { now }).map((file) => path.basename(file)).sort();
+    assert.deepEqual(removed, ["r8.jpg", "r9.jpg"]);
+    assert.equal(fs.readdirSync(dir).length, 8);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -140,13 +162,52 @@ test("a RAW whose render fails is edited from its HD, and says why", async () =>
   }
 });
 
+// On disk, with no HD preview, and its render fails. (A RAW not on disk is the next test's.)
 test("a RAW with no picture at all is an error, not an edit of nothing", async () => {
   const f = rawFixture({ render: "decoder crashed" });
   try {
-    const detail = { ...f.detail, image_path: path.join(f.dir, "gone.dng") };
     await assert.rejects(
-      f.source.editSourceFor(detail, { withHd: async (raw) => raw }),
-      /gone\.dng: the RAW has no picture to edit/,
+      f.source.editSourceFor(f.detail, { withHd: async (raw) => raw }),
+      /a\.dng: the RAW has no picture to edit/,
+    );
+    assert.equal(f.calls.render, 1);
+  } finally {
+    f.done();
+  }
+});
+
+// Eight agents' calls at once (the MCP server runs each on its own), each a RAW whose HD
+// falls short: every render handed out is there when its turn to be drawn comes.
+test("renders handed out at once are all there afterwards", async () => {
+  const f = rawFixture();
+  try {
+    const details = Array.from({ length: 8 }, (_, i) => {
+      const raw = path.join(f.dir, `r${i}.dng`);
+      fs.writeFileSync(raw, `raw ${i}`);
+      return { ...f.detail, asset_id: String(i), image_path: raw, image_preview_hd_path: f.hd };
+    });
+    const answers = await Promise.all(details.map((detail) => f.source.editSourceFor(detail)));
+    assert.equal(f.calls.render, 8);
+    assert.deepEqual(answers.map(({ source }) => source), Array(8).fill("full-render"));
+    assert.equal(new Set(answers.map(({ path: p }) => p)).size, 8);
+    for (const { path: p } of answers) assert.ok(fs.existsSync(p), `${p} was deleted`);
+  } finally {
+    f.done();
+  }
+});
+
+// The editor edits a RAW on a drive that is not there from its HD preview
+// (useRawEditSource); an agent's edit does too, and says why.
+test("a RAW not on disk is edited from its HD preview, and an error without one", async () => {
+  const f = rawFixture();
+  try {
+    const gone = { ...f.detail, image_path: path.join(f.dir, "Gone", "IMG_1.RAF"), image_preview_hd_path: f.hd };
+    assert.deepEqual(await f.source.editSourceFor(gone), { path: f.hd, source: "hd", error: "the RAW file is not on disk" });
+    assert.equal(f.calls.render, 0);
+    const bare = { ...gone, image_preview_hd_path: path.join(f.dir, "no_hd.jpg") };
+    await assert.rejects(
+      f.source.editSourceFor(bare, { withHd: async (raw) => raw }),
+      new RegExp(`IMG_1\\.RAF: the RAW file is not on disk, and it has no HD preview`),
     );
   } finally {
     f.done();

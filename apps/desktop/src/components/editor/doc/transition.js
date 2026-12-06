@@ -369,6 +369,7 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
   }
 
   return {
-    layers, read, sizeBasis, state, writeLayers, writeState, writeGeometry, layoutOf: board.layoutOf, placedLayer: board.placedLayer,
+    layers, read, sizeBasis, state, writeLayers, writeState, writeGeometry, layoutOf: board.layoutOf, offBoardOf: board.offBoardOf,
+    placedLayer: board.placedLayer,
   };
 }

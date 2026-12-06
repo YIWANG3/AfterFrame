@@ -165,6 +165,8 @@ export default function EditorOverlay({
   // What the edit's artboard is laid out with: useLayoutEnv's, below, as it is made of
   // the edit.
   const layoutEnvRef = useRef(null);
+  // A text's width, also while nothing is laid out (useLayoutEnv's measure), set further down.
+  const layoutMeasureRef = useRef(null);
   const layoutSettleRef = useRef(null); // its settle(), for the saves
   // Unified undo/redo: ONE timeline over the transform state, the layer stack and the
   // depth's softness, so Cmd+Z and every panel Undo button reverse the same last action.
@@ -172,7 +174,7 @@ export default function EditorOverlay({
     edit, editRef, geometryRef, edited: editIsEdited,
     editorState, editorStateRef,
     layers, layersRef,
-    layout: editLayout, layoutRef,
+    layout: editLayout, layoutRef, offBoard, offBoardRef,
     depthFeather, depthFeatherRef, setDepthFeather,
     history, historyIndex, historyRef, historyIndexRef, baseSnapshotRef,
     end: endEdit, seed: seedEdit, setPhoto: setEditedPhoto, getProblems: getDocumentProblems, blobs,
@@ -181,7 +183,7 @@ export default function EditorOverlay({
     commitLayers, commitLayersCoalesced, resetPhotoLayers, flushLayerCommit, nudgeLayers, endNudge,
     applyTemplate, removeFrame, setMockup, command: documentCommand,
     undo: rawHandleUndo, redo: rawHandleRedo,
-  } = useEditDocument(editorView, { envRef: layoutEnvRef });
+  } = useEditDocument(editorView, { envRef: layoutEnvRef, measureRef: layoutMeasureRef });
   const [spacePressed, setSpacePressed] = useState(false);
   const [viewPanning, setViewPanning] = useState(false); // for the cursor, and what waits for its end
   const [tool, setTool] = useState("crop");
@@ -833,12 +835,15 @@ export default function EditorOverlay({
         blobs,
         pictures: layerDrawer(stickerImageCache),
         grade: lutTool.grader,
+        measure: layoutMeasureRef.current,
       },
       photo: { sid, picture: sourceImage, pixelPath },
     };
   };
   const savedEditNow = () => ({
-    ...savedEdit({ state: editorStateRef.current, layers: layersRef.current, depthFeather: depthFeatherRef.current, layout: layoutRef.current }),
+    ...savedEdit({
+      state: editorStateRef.current, layers: layersRef.current, depthFeather: depthFeatherRef.current, layout: layoutRef.current, offBoard: offBoardRef.current,
+    }),
     depthField,
   });
   const {
@@ -848,7 +853,7 @@ export default function EditorOverlay({
     saveBasePath,
     sourceVersion,
     original,
-    shownEdit: { ...savedEdit({ state: editorState, layers, depthFeather, layout: editLayout }), depthField },
+    shownEdit: { ...savedEdit({ state: editorState, layers, depthFeather, layout: editLayout, offBoard }), depthField },
     buildSave,
     savedEdit: savedEditNow,
     canSave: () => loadState === "ready" && !!normalizedCrop,
@@ -904,6 +909,7 @@ export default function EditorOverlay({
     envRef: layoutEnvRef, layoutOf: edit.transition.layoutOf,
   });
   layoutSettleRef.current = layoutEnv.settle;
+  layoutMeasureRef.current = layoutEnv.measure;
 
   // The Frame tool's templates, their thumbnails on this photo and the camera's logos.
   const frameTool = useFrameTool({

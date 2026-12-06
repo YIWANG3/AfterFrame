@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const encodeCanvas = vi.hoisted(() => vi.fn(async () => "bytes"));
 vi.mock("./encodeCanvas", () => ({ encodeCanvas }));
 
-const { encodeOutput } = await import("./encodeOutput");
+const { MAIN_ENCODES_MAX_PIXELS, encodeOutput } = await import("./encodeOutput");
 const { encodeQuality } = await import("./canvasHelpers");
 
 beforeEach(() => encodeCanvas.mockClear());
@@ -25,7 +25,7 @@ describe("an output encoded", () => {
   // Overwrite): a PNG, so the file is one lossy generation. The web build downloads what
   // the page encoded: the WebP itself.
   it("is a PNG for a WebP the main process encodes, and the page's WebP where it does not", async () => {
-    const canvas = {};
+    const canvas = { width: 1200, height: 800 };
     await encodeOutput(canvas, { format: "webp", quality: 40, mainEncodes: true });
     await encodeOutput(canvas, { format: "jpeg", quality: 40, mainEncodes: true });
     await encodeOutput(canvas, { format: "png", quality: 40, mainEncodes: true });
@@ -38,6 +38,18 @@ describe("an output encoded", () => {
       [canvas, "image/webp", 0.4],
       [canvas, "image/webp", 0.4],
     ]);
+  });
+
+  // R2's M3: the PNG is copied to the main process on the page's thread, which a 45 MP one
+  // held for 98 ms. Up to 24 MP it is handed over; past that the page's worker encodes the
+  // WebP, as before C5.
+  it("is the page's WebP past 24 MP, where the main process encodes it", async () => {
+    expect(MAIN_ENCODES_MAX_PIXELS).toBe(24_000_000);
+    const at = { width: 6000, height: 4000 };
+    const past = { width: 24_000_001, height: 1 };
+    await encodeOutput(at, { format: "webp", quality: 70, mainEncodes: true });
+    await encodeOutput(past, { format: "webp", quality: 70, mainEncodes: true });
+    expect(encodeCanvas.mock.calls).toEqual([[at, "image/png", undefined], [past, "image/webp", 0.7]]);
   });
 
   it("is at the editor's quality where it is 92, to the bit, and where none is given", async () => {

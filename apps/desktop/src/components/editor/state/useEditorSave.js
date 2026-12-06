@@ -97,10 +97,16 @@ export function useEditorSave({
   // The document of `save` (buildSave's) written to `savePath`, its photo's pixels read
   // from `pixelPath`, of the `version` the editor loaded where that is known. A version
   // of the photo (or of the RAW its pixels are a picture of).
+  // A RAW's EXIF is read from the RAW, not from the picture it is edited as: that is
+  // the app's own (its HD preview, or a render an agent's batch may have pruned since),
+  // and a save that read it lost the camera's make, date and place unsaid.
   function writeDocument(save, savePath, { pixelPath, version, overwrite = null }) {
     const { doc, env, photo } = save;
     const sources = { [photo.sid]: { picture: photo.picture, pixelPath, version } };
-    return saveDocument(doc, { ...env, sources }, { savePath, originPath: saveBasePath, register: "best-effort", overwrite });
+    const ofTheRaw = !overwrite && item?.asset_type === "raw" && pixelPath !== saveBasePath;
+    return saveDocument(doc, { ...env, sources }, {
+      savePath, originPath: saveBasePath, register: "best-effort", overwrite, ...(ofTheRaw ? { metadataPath: saveBasePath } : null),
+    });
   }
 
   async function save(kind, write) {

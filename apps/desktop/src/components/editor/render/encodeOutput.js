@@ -4,12 +4,19 @@
 //
 // A WebP the main process writes (the desktop's saveImage and Overwrite) it encodes itself,
 // from lossless pixels: the page hands it a PNG, and the file is one lossy generation, not
-// the page's WebP encoded again. A JPEG it writes as the page encoded it, its metadata
-// spliced in (electron/imageMetadata.js), so the page encodes that one. The web build's
-// download is the page's bytes as they are: there the page encodes the WebP.
+// the page's WebP encoded again. But for a large one: the PNG is copied to the main process
+// on the page's thread (a structured clone), which held it 98 ms for a 45 MP save, of a PNG
+// of 83 to 116 MB, where nothing held it before (R2's M3; none at 24 MP). Past
+// MAIN_ENCODES_MAX_PIXELS the page's worker encodes the WebP, as it did before, and the main
+// process encodes that again. A JPEG it writes as the page encoded it, its metadata spliced
+// in (electron/imageMetadata.js), so the page encodes that one. The web build's download is
+// the page's bytes as they are: there the page encodes the WebP.
 
 import { EXPORT_FORMATS } from "../../../../shared/formats.mjs";
 import { encodeCanvas } from "./encodeCanvas";
+
+/** The most pixels of a WebP the page hands the main process as a PNG. */
+export const MAIN_ENCODES_MAX_PIXELS = 24e6;
 
 /**
  * @param {HTMLCanvasElement} canvas  left as it is: the caller releases it
@@ -17,11 +24,13 @@ import { encodeCanvas } from "./encodeCanvas";
  *   format: "jpeg" | "png" | "webp" (shared/formats.mjs)
  *   quality: 1..100, of JPEG and WebP
  *   mainEncodes: whether the main process encodes what it is handed to the file's format
- *     (the desktop): a WebP is handed to it as a PNG then
+ *     (the desktop): a WebP of up to MAIN_ENCODES_MAX_PIXELS is handed to it as a PNG then
  * @returns {Promise<ArrayBuffer>}
  */
 export function encodeOutput(canvas, { format, quality = 92, mainEncodes = false }) {
   const { mime } = EXPORT_FORMATS[format];
-  if (mainEncodes && format === "webp") return encodeCanvas(canvas, EXPORT_FORMATS.png.mime, undefined);
+  if (mainEncodes && format === "webp" && canvas.width * canvas.height <= MAIN_ENCODES_MAX_PIXELS) {
+    return encodeCanvas(canvas, EXPORT_FORMATS.png.mime, undefined);
+  }
   return encodeCanvas(canvas, mime, mime === "image/png" ? undefined : quality / 100);
 }

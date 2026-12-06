@@ -35,6 +35,16 @@ export function frameTemplateOf({ templateId, options }, mine = []) {
   return found;
 }
 
+/** What apply_frame refuses of a template and its options before any photo is read: the
+ *  template (frameTemplateOf), and its options put on a photo of no size in particular as
+ *  the Frame panel's commands. Throws as saveFrame would; else the template. */
+export function checkFrame(payload, mine = []) {
+  const template = frameTemplateOf(payload, mine);
+  const base = docFromAgentRecipe({}, { s1: { w: 1200, h: 800 }, source: { assetId: null, path: null }, blobs: createBlobStore() });
+  framedDocument(base, template, { options: payload.options, exif: exifFromItem({}) });
+  return template;
+}
+
 /**
  * Saves a photo in a frame template: a new file, a version of `originPath`'s with its EXIF,
  * registered in the catalog or an error. Nothing is written where what the frame is drawn

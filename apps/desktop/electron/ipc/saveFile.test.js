@@ -270,6 +270,37 @@ test("an exif payload is merged over the source's, and the saved file stays upri
   for (const value of ["Canon EOS R6m2", "2025:10:04 17:34:08", "sips"]) assert.ok(exif.includes(value), value);
 });
 
+// A straightened Save As (the editor's, edit_asset's and crop_assets' free_angle) goes
+// through a second pipeline: its EXIF and XMP are the source's, as an upright save's are,
+// and its colours are turned into sRGB from the source's own profile as theirs are.
+test("a straightened copy keeps the source's EXIF, XMP and colours, as an upright one does", async (t) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-straightened-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+  const xmp = '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+    + '<rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="4"/></rdf:RDF></x:xmpmeta>';
+  const flat = { create: { width: 60, height: 40, channels: 3, background: { r: 30, g: 200, b: 90 } } };
+  for (const format of ["jpeg", "png", "webp"]) {
+    const sourcePath = path.join(dir, `source.${format}`);
+    await sharp(flat).withIccProfile("p3").withMetadata({ orientation: 6 }).withExifMerge({ IFD0: { Make: "TestMake" } })
+      .withXmp(xmp)[format]({ quality: 100, lossless: format === "webp" }).toFile(sourcePath);
+    const centre = async (file) => {
+      const { data, info } = await sharp(file).raw().toBuffer({ resolveWithObject: true });
+      const i = ((info.height >> 1) * info.width + (info.width >> 1)) * info.channels;
+      return [...data.subarray(i, i + 3)];
+    };
+    const upright = path.join(dir, `upright.${format}`);
+    await processAndSave({ sourcePath, savePath: upright, crop: { x: 0.2, y: 0.2, width: 0.6, height: 0.6 } });
+    const straightened = path.join(dir, `straightened.${format}`);
+    await processAndSave({ sourcePath, savePath: straightened, freeAngle: 5, crop: { x: 0.2, y: 0.2, width: 0.6, height: 0.6 } });
+    const meta = await sharp(straightened).metadata();
+    assert.ok(meta.exif?.toString("latin1").includes("TestMake"), `${format}: the EXIF`);
+    assert.match(meta.xmp?.toString("utf8") ?? "", /xmp:Rating="4"/, `${format}: the XMP`);
+    assert.equal(meta.orientation ?? 1, 1, `${format}: upright`);
+    const [a, b] = [await centre(upright), await centre(straightened)];
+    assert.ok(a.every((v, c) => Math.abs(v - b[c]) <= 3), `${format}: ${b} for ${a}`);
+  }
+});
+
 // An agent's crop of a RAW is cut from the RAW's rendition, a version of the
 // RAW all the same (R2's C7): the EXIF is the RAW's, read from `metadataPath`.
 test("metadataPath: the EXIF is that file's, merged over the pixels' file's; without it nothing is read", async (t) => {
@@ -330,7 +361,10 @@ test("save-image asks for quality 92, never sharp's default 80", async () => {
   await handlers.get("workspace:save-image")({}, "/tmp/out/collage.jpg", pixels, "/photos/a.jpg");
   assert.equal(calls.length, 1);
   const [target, buffer, source, options] = calls[0];
-  assert.deepEqual([target, [...buffer], source, options], ["/tmp/out/collage.jpg", [1, 2, 3], "/photos/a.jpg", { quality: 92 }]);
+  assert.deepEqual([target, [...buffer], source, options], ["/tmp/out/collage.jpg", [1, 2, 3], "/photos/a.jpg", { quality: 92, exifPath: null }]);
+  // A RAW's edit: the EXIF the RAW's, the XMP the picture's it was drawn from (imageMetadata).
+  await handlers.get("workspace:save-image")({}, "/tmp/out/IMG_1_edit.jpg", pixels, "/cache/raw-edit-cache/a.jpg", { quality: 80, exifPath: "/photos/IMG_1.dng" });
+  assert.deepEqual(calls[1].slice(2), ["/cache/raw-edit-cache/a.jpg", { quality: 80, exifPath: "/photos/IMG_1.dng" }]);
 });
 
 // The quality a save asks for gets through the channel (shared/ipcChannels.mjs forwards

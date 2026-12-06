@@ -101,8 +101,10 @@ function register({
     // target's format at the quality asked for, 92 where none is (sharp's
     // default would be 80). The editor sends a lossless PNG for a WebP, and
     // collages always do, so this is their only lossy pass; a .png target
-    // stays lossless.
-    return await writeImageWithSourceMetadata(targetPath, output, sourceMetadataPath, { quality });
+    // stays lossless. `exifPath`: whose EXIF it is where that is not the pixels'
+    // file's (a RAW's edit), the XMP the pixels' file's all the same.
+    const exifPath = options?.exifPath ? String(options.exifPath) : null;
+    return await writeImageWithSourceMetadata(targetPath, output, sourceMetadataPath, { quality, exifPath });
   });
 
   // Orientation + user transforms + crop, as one sharp pipeline positioned at
@@ -162,18 +164,18 @@ function register({
       // axis-aligned crop box about the box's centre; rotating about the
       // photo centre instead only shifts the box, so: rotate about the centre
       // into the bounding box, then extract the box at its rotated centre.
-      // sharp allows one rotate per pipeline, hence the raw round-trip. Raw
-      // pixels have no metadata; an uncompressed PNG has all of it.
-      const { data, info } = await (keepSource
-        ? withMetadataOf(pipeline, meta).png({ compressionLevel: 0 })
-        : pipeline.raw()).toBuffer({ resolveWithObject: true });
+      // sharp allows one rotate per pipeline, hence the round-trip, through an
+      // uncompressed PNG: it has all of the source's metadata (raw pixels have
+      // none), its EXIF, XMP and colour profile, for a Save As as for Overwrite.
+      // A straightened copy is then written as an upright one is (encodeRegion).
+      const { data, info } = await withMetadataOf(pipeline, meta).png({ compressionLevel: 0 })
+        .toBuffer({ resolveWithObject: true });
       const w0 = info.width;
       const h0 = info.height;
       const rad = (freeAngle * Math.PI) / 180;
       const cos = Math.cos(rad);
       const sin = Math.sin(rad);
-      const stage1 = keepSource ? {} : { raw: { width: w0, height: h0, channels: info.channels } };
-      pipeline = sharp(data, { ...stage1, limitInputPixels: false })
+      pipeline = sharp(data, { limitInputPixels: false })
         .rotate(freeAngle, { background: { r: 0, g: 0, b: 0, alpha: 0 } });
       const { width: bw, height: bh } = rotatedBounds(w0, h0, freeAngle);
       if (cut && cut.bounds.width === bw && cut.bounds.height === bh) {
@@ -236,8 +238,7 @@ function register({
   // The oriented, cropped photo as an encode for `format`, with the source's
   // metadata. Shared by the fast path below and Overwrite (./overwrite.js).
   // `keepSource` (Overwrite): the source is about to go, so what a saved copy
-  // does without is kept too: its own colour profile, and the EXIF and XMP of a
-  // photo that is straightened.
+  // does without is kept too: its own colour profile.
   async function encodeRegion(options, format) {
     const { quality = 92, exif, keepSource = false } = options || {};
     const region = await buildRegionPipeline(options);

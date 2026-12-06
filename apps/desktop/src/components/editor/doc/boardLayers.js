@@ -8,7 +8,7 @@ import { extent } from "../frameUserTemplates";
 import { layerSize, scaledSizes } from "../layerSizeFields";
 import { applyTextCase } from "../textState";
 import { boxAbout, nodeSize, pinsAt } from "./boxes";
-import { boardOf as boardBox, centreOnBoard, legacyFromNode } from "./legacyLayers";
+import { boardOf as boardBox, centreOnBoard, legacyFromAttached, legacyFromNode } from "./legacyLayers";
 import { logoPicture, pictureFromLegacy } from "./pictures";
 
 // ── Reading ──────────────────────────────────────────────────────────────────
@@ -47,6 +47,37 @@ export const isLayer = ({ type, place, source }) => !!place && (type === "text" 
 export function isOffBoard(layout, id) {
   const box = layout.boxes[id];
   return !!box && apart(box.quad, quadOfBox({ x: 0, y: 0, ...layout.size }));
+}
+
+/** Is nothing of a v1 text or sticker attached to the photo on the artboard? Where the photo
+ *  puts it (quadOfLayer), by its words as they are shown and as they are typed: the history
+ *  lays the artboard out without what is attached (boardTransition.layoutOf), so it has no
+ *  box there to go by (isOffBoard). A wash covers the photo. */
+export function isAttachedOffBoard(layer, { frames, layout, measure }) {
+  if (!layout?.photo || typeof measure !== "function" || (layer.type !== "text" && layer.type !== "sticker")) return false;
+  const board = quadOfBox({ x: 0, y: 0, ...layout.size });
+  const ctx = { frames, layout, measure };
+  const typed = layer.type === "text" && layer.textCase ? { ...layer, textCase: null } : layer;
+  return apart(quadOfLayer(layer, ctx), board) && apart(quadOfLayer(typed, ctx), board);
+}
+
+/** The ids of what the user moved wholly off the artboard: nothing of it is drawn, and a save
+ *  leaves it out (R2's question 8). What the artboard holds, by its box there (isOffBoard);
+ *  what is attached to the photo, by its box where the layout has one, else where the photo
+ *  puts it (isAttachedOffBoard), which `measure` is needed for. A template's element is the
+ *  template's, wherever it is.
+ * @param {object} ctx
+ *   frames: makeFrames() of the photo, at any size; layout: resolveArtboard's of the
+ *   document, with what is attached or without it; measure: a text's width, as
+ *   resolveArtboard's env has it; blobs: the document's pixels */
+export function offBoardIds(doc, { frames, layout, measure, blobs }) {
+  const board = doc.artboards[0];
+  const photo = board.children.find(({ id }) => id === board.driver);
+  const placed = board.children.filter((node) => isLayer(node) && isOffBoard(layout, node.id));
+  const attached = (photo?.children ?? []).filter((node) => (layout.boxes[node.id]
+    ? isOffBoard(layout, node.id)
+    : isAttachedOffBoard(legacyFromAttached(node, frames, { blobs }), { frames, layout, measure })));
+  return [...placed, ...attached].map(({ id }) => id);
 }
 
 /** Whether two rectangles, each by its corners in order and turned as it may be, have no

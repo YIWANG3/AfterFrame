@@ -71,11 +71,14 @@ async function registered(bridge, savePath, originPath, register) {
  *   grade: ({ id, name, strength }) => the LUT's step or null (useLutTool's grader)
  *   mockupImage: (id) => Promise of a camera's picture; api: the bridge (src/api)
  *   capabilities: this build's flags, by default the bridge's
+ *   measure: a text's width, as the layout's env has it: what is attached to the photo
+ *     and wholly off the artboard is left out by it (planDocument)
  * @param {object} target
  *   savePath; format: "jpeg" | "png" | "webp", by default the one the path calls for;
  *   quality: 1..100, by default the document's
  *   originPath: the file the saved one is a version of (quickRegister), by default the
- *     pixels' own; metadataPath: the file its EXIF and XMP are read from, likewise
+ *     pixels' own; metadataPath: the file its EXIF is read from, likewise (its XMP is
+ *     the pixels' file's: a RAW's holds another program's develop settings)
  *   register: "best-effort" (the editor's) or "required" (an agent's)
  *   overwrite: null, or { id, restore, tooLargeLabel }: write over the photo of the held
  *     copy `id` (useHeldOriginal; the photo's pixelPath is the copy's), with the copy
@@ -90,7 +93,7 @@ async function registered(bridge, savePath, originPath, register) {
 export async function saveDocument(doc, env, target) {
   const {
     layout, sources = {}, depth = {}, blobs = null, pictures, grade: grader = () => null,
-    mockupImage = loadMockupImage, api: bridge = api, capabilities = bridge.capabilities ?? null,
+    mockupImage = loadMockupImage, api: bridge = api, capabilities = bridge.capabilities ?? null, measure = null,
   } = env;
   const { savePath, overwrite = null, register = "best-effort" } = target;
 
@@ -113,7 +116,7 @@ export async function saveDocument(doc, env, target) {
   const known = picture && getSourceDimensions(picture);
   const planOf = (shrink) => planDocument(doc, layout, { kind: "export" }, {
     sources: known ? { [sid]: { w: known.width, h: known.height, downsampled: !!picture.downsampled } } : {},
-    shrink,
+    shrink, measure, blobs,
   });
   const plan = planOf(1);
   const image = imageOf(plan);
@@ -160,7 +163,7 @@ export async function saveDocument(doc, env, target) {
   // What fails on the way fails the save: there is no other way to draw it. The main
   // process writes the file, and encodes a WebP itself (encodeOutput).
   const sink = { kind: "encoded", ...encode, mainEncodes: bridge.has("processAndSave") };
-  const { bytes } = await executor.run(drawn, { picture, grade, depth: depth[sid] ?? null, pictures, mockupImage, blobs, trace }, sink);
+  const { bytes } = await executor.run(drawn, { picture, grade, depth: depth[sid] ?? null, pictures, mockupImage, blobs, trace, limit }, sink);
   const smaller = drawn !== plan || picture.downsampled ? { w: drawn.size.w, h: drawn.size.h } : null;
   const made = { width: drawn.size.w, height: drawn.size.h, route: "canvas", encode, smaller };
   if (overwrite) {
@@ -168,7 +171,11 @@ export async function saveDocument(doc, env, target) {
     trace("written");
     return saved;
   }
-  await bridge.saveImage(savePath, bytes, metadataPath, { quality: encode.quality });
+  // The EXIF of the file it is a version of (a RAW's), the XMP the pixels' file's: as the
+  // main process's own save has them (saveFile's exifOf).
+  await bridge.saveImage(savePath, bytes, pixelPath, {
+    quality: encode.quality, ...(metadataPath && metadataPath !== pixelPath ? { exifPath: metadataPath } : null),
+  });
   trace("written");
   return { ...(await registered(bridge, savePath, originPath, register)), catalog: null, path: savePath, ...made };
 }

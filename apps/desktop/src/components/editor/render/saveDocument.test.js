@@ -26,7 +26,7 @@ const { photoOf } = await import("../doc/commands");
 const { createTransition } = await import("../doc/transition");
 const { OverwriteRefused } = await import("../overwriteRefused");
 const { layerDrawer } = await import("./drawLayers");
-const { corpusEnv, layerGroups, sourceGroups } = await import("./testing/saveCorpus");
+const { corpusEnv, geometryGroups, layerGroups, sourceGroups } = await import("./testing/saveCorpus");
 const { createEditHistory } = await import("../doc/editHistory");
 const { resolveArtboard } = await import("../doc/layout");
 const { photoDoc } = await import("../doc/photoDoc");
@@ -164,7 +164,8 @@ describe("a document with more on it than the photo", () => {
     expect(saved).toMatchObject({ route: "canvas", width: 1080, height: 680, encode: { format: "png", quality: 92 }, assetId: "saved" });
     expect(api.processAndSave).not.toHaveBeenCalled();
     expect(encodeCanvas.mock.calls[0].slice(1)).toEqual(["image/png", undefined]);
-    expect(api.saveImage.mock.calls).toEqual([[AS.savePath, "bytes", "/photos/photo.cr3", { quality: 92 }]]);
+    // The EXIF the RAW's, the XMP the pixels' file's.
+    expect(api.saveImage.mock.calls).toEqual([[AS.savePath, "bytes", "/photos/photo.jpg", { quality: 92, exifPath: "/photos/photo.cr3" }]]);
     expect(api.quickRegister.mock.calls).toEqual([[AS.savePath, "/photos/photo.jpg"]]);
     await saveDocument(text.doc, envOf(text), { ...AS, format: "jpeg", quality: 80 });
     expect(encodeCanvas.mock.calls[1].slice(1)).toEqual(["image/jpeg", 0.8]);
@@ -238,6 +239,44 @@ describe("a document with more on it than the photo", () => {
     expect(saved.width).toBeLessThanOrEqual(65535);
     expect(saved.width).toBeGreaterThan(65400);
     expect(Math.abs(saved.height - saved.width / 70)).toBeLessThanOrEqual(1);
+  });
+
+  // Not the output alone: a canvas past the limit draws nothing, so the photo would be lost on
+  // its way, turned whole or cut at its own pixels (renderContent). There it is drawn into its
+  // place in one go, and no canvas the save makes is past the limit.
+  it("past what a canvas draws makes no canvas past it, of a photo turned, straightened and cut, smaller or whole", async () => {
+    const entry = Object.values(geometryGroups()).flatMap((make) => make()).find(({ name }) => name === "geometry/o1/q1-a7-centre/text");
+    // The largest any canvas was, as its sides were set (each made 300 × 150).
+    const largest = () => {
+      const sizes = new Map();
+      let most = 0;
+      for (const [name, key, v] of r.log) {
+        if (key !== "width" && key !== "height") continue;
+        const size = { width: 300, height: 150, ...sizes.get(name), [key]: v };
+        sizes.set(name, size);
+        most = Math.max(most, size.width * size.height);
+      }
+      return most;
+    };
+    const { width: w, height: h } = await saveDocument(entry.doc, envOf(entry), AS);
+    expect(largest()).toBeGreaterThan(w * h); // the photo turned whole, at its own pixels
+    for (const limit of [Math.floor(w * h * 0.5), w * h]) {
+      r.log.length = 0;
+      setCanvasAreaLimit(limit);
+      const saved = await saveDocument(entry.doc, envOf(entry), AS);
+      expect(saved.width * saved.height).toBeLessThanOrEqual(limit);
+      expect(largest()).toBeLessThanOrEqual(limit);
+      // The photo, drawn once, turned and straightened into the cut's place.
+      const draws = r.log.filter(([, method, source]) => method === "drawImage" && source === "photo");
+      expect(draws).toHaveLength(1);
+      expect(r.log.filter(([, method]) => method === "setTransform").some(([, , a, b]) => Math.abs(a) > 1e-9 && Math.abs(b) > 1e-9)).toBe(true);
+    }
+    // Where the file fits, written over the photo all the same: it is the photo's own size.
+    r.log.length = 0;
+    setCanvasAreaLimit(w * h);
+    expect(await saveDocument(entry.doc, envOf(entry), OVER)).toMatchObject({ route: "canvas", width: w, height: h, smaller: null });
+    expect(api.overwriteOriginal).toHaveBeenCalledTimes(1);
+    expect(largest()).toBeLessThanOrEqual(w * h);
   });
 
   it("past what a canvas draws is not written over the photo, but the photo turned and cut is, whole", async () => {

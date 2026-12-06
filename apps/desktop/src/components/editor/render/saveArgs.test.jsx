@@ -13,6 +13,7 @@ import { useEditorView } from "../state/useEditorView";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { layerDrawer } from "./drawLayers";
 import { savedEdit } from "./saveArgs";
+import { corpusEnv } from "./testing/saveCorpus";
 
 // Just enough of a document for a component that draws nothing.
 function stubDocument() {
@@ -28,12 +29,12 @@ function stubDocument() {
 // savedEditNow, what of the same edit goes into the file.
 function Host() {
   const {
-    editorState, editorStateRef, layers, layersRef, depthFeather, depthFeatherRef, layout, layoutRef, ...edits
-  } = useEditDocument(useEditorView());
+    editorState, editorStateRef, layers, layersRef, depthFeather, depthFeatherRef, layout, layoutRef, offBoard, offBoardRef, ...edits
+  } = useEditDocument(useEditorView(), hostRefs);
   editor = {
     ...edits,
     layoutRef,
-    shown: savedEdit({ state: editorState, layers, depthFeather, layout }),
+    shown: savedEdit({ state: editorState, layers, depthFeather, layout, offBoard }),
     buildSave: () => {
       const { doc } = edits.editRef.current;
       const { sid } = photoOf(doc).source;
@@ -44,13 +45,19 @@ function Host() {
       };
     },
     savedEditNow: () => ({
-      ...savedEdit({ state: editorStateRef.current, layers: layersRef.current, depthFeather: depthFeatherRef.current, layout: layoutRef.current }),
+      ...savedEdit({
+        state: editorStateRef.current, layers: layersRef.current, depthFeather: depthFeatherRef.current, layout: layoutRef.current, offBoard: offBoardRef.current,
+      }),
       depthField: FIELD,
     }),
   };
   return null;
 }
 
+// What the artboard is laid out with, a text's width among it (useLayoutEnv's).
+const ENV_REF = { current: { ...corpusEnv(), version: 1 } };
+// What the host reads the edit with: the env, or (nothing laid out) a text's width alone.
+let hostRefs = { envRef: ENV_REF };
 const FIELD = { fw: 4, fh: 4 };
 const PICTURE = { width: 6048, height: 4024 };
 const LUT = { id: "L", name: "Look", strength: 0.5 };
@@ -210,6 +217,50 @@ describe("what goes into the file", () => {
     expect(sameOutput(outputOf(editor.shown), UNEDITED)).toBe(true);
     act(() => editor.commitLayers(() => LAYERS));
     expect(sameOutput(outputOf(editor.shown), UNEDITED)).toBe(false);
+  });
+
+  // R2's question 8: a text dragged wholly past the photo's edge where there is no margin is
+  // still the photo's (e2e 141), and none of it is in the file: Overwrite has nothing of it
+  // to write, as the save draws nothing of it (renderPlan, the same ids).
+  it("is nothing of a text on the photo dragged wholly off the artboard", () => {
+    const [words] = LAYERS;
+    act(() => editor.commitLayers(() => [words]));
+    act(() => editor.commitLayers((layers) => layers.map((layer) => ({ ...layer, x: 1.9 }))));
+    const { doc } = editor.editRef.current;
+    expect(photoOf(doc).children.map(({ id }) => id)).toEqual([words.id]);
+    expect(editor.shown.offBoard).toEqual([words.id]);
+    expect(sameOutput(outputOf(editor.shown), UNEDITED)).toBe(true);
+    expect(sameOutput(outputOf(editor.savedEditNow()), UNEDITED)).toBe(true);
+    // Back on it, a little: in the file.
+    act(() => editor.commitLayers((layers) => layers.map((layer) => ({ ...layer, x: 0.98 }))));
+    expect(editor.shown.offBoard).toEqual([]);
+    expect(sameOutput(outputOf(editor.shown), UNEDITED)).toBe(false);
+  });
+
+  // With nothing on the artboard but the photo nothing is laid out (useLayoutEnv's env is
+  // null): what is off it is told by the page's widths all the same, as the save tells it
+  // (EditorOverlay gives both useLayoutEnv's measure). A line whose anchor is past the edge
+  // and whose words reach back over it is in the file.
+  it("is told by the widths of its words while nothing is laid out", () => {
+    act(() => root.unmount());
+    hostRefs = { envRef: { current: null }, measureRef: { current: corpusEnv().measure } };
+    try {
+      root = createRoot(stubDocument());
+      act(() => root.render(<Host />));
+      act(() => {
+        editor.end();
+        editor.seed(BASE_STATE, { s1: { w: 6048, h: 4024 }, source: { assetId: 1, path: "/a.jpg" } });
+      });
+      const words = { ...createDefaultLayer({ text: "WORDS ACROSS THE EDGE", x: 1.04, y: 0.5 }), id: "w" };
+      act(() => editor.commitLayers(() => [words]));
+      expect(editor.shown.offBoard).toEqual([]);
+      expect(editor.savedEditNow().offBoard).toEqual([]);
+      act(() => editor.commitLayers((layers) => layers.map((layer) => ({ ...layer, x: 1.9 }))));
+      expect(editor.shown.offBoard).toEqual(["w"]);
+      expect(editor.savedEditNow().offBoard).toEqual(["w"]);
+    } finally {
+      hostRefs = { envRef: ENV_REF };
+    }
   });
 
   // What Overwrite, by what goes into the file, and the header's mark, by the edit, say of

@@ -19,8 +19,11 @@ const offBoardOf = (layout, layers) => layers
 
 /** What of an edit goes into the file, by the names outputOf (savedOutput.js) has for it,
  *  the save's before the render plan. `layout`: the document's (doc/layout.js), whose
- *  margins and camera the preview is drawn with: the file has the same ones. */
-export function savedEdit({ state, layers, depthFeather, layout = null }) {
+ *  margins and camera the preview is drawn with: the file has the same ones. `offBoard`:
+ *  the ids of what is wholly off the artboard (transition.offBoardOf), what is attached to
+ *  the photo with them; by the layout's boxes where it is not given, which have none of
+ *  that. */
+export function savedEdit({ state, layers, depthFeather, layout = null, offBoard = null }) {
   const { quarterTurns, freeAngle, flipX, flipY, canvas, lut } = state;
   return {
     quarterTurns,
@@ -36,7 +39,7 @@ export function savedEdit({ state, layers, depthFeather, layout = null }) {
     canvasMockup: layout ? cameraOf(layout) : canvas.mockup,
     layers,
     isLayerRenderable,
-    offBoard: layout ? offBoardOf(layout, layers) : [],
+    offBoard: offBoard ?? (layout ? offBoardOf(layout, layers) : []),
     depthFeather,
     lut,
   };

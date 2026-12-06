@@ -8,7 +8,7 @@
 
 import { ADJUSTMENT_KINDS, PROCESS_VERSION } from "../../../../shared/editDocument.mjs";
 import { affine, geometryFromLegacy, legacyFromGeometry, makeFrames, rasterize, sharpLattice } from "../../../../shared/editGeometry.mjs";
-import { isLayer, isOffBoard } from "../doc/boardLayers";
+import { isLayer, isOffBoard, offBoardIds } from "../doc/boardLayers";
 import { featherOf, photoOf } from "../doc/commands";
 import { fillToLegacy } from "../doc/legacy";
 import { exportScaleOf, nativeScale } from "../doc/layout";
@@ -177,9 +177,10 @@ function refuseGroups(nodes) {
 // `onPhoto`) and what it puts on the artboard, where the instance is; and what the user put
 // on the artboard. What is hidden is not drawn, and neither is what the save before the
 // plan had nothing like (a node that is no text or picture, a camera's logo this photo's
-// camera has none of), nor what the user moved wholly off the artboard (R2's question 8):
-// none of it is in the file. A template's element is drawn wherever it is. The photo is drawn
-// whatever its `visible` says: nothing hides it (layerCommands).
+// camera has none of), nor what the user moved wholly off the artboard (R2's question 8;
+// what is attached to the photo, in planDocument): none of it is in the file. A template's
+// element is drawn wherever it is. The photo is drawn whatever its `visible` says: nothing
+// hides it (layerCommands).
 const PHOTO = Symbol("photo");
 
 function boardNodesOf(board, photo, layout) {
@@ -217,6 +218,9 @@ function boardNodesOf(board, photo, layout) {
  *   shrink: by how much it is drawn smaller than its export scale says, 1 where it is not
  *     (latticeOf's; saveDocument's, where a canvas cannot be that large); a thumbnail's
  *     is its own
+ *   measure: a text's width, as resolveArtboard's env has it, by which what is attached to
+ *     the photo and wholly off the artboard is left out (boardLayers.offBoardIds); without
+ *     it, that is drawn, out of sight. blobs: the document's pixels
  * @returns {object} DocPlan:
  *   target; size { w, h } in px, null where the photo's picture is not known
  *   fill { drawn, bg }: whether the background and the photo's style are drawn (margins, a
@@ -264,7 +268,8 @@ export function planDocument(doc, layout, target, env = {}) {
   }
 
   const { onPhoto, order } = boardNodesOf(board, photo, layout);
-  const attached = photo.children.filter(({ visible }) => visible).map((node) => ({ id: node.id, from: "attached", node }));
+  const away = new Set(frames && env.measure ? offBoardIds(doc, { frames, layout, measure: env.measure, blobs: env.blobs ?? null }) : []);
+  const attached = photo.children.filter(({ visible, id }) => visible && !away.has(id)).map((node) => ({ id: node.id, from: "attached", node }));
   const children = [...onPhoto, ...attached];
   const behind = !thumbnail && children.some(({ node }) => node.occlusion && node.occlusion.z < 1);
   const adjust = adjustOf(photo);

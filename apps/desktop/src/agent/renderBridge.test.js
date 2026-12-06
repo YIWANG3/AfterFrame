@@ -8,6 +8,7 @@
 // and 158-save-document's.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setCanvasAreaLimit } from "../components/editor/render/canvasLimit";
 import { recorder } from "../components/editor/render/testing/recordingContext";
 
 const io = vi.hoisted(() => ({ handler: null, reply: null, calls: [], register: null, fonts: null }));
@@ -90,7 +91,8 @@ describe("edit_asset's handler", () => {
     expect(reply).toMatchObject({ saved_path: "/out/IMG_1_edit.jpg", layers: 1, asset: { asset_id: "new" }, width: 1200, height: 800, route: "canvas" });
     expect(calls("processAndSave")).toEqual([]);
     expect(calls("encodeCanvas")).toEqual([["image/jpeg", 0.4]]);
-    expect(calls("saveImage")).toEqual([["/out/IMG_1_edit.jpg", new Uint8Array([1, 2, 3]), RAW.originPath, { quality: 40 }]]);
+    // The RAW's EXIF; the XMP the rendition's, not the RAW's develop settings.
+    expect(calls("saveImage")).toEqual([["/out/IMG_1_edit.jpg", new Uint8Array([1, 2, 3]), RAW.pixelPath, { quality: 40, exifPath: RAW.originPath }]]);
     expect(calls("quickRegister")).toEqual([["/out/IMG_1_edit.jpg", RAW.originPath]]);
   });
 
@@ -124,6 +126,19 @@ describe("edit_asset's handler", () => {
     expect((await edit({ ...RAW, geometry: { quarter_turns: 2 } })).error).toBe("/out/IMG_1_edit.jpg was written but is not in the catalog");
   });
 
+  // R2's C6: past what a canvas draws, as large as one draws, the same shape; the reply
+  // says so, at the size it saved, as the editor's notice does.
+  it("past what a canvas draws: as large as one draws, and says it saved smaller", async () => {
+    const reply = await edit({ ...RAW, canvas: { pad: { left: 50, right: 50 }, bg: "#ffffff" }, layers: [CAPTION] });
+    expect(reply).toMatchObject({ route: "canvas", width: 65535, smaller: { w: 65535, h: reply.height } });
+    expect(Math.abs(reply.height - (65535 * 800) / 81200)).toBeLessThanOrEqual(1);
+    setCanvasAreaLimit(400_000);
+    const limited = await edit({ ...RAW, layers: [CAPTION] });
+    expect(limited.width * limited.height).toBeLessThanOrEqual(400_000);
+    expect(limited.smaller).toEqual({ w: limited.width, h: limited.height });
+    expect((await edit({ ...RAW, layers: [CAPTION] })).smaller).toBe(null);
+  });
+
   it("refuses half a quarter turn and a layer that is no layer, before anything is written", async () => {
     expect((await edit({ ...RAW, geometry: { quarter_turns: 1.5 } })).error).toBe("quarter_turns must be a whole number: 1.5");
     expect((await edit({ ...RAW, layers: [{ type: "video" }] })).error).toMatch(/^unsupported layer type: video/);
@@ -148,7 +163,8 @@ describe("apply_frame's handler", () => {
     expect(reply.height).toBeGreaterThan(800);
     expect(calls("processAndSave")).toEqual([]);
     expect(calls("encodeCanvas")).toEqual([["image/jpeg", 0.4]]);
-    expect(calls("saveImage")).toEqual([["/out/IMG_1_frame.jpg", new Uint8Array([1, 2, 3]), RAW.originPath, { quality: 40 }]]);
+    // The RAW's EXIF; the XMP the rendition's, not the RAW's develop settings.
+    expect(calls("saveImage")).toEqual([["/out/IMG_1_frame.jpg", new Uint8Array([1, 2, 3]), RAW.pixelPath, { quality: 40, exifPath: RAW.originPath }]]);
     expect(calls("quickRegister")).toEqual([["/out/IMG_1_frame.jpg", RAW.originPath]]);
   });
 
@@ -174,6 +190,39 @@ describe("apply_frame's handler", () => {
     expect((await frame({ ...RAW, templateId: "no-such" })).error).toMatch(/^unknown frame template 'no-such' — valid: .*bar-id.*user:1/);
     expect((await frame({ ...RAW, templateId: "user:1", options: { background: "blur" } })).error).toMatch(/^'user:1' is a template the user saved/);
     expect((await frame({ ...RAW, options: { ratio: "tall" } })).error).toMatch(/^ratio must be W:H/);
+    expect(io.calls).toEqual([]);
+  });
+
+  // As edit_asset's (C8): a frame the catalog has no record of is no version of anything.
+  it("is an error where the file is written but not in the catalog", async () => {
+    io.register = async () => { throw new Error("sidecar down"); };
+    expect((await frame(RAW)).error).toBe("/out/IMG_1_frame.jpg was written but is not in the catalog: sidecar down");
+    io.register = async () => null;
+    expect((await frame(RAW)).error).toBe("/out/IMG_1_frame.jpg was written but is not in the catalog");
+  });
+
+  it("past what a canvas draws: as large as one draws, and says it saved smaller", async () => {
+    setCanvasAreaLimit(400_000);
+    const reply = await frame(RAW);
+    expect(reply.width * reply.height).toBeLessThanOrEqual(400_000);
+    expect(reply).toMatchObject({ route: "canvas", smaller: { w: reply.width, h: reply.height } });
+    expect((await frame(RAW)).smaller).toBe(null);
+  });
+});
+
+// apply_frame's template and options, checked once by the main process before it reads
+// any photo (a RAW's first render takes seconds): refused as the frame itself refuses them.
+describe("apply_frame's check", () => {
+  const check = (payload) => io.handler({ requestId: 3, kind: "frameCheck", payload }).then(() => io.reply);
+
+  it("refuses what the frame refuses, and passes what it takes, reading nothing", async () => {
+    expect((await check({ templateId: "no-such" })).error).toMatch(/^unknown frame template 'no-such' — valid: .*bar-id.*user:1/);
+    expect((await check({ templateId: "user:1", options: { background: "blur" } })).error).toMatch(/^'user:1' is a template the user saved/);
+    expect((await check({ templateId: "bar-id", options: { ratio: "tall" } })).error).toMatch(/^ratio must be W:H/);
+    expect((await check({ templateId: "bar-id", options: { camera: "fuji-x100vi" } })).error).toMatch(/^camera applies to the camera mockup templates/);
+    expect(await check({ templateId: "bar-id", options: { ratio: "1:1", background: "blur" } })).toEqual({});
+    expect(await check({ templateId: "user:1" })).toEqual({});
+    expect(await check({ templateId: "camera-screen", options: { camera: "auto" } })).toEqual({});
     expect(io.calls).toEqual([]);
   });
 });
