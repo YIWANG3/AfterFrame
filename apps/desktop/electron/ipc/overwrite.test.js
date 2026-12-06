@@ -112,6 +112,31 @@ test("a second overwrite starts from the original's pixels, not the first one's"
   assert.deepEqual(await grey(photo), [[230, 120]]);
 });
 
+// The canvas hands a WebP over as a PNG (render/encodeOutput.js): encoded here, once, at
+// the quality the save asks for, as the fast path's is; 92 where it asks for none.
+test("a WebP is encoded at the quality the save asks for, from the canvas's PNG and by the fast path", async (t) => {
+  const { photos, hold, overwrite } = setup(t);
+  const photo = path.join(photos, "a.webp");
+  const noise = (w, h) => sharp(Buffer.from(Array.from({ length: w * h * 3 }, (_, i) => (i * 7919) % 251)), { raw: { width: w, height: h, channels: 3 } });
+  fs.writeFileSync(photo, await noise(40, 30).webp({ lossless: true }).toBuffer());
+  const held = await hold(photo);
+  const decoded = async (input) => (await sharp(input).raw().toBuffer({ resolveWithObject: true })).data;
+  const png = await noise(30, 40).png().toBuffer();
+
+  const written = async (edit) => {
+    await overwrite(held.id, edit);
+    assert.equal((await sharp(fs.readFileSync(photo)).metadata()).format, "webp");
+    return decoded(fs.readFileSync(photo));
+  };
+  const bytes = new Uint8Array(png).buffer;
+  const at40 = await written({ bytes, quality: 40 });
+  assert.ok(at40.equals(await decoded(await sharp(png).webp({ quality: 40 }).toBuffer())), "not one WebP pass at 40");
+  assert.ok((await written({ bytes })).equals(await decoded(await sharp(png).webp({ quality: 92 }).toBuffer())), "not 92 where none is asked for");
+  const turned40 = await written({ transform: { quarterTurns: 1 }, quality: 40 });
+  const turned92 = await written({ transform: { quarterTurns: 1 } });
+  assert.ok(!turned40.equals(turned92), "the fast path's quality is not the one asked for");
+});
+
 test("a transform turns by the opened file's tag and writes none", async (t) => {
   const { photos, hold, overwrite } = setup(t);
   const photo = path.join(photos, "a.png");

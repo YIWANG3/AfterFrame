@@ -2,7 +2,8 @@
 // context. Pure: takes everything it needs as args, no React, no globals
 // (loadLayerFonts, which a caller awaits before drawing, reads document.fonts,
 // and layerDrawer's loadLayerPictures loads pictures).
-// Used by the saves and the frame renders.
+// The render plan's canvas executor draws a document's nodes with it (drawables.js,
+// executors/canvas2d.js): the saves and the Frame panel's thumbnails.
 
 import { drawScrim, hexToRgba, scratchCanvas } from "./canvasHelpers";
 import { textBgRadius } from "./frameBackdrop";
@@ -22,13 +23,7 @@ export function drawLayersOnCanvas(ctx, canvasWidth, canvasHeight, layersToRende
   const scale = canvasWidth / 1920;
   for (const layer of layersToRender) {
     if (layer.type === "overlay") {
-      const r = layer.overlayRect || { x: 0, y: 0, width: 1, height: 1 };
-      drawScrim(ctx, layer, {
-        x: r.x * canvasWidth,
-        y: r.y * canvasHeight,
-        width: r.width * canvasWidth,
-        height: r.height * canvasHeight,
-      });
+      drawWash(ctx, layer, canvasWidth, canvasHeight);
       continue;
     }
     const px = layer.x * canvasWidth;
@@ -41,6 +36,26 @@ export function drawLayersOnCanvas(ctx, canvasWidth, canvasHeight, layersToRende
 
     drawTextLayer(ctx, scale, px, py, layer);
   }
+}
+
+// A wash over its box (overlayRect), turned about the box's centre by its rotation: a
+// document's wash has one, 0 while the photo cannot be turned as a layer (docs/edit-
+// document.md 13.3, item 24).
+function drawWash(ctx, layer, canvasWidth, canvasHeight) {
+  const r = layer.overlayRect || { x: 0, y: 0, width: 1, height: 1 };
+  const rect = { x: r.x * canvasWidth, y: r.y * canvasHeight, width: r.width * canvasWidth, height: r.height * canvasHeight };
+  if (!layer.rotation) {
+    drawScrim(ctx, layer, rect);
+    return;
+  }
+  const cx = rect.x + rect.width / 2;
+  const cy = rect.y + rect.height / 2;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate((layer.rotation * Math.PI) / 180);
+  ctx.translate(-cx, -cy);
+  drawScrim(ctx, layer, rect);
+  ctx.restore();
 }
 
 /** drawLayersOnCanvas for a save that may be drawn later: with the stickers'

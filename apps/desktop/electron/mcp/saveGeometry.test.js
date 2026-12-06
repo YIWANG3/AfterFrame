@@ -32,7 +32,7 @@ test("a source sharp reads is cut from itself, the transcoder never asked", asyn
 test("a HEIC sharp cannot decode is cut from its render, with the original's EXIF", async () => {
   const { calls, processAndSave } = fakeSave("/photos/IMG_1.HEIC");
   const asked = [];
-  await saveGeometry(
+  const result = await saveGeometry(
     {
       processAndSave,
       transcodeToJpeg: async (file) => { asked.push(["render", file]); return "/cache/abc.jpg"; },
@@ -41,6 +41,8 @@ test("a HEIC sharp cannot decode is cut from its render, with the original's EXI
     { sourcePath: "/photos/IMG_1.HEIC", savePath: "/derived/IMG_1_edit.jpg", crop: { x: 0, y: 0, width: 0.5, height: 1 } },
   );
   assert.deepEqual(asked, [["render", "/photos/IMG_1.HEIC"], ["exif", "/photos/IMG_1.HEIC"]]);
+  // crop_assets says what the result was cut from.
+  assert.deepEqual(result, { path: "/derived/IMG_1_edit.jpg", width: 4, height: 3, source: "transcode" });
   assert.deepEqual(calls[1], {
     sourcePath: "/cache/abc.jpg",
     savePath: "/derived/IMG_1_edit.jpg",

@@ -2,8 +2,9 @@
 // the file already holds it. Not the editor's state: a photo turned twice and
 // mirrored both ways is the photo as it was, and the split region, the crop's
 // ratio or a margin's colour without a margin change nothing in the file.
-// `outputOf` takes what saveEditedImage is called with, and the LUT: what is drawn, not
-// the document, so a logo or an author's name that is another is another output.
+// `outputOf` takes what of the edit goes into the file (saveArgs.savedEdit, by the names
+// the save before the document had for it), with the depth field: what is drawn, not the
+// document, so a logo or an author's name that is another is another output.
 
 import { d4FromLegacy } from "../../../../shared/editGeometry.mjs";
 import { canvasActive } from "../imageMath";
@@ -31,7 +32,7 @@ const unnamed = ({ sourceLabel: _name, ...layer }) => layer;
 
 export function outputOf({
   quarterTurns = 0, flipX = false, flipY = false, freeAngle = 0, normalizedCrop = null,
-  canvasPad = null, canvasBg = null, canvasScrim = null, canvasAspect = null, canvasPhoto = null, canvasMockup = null,
+  canvasPad = null, canvasBg = null, canvasAspect = null, canvasPhoto = null, canvasMockup = null,
   layers = [], isLayerRenderable = () => true, offBoard = [], depthField = null, depthFeather = null, lut = null,
 } = {}) {
   // A template is on the artboard whether or not it draws anything: what counts is what does,
@@ -46,7 +47,6 @@ export function outputOf({
     freeAngle,
     crop: normalizedCrop || FULL_CROP,
     frame: framed ? { pad: canvasPad, bg: canvasBg, aspect: canvasAspect, photo: canvasPhoto, mockup: canvasMockup } : null,
-    scrim: canvasScrim,
     lut: lut && lut.strength > 0 ? { id: lut.id, strength: lut.strength } : null,
     layers: drawn,
     depth: behind ? { field: fieldId(depthField), feather: depthFeather } : null,

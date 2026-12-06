@@ -1,12 +1,14 @@
 // The editor's two saves: Save As writes the edit to a new file, Overwrite over
-// the photo itself. Both render with saveEditedImage.
+// the photo itself. Both save the document (render/saveDocument.js).
 //
-// The caller passes `buildSaveArgs(savePath)`, a closure that assembles the
-// full saveEditedImage argument object (saveArgs.js) from the edit as it is at
-// that moment. It's read through a ref so `executeSave`/`executeSaveRef` always
-// run against the latest render (the E2E backdoor calls executeSaveRef after
-// transforms). `shownEdit` is what is rendered of it, for what is shown of the
-// saves; they go by the edit itself.
+// The caller passes `buildSave()`, which gives the document as it is at that moment and
+// what it is drawn with ({ doc, env, photo }: photo { sid, picture, pixelPath }, the
+// picture of the photo and the file it is the pixels of), and `savedEdit()`, what of
+// the same edit goes into the file (render/saveArgs.js savedEdit, with the depth field),
+// which Overwrite tells a change by (savedOutput.js). Both are read through refs, so
+// `executeSave`/`executeSaveRef` always run against the latest render (the E2E backdoor
+// calls executeSaveRef after transforms). `shownEdit` is what is rendered of it, for what
+// is shown of the saves; they go by the edit itself.
 // `joinFolder` puts a saved copy in the folder the editor was opened from,
 // when that box is ticked. `original` is useHeldOriginal's, `sourceVersion`
 // useEditorImage's. `settle({ limit, isWanted })` (useLayoutEnv's) waits until what
@@ -16,7 +18,7 @@
 import api from "../../../api";
 import { useRef, useState } from "react";
 import { confirm } from "../../confirm";
-import { saveEditedImage } from "../render/saveImage";
+import { saveDocument } from "../render/saveDocument";
 import { deriveEditedFileName, replaceFileName } from "../render/canvasHelpers";
 import { overwriteTarget } from "./useHeldOriginal";
 import { OverwriteRefused } from "../overwriteRefused";
@@ -43,12 +45,13 @@ const LEFT_POLL_MS = 100;
 const sameFile = (a, b) => a === b || (api.platform === "darwin" && a.normalize("NFC") === b.normalize("NFC"));
 
 export function useEditorSave({
-  item, saveBasePath, sourceVersion, original, shownEdit, buildSaveArgs, canSave,
+  item, saveBasePath, sourceVersion, original, shownEdit, buildSave, savedEdit, canSave,
   onSaveComplete, pushToast, t, joinFolder, settle = null,
 }) {
   const [saving, setSaving] = useState(null); // "saveAs" | "overwrite"
   // Latest-value refs so the async callbacks don't capture stale closures.
-  const buildArgsRef = useRef(buildSaveArgs); buildArgsRef.current = buildSaveArgs;
+  const buildSaveRef = useRef(buildSave); buildSaveRef.current = buildSave;
+  const savedEditRef = useRef(savedEdit); savedEditRef.current = savedEdit;
   const canSaveRef = useRef(canSave); canSaveRef.current = canSave;
   const joinFolderRef = useRef(joinFolder); joinFolderRef.current = joinFolder;
   const settleRef = useRef(settle); settleRef.current = settle;
@@ -91,6 +94,21 @@ export function useEditorSave({
     return settled;
   }
 
+  // The document of `save` (buildSave's) written to `savePath`, its photo's pixels read
+  // from `pixelPath`, of the `version` the editor loaded where that is known. A version
+  // of the photo (or of the RAW its pixels are a picture of).
+  // A RAW's EXIF is read from the RAW, not from the picture it is edited as: that is
+  // the app's own (its HD preview, or a render an agent's batch may have pruned since),
+  // and a save that read it lost the camera's make, date and place unsaid.
+  function writeDocument(save, savePath, { pixelPath, version, overwrite = null }) {
+    const { doc, env, photo } = save;
+    const sources = { [photo.sid]: { picture: photo.picture, pixelPath, version } };
+    const ofTheRaw = !overwrite && item?.asset_type === "raw" && pixelPath !== saveBasePath;
+    return saveDocument(doc, { ...env, sources }, {
+      savePath, originPath: saveBasePath, register: "best-effort", overwrite, ...(ofTheRaw ? { metadataPath: saveBasePath } : null),
+    });
+  }
+
   async function save(kind, write) {
     setSaving(kind);
     try {
@@ -116,14 +134,18 @@ export function useEditorSave({
   const executeSave = (savePath) => save("saveAs", async () => {
     // Of the edit as it is once that has come, not as it was pressed on.
     if (!(await ready(original.stay))) return;
-    const args = buildArgsRef.current(savePath);
-    const saved = await original.using(saveEditedImage({
-      ...args,
+    const edit = buildSaveRef.current();
+    const { pixelPath } = edit.photo;
+    const saved = await original.using(writeDocument(edit, savePath, {
+      pixelPath,
       // Not the copy, nor the picture a RAW is edited as: those are the app's
       // own, and a render of a RAW gets a new time whenever it is used.
-      sourceVersion: args.sourcePath === saveBasePath ? sourceVersion : null,
+      version: pixelPath === saveBasePath ? sourceVersion : null,
     }));
     await joinFolderRef.current?.([saved?.assetId]);
+    // Drawn smaller than the photo's own pixels: a canvas is not that large, or the
+    // picture the editor has of it is smaller (saveDocument).
+    if (saved?.smaller) say(t("overlay.savedSmaller", saved.smaller), t("overlay.savedSmallerMsg"));
     onSaveComplete?.(savePath);
   });
   executeSaveRef.current = executeSave;
@@ -136,7 +158,7 @@ export function useEditorSave({
     setSaving("overwrite");
     let worth;
     try {
-      worth = (await ready(pressed)) && isNew(buildArgsRef.current(saveBasePath), pressed);
+      worth = (await ready(pressed)) && isNew(savedEditRef.current(), pressed);
     } finally {
       setSaving(null);
     }
@@ -155,12 +177,17 @@ export function useEditorSave({
       // Closed while it asked, or on another photo: nothing of it goes over this one. What
       // was edited meanwhile is waited for too.
       if (!(await ready(pressed))) return;
-      const args = buildArgsRef.current(saveBasePath);
-      const output = outputOf(args);
-      const saved = await original.overwrite(pressed, saveBasePath, sourceVersion, (held) => saveEditedImage({
-        ...args, sourcePath: held.path, overwriteId: held.id, downsampledLabel: t("overlay.overwriteTooLarge"),
-        // Every edit undone: the file as it was, not another encoding of it.
-        restoreOriginal: sameOutput(output, UNEDITED),
+      const edit = buildSaveRef.current();
+      const output = outputOf(savedEditRef.current());
+      const saved = await original.overwrite(pressed, saveBasePath, sourceVersion, (held) => writeDocument(edit, saveBasePath, {
+        pixelPath: held.path,
+        version: null,
+        overwrite: {
+          id: held.id,
+          // Every edit undone: the file as it was, not another encoding of it.
+          restore: sameOutput(output, UNEDITED),
+          tooLargeLabel: t("overlay.overwriteTooLarge"),
+        },
       }));
       pressed.written = output;
       // Before anything loads the photo again.

@@ -11,10 +11,10 @@ const PAD = { top: 0, right: 0, bottom: 0.1, left: 0 };
 const NO_PAD = { top: 0, right: 0, bottom: 0, left: 0 };
 const text = (patch) => ({ id: "t1", type: "text", text: "hi", x: 0.5, y: 0.5, style: { size: 40 }, ...patch });
 
-// What buildSaveArgs gives for a photo as it was opened.
+// What the editor gives Overwrite of a photo as it was opened (savedEdit, with the depth field).
 const opened = {
   quarterTurns: 0, freeAngle: 0, flipX: false, flipY: false, normalizedCrop: { x: 0, y: 0, width: 1, height: 1 },
-  canvasPad: NO_PAD, canvasBg: { mode: "solid", color: "#ffffff" }, canvasScrim: null, canvasAspect: null,
+  canvasPad: NO_PAD, canvasBg: { mode: "solid", color: "#ffffff" }, canvasAspect: null,
   canvasPhoto: null, canvasMockup: null, layers: [], isLayerRenderable: () => true,
   depthField: null, depthFeather: 0.3, lut: null,
 };
@@ -36,7 +36,8 @@ describe("what a save puts in the file", () => {
     ["a margin", { canvasPad: PAD }],
     ["a camera, its margins its own", { canvasMockup: CAMERA }],
     ["a canvas ratio", { canvasAspect: "1:1" }],
-    ["a scrim", { canvasScrim: { strength: 0.4 } }],
+    // A template's scrim is a wash on the photo by now (doc/legacy.js).
+    ["a scrim", { layers: [{ id: "scrim", type: "overlay", mode: "gradient", edge: "bottom", coverage: 0.4, opacity: 60 }] }],
     ["a layer", { layers: [text()] }],
     ["a LUT", { lut: { id: "warm", strength: 1 } }],
     ["a faint LUT", { lut: { id: "warm", strength: 0.01 } }],

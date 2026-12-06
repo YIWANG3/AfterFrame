@@ -6,7 +6,12 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, mcpCall, callToolOk, waitForMcp, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, mcpCall, callToolOk, waitForMcp, galleryCards, importAndWait } = require("./helpers/app");
+const { writeSyntheticDng } = require("./helpers/images");
+
+// libvips keeps the files it read open, a JPEG mapped; Windows can't rewrite a held file
+// (the RAW case below rewrites the app's render).
+require("sharp").cache(false);
 
 // Decode saved output with the repo's own sharp to verify real pixels landed.
 async function imageMeta(filePath) {
@@ -17,14 +22,15 @@ async function imageMeta(filePath) {
 let ctx;
 let photoIds; // stable id set from the seeded catalog
 let tmp; // the photos made for the pixel tests
+let mainLog = ""; // the main process's: which saves it made
 
 // ── Where things are in the saved file ───────────────────────────────────────
 // The pixel tests below look at what a render puts where: an edit's crop, margins,
 // caption and scrim, and a frame's text. Their photos are made here, so every pixel of
 // one is known, and where things have to be is worked out from the request and the
-// photo's size, as render/saveImage.js and render/frameRender.js lay them out today. A
-// guard for the render plan (R2 in docs/edit-document.md) and for frames laid out by the
-// document (D4): neither is to move them. Of a text nothing is asked but where the app's
+// photo's size, as the save and the frame renderer before the render plan laid them out.
+// A guard for the render plan (R2 in docs/edit-document.md) and for frames laid out by
+// the document (D4): neither is to move them. Of a text nothing is asked but where the app's
 // own fonts have its letters, so it holds on macOS and Windows alike.
 
 // Both ways up: an edit's text is sized by the photo's width and its margins by the
@@ -78,6 +84,7 @@ function gridPhoto(shape) {
   })();
   return grids[shape];
 }
+const gridFile = (shape) => path.join(tmp, `grid-${shape}.png`);
 
 // A flat grey photo taken with a camera, as e2e/139 has it, which names no lens.
 async function cameraPhoto(shape) {
@@ -165,11 +172,11 @@ const EDIT = {
 };
 const CAPTION = { type: "text", text: "AFTERFRAME", x: 0.35, y: 0.93, size: 0.05, color: "#222222" };
 
-// Where an edit puts things (render/saveImage.js): the crop, in the photo's pixels, with
-// the margins, of the crop's short edge, around it; whole pixels for these photos. A
-// layer's place is a fraction of the whole photo, before the crop, and its size one of
-// the photo's width (doc/agentRecipe.js): `at` is where a place lands in the file, and
-// `source` what of the photo is at a pixel of it.
+// Where an edit puts things (as the save before the render plan did): the crop, in the
+// photo's pixels, with the margins, of the crop's short edge, around it; whole pixels for
+// these photos. A layer's place is a fraction of the whole photo, before the crop, and its
+// size one of the photo's width (doc/agentRecipe.js): `at` is where a place lands in the
+// file, and `source` what of the photo is at a pixel of it.
 function edited({ width, height }) {
   const { crop } = EDIT.geometry;
   const cut = { left: crop.x * width, top: crop.y * height, width: crop.w * width, height: crop.h * height };
@@ -216,10 +223,10 @@ const SCRIM_RGB = [0x10, 0x20, 0x30];
 // White, on the photo under the scrim: drawn after it, it stays white.
 const ON_PHOTO = { type: "text", text: "AFTERFRAME", x: 0.35, y: 0.8, size: 0.05, color: "#ffffff" };
 
-// bar-id as apply_frame lays it out with the options below (render/frameRender.js
-// geometry and resolveAnchor, imageMath.resolveCanvasPad): its unit is 1.5 short edges of
+// bar-id as the document lays it out with the options below, apply_frame's as the editor's
+// (doc/frameDocument.js; doc/layout.js resolveArtboard): its unit is 1.5 short edges of
 // the photo, its bar a margin of 0.122 of that under the photo, and 1:1 widens the
-// margins on the narrow axis, half each side. The camera's name is the bar's one line
+// margins on the narrow axis, half each side, the canvas whole pixels and square. The camera's name is the bar's one line
 // (the photo names no lens): 0.024 in size, 0.05 in from the left, its middle on the bar's.
 const BAR_OPTIONS = { template: "bar-id", background: "#000000", ratio: "1:1", photo_corner: 20 };
 function barId({ width, height }) {
@@ -248,6 +255,7 @@ test.describe("MCP render bridge tools", () => {
   test.beforeAll(async () => {
     tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "af-mcp-render-")));
     ctx = await launchApp({ testName: "mcp-render" });
+    ctx.app.process().stdout.on("data", (chunk) => { mainLog += chunk.toString(); });
     await waitForMcp(ctx.mcpPort);
     // The render bridge registers when the React app mounts — later than the
     // MCP server. Wait for the gallery so bridge-backed tools are reachable.
@@ -396,6 +404,115 @@ test.describe("MCP render bridge tools", () => {
     }
   });
 
+  // R2's C7: edit_asset is saved as the editor's document, at the quality asked for.
+  test("edit_asset's quality: 92 unless asked, lower makes a smaller file, and only a whole number from 1 to 100", async () => {
+    const id = await gridPhoto("landscape");
+    const asJpeg = { ...EDIT, format: "jpeg", layers: [CAPTION] };
+    const plain = await callToolOk(ctx.mcpPort, "edit_asset", { asset_id: id, ...asJpeg });
+    const at92 = await callToolOk(ctx.mcpPort, "edit_asset", { asset_id: id, ...asJpeg, quality: 92 });
+    const at40 = await callToolOk(ctx.mcpPort, "edit_asset", { asset_id: id, ...asJpeg, quality: 40 });
+    expect(path.extname(plain.path)).toBe(".jpg");
+    const sharp = require("sharp");
+    const decoded = async (file) => sharp(file).raw().toBuffer();
+    expect((await decoded(plain.path)).equals(await decoded(at92.path)), "the default is 92").toBe(true);
+    expect(fs.statSync(at40.path).size).toBeLessThan(fs.statSync(plain.path).size * 0.8);
+    for (const quality of [0, 101, 92.5, "92"]) {
+      const result = await mcpCall(ctx.mcpPort, "tools/call", { name: "edit_asset", arguments: { asset_id: id, ...asJpeg, quality } });
+      expect(result.isError, `quality ${JSON.stringify(quality)}`).toBe(true);
+      expect(result.content[0].text).toContain("quality is a whole number from 1 to 100");
+    }
+  });
+
+  // A free angle and no crop: the photo's own size, its corners empty (see-through, or
+  // black where the file has no alpha, as sharp turns a photo without one), the photo
+  // turned about its middle as sharp turns it.
+  test("edit_asset, free_angle alone: the photo's size, the corners empty, the middle sharp's turn of it", async () => {
+    const size = SHAPES.landscape;
+    const angle = 6;
+    const out = await callToolOk(ctx.mcpPort, "edit_asset", { asset_id: await gridPhoto("landscape"), geometry: { free_angle: angle }, format: "png" });
+    const sharp = require("sharp");
+    const { data, info } = await sharp(out.path).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    expect([info.width, info.height]).toEqual([size.width, size.height]);
+    const empty = (x, y) => {
+      const [r, g, b, a] = data.subarray((y * info.width + x) * 4, (y * info.width + x) * 4 + 4);
+      return a === 0 || Math.max(r, g, b) < 12;
+    };
+    for (const [x, y] of [[2, 2], [info.width - 3, 2], [2, info.height - 3], [info.width - 3, info.height - 3]]) {
+      expect(empty(x, y), `the corner at ${x}, ${y}`).toBe(true);
+    }
+    // sharp's turn of the photo, the box it turns in cut back to the photo's size about its middle.
+    const turned = await sharp(gridFile("landscape")).rotate(angle, { background: { r: 0, g: 0, b: 0, alpha: 0 } }).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const ox = Math.round((turned.info.width - size.width) / 2);
+    const oy = Math.round((turned.info.height - size.height) / 2);
+    let sum = 0;
+    let n = 0;
+    for (let y = Math.round(size.height * 0.25); y < size.height * 0.75; y += 1) {
+      for (let x = Math.round(size.width * 0.25); x < size.width * 0.75; x += 1) {
+        const i = (y * info.width + x) * 4;
+        const j = ((y + oy) * turned.info.width + x + ox) * 4;
+        for (let c = 0; c < 3; c += 1) sum += Math.abs(data[i + c] - turned.data[j + c]);
+        n += 3;
+      }
+    }
+    expect(sum / n).toBeLessThan(2);
+  });
+
+  // A RAW: edited from the picture the editor edits it from (its full render, as the
+  // embedded preview of this DNG is smaller than it), a version of the RAW, with the RAW's
+  // EXIF. The render is made first, and its EXIF made another camera's (sips keeps the
+  // RAW's): what the results say comes from the RAW itself, on the canvas's save and on
+  // the main process's.
+  test("edit_asset and apply_frame on a RAW: cut from its full render, versions of the RAW, with the RAW's EXIF", async () => {
+    test.setTimeout(150_000);
+    const sharp = require("sharp");
+    const dir = path.join(tmp, "raw");
+    fs.mkdirSync(dir);
+    const rawFile = path.join(dir, "synthetic.dng");
+    await writeSyntheticDng(rawFile);
+    const imported = await importAndWait(ctx.mcpPort, { image_dirs: [dir] });
+    expect(imported.status, JSON.stringify(imported)).toBe("succeeded");
+    const raw = await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), rawFile);
+    expect(raw).toMatchObject({ asset_type: "raw", image_metadata: { width: 2048, height: 1152 } });
+
+    const render = await ctx.window.evaluate((p) => window.mediaWorkspace.rawEditSource({ path: p, neutral: true }), raw.image_path);
+    expect(render.full).toBe(true);
+    const renamed = await sharp(render.path).withExif({ IFD0: { Make: "Rendition", Model: "Not the RAW" } }).jpeg({ quality: 95 }).toBuffer();
+    fs.writeFileSync(render.path, renamed);
+
+    const versionOfTheRaw = async (result, { width, height, slack = 0 }) => {
+      expect(result.error, JSON.stringify(result)).toBeUndefined();
+      expect(result.source, JSON.stringify(result)).toBe("full-render");
+      const meta = await sharp(result.path).metadata();
+      expect(meta.width).toBe(width);
+      expect(Math.abs(meta.height - height), `${meta.height} rows for ${height}`).toBeLessThanOrEqual(slack);
+      const exif = meta.exif?.toString("latin1") ?? "";
+      expect(exif, "the RAW's camera").toContain("Synthetic DNG");
+      expect(exif).not.toContain("Not the RAW");
+      await expect.poll(async () => (await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), result.path))?.raw_path, { timeout: 15_000 })
+        .toBe(raw.image_path);
+    };
+    const middle = { crop: { x: 0.25, y: 0.25, w: 0.5, h: 0.5 } };
+
+    // With a line on it, on a canvas.
+    const captioned = await callToolOk(ctx.mcpPort, "edit_asset", {
+      asset_id: raw.asset_id, geometry: middle, layers: [{ ...CAPTION, x: 0.5, y: 0.6, color: "#ffffff" }],
+    });
+    await versionOfTheRaw(captioned, { width: 1024, height: 576 });
+    expect(mainLog).not.toContain(`[process-and-save] source: ${render.path}`);
+
+    // The crop alone, by the main process, which reads the render's pixels and the RAW's EXIF.
+    const cut = await callToolOk(ctx.mcpPort, "edit_asset", { asset_id: raw.asset_id, geometry: middle });
+    await versionOfTheRaw(cut, { width: 1024, height: 576 });
+    expect(mainLog).toContain(`[process-and-save] source: ${render.path}`);
+
+    // Framed: as wide as the RAW, not its embedded preview's 2000 px; square: a ratio with a
+    // margin is exact (K-ratio).
+    const framed = await callToolOk(ctx.mcpPort, "apply_frame", { asset_ids: [raw.asset_id], ...BAR_OPTIONS });
+    const bar = barId({ width: 2048, height: 1152 });
+    expect([bar.width, bar.height]).toEqual([2048, 2048]);
+    await versionOfTheRaw(framed.results[0], { width: bar.width, height: bar.height });
+  });
+
   test("apply_frame: EXIF watermark template renders with margins and registers", async () => {
     const caps = await callToolOk(ctx.mcpPort, "get_editor_capabilities", {});
     const template = caps.frame_templates[0].id;
@@ -442,8 +559,8 @@ test.describe("MCP render bridge tools", () => {
     const result = out.results[0];
     expect(result.error, JSON.stringify(out)).toBeUndefined();
     const meta = await imageMeta(result.path);
-    // The ratio widens the margins until the canvas is square.
-    expect(Math.abs(meta.width - meta.height)).toBeLessThanOrEqual(2);
+    // The ratio widens the margins until the canvas is square: exactly (K-ratio).
+    expect(meta.width).toBe(meta.height);
     // The margin is the black asked for, not the template's white.
     const sharp = require("sharp");
     const { data } = await sharp(result.path).extract({ left: 2, top: 2, width: 4, height: 4 }).raw().toBuffer({ resolveWithObject: true });
@@ -477,6 +594,21 @@ test.describe("MCP render bridge tools", () => {
       expect(Math.min(...ink.lightest), `${its}: its lightest, ${ink.lightest}`).toBeGreaterThanOrEqual(225);
     });
   }
+
+  // R2's C8: apply_frame is saved as the editor's document, at the quality asked for.
+  test("apply_frame's quality: 92 unless asked, lower makes a smaller file", async () => {
+    const id = await gridPhoto("landscape");
+    const plain = await callToolOk(ctx.mcpPort, "apply_frame", { asset_ids: [id], template: "bar-id" });
+    const at40 = await callToolOk(ctx.mcpPort, "apply_frame", { asset_ids: [id], template: "bar-id", quality: 40 });
+    const [p, q] = [plain.results[0], at40.results[0]];
+    expect(p.error, JSON.stringify(plain)).toBeUndefined();
+    expect(q.error, JSON.stringify(at40)).toBeUndefined();
+    expect([q.width, q.height]).toEqual([p.width, p.height]);
+    expect(fs.statSync(q.path).size).toBeLessThan(fs.statSync(p.path).size * 0.8);
+    const wrong = await mcpCall(ctx.mcpPort, "tools/call", { name: "apply_frame", arguments: { asset_ids: [id], template: "bar-id", quality: 0 } });
+    expect(wrong.isError).toBe(true);
+    expect(wrong.content[0].text).toContain("quality is a whole number from 1 to 100");
+  });
 
   test("apply_frame options: a mockup shows the camera asked for, and only a mockup takes one", async () => {
     const caps = await callToolOk(ctx.mcpPort, "get_editor_capabilities", {});

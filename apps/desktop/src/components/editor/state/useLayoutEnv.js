@@ -21,11 +21,11 @@ import { sampledBoard } from "../doc/sampledBoard";
 import { fontLoaded } from "../fontFaces";
 import { labelledExif } from "../render/brandLogos";
 import { getSourceDimensions } from "../render/canvasHelpers";
-import { fontHasGlyph } from "../render/frameGlyphs";
 import { createSampleBase } from "../render/sampleBase";
 import { measureTextWidthDOM } from "../textState";
+import { envOf } from "./frameEnv";
 import { createLayoutEnv } from "./layoutEnv";
-import { cameraLabel, loadedFonts, useFrameResources } from "./useFrameResources";
+import { loadedFonts, useFrameResources } from "./useFrameResources";
 
 // How long settle() waits, as a save does (doc/frameResources.js).
 const SETTLE_LIMIT_MS = 10_000;
@@ -64,6 +64,8 @@ function sidOf(doc) {
  *   env: what it was laid out with (null when nothing is)
  *   measure: env.measure, also while nothing is laid out: what is put on the artboard is
  *     pinned by the widths it will be laid out with
+ *   fonts: how many times fonts have loaded, after which `measure` answers otherwise.
+ *     Rendered again when it goes up, also while nothing is laid out
  *   measured(): how many widths were asked of the DOM so far
  *   settle({ limit, isWanted }) → Promise<boolean>: until what is laid out is as it will
  *     be (everything it needs come, or failed, and laid out with), true; false when that
@@ -120,18 +122,9 @@ export function useLayoutEnv({
   const { width, height } = getSourceDimensions(sourceImage);
   const logoImage = useCallback((need) => frame.get("logos", need), [frame]);
   const pictureSize = useCallback((source) => naturalSize(frame.get("stickers", source)), [frame]);
-  const partsWith = (registry, exifAs) => (sid ? {
-    exif: { [sid]: exifAs },
-    profile,
-    registry: registry?.registry,
-    label: registry ? { [sid]: cameraLabel(exif, registry) ?? null } : undefined,
-    renditions: width && height ? { [sid]: { w: width, h: height } } : undefined,
-    logoImage,
-    pictureSize,
-    hasGlyph: fontHasGlyph,
-    sampleBase: samples.sampleBase,
-    marginLight: samples.marginLight,
-  } : {});
+  const partsWith = (registry, exifAs) => envOf({
+    sid, exif, labelled: exifAs, profile, logos: registry, size: { w: width, h: height }, logoImage, pictureSize, samples,
+  });
   const parts = useMemo(() => partsWith(logos, labelled), [sid, labelled, profile, logos, width, height, logoImage, pictureSize, samples]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A picture came, or a font a text is in (every width measured before its font had is
@@ -161,6 +154,10 @@ export function useLayoutEnv({
   // Rendered again with it only while something is laid out. Of the parts of this render,
   // so that nothing is laid out with those of the last.
   const env = useSyncExternalStore(store.subscribe, () => (needed ? store.envWith(parts) : null));
+  // And for fonts that loaded while nothing is: what is attached to the photo is off the
+  // artboard or not by its words' widths (useEditDocument's offBoard, which Overwrite is
+  // enabled by).
+  const fonts = useSyncExternalStore(store.subscribe, () => store.fonts);
   if (envRef) envRef.current = env;
   // Nor are they held once nothing is: they have the last photo's pictures.
   useEffect(() => {
@@ -385,6 +382,7 @@ export function useLayoutEnv({
     env,
     version: store.env.version,
     measure: store.env.measure,
+    fonts,
     measured: () => store.measured,
     settle,
     prepare,

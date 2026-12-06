@@ -5,7 +5,9 @@
 
 import { createInstance, isSoundId, valueEquals, walkNodes } from "../../../../shared/editDocument.mjs";
 import { makeFrames } from "../../../../shared/editGeometry.mjs";
+import { hasPad } from "../imageMath";
 import { resolveMockupSpec } from "../mockups";
+import { bgUsesPhoto } from "../render/frameBackdrop";
 import { templateLayoutUnit } from "../render/frameRender";
 import { boardOf, isTaken, patchBoard, patchPhoto, photoOf, removeNode, setBoardChildren, setNodeFields } from "./commands";
 import { componentId, templateOfComponent } from "./components";
@@ -88,6 +90,17 @@ function keptUnder(component, before, key, now) {
   return said !== undefined && valueEquals(said, now) ? null : now;
 }
 
+/** The ratio and the photo's style that are the user's own, whatever template is on: what
+ *  one that says nothing of them keeps. { aspect, photo } */
+export function ownCanvas(doc) {
+  const before = componentOf(doc);
+  const silent = { def: { canvas: {} } };
+  return {
+    aspect: keptUnder(silent, before, "aspect", boardOf(doc).size.aspect),
+    photo: keptUnder(silent, before, "photo", photoOf(doc).style),
+  };
+}
+
 // A colour without a mode is a solid one, and none is white. One with a mode is kept
 // whole: the frame panel keeps a gradient and a blur in a solid one, for when it is
 // switched back. A copy, so the template's own stays as it is.
@@ -150,6 +163,30 @@ export function removeFrame(doc, { keepPlaced } = {}) {
   if (frame) next = removeNode(next, frame.id);
   if (!keepPlaced) next = setBoardChildren(next, boardOf(next).children.filter((node) => !isPlaced(node)));
   return unlessSame(withUsedComponents(next), doc);
+}
+
+// ── The background ───────────────────────────────────────────────────────────
+
+const PHOTO_BG_PAD = 0.08;
+const PHOTO_BG_STYLE = Object.freeze({ radius: 15, shadow: 45 });
+
+/**
+ * What another background changes of the canvas, as the Frame panel and apply_frame put
+ * it on. A background made from the photo needs room to show: with no margin yet (a
+ * template's own counts, a ratio does not: it only widens one axis, and picking it before
+ * or after the background ends the same) it gets one, and the photo soft corners and a
+ * shadow unless it has a style, so it sits on it. Only when the background before was
+ * not made from the photo: going from blur to colours keeps what the user had.
+ * @param {object} canvas  { pad, bg, photo }, as canvasToLegacy has them
+ * @param {object} bg      the new background, as canvasToLegacy has it
+ * @returns {{ bg, pad?, photo? }}
+ */
+export function photoBgPatch(canvas, bg) {
+  const patch = { bg };
+  if (!bgUsesPhoto(bg) || bgUsesPhoto(canvas?.bg)) return patch;
+  if (!hasPad(canvas?.pad)) patch.pad = { top: PHOTO_BG_PAD, right: PHOTO_BG_PAD, bottom: PHOTO_BG_PAD, left: PHOTO_BG_PAD };
+  if (!canvas?.photo) patch.photo = { ...PHOTO_BG_STYLE };
+  return patch;
 }
 
 // ── The camera around it ─────────────────────────────────────────────────────

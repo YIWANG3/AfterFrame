@@ -8,17 +8,17 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { builtInBrandMarks, builtInModelMarks, cameraNamesFor, modelKeyFor, normalizeMake } from "../render/frameLogos";
 import { labelledExif, prepareLogoNeed, setBrandLogo } from "../render/brandLogos";
-import { renderFrame, collectLogoNeeds } from "../render/frameRender";
-import { measureTextWidthDOM } from "../textState";
-import { USER_TEMPLATE_PREFIX, logoElementOf, renderUserTemplate, resolveSource } from "../frameUserTemplates";
-import { localFileUrl } from "../../../utils/format";
-import { nextTask } from "../../../utils/nextTask";
+import { collectLogoNeeds } from "../render/frameRender";
+import { USER_TEMPLATE_PREFIX, logoElementOf, resolveSource } from "../frameUserTemplates";
 import { inMemoryCopy } from "../render/inMemoryCopy";
 import { releaseCanvasImage } from "../render/canvasHelpers";
-import { ensurePersonalLogos, isPersonalLogoRef, personalLogoKey } from "../render/personalLogos";
-import { prepareMockup } from "../render/mockupRender";
 import { mockupMatchFor } from "../mockups";
+import { createFrameResources } from "../doc/frameResources";
+import { thumbnailKey } from "../doc/thumbnailDoc";
 import { userTemplateFromArtboard } from "../doc/userTemplate";
+import { stableHash } from "../../../../shared/editGeometry.mjs";
+import { frameLoaders } from "./frameLoaders";
+import { drawThumbnails } from "./frameThumbnails";
 import { cameraLabel, ensureFrameFontsLoaded } from "./useFrameResources";
 
 // The thumbnails' photo: the content, a few times smaller than it is.
@@ -34,8 +34,12 @@ function thumbPhoto(content) {
 }
 
 // `plain` is the content as it is seen (usePlainPreview): what a thumbnail frames.
-// `resources` is useFrameResources's.
-export function useFrameTool({ active, transformedPreview, normalizedCrop, freeAngle = 0, plain, resources }) {
+// `resources` is useFrameResources's. `doc`: the edit's document, whose all a thumbnail
+// shows (but for the template on it); `blobs`, `stickerImageCache`: its pixels and its
+// stickers' pictures (useStickerImageCache).
+export function useFrameTool({
+  active, transformedPreview, normalizedCrop, freeAngle = 0, plain, resources, doc = null, blobs = null, stickerImageCache = null,
+}) {
   const { layoutKey, ready: plainReady, layoutPlain } = plain;
   const { exif, exifKey, profile, userTemplates, logos, loadLogos } = resources;
 
@@ -43,40 +47,24 @@ export function useFrameTool({ active, transformedPreview, normalizedCrop, freeA
   const [cellAspect, setCellAspect] = useState(0.8); // uniform thumb cell w/h, adapts to the photo
   const logoCacheRef = useRef(new Map());
   const thumbsKeyRef = useRef(null);
-
-  // Library stickers a user template carries, loaded by path for the thumbnails.
-  const stickerCacheRef = useRef(new Map());
-  async function loadTemplateStickers(tpl) {
-    for (const layer of tpl.layers || []) {
-      const src = layer.type === "sticker" && !layer.logoRef ? layer.stickerPath : null;
-      if (!src || stickerCacheRef.current.has(src)) continue;
-      const img = new Image();
-      img.crossOrigin = "anonymous";
-      img.src = localFileUrl(src);
-      try { await img.decode(); } catch { continue; }
-      stickerCacheRef.current.set(src, img);
+  // How many sets of thumbnails were made and are shown (the e2e backdoor's
+  // getFrameThumbsMade): counted once React has put them in the panel.
+  const thumbsMadeRef = useRef(0);
+  useEffect(() => {
+    if (thumbs.size) thumbsMadeRef.current += 1;
+  }, [thumbs]);
+  // What the thumbnails are drawn with, kept from one set to the next: the pictures by
+  // their src, and what is loaded for these logos (logos, fonts, cameras, stickers).
+  const picturesRef = useRef(new Map());
+  const thumbResourcesRef = useRef(null);
+  const blobsRef = useRef(blobs);
+  blobsRef.current = blobs;
+  function thumbResources() {
+    if (thumbResourcesRef.current?.logos !== logos) {
+      const load = frameLoaders({ logos: async () => logos, blobs: () => blobsRef.current });
+      thumbResourcesRef.current = { logos, resources: createFrameResources({ load }) };
     }
-  }
-
-  // A user template asks for brand logos by logoRef: the same needs as a
-  // built-in template made of just those logo elements. The user's own logos
-  // (source: "personal") come from ensurePersonalLogos instead.
-  const userLogoTemplate = (tpl) => ({
-    elements: (tpl.layers || []).filter((l) => l.logoRef && !isPersonalLogoRef(l.logoRef)).map((l) => logoElementOf(l.logoRef)),
-  });
-  const personalLogosOf = (tpl) => ensurePersonalLogos((tpl.layers || []).map((l) => l.logoRef));
-  function logoFor(lg, ref, personal) {
-    if (isPersonalLogoRef(ref)) return personal?.get(personalLogoKey(ref)) || null;
-    const need = collectLogoNeeds({ elements: [logoElementOf(ref)] }, exif, lg.registry, { outH: 1600 })[0];
-    return need ? logoCacheRef.current.get(need.key) || null : null;
-  }
-
-  async function ensureLogos(lg, tpl, geomH, override) {
-    for (const n of collectLogoNeeds(tpl, exif, lg.registry, { outH: geomH }, override)) {
-      if (logoCacheRef.current.has(n.key)) continue;
-      const img = await prepareLogoNeed(n, lg.svgs);
-      if (img) logoCacheRef.current.set(n.key, img);
-    }
+    return thumbResourcesRef.current.resources;
   }
 
   const brandLabel = (lg, level) => cameraLabel(exif, lg, level);
@@ -150,22 +138,29 @@ export function useFrameTool({ active, transformedPreview, normalizedCrop, freeA
     await loadLogos();
   }
 
-  // Small framed previews of every template, so the panel shows what each looks
-  // like (logo included) instead of a bare name list. Cached by content: a
-  // tool re-entry with the same photo, edit and EXIF reuses the existing map.
-  // Not while the LUT chosen is being graded: they'd be of the photo without it,
-  // and made again in a moment.
+  // What a set of thumbnails is of, besides the photo as it is seen (layoutKey): the edit
+  // but for the template on it (thumbnailKey), the EXIF, the profile and the user's
+  // templates, by what they are; the logos by which read of them it is.
+  const docKey = useMemo(() => (doc ? thumbnailKey(doc) : null), [doc]);
+  const dataKey = useMemo(() => stableHash({ profile, userTemplates }), [profile, userTemplates]);
+  const thumbsKey = `${layoutKey}|${exifKey}|${docKey}|${dataKey}`;
+
+  // Small framed previews of every template, each what clicking it puts on, so the panel
+  // shows what each looks like instead of a bare name list. Made again only for another
+  // key: a tool re-entry with the same photo, edit and EXIF reuses the existing map.
+  // Not while the LUT chosen is being graded: they'd be of the photo without it, and made
+  // again in a moment.
   useEffect(() => {
-    if (!active || !plainReady || !logos) return;
-    const key = `${layoutKey}|${exifKey}`;
+    if (!active || !plainReady || !logos || !doc) return;
     const prev = thumbsKeyRef.current;
-    if (prev && prev.key === key && prev.logos === logos
-      && prev.userTemplates === userTemplates && prev.profile === profile) return;
+    if (prev && prev.key === thumbsKey && prev.logos === logos) return;
     let alive = true;
     // Debounce: an undo or redo, or the LUT, can change the photo again at once;
-    // without this a full-size cut + per-template renderFrame + JPEG encode
-    // ran on each change. Coalesce to the last settled one (review F9).
+    // without this a cut + every template drawn + JPEG encode ran on each change.
+    // Coalesce to the last settled one (review F9).
     const timer = setTimeout(() => {
+    // How long a set of them takes, start to shown (scripts/bench-editor's reentry).
+    performance.mark("frame-thumbs:start");
     (async () => {
       await ensureFrameFontsLoaded(); // measure against Outfit, not a fallback
       if (!alive) return;
@@ -180,43 +175,23 @@ export function useFrameTool({ active, transformedPreview, normalizedCrop, freeA
       // whatever is waiting gets to run.
       const small = await inMemoryCopy(scaled);
       if (!alive) return;
-      const next = new Map();
-      let repAspect = small.width / small.height;
-      for (const tpl of FRAME_TEMPLATES) {
-        await nextTask();
-        if (!alive) return;
-        await ensureLogos(logos, tpl, small.height);
-        const ready = await prepareMockup(tpl, labelledExif(exif, logos), small.width, small.height);
-        if (!alive) return;
-        const framed = renderFrame({ photo: small, exif: labelledExif(exif, logos), profile, template: ready, registry: logos.registry, logoImages: logoCacheRef.current, inMemory: true });
-        // Size uniform cells to the first (dominant "bar") template's actual
-        // output, so cells adapt to the photo orientation and waste little space.
-        if (tpl.id === FRAME_TEMPLATES[0].id) repAspect = framed.width / framed.height;
-        next.set(tpl.id, framed.toDataURL("image/jpeg", 0.82));
-      }
-      for (const tpl of userTemplates) {
-        await nextTask();
-        if (!alive) return;
-        await ensureLogos(logos, userLogoTemplate(tpl), small.height);
-        await loadTemplateStickers(tpl);
-        const personal = await personalLogosOf(tpl);
-        const ready = await prepareMockup(tpl, labelledExif(exif, logos), small.width, small.height);
-        if (!alive) return;
-        const framed = renderUserTemplate({
-          photo: small, template: ready, exif: labelledExif(exif, logos), profile, measure: measureTextWidthDOM,
-          logoFor: (ref) => logoFor(logos, ref, personal), stickerImages: stickerCacheRef.current, inMemory: true,
-        });
-        next.set(tpl.id, framed.toDataURL("image/jpeg", 0.82));
-      }
-      if (alive) {
-        thumbsKeyRef.current = { key, logos, userTemplates, profile };
-        setThumbs(next);
-        setCellAspect(repAspect);
-      }
+      const pictures = picturesRef.current;
+      for (const [src, image] of stickerImageCache ?? []) pictures.set(src, image);
+      const made = await drawThumbnails({
+        doc, small, photoKey: layoutKey, templates: [...FRAME_TEMPLATES, ...userTemplates],
+        exif, profile, logos, blobs, resources: thumbResources(), pictures, isAlive: () => alive,
+      });
+      if (!made || !alive) return;
+      thumbsKeyRef.current = { key: thumbsKey, logos };
+      setThumbs(made.thumbs);
+      performance.mark("frame-thumbs:done");
+      // Cells as the first (dominant "bar") template comes out, so they adapt to the
+      // photo orientation and waste little space.
+      setCellAspect(made.aspect ?? small.width / small.height);
     })();
     }, 200);
     return () => { alive = false; clearTimeout(timer); };
-  }, [active, plainReady, layoutKey, logos, exifKey, userTemplates, profile]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [active, plainReady, thumbsKey, logos]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The photo's camera has no mockup picture (a phone, a maker not here, no
   // EXIF): the Frame panel says so. { camera: its name or null } or null.
@@ -255,6 +230,7 @@ export function useFrameTool({ active, transformedPreview, normalizedCrop, freeA
   return {
     templates,
     thumbs, cellAspect,
+    thumbsMade: () => thumbsMadeRef.current,
     saveTemplate, renameTemplate, duplicateTemplate, deleteTemplate,
     // A token source ({camera_model}, an EXIF row, {author}) for this photo.
     resolveSource: (source) => resolveSource(source, labelledExif(exif, logos), profile),

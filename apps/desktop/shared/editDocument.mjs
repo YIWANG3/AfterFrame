@@ -292,7 +292,16 @@ function firstOf(iterator) {
 }
 
 function fillArtboard(board) {
-  return createArtboard({ ...board, children: mapItems(board.children, (node) => fillNode(node, false, 1)) });
+  return createArtboard({ ...board, fill: solidOf(board.fill), children: mapItems(board.children, (node) => fillNode(node, false, 1)) });
+}
+
+// A flat colour as the built-in templates and the agent's frame options write one,
+// { type: "solid", color }, is a solid fill: a document says what a fill is by its
+// `kind` (N18).
+function solidOf(fill) {
+  if (!isPlain(fill) || fill.kind != null || fill.type !== "solid") return fill;
+  const { type: _type, ...rest } = fill;
+  return { ...rest, kind: "solid" };
 }
 
 function fillNode(raw, attached, depth) {
@@ -310,11 +319,14 @@ function fillNode(raw, attached, depth) {
   }
 }
 
+// Whether a build of these flags lacks what a kind needs.
+const lacksIn = (capabilities) => (kind) => !!kind.capability && capabilities?.[kind.capability] === false;
+
 // What this app cannot draw or edit, as { reason, at }: kinds it does not know
 // or has not made, newer versions of ones it has, and (given `capabilities`)
 // what this build of it lacks.
 function* unsupportedIn(doc, capabilities = null) {
-  const lacks = (kind) => kind.capability && capabilities?.[kind.capability] === false;
+  const lacks = lacksIn(capabilities);
 
   for (const [id, component] of Object.entries(isPlain(doc.components) ? doc.components : {})) {
     const at = `components["${id}"]`;
@@ -352,13 +364,14 @@ function* unsupportedIn(doc, capabilities = null) {
       if (hasUnknownToken(override?.bind)) yield { reason: "unknown-token", at: `${path}.overrides["${key}"].bind` };
       if (override?.source != null && !SOURCE_KINDS.includes(override.source.kind)) yield { reason: "unknown-source", at: `${path}.overrides["${key}"].source` };
     }
-    if (node.type === "image") yield* unsupportedInImage(node, path, lacks);
+    if (node.type === "image") yield* unsupportedInImage(node, path, capabilities);
     // Only a mask something refers to has to be worked out.
     if (parent.type === "image") yield* missingMask(node.occlusion, parent.masks, `${path}.occlusion`, lacks);
   }
 }
 
-function* unsupportedInImage(layer, path, lacks) {
+function* unsupportedInImage(layer, path, capabilities) {
+  const lacks = lacksIn(capabilities);
   if (!SOURCE_KINDS.includes(layer.source?.kind)) yield { reason: "unknown-source", at: `${path}.source` };
   for (const [i, version] of list(layer.sourceVersions).entries()) {
     if (!SOURCE_KINDS.includes(version?.source?.kind)) yield { reason: "unknown-source", at: `${path}.sourceVersions[${i}]` };
@@ -369,11 +382,8 @@ function* unsupportedInImage(layer, path, lacks) {
   if (layer.geometry?.warp != null) yield { reason: "warp", at: `${path}.geometry.warp` };
   for (const [i, adjustment] of list(layer.adjustments).entries()) {
     const at = `${path}.adjustments[${i}]`;
-    const kind = own(ADJUSTMENT_KINDS, adjustment?.kind);
-    if (!kind) yield { reason: "unknown-adjustment", at };
-    else if (!kind.implemented) yield { reason: "unimplemented-adjustment", at };
-    else if (isNewer(adjustment.v, kind.v)) yield { reason: "newer-adjustment", at };
-    else if (lacks(kind)) yield { reason: "no-executor", at };
+    const reason = adjustmentProblem(adjustment, capabilities);
+    if (reason) yield { reason, at };
     yield* missingMask(adjustment?.mask, layer.masks, `${at}.mask`, lacks);
   }
   for (const [i, mask] of list(layer.masks).entries()) {
@@ -383,6 +393,23 @@ function* unsupportedInImage(layer, path, lacks) {
     else if (!kind.implemented) yield { reason: "unimplemented-mask", at };
     else if (isNewer(mask.v, kind.v)) yield { reason: "newer-mask", at };
   }
+}
+
+/**
+ * Why an adjustment cannot be drawn, or null where it can: a kind this app does not
+ * know or has not made, a newer version of one, or one this build has no executor
+ * for. Read-only opening (normalizeDoc) and the choice of a render executor
+ * (render/executors) both go by it, so the two never disagree.
+ * @param {object} adjustment
+ * @param {object|null} capabilities  this build's flags (capabilities.mjs)
+ */
+export function adjustmentProblem(adjustment, capabilities = null) {
+  const kind = own(ADJUSTMENT_KINDS, adjustment?.kind);
+  if (!kind) return "unknown-adjustment";
+  if (!kind.implemented) return "unimplemented-adjustment";
+  if (isNewer(adjustment.v, kind.v)) return "newer-adjustment";
+  if (lacksIn(capabilities)(kind)) return "no-executor";
+  return null;
 }
 
 function* missingMask(ref, masks, at, lacks) {
@@ -638,7 +665,9 @@ function checkArtboard(board, path, { doc, transition, add }) {
   const slotted = slotTargets(instances);
 
   if (board.driver != null && !driver) add(`${path}.driver`, "driver");
-  // Under all else: the old way of saving draws it first (R2 lets that go).
+  // Under all else: the photo is fixed at the bottom of the artboard (U1, docs/edit-document.md
+  // 8.2 and the end of 13.3); U3 decides it again, with the layers panel, when nodes can
+  // change parents.
   if (driver && list(board.children)[0] !== driver) add(`${path}.children`, "driver-order");
   if (size.mode === "hug") {
     if (board.driver == null) add(`${path}.driver`, "driver");

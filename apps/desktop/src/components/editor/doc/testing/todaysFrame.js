@@ -11,11 +11,12 @@ import { isOfFrame } from "../legacyLayers";
 import { layerBoxes, readableLogoColor, readableTextColor } from "../../logoPlacement";
 import { releaseCanvasImage } from "../../render/canvasHelpers";
 import { buildLogoRegistry, logoHeightFactor } from "../../render/frameLogos";
-import { buildFrameLayers, collectLogoNeeds, geometry, onPhotoPixels } from "../../render/frameRender";
+import { collectLogoNeeds, geometry } from "../../render/frameRender";
 import { withMockupFor } from "../../render/mockupRender";
 import { isPersonalLogoRef } from "../../render/personalLogos";
 import { marginLightness, photoLightness } from "../../render/sampleBase";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../../textState";
+import { buildFrameLayers, onPhotoPixels } from "./frozenFrameRender";
 
 export const registry = buildLogoRegistry(logos);
 
@@ -311,6 +312,23 @@ export async function todaysFrameColors(layers, canvas, { view, layoutPlain, pal
 }
 
 // ── Holding one against the other ────────────────────────────────────────────
+
+// What the document does otherwise than today's editor, on purpose (R2's C8, question
+// 1 b): a template's logo on the photo has the soft shadow the frame renderer drew it
+// with, which today's editor did not give it. Its blur is in 1/1920 of the artboard's
+// width, as the renderer's was of the frame's.
+const LOGO_ON_PHOTO_SHADOW = { shadow: true, shadowColor: "#000000", shadowOpacity: 45, shadowX: 0, shadowY: 0 };
+const MARGINS = ["top", "right", "bottom", "left"];
+
+/** Today's layer, as the document has it: with that shadow where it is a logo of `tpl` on
+ *  the photo. `width`: the artboard's, in what the layer's sizes are 1/1920 of (R for
+ *  one in the artboard's lengths, inR's; the photo's width for a v1 layer). */
+export function withLogoShadow(layer, tpl, width) {
+  const key = layer.element ?? layer.presetKey;
+  const element = layer.type === "sticker" && tpl.elements?.find((el) => el.key === key);
+  if (!element || MARGINS.includes(element.anchor?.region)) return layer;
+  return { ...layer, ...LOGO_ON_PHOTO_SHADOW, shadowBlur: 10 * width };
+}
 
 /** A v1 layer of a frame on the photo `view`, in the artboard's lengths. */
 export function inR(layer, { view, pad }) {

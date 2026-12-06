@@ -250,6 +250,8 @@ export const fileMethods = {
   // ── export: file dialogs degrade to browser downloads ──
   pickSavePath: async ({ defaultPath } = {}) => defaultPath || "export.jpg",
   pickDirectory: async () => "downloads",
+  // The desktop's (path, bytes, metadataPath, { quality }): here the page has encoded
+  // the file already (render/encodeOutput.js), and there is no metadata to write.
   saveImage: async (savePath, buffer) => downloadBuffer(savePath, buffer),
   quickRegister: async () => {},
 };

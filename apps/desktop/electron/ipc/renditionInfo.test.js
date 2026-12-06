@@ -13,7 +13,7 @@ const { createTranscoder } = require("../media/protocol");
 const { cacheName, writeRenderer } = require("../rawEditSource");
 const { d4Dims, d4FromExif } = require("../../shared/editGeometry.mjs");
 const {
-  register, fileIdentity, renditionKey, imageHeader, TRANSCODER_VERSION, RAW_RENDER_VERSION,
+  register, fileIdentity, renditionKey, imageHeader, orientationOf, TRANSCODER_VERSION, RAW_RENDER_VERSION,
 } = require("./renditionInfo");
 
 const HEIC = path.join(__dirname, "..", "..", "e2e", "fixtures", "heic", "iphone-style.heic");
@@ -193,6 +193,14 @@ test("a WebP's tag is not reported: Chromium does not apply it", async (t) => {
   const answer = await info({ path: photo });
   assert.deepEqual([answer.orientation, answer.W0, answer.H0], [1, 60, 40]);
   assert.equal(answer.renditionKey, sha1(`${identity(photo)}|1`));
+});
+
+// The one rule: the main process's saves turn a photo by it too (./saveFile.js).
+test("orientationOf is the tag, but none for a WebP and none that means nothing", () => {
+  assert.equal(orientationOf({ format: "jpeg", orientation: 6 }), 6);
+  assert.equal(orientationOf({ format: "png", orientation: 8 }), 8);
+  assert.equal(orientationOf({ format: "webp", orientation: 6 }), 1);
+  assert.equal(orientationOf({ format: "jpeg" }), 1);
 });
 
 test("an AVIF's container transform is already in W0 × H0", async (t) => {

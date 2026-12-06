@@ -155,9 +155,16 @@ const NOT_STYLE = new Set([
   "id", "name", "type", "place", "text", "bind", "autoColor", "source", "tint", "matte", "generation", "pixels", "natural",
 ]);
 
+// Today's editor put a template's logo on the photo without the soft shadow the frame
+// renderer drew it with, which the document gives it (R2's C8): one without any is the
+// template's, and has it.
+const SHADOW_FIELDS = new Set(["shadow", "shadowColor", "shadowOpacity", "shadowBlur", "shadowX", "shadowY"]);
+
 function styleChange(node, { node: { type, shadowColor }, asNode: made }, slack, sampled) {
   const sizes = new Set([...(LAYER_SIZE_FIELDS[type] ?? []), "height"]);
+  const unshadowed = type === "image" && made.shadow === true && node.shadow === false;
   const same = (field, value) => {
+    if (unshadowed && SHADOW_FIELDS.has(field)) return true;
     if (sizes.has(field)) return Math.abs(value - made[field]) <= slack * Math.max(Math.abs(value), Math.abs(made[field]));
     if (field === "fillColor") return textColors(made.fillColor, sampled.includes(true)).has(value);
     // It is given a shadow, or none, when it is laid out, whatever the background is then.
@@ -174,9 +181,9 @@ function textColors(made, isSampled) {
   return reachable(isSampled ? [made, "#ffffff", "#141414"] : [made], readableTextColor);
 }
 
-// Today a text of this template that is laid out on such a background (made from the
-// photo, or not) is black or white by the pixels behind it, with a shadow of the other
-// (frameRender.onPhotoPixels).
+// Before the document a text of this template that was laid out on such a background
+// (made from the photo, or not) was black or white by the pixels behind it, with a shadow
+// of the other (resolveInstance.isOverPhoto has it now).
 function wasSampled({ format, def }, derivedFill) {
   return format === BUILTIN_FRAME_FORMAT && (def.family === "overlay" || derivedFill);
 }

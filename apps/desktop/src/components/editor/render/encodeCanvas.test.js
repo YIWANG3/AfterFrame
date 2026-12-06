@@ -68,14 +68,15 @@ describe("encodeCanvas", () => {
     expect(workers[0].options).toEqual({ type: "module" });
     expect(workers[0].terminate).toHaveBeenCalled();
     expect(canvas.toBlob).not.toHaveBeenCalled();
-    expect(lastEncode()).toEqual({ count: 1, path: "worker" });
+    expect(lastEncode()).toEqual({ count: 1, path: "worker", format: "jpeg" });
   });
 
   it("asks for no quality for a PNG, as toBlob is", async () => {
-    const { encodeCanvas } = await load();
+    const { encodeCanvas, lastEncode } = await load();
     const workers = stubWorker();
     await encodeCanvas(fakeCanvas(), "image/png");
     expect(workers[0].posted[0].message.quality).toBeUndefined();
+    expect(lastEncode().format).toBe("png");
   });
 
   it("encodes on the main thread when the worker fails one encode, and tries the worker again next time", async () => {
@@ -89,7 +90,7 @@ describe("encodeCanvas", () => {
     fail = false;
     await expect(encodeCanvas(fakeCanvas(), "image/jpeg")).resolves.toBe("worker-bytes");
     expect(workers).toHaveLength(2);
-    expect(lastEncode()).toEqual({ count: 2, path: "worker" });
+    expect(lastEncode()).toEqual({ count: 2, path: "worker", format: "jpeg" });
   });
 
   it("encodes on the main thread from then on when the worker cannot start", async () => {
@@ -112,7 +113,7 @@ describe("encodeCanvas", () => {
     await expect(encodeCanvas(fakeCanvas(), "image/jpeg")).resolves.toBe("main-bytes");
     expect(made).toHaveBeenCalledTimes(1);
     expect(createImageBitmap).toHaveBeenCalledTimes(1);
-    expect(lastEncode()).toEqual({ count: 2, path: "main" });
+    expect(lastEncode()).toEqual({ count: 2, path: "main", format: "jpeg" });
   });
 
   // On CI a save twice waited until the test gave up, stuck before it wrote

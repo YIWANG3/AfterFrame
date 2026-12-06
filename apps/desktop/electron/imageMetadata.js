@@ -25,13 +25,18 @@ const { exportFormatForTarget } = require("../shared/formats.mjs");
 
 // The source's EXIF (as a withExif payload) and XMP packet, each null when
 // there is none or it can't be read. `strict`: what can't be read is an error.
-async function readSourceParts(readSourceMetadata, sourceMetadataPath, { strict = false } = {}) {
-  if (!sourceMetadataPath) return { exif: null, xmp: null };
+// `exifPath`: the EXIF is that file's (a RAW, for the picture it is edited as),
+// the XMP the source's all the same: a RAW's XMP holds the develop settings and
+// crop of another program, which would be applied again to pixels that are
+// already the result (as saveFile's exifOf takes the EXIF alone).
+async function readSourceParts(readSourceMetadata, sourceMetadataPath, { strict = false, exifPath = null } = {}) {
+  const exifFrom = exifPath || sourceMetadataPath;
+  if (!exifFrom) return { exif: null, xmp: null };
   // Settled independently: a source sharp can't open (HEIC, most RAW) still
   // gets its EXIF, and a sidecar failure still keeps the XMP.
   const [structured, sourceSharpMeta] = await Promise.allSettled([
-    Promise.resolve().then(() => readSourceMetadata(sourceMetadataPath)),
-    sharp(sourceMetadataPath, { limitInputPixels: false }).metadata(),
+    Promise.resolve().then(() => readSourceMetadata(exifFrom)),
+    sourceMetadataPath ? sharp(sourceMetadataPath, { limitInputPixels: false }).metadata() : Promise.resolve({ xmp: null }),
   ]);
   if (strict) {
     for (const part of [structured, sourceSharpMeta]) if (part.status === "rejected") throw part.reason;
@@ -115,8 +120,9 @@ async function prepareImage(format, outputBuffer, parts, { quality } = {}) {
   return { pipeline };
 }
 
+// options: { quality, exifPath } (readSourceParts).
 async function writeImageWithSourceMetadata(readSourceMetadata, targetPath, outputBuffer, sourceMetadataPath, options) {
-  const parts = await readSourceParts(readSourceMetadata, sourceMetadataPath);
+  const parts = await readSourceParts(readSourceMetadata, sourceMetadataPath, { exifPath: options?.exifPath ?? null });
   await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
   const { bytes, pipeline } = await prepareImage(exportFormatForTarget(targetPath), outputBuffer, parts, options);
   if (bytes) await fs.promises.writeFile(targetPath, bytes);

@@ -11,7 +11,7 @@ const { selectInExplorer } = require("../revealWindows");
 function register({ ipcMain, shell, dialog, BrowserWindow, platform, nativeBin, commands, media: { addAllowedMediaDir }, catalog: { state: getCatalogState }, getUserDataPath, t }) {
   const fs = require("node:fs");
   const path = require("node:path");
-  const { cacheName, fullRenderNeeded, pruneCache, readRenderer, writeRenderer } = require("../rawEditSource");
+  const { rawEditSource } = require("../rawEditSource").createRawEditSource({ commands, getUserDataPath, addAllowedMediaDir });
   // t() returns a translator bound to the current locale.
   const tr = () => t();
 
@@ -181,45 +181,7 @@ function register({ ipcMain, shell, dialog, BrowserWindow, platform, nativeBin, 
   // LUT tool grades Apple's rendering of the RAW, without the camera's look
   // (docs/lut-plan.md). { path, full, renderer } or null when there is no RAW
   // to read; renderer is "image-io" / "libraw" for a render, null for the HD.
-  ipcMain.handle("workspace:raw-edit-source", async (_event, options) => {
-    const rawPath = options?.path ? String(options.path) : "";
-    if (!rawPath || !fs.existsSync(rawPath)) return null;
-    const hdPath = options?.hdPath ? String(options.hdPath) : "";
-    if (!options?.neutral && hdPath && fs.existsSync(hdPath)) {
-      const sharp = require("../sharp");
-      const hdSize = await sharp(hdPath).metadata().catch(() => null);
-      if (!fullRenderNeeded(hdSize, { width: options.width, height: options.height })) return { path: hdPath, full: false };
-    }
-    if (!getUserDataPath) return hdPath ? { path: hdPath, full: false } : null;
-    const dir = path.join(getUserDataPath(), "raw-edit-cache");
-    const target = path.join(dir, cacheName(rawPath, fs.statSync(rawPath)));
-    let renderer;
-    if (fs.existsSync(target)) {
-      const now = new Date();
-      fs.utimesSync(target, now, now); // most recently used
-      renderer = readRenderer(target);
-    } else {
-      try {
-        renderer = (await commands.renderRawFull(rawPath, target))?.renderer || null;
-        if (renderer) writeRenderer(target, renderer);
-      } catch (err) {
-        // The HD is still something to edit; a render that failed is no reason
-        // to keep the editor from opening. Its size goes with it, so the editor
-        // can say a save will have that many pixels and not the RAW's (a JPEG
-        // XL DNG on Windows, whose LibRaw has no JPEG XL decoder).
-        console.warn("[workspace:raw-edit-source] full render failed:", err?.message || err);
-        if (!hdPath) return null;
-        const hdSize = await require("../sharp")(hdPath).metadata().catch(() => null);
-        return {
-          path: hdPath, full: false, renderer: null, error: String(err?.message || err),
-          width: hdSize?.width || null, height: hdSize?.height || null,
-        };
-      }
-      pruneCache(dir);
-    }
-    addAllowedMediaDir(dir);
-    return { path: target, full: true, renderer };
-  });
+  ipcMain.handle("workspace:raw-edit-source", (_event, options) => rawEditSource(options));
 
   ipcMain.handle("workspace:open-external", (_event, url) => {
     if (!url || typeof url !== "string") return false;

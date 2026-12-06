@@ -17,6 +17,14 @@ import { buildPreviewSource, releaseCanvasImage } from "../render/canvasHelpers"
 // full-res `sourceImage` is kept for save/export.
 export const PREVIEW_MAX_EDGE = 2200;
 
+// The e2e backdoor's (window.__afterframeTest.failNextDecode): the next photo loaded is
+// taken for one the full decode fails on, once, so that a spec reaches the picture made
+// smaller below without a photo Chromium cannot decode (Electron 43 decodes 300 MP).
+let failDecode = false;
+export function failNextDecode() {
+  failDecode = true;
+}
+
 // `waiting`: the source is still being made (a RAW's HD preview); show loading
 // rather than whatever was open before. No source and nothing being made (a
 // RAW whose HD failed and that has no thumbnail either) is an error, not a
@@ -75,6 +83,10 @@ export function useEditorImage({
           image.crossOrigin = "anonymous";
           image.decoding = "async";
           image.src = url;
+          if (failDecode) {
+            failDecode = false;
+            throw new Error("failNextDecode");
+          }
           await image.decode();
         } catch {
           // Image.decode() failed — likely too large for full decode.

@@ -23,6 +23,8 @@
     },
     "overwriteNotInLibrary": "The photo was overwritten",
     "overwriteNotInLibraryMsg": "The library couldn’t be updated yet and may still show the photo as it was.",
+    "savedSmaller": "Saved at {{w}} × {{h}}",
+    "savedSmallerMsg": "The photo is too large to draw at full size with these edits.",
     "saving": "Saving…",
     "addToFolder": "Add to “{{name}}”",
     "saveFailed": "Save failed",

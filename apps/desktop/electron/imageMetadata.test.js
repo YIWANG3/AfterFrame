@@ -110,6 +110,38 @@ test("an overwrite gives up when the old file's metadata can't be read", async (
   await assert.rejects(up.encodeImageWithSourceMetadata("a.jpg", await editedPixels(), path.join(dir, "gone.jpg")), /missing/);
 });
 
+// A RAW's edit (edit_asset, apply_frame, the editor's Save As of a RAW) is drawn from a
+// picture of the RAW and written with the RAW's EXIF. A DNG is a TIFF sharp opens: its
+// XMP holds Camera Raw's develop settings and crop, and an orientation the pixels no
+// longer have, which another program would apply again to the result.
+test("with an EXIF file of its own: that file's EXIF, the pixels' file's XMP", async (t) => {
+  const dir = tempDir(t);
+  const dng = path.join(dir, "IMG_0001.dng");
+  const developed = '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+    + '<rdf:Description rdf:about="" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" xmlns:tiff="http://ns.adobe.com/tiff/1.0/"'
+    + ' crs:Exposure2012="+1.50" crs:HasCrop="True" crs:CropLeft="0.25" tiff:Orientation="6"/></rdf:RDF></x:xmpmeta>';
+  await sharp({ create: { width: 8, height: 6, channels: 3, background: "#808080" } }).withXmp(developed).tiff().toFile(dng);
+  const rendition = await sourceWithXmp(dir);
+  const asked = [];
+  const { writeImageWithSourceMetadata } = createImageMetadataWriter({
+    readSourceMetadata: async (p) => { asked.push(p); return SOURCE_FIELDS; },
+  });
+
+  const target = path.join(dir, "IMG_0001_edit.jpg");
+  await writeImageWithSourceMetadata(target, await editedPixels(), rendition, { quality: 92, exifPath: dng });
+  assert.deepEqual(asked, [dng]);
+  assert.equal((await exifr.parse(target)).Make, "TestMake");
+  const xmp = (await sharp(target).metadata()).xmp.toString("utf8");
+  assert.doesNotMatch(xmp, /crs:|tiff:Orientation/);
+  assert.match(xmp, /xmp:Rating="4"/);
+
+  // No pixels' file to take an XMP from: the EXIF all the same, and no XMP.
+  const bare = path.join(dir, "bare.jpg");
+  await writeImageWithSourceMetadata(bare, await editedPixels(), null, { exifPath: dng });
+  assert.equal((await exifr.parse(bare)).Make, "TestMake");
+  assert.equal((await sharp(bare).metadata()).xmp, undefined);
+});
+
 test("no source path: nothing is read, the pixels are still written", async (t) => {
   const dir = tempDir(t);
   let called = false;
@@ -148,6 +180,30 @@ test("a lossless render is encoded once: exact pixels as PNG, one JPEG pass at t
   const oncePass = await sharp(render).jpeg({ quality: 92 }).toBuffer();
   assert.ok((await decode(jpg)).equals(await decode(oncePass)), "not a single JPEG pass at quality 92");
   assert.equal((await exifr.parse(jpg)).Make, "TestMake");
+});
+
+// The editor's canvas save hands a WebP target over as a PNG (R2 C5): one lossy pass, here,
+// at the quality it asks for.
+test("a lossless render for a WebP target is encoded once, at the quality given", async (t) => {
+  const dir = tempDir(t);
+  const sourcePath = await sourceWithXmp(dir);
+  const { writeImageWithSourceMetadata } = createImageMetadataWriter({ readSourceMetadata: async () => SOURCE_FIELDS });
+  const raw = { width: 64, height: 48, channels: 3 };
+  const pixels = Buffer.from(Array.from({ length: 64 * 48 * 3 }, (_, i) => (i * 7919) % 251));
+  const render = await sharp(pixels, { raw }).png().toBuffer();
+  const decode = async (input) => (await sharp(input).raw().toBuffer({ resolveWithObject: true })).data;
+
+  const at = {};
+  for (const quality of [40, 92]) {
+    const file = path.join(dir, `edited-${quality}.webp`);
+    await writeImageWithSourceMetadata(file, render, sourcePath, { quality });
+    assert.equal((await sharp(file).metadata()).format, "webp");
+    at[quality] = await decode(file);
+    const oncePass = await sharp(render).webp({ quality }).toBuffer();
+    assert.ok(at[quality].equals(await decode(oncePass)), `not a single WebP pass at quality ${quality}`);
+  }
+  assert.ok(!at[40].equals(at[92]), "the quality asked for is not the one written");
+  assert.ok((await sharp(path.join(dir, "edited-92.webp")).metadata()).exif.toString("latin1").includes("TestMake"));
 });
 
 // ── A canvas JPEG for a JPEG target: spliced, not re-encoded ────────────────

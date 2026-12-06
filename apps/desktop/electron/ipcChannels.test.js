@@ -62,3 +62,33 @@ test("every ipcMain.handle is reachable from the table", () => {
   const orphans = [...registered.keys()].filter((channel) => !NOT_IN_TABLE.has(channel) && !IPC_METHODS.some(([, c]) => c === channel)).sort();
   assert.deepEqual(orphans, [], "handled in the main process but no bridge method reaches it (add a row or list it in NOT_IN_TABLE)");
 });
+
+// A row forwards `arity` arguments and drops the rest (preload.js): a handler that takes
+// more never gets them, with nothing to say so (save-image's quality, R2 C5). The
+// handlers whose parameters are a plain list are read from the source.
+test("no handler takes more arguments than its row forwards", () => {
+  const forwarded = new Map(IPC_METHODS.map(([, channel, arity]) => [channel, arity]));
+  const over = [];
+  let read = 0;
+  for (const file of MAIN_PROCESS_FILES) {
+    const source = fs.readFileSync(file, "utf8");
+    for (const m of source.matchAll(/ipcMain\.handle\("([^"]+)",\s*(?:async\s*)?(?:\(([^()]*)\)|(\w+))\s*=>/g)) {
+      const params = m[2] ?? m[3];
+      if (params.includes("...")) continue;
+      read += 1;
+      // Its parameters, but for the event: the commas outside a destructuring.
+      let depth = 0;
+      let count = params.trim() ? 1 : 0;
+      for (const ch of params) {
+        if ("{[".includes(ch)) depth += 1;
+        else if ("}]".includes(ch)) depth -= 1;
+        else if (ch === "," && depth === 0) count += 1;
+      }
+      const arity = forwarded.get(m[1]);
+      if (arity !== undefined && count - 1 > arity) over.push(`${m[1]}: takes ${count - 1}, forwarded ${arity} (${path.relative(APP_DIR, file)})`);
+    }
+  }
+  assert.ok(read > 100, `only ${read} handlers read`);
+  assert.deepEqual(over, []);
+  assert.equal(forwarded.get("workspace:save-image"), 4);
+});

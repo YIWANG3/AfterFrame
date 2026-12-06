@@ -88,7 +88,9 @@ export const CORE_IPC_METHODS = [
   ["inspectSettingsImport", "settings:import-inspect", 0],
   ["applySettingsImport", "settings:import-apply", 1],
   ["cancelSettingsImport", "settings:import-cancel", 0],
-  ["saveImage", "workspace:save-image", 3],
+  // (targetPath, bytes, metadataPath, { quality }): the quality a file the main process
+  // encodes is written at (a WebP, a PNG for a JPEG).
+  ["saveImage", "workspace:save-image", 4],
   ["processAndSave", "workspace:process-and-save", 1],
   ["processAndSavePanels", "workspace:process-and-save-panels", 1],
   ["isSameFile", "workspace:is-same-file", 2],

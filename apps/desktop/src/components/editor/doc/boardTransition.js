@@ -13,7 +13,7 @@
 import { valueEquals, walkNodes } from "../../../../shared/editDocument.mjs";
 import { makeFrames } from "../../../../shared/editGeometry.mjs";
 import { isOverlayLayer } from "../layerStack";
-import { apart, elementFields, isLayer, layersOnBoard, placedFields, quadOfBox, quadOfLayer, within } from "./boardLayers";
+import { apart, elementFields, isLayer, layersOnBoard, offBoardIds, placedFields, quadOfBox, quadOfLayer, within } from "./boardLayers";
 import { boardOf, photoOf, putBack, removeNode, sameItems, setBoardChildren, setNodeFields } from "./commands";
 import { addPlaced, componentOf, frameOf, placedOf, replaceOnBoard, setHidden, setOverride } from "./frameCommands";
 import { resolveArtboard } from "./layout";
@@ -477,7 +477,24 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
     return setBoardChildren(out, [...children.filter((node) => node.id === driver), ...order.map((id) => byId.get(id)), ...rest]);
   }
 
-  return { layoutOf, read, placedLayer, owns, parentsOf, write };
+  // What of the user's is wholly off the artboard (offBoardIds), by document and its layout
+  // (the env's, which a font or a logo that came changes): a save leaves it out, and
+  // Overwrite has nothing of it to write.
+  const offBoardByDoc = new WeakMap();
+  // `measure`: a text's width, by default the env's; another (the page's, while nothing is
+  // laid out and the env's are none) is told anew. `fonts`: how many times fonts have loaded,
+  // after which the same measure answers otherwise; where nothing is laid out, nothing else
+  // says so.
+  function offBoardOf(doc, measure = env().measure, fonts = null) {
+    const layout = layoutOf(doc);
+    const known = offBoardByDoc.get(doc);
+    if (known?.measure === measure && known.fonts === fonts && known.layout === layout) return known.ids;
+    const ids = offBoardIds(doc, { ...contextOf(doc, layout), measure });
+    offBoardByDoc.set(doc, { measure, fonts, layout, ids });
+    return ids;
+  }
+
+  return { layoutOf, offBoardOf, read, placedLayer, owns, parentsOf, write };
 }
 
 const nodeIn = (doc, id) => placedOf(doc).find((node) => node.id === id);

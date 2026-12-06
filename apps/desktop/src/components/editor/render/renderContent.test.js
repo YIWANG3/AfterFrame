@@ -6,7 +6,8 @@ import { recorder } from "./testing/recordingContext";
 afterEach(() => vi.unstubAllGlobals());
 
 // What the save did before it called renderContent, frozen: the lines
-// saveImage.js had between decoding the photo and choosing the output's shape.
+// render/saveImage.js (gone since R2's C10) had between decoding the photo and
+// choosing the output's shape.
 async function asSaved({ sourceImage, quarterTurns, flipX, flipY, freeAngle, normalizedCrop, gradeContent }) {
   const { width: sourceWidth, height: sourceHeight } = getSourceDimensions(sourceImage);
   const direct = ((quarterTurns % 4) + 4) % 4 === 0 && !flipX && !flipY && !freeAngle;

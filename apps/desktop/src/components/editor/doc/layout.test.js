@@ -20,7 +20,7 @@ import { PHOTO_ID, photoDoc } from "./photoDoc";
 import { sampledBoard } from "./sampledBoard";
 import {
   EXIF, LABEL, MOCKUP_CHOICES, SCREEN, SHAPES, differences, envOf, inR, logoOfNeed, measure, registry, s1Of, savedTemplate, stubbedDocument,
-  swapLogo, todaysBuiltin, todaysUser, withMockup,
+  swapLogo, todaysBuiltin, todaysUser, withLogoShadow, withMockup,
 } from "./testing/todaysFrame";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
@@ -96,8 +96,10 @@ function compare(tpl, { s1, state = {}, exif, luminance = null, base: given = nu
     }),
     samplesToday: today.samples.map((rect) => Object.fromEntries(Object.entries(rect).map(([key, px]) => [key, px / short]))),
     ours: nodes.map((node) => nodeInR(node, { layout, frames, view })),
-    theirs: today.layers.map((layer) => inR(layer, { view, pad: today.canvas.layoutPad })),
+    // Its logos on the photo with their shadow (withLogoShadow): the one thing meant to differ.
+    theirs: today.layers.map((layer) => withLogoShadow(inR(layer, { view, pad: today.canvas.layoutPad }), tpl, layout.size.w)),
     pads: [pads(layout.pad), pads(today.canvas.layoutPad)],
+    width: layout.size.w,
   };
 }
 
@@ -177,6 +179,34 @@ describe.each(FRAME_TEMPLATES.map((tpl) => [tpl.id, tpl]))("as the editor lays a
       expect(compared.ours.map((layer) => layer.element)).toEqual(compared.theirs.map((layer) => layer.element));
     }
     expect(wrong).toEqual([]);
+  });
+});
+
+describe("a template's logo", () => {
+  // Its nodes, and the artboard's width in R.
+  function logosOf(id) {
+    const { ours, width } = compare(FRAME_TEMPLATES.find((tpl) => tpl.id === id), { s1: s1Of([3, 2]), exif: EXIF["Canon R5"] });
+    return { logos: ours.filter(({ type }) => type === "sticker"), width };
+  }
+
+  // R2's C8 (question 1 b): today's editor gave them none, what it saved neither.
+  it("on the photo has the frame renderer's soft shadow: black, 45 %, a blur of 10 in 1/1920 of the artboard's width", () => {
+    for (const id of ["overlay-exif", "overlay-stack", "overlay-corners", "overlay-top", "corner-logo"]) {
+      const { logos, width } = logosOf(id);
+      expect(logos.length, id).toBeGreaterThan(0);
+      for (const logo of logos) {
+        expect(logo, id).toMatchObject({ shadow: true, shadowColor: "#000000", shadowOpacity: 45, shadowX: 0, shadowY: 0 });
+        expect(logo.shadowBlur, id).toBeCloseTo(10 * width, 9);
+      }
+    }
+  });
+
+  it("in a margin has none, on a background made from the photo too: it is recoloured there", () => {
+    for (const id of ["bar-id", "border-stack", "blur-card", "blur-story", "palette-45"]) {
+      const { logos } = logosOf(id);
+      expect(logos.length, id).toBeGreaterThan(0);
+      for (const logo of logos) expect(logo.shadow, id).toBe(false);
+    }
   });
 });
 

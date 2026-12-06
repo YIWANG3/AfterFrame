@@ -20,6 +20,8 @@ import { createMeasure } from "../doc/measure";
  *   touch(): what it gives would answer otherwise (a picture came, pixels were read)
  *   fontsLoaded(): fonts have, and every width measured before its font had is measured
  *     again
+ *   fonts: how many times they have: the measure is the same function, which answers
+ *     otherwise after
  *   measured: how many widths were asked of the DOM so far
  *   subscribe(listener) → unsubscribe: called with the env after each touch
  */
@@ -27,6 +29,7 @@ export function createLayoutEnv({ dom, isLoaded = null }) {
   let parts = {};
   let version = 0;
   let measured = 0;
+  let fonts = 0;
   const listeners = new Set();
 
   const counted = (text, font) => {
@@ -34,7 +37,13 @@ export function createLayoutEnv({ dom, isLoaded = null }) {
     return dom(text, font);
   };
   // Told of fonts by fontsLoaded() alone, so that nothing has to be let go of.
-  const { measure, forget } = createMeasure(counted, { onFonts: touch, isLoaded });
+  const { measure, forget } = createMeasure(counted, {
+    onFonts: () => {
+      fonts += 1;
+      touch();
+    },
+    isLoaded,
+  });
 
   let env = made();
   function made() {
@@ -59,6 +68,7 @@ export function createLayoutEnv({ dom, isLoaded = null }) {
     },
     touch,
     fontsLoaded: forget,
+    get fonts() { return fonts; },
     get measured() { return measured; },
     subscribe(listener) {
       listeners.add(listener);

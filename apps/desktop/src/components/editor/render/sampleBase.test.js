@@ -13,9 +13,10 @@ import { resolveArtboard } from "../doc/layout";
 import { fillFromLegacy } from "../doc/legacy";
 import { PHOTO_ID, photoDoc } from "../doc/photoDoc";
 import { sampledBoard } from "../doc/sampledBoard";
+import { drawFrameBase, onPhotoPixels } from "../doc/testing/frozenFrameRender";
 import { EXIF, MOCKUP_CHOICES, differences, envOf, savedTemplate, stubbedDocument, todaysBuiltin, withMockup } from "../doc/testing/todaysFrame";
 import { FRAME_TEMPLATES } from "../frameTemplates";
-import { drawFrameBase, geometry, onPhotoPixels } from "./frameRender";
+import { geometry } from "./frameRender";
 import { withMockupFor } from "./mockupRender";
 import { createSampleBase, drawSampledBoard, marginLightOn, sampledSize } from "./sampleBase";
 import { recorder } from "./testing/recordingContext";
@@ -559,6 +560,21 @@ describe("the artboard read before it is asked for", () => {
     // Another board is.
     await s.base.readPicture({ board: overlay(0.3), photoKey: "p1", cut: s.cut });
     expect(s.copied.map(([, h]) => h)).toEqual([1000, 1300]);
+  });
+
+  // A template's thumbnail (R2's C9) is laid out on a small photo kept in memory.
+  it("of a photo kept in memory, is drawn in memory and read without the worker, and is as light", async () => {
+    const viaWorker = store();
+    viaWorker.light = 0.9;
+    await viaWorker.base.readPicture({ board: overlay(), photoKey: "p1", cut: viaWorker.cut });
+    const s = store();
+    const inMemory = () => canvasStub(1500, 1000, { inMemory: true, light: 0.9 });
+    await s.base.readPicture({ board: overlay(), photoKey: "p1", cut: inMemory });
+    await s.base.readPhoto({ photoKey: "p1", cut: inMemory });
+    expect([s.copied, gpuReads, s.changes]).toEqual([[], 0, 2]);
+    expect(s.base.sampleBase(RECT)).toBe(viaWorker.base.sampleBase(RECT));
+    const doc = framed(template("bar-id"), SIZE, { bg: BLUR });
+    expect(s.base.marginLight(RECT, { fill: doc.artboards[0].fill, layout: resolveArtboard(doc, env) })).toBeCloseTo(0.9 * 0.94, 2);
   });
 
   it("of a background of the photo's colours, reads the photo for them first", async () => {

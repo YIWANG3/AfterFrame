@@ -1,6 +1,6 @@
 // Targeted measurements for the review's findings. SECTIONS=a,b,... node deep.js
 //  cost   : main-thread time per input event (CDP Performance metrics), 1x and 4x CPU throttle
-//  save   : save phases and peak memory, native vs canvas path, 45 MP
+//  save   : save phases and peak memory, native vs canvas path, 45 MP (FORMAT=webp|png, default jpg)
 //  angle  : native save of a straightened photo vs the canvas path (correctness)
 //  heic   : first HEIC view stalls main?; HEIC split export
 //  reentry: Frame and LUT tool re-entry hitches; LUT grid with 400 LUTs; strength scrub
@@ -13,6 +13,8 @@ const { launchApp, closeApp, callTool } = helpers;
 const sharp = require(path.join(DESKTOP, "node_modules/sharp"));
 
 const SECTIONS = (process.env.SECTIONS || "cost,save,angle,heic,reentry,close").split(",");
+// What the save section writes: jpg, or webp, png (the extension picks the encoding).
+const FORMAT = process.env.FORMAT || "jpg";
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const state = (w) => w.evaluate(() => window.__afterframeTest.getState());
 
@@ -174,7 +176,7 @@ async function main() {
           let polling = true;
           const poll = (async () => { while (polling) { for (const m of await metrics(app)) if (m.type in peaks) peaks[m.type] = Math.max(peaks[m.type], m.mb); await pause(40); } })();
           const before = Object.fromEntries((await metrics(app)).filter((m) => m.type in peaks).map((m) => [m.type, m.mb]));
-          const p = path.join(outDir, `${stem}-${label}.jpg`);
+          const p = path.join(outDir, `${stem}-${label}.${FORMAT}`);
           const c = await cost(cdp, window, () => window.evaluate((x) => window.__afterframeTest.saveAs(x), p));
           polling = false; await poll;
           console.log(`save ${stem} ${label}`, fmt({ wallMsMain: c.taskMs, longestTask: c.longestTask, longtasks: c.longtasks, before, peaks, outKB: fs.existsSync(p) ? Math.round(fs.statSync(p).size / 1024) : 0 }));
@@ -185,7 +187,7 @@ async function main() {
         await pause(800);
         await runSave("canvas-text");
         const t = Date.now();
-        await window.evaluate((p) => window.__afterframeTest.saveAs(p), path.join(outDir, `${stem}-again.jpg`));
+        await window.evaluate((p) => window.__afterframeTest.saveAs(p), path.join(outDir, `${stem}-again.${FORMAT}`));
         console.log(`save ${stem} canvas-text again wall`, Date.now() - t);
         await closeEd(window);
       }

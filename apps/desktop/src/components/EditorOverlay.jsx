@@ -14,7 +14,8 @@ import { useFrameTool } from "./editor/state/useFrameTool";
 import { useFramePlacement } from "./editor/state/useFramePlacement";
 import { useEditorTestApi } from "./editor/editorTestApi";
 import { getSourceDimensions, buildTransformedCanvas } from "./editor/render/canvasHelpers";
-import { savedEdit, saveArgs } from "./editor/render/saveArgs";
+import { savedEdit } from "./editor/render/saveArgs";
+import { layerDrawer } from "./editor/render/drawLayers";
 import { bgUsesPhoto, photoRadiusPx } from "./editor/render/frameBackdrop";
 import { depthMaskForView, depthPlacement, drawDepthField } from "./editor/render/depthProjection";
 import { paintRoi, roiRectInS2n } from "./editor/render/roiRaster";
@@ -23,7 +24,7 @@ import { mockupHidesPhoto, mockupRotation } from "./editor/render/mockupLayout";
 import { isUserTemplate } from "./editor/frameUserTemplates";
 import { boardOf, photoOf } from "./editor/doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./editor/doc/components";
-import { applyTemplate as withTemplate, frameOf, placedOf, setMockup as withMockup } from "./editor/doc/frameCommands";
+import { applyTemplate as withTemplate, frameOf, photoBgPatch, placedOf, setMockup as withMockup } from "./editor/doc/frameCommands";
 import {
   deletable, deleteNodes, kindOf, orderSiblings, renameNode, setLocked, setShown, stepSiblings, toggleLocked, toggleShown,
 } from "./editor/doc/layerCommands";
@@ -94,7 +95,6 @@ import {
   canvasMockupAsset,
   canvasShapeEquals,
   getContentDims,
-  hasPad,
   layersToDisplay,
   layersFromDisplay,
   layersInsetFor,
@@ -165,6 +165,10 @@ export default function EditorOverlay({
   // What the edit's artboard is laid out with: useLayoutEnv's, below, as it is made of
   // the edit.
   const layoutEnvRef = useRef(null);
+  // A text's width, also while nothing is laid out (useLayoutEnv's measure), and how many
+  // times fonts have loaded (its `fonts`), set further down.
+  const layoutMeasureRef = useRef(null);
+  const layoutFontsRef = useRef(0);
   const layoutSettleRef = useRef(null); // its settle(), for the saves
   // Unified undo/redo: ONE timeline over the transform state, the layer stack and the
   // depth's softness, so Cmd+Z and every panel Undo button reverse the same last action.
@@ -172,7 +176,7 @@ export default function EditorOverlay({
     edit, editRef, geometryRef, edited: editIsEdited,
     editorState, editorStateRef,
     layers, layersRef,
-    layout: editLayout, layoutRef,
+    layout: editLayout, layoutRef, offBoard, offBoardRef,
     depthFeather, depthFeatherRef, setDepthFeather,
     history, historyIndex, historyRef, historyIndexRef, baseSnapshotRef,
     end: endEdit, seed: seedEdit, setPhoto: setEditedPhoto, getProblems: getDocumentProblems, blobs,
@@ -181,7 +185,7 @@ export default function EditorOverlay({
     commitLayers, commitLayersCoalesced, resetPhotoLayers, flushLayerCommit, nudgeLayers, endNudge,
     applyTemplate, removeFrame, setMockup, command: documentCommand,
     undo: rawHandleUndo, redo: rawHandleRedo,
-  } = useEditDocument(editorView, { envRef: layoutEnvRef });
+  } = useEditDocument(editorView, { envRef: layoutEnvRef, measureRef: layoutMeasureRef, fontsRef: layoutFontsRef });
   const [spacePressed, setSpacePressed] = useState(false);
   const [viewPanning, setViewPanning] = useState(false); // for the cursor, and what waits for its end
   const [tool, setTool] = useState("crop");
@@ -815,25 +819,34 @@ export default function EditorOverlay({
     else recordState(next, { zoom: 1 });
   }
 
-  // Save / export pipeline. buildSaveArgs assembles the full saveEditedImage
-  // context: the edit as it is when a save asks for it, of the refs, and the photo
-  // and its depth as they are rendered. The hook reads it through a ref, for the
-  // latter of the latest render.
-  const buildSaveArgs = (savePath) => saveArgs({
-    savePath,
-    sourcePath: pixelPath,
-    // What the result is a version of. For a RAW that is the RAW, not the
-    // preview the pixels came from — or the export comes out unlinked.
-    originPath: saveBasePath,
-    sourceImage,
-    transformedPreview,
+  // Save / export pipeline (render/saveDocument.js). buildSave gives the document as it
+  // is when a save asks for it, of the refs, laid out as the preview has it, and the
+  // photo, its depth and the pictures it is drawn with as they are rendered; savedEdit
+  // what of the same edit goes into the file, which Overwrite tells a change by. The
+  // hook reads both through refs, for the latter of the latest render. What the result
+  // is a version of is saveBasePath: for a RAW that is the RAW, not the preview the
+  // pixels came from, or the export comes out unlinked.
+  const buildSave = () => {
+    const { doc } = editRef.current;
+    const { sid } = photoOf(doc).source;
+    return {
+      doc,
+      env: {
+        layout: layoutRef.current,
+        depth: { [sid]: depthField },
+        blobs,
+        pictures: layerDrawer(stickerImageCache),
+        grade: lutTool.grader,
+        measure: layoutMeasureRef.current,
+      },
+      photo: { sid, picture: sourceImage, pixelPath },
+    };
+  };
+  const savedEditNow = () => ({
+    ...savedEdit({
+      state: editorStateRef.current, layers: layersRef.current, depthFeather: depthFeatherRef.current, layout: layoutRef.current, offBoard: offBoardRef.current,
+    }),
     depthField,
-    state: editorStateRef.current,
-    layers: layersRef.current,
-    depthFeather: depthFeatherRef.current,
-    layout: layoutRef.current,
-    stickerImageCache,
-    grader: lutTool.grader,
   });
   const {
     saving, executeSaveRef, offersOverwrite, canOverwrite, hasChanges, handleSaveAs, handleOverwrite, handleSave,
@@ -842,8 +855,9 @@ export default function EditorOverlay({
     saveBasePath,
     sourceVersion,
     original,
-    shownEdit: { ...savedEdit({ state: editorState, layers, depthFeather, layout: editLayout }), depthField },
-    buildSaveArgs,
+    shownEdit: { ...savedEdit({ state: editorState, layers, depthFeather, layout: editLayout, offBoard }), depthField },
+    buildSave,
+    savedEdit: savedEditNow,
     canSave: () => loadState === "ready" && !!normalizedCrop,
     onSaveComplete,
     pushToast,
@@ -897,6 +911,8 @@ export default function EditorOverlay({
     envRef: layoutEnvRef, layoutOf: edit.transition.layoutOf,
   });
   layoutSettleRef.current = layoutEnv.settle;
+  layoutMeasureRef.current = layoutEnv.measure;
+  layoutFontsRef.current = layoutEnv.fonts;
 
   // The Frame tool's templates, their thumbnails on this photo and the camera's logos.
   const frameTool = useFrameTool({
@@ -906,6 +922,9 @@ export default function EditorOverlay({
     freeAngle,
     plain,
     resources: layoutEnv.resources,
+    doc: edit.doc,
+    blobs,
+    stickerImageCache,
   });
   // Fresh handle to the frame tool for the e2e backdoor (frameTool is a new
   // object each render; the backdoor effect's deps don't track it).
@@ -1068,7 +1087,7 @@ export default function EditorOverlay({
   useEditorTestApi(open, {
     executeSaveRef, previewSource, resetItemRef, itemKey, baseSnapshotRef, sourceImageRef,
     addTextLayer, commitLayers, adoptDepthField, layers, tool, setTool, t,
-    edit, editRef, layoutRef, getDocumentProblems,
+    edit, editRef, layoutRef, getDocumentProblems, command: documentCommand,
     editorState, editorStateRef, layersRef, cropView, cropViewRef, setCropView, artboardView,
     cropRect, displayLayers, selectedIds, historyIndexRef, historyRef,
     imageRect, screenOutputRect, screenOutputView, viewTransform: shownTransform, placement, viewportSize,
@@ -1666,19 +1685,9 @@ export default function EditorOverlay({
                     applyState({ ...s, canvas: { ...s.canvas, bg: nextBg } });
                     return;
                   }
-                  recordCanvasInTurn((canvas) => {
-                    const patch = { bg: nextBg };
-                    // A background made from the photo needs room to show: with
-                    // no margin of the user's own yet, give it one, and the photo
-                    // soft corners and a shadow so it sits on it. A canvas ratio
-                    // doesn't count: it only widens one axis, and picking it
-                    // before or after the background ends the same.
-                    if (bgUsesPhoto(nextBg) && !bgUsesPhoto(canvas?.bg)) {
-                      if (!hasPad(canvas?.pad)) patch.pad = { top: 0.08, right: 0.08, bottom: 0.08, left: 0.08 };
-                      if (!canvas?.photo) patch.photo = { radius: 15, shadow: 45 };
-                    }
-                    return patch;
-                  });
+                  // A margin, corners and a shadow come with a background made
+                  // from the photo, as apply_frame gives them (photoBgPatch).
+                  recordCanvasInTurn((canvas) => photoBgPatch(canvas, nextBg));
                 }}
                 onCanvasAspect={(aspect) => recordCanvasInTurn(() => ({ aspect }))}
                 onCanvasPhoto={applyCanvasPhoto}

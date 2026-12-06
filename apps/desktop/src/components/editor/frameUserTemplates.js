@@ -16,12 +16,6 @@
 // photo's camera. Its pixels, a data: URL, are never stored.
 
 import { formatExif, resolveTokens } from "./render/frameRender";
-import { IN_MEMORY } from "./render/canvasHelpers";
-import { drawLayersOnCanvas } from "./render/drawLayers";
-import { composeArtboard } from "./render/composeArtboard";
-import { resolveCanvasPad } from "./imageMath";
-import { mockupById, mockupImageIfLoaded } from "./mockups";
-import { photoForMockup, withMockupFor } from "./render/mockupRender";
 import { textForFont } from "./render/frameGlyphs";
 import { layerSize, sizeFieldsOf } from "./layerSizeFields";
 
@@ -271,66 +265,4 @@ export function layersFromTemplate(tpl, { geom, exif, profile, measure, logoFor 
     layers.push(layer);
   }
   return layers;
-}
-
-/**
- * A user template's text layers with the words this photo gives them, not
- * placed: for loading their fonts (drawLayers loadLayerFonts) before
- * renderUserTemplate, which measures the text to place it and draws it in one
- * go, both in a fallback while a font has not loaded. A camera name keeps
- * its α, so the face that has one loads too: whether the font draws it or
- * the Latin a (frameGlyphs) is only known once that face is in.
- */
-export function templateTextLayers(tpl, { exif, profile }) {
-  const layers = [];
-  for (const saved of tpl?.layers || []) {
-    if (saved.type === "overlay" || saved.type === "sticker") continue;
-    const text = saved.tokenSource ? resolveSource(saved.tokenSource, exif, profile) : saved.text;
-    if (text) layers.push({ ...saved, text });
-  }
-  return layers;
-}
-
-/**
- * Compose a photo with a user template: background, photo, then its layers.
- * Used for the panel thumbnails and by the agent's apply_frame. Library
- * stickers must already be in `stickerImages` (keyed by path); logos are added
- * as logoFor returns them. `inMemory` as in renderFrame.
- */
-export function renderUserTemplate({ photo: given, template: asGiven, exif, profile, measure, logoFor, stickerImages = new Map(), inMemory = false }) {
-  // A camera mockup: settled for this photo, its picture loaded beforehand
-  // (prepareMockup), a big photo brought down to the camera's resolution.
-  const template = withMockupFor(asGiven, exif, given.naturalWidth || given.width, given.naturalHeight || given.height);
-  const photo = photoForMockup(template, given);
-  const fullW = photo.naturalWidth || photo.width;
-  const fullH = photo.naturalHeight || photo.height;
-  // The template's margins, widened to its ratio when it has one.
-  const g = outputGeometry({ fullW, fullH, pad: resolveCanvasPad(template.canvas, fullW, fullH) });
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(g.outW);
-  canvas.height = Math.round(g.outH);
-  const ctx = canvas.getContext("2d", inMemory ? IN_MEMORY : undefined);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
-  const mockup = template.canvas?.mockup;
-  const asset = mockup ? mockupById(mockup.id) : null;
-  composeArtboard(ctx, {
-    W: canvas.width, H: canvas.height,
-    contentRect: { x: g.left, y: g.top, width: g.contentW, height: g.contentH }, short: g.short, photo,
-    bg: template.canvas?.bg, photoStyle: template.canvas?.photo || null,
-    mockup: asset && { asset, spec: mockup, image: mockupImageIfLoaded(mockup.id) },
-  });
-  const images = new Map(stickerImages);
-  const layers = layersFromTemplate(template, {
-    geom: g, exif, profile, measure,
-    logoFor: (ref, heightPx) => {
-      const image = logoFor?.(ref, heightPx);
-      if (image?.src) images.set(image.src, image);
-      return image;
-    },
-  }).map((layer) => (layer.type === "overlay"
-    ? { ...layer, overlayRect: { x: g.left / g.outW, y: g.top / g.outH, width: g.contentW / g.outW, height: g.contentH / g.outH } }
-    : layer));
-  drawLayersOnCanvas(ctx, canvas.width, canvas.height, layers, images);
-  return canvas;
 }

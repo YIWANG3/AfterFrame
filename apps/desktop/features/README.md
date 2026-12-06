@@ -150,7 +150,7 @@ platform hint, `"hidden"`: not shown).
 
 - **A processor contribution** (pixels in, pixels out, the shape a develop
   or film-look tool would use). The LUT tool reaches the save path by hand
-  (`gradeContent` in EditorOverlay), on 8-bit canvas pixels; a processor
+  (the save's `grade` in EditorOverlay's `buildSave`), on 8-bit canvas pixels; a processor
   chain with a 16-bit or float base is its own plan and will be v2.
 - **A sandboxed trust tier** and anything a third-party plugin needs (a
   renderer entry other than an in-tree `renderer/index.js`, a message

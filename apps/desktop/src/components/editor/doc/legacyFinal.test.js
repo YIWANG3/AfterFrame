@@ -11,7 +11,8 @@ import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../t
 import { resolveArtboard } from "./layout";
 import { docFromLegacy, legacyFromDoc } from "./legacy";
 import {
-  EXIF, MOCKUP_CHOICES, SCREEN, differences, envOf, inR, s1Of, savedTemplate, stubbedDocument, todaysBuiltin, todaysUser, withMockup,
+  EXIF, MOCKUP_CHOICES, SCREEN, differences, envOf, inR, s1Of, savedTemplate, stubbedDocument, todaysBuiltin, todaysUser, withLogoShadow,
+  withMockup,
 } from "./testing/todaysFrame";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
@@ -124,7 +125,9 @@ describe.each(FRAME_TEMPLATES.map((tpl) => [tpl.id, tpl]))("a template that was 
       const { state, layers, normalizedCrop } = made.back();
       const where = { view: EXACT.view, pad: made.layout.pad };
       const strip = ({ logoRef, ...layer }) => ({ ...inR(layer, where), logoRef });
-      expect(differences(layers.map(strip), today.layers.map(strip)), camera).toEqual([]);
+      // With the shadow the document gives a logo on the photo (withLogoShadow).
+      const expected = today.layers.map(strip).map((layer) => withLogoShadow(layer, tpl, made.layout.size.w));
+      expect(differences(layers.map(strip), expected), camera).toEqual([]);
       expect(layers.map(({ fromPreset, presetId, zPosition }) => ({ fromPreset, presetId, zPosition })))
         .toEqual(today.layers.map(({ type }) => ({ fromPreset: true, presetId: id, zPosition: type === "overlay" ? undefined : 1 })));
       expect(normalizedCrop).toBeNull();
@@ -362,6 +365,19 @@ describe("a layer of the template the user changed", () => {
     // Those of a node are.
     const other = framedIn(builtin("border-stack"), REAL, { change: changing("logo", { fromPreset: false }) });
     expect([...other.blobs.kept.keys()]).toEqual([other.nodes[0].pixels.sha1]);
+  });
+
+  // Today's editor gave a template's logo on the photo no shadow; the document gives it
+  // the frame renderer's (R2's C8). An edit of before has it once it is opened.
+  it("a logo on the photo: the template's shadow where it had none, the user's own where it had one", () => {
+    const plain = framedIn(builtin("overlay-exif"), REAL);
+    expect(changesIn(plain)).toEqual({ overrides: {}, hidden: [] });
+    expect(layerIn(plain, "logo")).toMatchObject({ shadow: true, shadowColor: "#000000", shadowOpacity: 45, shadowX: 0, shadowY: 0 });
+    const own = framedIn(builtin("overlay-exif"), REAL, { change: changing("logo", { shadow: true, shadowColor: "#ff0000" }) });
+    // What is the template's of it (that there is one) is no change.
+    expect(own.frame.overrides.logo).toMatchObject({ shadowColor: "#ff0000", shadowOpacity: 60 });
+    expect(own.frame.overrides.logo).not.toHaveProperty("shadow");
+    expect(layerIn(own, "logo")).toMatchObject({ shadow: true, shadowColor: "#ff0000", shadowOpacity: 60 });
   });
 
   it("the wash over the photo", () => {

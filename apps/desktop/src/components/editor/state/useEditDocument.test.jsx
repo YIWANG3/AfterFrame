@@ -12,7 +12,7 @@ import { componentFromBuiltin, componentFromUserTemplate } from "../doc/componen
 import { createEditHistory } from "../doc/editHistory";
 import { frameOf, placedOf } from "../doc/frameCommands";
 import { layoutKey } from "../doc/layout";
-import { EXIF, envOf, savedTemplate, stubbedDocument } from "../doc/testing/todaysFrame";
+import { EXIF, envOf, measure, savedTemplate, stubbedDocument } from "../doc/testing/todaysFrame";
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { layersFromDisplay, layersToDisplay } from "../imageMath";
 import { patchLayers, removeLayers } from "../layerEdits";
@@ -38,10 +38,13 @@ let editor; // what the hooks returned last
 let rendered; // how often they came to the screen
 let firstEnv; // what the edit is laid out with when the host comes
 let giveEnv; // and another, from then on
+let pageMeasure; // a text's width while nothing is laid out (useLayoutEnv's measure)
+let giveFonts; // how many times fonts have loaded (useLayoutEnv's fonts)
 beforeEach(() => {
   vi.useFakeTimers();
   rendered = 0;
   firstEnv = null;
+  pageMeasure = null;
   root = createRoot(stubDocument());
 });
 afterEach(() => {
@@ -50,14 +53,21 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// As EditorOverlay has it: the env is useLayoutEnv's, made of the edit further down.
+// As EditorOverlay has it: the env, the measure and the fonts are useLayoutEnv's, made of
+// the edit further down.
 function Host() {
   const view = useEditorView();
   const envRef = useRef(null);
+  const measureRef = useRef(null);
+  const fontsRef = useRef(0);
   const [given, setGiven] = useState(() => firstEnv);
-  editor = { ...view, ...useEditDocument(view, { envRef }) };
+  const [fonts, setFonts] = useState(0);
+  editor = { ...view, ...useEditDocument(view, { envRef, measureRef, fontsRef }) };
   envRef.current = given;
+  measureRef.current = pageMeasure;
+  fontsRef.current = fonts;
   giveEnv = (next) => act(() => setGiven(next));
+  giveFonts = (next) => act(() => setFonts(next));
   useEffect(() => {
     rendered += 1;
   });
@@ -604,7 +614,8 @@ for (const strict of [false, true]) {
       expect(editor.history).toBe(editor.historyRef.current);
       expect(editor.edit).toBe(editor.editRef.current);
       expect(editor.layoutRef.current).toEqual(editor.layout);
-      expect(refs).toHaveLength(10);
+      expect(editor.offBoardRef.current).toEqual(editor.offBoard);
+      expect(refs).toHaveLength(11);
       for (const key of refs) expect(editor[key]).toBe(before[key]);
     });
 
@@ -1108,6 +1119,24 @@ for (const strict of [false, true]) {
       run((h) => h.applyTemplate(CAMERA));
       expect(cameraOf()).not.toBe(theIPhones);
       expect(at()).toEqual([2, 3]);
+    });
+
+    // While nothing is laid out, what is attached to the photo is off the artboard or not by
+    // the page's widths: one function for as long as the editor is open, which a font that
+    // loaded makes answer otherwise. That is told at once, to Overwrite's ref too.
+    it("is, while it is nothing, the page's widths, told again once fonts have loaded: no edit, and no step", () => {
+      let wider = 1;
+      pageMeasure = (text, font) => measure(text, font) * wider;
+      mount(strict);
+      run((h) => h.commitLayers(() => [createDefaultLayer({ id: "away", text: "Away", x: 1.9, y: 0.5, fontSize: 20 })]));
+      const ids = editor.layers.map(({ id }) => id);
+      expect(ids).toHaveLength(1);
+      expect([editor.offBoard, editor.offBoardRef.current]).toEqual([ids, ids]);
+      const { edit, history } = editor;
+      wider = 400;
+      giveFonts(1);
+      expect([editor.offBoard, editor.offBoardRef.current]).toEqual([[], []]);
+      expect([editor.edit, editor.history, at()]).toEqual([edit, history, [1, 2]]);
     });
 
     it("is the layout of the photo alone where there is no frame", () => {

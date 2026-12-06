@@ -12,6 +12,8 @@ import { useEffect, useRef } from "react";
 import { nextTask } from "../../utils/nextTask";
 import { stickerSrc } from "../../utils/format";
 import { affine, d4Dims, d4FromLegacy, makeFrames } from "../../../shared/editGeometry.mjs";
+import { validateDoc } from "../../../shared/editDocument.mjs";
+import { docFromAgentRecipe, recipeLayers } from "./doc/agentRecipe";
 import { isLayer } from "./doc/boardLayers";
 import { boardOf, patchBoard, photoOf } from "./doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./doc/components";
@@ -27,7 +29,9 @@ import { editOf, screenCrop } from "./state/cropGestures";
 import { resolveSplitOutputDir } from "./state/useSplitExport";
 import { lastEncode } from "./render/encodeCanvas";
 import { roiRectInS2n } from "./render/roiRaster";
-import { traceNextSave } from "./render/saveImage";
+import { traceNextSave } from "./render/saveDocument";
+import { adoptTestDepthEngine } from "./render/executors";
+import { loadLayerFonts } from "./render/drawLayers";
 
 // An edit lands in editRef at once and is rendered a render later. A backdoor call
 // runs outside React's events, so that render waits for a task of its own, and a spec
@@ -264,6 +268,17 @@ async function until(latest, isThere, caller, timeoutMs = 5000) {
 // `latest()` is the handles bag of the latest render, for a method that
 // awaits: its own `h` is the one of the render it was called in. `given`: what getState
 // gave last, kept over renders ({ itemKey, ids }).
+// A whole document as one step, once rendered (the backdoor's loadDocument).
+async function loadDocument(h, latest, doc) {
+  const problems = validateDoc(doc, { transition: true });
+  if (problems.length) throw new Error(`loadDocument: ${JSON.stringify(problems)}`);
+  if (JSON.stringify(doc.sources) !== JSON.stringify(h.editRef.current.doc.sources)) {
+    throw new Error("loadDocument: the document is of another photo (its sources are not the open one's)");
+  }
+  h.command(() => structuredClone(doc));
+  await renderCaughtUp(latest, "loadDocument");
+}
+
 export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null }) {
   return {
     // The save runs the latest executeSave (executeSaveRef) once the render
@@ -316,7 +331,11 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     },
     // A depth field (a file's path or a data URL) as the photo's, as if it had been
     // worked out.
-    loadTestDepth: (path) => h.adoptDepthField(path),
+    // The test's depth stands in for the depth engine, saves included (executors/index.js).
+    loadTestDepth: (path) => {
+      adoptTestDepthEngine();
+      return h.adoptDepthField(path);
+    },
     // The mask a layer is shown through, going by the page, and the size it is:
     // { url, width, height }, null without one.
     getLayerMask: async (id) => {
@@ -414,6 +433,41 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     },
     // The document of the edit as it is now (shared/editDocument.mjs), a copy of it.
     getDocument: () => structuredClone(h.editRef.current.doc),
+    // A whole document as one step, once rendered: for what no other backdoor sets to the
+    // decimal (a crop, an angle, a turn or mirror, a ground, a template, in any mix). It is
+    // of the photo that is open: its sources are the live ones (getDocument's), and it is
+    // sound (validateDoc), or nothing is done.
+    loadDocument: (doc) => loadDocument(h, latest, doc),
+    // edit_asset's recipe (doc/agentRecipe.js) as loadDocument's document of the photo
+    // that is open: what the agent's save draws, in the editor (e2e 159). Made as the
+    // agent's save makes it (src/agent/editRecipe.js): the fonts loaded first, the
+    // stickers for their sizes, the texts measured as the editor measures them; its
+    // sources are the open photo's.
+    loadRecipe: async (recipe) => {
+      const live = h.editRef.current.doc;
+      const [sid] = Object.keys(live.sources);
+      const sizes = new Map();
+      for (const spec of recipe.layers ?? []) {
+        if (spec.type !== "sticker" || !spec.path || sizes.has(spec.path)) continue;
+        const image = new Image();
+        image.src = stickerSrc(spec.path);
+        await image.decode();
+        sizes.set(spec.path, { width: image.naturalWidth, height: image.naturalHeight });
+      }
+      await loadLayerFonts(recipeLayers(recipe));
+      const { width, height } = getSourceDimensions(h.sourceImageRef.current);
+      const made = docFromAgentRecipe(recipe, {
+        s1: { w: width, h: height },
+        source: { assetId: live.sources[sid].assetId, path: live.sources[sid].path },
+        measure: h.layoutEnv.measure,
+        stickerSize: (path) => sizes.get(path) ?? null,
+        blobs: h.blobs,
+      });
+      const board = boardOf(made);
+      const photo = photoOf(made);
+      const children = board.children.map((node) => (node === photo ? { ...photo, source: { ...photo.source, sid } } : node));
+      await loadDocument(h, latest, { ...made, sources: live.sources, artboards: [{ ...board, children }] });
+    },
     // What is wrong with the documents that became steps since the photo was opened:
     // [{ code, path }], none unless there is a bug.
     getDocumentProblems: () => structuredClone(h.getDocumentProblems()),
@@ -444,6 +498,9 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
       h.applyCanvasPad({ top: 0, right: 0, bottom: 0, left: 0, ...pad }, { record: true });
     },
     clearFramePreset: () => h.clearFramePreset(),
+    // How many sets of the Frame panel's thumbnails were made: one more each time they
+    // are all made again and shown in the panel (useFrameTool).
+    getFrameThumbsMade: () => h.frameToolRef.current?.thumbsMade?.() ?? 0,
     applyFramePreset: (templateId) => {
       const tpl = h.frameToolRef.current?.templates?.find((x) => x.id === templateId);
       return tpl ? h.applyFramePreset(tpl) : undefined;

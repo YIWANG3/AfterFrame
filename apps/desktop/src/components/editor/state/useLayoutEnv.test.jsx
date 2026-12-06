@@ -85,7 +85,10 @@ vi.mock("../render/sampleBase", () => ({
   },
 }));
 
+import api from "../../../api";
 import { useLayoutEnv } from "./useLayoutEnv";
+import { envFor } from "./frameEnv";
+import { exifFromItem } from "./useFrameResources";
 
 // A document of the photo, with `children` on its artboard beside it. What else it says
 // is for the layout above.
@@ -181,6 +184,19 @@ describe("what is laid out", () => {
       renditions: { s1: { w: 6000, h: 4000 } },
     });
     expect(Object.isFrozen(laidWith)).toBe(true);
+  });
+
+  // apply_frame's (frameEnv.js): the same parts, of the same photo.
+  it("is the env envFor makes of the photo", async () => {
+    await show({ doc: docOf([TEXT]) });
+    await later();
+    const { env: laidWith } = layouts.made.at(-1);
+    const exif = exifFromItem(await api.getAssetDetailById("a"));
+    const made = envFor({ sid: "s1", source: props.sourceImage, cut: () => null, photoKey: "a", exif, profile: { author: "Y" }, logos: REGISTRY, load: {} }).env;
+    const data = (env) => Object.fromEntries(Object.entries(env).filter(([key, value]) => typeof value !== "function" && key !== "version"));
+    expect(Object.keys(made).sort()).toEqual(Object.keys(laidWith).sort());
+    expect(data(made)).toEqual(data(laidWith));
+    expect(made.hasGlyph).toBe(laidWith.hasGlyph);
   });
 
   it("is what a test tries on in place of the edit's, until another photo is opened", async () => {
@@ -338,6 +354,21 @@ describe("the version", () => {
     await later(1000);
     for (let i = 0; i < 4; i++) await later(1);
     expect([env.version, layouts.made.length]).toEqual([version, made]);
+  });
+
+  // What is attached to the photo is off the artboard or not by its words' widths, which a
+  // font that loaded changes: the editor is rendered with that (useEditDocument's offBoard,
+  // which Overwrite goes by), whether anything is laid out or not.
+  it("renders with how many times fonts have loaded, also while nothing is laid out", async () => {
+    await show();
+    await later();
+    const before = env.fonts;
+    faces.push({ status: "loaded" });
+    await act(async () => fonts.listeners.forEach((listener) => listener()));
+    expect([env.env, env.fonts]).toEqual([null, before + 1]);
+    // A picture that came is no font.
+    await act(async () => sampling.onChange());
+    expect(env.fonts).toBe(before + 1);
   });
 
   it("is had without a render while nothing is laid out", async () => {

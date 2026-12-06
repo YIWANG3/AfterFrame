@@ -251,6 +251,12 @@ export function scratchCanvas(ctx, width, height) {
   return canvas;
 }
 
+/** Whether a picture is a canvas kept in memory (IN_MEMORY): its pixels are read
+ *  without the GPU. Of a canvas drawn on: one without a context is given one. */
+export function isInMemory(picture) {
+  return typeof picture?.getContext === "function" && !!picture.getContext("2d")?.getContextAttributes?.()?.willReadFrequently;
+}
+
 export function releaseCanvasImage(source) {
   if (!source || typeof source.width !== "number") return;
   if (typeof HTMLImageElement !== "undefined" && source instanceof HTMLImageElement) return;
@@ -278,14 +284,14 @@ export function buildPreviewSource(image) {
 
 // The photo with the user's flips and quarter turns: S1 → S2 in
 // shared/editGeometry.mjs. The matrix is whole numbers, so every pixel is
-// copied, none resampled.
-export function buildTransformedCanvas(source, width, height, rotationDeg, flipX, flipY) {
+// copied, none resampled. `attrs`: the canvas's context options (IN_MEMORY).
+export function buildTransformedCanvas(source, width, height, rotationDeg, flipX, flipY, attrs) {
   const orient = d4FromLegacy({ quarterTurns: rotationDeg / 90, flipX, flipY });
   const bounds = rotatedBounds(width, height, rotationDeg);
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, bounds.width);
   canvas.height = Math.max(1, bounds.height);
-  const context = canvas.getContext("2d");
+  const context = canvas.getContext("2d", attrs);
   context.imageSmoothingEnabled = true;
   context.imageSmoothingQuality = "high";
   if (Number.isInteger(orient.q)) {
@@ -314,14 +320,14 @@ export function buildTransformedCanvas(source, width, height, rotationDeg, flipX
 // off the crop box's. It is issued as calls, not as that matrix: ctx.rotate works
 // in float32, so setTransform with Math.cos / Math.sin, or with the box's origin
 // folded into the translation, resamples a straightened photo to slightly
-// different pixels.
-export function cutRotatedCrop(source, rect, angleDeg = 0) {
+// different pixels. `attrs`: the canvas's context options (IN_MEMORY).
+export function cutRotatedCrop(source, rect, angleDeg = 0, attrs) {
   const w = Math.max(1, Math.round(rect.width));
   const h = Math.max(1, Math.round(rect.height));
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", attrs);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
   if (!angleDeg) {
@@ -379,7 +385,8 @@ export function decodeWithin(image, label, ms = DECODE_DEADLINE_MS) {
   });
 }
 
-export function canvasToBlob(canvas, mimeType) {
+// `quality`: 0..1, the editor's where it is not given (encodeQuality).
+export function canvasToBlob(canvas, mimeType, quality = encodeQuality(mimeType)) {
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {
       if (blob) {
@@ -387,6 +394,6 @@ export function canvasToBlob(canvas, mimeType) {
         return;
       }
       reject(new Error("Failed to encode canvas"));
-    }, mimeType, encodeQuality(mimeType));
+    }, mimeType, quality);
   });
 }

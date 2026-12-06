@@ -18,6 +18,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 
 const { register, rotatedBounds } = require("./saveFile");
+const { affine, geometryFromLegacy, makeFrames, rasterize, sharpLattice } = require("../../shared/editGeometry.mjs");
 
 // register() only needs ipcMain.handle to exist; we call the returned functions
 // directly rather than going through IPC, and a panel export through its
@@ -269,6 +270,83 @@ test("an exif payload is merged over the source's, and the saved file stays upri
   for (const value of ["Canon EOS R6m2", "2025:10:04 17:34:08", "sips"]) assert.ok(exif.includes(value), value);
 });
 
+// A straightened Save As (the editor's, edit_asset's and crop_assets' free_angle) goes
+// through a second pipeline: its EXIF and XMP are the source's, as an upright save's are,
+// and its colours are turned into sRGB from the source's own profile as theirs are.
+test("a straightened copy keeps the source's EXIF, XMP and colours, as an upright one does", async (t) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-straightened-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+  const xmp = '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+    + '<rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="4"/></rdf:RDF></x:xmpmeta>';
+  const flat = { create: { width: 60, height: 40, channels: 3, background: { r: 30, g: 200, b: 90 } } };
+  for (const format of ["jpeg", "png", "webp"]) {
+    const sourcePath = path.join(dir, `source.${format}`);
+    await sharp(flat).withIccProfile("p3").withMetadata({ orientation: 6 }).withExifMerge({ IFD0: { Make: "TestMake" } })
+      .withXmp(xmp)[format]({ quality: 100, lossless: format === "webp" }).toFile(sourcePath);
+    const centre = async (file) => {
+      const { data, info } = await sharp(file).raw().toBuffer({ resolveWithObject: true });
+      const i = ((info.height >> 1) * info.width + (info.width >> 1)) * info.channels;
+      return [...data.subarray(i, i + 3)];
+    };
+    const upright = path.join(dir, `upright.${format}`);
+    await processAndSave({ sourcePath, savePath: upright, crop: { x: 0.2, y: 0.2, width: 0.6, height: 0.6 } });
+    const straightened = path.join(dir, `straightened.${format}`);
+    await processAndSave({ sourcePath, savePath: straightened, freeAngle: 5, crop: { x: 0.2, y: 0.2, width: 0.6, height: 0.6 } });
+    const meta = await sharp(straightened).metadata();
+    assert.ok(meta.exif?.toString("latin1").includes("TestMake"), `${format}: the EXIF`);
+    assert.match(meta.xmp?.toString("utf8") ?? "", /xmp:Rating="4"/, `${format}: the XMP`);
+    assert.equal(meta.orientation ?? 1, 1, `${format}: upright`);
+    const [a, b] = [await centre(upright), await centre(straightened)];
+    assert.ok(a.every((v, c) => Math.abs(v - b[c]) <= 3), `${format}: ${b} for ${a}`);
+  }
+});
+
+// An agent's crop of a RAW is cut from the RAW's rendition, a version of the
+// RAW all the same (R2's C7): the EXIF is the RAW's, read from `metadataPath`.
+test("metadataPath: the EXIF is that file's, merged over the pixels' file's; without it nothing is read", async (t) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-exif-path-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+  const read = [];
+  const { processAndSave: save } = register({
+    ipcMain: { handle: () => {} },
+    dialogs: {},
+    rootDir: os.tmpdir(),
+    writeImageWithSourceMetadata: async () => {},
+    media: { addAllowedMediaDir: () => {} },
+    commands: {
+      async readImageMetadata(file) {
+        read.push(file);
+        if (file.endsWith("broken.dng")) throw new Error("sidecar down");
+        return { camera_make: "Synthetic", camera_model: "Synthetic DNG", capture_time: "2025-10-04T17:34:08" };
+      },
+    },
+  });
+  const sourcePath = path.join(dir, "render.jpg");
+  await sharp(RAW_PIXELS, { raw: { width: 2, height: 3, channels: 1 } })
+    .withExifMerge({ IFD0: { Software: "sips" } })
+    .jpeg({ quality: 100 })
+    .toFile(sourcePath);
+  const exifOf = async (savePath) => (await sharp(savePath).metadata()).exif?.toString("latin1") || "";
+
+  await save({ sourcePath, savePath: path.join(dir, "raw.jpg"), metadataPath: path.join(dir, "a.dng") });
+  const merged = await exifOf(path.join(dir, "raw.jpg"));
+  for (const value of ["Synthetic DNG", "2025:10:04 17:34:08", "sips"]) assert.ok(merged.includes(value), value);
+
+  // The pixels' own file, or none: as before, nothing read.
+  await save({ sourcePath, savePath: path.join(dir, "same.jpg"), metadataPath: sourcePath });
+  await save({ sourcePath, savePath: path.join(dir, "none.jpg") });
+  assert.deepEqual(read, [path.join(dir, "a.dng")]);
+  assert.deepEqual(
+    await fs.promises.readFile(path.join(dir, "same.jpg")),
+    await fs.promises.readFile(path.join(dir, "none.jpg")),
+  );
+  assert.ok(!(await exifOf(path.join(dir, "none.jpg"))).includes("Synthetic DNG"));
+
+  // A RAW the sidecar cannot read is saved all the same, with the rendition's EXIF.
+  await save({ sourcePath, savePath: path.join(dir, "broken.jpg"), metadataPath: path.join(dir, "broken.dng") });
+  assert.ok((await exifOf(path.join(dir, "broken.jpg"))).includes("sips"));
+});
+
 test("save-image asks for quality 92, never sharp's default 80", async () => {
   const handlers = new Map();
   const calls = [];
@@ -283,7 +361,51 @@ test("save-image asks for quality 92, never sharp's default 80", async () => {
   await handlers.get("workspace:save-image")({}, "/tmp/out/collage.jpg", pixels, "/photos/a.jpg");
   assert.equal(calls.length, 1);
   const [target, buffer, source, options] = calls[0];
-  assert.deepEqual([target, [...buffer], source, options], ["/tmp/out/collage.jpg", [1, 2, 3], "/photos/a.jpg", { quality: 92 }]);
+  assert.deepEqual([target, [...buffer], source, options], ["/tmp/out/collage.jpg", [1, 2, 3], "/photos/a.jpg", { quality: 92, exifPath: null }]);
+  // A RAW's edit: the EXIF the RAW's, the XMP the picture's it was drawn from (imageMetadata).
+  await handlers.get("workspace:save-image")({}, "/tmp/out/IMG_1_edit.jpg", pixels, "/cache/raw-edit-cache/a.jpg", { quality: 80, exifPath: "/photos/IMG_1.dng" });
+  assert.deepEqual(calls[1].slice(2), ["/cache/raw-edit-cache/a.jpg", { quality: 80, exifPath: "/photos/IMG_1.dng" }]);
+});
+
+// The quality a save asks for gets through the channel (shared/ipcChannels.mjs forwards
+// four arguments) and the registered handler to the file: a WebP the page handed over as
+// a PNG is encoded once, at it (R2 C5).
+test("save-image writes a WebP at the quality asked for, 92 where none is, and refuses one that is no quality", async () => {
+  const { createImageMetadataWriter } = require("../imageMetadata");
+  const { writeImageWithSourceMetadata } = createImageMetadataWriter({ readSourceMetadata: async () => null });
+  const handlers = new Map();
+  register({
+    ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
+    dialog: {},
+    rootDir: os.tmpdir(),
+    writeImageWithSourceMetadata,
+    media: { addAllowedMediaDir: () => {} },
+  });
+  const saveImage = handlers.get("workspace:save-image");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "af-save-image-"));
+  try {
+    const raw = { width: 48, height: 32, channels: 3 };
+    const pixels = Buffer.from(Array.from({ length: 48 * 32 * 3 }, (_, i) => (i * 7919) % 251));
+    const png = await sharp(pixels, { raw }).png().toBuffer();
+    const decoded = async (input) => (await sharp(input).raw().toBuffer({ resolveWithObject: true })).data;
+    const written = {};
+    for (const [name, options] of [["q40", { quality: 40 }], ["q92", { quality: 92 }], ["none", undefined]]) {
+      const target = path.join(dir, `${name}.webp`);
+      await saveImage({}, target, png.buffer.slice(png.byteOffset, png.byteOffset + png.length), null, options);
+      assert.equal((await sharp(target).metadata()).format, "webp");
+      written[name] = await decoded(target);
+    }
+    assert.ok(written.q40.equals(await decoded(await sharp(png).webp({ quality: 40 }).toBuffer())), "not one WebP pass at 40");
+    assert.ok(written.q92.equals(await decoded(await sharp(png).webp({ quality: 92 }).toBuffer())), "not one WebP pass at 92");
+    assert.ok(!written.q40.equals(written.q92));
+    assert.ok(written.none.equals(written.q92), "no quality is not 92");
+    for (const quality of [0, 101, 92.5, "92"]) {
+      await assert.rejects(saveImage({}, path.join(dir, "bad.webp"), png, null, { quality }), /quality must be a whole number from 1 to 100/);
+    }
+    assert.equal(fs.existsSync(path.join(dir, "bad.webp")), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 // A free angle: sharp turns the photo into its bounding box and the crop is
@@ -404,6 +526,187 @@ test("a straightened save cuts the whole of a box longer than the photo", async 
       }
     }
   }
+});
+
+// The editor's save gives `lattice: { expected }`, the whole pixels its plan
+// cuts (render/renderPlan.js): the main process works them out of the file
+// (sharpLattice) and only checks the plan's against them. A box on an exact
+// half pixel against the right edge is cut whole (one column more than without
+// it); a save without `lattice` (crop_assets, the split) cuts as before.
+test("with lattice, the right half of an odd-width photo is cut whole; without, as before", async (t) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-lattice-half-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+  const warn = t.mock.method(console, "warn", () => {});
+  const sourcePath = path.join(dir, "odd.png");
+  await sharp(CROP_PIXELS.data, { raw: { width: 7, height: 5, channels: 1 } }).png().toFile(sourcePath);
+  const crop = { x: 0.5, y: 0, width: 0.5, height: 1 };
+  const plan = latticeOf({ crop }, { w: 7, h: 5 });
+  assert.deepEqual(plan.extract, { left: 3, top: 0, width: 4, height: 5 });
+
+  const whole = await processAndSave({ sourcePath, savePath: path.join(dir, "whole.png"), crop, lattice: { expected: plan } });
+  const before = await processAndSave({ sourcePath, savePath: path.join(dir, "before.png"), crop });
+  const source = await grayGrid(sourcePath);
+  assert.deepEqual([whole.width, whole.height], [4, 5]);
+  assert.deepEqual((await grayGrid(path.join(dir, "whole.png"))).rows, source.rows.map((row) => row.slice(3)));
+  assert.deepEqual([before.width, before.height], [3, 5]);
+  assert.deepEqual(await grayGrid(path.join(dir, "before.png")), cropGrid(source, crop));
+  assert.equal(warn.mock.callCount(), 0);
+});
+
+// The upright size of a stored w × h with this tag, and the plan's integers
+// for a transform of it (what render/renderPlan.js gives as `expected`).
+function latticeOf({ quarterTurns = 0, flipX = false, flipY = false, freeAngle = 0, crop = null }, s1) {
+  const frames = makeFrames(geometryFromLegacy({ quarterTurns, flipX, flipY, freeAngle, normalizedCrop: crop }), { s1 });
+  const { extract, bounds } = sharpLattice(frames);
+  return { extract, bounds, frames, saved: rasterize(frames, 1) };
+}
+
+// Grey, with dark 3 × 3 marks every 12 px: where each lands in the saved file is
+// where the plan's matrix (the canvas's: centreS2) puts it.
+const GRID_W = 119;
+const GRID_H = 79;
+const MARKS = [];
+for (let y = 7; y < GRID_H - 4; y += 12) for (let x = 7; x < GRID_W - 4; x += 12) MARKS.push([x + 0.5, y + 0.5]);
+function markedPixels() {
+  const pixels = Buffer.alloc(GRID_W * GRID_H, 160);
+  for (const [cx, cy] of MARKS) {
+    for (let y = cy - 1.5; y < cy + 1.5; y++) for (let x = cx - 1.5; x < cx + 1.5; x++) pixels[y * GRID_W + x] = 20;
+  }
+  return pixels;
+}
+
+// The box of `size` (px of the turned photo, odd margins: its corner on a half
+// pixel) in the middle, and slid right to the last place it still fits the
+// photo at (sharp only cuts a box inside it).
+function gridBoxes(s2, angle, turns) {
+  const fits = (crop) => latticeOf({ ...turns, freeAngle: angle, crop }, { w: GRID_W, h: GRID_H }).saved.sharp;
+  const odd = (n, of) => ((of - n) % 2 ? n : n - 1);
+  const w = odd(Math.round(s2.w * 0.45), s2.w);
+  const h = odd(Math.round(s2.h * 0.45), s2.h);
+  const centred = { x: (s2.w - w) / 2 / s2.w, y: (s2.h - h) / 2 / s2.h, width: w / s2.w, height: h / s2.h };
+  const boxes = [["centred", centred]];
+  if (!angle) {
+    boxes.push(["right half", { x: 0.5, y: 0, width: 0.5, height: 1 }], ["bottom half", { x: 0, y: 0.5, width: 1, height: 0.5 }]);
+  } else {
+    let [lo, hi] = [centred.x, 1 - centred.width];
+    for (let i = 0; i < 30; i++) {
+      const mid = (lo + hi) / 2;
+      if (fits({ ...centred, x: mid })) lo = mid;
+      else hi = mid;
+    }
+    boxes.push(["at the edge", { ...centred, x: lo }]);
+  }
+  return boxes;
+}
+
+for (const freeAngle of [0, 0.5, 7, -13]) {
+  for (const turns of [{}, { quarterTurns: 1 }, { flipX: true }, { quarterTurns: 3, flipY: true }]) {
+    test(`with lattice, ${freeAngle}° ${JSON.stringify(turns)}: the file is the plan's size and its marks where the plan has them`, async (t) => {
+      const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-lattice-grid-"));
+      t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+      const warn = t.mock.method(console, "warn", () => {});
+      const sourcePath = path.join(dir, "marks.png");
+      await sharp(markedPixels(), { raw: { width: GRID_W, height: GRID_H, channels: 1 } }).png().toFile(sourcePath);
+      const s1 = { w: GRID_W, h: GRID_H };
+      const { frames: whole } = latticeOf({ ...turns, freeAngle }, s1);
+      for (const [name, crop] of gridBoxes(whole.s2, freeAngle, turns)) {
+        const transform = { ...turns, freeAngle, crop };
+        const plan = latticeOf(transform, s1);
+        assert.ok(plan.saved.sharp, `${name}: a box the editor can make`);
+        const savePath = path.join(dir, `${name}.png`);
+        const result = await processAndSave({ sourcePath, savePath, ...transform, lattice: { expected: { extract: plan.extract, bounds: plan.bounds } } });
+        assert.deepEqual([result.width, result.height], [plan.saved.size.w, plan.saved.size.h], name);
+
+        const { data, info } = await sharp(savePath).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+        // A box at the edge of the turned photo may be out past it by less than a
+        // pixel once it is on whole pixels: its outermost pixels part empty, no more.
+        let empty = 0;
+        for (let y = 1; y < info.height - 1; y++) for (let x = 1; x < info.width - 1; x++) if (data[(y * info.width + x) * 4 + 3] < 255) empty++;
+        for (let i = 3; i < data.length; i += 4) if (data[i] === 0) empty++;
+        assert.equal(empty, 0, `${name}: ${empty} empty pixels`);
+        // S1 → the file: S2, then the canvas's turn about centreS2.
+        const { centreS2 } = sharpLattice(plan.frames);
+        const toFile = affine.mul(
+          affine.translate(info.width / 2, info.height / 2),
+          affine.rotateDeg(freeAngle),
+          affine.translate(-centreS2.x, -centreS2.y),
+          plan.frames.M("S1", "S2"),
+        );
+        let seen = 0;
+        for (const mark of MARKS) {
+          const [ex, ey] = affine.apply(toFile, mark);
+          if (ex < 5 || ey < 5 || ex > info.width - 5 || ey > info.height - 5) continue;
+          let sx = 0, sy = 0, n = 0;
+          for (let y = Math.floor(ey) - 4; y <= Math.floor(ey) + 4; y++) {
+            for (let x = Math.floor(ex) - 4; x <= Math.floor(ex) + 4; x++) {
+              const dark = Math.max(0, 160 - data[(y * info.width + x) * 4]);
+              sx += dark * (x + 0.5); sy += dark * (y + 0.5); n += dark;
+            }
+          }
+          const label = `${name}: the mark at (${mark}) is at (${(sx / n).toFixed(2)}, ${(sy / n).toFixed(2)}), the plan's (${ex.toFixed(2)}, ${ey.toFixed(2)})`;
+          assert.ok(n > 0 && Math.hypot(sx / n - ex, sy / n - ey) <= 0.25, label);
+          seen++;
+        }
+        assert.ok(seen >= 2, `${name}: ${seen} marks inside`);
+      }
+      assert.equal(warn.mock.callCount(), 0);
+    });
+  }
+}
+
+test("a plan's integers that are not the file's are said, and the file's are cut", async (t) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-lattice-mismatch-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+  const warn = t.mock.method(console, "warn", () => {});
+  const sourcePath = path.join(dir, "odd.png");
+  await sharp(CROP_PIXELS.data, { raw: { width: 7, height: 5, channels: 1 } }).png().toFile(sourcePath);
+  const crop = { x: 0.5, y: 0, width: 0.5, height: 1 };
+  const { extract, bounds } = latticeOf({ crop }, { w: 7, h: 5 });
+  const cases = [
+    // A picture decoded at another size: its integers are not the file's.
+    [{ extract: { left: 2, top: 0, width: 2, height: 3 }, bounds: { width: 4, height: 3 } }, 1],
+    [{ extract: { ...extract, left: 4 }, bounds }, 1],
+    // A picture decoded smaller: no integers to hold the file's to.
+    [null, 0],
+  ];
+  for (const [i, [expected, warned]] of cases.entries()) {
+    warn.mock.resetCalls();
+    const savePath = path.join(dir, `cut${i}.png`);
+    const result = await processAndSave({ sourcePath, savePath, crop, lattice: { expected } });
+    assert.deepEqual([result.width, result.height], [4, 5], `case ${i}`);
+    assert.deepEqual((await grayGrid(savePath)).rows, (await grayGrid(sourcePath)).rows.map((row) => row.slice(3)), `case ${i}`);
+    assert.equal(warn.mock.callCount(), warned, `case ${i}`);
+    if (warned) assert.match(warn.mock.calls[0].arguments[0], /^\[process-and-save\] lattice mismatch/);
+  }
+});
+
+// Chromium ignores a WebP's orientation tag (./renditionInfo.js orientationOf),
+// so the editor shows its stored raster as it is: every save cuts that, and
+// Overwrite (keepSource) as well, though sharp's autoOrient turns it by the tag.
+test("a WebP's orientation tag is not turned by: a save and Overwrite cut the picture the editor shows", async (t) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-webp-tag-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+  const raw = () => sharp(CROP_PIXELS.data, { raw: { width: 7, height: 5, channels: 1 } });
+  const webp = path.join(dir, "tagged.webp");
+  const png = path.join(dir, "untagged.png");
+  await raw().withMetadata({ orientation: 6 }).webp({ lossless: true }).toFile(webp);
+  await raw().png().toFile(png);
+  assert.equal((await sharp(webp).metadata()).orientation, 6);
+  for (const transform of [{}, { quarterTurns: 1, crop: OFF_CENTRE_CROPS[1] }, { flipX: true, crop: OFF_CENTRE_CROPS[2] }, { freeAngle: 5, crop: OFF_CENTRE_CROPS[1] }]) {
+    const label = JSON.stringify(transform);
+    const lattice = { expected: null };
+    const [shown, saved, kept] = await Promise.all([
+      encodeRegion({ sourcePath: png, ...transform, lattice }, "png"),
+      encodeRegion({ sourcePath: webp, ...transform, lattice }, "png"),
+      encodeRegion({ sourcePath: webp, ...transform, lattice, keepSource: true }, "png"),
+    ].map(async (pipeline) => (await pipeline).toBuffer()));
+    assert.deepEqual(await grayGrid(saved), await grayGrid(shown), `${label}: a save`);
+    assert.deepEqual(await grayGrid(kept), await grayGrid(shown), `${label}: Overwrite`);
+    assert.equal((await sharp(kept).metadata()).orientation ?? 1, 1, label);
+  }
+  // Without lattice too (crop_assets).
+  const cut = await processAndSave({ sourcePath: webp, savePath: path.join(dir, "cut.png"), quarterTurns: 1 });
+  assert.deepEqual([cut.width, cut.height], [5, 7]);
 });
 
 // The save and folder dialogs speak the app's language: a caller may name its

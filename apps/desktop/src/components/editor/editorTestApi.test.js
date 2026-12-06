@@ -329,6 +329,43 @@ describe("the edit", () => {
     expect(opened({ previewSource: null }).api.getFrames("preview")).toBe(null);
     expect(opened({ sourceImageRef: ref() }).api.getFrames("full")).toBe(null);
   });
+
+  // The edit of the latest render is the history's once it has rendered: here at once.
+  function loading() {
+    let view = { zoom: 1 };
+    const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } });
+    edits.setPhoto({ s1: { w: FULL.width, h: FULL.height }, source: { assetId: 7, path: "/a.jpg" } });
+    edits.setBaseline(BASE_STATE);
+    edits.record(BASE_STATE);
+    const bag = {
+      lutTool: { testApi: {} }, stickerTool: { testApi: {} }, command: (make) => edits.command(make),
+      editRef: { get current() { return edits.live; } }, get edit() { return edits.live; },
+      cropViewRef: { get current() { return view; } }, get cropView() { return view; },
+    };
+    return { edits, api: buildEditorTestApi(bag, () => bag) };
+  }
+
+  it("is given whole by loadDocument, as one step, and written as it is given", async () => {
+    const { edits, api } = loading();
+    const doc = api.getDocument();
+    const next = setNodeFields(doc, photoOf(doc).id, { opacity: 0.5 });
+    const steps = edits.steps.length;
+    await api.loadDocument(next);
+    expect(edits.live.doc).toEqual(next);
+    expect(edits.steps.length).toBe(steps + 1);
+    next.artboards.length = 0;
+    expect(edits.live.doc.artboards).toHaveLength(1);
+  });
+
+  it("is not given by loadDocument when it is unsound or of another photo", async () => {
+    const { edits, api } = loading();
+    const doc = api.getDocument();
+    const before = edits.live.doc;
+    await expect(api.loadDocument({ ...doc, artboards: [] })).rejects.toThrow(/loadDocument: .*artboard-count/);
+    const [sid] = Object.keys(doc.sources);
+    await expect(api.loadDocument({ ...doc, sources: { [sid]: { ...doc.sources[sid], s1Aspect: 2 } } })).rejects.toThrow(/another photo/);
+    expect(edits.live.doc).toBe(before);
+  });
 });
 
 describe("a template laid out on a document of the photo", () => {

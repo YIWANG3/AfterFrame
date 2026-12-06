@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createGroup, createImageLayer, createTextLayer } from "../../../../shared/editDocument.mjs";
 import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
-import { apart, elementFields, isLayer, isOffBoard, layersOnBoard, placedFields } from "./boardLayers";
+import { apart, elementFields, isLayer, isOffBoard, layersOnBoard, offBoardIds, placedFields } from "./boardLayers";
 import { boardOf, photoOf, setBoardChildren, setNodeFields } from "./commands";
 import { componentOf, patchOverride, placedOf } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import { CANON, UNKNOWN_CAMERA, builtin, framed, openBoard, ownLogo, ownSticker, ownText, userTemplate } from "./testing/boardEdit";
-import { measure, stubbedDocument } from "./testing/todaysFrame";
+import { EXIF, envOf, measure, stubbedDocument } from "./testing/todaysFrame";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
 afterAll(() => vi.unstubAllGlobals());
@@ -99,6 +99,87 @@ describe("isOffBoard", () => {
   it("is not what is nowhere", () => {
     const edit = framed("bar-id");
     expect(isOffBoard(edit.board.layoutOf(edit.doc), "other")).toBe(false);
+  });
+});
+
+// What a save leaves out (R2's question 8): of the artboard's, by its box; of what is
+// attached to the photo, which the history lays out without, where the photo puts it.
+describe("offBoardIds", () => {
+  const ctxOf = (edit, layout = edit.board.layoutOf(edit.doc)) => ({
+    frames: makeFrames(photoOf(edit.doc).geometry, { s1: S1 }), layout, measure, blobs: edit.blobs,
+  });
+  const attachedAt = (x, more) => openBoard().attach(ownText({ x, y: 0.5, ...more }));
+
+  it("is what the user put on the artboard and moved all off it", () => {
+    const edit = openBoard().margins({ bottom: 0.3 }).add(ownText({ y: 3 }));
+    expect(offBoardIds(edit.doc, ctxOf(edit))).toEqual(["mine"]);
+  });
+
+  it("is what is attached to the photo and all past its edge, where there is no margin", () => {
+    const edit = attachedAt(1.9);
+    expect(edit.board.layoutOf(edit.doc).boxes.mine).toBeUndefined();
+    expect(offBoardIds(edit.doc, ctxOf(edit))).toEqual(["mine"]);
+    expect(edit.board.offBoardOf(edit.doc)).toEqual(["mine"]);
+    // Laid out with what is attached, by its box there: the same.
+    expect(offBoardIds(edit.doc, ctxOf(edit, resolveArtboard(edit.doc, { ...envOf(EXIF["Canon R5"]), version: 1 })))).toEqual(["mine"]);
+  });
+
+  it("is not what is attached and still partly on the artboard, nor what is on the photo", () => {
+    for (const x of [1.0, 0.5]) {
+      const edit = attachedAt(x);
+      expect(offBoardIds(edit.doc, ctxOf(edit)), `x ${x}`).toEqual([]);
+    }
+  });
+
+  // A layer's place is of the whole photo, and a crop takes the artboard to a part of it:
+  // what the crop leaves out is off the artboard as much as what was dragged past it (e2e
+  // 159's odd width: the right half kept, a text at 0.15 not in it, at 0.6 in it).
+  it("is what is attached where a crop leaves it off the artboard", () => {
+    for (const [x, off] of [[0.15, ["mine"]], [0.6, []]]) {
+      const edit = attachedAt(x, { text: "x", y: 0.15, fontSize: 40 }).crop({ cx: 0.75, cy: 0.5, w: 0.5, h: 1 }).commit();
+      expect(offBoardIds(edit.doc, ctxOf(edit)), `x ${x}`).toEqual(off);
+      expect(edit.board.offBoardOf(edit.doc), `x ${x}`).toEqual(off);
+    }
+  });
+
+  // The env's measure is one function for as long as the editor is open; a font that comes
+  // makes it answer otherwise, and the env another version, laid out anew.
+  it("is told again of the same document when it is laid out again", () => {
+    let wider = 1;
+    const widths = (text, font) => measure(text, font) * wider;
+    const edit = openBoard({ env: { measure: widths } }).attach(ownText({ text: "Mine", x: 1.9, y: 0.5 }));
+    expect(edit.board.offBoardOf(edit.doc)).toEqual(["mine"]);
+    wider = 400;
+    expect(edit.board.offBoardOf(edit.surroundings({}).doc)).toEqual([]);
+  });
+
+  // While nothing is laid out there is no env: the page's measure is given, the same function
+  // all the while, and the same layout. Fonts that loaded are told by how many times they have.
+  it("is told again of the same document, the same measure and layout, once fonts have loaded", () => {
+    let wider = 1;
+    const widths = (text, font) => measure(text, font) * wider;
+    const edit = openBoard().attach(ownText({ text: "Mine", x: 1.9, y: 0.5 }));
+    const layout = edit.board.layoutOf(edit.doc);
+    expect(edit.board.offBoardOf(edit.doc, widths, 0)).toEqual(["mine"]);
+    wider = 400;
+    expect(edit.board.offBoardOf(edit.doc, widths, 1)).toEqual([]);
+    expect(edit.board.layoutOf(edit.doc)).toBe(layout);
+    wider = 1;
+    expect(edit.board.offBoardOf(edit.doc, widths, 2)).toEqual(["mine"]);
+  });
+
+  it("is not, of what is attached, without a measure of its words: that is drawn", () => {
+    const edit = attachedAt(1.9);
+    expect(offBoardIds(edit.doc, { ...ctxOf(edit), measure: undefined })).toEqual([]);
+  });
+
+  it("is what is all off by its words as they are shown and as they are typed, both", () => {
+    // In capitals the words are wider: a little on the artboard still.
+    const words = "iiiiiiiiiiiiiiii";
+    const wide = (text, fontPx) => [...text].reduce((w, ch) => w + (ch === ch.toUpperCase() ? 1.2 : 0.2) * fontPx, 0);
+    const edit = openBoard().attach(ownText({ text: words, x: 1.05, y: 0.5, fontSize: 60, textCase: "upper" }));
+    expect(offBoardIds(edit.doc, { ...ctxOf(edit), measure: (text, { fontPx }) => wide(text, fontPx) })).toEqual([]);
+    expect(offBoardIds(edit.doc, { ...ctxOf(edit), measure: (text, { fontPx }) => wide(text.toLowerCase(), fontPx) })).toEqual(["mine"]);
   });
 });
 

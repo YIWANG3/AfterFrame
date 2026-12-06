@@ -10,6 +10,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const sharp = require("sharp");
 const { launchApp, closeApp, collectCoverage, openEditorOn, closeEditor, mcpCall, galleryCards } = require("./helpers/app");
+const { readRaw, difference } = require("./helpers/pixels");
 
 let app, window, userDataDir, mcpPort;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-user-frame-"));
@@ -460,7 +461,7 @@ test("a glow and a sticker's shadow keep their proportions on a photo of another
     expect(there.red).toBeLessThan(here.red * (2064 / 1600) + 4);
     expect(there.blue / there.red).toBeCloseTo(0.5, 1);
 
-    // The agent's apply_frame draws the template by itself.
+    // The agent's apply_frame draws it as the editor does.
     const portrait = await rowFor(PORTRAIT);
     const out = JSON.parse((await mcpCall(mcpPort, "tools/call", { name: "apply_frame", arguments: { asset_ids: [portrait.asset_id], template: tpl.id } })).content[0].text);
     expect(out.results[0].error).toBeUndefined();
@@ -515,25 +516,28 @@ test("a template saved on a black ground gives light text where it is put on, in
 
   // From the Frame panel, on another photo, the words read on black, on the stage and in
   // the file. The editor colours a user template's words by what is behind them, so this
-  // would pass with dark ones saved too: what was saved is checked in the template above
-  // and by apply_frame below.
+  // would pass with dark ones saved too: what was saved is checked in the template above.
   await openFrameToolOn(PORTRAIT);
   const cell = window.locator(`[data-frame-template="${tpl.id}"] > button`).first();
   await expect(cell).toBeVisible();
   await cell.click();
   await expect.poll(async () => (await editorState()).layers.find((l) => l.text === "CFV 100C/907X")?.fillColor ?? null).toBe("#f4f4f4");
-  const framed = path.join(tmp, "on-black.png");
+  // A JPEG at the editor's quality, as apply_frame saves.
+  const framed = path.join(tmp, "on-black.jpg");
   await window.evaluate((p) => window.__afterframeTest.saveAs(p), framed);
   const saved = await lightWords(framed);
   expect(saved.light).toBeGreaterThan(200);
   expect(saved.dark).toBeGreaterThan(saved.light);
 
-  // Drawn by an agent's apply_frame, which takes the template's colours as they are.
+  // Drawn by an agent's apply_frame as the editor draws it: the same file.
   const portrait = await rowFor(PORTRAIT);
   const out = JSON.parse((await mcpCall(mcpPort, "tools/call", { name: "apply_frame", arguments: { asset_ids: [portrait.asset_id], template: tpl.id } })).content[0].text);
   expect(out.results[0].error).toBeUndefined();
   const drawn = await lightWords(out.results[0].path);
   expect(drawn.light).toBeGreaterThan(200);
   expect(drawn.dark).toBeGreaterThan(drawn.light);
+  const [editor, agent] = [await readRaw(framed), await readRaw(out.results[0].path)];
+  expect([agent.width, agent.height]).toEqual([editor.width, editor.height]);
+  expect(difference(editor, agent).mean, "the mean difference, in levels").toBeLessThan(1);
   await closeEditor(window);
 });

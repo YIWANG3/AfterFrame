@@ -1,6 +1,7 @@
 // Renderer side of the agent render bridge (see electron/agentBridge.js).
 // Handlers run the SAME rendering code the UI uses — collageRender for
-// collages, saveEditedImage for edit recipes, renderFrame for frame presets —
+// collages, the editor's document save for edit recipes (editRecipe.js) and
+// frame templates (applyFrame.js) —
 // so agent output is laid out and drawn as the user's own export would be. A
 // collage here reads every original; the collage tool's export reads one only
 // where the HD preview is too small for the cell (collageExportSources), so
@@ -14,18 +15,12 @@ import TEMPLATES from "../components/collage/collageTemplates";
 import { getTemplatesForCount } from "../components/collage/collageTemplates";
 import { renderCollagePage } from "../components/collage/collageRender";
 import { GROUP_SIZE_OPTIONS, MAX_TEMPLATE_COUNT } from "../components/collage/collageBatch";
-import { saveEditedImage } from "../components/editor/render/saveImage";
-import { drawLayersOnCanvas, loadLayerFonts } from "../components/editor/render/drawLayers";
-import { isTextLayer, isStickerLayer, isOverlayLayer } from "../components/editor/layerStack";
-import { createDefaultLayer, createStickerLayer, FONT_OPTIONS, measureTextWidthDOM } from "../components/editor/textState";
+import { FONT_OPTIONS } from "../components/editor/textState";
 import { FRAME_TEMPLATES } from "../components/editor/frameTemplates";
-import { labelledExif, loadLogoRegistry, prepareLogoNeed } from "../components/editor/render/brandLogos";
-import { renderFrame, collectLogoNeeds, frameTextLayers } from "../components/editor/render/frameRender";
-import { exifFromItem } from "../components/editor/state/useFrameResources";
-import { isUserTemplate, logoElementOf, renderUserTemplate, templateTextLayers } from "../components/editor/frameUserTemplates";
-import { prepareMockup } from "../components/editor/render/mockupRender";
-import { ensurePersonalLogos, isPersonalLogoRef, personalLogoKey } from "../components/editor/render/personalLogos";
-import { FRAME_RATIOS, frameCameras, hasFrameOptions, withFrameOptions } from "./frameOptions";
+import { loadLogoRegistry } from "../components/editor/render/brandLogos";
+import { checkFrame, frameTemplateOf, saveFrame } from "./applyFrame";
+import { FRAME_RATIOS, frameCameras } from "./frameOptions";
+import { saveRecipe } from "./editRecipe";
 import api from "../api";
 
 function loadImage(filePath) {
@@ -93,186 +88,52 @@ async function handleCollage(payload) {
   return { saved_path: savePath, template_id: template.id, width: canvas.width, height: canvas.height, asset };
 }
 
-// Recipe-driven edit: geometry + canvas pad/bg/scrim + text/sticker layers,
-// composited by the editor's own save pipeline (saveEditedImage).
+// Recipe-driven edit: geometry + canvas pad/bg/scrim + text/sticker layers, as a
+// document saved by the editor's own save (editRecipe.js). The photo's pixels are
+// read from `pixelPath` (a RAW's rendition); the result is a version of
+// `originPath`, with its EXIF, and in the catalog, or the edit failed.
 async function handleEdit(payload) {
-  const { imagePath, savePath, geometry = {}, canvas = {}, layers = [], quality } = payload;
-  const sourceImage = await loadImage(imagePath);
-
-  const stickerCache = new Map();
-  const builtLayers = [];
-  for (const spec of layers) {
-    if (spec.type === "text") {
-      if (!spec.text) throw new Error("text layer requires text");
-      const overrides = {
-        text: String(spec.text),
-        x: spec.x ?? 0.5,
-        y: spec.y ?? 0.5,
-        // Recipe `size` is a fraction of image width; the editor's fontSize is
-        // 1920-ref px (drawLayers scales by canvasWidth/1920).
-        fontSize: (spec.size ?? 0.06) * 1920,
-        align: spec.align || "center",
-        rotation: spec.rotation ?? 0,
-        opacity: spec.opacity != null ? Math.round(spec.opacity * 100) : 100,
-      };
-      if (spec.font) {
-        const known = FONT_OPTIONS.find((f) => f.family === spec.font || f.label === spec.font);
-        overrides.fontFamily = known ? known.family : String(spec.font);
-      }
-      if (spec.color) overrides.fillColor = String(spec.color);
-      if (spec.bold != null) { overrides.bold = !!spec.bold; overrides.fontWeight = spec.bold ? 700 : 400; }
-      if (spec.italic != null) overrides.italic = !!spec.italic;
-      if (spec.outline) {
-        overrides.strokeEnabled = true;
-        overrides.strokeColor = spec.outline.color || "#000000";
-        overrides.strokeWidth = spec.outline.width ?? 2;
-      }
-      if (spec.glow) {
-        overrides.glow = true;
-        overrides.glowColor = spec.glow.color || "#ffd76a";
-        overrides.glowBlur = spec.glow.radius ?? 24;
-        overrides.glowOpacity = spec.glow.opacity != null ? Math.round(spec.glow.opacity * 100) : 80;
-      }
-      if (spec.shadow) {
-        overrides.shadow = true;
-        overrides.shadowX = spec.shadow.x ?? 0;
-        overrides.shadowY = spec.shadow.y ?? 4;
-        overrides.shadowBlur = spec.shadow.blur ?? 8;
-        overrides.shadowColor = spec.shadow.color || "#000000";
-        overrides.shadowOpacity = spec.shadow.opacity != null ? Math.round(spec.shadow.opacity * 100) : 60;
-      }
-      builtLayers.push(createDefaultLayer(overrides));
-    } else if (spec.type === "sticker") {
-      const path = spec.path;
-      if (!path) throw new Error("sticker layer requires path (absolute file path of a PNG)");
-      const img = await loadImage(path);
-      const src = img.src;
-      stickerCache.set(src, img);
-      builtLayers.push(createStickerLayer(
-        { stickerPath: src, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight },
-        {
-          x: spec.x ?? 0.5, y: spec.y ?? 0.5,
-          scale: spec.scale ?? 0.4,
-          rotation: spec.rotation ?? 0,
-          opacity: spec.opacity != null ? Math.round(spec.opacity * 100) : 100,
-        },
-      ));
-    } else {
-      throw new Error(`unsupported layer type: ${spec.type} (supported: text, sticker)`);
-    }
-  }
-
-  const quarterTurns = Number(geometry.quarter_turns) || 0;
-  const freeAngle = Number(geometry.free_angle) || 0;
-  const rect = geometry.crop;
-  const pad = canvas.pad
-    ? { top: canvas.pad.top || 0, right: canvas.pad.right || 0, bottom: canvas.pad.bottom || 0, left: canvas.pad.left || 0 }
-    : { top: 0, right: 0, bottom: 0, left: 0 };
-
-  await saveEditedImage({
-    savePath,
-    sourcePath: imagePath,
-    sourceImage,
-    transformedPreview: sourceImage, // truthiness gate only in the canvas path
-    rotationDeg: quarterTurns * 90 + freeAngle,
-    quarterTurns,
-    freeAngle,
-    flipX: !!geometry.flip_x,
-    flipY: !!geometry.flip_y,
-    normalizedCrop: rect
-      ? { x: Number(rect.x) || 0, y: Number(rect.y) || 0, width: Number(rect.w), height: Number(rect.h) }
-      : null,
-    canvasPad: pad,
-    canvasBg: canvas.bg ? { mode: "solid", color: String(canvas.bg) } : { mode: "solid", color: "#ffffff" },
-    canvasScrim: canvas.scrim || null,
-    layers: builtLayers,
-    depthField: null,
-    depthFeather: 0,
-    drawLayersToCtx: (ctx, w, h, ls) => drawLayersOnCanvas(ctx, w, h, ls, stickerCache),
-    isLayerRenderable: (layer) => isTextLayer(layer) || isStickerLayer(layer) || isOverlayLayer(layer),
-    quality,
-  });
-  // saveEditedImage already registered the file; re-register (idempotent
-  // upsert) to obtain the asset payload for the agent.
-  const asset = await api.quickRegister(savePath, imagePath);
-  return { saved_path: savePath, layers: builtLayers.length, asset };
+  const picture = await loadImage(payload.pixelPath);
+  const saved = await saveRecipe(payload, { picture, loadImage });
+  return {
+    saved_path: saved.path,
+    layers: (payload.layers || []).length,
+    asset: saved.asset,
+    width: saved.width,
+    height: saved.height,
+    route: saved.route,
+    // Drawn as large as a canvas draws, past its limit: the size the edit would have had.
+    smaller: saved.smaller,
+  };
 }
 
 const userFrameTemplates = async () => (await api.listFrameTemplates?.().catch(() => null)) || [];
 
-// Frame preset render — same flow as frame-lab / the editor's preset preview:
-// renderFrame() composes bg + photo + scrim + generated text/logo layers. A
-// user template (saved from the editor) is its layers placed on this photo
-// (frameUserTemplates.renderUserTemplate), the same placement the editor uses.
+// A frame template on a photo, as the editor's Frame panel puts it on, its options as the
+// panel's commands, saved by the editor's own save (applyFrame.js). The photo's pixels are
+// read from `pixelPath` (a RAW's rendition); the result is a version of `originPath`,
+// with its EXIF, and in the catalog, or the frame failed.
 async function handleFrame(payload) {
-  const { imagePath, templateId, exifItem, savePath, options } = payload;
   const mine = await userFrameTemplates();
-  const builtIn = FRAME_TEMPLATES.find((t) => t.id === templateId);
-  const found = builtIn || mine.find((t) => t.id === templateId);
-  if (!found) {
-    const valid = [...FRAME_TEMPLATES, ...mine].map((t) => t.id).join(", ");
-    throw new Error(`unknown frame template '${templateId}' — valid: ${valid}`);
-  }
-  // Options change a built-in's canvas (frameOptions.js); a template the user
-  // saved is the look they made, and is applied as it is.
-  if (hasFrameOptions(options) && !builtIn) {
-    throw new Error(`'${templateId}' is a template the user saved: it is applied as saved, without background, ratio, photo or camera options.`);
-  }
-  const chosen = builtIn ? withFrameOptions(builtIn, options) : found;
-  const photo = await loadImage(imagePath);
-  const profile = (await api.getWatermarkProfile?.().catch(() => null)) || {};
-  // Built-in marks with the user's choice of logo for each brand; frame text
-  // names the camera as the app shows it.
-  const logos = await loadLogoRegistry();
-  const { registry, svgs } = logos;
-  const exif = labelledExif(exifFromItem(exifItem || {}), logos);
-  // A camera mockup: the photo's own camera, its picture loaded.
-  const template = await prepareMockup(chosen, exif, photo.naturalWidth, photo.naturalHeight);
-  const logoImages = new Map();
-  // A user template asks for its logos by logoRef: the needs of a template
-  // made of just those logo elements.
-  const userLogo = (ref) => collectLogoNeeds({ elements: [logoElementOf(ref)] }, exif, registry, { outH: photo.naturalHeight })[0];
-  const logoTemplate = isUserTemplate(template)
-    ? { elements: template.layers.filter((l) => l.logoRef && !isPersonalLogoRef(l.logoRef)).map((l) => logoElementOf(l.logoRef)) }
-    : template;
-  for (const need of collectLogoNeeds(logoTemplate, exif, registry, { outH: photo.naturalHeight })) {
-    const img = await prepareLogoNeed(need, svgs);
-    if (img) logoImages.set(need.key, img);
-  }
-  // The text in its own fonts: the render measures and draws it at once, in a
-  // fallback while a font loads, and a font nothing on screen has shown has
-  // not started to (document.fonts.ready only waits for loads under way).
-  // After the logos: a preset leaves out text a logo already says.
-  await loadLayerFonts(isUserTemplate(template)
-    ? templateTextLayers(template, { exif, profile })
-    : frameTextLayers({ photo, exif, profile, template, registry, logoImages }));
-  let canvas;
-  if (isUserTemplate(template)) {
-    const stickerImages = new Map();
-    for (const layer of template.layers) {
-      if (layer.type !== "sticker" || layer.logoRef || !layer.stickerPath || stickerImages.has(layer.stickerPath)) continue;
-      try { stickerImages.set(layer.stickerPath, await loadImage(layer.stickerPath)); } catch { /* a moved sticker is left out */ }
-    }
-    // The user's own logos; one that is gone is left out, like a brand the
-    // camera has no mark for.
-    const personal = await ensurePersonalLogos(template.layers.map((l) => l.logoRef));
-    canvas = renderUserTemplate({
-      photo, template, exif, profile, measure: measureTextWidthDOM, stickerImages,
-      logoFor: (ref) => {
-        if (isPersonalLogoRef(ref)) return personal.get(personalLogoKey(ref)) || null;
-        const need = userLogo(ref);
-        return need ? logoImages.get(need.key) || null : null;
-      },
-    });
-  } else {
-    canvas = renderFrame({ photo, exif, profile, template, registry, logoImages });
-  }
-  const buffer = await canvasToBuffer(canvas);
-  await api.saveImage(savePath, buffer, imagePath);
-  const asset = await api.quickRegister(savePath, imagePath);
-  // The camera a mockup settled on ("auto" became the photo's own).
-  const camera = template.canvas?.mockup?.id || undefined;
-  return { saved_path: savePath, template_id: template.id, camera, width: canvas.width, height: canvas.height, asset };
+  // What is refused, before anything is loaded.
+  frameTemplateOf(payload, mine);
+  const [picture, profile, logos] = await Promise.all([
+    loadImage(payload.pixelPath),
+    api.getWatermarkProfile?.().catch(() => null),
+    loadLogoRegistry(),
+  ]);
+  const saved = await saveFrame(payload, { picture, mine, profile: profile || {}, logos });
+  return {
+    saved_path: saved.path, template_id: saved.template.id, camera: saved.camera,
+    width: saved.width, height: saved.height, asset: saved.asset, route: saved.route, smaller: saved.smaller,
+  };
+}
+
+// apply_frame's template and options, checked once before any photo is read (a RAW's
+// first render takes seconds): throws as handleFrame would.
+async function handleFrameCheck(payload) {
+  checkFrame(payload, await userFrameTemplates());
+  return {};
 }
 
 // What an agent can ask for — enumerations for edit_asset / apply_frame /
@@ -307,6 +168,7 @@ const HANDLERS = {
   collage: handleCollage,
   edit: handleEdit,
   frame: handleFrame,
+  frameCheck: handleFrameCheck,
   capabilities: handleCapabilities,
   // open_view is injected via deps at registration time
 };

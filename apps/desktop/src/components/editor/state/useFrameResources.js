@@ -6,30 +6,28 @@
 
 import api from "../../../api";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { valueEquals } from "../../../../shared/editDocument.mjs";
 import { createFrameResources } from "../doc/frameResources";
 import { FRAME_FONTS } from "../frameTemplates";
-import { loadMockupImage } from "../mockups";
-import { loadLogoRegistry, prepareLogoNeed, subscribeBrandLogos } from "../render/brandLogos";
-import { decodeWithin } from "../render/canvasHelpers";
-import { loadLayerFonts } from "../render/drawLayers";
+import { loadLogoRegistry, subscribeBrandLogos } from "../render/brandLogos";
 import { brandIdForExif, cameraNamesFor, mineFor } from "../render/frameLogos";
-import { ensurePersonalLogos, isPersonalLogoRef, personalLogoKey } from "../render/personalLogos";
-import { STICKER_DEADLINE_MS, loadSticker } from "../render/stickerPictures";
+import { RESOURCE_KINDS as KINDS, frameLoaders } from "./frameLoaders";
+
+export { loadedFonts } from "./frameLoaders";
 
 // The choices a registry was read with (or a profile holds): logos per brand
 // and model, and the user's camera names.
 const choicesOf = (p) => JSON.stringify([p?.brandLogos || {}, p?.cameraNames || {}]);
 
 // Canvas measureText silently substitutes a system fallback until the bundled
-// @font-face (Outfit, font-display: swap) has actually loaded. buildFrameLayers
-// measures each text line to place its VISUAL CENTER (box.cx), and the editor
+// @font-face (Outfit, font-display: swap) has actually loaded. A template's
+// layout measures each text line to place its VISUAL CENTER, and the editor
 // centers left/right-anchored preset text at that center — so a wrong-width
 // measure shifts a line by an amount PROPORTIONAL to its width, i.e. a wider
 // line (the EXIF row) drifts further right than a narrower one (the model row),
 // breaking their shared left edge. The baked preview pins the left edge instead,
 // so it stays correct — which is why the mismatch only shows in the editor.
-// Force the frame fonts to load before measuring (frame-lab awaits
-// document.fonts.ready for the same reason). Memoized: fonts load once.
+// Force the frame fonts to load before measuring. Memoized: fonts load once.
 let _frameFontsReady = null;
 export function ensureFrameFontsLoaded() {
   if (_frameFontsReady) return _frameFontsReady;
@@ -82,43 +80,21 @@ export function cameraLabel(exif, lg, level) {
   return mineFor(brand, exif.camera_model)?.name || names?.brandName || undefined;
 }
 
-// What a document's frame is drawn with, by what layout.needsResources says of it.
-const KINDS = ["logos", "fonts", "stickers", "mockups"];
-
-async function stickerPicture(source, blobs) {
-  const path = source.kind === "blob" ? blobs?.get(source.sha1) : source.path;
-  if (!path) return null;
-  const image = loadSticker(path);
-  return (await decodeWithin(image, "sticker", STICKER_DEADLINE_MS)) ? image : null;
-}
-
-/** How many of the page's fonts are loaded. */
-export function loadedFonts() {
-  const fonts = typeof document !== "undefined" ? document.fonts : null;
-  let count = 0;
-  fonts?.forEach?.((face) => { if (face.status === "loaded") count += 1; });
-  return count;
-}
-
-// A text's fonts, true when one of them was not loaded before: what was measured in
-// another font is to be measured again. Most are there already, and a letter typed is
-// another text: that is no reason to measure everything again.
-async function fontsOf(layer) {
-  const before = loadedFonts();
-  await loadLayerFonts([layer]);
-  return loadedFonts() > before || null;
-}
 
 // A state, and what it was last set to: until a render has it, the two are not the same.
-function useTracked(initial) {
+// `same(next, last)`: what is set is what there is (data read again, unchanged): the one
+// there is is kept, and nothing is rendered for it (R2's N23).
+function useTracked(initial, { same = null } = {}) {
   const [value, setValue] = useState(initial);
   const latest = useRef(value);
   const set = useCallback((next) => {
+    if (same?.(next, latest.current)) return;
     latest.current = next;
     setValue(next);
-  }, []);
+  }, [same]);
   return [value, set, latest];
 }
+const AS_DATA = { same: valueEquals };
 
 /**
  * @param {object} options
@@ -137,7 +113,7 @@ export function useFrameResources({ active, needed = false, item, photoKey = ite
 
   // Start from the browse item, then upgrade to full detail (complete EXIF) —
   // once per asset, not per tool activation.
-  const [exif, setExif, exifRef] = useTracked(exifFromItem(item));
+  const [exif, setExif, exifRef] = useTracked(exifFromItem(item), AS_DATA);
   const detailRef = useRef(null); // the read of the detail, settled either way
   useEffect(() => { setExif(exifFromItem(item)); }, [item, setExif]);
   useEffect(() => {
@@ -162,8 +138,8 @@ export function useFrameResources({ active, needed = false, item, photoKey = ite
   // The watermark profile ({author}) and the user's own templates. Read on
   // every activation (Settings may have changed the name since); the promise
   // lets a template that is put on wait for the first read.
-  const [profile, setProfile, profileRef] = useTracked({});
-  const [userTemplates, setUserTemplates, userTemplatesRef] = useTracked([]);
+  const [profile, setProfile, profileRef] = useTracked({}, AS_DATA);
+  const [userTemplates, setUserTemplates, userTemplatesRef] = useTracked([], AS_DATA);
   const userDataRef = useRef(null);
   function loadUserData() {
     if (!userDataRef.current) {
@@ -253,14 +229,7 @@ export function useFrameResources({ active, needed = false, item, photoKey = ite
   const listenersRef = useRef(new Set());
   const frameRef = useRef(null);
   const frame = useMemo(() => {
-    const load = {
-      logos: (need) => (isPersonalLogoRef(need)
-        ? ensurePersonalLogos([need]).then((images) => images.get(personalLogoKey(need)) ?? null)
-        : loadLogos().then((lg) => prepareLogoNeed(need, lg.svgs))),
-      fonts: fontsOf,
-      stickers: (source) => stickerPicture(source, blobsRef.current),
-      mockups: (id) => loadMockupImage(id),
-    };
+    const load = frameLoaders({ logos: loadLogos, blobs: () => blobsRef.current });
     let came = new Set();
     let telling = null;
     const tell = () => {

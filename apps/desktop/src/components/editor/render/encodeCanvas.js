@@ -23,13 +23,16 @@ import { canvasToBlob, encodeQuality } from "./canvasHelpers";
 // save goes straight to the main-thread encode.
 let workerUnavailable = false;
 // How many canvases were encoded, and how the last one was: "worker" or
-// "main" (the e2e reads it).
+// "main", and as what ("jpeg", "png", "webp"). The e2e reads it.
 let encodes = 0;
 let lastPath = null;
+let lastFormat = null;
 
 export function lastEncode() {
-  return { count: encodes, path: lastPath };
+  return { count: encodes, path: lastPath, format: lastFormat };
 }
+
+const formatOf = (mimeType) => mimeType.replace(/^image\//, "");
 
 // Far longer than an encode takes (a 45 MP JPEG is about a second).
 export const ENCODE_DEADLINE_MS = 15_000;
@@ -43,7 +46,7 @@ function canUseWorker() {
 
 // One worker per encode, ended when it answers: a save is seconds apart from
 // the next, and an idle worker would keep its GPU context alive.
-function encodeInWorker(bitmap, mimeType) {
+function encodeInWorker(bitmap, mimeType, quality) {
   return new Promise((resolve, reject) => {
     let worker;
     try {
@@ -72,7 +75,7 @@ function encodeInWorker(bitmap, mimeType) {
       workerUnavailable = true;
       reject(new Error(event.message || "encode worker failed to start"));
     };
-    worker.postMessage({ bitmap, type: mimeType, quality: encodeQuality(mimeType) }, [bitmap]);
+    worker.postMessage({ bitmap, type: mimeType, quality }, [bitmap]);
   });
 }
 
@@ -97,21 +100,24 @@ function snapshotCanvas(canvas) {
 }
 
 // Resolves to an ArrayBuffer of the encoded file. `canvas` is left as it is:
-// the caller releases it.
-export async function encodeCanvas(canvas, mimeType) {
+// the caller releases it. `quality`: 0..1, the editor's where it is not given
+// (encodeQuality), as toBlob takes it.
+export async function encodeCanvas(canvas, mimeType, quality = encodeQuality(mimeType)) {
   if (canUseWorker()) {
     try {
       const bitmap = await snapshotCanvas(canvas);
-      const buffer = await encodeInWorker(bitmap, mimeType);
+      const buffer = await encodeInWorker(bitmap, mimeType, quality);
       encodes += 1;
       lastPath = "worker";
+      lastFormat = formatOf(mimeType);
       return buffer;
     } catch (error) {
       console.warn("[encodeCanvas] encoding on the main thread instead:", error?.message || error);
     }
   }
-  const blob = await canvasToBlob(canvas, mimeType);
+  const blob = await canvasToBlob(canvas, mimeType, quality);
   encodes += 1;
   lastPath = "main";
+  lastFormat = formatOf(mimeType);
   return blob.arrayBuffer();
 }
