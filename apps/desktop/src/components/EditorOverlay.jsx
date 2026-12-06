@@ -165,8 +165,10 @@ export default function EditorOverlay({
   // What the edit's artboard is laid out with: useLayoutEnv's, below, as it is made of
   // the edit.
   const layoutEnvRef = useRef(null);
-  // A text's width, also while nothing is laid out (useLayoutEnv's measure), set further down.
+  // A text's width, also while nothing is laid out (useLayoutEnv's measure), and how many
+  // times fonts have loaded (its `fonts`), set further down.
   const layoutMeasureRef = useRef(null);
+  const layoutFontsRef = useRef(0);
   const layoutSettleRef = useRef(null); // its settle(), for the saves
   // Unified undo/redo: ONE timeline over the transform state, the layer stack and the
   // depth's softness, so Cmd+Z and every panel Undo button reverse the same last action.
@@ -183,7 +185,7 @@ export default function EditorOverlay({
     commitLayers, commitLayersCoalesced, resetPhotoLayers, flushLayerCommit, nudgeLayers, endNudge,
     applyTemplate, removeFrame, setMockup, command: documentCommand,
     undo: rawHandleUndo, redo: rawHandleRedo,
-  } = useEditDocument(editorView, { envRef: layoutEnvRef, measureRef: layoutMeasureRef });
+  } = useEditDocument(editorView, { envRef: layoutEnvRef, measureRef: layoutMeasureRef, fontsRef: layoutFontsRef });
   const [spacePressed, setSpacePressed] = useState(false);
   const [viewPanning, setViewPanning] = useState(false); // for the cursor, and what waits for its end
   const [tool, setTool] = useState("crop");
@@ -910,6 +912,7 @@ export default function EditorOverlay({
   });
   layoutSettleRef.current = layoutEnv.settle;
   layoutMeasureRef.current = layoutEnv.measure;
+  layoutFontsRef.current = layoutEnv.fonts;
 
   // The Frame tool's templates, their thumbnails on this photo and the camera's logos.
   const frameTool = useFrameTool({

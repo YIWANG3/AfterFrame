@@ -6,6 +6,8 @@
 
 export const CANVAS_MAX_AREA = 16384 * 16384;
 export const CANVAS_MAX_EDGE = 65535;
+/** Chromium's limit, as takeCanvasLimit gives it. */
+export const CANVAS_LIMIT = Object.freeze({ area: CANVAS_MAX_AREA, edge: CANVAS_MAX_EDGE });
 
 // The e2e backdoor's (window.__afterframeTest.setCanvasAreaLimit): the area the next save
 // takes for the limit, so that a spec need not make a photo of 268 million pixels.

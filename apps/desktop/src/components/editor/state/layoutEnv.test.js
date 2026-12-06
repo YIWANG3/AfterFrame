@@ -81,6 +81,19 @@ describe("the measure", () => {
     expect([asked, store.measured]).toEqual([["Canon", "Canon"], 2]);
   });
 
+  // The same function all the while: what is told by it is told again by how many times.
+  it("counts the times fonts have loaded, which nothing else does", () => {
+    const { measure } = dom();
+    const store = createLayoutEnv({ dom: measure });
+    const before = store.env.measure;
+    store.touch();
+    store.envWith({ exif: {} });
+    expect(store.fonts).toBe(0);
+    store.fontsLoaded();
+    store.fontsLoaded();
+    expect([store.fonts, store.env.measure]).toEqual([2, before]);
+  });
+
   it("keeps a width measured in a font that had loaded when others load: another version all the same", () => {
     const { asked, measure } = dom();
     // Leica's font has not loaded: it is measured in another.

@@ -356,6 +356,21 @@ describe("the version", () => {
     expect([env.version, layouts.made.length]).toEqual([version, made]);
   });
 
+  // What is attached to the photo is off the artboard or not by its words' widths, which a
+  // font that loaded changes: the editor is rendered with that (useEditDocument's offBoard,
+  // which Overwrite goes by), whether anything is laid out or not.
+  it("renders with how many times fonts have loaded, also while nothing is laid out", async () => {
+    await show();
+    await later();
+    const before = env.fonts;
+    faces.push({ status: "loaded" });
+    await act(async () => fonts.listeners.forEach((listener) => listener()));
+    expect([env.env, env.fonts]).toEqual([null, before + 1]);
+    // A picture that came is no font.
+    await act(async () => sampling.onChange());
+    expect(env.fonts).toBe(before + 1);
+  });
+
   it("is had without a render while nothing is laid out", async () => {
     await show();
     await later();

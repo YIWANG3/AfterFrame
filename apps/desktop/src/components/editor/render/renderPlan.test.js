@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from "vitest";
 import { createGroup, createTextLayer, validateDoc } from "../../../../shared/editDocument.mjs";
-import { constrainCrop, d4Dims, geometryFromLegacy, makeFrames, rasterize } from "../../../../shared/editGeometry.mjs";
+import { affine, constrainCrop, d4Dims, d4FromLegacy, d4Matrix, geometryFromLegacy, makeFrames, rasterize } from "../../../../shared/editGeometry.mjs";
 import { isOffBoard } from "../doc/boardLayers";
 import { componentFromBuiltin } from "../doc/components";
 import { boardOf, featherOf, mapAttached, patchBoard, patchPhoto, photoOf, setBoardChildren } from "../doc/commands";
@@ -423,6 +423,46 @@ describe("the plan's whole pixels", () => {
     const { size } = smaller(wide, 0.5);
     expect(Math.abs(size.w - 800)).toBeLessThanOrEqual(1);
     expect(Math.abs(size.w - (size.h * wide.plan.size.w) / wide.plan.size.h)).toBeLessThanOrEqual(1);
+  });
+
+  // Past what a canvas draws at the photo's own pixels, the photo is drawn into its place in
+  // one go by its matrix (executors/canvas2d.js): M(S1 → target px) must put every pixel of it
+  // where renderContent and composeArtboard put it otherwise. That is: the photo turned and
+  // mirrored whole (buildTransformedCanvas, by d4Matrix), the cut out of it straightened about
+  // the cut's centre, or without an angle out of its whole pixels (cutRotatedCrop), and the
+  // cut scaled into its place.
+  it("place the photo by its matrix where it is turned, cut, straightened and scaled into its place, smaller or not", () => {
+    const cutOut = ({ x, y, width, height }, angle) => {
+      const [w, h] = [Math.max(1, Math.round(width)), Math.max(1, Math.round(height))];
+      const turn = angle
+        ? affine.mul(affine.translate(w / 2, h / 2), affine.rotateDeg(angle), affine.translate(-(x + width / 2), -(y + height / 2)))
+        : affine.translate(-Math.round(x), -Math.round(y));
+      return { w, h, turn };
+    };
+    let checked = 0;
+    const off = [];
+    for (const entry of Object.values(GROUPS).flatMap((make) => make())) {
+      for (const shrink of [1, 0.37]) {
+        const transition = transitionOf(entry);
+        const image = imageOf(planDocument(entry.doc, transition.layoutOf(entry.doc), EXPORT, { sources: sourcesOf(entry), shrink }));
+        const { quarterTurns, flipX, flipY, freeAngle } = image.source.edit;
+        const { w: W, h: H } = image.s1;
+        const cut = cutOut(image.source.cut, freeAngle);
+        const { place } = image;
+        const expected = affine.mul(
+          affine.translate(place.x, place.y), affine.scale(place.w / cut.w, place.h / cut.h), cut.turn,
+          d4Matrix(d4FromLegacy({ quarterTurns, flipX, flipY }), W, H),
+        );
+        for (const point of [[0, 0], [W, 0], [0, H], [W, H], [W / 3, H / 7]]) {
+          const [ax, ay] = affine.apply(image.source.matrix, point);
+          const [bx, by] = affine.apply(expected, point);
+          if (!(Math.hypot(ax - bx, ay - by) < 1e-6 * Math.max(W, H))) off.push(`${entry.name} at ${shrink}: ${point} to ${ax}, ${ay}, not ${bx}, ${by}`);
+        }
+        checked += 1;
+      }
+    }
+    expect(off).toEqual([]);
+    expect(checked).toBeGreaterThan(300);
   });
 
   it("keep a box out past the photo (an agent's) as it is: its size, not moved, not cut short", () => {

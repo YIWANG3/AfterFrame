@@ -241,23 +241,24 @@ describe("a document with more on it than the photo", () => {
     expect(Math.abs(saved.height - saved.width / 70)).toBeLessThanOrEqual(1);
   });
 
+  // The largest any canvas was, as its sides were set (each made 300 × 150).
+  const largest = () => {
+    const sizes = new Map();
+    let most = 0;
+    for (const [name, key, v] of r.log) {
+      if (key !== "width" && key !== "height") continue;
+      const size = { width: 300, height: 150, ...sizes.get(name), [key]: v };
+      sizes.set(name, size);
+      most = Math.max(most, size.width * size.height);
+    }
+    return most;
+  };
+
   // Not the output alone: a canvas past the limit draws nothing, so the photo would be lost on
   // its way, turned whole or cut at its own pixels (renderContent). There it is drawn into its
   // place in one go, and no canvas the save makes is past the limit.
   it("past what a canvas draws makes no canvas past it, of a photo turned, straightened and cut, smaller or whole", async () => {
     const entry = Object.values(geometryGroups()).flatMap((make) => make()).find(({ name }) => name === "geometry/o1/q1-a7-centre/text");
-    // The largest any canvas was, as its sides were set (each made 300 × 150).
-    const largest = () => {
-      const sizes = new Map();
-      let most = 0;
-      for (const [name, key, v] of r.log) {
-        if (key !== "width" && key !== "height") continue;
-        const size = { width: 300, height: 150, ...sizes.get(name), [key]: v };
-        sizes.set(name, size);
-        most = Math.max(most, size.width * size.height);
-      }
-      return most;
-    };
     const { width: w, height: h } = await saveDocument(entry.doc, envOf(entry), AS);
     expect(largest()).toBeGreaterThan(w * h); // the photo turned whole, at its own pixels
     for (const limit of [Math.floor(w * h * 0.5), w * h]) {
@@ -277,6 +278,43 @@ describe("a document with more on it than the photo", () => {
     expect(await saveDocument(entry.doc, envOf(entry), OVER)).toMatchObject({ route: "canvas", width: w, height: h, smaller: null });
     expect(api.overwriteOriginal).toHaveBeenCalledTimes(1);
     expect(largest()).toBeLessThanOrEqual(w * h);
+  });
+
+  // Nor the photo blurred behind the margins, which is worked on a copy a blur's reach larger
+  // than the file each way: with little blur, of a file as large as a canvas draws, it would
+  // be past the limit, and the margins black.
+  it("past what a canvas draws makes no canvas past it for the photo blurred behind it, however little the blur", async () => {
+    const entry = layerGroups().board().find(({ name }) => name === "layers/margin-blur-bg");
+    const [board] = entry.doc.artboards;
+    for (const blur of [0, 1, 40]) {
+      const doc = { ...entry.doc, artboards: [{ ...board, fill: { ...board.fill, blur } }] };
+      const { width: w, height: h } = await saveDocument(doc, envOf({ ...entry, doc }), AS);
+      const limit = Math.floor(w * h * 0.5);
+      r.log.length = 0;
+      setCanvasAreaLimit(limit);
+      const saved = await saveDocument(doc, envOf({ ...entry, doc }), AS);
+      expect(saved.width * saved.height, `blur ${blur}`).toBeLessThanOrEqual(limit);
+      expect(largest(), `blur ${blur}`).toBeLessThanOrEqual(limit);
+      // The photo, blurred as much as it is, under the margins.
+      expect(r.log.some(([, key, value]) => key === "filter" && /brightness\(0\.94\)/.test(value)), `blur ${blur}`).toBe(true);
+    }
+  });
+
+  // Drawn into its place in one go, the photo is graded there, once, as large as it is drawn.
+  it("past what a canvas draws grades the photo drawn into its place, once, at the size it is drawn", async () => {
+    const { width: w, height: h } = await saveDocument(graded.doc, envOf(graded), AS);
+    const sizes = [];
+    const grade = (lut) => lut && (async (canvas) => {
+      sizes.push([canvas.width, canvas.height]);
+      return canvas;
+    });
+    r.log.length = 0;
+    setCanvasAreaLimit(Math.floor(w * h * 0.5));
+    const saved = await saveDocument(graded.doc, envOf(graded, { grade }), AS);
+    expect(saved).toMatchObject({ route: "canvas", smaller: { w: saved.width, h: saved.height } });
+    expect(r.log.filter(([, method, source]) => method === "drawImage" && source === "photo")).toHaveLength(1);
+    // Of no margin: the photo is the file.
+    expect(sizes).toEqual([[saved.width, saved.height]]);
   });
 
   it("past what a canvas draws is not written over the photo, but the photo turned and cut is, whole", async () => {
@@ -547,6 +585,97 @@ describe("a layer behind part of the photo", () => {
     expect(file.at(80, 50)).toEqual([255, 0, 0, 255]);
     await save();
     expect(file.at(80, 50)).toEqual([0, 0, 255, 255]);
+  });
+});
+
+// Past what a canvas draws at the photo's own pixels, the photo is drawn into its place in
+// one go (executors/canvas2d.js) instead of turned, cut and graded first (renderContent). On
+// canvases with real pixels: the file is the same either way, the photo where it was, the
+// same way round, graded, and the margins around it.
+describe("a photo drawn into its place in one go", () => {
+  const S1 = { w: 90, h: 60 };
+  const PAD = { top: 0.1, right: 0.04, bottom: 0.31, left: 0.13 };
+  const CROP = { x: 0.3, y: 0.2, width: 0.5, height: 0.6 };
+  let file = null;
+  let graded = [];
+  // The largest canvas made, as large as it was before it was given back.
+  let largest = 0;
+  class Measured extends SoftCanvas {
+    resize(size) {
+      super.resize(size);
+      largest = Math.max(largest, this.width * this.height);
+    }
+  }
+
+  beforeEach(() => {
+    graded = [];
+    encodeCanvas.mockImplementation(async (canvas) => {
+      file = new SoftCanvas(canvas.width, canvas.height);
+      file.pixels.set(canvas.pixels);
+      return new Uint8Array();
+    });
+    vi.stubGlobal("document", { createElement: () => new Measured() });
+  });
+  afterEach(() => encodeCanvas.mockImplementation(async () => "bytes"));
+
+  // A ramp each way, red across and green down: a pixel moved, mirrored or turned shows.
+  function ramps() {
+    const photo = new SoftCanvas(S1.w, S1.h);
+    for (let i = 0; i < S1.w * S1.h; i += 1) {
+      const [x, y] = [i % S1.w, Math.floor(i / S1.w)];
+      photo.pixels.set([Math.round((x / (S1.w - 1)) * 255), Math.round((y / (S1.h - 1)) * 255), 100, 255], i * 4);
+    }
+    return photo;
+  }
+
+  // The LUT, the colours turned over.
+  const invert = async (canvas) => {
+    graded.push([canvas.width, canvas.height]);
+    const out = new SoftCanvas(canvas.width, canvas.height);
+    out.pixels.set(canvas.pixels.map((v, i) => (i % 4 === 3 ? v : 255 - v)));
+    return out;
+  };
+
+  // The file, and the largest canvas the save made.
+  async function save({ quarterTurns = 0, flipX = false, flipY = false, freeAngle = 0, lut = null }, limit = null) {
+    const state = {
+      quarterTurns, flipX, flipY, freeAngle, crop: cropOf(CROP), lut, canvas: { pad: PAD, bg: { mode: "solid", color: "#ffffff" } },
+    };
+    const { doc, layout } = edited(S1, { state });
+    const { sid } = photoOf(doc).source;
+    largest = 0;
+    file = null;
+    if (limit) setCanvasAreaLimit(limit);
+    await saveDocument(doc, {
+      layout,
+      sources: { [sid]: { picture: ramps(), pixelPath: "/photos/photo.jpg", version: null } },
+      pictures: { drawLayersToCtx: () => {} },
+      grade: (given) => given && invert,
+    }, AS);
+    return { file, largest };
+  }
+
+  const GEOMETRIES = [
+    { quarterTurns: 1 }, { quarterTurns: 2, flipX: true }, { quarterTurns: 3, flipY: true }, { flipX: true },
+    { quarterTurns: 1, freeAngle: 9 }, { freeAngle: -6, flipY: true }, { quarterTurns: 3, lut: { id: "L", name: "Look", strength: 1 } },
+  ];
+
+  it("is the file the photo turned, cut and graded first makes, however it is turned, mirrored, straightened and graded", async () => {
+    for (const geometry of GEOMETRIES) {
+      const label = JSON.stringify(geometry);
+      const cut = await save(geometry);
+      const cutGrades = graded.splice(0);
+      // As large as the file, smaller than the photo turned whole.
+      const limit = cut.file.width * cut.file.height;
+      expect(cut.largest, label).toBeGreaterThan(limit);
+      const direct = await save(geometry, limit);
+      expect(direct.largest, label).toBeLessThanOrEqual(limit);
+      expect([direct.file.width, direct.file.height], label).toEqual([cut.file.width, cut.file.height]);
+      expect(graded, label).toEqual(cutGrades);
+      // Not a level apart anywhere: the margins, the photo's edges, and every pixel of it.
+      const apart = cut.file.pixels.filter((v, i) => Math.abs(v - direct.file.pixels[i]) > 1).length;
+      expect(apart, label).toBe(0);
+    }
   });
 });
 

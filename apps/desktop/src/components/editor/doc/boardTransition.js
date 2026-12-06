@@ -482,13 +482,15 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
   // Overwrite has nothing of it to write.
   const offBoardByDoc = new WeakMap();
   // `measure`: a text's width, by default the env's; another (the page's, while nothing is
-  // laid out and the env's are none) is told anew.
-  function offBoardOf(doc, measure = env().measure) {
+  // laid out and the env's are none) is told anew. `fonts`: how many times fonts have loaded,
+  // after which the same measure answers otherwise; where nothing is laid out, nothing else
+  // says so.
+  function offBoardOf(doc, measure = env().measure, fonts = null) {
     const layout = layoutOf(doc);
     const known = offBoardByDoc.get(doc);
-    if (known?.measure === measure && known.layout === layout) return known.ids;
+    if (known?.measure === measure && known.fonts === fonts && known.layout === layout) return known.ids;
     const ids = offBoardIds(doc, { ...contextOf(doc, layout), measure });
-    offBoardByDoc.set(doc, { measure, layout, ids });
+    offBoardByDoc.set(doc, { measure, fonts, layout, ids });
     return ids;
   }
 

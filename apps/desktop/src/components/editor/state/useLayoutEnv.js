@@ -64,6 +64,8 @@ function sidOf(doc) {
  *   env: what it was laid out with (null when nothing is)
  *   measure: env.measure, also while nothing is laid out: what is put on the artboard is
  *     pinned by the widths it will be laid out with
+ *   fonts: how many times fonts have loaded, after which `measure` answers otherwise.
+ *     Rendered again when it goes up, also while nothing is laid out
  *   measured(): how many widths were asked of the DOM so far
  *   settle({ limit, isWanted }) → Promise<boolean>: until what is laid out is as it will
  *     be (everything it needs come, or failed, and laid out with), true; false when that
@@ -152,6 +154,10 @@ export function useLayoutEnv({
   // Rendered again with it only while something is laid out. Of the parts of this render,
   // so that nothing is laid out with those of the last.
   const env = useSyncExternalStore(store.subscribe, () => (needed ? store.envWith(parts) : null));
+  // And for fonts that loaded while nothing is: what is attached to the photo is off the
+  // artboard or not by its words' widths (useEditDocument's offBoard, which Overwrite is
+  // enabled by).
+  const fonts = useSyncExternalStore(store.subscribe, () => store.fonts);
   if (envRef) envRef.current = env;
   // Nor are they held once nothing is: they have the last photo's pictures.
   useEffect(() => {
@@ -376,6 +382,7 @@ export function useLayoutEnv({
     env,
     version: store.env.version,
     measure: store.env.measure,
+    fonts,
     measured: () => store.measured,
     settle,
     prepare,

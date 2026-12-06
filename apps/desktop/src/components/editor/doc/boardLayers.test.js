@@ -153,6 +153,21 @@ describe("offBoardIds", () => {
     expect(edit.board.offBoardOf(edit.surroundings({}).doc)).toEqual([]);
   });
 
+  // While nothing is laid out there is no env: the page's measure is given, the same function
+  // all the while, and the same layout. Fonts that loaded are told by how many times they have.
+  it("is told again of the same document, the same measure and layout, once fonts have loaded", () => {
+    let wider = 1;
+    const widths = (text, font) => measure(text, font) * wider;
+    const edit = openBoard().attach(ownText({ text: "Mine", x: 1.9, y: 0.5 }));
+    const layout = edit.board.layoutOf(edit.doc);
+    expect(edit.board.offBoardOf(edit.doc, widths, 0)).toEqual(["mine"]);
+    wider = 400;
+    expect(edit.board.offBoardOf(edit.doc, widths, 1)).toEqual([]);
+    expect(edit.board.layoutOf(edit.doc)).toBe(layout);
+    wider = 1;
+    expect(edit.board.offBoardOf(edit.doc, widths, 2)).toEqual(["mine"]);
+  });
+
   it("is not, of what is attached, without a measure of its words: that is drawn", () => {
     const edit = attachedAt(1.9);
     expect(offBoardIds(edit.doc, { ...ctxOf(edit), measure: undefined })).toEqual([]);

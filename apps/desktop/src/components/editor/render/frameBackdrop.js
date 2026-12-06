@@ -9,6 +9,7 @@
 // the export at full resolution look the same.
 
 import { IN_MEMORY, angledLinearGradient, scratchCanvas } from "./canvasHelpers";
+import { CANVAS_LIMIT, fitFactor, fitsCanvas } from "./canvasLimit";
 
 export const PHOTO_BG_MODES = ["palette", "blur"];
 export const DEFAULT_BG_BLUR = 50;
@@ -263,14 +264,25 @@ export function bgBlurPx(bg, short) {
 
 /** Cover W×H with `source` blurred by blurPx. Blurs a small copy and scales
  *  it up, so a big export costs about what the preview does; the copy carries
- *  a margin so the blur never pulls in a transparent edge. */
-export function drawBlurredCover(ctx, source, W, H, blurPx, { brightness = 1, saturate = 1 } = {}) {
+ *  a margin so the blur never pulls in a transparent edge. No canvas it makes is
+ *  past `limit` (canvasLimit.js). */
+export function drawBlurredCover(ctx, source, W, H, blurPx, { brightness = 1, saturate = 1, limit = CANVAS_LIMIT } = {}) {
   if (!source) return;
   const radius = Math.max(0, blurPx);
-  const k = radius > 10 ? 10 / radius : 1;
-  const sw = Math.max(4, Math.round(W * k));
-  const sh = Math.max(4, Math.round(H * k));
+  let k = radius > 10 ? 10 / radius : 1;
+  let sw = Math.max(4, Math.round(W * k));
+  let sh = Math.max(4, Math.round(H * k));
   const m = Math.ceil(radius * k * 3) + 1;
+  // With its margin the copy is larger than W×H: of an output about as large as a canvas
+  // draws (a save drawn smaller to fit) it would be past the limit, draw nothing, and leave
+  // the background black. There it is made smaller; the margin still reaches past the blur.
+  const padded = { w: sw + 2 * m, h: sh + 2 * m };
+  if (!fitsCanvas(padded, limit)) {
+    const f = fitFactor(padded, limit);
+    sw = Math.max(1, Math.floor(padded.w * f) - 2 * m);
+    sh = Math.max(1, Math.floor(padded.h * f) - 2 * m);
+    k = sw / W;
+  }
   const big = scratchCanvas(ctx, sw + 2 * m, sh + 2 * m);
   const bx = big.getContext("2d");
   bx.imageSmoothingQuality = "high";
@@ -358,8 +370,10 @@ export function clipToPhoto(ctx, rect, photoStyle, short) {
  * @param {number} g.short                 the content's short edge, ctx px
  * @param {object} [g.palette]             the photo's colours ({ top, bottom }),
  *   when the caller has them; sampled from `source` otherwise
+ * @param {object} [g.limit]               how large a canvas draws (canvasLimit.js),
+ *   Chromium's by default: the blurred photo is worked on none larger
  */
-export function drawCanvasBackground(ctx, bg, { W, H, source, short, palette }) {
+export function drawCanvasBackground(ctx, bg, { W, H, source, short, palette, limit }) {
   const mode = bg?.mode;
   if (mode === "palette" && (palette || source)) {
     const p = palette || photoPalette(source);
@@ -370,7 +384,7 @@ export function drawCanvasBackground(ctx, bg, { W, H, source, short, palette }) 
   if (mode === "blur" && source) {
     ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, W, H);
-    drawBlurredCover(ctx, source, W, H, bgBlurPx(bg, short), { brightness: 0.94 });
+    drawBlurredCover(ctx, source, W, H, bgBlurPx(bg, short), { brightness: 0.94, limit });
     return;
   }
   ctx.fillStyle = bg?.mode === "gradient" && bg.gradient

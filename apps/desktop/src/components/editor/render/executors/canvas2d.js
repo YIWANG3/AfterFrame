@@ -8,7 +8,7 @@
 import { affine, rotatedBounds } from "../../../../../shared/editGeometry.mjs";
 import { applyDepthOcclusion, buildDepthOcclusion, depthPlacement } from "../depthProjection";
 import { IN_MEMORY, decodeWithin, getSourceDimensions, releaseCanvasImage } from "../canvasHelpers";
-import { CANVAS_MAX_AREA, CANVAS_MAX_EDGE, fitsCanvas } from "../canvasLimit";
+import { CANVAS_LIMIT, fitsCanvas } from "../canvasLimit";
 import { composeArtboard } from "../composeArtboard";
 import { drawablesOf } from "../drawables";
 import { loadLayerFonts } from "../drawLayers";
@@ -29,8 +29,6 @@ function smooth(ctx) {
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
 }
-
-const LIMIT = { area: CANVAS_MAX_AREA, edge: CANVAS_MAX_EDGE };
 
 // Whether every canvas renderContent makes of the photo, at its own pixels, is one a canvas
 // draws (canvasLimit.js): the photo turned or mirrored whole, and the cut.
@@ -90,7 +88,7 @@ async function contentOf(picture, image, { grade, trace, inMemory, attrs, limit 
  * @returns {Promise<{ bytes } | { canvas }>}
  */
 export async function run(plan, res, sink) {
-  const { picture, grade = null, depth = null, pictures, mockupImage, blobs, trace = null, inMemory = false, limit = LIMIT } = res;
+  const { picture, grade = null, depth = null, pictures, mockupImage, blobs, trace = null, inMemory = false, limit = CANVAS_LIMIT } = res;
   const attrs = inMemory ? IN_MEMORY : undefined;
   const image = imageOf(plan);
   // The background, the camera and the photo are drawn at once (composeArtboard): what a
@@ -133,7 +131,7 @@ export async function run(plan, res, sink) {
     composeArtboard(ctx, {
       W: size.w, H: size.h, contentRect, short: image.short, photo: content,
       bg: plan.fill.bg, photoStyle: image.style,
-      mockup: camera ? { asset: camera.asset, spec: camera.spec, image: cameraImage } : null,
+      mockup: camera ? { asset: camera.asset, spec: camera.spec, image: cameraImage } : null, limit,
     });
     releaseCanvasImage(content);
   } else if (!grade && asCut) {

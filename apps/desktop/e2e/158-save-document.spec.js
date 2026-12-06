@@ -46,6 +46,8 @@ const MAGENTA = [255, 0, 255];
 const GREEN = [0, 255, 0];
 const WHITE = [255, 255, 255];
 const LONG = { w: 66000, h: 600 };
+// As long, and a sixth as tall: in a margin, a file of it is small.
+const THIN = { w: 66000, h: 100 };
 const near = (pixel, colour, tolerance = 40) => colour.every((v, c) => Math.abs(pixel[c] - v) <= tolerance);
 // A pixel of a flat photo: its colour, as a JPEG keeps it, and opaque.
 const isBlue = (pixel) => near(pixel, BLUE, 6) && pixel[3] === 255;
@@ -86,6 +88,19 @@ async function writeRamp(file, width, height) {
   }
   await sharp(data, { raw: { width, height, channels: 3 } }).png().toFile(file);
 }
+
+// Longer than a canvas draws (65535 px along an edge), small as a file: red rises from 0
+// at its left end to 255 at its right, green and blue as STRIP has them. Of the photo at `u`
+// across it, from the left: stripAt.
+const STRIP = [90, 200];
+const stripAt = (u) => [255 * u, ...STRIP];
+async function writeStrip(file, { w, h }) {
+  const row = Buffer.alloc(w * 3);
+  for (let x = 0; x < w; x++) row.set([Math.round((255 * x) / (w - 1)), ...STRIP], x * 3);
+  await sharp(row, { raw: { width: w, height: 1, channels: 3 } }).resize(w, h, { kernel: "nearest", fit: "fill" }).png().toFile(file);
+}
+// A pixel of it, opaque.
+const isStripAt = (pixel, u) => near(pixel, stripAt(u), 4) && pixel[3] === 255;
 
 // A photo taken with a camera (e2e/139's make and model), for a frame's camera name and
 // logo, with colours across it: a background made from it is not one flat colour.
@@ -137,6 +152,7 @@ test.beforeAll(async () => {
   photos.away = path.join(tmp, "away.jpg");
   photos.limit = path.join(tmp, "limit.jpg");
   photos.long = path.join(tmp, "long.png");
+  photos.thin = path.join(tmp, "thin.png");
   photos.ramp = path.join(tmp, "ramp.png");
   photos.recipe = path.join(tmp, "recipe.jpg");
   photos.camera = path.join(tmp, "camera.jpg");
@@ -150,8 +166,8 @@ test.beforeAll(async () => {
   await writeFlat(photos.wide, 3000, 2000, BLUE);
   await writeFlat(photos.away, 2000, 3000, BLUE);
   await writeFlat(photos.limit, 3000, 2000, BLUE);
-  // Longer than a canvas draws (65535 px along an edge): small as a file, all one colour.
-  await sharp({ create: { width: LONG.w, height: LONG.h, channels: 3, background: { r: BLUE[0], g: BLUE[1], b: BLUE[2] } } }).png().toFile(photos.long);
+  await writeStrip(photos.long, LONG);
+  await writeStrip(photos.thin, THIN);
   await writeRamp(photos.ramp, 1500, 1000);
   await writeFlat(photos.recipe, 1600, 1000, GREY);
   await writeCameraPhoto(photos.camera, 1600, 1000);
@@ -689,8 +705,11 @@ test("too large for a canvas: Save As is as large as one draws and says how larg
 // past the 65535 a canvas has): the photo cut at its own size first, or turned whole, would be
 // a canvas that draws nothing, and the file the text alone. Drawn smaller, it is drawn from
 // the picture in one go; turned a quarter and cut to what a canvas draws, whole, from it too.
+// Its red, which rises along it, says that each part of it is where it belongs, the right way
+// round; in a margin, the margin is as wide on either side, and the photo blurred behind it
+// (a copy a blur's reach longer than the file) is there too.
 test("a photo longer than a canvas draws: drawn smaller, and turned and cut to fit, the photo is in the file", async () => {
-  test.setTimeout(180_000);
+  test.setTimeout(240_000);
   await open(photos.long, "text");
   // Within the cut below, and clear of the file's middle.
   await addLayers(text("words", { text: "x", fontSize: 8, x: 0.54, y: 0.5, fillColor: "#ff00ff" }));
@@ -699,15 +718,18 @@ test("a photo longer than a canvas draws: drawn smaller, and turned and cut to f
   expect(smaller.width).toBeLessThanOrEqual(65535);
   expect(smaller.width).toBeGreaterThan(65400);
   expect(Math.abs(smaller.height - (smaller.width * LONG.h) / LONG.w), `${smaller.width} × ${smaller.height}`).toBeLessThanOrEqual(1);
-  for (const x of [0.25, 0.5, 0.75]) {
-    const pixel = pixelAt(smaller, Math.round(smaller.width * x), smaller.height >> 1);
-    expect(isBlue(pixel), `the photo at ${x}: ${pixel}`).toBe(true);
+  // Its ends at the file's first and last columns, and what is between in between.
+  for (const x of [0, 0.25, 0.5, 0.75, 1]) {
+    const column = Math.min(smaller.width - 1, Math.round(smaller.width * x));
+    const pixel = pixelAt(smaller, column, smaller.height >> 1);
+    expect(isStripAt(pixel, (column + 0.5) / smaller.width), `the photo at ${x}: ${pixel}`).toBe(true);
   }
   await expect(toast(`Saved at ${smaller.width} × ${smaller.height}`)).toContainText(SAVED_SMALLER);
   await dismissToasts();
 
   // A quarter turn and a tenth of its length: 600 × 6600, which a canvas draws, of a photo
-  // turned whole that it does not.
+  // turned whole that it does not. Turned clockwise, its left end is at the top: the file is
+  // the photo from 0.45 to 0.55 of its length, downwards.
   await layOut((board, photo) => { photo.geometry = { ...photo.geometry, orient: { q: 1, flop: false }, crop: { cx: 0.5, cy: 0.5, w: 1, h: 0.1 } }; });
   expect((await state()).quarterTurns).toBe(1);
   const turned = await saveTo("long-turned.png");
@@ -715,15 +737,56 @@ test("a photo longer than a canvas draws: drawn smaller, and turned and cut to f
   const raw = await readRaw(turned);
   expect([raw.width, raw.height]).toEqual([LONG.h, LONG.w / 10]);
   // (The text is at 0.9 of it, the photo's 0.54 turned.)
-  for (const y of [0.1, 0.5, 0.7]) {
-    const pixel = pixelAt(raw, raw.width >> 1, Math.round(raw.height * y));
-    expect(isBlue(pixel), `the photo at ${y}: ${pixel}`).toBe(true);
+  for (const y of [0, 0.1, 0.5, 0.7]) {
+    const row = Math.round(raw.height * y);
+    const pixel = pixelAt(raw, raw.width >> 1, row);
+    expect(isStripAt(pixel, 0.45 + (0.1 * (row + 0.5)) / raw.height), `the photo at ${y}: ${pixel}`).toBe(true);
   }
   // The text, drawn on it.
   let magenta = 0;
   for (let i = 0; i < raw.data.length; i += 4) if (near([...raw.data.subarray(i, i + 3)], MAGENTA)) magenta += 1;
   expect(magenta).toBeGreaterThan(500);
   await expect(toast("Saved at")).toHaveCount(0);
+  await dismissToasts();
+  await close();
+
+  // In a white margin of a tenth of its height each way: drawn smaller, the photo in one go
+  // into its place. The margins as wide on the left as on the right, and above as below; the
+  // photo's ends at its first and last columns, no white between them and the margins.
+  await open(photos.thin);
+  await layOut((board) => {
+    board.size = { ...board.size, pad: { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 } };
+    board.fill = { kind: "solid", color: "#ffffff" };
+  });
+  const framed = await readRaw(await saveTo("thin-margin.png"));
+  expect(framed.width).toBeLessThanOrEqual(65535);
+  expect(framed.width).toBeGreaterThan(65400);
+  const notWhite = (x, y) => !near(pixelAt(framed, x, y), WHITE, 6);
+  const middleRow = framed.height >> 1;
+  const columns = columnsWhere(framed, (x) => notWhite(x, middleRow));
+  const rows = rowsWhere(framed, (y) => notWhite(columns[columns.length >> 1], y));
+  const [left, right, top, bottom] = [columns[0], framed.width - 1 - columns.at(-1), rows[0], framed.height - 1 - rows.at(-1)];
+  expect(columns.length, "the photo's columns, one run").toBe(columns.at(-1) - columns[0] + 1);
+  expect(Math.abs(left - right), `margins ${left} and ${right} px`).toBeLessThanOrEqual(1);
+  expect(Math.abs(top - bottom), `margins ${top} and ${bottom} px`).toBeLessThanOrEqual(1);
+  expect(left, "a tenth of the photo's 100 px, drawn smaller").toBeGreaterThanOrEqual(9);
+  expect(top).toBeGreaterThanOrEqual(9);
+  const width = columns.length;
+  for (const [column, u] of [[columns[0], 0.5 / width], [columns.at(-1), 1 - 0.5 / width]]) {
+    const pixel = pixelAt(framed, column, middleRow);
+    expect(isStripAt(pixel, u), `the photo's end at ${column}: ${pixel}`).toBe(true);
+  }
+  await expect(toast(`Saved at ${framed.width} × ${framed.height}`)).toContainText(SAVED_SMALLER);
+  await dismissToasts();
+
+  // On the photo blurred, not at all: the photo behind the margins, not black (a copy of the
+  // file and a pixel each way is past what a canvas draws, and draws nothing).
+  await layOut((board) => { board.fill = { kind: "derived", from: "photo", mode: "blur", blur: 0 }; });
+  const blurred = await readRaw(await saveTo("thin-blurred.png"));
+  expect([blurred.width, blurred.height]).toEqual([framed.width, framed.height]);
+  // The background darkened a little (0.94).
+  const behind = [0, 0.5, 1].map((x) => pixelAt(blurred, Math.min(blurred.width - 1, Math.round(blurred.width * x)), 2));
+  for (const pixel of behind) expect(near(pixel.slice(1, 3), STRIP.map((v) => v * 0.94), 12), `the margin: ${pixel}`).toBe(true);
   await dismissToasts();
   await close();
 });

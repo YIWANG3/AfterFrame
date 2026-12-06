@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  averageBlocks, bgBlurPx, bgUsesPhoto, colorDelta, dominantColor, drawCanvasBackground, mixedPalette, paletteFromPixels,
-  photoPalette, photoRadiusPx, photoShadow, textBgRadius, vividHex,
+  averageBlocks, bgBlurPx, bgUsesPhoto, colorDelta, dominantColor, drawBlurredCover, drawCanvasBackground, mixedPalette,
+  paletteFromPixels, photoPalette, photoRadiusPx, photoShadow, textBgRadius, vividHex,
 } from "./frameBackdrop";
+import { CANVAS_LIMIT } from "./canvasLimit";
 import { aspectRatioOf, canvasActive, resolveCanvasPad } from "../imageMath";
 import { recorder } from "./testing/recordingContext";
 
@@ -393,6 +394,49 @@ describe("backgrounds", () => {
   it("blurs by a share of the short edge", () => {
     expect(bgBlurPx({ blur: 100 }, 1000)).toBeCloseTo(80);
     expect(bgBlurPx({ blur: 0 }, 1000)).toBe(0);
+  });
+});
+
+// The copy blurred is a blur's reach larger than the output each way. Of an output a canvas
+// only just draws (a save drawn smaller to fit, saveDocument.js) it would be past the limit,
+// and a canvas past it draws nothing: the background would be black.
+describe("the photo blurred", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // The sizes of the canvases it makes, as they were set (each made 300 × 150).
+  function copiesOf(W, H, blurPx, limit) {
+    const r = recorder();
+    vi.stubGlobal("document", r.document);
+    const ctx = document.createElement("canvas").getContext("2d");
+    drawBlurredCover(ctx, r.picture("photo", 900, 600), W, H, blurPx, limit && { limit });
+    const sizes = new Map();
+    for (const [name, key, v] of r.log) {
+      if (key === "width" || key === "height") sizes.set(name, { width: 300, height: 150, ...sizes.get(name), [key]: v });
+    }
+    sizes.delete("c0");
+    const filter = r.log.find(([, key]) => key === "filter")?.[2] ?? null;
+    return { copies: [...sizes.values()], filter };
+  }
+
+  it("is worked on canvases a canvas draws, along an edge and in all, and the same where they fit", () => {
+    // 65535 px long, at no blur, a little, and a little past where the copy is made smaller:
+    // a pixel or more past the edge with its margin.
+    for (const blur of [0, 0.5, 10.001]) {
+      const { copies } = copiesOf(65535, 120, blur);
+      expect(Math.max(...copies.map(({ width }) => width)), `blur ${blur}`).toBeLessThanOrEqual(CANVAS_LIMIT.edge);
+      expect(copies.at(-1).width, `blur ${blur}`).toBeGreaterThan(65400);
+    }
+    // In all, under a limit of a square of 1000.
+    const limit = { area: 1000 * 1000, edge: CANVAS_LIMIT.edge };
+    for (const blur of [0, 2, 10.5]) {
+      const { copies, filter } = copiesOf(1000, 1000, blur, limit);
+      for (const { width, height } of copies) expect(width * height, `blur ${blur}`).toBeLessThanOrEqual(limit.area);
+      // Blurred by as much of the smaller copy.
+      if (blur) expect(Number(/blur\(([\d.]+)px\)/.exec(filter)[1]), `blur ${blur}`).toBeCloseTo((blur * copies[1].width) / 1000, 9);
+    }
+    // Where they fit, as before: the output and a margin of three times the blur and a pixel.
+    expect(copiesOf(1000, 600, 2).copies).toEqual([{ width: 1014, height: 614 }, { width: 1000, height: 600 }]);
+    expect(copiesOf(1000, 600, 20).copies).toEqual([{ width: 562, height: 362 }, { width: 500, height: 300 }]);
   });
 });
 

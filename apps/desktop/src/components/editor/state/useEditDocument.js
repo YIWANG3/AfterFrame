@@ -25,13 +25,13 @@ const NOTHING_LAID_OUT = Object.freeze({ current: null });
 
 // What is attached to the photo and dragged wholly off the artboard, told by the widths of
 // its texts (boardLayers.offBoardIds): the env's, or while nothing is laid out (none), the
-// page's all the same.
+// page's all the same, as of the fonts that have loaded (fontsRef).
 function offBoardOf(session, { doc, transition }) {
-  return transition.offBoardOf(doc, session.envRef.current?.measure ?? session.measureRef.current ?? undefined);
+  return transition.offBoardOf(doc, session.envRef.current?.measure ?? session.measureRef.current ?? undefined, session.fontsRef.current);
 }
 
-function createSession({ cropViewRef, setCropView }, envRef, measureRef) {
-  const session = { envRef, measureRef, layerCommitTimer: null };
+function createSession({ cropViewRef, setCropView }, envRef, measureRef, fontsRef) {
+  const session = { envRef, measureRef, fontsRef, layerCommitTimer: null };
   const edits = createEditHistory({ get: () => cropViewRef.current, set: setCropView }, { env: () => session.envRef.current });
   return Object.assign(session, {
     edits,
@@ -59,22 +59,26 @@ function createSession({ cropViewRef, setCropView }, envRef, measureRef) {
  *   measureRef: { current }, a text's width (useLayoutEnv's `measure`, there while
  *     nothing is laid out too), set likewise: what is off the artboard is told by it
  *     without an env
+ *   fontsRef: { current }, how many times fonts have loaded (useLayoutEnv's `fonts`), set
+ *     likewise: after each, `measure` answers otherwise
  */
-export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = NOTHING_LAID_OUT } = {}) {
+export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = NOTHING_LAID_OUT, fontsRef = NOTHING_LAID_OUT } = {}) {
   const sessionRef = useRef(null);
-  sessionRef.current ??= createSession(view, envRef, measureRef);
+  sessionRef.current ??= createSession(view, envRef, measureRef, fontsRef);
   const session = sessionRef.current;
   session.envRef = envRef;
   session.measureRef = measureRef;
+  session.fontsRef = fontsRef;
   const { edits, refs } = session;
   // What this render reads the edit with.
   const readWith = envRef.current;
+  const readFonts = fontsRef.current;
   const [edit, setEdit] = useState(edits.live);
   const [history, setHistory] = useState(edits.steps);
   const [historyIndex, setHistoryIndex] = useState(edits.index);
   const [, readAgain] = useReducer((count) => count + 1, 0);
   useLayoutEffect(() => {
-    if (envRef.current !== readWith) readAgain();
+    if (envRef.current !== readWith || fontsRef.current !== readFonts) readAgain();
   });
 
   const rendering = (write) => (...args) => {
