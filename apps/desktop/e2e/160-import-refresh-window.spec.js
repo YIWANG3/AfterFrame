@@ -15,7 +15,7 @@ const { test, expect } = require("@playwright/test");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { launchApp, closeApp, byImagePath, importThroughToolbar, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, importThroughToolbar, galleryCards } = require("./helpers/app");
 const { cloneAssets } = require("./helpers/clone-assets");
 const { writeUniqueJpeg } = require("./helpers/images");
 
@@ -47,6 +47,21 @@ const topCardInView = () => scroller().evaluate((el) => {
     .sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
   return cards[0]?.id || null;
 });
+// How far the grid is from the end of what it has loaded, and how tall that is.
+const distanceFromEnd = () => scroller().evaluate((el) => ({ fromEnd: el.scrollHeight - el.scrollTop - el.clientHeight, height: el.scrollHeight }));
+// The image paths of the cards the grid shows in its first `depth` pixels,
+// scrolled through: it renders only the cards near its viewport.
+const pathsNearTop = (depth) => scroller().evaluate(async (el, until) => {
+  const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const seen = new Set();
+  for (let top = 0; top <= Math.min(el.scrollHeight, until); top += Math.max(100, el.clientHeight / 2)) {
+    el.scrollTop = top;
+    await frame();
+    for (const card of el.querySelectorAll("[data-gallery-item='true']")) seen.add(card.dataset.imagePath);
+  }
+  el.scrollTop = 0;
+  return [...seen];
+}, depth);
 const inView = (assetId) => scroller().evaluate((el, id) => {
   const card = el.querySelector(`[data-asset-id='${id}']`);
   if (!card) return false;
@@ -121,8 +136,11 @@ test("a grid scrolled far down follows an import with whole rows only around the
   for (const page of pages) expect(page.ran, `grid answers ran, ms: ${pages.map((entry) => entry.ran).join(", ")}`).toBeLessThan(BULK * ROW_DELAY_MS / 2);
   expect(Math.max(...details), `detail, ms: ${details.join(", ")}`).toBeLessThan(BULK * ROW_DELAY_MS / 2);
 
-  // And it stayed where it was: the photos came in at the top, far above.
-  expect(await inView(anchor), "the card at the top of the view is still in view").toBe(true);
+  // And it stayed where it was, at the end of the library. The photos came in
+  // at the top, far above, and pushed it down a row now and then, as they
+  // always did; a jump would be the whole library.
+  const { fromEnd, height } = await distanceFromEnd();
+  expect(fromEnd, `px from the end of ${height}`).toBeLessThan(height / 10);
 
   // The photos imported so far are in the grid already, though they are far
   // outside the cards on screen: asked for whole once the grid saw their ids.
@@ -140,7 +158,10 @@ test("a grid scrolled far down follows an import with whole rows only around the
   await expect(cardOf(imported.asset_id)).toBeVisible({ timeout: 1_000 });
   expect(await running(), "the import still running").toBe(true);
 
-  // When it ends, every photo it brought in.
+  // When it ends, every photo it brought in, at the top of the grid.
   await expect.poll(running, { timeout: 90_000, intervals: [500] }).toBe(false);
-  for (const file of files) await expect(w().locator(`[data-gallery-item='true']${byImagePath(file)}`)).toBeVisible({ timeout: 15_000 });
+  await expect.poll(async () => {
+    const shown = new Set(await pathsNearTop(8_000));
+    return files.filter((file) => !shown.has(file)).map((file) => path.basename(file));
+  }, { timeout: 20_000, intervals: [1_000] }).toEqual([]);
 });
