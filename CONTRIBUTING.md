@@ -72,6 +72,13 @@ words.
 - **Controls that appear on hover** take no clicks while hidden, and
   Playwright checks what is under the point before it moves the mouse. In a
   spec, move the pointer onto such a control before clicking it.
+- **Browsing comes first.** The grid and the Inspector are answered by a
+  resident sidecar process that runs one command at a time, so one slow
+  command makes every click wait. A new sidecar command that can touch a
+  network drive without a short time budget, read files in bulk or call a
+  remote service goes in `BACKGROUND_COMMANDS`
+  (`apps/desktop/electron/sidecar/lanes.js`), which runs it in a second
+  process; anything longer than a command belongs in a job.
 - **Dev restarts.** `npm run dev` hot-reloads the renderer only. Changes in
   `apps/desktop/electron/` (main process) or `services/sidecar/` need the dev
   app restarted.

@@ -6,7 +6,7 @@ const { register, textureInfo } = require("./largeImage");
 const IMAGE = { surface: Buffer.alloc(8), width: 6000, height: 4000, orientation: 6, layout: 1, profile: 0, codedWidth: 6000, codedHeight: 4000 };
 
 // A decoder that answers when told to, and a sharedTexture that keeps count.
-function setup({ allow = async () => true, platform = "darwin", arch = "arm64", loadAddon, send = async () => {} } = {}) {
+function setup({ allow = async () => true, platform = "darwin", arch = "arm64", loadAddon, send = async () => {}, addonPath = "large-image.node" } = {}) {
   const handlers = new Map(), decoding = [], sent = [], released = [];
   let references = 0;
   const addon = {
@@ -21,15 +21,15 @@ function setup({ allow = async () => true, platform = "darwin", arch = "arm64", 
     sendSharedTexture: async (options, token) => { sent.push({ token, texture: options.importedSharedTexture, frame: options.frame }); await send(); },
   };
   const sender = Object.assign(new EventEmitter(), { id: 1, mainFrame: {}, isDestroyed: () => false });
-  register({
+  const { available } = register({
     ipcMain: { handle: (name, fn) => handlers.set(name, fn) }, media: { isAllowedMediaPathLoaded: allow }, sharedTexture,
-    addonPath: "large-image.node", platform, arch, loadAddon: loadAddon || (() => addon),
+    addonPath, platform, arch, loadAddon: loadAddon || (() => addon),
   });
   const event = { sender, senderFrame: sender.mainFrame };
   return {
     open: (token, path = __filename) => handlers.get("app:large-image-open")(event, { token, path }),
     cancel: (token) => handlers.get("app:large-image-cancel")(event, token),
-    handlers, decoding, sent, released, sender, event, references: () => references,
+    handlers, decoding, sent, released, sender, event, available, references: () => references,
   };
 }
 const settled = () => new Promise((resolve) => { setImmediate(resolve); });
@@ -38,7 +38,7 @@ test("a decoded photo is sent to the page that asked, under its token, and then 
   const { open, decoding, sent, released, event, references } = setup();
   const answer = open("a");
   await settled();
-  assert.deepEqual(decoding[0].request, { path: __filename, minPixels: 20_000_000, maxEdge: 16384 });
+  assert.deepEqual(decoding[0].request, { path: __filename, maxEdge: 16384 });
   decoding[0].resolve(IMAGE);
   assert.deepEqual(await answer, { width: 6000, height: 4000, orientation: 6 });
   assert.equal(sent[0].token, "a");
@@ -106,6 +106,15 @@ test("only the page itself may ask, and only with a token and a path", async () 
   assert.equal(await open(event, { token: "", path: __filename }), null);
   assert.equal(await open(event, { token: "a" }), null);
   assert.equal(decoding.length, 0);
+});
+
+test("the page is offered the methods only where the addon is there to load", () => {
+  assert.equal(setup({ addonPath: __filename }).available, true);
+  for (const options of [{ platform: "win32" }, { arch: "x64" }]) {
+    assert.equal(setup({ addonPath: __filename, ...options }).available, false);
+  }
+  // A build that leaves it out.
+  assert.equal(setup({ addonPath: "/nowhere/large-image.node" }).available, false);
 });
 
 test("elsewhere, and without the addon, the answer is null", async () => {

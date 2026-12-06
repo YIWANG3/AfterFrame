@@ -2,11 +2,15 @@ const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, galleryCards } = require("./helpers/app");
 const { clickLightboxControl } = require("./helpers/lightbox");
 
+// The lightbox's <img> path: the preview moves, the original is put back over it
+// when the view stands still. Windows and the Mac builds without the GPU
+// decoder show every photo this way, a Mac whatever the GPU can't draw;
+// e2e/127 is the GPU path, which a Mac with it takes for these photos.
 test.describe("Lightbox progressive zoom", () => {
   let app, window, userDataDir;
 
   test.beforeAll(async () => {
-    ({ app, window, userDataDir } = await launchApp({ testName: "lightbox-zoom" }));
+    ({ app, window, userDataDir } = await launchApp({ testName: "lightbox-zoom", lightboxGpu: false }));
   });
 
   test.afterAll(async () => {

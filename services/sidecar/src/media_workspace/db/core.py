@@ -26,6 +26,11 @@ def connect(db_path: Path) -> sqlite3.Connection:
     connection.execute("PRAGMA busy_timeout=5000")
     connection.execute("PRAGMA journal_mode=WAL")
     connection.execute("PRAGMA foreign_keys=ON")
+    # Sorts and groupings that outgrow the page cache stay in memory instead
+    # of temp files on disk: a grid page wrote about 8 MB of them, and the
+    # folder tree 2 MB, each time it was asked, for no gain in time
+    # (docs/review/2026-12-05-前后台资源争用梳理.md, C1).
+    connection.execute("PRAGMA temp_store=MEMORY")
     return connection
 
 

@@ -12,6 +12,7 @@
     "similar": "Similar Photos"
   },
   "missingView": {
+    "checking": "Checking files on disk…",
     "relinkAll": "Relink All from Folder…",
     "relinkSome_one": "Relink {{count}} from Folder…",
     "relinkSome_other": "Relink {{count}} from Folder…",
@@ -509,7 +510,9 @@
       "generate_text_image": "Generate Text Image",
       "read_orientation": "Read Orientation",
       "people_pets_index": "Analyze People and Pets",
-      "people_pets_cluster": "Build People and Pet Candidates"
+      "people_pets_cluster": "Build People and Pet Candidates",
+      "check_watched_folders": "Check folders",
+      "verify_files": "Check files"
     },
     "jobs": {
       "import": "Import",
@@ -520,7 +523,9 @@
       "people_index": "People & Pet Recognition",
       "colors": "Colour analysis",
       "visual": "Look-alikes",
-      "orientation": "Photo orientation"
+      "orientation": "Photo orientation",
+      "watched_scan": "Synced folder check",
+      "verify": "Verify Files"
     }
   },
   "lightbox": {

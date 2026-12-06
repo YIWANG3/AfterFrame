@@ -72,7 +72,6 @@ from .db import (
     upsert_catalog_root,
     verify_assets,
 )
-from .db.facets import names_facet
 from .db.folders import list_folders, locate_folder
 from .job_runner import (
     run_ai_repaint_job,
@@ -83,7 +82,9 @@ from .job_runner import (
     run_orientation_job,
     run_people_index_job,
     run_preview_job,
+    run_verify_job,
     run_visual_job,
+    run_watched_scan_job,
 )
 from .metadata import extract_image_candidate, iso_mtime
 from .preview_service import PreviewService
@@ -345,6 +346,9 @@ def build_parser() -> argparse.ArgumentParser:
     detail_group = detail.add_mutually_exclusive_group(required=True)
     detail_group.add_argument("--asset-id")
     detail_group.add_argument("--image-path", type=Path)
+    # The app's Inspector: an original off the system disk is answered from
+    # the catalog, and the app asks check-sources about it (db/detail.py).
+    detail.add_argument("--catalog-source", action="store_true")
 
     subparsers.add_parser("list-pending", parents=[common])
 
@@ -521,7 +525,7 @@ def build_parser() -> argparse.ArgumentParser:
     register_roots_parser.add_argument("--path", type=Path, action="append", required=True)
 
     create_job_parser = subparsers.add_parser("create-job", parents=[common])
-    create_job_parser.add_argument("--job-type", choices=["import", "enrichment", "preview", "colors", "orientation", "ai_repaint", "text_image", "annotation", "people_model_download", "people_index", "visual"], required=True)
+    create_job_parser.add_argument("--job-type", choices=["import", "enrichment", "preview", "colors", "orientation", "ai_repaint", "text_image", "annotation", "people_model_download", "people_index", "visual", "watched_scan", "verify"], required=True)
     create_job_parser.add_argument("--payload-json", default="{}")
     create_job_parser.add_argument("--priority", type=int, default=50)
 
@@ -529,7 +533,7 @@ def build_parser() -> argparse.ArgumentParser:
     get_job_parser.add_argument("--job-id", required=True)
 
     latest_job_parser = subparsers.add_parser("latest-job", parents=[common])
-    latest_job_parser.add_argument("--job-type", choices=["import", "enrichment", "preview", "colors", "orientation", "ai_repaint", "text_image", "annotation", "people_model_download", "people_index", "visual"])
+    latest_job_parser.add_argument("--job-type", choices=["import", "enrichment", "preview", "colors", "orientation", "ai_repaint", "text_image", "annotation", "people_model_download", "people_index", "visual", "watched_scan", "verify"])
 
     cancel_job_parser = subparsers.add_parser("cancel-job", parents=[common])
     cancel_job_parser.add_argument("--job-id", required=True)
@@ -628,6 +632,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     run_orientation_job_parser = subparsers.add_parser("run-orientation-job", parents=[common])
     run_orientation_job_parser.add_argument("--job-id", required=True)
+
+    run_watched_scan_job_parser = subparsers.add_parser("run-watched-scan-job", parents=[common])
+    run_watched_scan_job_parser.add_argument("--job-id", required=True)
+    run_verify_job_parser = subparsers.add_parser("run-verify-job", parents=[common])
+    run_verify_job_parser.add_argument("--job-id", required=True)
     subparsers.add_parser("orientation-status", parents=[common])
 
     run_colors_job_parser = subparsers.add_parser("run-colors-job", parents=[common])
@@ -1607,6 +1616,15 @@ def _cmd_run_preview_job(args, connection, catalog, parser):
 
 def _cmd_run_orientation_job(args, connection, catalog, parser):
     print(json.dumps(run_orientation_job(connection, catalog.root, args.job_id), indent=2))
+
+
+def _cmd_run_watched_scan_job(args, connection, catalog, parser):
+    print(json.dumps(run_watched_scan_job(connection, args.job_id)))
+    return 0
+
+
+def _cmd_run_verify_job(args, connection, catalog, parser):
+    print(json.dumps(run_verify_job(connection, catalog.root, args.job_id)))
     return 0
 
 
@@ -1865,19 +1883,6 @@ def _browse_row_payload(row, catalog) -> dict:
     }
 
 
-def _asks_for_missing(status, filters, base) -> bool:
-    """Whether a view's membership is the missing flag: the "missing" status,
-    the missing facet (an any_of group's too), in the view or in the smart
-    collection rules it sits in."""
-    if status == "missing" or names_facet(filters, "missing"):
-        return True
-    while isinstance(base, dict):
-        if base.get("status") == "missing" or names_facet(base.get("filters"), "missing"):
-            return True
-        base = base.get("base")
-    return False
-
-
 def _cmd_browse_images(args, connection, catalog, parser):
     facet_filters = json.loads(args.filters) if args.filters else None
     base = json.loads(args.base) if args.base else None
@@ -1886,12 +1891,11 @@ def _cmd_browse_images(args, connection, catalog, parser):
     # _browse_row_payload). Missing badges still appear just by scrolling: the
     # grid asks check-sources about the cards in view, also read-only —
     # reconciling assets.exists_on_disk is left to the verify-assets sweep.
-    # The one exception is a view that asks for missing originals, whose
-    # membership IS the flag: its first page sweeps the library first, so
-    # opening or refreshing it shows what is missing now (files put back drop
-    # out, new ones come in).
-    if not args.offset and _asks_for_missing(args.status, facet_filters, base):
-        verify_assets(connection, catalog_root=catalog.root)
+    # That holds for a view of missing originals too, whose membership is the
+    # flag: the app sweeps in the background when one is opened or refreshed
+    # and browses again if anything changed, and an agent's search sweeps
+    # before it browses. Sweeping here held up every click behind a stat of
+    # the whole library (docs/review/2026-12-05-前后台资源争用梳理.md, B8).
     for row in list_image_assets(connection, status=args.status, limit=args.limit, offset=args.offset, search=args.search, sort=args.sort, filters=facet_filters, base=base, similar_to=args.similar_to):
         payload.append(_browse_row_payload(row, catalog))
     print(json.dumps(payload, indent=2))
@@ -1995,10 +1999,12 @@ def _cmd_browse_map_points(args, connection, catalog, parser):
 
 def _cmd_asset_detail(args, connection, catalog, parser):
     if args.image_path:
-        payload = asset_detail(connection, catalog.root, image_path=str(args.image_path.resolve()))
+        payload = asset_detail(
+            connection, catalog.root, image_path=str(args.image_path.resolve()), live_source=not args.catalog_source,
+        )
         identifier = str(args.image_path)
     else:
-        payload = asset_detail(connection, catalog.root, asset_id=args.asset_id)
+        payload = asset_detail(connection, catalog.root, asset_id=args.asset_id, live_source=not args.catalog_source)
         identifier = args.asset_id
     if payload is None:
         raise SystemExit(f"unknown export asset: {identifier}")
@@ -2374,9 +2380,8 @@ def _cmd_set_asset_flag(args, connection, catalog, parser):
 def _cmd_browse_collection(args, connection, catalog, parser):
     payload = []
     filters = json.loads(args.filters) if args.filters else None
-    # The missing originals of a collection: checked first, as in browse-images.
-    if not args.offset and _asks_for_missing(None, filters, None):
-        verify_assets(connection, catalog_root=catalog.root)
+    # The stored flags, as in browse-images: a view of a collection's missing
+    # originals is swept by its caller.
     rows = browse_collection(
         connection, args.collection_id, limit=args.limit, offset=args.offset,
         search=args.search, filters=filters, sort=args.sort,
@@ -2440,6 +2445,8 @@ COMMAND_HANDLERS = {
     "run-preview-job": _cmd_run_preview_job,
     "run-colors-job": _cmd_run_colors_job,
     "run-orientation-job": _cmd_run_orientation_job,
+    "run-watched-scan-job": _cmd_run_watched_scan_job,
+    "run-verify-job": _cmd_run_verify_job,
     "orientation-status": _cmd_orientation_status,
     "color-status": _cmd_color_status,
     "run-people-index-job": _cmd_run_people_index_job,

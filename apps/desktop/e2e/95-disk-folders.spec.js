@@ -52,8 +52,12 @@ test.describe("folders on disk", () => {
     await writeUniqueJpeg(path.join(year, "Tokyo", "Folders_b.jpg"));
     await writeUniqueJpeg(path.join(year, "Kyoto", "Folders_c.jpg"));
     await writeUniqueJpeg(path.join(year, "Folders_d.jpg"));
-    ctx = await launchApp({ testName: "disk-folders" });
-    await expect(galleryCards(w()).first()).toBeVisible({ timeout: 15_000 });
+    // An empty catalog: the tree is these photos' alone. The seeded fixtures
+    // are in the checkout, and in one under /private (a /private/tmp
+    // worktree) they share /private with os.tmpdir(): the tree would start at
+    // one closed "private" row there, not at 2026.
+    ctx = await launchApp({ testName: "disk-folders", catalogFixture: "empty" });
+    await expect(w().getByText("No indexed assets yet")).toBeVisible({ timeout: 15_000 });
     await importThroughToolbar(ctx.app, w(), [path.join(root, "Photos")]);
     await expect.poll(async () => (await rows()).length, { timeout: 90_000 }).toBe(4);
     await importDone();

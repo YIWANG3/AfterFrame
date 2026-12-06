@@ -1,17 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { isLargeJpeg } from "../../../shared/largeImages.mjs";
+import { drawableOnGpu } from "../../../shared/largeImages.mjs";
 import { ORIENTATIONS, reductionFor } from "./gpuPainter";
 
 describe("which photos are drawn on the GPU", () => {
-  it("JPEGs of 20 MP and up that fit a texture", () => {
-    expect(isLargeJpeg("/a/b.jpg", 6000, 4000)).toBe(true);
-    expect(isLargeJpeg("/a/B.JPEG", 4000, 6000)).toBe(true);
-    expect(isLargeJpeg("/a/b.jpg", 5000, 3999)).toBe(false);
-    expect(isLargeJpeg("/a/b.jpg", 16385, 4000)).toBe(false);
-    expect(isLargeJpeg("/a/b.png", 6000, 4000)).toBe(false);
-    expect(isLargeJpeg("/a/b.heic", 6000, 4000)).toBe(false);
-    expect(isLargeJpeg(null, 6000, 4000)).toBe(false);
-    expect(isLargeJpeg("/a/b.jpg", NaN, NaN)).toBe(false);
+  it("every still picture ImageIO reads, of any size, that fits a texture", () => {
+    expect(drawableOnGpu("/a/b.jpg", 6000, 4000)).toBe(true);
+    expect(drawableOnGpu("/a/B.JPEG", 4000, 6000)).toBe(true);
+    expect(drawableOnGpu("/a/b.jpg", 1200, 800)).toBe(true);
+    for (const name of ["b.heic", "b.HIF", "b.png", "b.tif", "b.tiff", "b.webp", "b.avif", "b.bmp"]) {
+      expect(drawableOnGpu(`/a/${name}`, 6000, 4000), name).toBe(true);
+    }
+    // The decoder finds out what the catalog doesn't know.
+    expect(drawableOnGpu("/a/b.jpg")).toBe(true);
+    expect(drawableOnGpu("/a/b.jpg", NaN, NaN)).toBe(true);
+    expect(drawableOnGpu("/a/b.jpg", 16385, 4000)).toBe(false);
+  });
+
+  it("not an animation, a Photoshop file, a RAW or a video", () => {
+    for (const name of ["b.gif", "b.psd", "b.cr3", "b.arw", "b.dng", "b.mov", "b.mp4", "b"]) {
+      expect(drawableOnGpu(`/a/${name}`, 6000, 4000), name).toBe(false);
+    }
+    expect(drawableOnGpu(null, 6000, 4000)).toBe(false);
   });
 });
 

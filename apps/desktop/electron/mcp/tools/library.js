@@ -2,7 +2,7 @@
 // Shape and ctx: see tools/index.js.
 
 const fs = require("node:fs");
-const { compactAsset, smartRulesFrom, withLiveSources } = require("./shared");
+const { compactAsset, smartRulesFrom, sweepIfAskingForMissing, withLiveSources } = require("./shared");
 
 const IMPORT_WAIT_MS = 25000;
 
@@ -112,6 +112,7 @@ module.exports = (ctx) => {
           const smart = (await commands.listCollections()).find((c) => c.collection_id === String(args.collection_id) && c.kind === "smart");
           if (smart && !smart.rules) throw new Error("This smart collection's rules cannot be read by this version of AfterFrame.");
           const page = { limit: args.limit || 24, offset: args.offset || 0 };
+          if (smart) await sweepIfAskingForMissing(commands, smart.rules);
           const rows = await withLiveSources(commands, smart
             ? await commands.browseImages({ status: "all", base: smart.rules, ...page })
             : await commands.browseCollection(String(args.collection_id), { ...page, includeDescendants: args.include_descendants === true }));

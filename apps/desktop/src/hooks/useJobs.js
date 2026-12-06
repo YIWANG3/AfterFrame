@@ -36,6 +36,8 @@ export default function useJobs(bridgeRef) {
       else if (meta.jobType === "colors") final = await api.getColorsStatus();
       else if (meta.jobType === "visual") final = await api.getVisualStatus();
       else if (meta.jobType === "orientation") final = await api.getOrientationStatus();
+      else if (meta.jobType === "watched_scan") final = await api.getWatchedScanStatus();
+      else if (meta.jobType === "verify") final = await api.getVerifyStatus();
     } catch { /* sidecar hiccup — still emit the finish event below */ }
     const cancelled = final?.status === "cancelled";
 
@@ -69,6 +71,11 @@ export default function useJobs(bridgeRef) {
       if (!cancelled) bridge.colorsReady?.();
     } else if (meta.jobType === "visual") {
       if (!cancelled) bridge.visualReady?.();
+    } else if (meta.jobType === "verify") {
+      // Missing badges and the Missing view follow what it found: a full
+      // refresh, as the toolbar's, so the cards in view ask about their
+      // originals again too (a drive that isn't connected, say).
+      if (!cancelled) await bridge.refreshAll();
     } else if (meta.jobType === "orientation") {
       // The shapes reach the grid: the orientation filter and the layouts.
       if (!cancelled) await bridge.refreshAll({ preserveView: true });

@@ -15,10 +15,35 @@ const path = require("node:path");
 const { launchApp, closeApp, byImagePath, importThroughToolbar, galleryCards } = require("./helpers/app");
 const { writeUniqueJpeg } = require("./helpers/images");
 
+// A backslash starts a CSS escape: a Windows path has its own doubled, as
+// byImagePath() does.
+const css = (value) => value.replace(/[\\"]/g, "\\$&");
+
 function harness(ctx) {
   const w = () => ctx.window;
   const h = {
     card: (filePath) => w().locator(`[data-gallery-item='true']${byImagePath(filePath)}`),
+    // The folder's row in the sidebar's Folders, the folders above it opened
+    // first if it is under them, as a person would. The tree starts where the
+    // library's folders part (db/folders.py list_folders). On CI the seeded
+    // photos are in the checkout under /Users and this test's in os.tmpdir()
+    // under /private/var, so "Photos" is a top folder. In a checkout under
+    // /private (a worktree in /private/tmp) the two meet at /private, and the
+    // tree is one closed "private" with "Photos" far below it.
+    async diskFolder(dir) {
+      const row = w().locator(`[data-disk-folder="${css(dir)}"]`);
+      await expect(async () => {
+        if (await row.count()) return;
+        const closed = await w().locator("[data-disk-folder-toggle][aria-expanded='false']")
+          .evaluateAll((toggles) => toggles.map((toggle) => toggle.getAttribute("data-disk-folder-toggle")));
+        const above = closed.find((folder) => dir.startsWith(path.join(folder, path.sep)));
+        // Clicked as an event, as in 95-disk-folders: the dev build's Design
+        // System button can sit over a chevron.
+        if (above) await w().locator(`[data-disk-folder-toggle="${css(above)}"]`).dispatchEvent("click");
+        throw new Error(`no row in Folders for ${dir} yet`);
+      }).toPass({ timeout: 30_000 });
+      return row;
+    },
     inspectorTitle: () => w().getByTestId("inspector-asset-title"),
     inspectorRating: () => w().getByTestId("inspector-rating"),
     // The library's photos under this test's folder.
@@ -107,7 +132,7 @@ test.describe("a photo copied to another folder, then deleted, on Sync", () => {
     expect((await h.rows()).length).toBe(2); // a copy is a photo of its own while the original is there
     fs.rmSync(original);
 
-    const folder = ctx.window.locator(`[data-disk-folder="${photos.replace(/[\\"]/g, "\\$&")}"]`);
+    const folder = await h.diskFolder(photos);
     await folder.scrollIntoViewIfNeeded();
     await folder.click({ button: "right" });
     await ctx.window.getByTestId("sidebar-disk-folder-menu").locator("[data-menu-item='sync']").click();

@@ -88,3 +88,62 @@ test("a repaint keeps the copy it reads, and its result goes beside the original
   assert.deepEqual(pinned, [copy]);
   assert.equal(path.dirname(created[0].output_path), path.dirname(original));
 });
+
+test("the watched-folder catch-up runs as a job of its own, listed below the user's work, one at a time", async () => {
+  const created = [];
+  const launched = [];
+  let latest = null;
+  const tasks = starters({
+    commands: {
+      latestJob: async () => latest,
+      createJob: async (type, payload, options) => {
+        created.push([type, payload, options]);
+        return { job_id: "w1", job_type: type, status: "queued", payload };
+      },
+    },
+    launchSidecarJob: (argv) => launched.push(argv),
+  });
+
+  const started = await tasks.startWatchedScanTask(["/Volumes/NAS/Exports", "/Volumes/NAS/Exports", "/Users/me/Phone"]);
+  assert.deepEqual(created, [["watched_scan", { dirs: ["/Volumes/NAS/Exports", "/Users/me/Phone"] }, { priority: 0 }]]);
+  // The folders go on the job row; the runner reads them from there.
+  assert.deepEqual(launched, [["run-watched-scan-job", "--job-id", "w1"]]);
+  assert.deepEqual([started.jobId, started.running], ["w1", true]);
+
+  // One still going (from before the app was last quit, say) is the one to follow.
+  latest = { job_id: "w0", job_type: "watched_scan", status: "running", payload: { dirs: ["/Volumes/NAS/Exports"] } };
+  const following = await tasks.startWatchedScanTask(["/Volumes/NAS/Exports"]);
+  assert.deepEqual([following.jobId, following.running, created.length, launched.length], ["w0", true, 1, 1]);
+
+  // No watched folders: nothing to start.
+  latest = null;
+  const none = await tasks.startWatchedScanTask([]);
+  assert.deepEqual([none.jobId, none.running, created.length], [null, false, 1]);
+});
+
+test("Verify Files runs as a job of its own, the user's, one at a time", async () => {
+  const created = [];
+  const launched = [];
+  let latest = null;
+  const tasks = starters({
+    commands: {
+      latestJob: async () => latest,
+      createJob: async (type, payload, options) => {
+        created.push([type, payload, options]);
+        return { job_id: "v1", job_type: type, status: "queued", payload };
+      },
+    },
+    launchSidecarJob: (argv) => launched.push(argv),
+  });
+  const started = await tasks.startVerifyTask();
+  assert.deepEqual(created, [["verify", { scope: "all" }, { priority: 1 }]]);
+  assert.deepEqual(launched, [["run-verify-job", "--job-id", "v1"]]);
+  assert.deepEqual([started.jobId, started.running], ["v1", true]);
+  // An unknown scope is the whole library.
+  await tasks.startVerifyTask({ scope: "everything" });
+  assert.deepEqual(created[1][1], { scope: "all" });
+
+  latest = { job_id: "v0", job_type: "verify", status: "running", payload: { scope: "all" } };
+  const following = await tasks.startVerifyTask({ scope: "raw" });
+  assert.deepEqual([following.jobId, created.length, launched.length], ["v0", 2, 2]);
+});

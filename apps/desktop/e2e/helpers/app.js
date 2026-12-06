@@ -82,12 +82,18 @@ const SEEDED_PEOPLE_CATALOG = path.resolve(__dirname, "..", "fixtures", "people-
  * @param {object} opts
  * @param {string} [opts.testName] - used to prefix the temp dir for debugging
  * @param {boolean} [opts.withCatalog=true] - load the seeded e2e catalog
- *   (10 gradient images). Set false for tests that want a blank-state app.
+ *   (10 gradient images). False opens what the app would open by itself: the
+ *   shell's MEDIA_WORKSPACE_CATALOG if it sets one, else on a fresh userData
+ *   dev's scratch catalog in the repository's data/, shared and not thrown
+ *   away. For an empty library use catalogFixture: "empty".
  * @param {boolean} [opts.noCatalog=false] - a packaged first run: no seeded
  *   catalog and AFTERFRAME_NO_DEFAULT_CATALOG set, so the app shows the
  *   no-catalog welcome state instead of creating dev's scratch catalog.
- * @param {"default"|"people"} [opts.catalogFixture="default"] - which seeded
- *   catalog to copy in; "people" loads people-catalog.afcatalog.
+ * @param {"default"|"people"|"empty"} [opts.catalogFixture="default"] - which
+ *   seeded catalog to copy in; "people" loads people-catalog.afcatalog.
+ *   "empty" is a new catalog with no photos, as New Catalog makes one, for a
+ *   spec whose result depends on everything in the library: the seeded ones'
+ *   photos are in the checkout, wherever that is (e2e/95's folder tree).
  * @param {(catalogDir: string) => void} [opts.prepareCatalog] - runs against
  *   the private working copy before Electron starts — for specs that need the
  *   fixture in a specific state (e.g. HD previews stripped so lazy generation
@@ -181,7 +187,7 @@ const E2E_WINDOW = (() => {
   return [Number(match[1]), Number(match[2])];
 })();
 
-async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = false, catalogFixture = "default", prepareCatalog, reuseUserDataDir, keepCatalog = false, peopleModel = "none", petModel = "none", env: extraEnv = {}, layersPanel = DEFAULT_LAYERS_PANEL } = {}) {
+async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = false, catalogFixture = "default", prepareCatalog, reuseUserDataDir, keepCatalog = false, peopleModel = "none", petModel = "none", lightboxGpu = true, env: extraEnv = {}, layersPanel = DEFAULT_LAYERS_PANEL } = {}) {
   if (layersPanel !== null && !LAYERS_PANEL_STATES.includes(layersPanel)) {
     throw new Error(`launchApp: layersPanel is "open", "collapsed" or null, not ${JSON.stringify(layersPanel)}`);
   }
@@ -218,6 +224,11 @@ async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = fal
   // no-catalog welcome state, which dev's scratch catalog would otherwise hide.
   if (noCatalog) env.AFTERFRAME_NO_DEFAULT_CATALOG = "1";
 
+  // false: the lightbox as a build without the GPU decoder shows photos (Intel,
+  // macOS 12, Windows, and a Mac's fallback): the original is an <img>. On by
+  // default, so a spec sees what the user sees; e2e/127 is the GPU path's.
+  if (!lightboxGpu) env.AFTERFRAME_LARGE_IMAGE_ADDON = "none";
+
   // The bundled face model, independent of whether this checkout fetched it:
   // "none" (default) = a build without it, "stub" = an empty package that
   // satisfies the UI but can't run a scan, "real" = native/ as fetched.
@@ -242,14 +253,22 @@ async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = fal
   // contaminate the version-controlled fixture between runs.
   let workCatalog = null;
   if (withCatalog && !noCatalog) {
-    const seeded = catalogFixture === "people" ? SEEDED_PEOPLE_CATALOG : SEEDED_CATALOG;
-    workCatalog = path.join(userDataDir, path.basename(seeded));
+    const seeded = { default: SEEDED_CATALOG, people: SEEDED_PEOPLE_CATALOG, empty: null }[catalogFixture];
+    if (seeded === undefined) {
+      throw new Error(`launchApp: catalogFixture is "default", "people" or "empty", not ${JSON.stringify(catalogFixture)}`);
+    }
+    workCatalog = path.join(userDataDir, seeded ? path.basename(seeded) : "empty.afcatalog");
     // keepCatalog: a relaunch that must see what the previous run wrote to the
     // catalog (with reuseUserDataDir). Without it every launch starts from the
     // seeded fixture again.
     if (!(keepCatalog && fs.existsSync(workCatalog))) {
-      fs.cpSync(seeded, workCatalog, { recursive: true });
-      relocateFixturePaths(workCatalog);
+      if (seeded) {
+        fs.cpSync(seeded, workCatalog, { recursive: true });
+        relocateFixturePaths(workCatalog);
+      } else {
+        // What New Catalog makes: an empty folder the sidecar fills on first use.
+        fs.mkdirSync(workCatalog, { recursive: true });
+      }
       prepareCatalog?.(workCatalog);
     }
     env.MEDIA_WORKSPACE_CATALOG = workCatalog;

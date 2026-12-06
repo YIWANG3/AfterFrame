@@ -8,7 +8,8 @@ import useCollections from "./useCollections";
 import useAssetMutations from "./useAssetMutations";
 import useImportPipeline from "./useImportPipeline";
 import { usePref } from "./usePref";
-import { createSourcePresence } from "./sourcePresence";
+import { askDetailSource, createSourcePresence, detailWithSeenSource } from "./sourcePresence";
+import { createRefreshGate } from "./refreshGate";
 import { adoptLegacyPref, bool, intIn, oneOf, readPref, writePref } from "../utils/prefs";
 import { isEmptyValue,
   DEFAULT_SCOPE, LIBRARY_SORTS, appendPage, folderBase, chooseSelectionAfterReload, detailIsStale, editScopeFromRules, filterItemsByQuery, facetScopeOf, hasRefinement, isNarrowedScope, rulesDirty,
@@ -332,8 +333,17 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
       })
       .catch(() => {});
   }, []);
+  // Not on a change of the counts while an import runs: they change every few
+  // seconds then, and on a large library the options take a third of a second
+  // each time (docs/review/2026-12-05-前后台资源争用梳理.md, B6). They are asked
+  // when it ends (refreshAll), and whenever the view changes.
+  const facetViewRef = useRef(null);
+  const importing = useEffectEvent(() => Boolean(importTask?.running));
   useEffect(() => {
     if (!browserReady) return;
+    const sameView = facetViewRef.current === scopeKey;
+    facetViewRef.current = scopeKey;
+    if (sameView && importing()) return;
     loadFacetValues();
   }, [browserReady, summary?.browse_assets, summary?.image_assets, scopeKey, loadFacetValues]);
 
@@ -342,13 +352,24 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
   // without competing with navigation: the result is applied only if that
   // photo is still the one shown, and a loadDetail issued meanwhile is not
   // outranked, since this never bumps the request counter.
+  //
+  // Here and in loadDetail: a photo whose original is off the system disk
+  // comes without it checked (source_pending, db/detail.py), so a click
+  // doesn't wait on a network share. What the grid last saw of that original
+  // stands in (detailWithSeenSource), and when that is stale it is asked
+  // about now, the Inspector and its card following the answer
+  // (askDetailSource).
   function refreshShownDetail() {
     const assetId = detailRef.current?.asset_id;
     if (!assetId) return;
     void api.getAssetDetailById(assetId)
       .then((payload) => {
         if (!payload) return;
-        setDetail((current) => (current?.asset_id === payload.asset_id ? payload : current));
+        setDetail((current) => (current?.asset_id === payload.asset_id ? detailWithSeenSource(sourcePresenceRef.current, payload) : current));
+        void askDetailSource(sourcePresenceRef.current, payload, api.has("checkSources") ? (options) => api.checkSources(options) : null, () => {
+          setItems((current) => sourcePresenceRef.current.overlay(current));
+          setDetail((current) => (current?.asset_id === payload.asset_id ? detailWithSeenSource(sourcePresenceRef.current, current) : current));
+        });
       })
       .catch(() => {});
   }
@@ -362,7 +383,13 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
     const startedAt = Date.now();
     const payload = await api.getAssetDetailById(assetId);
     if (Date.now() - startedAt > 1000) console.warn(`[detail] ${assetId} took ${Date.now() - startedAt}ms`);
-    if (requestId === detailRequestRef.current) setDetail(payload);
+    if (requestId === detailRequestRef.current) {
+      setDetail(detailWithSeenSource(sourcePresenceRef.current, payload));
+      void askDetailSource(sourcePresenceRef.current, payload, api.has("checkSources") ? (options) => api.checkSources(options) : null, () => {
+        setItems((current) => sourcePresenceRef.current.overlay(current));
+        setDetail((current) => (current?.asset_id === payload.asset_id ? detailWithSeenSource(sourcePresenceRef.current, current) : current));
+      });
+    }
   }
 
   // `scope` is always explicit: the caller says what to browse, this function
@@ -384,6 +411,9 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
       // answer, for the place left, lands last and wins. A refresh of the
       // same place keeps the mark, which reveals rely on.
       if (scopeKeyOf(target) !== loadedScopeRef.current) loadedScopeRef.current = null;
+      // Opening a view of missing originals, or a full refresh of one: check
+      // the disk, in the background (requestMissingSweep below).
+      if (!preserveView && scopeShowsMissingOnly(target)) requestMissingSweep();
     }
     try {
       const nextOffset = append ? browserOffset : 0;
@@ -473,6 +503,38 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
   // Re-browse what the grid shows, keeping scroll and selection. Background
   // callers (jobs, catalog-changed, addToCollection) use this.
   const refreshBrowse = () => loadBrowser({ scope: scopeRef.current, preserveView: true });
+
+  // A view of missing originals: its photos are the ones the catalog flags
+  // missing, and only a sweep of the whole library brings the flags up to
+  // date, tens of seconds on a network share. That sweep ran inside the
+  // view's first page, and every click waited behind it
+  // (docs/review/2026-12-05-前后台资源争用梳理.md, B8). Now the page comes from
+  // the flags at once; opening or refreshing the view sweeps in the
+  // background (verify-assets, the sidecar's background lane), one sweep at
+  // a time, and the view is browsed again when the sweep changed anything:
+  // a file put back leaves it, one deleted since comes in. `missingChecking`
+  // shows on its bar meanwhile.
+  const [missingChecking, setMissingChecking] = useState(false);
+  const sweepMissingRef = useRef(null);
+  sweepMissingRef.current = async () => {
+    setMissingChecking(true);
+    try {
+      const result = await Promise.resolve(api.verifyAssets({})).catch(() => null);
+      const changed = (result?.newly_missing || 0) + (result?.recovered || 0) + (result?.folded || 0) > 0;
+      if (!changed) return;
+      bumpCatalogRevision();
+      void api.getSummary().then((next) => next && setSummary(next)).catch(() => {});
+      loadFacetValues();
+      if (scopeShowsMissingOnly(scopeRef.current)) await loadBrowser({ scope: scopeRef.current, preserveView: true });
+    } finally {
+      setMissingChecking(false);
+    }
+  };
+  const missingSweepRef = useRef(null);
+  if (!missingSweepRef.current) missingSweepRef.current = createRefreshGate({ run: () => sweepMissingRef.current(), intervalMs: 0 });
+  const requestMissingSweep = () => {
+    if (api.has("verifyAssets")) missingSweepRef.current.request();
+  };
 
   // The grid asks whether the originals of the cards in view are there
   // (Gallery, as it scrolls). One request at a time, the latest cards next;
@@ -990,39 +1052,12 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
       } else if (action === "import:previews") {
         await importPipeline.runPreviewGeneration();
       } else if (action === "library:verify") {
-        const result = await api.verifyAssets();
-        if (result) {
-          const { missing = 0, checked = 0, recovered = 0, offline = 0 } = result;
-          // Photos on a drive or share that isn't connected were not checked:
-          // they are neither missing nor present (#518).
-          const notConnected = offline > 0 ? ` ${t("verifyOfflineMsg", { count: offline })}` : "";
-          pushToast?.(
-            missing > 0
-              ? {
-                  title: t("verifyMissing", { count: missing }),
-                  message: t("verifyMissingMsg", { checked }) + notConnected,
-                  ttl: 7000,
-                  tone: "error",
-                  ...(onShowMissing ? { actions: [{ label: t("verifyView"), primary: true, onClick: () => onShowMissing() }] } : {}),
-                }
-              : offline > 0
-                ? {
-                    title: t("verifyOffline", { count: offline }),
-                    message: (recovered
-                      ? t("verifyCheckedRecoveredMsg", { checked, recovered })
-                      : t("verifyCheckedMsg", { checked })) + notConnected,
-                    ttl: 7000,
-                  }
-                : {
-                    title: t("verifyAllPresent"),
-                    message: recovered
-                      ? t("verifyCheckedRecoveredMsg", { checked, recovered })
-                      : t("verifyCheckedMsg", { checked }),
-                    ttl: 4000,
-                  },
-          );
-        }
-        await refreshAll();
+        // A job (tasks.js startVerifyTask): its card shows how far it is,
+        // browsing goes on meanwhile, and its result is told when it ends
+        // (the effect below).
+        if (!api.has("startVerify")) return;
+        const started = await api.startVerify();
+        pokeJobs(started?.jobId ? { jobId: started.jobId, jobType: "verify" } : undefined);
       } else if (action === "view:toggle-theme") {
         // Toggle off whatever is *applied* (handles "system" → explicit flip).
         const applied = document.documentElement.dataset.theme === "light" ? "light" : "dark";
@@ -1035,6 +1070,41 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
     if (!api.has("onMenuAction")) return undefined;
     return api.onMenuAction((action) => menuActionRef.current?.(action));
   }, []);
+
+  // What Verify Files found, once its job is over (the badges and the
+  // Missing view were refreshed by then, useJobs).
+  const showVerifyResult = useEffectEvent((result) => {
+    const { missing = 0, checked = 0, recovered = 0, offline = 0, unchecked = 0 } = result || {};
+    // Photos on a drive or share that isn't connected were not checked:
+    // they are neither missing nor present (#518). Nor are the ones whose
+    // share answered but not in time: not checked, and not "not connected"
+    // either (docs/review/2026-12-05-前后台资源争用梳理.md, A2).
+    const notReached = (offline > 0 ? ` ${t("verifyOfflineMsg", { count: offline })}` : "")
+      + (unchecked > 0 ? ` ${t("verifyUncheckedMsg", { count: unchecked })}` : "");
+    const checkedMsg = recovered ? t("verifyCheckedRecoveredMsg", { checked, recovered }) : t("verifyCheckedMsg", { checked });
+    if (missing > 0) {
+      pushToast?.({
+        title: t("verifyMissing", { count: missing }),
+        message: t("verifyMissingMsg", { checked }) + notReached,
+        ttl: 7000,
+        tone: "error",
+        ...(onShowMissing ? { actions: [{ label: t("verifyView"), primary: true, onClick: () => onShowMissing() }] } : {}),
+      });
+    } else if (offline > 0 || unchecked > 0) {
+      pushToast?.({
+        title: offline > 0 ? t("verifyOffline", { count: offline }) : t("verifyUnchecked", { count: unchecked }),
+        message: checkedMsg + notReached,
+        ttl: 7000,
+      });
+    } else {
+      pushToast?.({ title: t("verifyAllPresent"), message: checkedMsg, ttl: 4000 });
+    }
+  });
+  useEffect(() => {
+    if (lastFinishedJob?.jobType === "verify" && lastFinishedJob.status === "succeeded") {
+      showVerifyResult(lastFinishedJob.result);
+    }
+  }, [lastFinishedJob]);
 
   const activeSmartCollection = scope.smartCollectionId
     ? collections.find((c) => c.collection_id === scope.smartCollectionId) || null
@@ -1083,6 +1153,8 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
     facetScope: facetScopeOf(scope),
     // Only photos whose original is missing: the relink / remove bar's views.
     showsMissingOnly: scopeShowsMissingOnly(scope),
+    // Such a view's check of the disk is running (requestMissingSweep).
+    missingChecking,
     activeSmartCollectionId: scope.smartCollectionId,
     // Filter bar: "Save as smart collection" when there is something to save,
     // "Update" when an open smart collection's conditions were changed.

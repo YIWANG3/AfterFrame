@@ -11,7 +11,7 @@ import { Button, cx, Z } from "../ui";
 import {
   Activity, X, Ban, FolderInput, Images, Sparkles, Wand2, FileSearch, ScanFace, Palette, Pause, Play,
   CheckCircle2, XCircle, CircleSlash, RectangleVertical,
-  Copy,
+  Copy, FileCheck, FolderSync,
 } from "lucide-react";
 
 export const JOB_META = {
@@ -24,6 +24,8 @@ export const JOB_META = {
   colors: { label: "Colour Analysis", icon: Palette },
   visual: { label: "Look-alikes", icon: Copy },
   orientation: { label: "Photo Orientation", icon: RectangleVertical },
+  watched_scan: { label: "Synced folder check", icon: FolderSync },
+  verify: { label: "Verify Files", icon: FileCheck },
 };
 
 // The sidecar names a job's phase in English ("Match with RAW"); its key is

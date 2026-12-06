@@ -106,6 +106,8 @@
   "verifyCheckedRecoveredMsg": "已检查 {{checked}} 个,恢复 {{recovered}} 个。",
   "verifyOffline_other": "{{count}} 张照片未连接",
   "verifyOfflineMsg_other": "其中 {{count}} 张所在的硬盘或网络共享没有连接，没有检查。",
+  "verifyUnchecked_other": "{{count}} 张照片没查到",
+  "verifyUncheckedMsg_other": "其中 {{count}} 张没有及时响应，这次没查到，可以稍后再校验一次。",
   "importMixed": "已导入 {{added}} 个新文件 · {{already}} 个已在库中",
   "importAllExisting": "{{already}} 个已在库中",
   "importMixedMsg_other": "{{count}} 个所选文件已导入过,已跳过。",

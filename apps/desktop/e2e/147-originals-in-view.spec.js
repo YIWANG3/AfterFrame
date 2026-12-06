@@ -9,12 +9,12 @@
 // drive or a NAS share is mounted, and ejects it (macOS only: hdiutil).
 
 const { test, expect } = require("@playwright/test");
-const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { launchApp, closeApp, byImagePath, importThroughToolbar, galleryCards } = require("./helpers/app");
 const { writeUniqueJpeg } = require("./helpers/images");
+const { createDiskImage, attachDiskImage, detachDiskImage } = require("./helpers/disk-image");
 
 function harness(ctx) {
   const w = () => ctx.window;
@@ -106,14 +106,9 @@ test.describe("a photo on a drive that is ejected", () => {
   const h = harness(ctx);
   let root, image, volume, photos;
 
-  const attach = () => {
-    const out = execFileSync("hdiutil", ["attach", image, "-nobrowse"], { encoding: "utf8" });
-    const mount = out.split("\n").map((line) => line.split("\t").pop().trim()).find((field) => field.startsWith("/Volumes/"));
-    if (!mount) throw new Error(`no mount point in: ${out}`);
-    return mount;
-  };
-  const detach = () => {
-    if (volume && fs.existsSync(volume)) execFileSync("hdiutil", ["detach", volume, "-force"], { stdio: "ignore" });
+  const attach = () => attachDiskImage(image);
+  const detach = async () => {
+    if (volume) await detachDiskImage(image, volume);
   };
 
   test.beforeAll(async () => {
@@ -121,7 +116,7 @@ test.describe("a photo on a drive that is ejected", () => {
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-ejected-")));
     image = path.join(root, "drive.dmg");
     const name = `AFE2E${process.pid}${Date.now().toString(36)}`;
-    execFileSync("hdiutil", ["create", "-size", "16m", "-fs", "HFS+", "-volname", name, image], { stdio: "ignore" });
+    createDiskImage(image, { sizeMb: 16, volumeName: name });
     volume = attach();
     photos = [];
     for (const stem of ["Drive_one", "Drive_two"]) photos.push(await writeUniqueJpeg(path.join(volume, `${stem}.jpg`)));
@@ -133,7 +128,7 @@ test.describe("a photo on a drive that is ejected", () => {
 
   test.afterAll(async () => {
     if (ctx.app) await closeApp(ctx.app, ctx.userDataDir);
-    detach();
+    await detach();
     fs.rmSync(root, { recursive: true, force: true });
   });
 
@@ -146,7 +141,7 @@ test.describe("a photo on a drive that is ejected", () => {
   });
 
   test("says Not connected, not Missing, and keeps the thumbnails", async () => {
-    detach();
+    await detach();
     expect(fs.existsSync(volume)).toBe(false);
     await h.refresh();
     for (const file of photos) {

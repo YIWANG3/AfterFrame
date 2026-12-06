@@ -95,6 +95,16 @@ def forget_stalls() -> None:
         _stalled.clear()
 
 
+# For the end-to-end specs only: how long a stat of a file on a removable or
+# network volume takes (AFTERFRAME_E2E_SOURCE_STAT_DELAY_MS, unset in the
+# app), standing in for a busy network share.
+def _e2e_stat_delay() -> float:
+    try:
+        return max(0.0, float(os.environ.get("AFTERFRAME_E2E_SOURCE_STAT_DELAY_MS", "0")) / 1000)
+    except ValueError:
+        return 0.0
+
+
 def failed_stat_state(path: str, error: OSError, root_present=None) -> str:
     """"offline" or "missing", for a file whose stat failed with `error`: a
     file is missing only when its volume answered and it isn't there."""
@@ -106,16 +116,19 @@ def failed_stat_state(path: str, error: OSError, root_present=None) -> str:
     return "missing"
 
 
-def probe(paths, *, budget: float = BUDGET_S, workers: int = WORKERS) -> dict[str, tuple[str, os.stat_result | None]]:
+def probe(
+    paths, *, budget: float = BUDGET_S, workers: int = WORKERS, stalls: bool = True,
+) -> dict[str, tuple[str, os.stat_result | None]]:
     """(state, stat result) for each path: present, missing, offline or
     unknown, as the module docstring says. Returns within about `budget`
     seconds whatever the volumes do: a stat still blocked then is left to
     finish in its own daemon thread, and its volume is not asked again for
-    STALL_S seconds."""
+    STALL_S seconds. Without `stalls`, which verify_all goes without, those
+    marks are neither read nor written."""
     paths = [str(path) for path in dict.fromkeys(paths) if path]
     results: dict[str, tuple[str, os.stat_result | None]] = {}
     now = time.monotonic()
-    stalled = _stalled_roots(now)
+    stalled = _stalled_roots(now) if stalls else set()
     todo: deque[str] = deque()
     for path in paths:
         root = volume_root(path)
@@ -143,7 +156,11 @@ def probe(paths, *, budget: float = BUDGET_S, workers: int = WORKERS) -> dict[st
             roots_present[root] = os.path.isdir(root)
         return roots_present[root]
 
+    delay = _e2e_stat_delay()
+
     def classify(path: str) -> tuple[str, os.stat_result | None]:
+        if delay:
+            time.sleep(delay)
         try:
             return "present", os.stat(path)
         except OSError as error:
@@ -173,7 +190,8 @@ def probe(paths, *, budget: float = BUDGET_S, workers: int = WORKERS) -> dict[st
         results.update(answered)
     for path in late:
         results[path] = ("unknown", None)
-    _mark_stalled({root for root in (volume_root(path) for path in late) if root is not None}, time.monotonic())
+    if stalls:
+        _mark_stalled({root for root in (volume_root(path) for path in late) if root is not None}, time.monotonic())
     return results
 
 
@@ -181,14 +199,82 @@ SWEEP_CHUNK = 256
 
 
 def probe_all(paths, *, chunk: int = SWEEP_CHUNK, budget: float = 2 * BUDGET_S) -> dict[str, tuple[str, os.stat_result | None]]:
-    """probe for a whole library (Verify Files, the Missing view): a chunk at
-    a time, each within its budget. A volume that stops answering is skipped
-    for the rest of the sweep (its files "unknown"), so one dead share costs
-    one budget, not one per file."""
+    """probe for many files at once (the Missing view, a folder's Sync): a
+    chunk at a time, each within its budget. A volume that stops answering
+    is skipped for the rest of the sweep (its files "unknown"), so one dead
+    share costs one budget, not one per file. Verify Files waits longer:
+    verify_all."""
     paths = [str(path) for path in dict.fromkeys(paths) if path]
     results: dict[str, tuple[str, os.stat_result | None]] = {}
     for start in range(0, len(paths), chunk):
         results.update(probe(paths[start:start + chunk], budget=budget))
+    return results
+
+
+# Verify Files is what the user asked for, and runs as a job: a chunk may
+# take this long before its stragglers are looked into.
+VERIFY_BUDGET_S = 30.0
+# How long a volume's root has to say it is there.
+ROOT_BUDGET_S = 5.0
+
+
+def root_answers(root: str, budget: float = ROOT_BUDGET_S) -> bool:
+    """Whether a volume's root answers as a folder within `budget` seconds;
+    a share that stopped answering can block the asking thread for minutes,
+    which is left to finish on its own."""
+    answer: dict[str, bool] = {}
+
+    def ask() -> None:
+        answer["dir"] = os.path.isdir(root)
+
+    thread = threading.Thread(target=ask, name="source-presence-root", daemon=True)
+    thread.start()
+    thread.join(budget)
+    return answer.get("dir", False)
+
+
+def verify_all(
+    paths, *, chunk: int = SWEEP_CHUNK, budget: float | None = None, progress=None,
+) -> dict[str, tuple[str, os.stat_result | None]]:
+    """Every file's state, for Verify Files, where a slow volume is waited
+    for instead of written off. probe_all gives a chunk a budget and, past
+    it, calls that volume's files "unknown" for STALL_S seconds: on a busy
+    network share one slow chunk did that to thousands of files, which
+    Verify then reported as not connected
+    (docs/review/2026-12-05-前后台资源争用梳理.md, A2).
+
+    Here the files that didn't answer within a chunk's budget are asked
+    again once their volume's root has answered. A volume whose root
+    doesn't answer is offline, and its other files with it without asking
+    each; only a file that didn't answer twice stays "unknown". The marks
+    probe keeps for browsing are neither read nor written. `progress`, when
+    given, is told {processed, total} after each chunk."""
+    budget = VERIFY_BUDGET_S if budget is None else budget
+    paths = [str(path) for path in dict.fromkeys(paths) if path]
+    results: dict[str, tuple[str, os.stat_result | None]] = {}
+    down: set[str] = set()
+    for start in range(0, len(paths), chunk):
+        ask = []
+        for path in paths[start:start + chunk]:
+            if volume_root(path) in down:
+                results[path] = ("offline", None)
+            else:
+                ask.append(path)
+        for _attempt in range(2):
+            if not ask:
+                break
+            answered = probe(ask, budget=budget, stalls=False)
+            results.update(answered)
+            late = [path for path in ask if answered[path][0] == "unknown"]
+            for root in {root for root in (volume_root(path) for path in late) if root is not None}:
+                if not root_answers(root):
+                    down.add(root)
+            for path in late:
+                if volume_root(path) in down:
+                    results[path] = ("offline", None)
+            ask = [path for path in late if volume_root(path) not in down]
+        if progress is not None:
+            progress({"processed": min(start + chunk, len(paths)), "total": len(paths)})
     return results
 
 

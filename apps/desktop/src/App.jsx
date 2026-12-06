@@ -125,7 +125,7 @@ export default function App() {
   workspaceRef.current = workspace;
   // Folders on disk: the tree the sidebar mirrors, asked again whenever the
   // library's counts change (an import, a relink, a removal).
-  const diskFolders = useDiskFolders({ workspaceRef, pushToast, refreshKey: workspace.summary });
+  const diskFolders = useDiskFolders({ workspaceRef, pushToast, refreshKey: workspace.summary, busy: Boolean(workspace.importTask?.running) });
   // Copy Files To… / Move Files To… on a collection or the photos selected. A
   // move changes paths, not counts, so the gallery and the folders on disk
   // are asked again here.
@@ -315,6 +315,23 @@ export default function App() {
   // (portrait / landscape, for the orientation filter and the layouts).
   useCatalogCatchUp(api.has("startOrientationScan") ? readyCatalogKey : null, async () => {
     followJob("orientation")(await api.startOrientationScan());
+  });
+  // Files that landed in the synced (watched) folders while the app was
+  // closed. A cheap check, not a re-import: a job lists the folders and
+  // looks their files up in the catalog (no EXIF, no matching), and only
+  // what it finds new is imported, when it is over (onJobFinished). An
+  // unchanged library shows nothing but the job while it runs. A job, not
+  // a sidecar request, because on a network share the listing takes a
+  // minute and more: as a request it timed out every time and held up the
+  // grid while it ran (docs/review/2026-12-05-前后台资源争用梳理.md, A1).
+  useCatalogCatchUp(readyCatalogKey, async () => {
+    const dirs = await api.getWatchedDirs?.();
+    if (!dirs?.length) return;
+    if (!api.has("startWatchedScan")) {
+      workspaceRef.current.addImagesFromPaths(dirs, { auto: true });
+      return;
+    }
+    followJob("watched_scan")(await api.startWatchedScan(dirs));
   });
 
   // Discover entries open the gallery as a clean destination: no inherited
@@ -633,6 +650,16 @@ export default function App() {
       } else if (fin.status === "failed") {
         pushToast?.({ title: t("annotationFailed"), message: chatgptErrorMessage(t, fin.error) || t("jobFailed"), ttl: 7000, tone: "error" });
       }
+    } else if (fin.jobType === "watched_scan" && fin.status === "succeeded") {
+      // The synced folders' catch-up (with the catalog catch-ups above) found
+      // files that landed in them while the app was closed: imported now, as
+      // the folders' own imports are. An unchanged library found nothing,
+      // and nothing is said.
+      const newFiles = fin.result?.new_files || [];
+      if (newFiles.length) {
+        pushToast?.({ title: t("watchedCatchUpTitle", { count: newFiles.length }), message: t("watchedCatchUpMsg"), ttl: 5000 });
+        workspace.addImagesFromPaths(importTargets(newFiles), { auto: true });
+      }
     } else if (fin.status === "failed" && fin.jobType === "import" && unavailableImportSource(fin.error)) {
       // A folder of the import isn't there, or its drive went during it
       // (#518): said in words, with what to do, not as the sidecar's error.
@@ -682,39 +709,7 @@ export default function App() {
     if (!api.has("onWatchedImport")) return undefined;
     return api.onWatchedImport((paths) => externalImportRef.current?.(paths, { auto: true }));
   }, []);
-  // Catch-up: once per opened catalog, find files that landed in watched dirs
-  // while the app was closed. This is a CHEAP CHECK, not a re-import — a silent
-  // scan-new-media pass (walk + index lookup, no EXIF/matching) lists only files
-  // not yet in the catalog, then we import just those. An unchanged library
-  // therefore shows nothing on startup; an import (and its toast) appears only
-  // when something genuinely new is found.
-  const watchedCatchUpRef = useRef(null);
-  const catchUpWatchedDirs = useEffectEvent((cat) => {
-    if (watchedCatchUpRef.current === cat) return;
-    watchedCatchUpRef.current = cat;
-    (async () => {
-      const dirs = await api.getWatchedDirs?.();
-      if (!dirs?.length) return;
-      // Fallback for an older preload without the cheap scan: import dirs as before.
-      if (!api.has?.("scanNewMedia")) {
-        workspace.addImagesFromPaths(dirs, { auto: true });
-        return;
-      }
-      const res = await api.scanNewMedia(dirs);
-      const newFiles = res?.new_files || [];
-      if (!newFiles.length) return; // nothing new → stay quiet
-      pushToast?.({
-        title: t("watchedCatchUpTitle", { count: newFiles.length }),
-        message: t("watchedCatchUpMsg"),
-        ttl: 5000,
-      });
-      workspace.addImagesFromPaths(importTargets(newFiles), { auto: true });
-    })();
-  });
   const catalogPath = workspace.info?.catalogPath;
-  useEffect(() => {
-    if (catalogPath) catchUpWatchedDirs(catalogPath);
-  }, [catalogPath]);
 
   // Same-shot RAW+JPG pairs: an upgraded catalog is told it has some once;
   // merging or separating them (here or in Settings) redraws everything.
@@ -1971,12 +1966,13 @@ export default function App() {
                 />
                 </div>
               </div>
-              {missingView && currentItems.length ? (
+              {missingView && (currentItems.length || workspace.missingChecking) ? (
                 <MissingFilesBar
                   selected={missingTargets().length}
                   busy={missingFiles.busy}
-                  onRelink={api.has("relinkFromFolder") ? () => missingFiles.relink(missingTargets()) : undefined}
-                  onRemove={() => missingFiles.remove(missingTargets())}
+                  checking={workspace.missingChecking}
+                  onRelink={currentItems.length && api.has("relinkFromFolder") ? () => missingFiles.relink(missingTargets()) : undefined}
+                  onRemove={currentItems.length ? () => missingFiles.remove(missingTargets()) : undefined}
                 />
               ) : null}
               {dropActive && (

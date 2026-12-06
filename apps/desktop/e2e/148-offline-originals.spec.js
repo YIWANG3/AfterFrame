@@ -10,12 +10,12 @@
 // The drive is a disk image mounted under /Volumes and ejected (hdiutil).
 
 const { test, expect } = require("@playwright/test");
-const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { launchApp, closeApp, byImagePath, importThroughToolbar, galleryCards } = require("./helpers/app");
 const { writeUniqueJpeg } = require("./helpers/images");
+const { createDiskImage, attachDiskImage, detachDiskImage } = require("./helpers/disk-image");
 
 test.describe("photos on a drive that isn't connected", () => {
   test.skip(process.platform !== "darwin", "mounts a disk image with hdiutil");
@@ -48,21 +48,16 @@ test.describe("photos on a drive that isn't connected", () => {
       timeout: 30_000, intervals: [250],
     }).toBe(false);
   }
-  const attach = () => {
-    const out = execFileSync("hdiutil", ["attach", image, "-nobrowse"], { encoding: "utf8" });
-    const mount = out.split("\n").map((line) => line.split("\t").pop().trim()).find((field) => field.startsWith("/Volumes/"));
-    if (!mount) throw new Error(`no mount point in: ${out}`);
-    return mount;
-  };
-  const detach = () => {
-    if (volume && fs.existsSync(volume)) execFileSync("hdiutil", ["detach", volume, "-force"], { stdio: "ignore" });
+  const attach = () => attachDiskImage(image);
+  const detach = async () => {
+    if (volume) await detachDiskImage(image, volume);
   };
 
   test.beforeAll(async () => {
     test.setTimeout(150_000);
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-offline-")));
     image = path.join(root, "drive.dmg");
-    execFileSync("hdiutil", ["create", "-size", "16m", "-fs", "HFS+", "-volname", `AFE2EOFF${process.pid}${Date.now().toString(36)}`, image], { stdio: "ignore" });
+    createDiskImage(image, { sizeMb: 16, volumeName: `AFE2EOFF${process.pid}${Date.now().toString(36)}` });
     volume = attach();
     nas = {};
     for (const name of ["one", "two", "three"]) nas[name] = await writeUniqueJpeg(path.join(volume, `Nas_${name}.jpg`));
@@ -84,13 +79,13 @@ test.describe("photos on a drive that isn't connected", () => {
     await card(nas.one).click();
     await w().keyboard.press("4");
     await expect.poll(async () => (await rowById(ids.one))?.app_rating).toBe(4);
-    detach();
+    await detach();
     expect(fs.existsSync(volume)).toBe(false);
   });
 
   test.afterAll(async () => {
     if (ctx.app) await closeApp(ctx.app, ctx.userDataDir);
-    detach();
+    await detach();
     fs.rmSync(root, { recursive: true, force: true });
   });
 
