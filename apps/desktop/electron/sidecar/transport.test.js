@@ -257,6 +257,23 @@ test("browsing does not wait behind a background command: each lane has its own 
   transport.stopResident();
 });
 
+test("a click's detail does not wait behind the grid's check of the originals in view", async () => {
+  const { transport, children, lowered } = laneHarness();
+  const check = transport.callAsync(["check-sources", "--asset-ids", JSON.stringify(["a", "b"])]);
+  const detail = transport.callAsync(["asset-detail", "--asset-id", "a"]);
+  await tick();
+  assert.equal(children.length, 2, "a sources process and an interactive one");
+  const [sources, interactive] = children;
+  assert.deepEqual(sources.requests.map((r) => r.argv[0]), ["check-sources"]);
+  assert.deepEqual(interactive.requests.map((r) => r.argv[0]), ["asset-detail"]);
+  interactive.answer(interactive.requests[0].id, "detail");
+  assert.equal(await detail, "detail", "answered while the check still runs");
+  assert.deepEqual(lowered, [], "the cards' answers come at normal priority");
+  sources.answer(sources.requests[0].id, "{}");
+  assert.equal(await check, "{}");
+  transport.stopResident();
+});
+
 test("a command's time limit counts from when it starts, not from when it was queued", async () => {
   const { transport, children } = laneHarness();
   const first = transport.callAsync(["summary"], 100);

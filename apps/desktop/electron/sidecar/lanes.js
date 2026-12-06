@@ -3,18 +3,30 @@
 // Each resident process answers one command at a time, so a command that takes
 // seconds holds up everything queued behind it. Browsing is what the user waits
 // on: a grid page, the Inspector, the look-alikes under it. So it gets a lane of
-// its own, and anything that can take seconds goes to the other one:
+// its own, and anything that can take seconds goes to another one:
 //
 //   interactive  the default. Nothing here may touch a network drive without a
 //                short time budget (source_presence.probe), call a remote
 //                service, or read files in bulk.
-//   background   everything that can: scanning folders, statting the whole
-//                library, reading originals, AI services. It runs below normal
-//                priority and goes away once it has been idle for a while.
+//   sources      whether the originals of the cards in view are there
+//                (check-sources). The grid asks it whenever the cards on
+//                screen change, and on a busy network share it takes up to
+//                source_presence's 2 s budget: in the interactive lane, a
+//                click waited for it. In the background lane it would wait
+//                for a scan or an export, and a card's Not found or Offline
+//                with it.
+//   background   everything that can take longer: scanning folders, statting
+//                the whole library, reading originals, AI services. It runs
+//                below normal priority and goes away once it has been idle
+//                for a while.
 //
 // A new command is interactive unless it is listed here. Before leaving one out,
 // make sure it stays fast with the originals on a slow network share
 // (docs/review/2026-12-05-前后台资源争用梳理.md).
+
+const SOURCES_COMMANDS = new Set([
+  "check-sources",
+]);
 
 const BACKGROUND_COMMANDS = new Set([
   // Watched folders: the catch-up scan at catalog open, the files a folder
@@ -45,12 +57,19 @@ const BACKGROUND_COMMANDS = new Set([
 
 const LANES = {
   interactive: { timeoutMs: 30_000 },
+  // A check answers within source_presence's budget whatever the drives do.
+  // Normal priority: its answers are on the cards. The process (about 40 MB)
+  // goes away once the grid has been still for a while.
+  sources: { timeoutMs: 30_000, idleExitMs: 5 * 60_000 },
   // A scan or a Verify of a large library on a network share takes minutes.
   background: { timeoutMs: 10 * 60_000, belowNormal: true, idleExitMs: 60_000 },
 };
 
 function laneOf(command) {
-  return BACKGROUND_COMMANDS.has(String(command?.[0])) ? "background" : "interactive";
+  const verb = String(command?.[0]);
+  if (BACKGROUND_COMMANDS.has(verb)) return "background";
+  if (SOURCES_COMMANDS.has(verb)) return "sources";
+  return "interactive";
 }
 
-module.exports = { BACKGROUND_COMMANDS, LANES, laneOf };
+module.exports = { BACKGROUND_COMMANDS, SOURCES_COMMANDS, LANES, laneOf };

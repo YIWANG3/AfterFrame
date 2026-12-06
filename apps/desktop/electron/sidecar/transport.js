@@ -96,10 +96,11 @@ function createSidecarTransport({ rootDir, sidecarSrc, isPackaged, resourcesPath
   // ---- Resident sidecar lanes -------------------------------------------------
   // Long-lived `serve` processes answer commands over line-delimited JSON,
   // skipping the ~150ms Python spawn+import cost per call. Each answers one
-  // command at a time, so there are two, one per lane (./lanes.js): browsing
-  // (a grid page, the Inspector) never waits behind a folder scan, a Verify
-  // or an AI call. The background lane runs below normal priority and goes
-  // away when it has been idle a while.
+  // command at a time, so there is one per lane (./lanes.js): browsing (a
+  // grid page, the Inspector) never waits behind the grid's check of the
+  // originals in view, a folder scan, a Verify or an AI call. The background
+  // lane runs below normal priority; it and the sources lane go away when
+  // they have been idle a while.
   //
   // Requests wait here, not in the process's stdin, and go one at a time: a
   // command's time limit counts from when it starts, not from when it was
