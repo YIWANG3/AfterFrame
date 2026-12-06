@@ -2,12 +2,15 @@
 
 > 状态：2026-12-05 R2 渲染计划（`feat/render-plan`，docs/edit-document.md 第 11 节 R2）：`edit_asset`、`apply_frame` 不再有自己的画法，都建编辑器的图层文档、用编辑器自己的保存（`saveDocument`）画和存，Agent 做出来的和用户在编辑器里存的是同一张。`edit_asset` 在渲染端由 `src/agent/editRecipe.js` 建文档（`recipeDocument`，3.13 的规则）再存（`saveRecipe`），e2e 158 把同一份配方载进编辑器存，两个文件平均差 < 1；`apply_frame` 在 `src/agent/applyFrame.js`（`saveFrame`）：空配方的照片文档，套上模板，选项变成边框面板的命令（`src/agent/frameOptions.js` 的 `frameOptionsToCommands`），等字体、logo、机身图都到了再排版（`state/frameEnv.js` 的 `settle`），再存。看得到的变化：
 >
-> - `edit_asset`、`apply_frame` 都收 `quality`：JPEG 质量，1 到 100 的整数，缺省 92（以前固定 92）；PNG 不管；越界或不是整数直接报错，不夹（两个工具共用 `electron/mcp/tools/render.js` 的 `qualityOf`，在问渲染端之前查）。`crop_assets` 原来就有自己的 `quality`，没动。
+> - `edit_asset`、`apply_frame` 都收 `quality`：JPEG 质量，1 到 100 的整数，缺省 92（以前固定 92）；PNG 不管；越界或不是整数直接报错，不夹（两个工具共用 `electron/mcp/tools/render.js` 的 `qualityOf`，在问渲染端之前查）。`crop_assets` 没有 `quality`，仍按 92 写（`export_assets` 的 `quality` 是另一个工具的，没动）。
 > - RAW 能编辑了：`edit_asset`、`apply_frame` 和 `crop_assets` 的矩形 / 旋转 / 翻转模式（mode 2）都从编辑器编辑这张 RAW 时用的那张图出发（`electron/rawEditSource.js` 的 `editSourceFor`）：HD 预览就是 RAW 原尺寸时用它，不然把 RAW 渲染成全尺寸，第一次要几秒（M3 Mac 上 45 MP 约 1 秒，渲染结果留着，下次直接用）。结果和编辑器存一张 RAW 的编辑一样：与这张 RAW 配对、带它的 EXIF、自己开一个版本族（以前 RAW 直接报错）。
-> - 三个工具的每个结果都说是从哪张图做的：`source` 是 `original`（文件本身）、`hd`、`full-render`，`crop_assets` 还有 `transcode`（sharp 读不了的 HEIC、PSD，从它的 JPEG 渲染切）；渲染失败退回别的图时多一个 `source_error`。
+> - `edit_asset`、`apply_frame` 和 `crop_assets` mode 2 的每个结果都说是从哪张图做的：`source` 是 `original`（文件本身）、`hd`、`full-render` 或 `transcode`（HEIC、PSD、TIFF 从 App 给它做的 JPEG 出发：`crop_assets` 是 sharp 读不了的时候切它，`edit_asset`、`apply_frame` 是在画布上画的时候画它）；渲染失败、或 RAW 文件不在盘上（外接盘拔了）退回 HD 预览时多一个 `source_error`，连 HD 预览也没有就报错。RAW 的渲染缓存除了最近的 6 张，10 分钟内用过的都留着：几个调用一起跑时，先拿到的渲染不会被后来的删掉。
+> - 超出画布能画的（总共 16384 × 16384 像素，或一边 65535 px），`edit_asset`、`apply_frame` 的结果按能画的最大尺寸、同样比例画，并且说明（`smaller`：实际存下的尺寸，比照片按编辑本来的尺寸小），和编辑器的提示一样；`edit_asset` 的结果也给 `width`、`height`。照片自己的像素就超过上限时照片也画得进去（以前画布什么都不画）。
+> - RAW 的结果 EXIF 取 RAW 的，XMP 取画它的那张图的（RAW 的 XMP 里是 Camera Raw 的调整和裁剪，带进成品会被别的软件再套一遍），画布和主进程两条路一样；编辑器里存 RAW 的另存为也是这样。带 `free_angle` 的结果（`edit_asset`、`crop_assets`）也保留原图的 EXIF、XMP，颜色按原图的色彩配置转成 sRGB，和不拉直的一样（以前一样都不带）。
+> - 问渲染端之前先查：`edit_asset` 的 `quarter_turns` 不是整数、图层类型不认识、文字没字、贴纸没路径，直接报错，不先渲染 RAW；`apply_frame` 的模板和选项在读任何照片之前查一次，不对的话每个结果都是这条错误，一张都不渲染。
 > - `edit_asset` 画的和编辑器一样，有三处和以前不同（都是 R2 的 KNOWN 行）：留白里的图层画在照片上所有图层之上，不管配方里的顺序（K5）；`quarter_turns` 不是整数时报错，以前照画成斜的（K7）；裁剪超出照片时保持要的尺寸，照片外 JPEG 是黑的、PNG 透明、有留白时是底色，以前只改几何时被截短（K6）。只给 `free_angle` 时输出和以前一样。
 > - `apply_frame` 用编辑器的颜色规则：留白里的字和 logo 按留白的底色变浅或变深，盖在照片上的按身后的像素用黑或白（以前模板在自己底色上选的浅灰保留，现在跟编辑器一样重新算）；压在照片上的模板 logo 的淡阴影照旧（R2 起编辑器里也有了）。用照片做的底色（`blur`、`palette`）换掉模板的纯色底时，照片同时得到圆角、阴影，模板没有留白的给一圈留白，和编辑器边框面板一样（`doc/frameCommands.js` 的 `photoBgPatch`）；明确给了 `photo_corner`、`photo_shadow` 时以给的为准。`ratio` 给的画布是精确的比例，补的那一边常和以前差 1 到 3 px（9:16 的长条约 10 px）；裁剪和比例只差一个像素以内、又没有留白的那一轴不补（K-ratio）。字体、logo、机身图最多等 10 秒，到时没齐就报错、什么都不存。背景写成 `{ kind: "solid" }`，不再写 `type: "solid"`。
-> - 文件写出来了却登记不进目录时报错，不再返回一个 `new_asset_id` 为空的成功。
+> - 文件写出来了却登记不进目录时报错并删掉那个文件（错误末尾写明），不再返回一个 `new_asset_id` 为空的成功；渲染端没按时回答的不删（它可能还在登记）。
 >
 > 工具数、参数名、`get_editor_capabilities` 都没变；服务端说明（`electron/mcp/server.js` 的 SERVER_INSTRUCTIONS）没改，`electron/mcp/skill/SKILL.md` 只在出图那一行加了 `quality` 和 RAW。改了主进程，拉下来后要重启 dev。
 
