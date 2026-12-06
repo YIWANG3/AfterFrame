@@ -1951,6 +1951,7 @@ export default function App() {
                   onRefreshFromDisk={refreshAssetsFromDisk}
                   onEnsureThumbnails={ensureThumbnails}
                   onCheckSources={workspace.checkSources}
+                  onShownChange={workspace.noteShown}
                   importRunning={Boolean(workspace.importTask?.running)}
                   onEdit={openEditor}
                   onOpenWith={handleOpenWith}

@@ -54,6 +54,10 @@ export default function Gallery({
   // (assetIds): ask whether the originals of these cards are there now
   // (useWorkspace.checkSources); browse answered from the catalog alone.
   onCheckSources,
+  // (assetIds): the cards on screen and the overscan around them, as they
+  // change (useWorkspace.noteShown: where the refresh during an import asks
+  // for whole rows).
+  onShownChange,
   importRunning = false,
   onEdit,
   onOpenWith,
@@ -417,6 +421,11 @@ export default function Gallery({
     const timer = setTimeout(() => { void checkSourcesRef.current?.(shownIdsKey.split("\n")); }, SOURCE_CHECK_DELAY_MS);
     return () => clearTimeout(timer);
   }, [shownIdsKey, items]);
+  const shownChangeRef = useRef(onShownChange);
+  shownChangeRef.current = onShownChange;
+  useEffect(() => {
+    shownChangeRef.current?.(shownIdsKey ? shownIdsKey.split("\n") : []);
+  }, [shownIdsKey]);
 
   // Marquee and layout boxes are positioned inside the content div, which sits
   // inside the scroller's padding — measure from it, not the scroller, or the

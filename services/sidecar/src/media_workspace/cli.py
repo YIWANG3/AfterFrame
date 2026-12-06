@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 from . import formats
@@ -181,6 +182,18 @@ def _annotation_from_row(row) -> dict | None:
     }
 
 
+
+# The grid's refresh while an import runs (useWorkspace.js, live): it needs
+# every photo's place down to where the grid is scrolled, but whole rows only
+# around what is on screen, and for the photos it has not seen yet. Building
+# and sending every row was most of the cost of a refresh far down the grid,
+# and every click waited behind it (docs/review/2026-12-05-前后台资源争用梳理.md,
+# B10).
+def _add_live_refresh_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--full-window", type=int, nargs=2, metavar=("START", "COUNT"), default=None,
+                        help="Whole rows only for the COUNT rows from START (0 = the first row of this answer); the others carry their asset_id alone, with id_only: true")
+    parser.add_argument("--ids", default=None, help="JSON array of asset ids: only these photos of the view")
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="media_workspace")
     parser.add_argument("--catalog", type=Path, default=Path("data/default.afcatalog"))
@@ -255,6 +268,7 @@ def build_parser() -> argparse.ArgumentParser:
     browse.add_argument("--filters", default=None, help="JSON object of facet filters")
     browse.add_argument("--base", default=None, help="JSON rules of the smart collection being viewed (the base set the filters refine)")
     browse.add_argument("--similar-to", default=None, help="asset id: that photo first, then the ones that look like it, nearest first")
+    _add_live_refresh_arguments(browse)
 
     locate = subparsers.add_parser("locate-image-asset", parents=[common])
     locate.add_argument("--asset-id", required=True)
@@ -440,6 +454,7 @@ def build_parser() -> argparse.ArgumentParser:
     browse_col.add_argument("--search", default=None)
     browse_col.add_argument("--filters", default=None, help="JSON object of facet filters")
     browse_col.add_argument("--sort", default=None, help="Toolbar sort, or added-desc / added-asc (default: added-desc)")
+    _add_live_refresh_arguments(browse_col)
 
     quick_reg = subparsers.add_parser("quick-register", parents=[common])
     quick_reg.add_argument("--image-path", type=Path, required=True)
@@ -1827,6 +1842,44 @@ def _cmd_locate_image_asset(args, connection, catalog, parser):
     return 0
 
 
+def _browse_payload(browse, catalog, args) -> list[dict]:
+    """A browse answer. `browse(**kwargs)` runs the view's query
+    (list_image_assets or browse_collection). With --full-window, every
+    photo's place comes from a query of ids alone, and only the photos inside
+    the window are read whole; the others are their asset id alone."""
+    asset_ids = json.loads(args.ids) if args.ids else None
+    if not args.full_window:
+        rows = browse(limit=args.limit, offset=args.offset, asset_ids=asset_ids)
+        payload = [_browse_row_payload(row, catalog) for row in rows]
+    else:
+        start, count = args.full_window
+        ids = [row["asset_id"] for row in browse(limit=args.limit, offset=args.offset, asset_ids=asset_ids, ids_only=True)]
+        window = ids[max(0, start):max(0, start + count)]
+        whole = {row["asset_id"]: row for row in browse(limit=len(window), offset=0, asset_ids=window)} if window else {}
+        # One read between the two (an import committing): the id alone,
+        # which the grid fills in as it does for a photo it hasn't seen.
+        payload = [
+            _browse_row_payload(whole[asset_id], catalog) if start <= index < start + count and asset_id in whole
+            else {"asset_id": asset_id, "id_only": True}
+            for index, asset_id in enumerate(ids)
+        ]
+    delay = _e2e_row_delay()
+    if delay:
+        time.sleep(delay * sum(1 for row in payload if not row.get("id_only")))
+    return payload
+
+
+# For the end-to-end specs only: how long a whole browse row takes to build and
+# send (AFTERFRAME_E2E_BROWSE_ROW_DELAY_MS, unset in the app), standing in for
+# a library of tens of thousands on a slower Mac, without a spec having to
+# import that many.
+def _e2e_row_delay() -> float:
+    try:
+        return max(0.0, float(os.environ.get("AFTERFRAME_E2E_BROWSE_ROW_DELAY_MS", "0")) / 1000)
+    except ValueError:
+        return 0.0
+
+
 def _browse_row_payload(row, catalog) -> dict:
     """One gallery row as browse-images / browse-collection print it. Both
     commands share this so the folder view carries every field the All
@@ -1886,7 +1939,6 @@ def _browse_row_payload(row, catalog) -> dict:
 def _cmd_browse_images(args, connection, catalog, parser):
     facet_filters = json.loads(args.filters) if args.filters else None
     base = json.loads(args.base) if args.base else None
-    payload = []
     # Rows carry the stored exists_on_disk; the originals aren't touched (see
     # _browse_row_payload). Missing badges still appear just by scrolling: the
     # grid asks check-sources about the cards in view, also read-only —
@@ -1896,9 +1948,13 @@ def _cmd_browse_images(args, connection, catalog, parser):
     # and browses again if anything changed, and an agent's search sweeps
     # before it browses. Sweeping here held up every click behind a stat of
     # the whole library (docs/review/2026-12-05-前后台资源争用梳理.md, B8).
-    for row in list_image_assets(connection, status=args.status, limit=args.limit, offset=args.offset, search=args.search, sort=args.sort, filters=facet_filters, base=base, similar_to=args.similar_to):
-        payload.append(_browse_row_payload(row, catalog))
-    print(json.dumps(payload, indent=2))
+    def browse(**page):
+        return list_image_assets(
+            connection, status=args.status, search=args.search, sort=args.sort,
+            filters=facet_filters, base=base, similar_to=args.similar_to, **page,
+        )
+
+    print(json.dumps(_browse_payload(browse, catalog, args), indent=2))
     return 0
 
 
@@ -2378,18 +2434,16 @@ def _cmd_set_asset_flag(args, connection, catalog, parser):
 
 
 def _cmd_browse_collection(args, connection, catalog, parser):
-    payload = []
     filters = json.loads(args.filters) if args.filters else None
     # The stored flags, as in browse-images: a view of a collection's missing
     # originals is swept by its caller.
-    rows = browse_collection(
-        connection, args.collection_id, limit=args.limit, offset=args.offset,
-        search=args.search, filters=filters, sort=args.sort,
-        include_descendants=bool(args.include_descendants),
-    )
-    for row in rows:
-        payload.append(_browse_row_payload(row, catalog))
-    print(json.dumps(payload, indent=2))
+    def browse(**page):
+        return browse_collection(
+            connection, args.collection_id, search=args.search, filters=filters, sort=args.sort,
+            include_descendants=bool(args.include_descendants), **page,
+        )
+
+    print(json.dumps(_browse_payload(browse, catalog, args), indent=2))
     return 0
 
 # Command registry — adding a CLI verb is one function + one entry here.
