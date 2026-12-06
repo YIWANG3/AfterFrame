@@ -9,6 +9,7 @@
 // handles bag is therefore read fresh on every call, never captured.
 
 import { useEffect, useRef } from "react";
+import api from "../../api";
 import { nextTask } from "../../utils/nextTask";
 import { stickerSrc } from "../../utils/format";
 import { affine, d4Dims, d4FromLegacy, makeFrames } from "../../../shared/editGeometry.mjs";
@@ -20,6 +21,7 @@ import { componentFromBuiltin, componentFromUserTemplate } from "./doc/component
 import { applyTemplate, componentOf, frameOf, placedOf } from "./doc/frameCommands";
 import { FRAME_ID, fillFromLegacy, legacyFromDoc } from "./doc/legacy";
 import { photoDoc } from "./doc/photoDoc";
+import { EDITOR_TOOLS } from "./editorTools";
 import { isUserTemplate } from "./frameUserTemplates";
 import { getSourceDimensions } from "./render/canvasHelpers";
 import { previewContentRect } from "./render/renderContent";
@@ -265,6 +267,29 @@ async function until(latest, isThere, caller, timeoutMs = 5000) {
   }
 }
 
+// A tool opened as the rail opens it (`key`: editorTools.js's, which is not its label),
+// once the panel it shows is on the page: { tool, panel }. One this version lacks (the
+// rail hides or locks it, ToolRail.jsx) is not opened: no user gets to it.
+async function openTool(h, latest, key, timeoutMs = 5000) {
+  const row = EDITOR_TOOLS.find((tool) => tool.key === key);
+  if (!row) {
+    throw new Error(`openTool: there is no tool ${JSON.stringify(key)}: a tool is opened by its key (${EDITOR_TOOLS.map((tool) => tool.key).join(", ")}), not its label`);
+  }
+  if (row.cap && !api.can(row.cap)) throw new Error(`openTool: this version has no ${key} tool (it needs ${row.cap})`);
+  h.selectTool(key);
+  const shown = (now) => now.tool === key && !!document.querySelector(`[data-editor-panel="${now.panel}"]`);
+  const deadline = performance.now() + timeoutMs;
+  while (!shown(latest())) {
+    if (performance.now() > deadline) {
+      const { tool, panel } = latest();
+      throw new Error(`openTool: the ${key} tool's panel was not there after ${timeoutMs} ms (the tool is ${tool}, its panel ${panel})`);
+    }
+    await nextTask();
+  }
+  const { tool, panel } = latest();
+  return { tool, panel };
+}
+
 // `latest()` is the handles bag of the latest render, for a method that
 // awaits: its own `h` is the one of the render it was called in. `given`: what getState
 // gave last, kept over renders ({ itemKey, ids }).
@@ -349,7 +374,12 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     },
     getLayerCount: () => h.layers.length,
     getTool: () => h.tool,
+    // The tool, and nothing else a click on the rail does (EditorOverlay's selectTool).
     setTool: (t) => h.setTool(t),
+    // The tool `key` (editorTools.js), as a click on the rail opens it, once its panel is
+    // there: { tool, panel }. A key that is no tool's, a label, and a tool this version
+    // lacks throw.
+    openTool: (key) => openTool(h, latest, key),
     // Characterization backdoor for the refactor safety-net (Phase 0).
     getState: () => {
       const s = h.editorStateRef.current;
@@ -360,6 +390,8 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
       const roleOf = doc ? rolesIn(doc) : () => ({ fromPreset: false, presetId: null, presetKey: null });
       return {
         tool: h.tool,
+        // What the right card shows (its data-editor-panel): the tool's own panel.
+        panel: h.panel,
         aspectKey: s.aspectKey,
         quarterTurns: s.quarterTurns,
         freeAngle: s.freeAngle,

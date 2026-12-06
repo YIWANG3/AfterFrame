@@ -192,6 +192,9 @@ export default function EditorOverlay({
   // The two tools that edit layers on the composed canvas: Text (what is
   // written on the photo) and Frame (the frame around it).
   const layerTool = tool === "text" || tool === "frame";
+  // The panel the right card shows (its data-editor-panel, the backdoor's
+  // getState().panel): for now each tool's own.
+  const panel = tool;
   // Split export destination: target folder (null = the original's folder)
   // and whether to create a <stem>_split subfolder inside it. Not part of the
   // undo history — a destination, not an edit. Both are remembered for the
@@ -1086,7 +1089,9 @@ export default function EditorOverlay({
   // e2e backdoor (editorTestApi.js): the handles are passed fresh each render.
   useEditorTestApi(open, {
     executeSaveRef, previewSource, resetItemRef, itemKey, baseSnapshotRef, sourceImageRef,
-    addTextLayer, commitLayers, adoptDepthField, layers, tool, setTool, t,
+    addTextLayer, commitLayers, adoptDepthField, layers, tool, setTool, panel, t,
+    // As the rail switches tools (declared further down, called later).
+    selectTool: (key) => selectTool(key),
     edit, editRef, layoutRef, getDocumentProblems, command: documentCommand,
     editorState, editorStateRef, layersRef, cropView, cropViewRef, setCropView, artboardView,
     cropRect, displayLayers, selectedIds, historyIndexRef, historyRef,
@@ -1589,162 +1594,173 @@ export default function EditorOverlay({
 
         <div className="pointer-events-none absolute right-3 top-1/2 z-20 flex -translate-y-1/2 items-center gap-3">
           <PanelChrome ref={panelRef} width={PANEL_WIDTH}>
+            {/* Each panel's root says which it is (data-editor-panel): a plain block,
+                no part of the panel's layout. */}
             {tool === "crop" ? (
-              <CropPanel
-                t={t}
-                aspectKey={aspectKey}
-                onCommitAspect={commitAspect}
-                onTurn={(dir) => turnPhoto((geometry) => turnGeometry(geometry, dir))}
-                onMirror={(axis) => turnPhoto((geometry) => mirrorGeometry(geometry, axis))}
-                imageZoom={cropView.zoom}
-                minZoom={placement ? minZoomOf(editOf(editorState, cropView), transformedPreview) : 0}
-                // Live while the slider drags, one undo step when it is let
-                // go (or a key press ends): recording every step filled the
-                // 80-step history in one drag.
-                onZoomChange={(value) => {
-                  if (!placement) return;
-                  if (!zoomSliderFromRef.current) {
-                    flushWheelCommit?.(); // a pending wheel pan is its own step (F8)
-                    zoomSliderFromRef.current = editOf(editorStateRef.current, cropViewRef.current);
-                  }
-                  updateZoom(value, zoomSliderFromRef.current);
-                }}
-                onZoomCommit={flushZoomSlider}
-                onReset={handleReset}
-                canReset={loadState === "ready"}
-                onUndo={handleUndo}
-                canUndo={historyIndex > 0}
-                onRedo={handleRedo}
-                canRedo={historyIndex >= 0 && historyIndex < history.length - 1}
-                onDone={finishCrop}
-                canDone={loadState === "ready"}
-              />
+              <div data-editor-panel={panel}>
+                <CropPanel
+                  t={t}
+                  aspectKey={aspectKey}
+                  onCommitAspect={commitAspect}
+                  onTurn={(dir) => turnPhoto((geometry) => turnGeometry(geometry, dir))}
+                  onMirror={(axis) => turnPhoto((geometry) => mirrorGeometry(geometry, axis))}
+                  imageZoom={cropView.zoom}
+                  minZoom={placement ? minZoomOf(editOf(editorState, cropView), transformedPreview) : 0}
+                  // Live while the slider drags, one undo step when it is let
+                  // go (or a key press ends): recording every step filled the
+                  // 80-step history in one drag.
+                  onZoomChange={(value) => {
+                    if (!placement) return;
+                    if (!zoomSliderFromRef.current) {
+                      flushWheelCommit?.(); // a pending wheel pan is its own step (F8)
+                      zoomSliderFromRef.current = editOf(editorStateRef.current, cropViewRef.current);
+                    }
+                    updateZoom(value, zoomSliderFromRef.current);
+                  }}
+                  onZoomCommit={flushZoomSlider}
+                  onReset={handleReset}
+                  canReset={loadState === "ready"}
+                  onUndo={handleUndo}
+                  canUndo={historyIndex > 0}
+                  onRedo={handleRedo}
+                  canRedo={historyIndex >= 0 && historyIndex < history.length - 1}
+                  onDone={finishCrop}
+                  canDone={loadState === "ready"}
+                />
+              </div>
             ) : layerTool ? (
-              <TextPanel
-                layers={displayLayers}
-                selectedIds={selectedIds}
-                onPatch={commitPatch}
-                onPatchCoalesced={coalescePatch}
-                onAddText={addText}
-                onAdd={addShownLayers}
-                onSelectionChange={setSelectedIds}
-                onReset={tool === "frame" ? clearFramePreset : resetText}
-                onUndo={handleUndo}
-                onRedo={handleRedo}
-                canUndo={historyIndex > 0}
-                canRedo={historyIndex >= 0 && historyIndex < history.length - 1}
-                hasSceneDepth={!!depthField}
-                isAttached={(id) => attachedIds.has(id)}
-                depthGenerating={depthGenerating}
-                depthError={depthError}
-                onComputeDepth={rendition ? handleComputeDepth : null}
-                onClearDepth={handleClearDepth}
-                depthFeather={depthFeather}
-                onDepthFeatherChange={setDepthFeather}
-                onDepthFeatherCommit={flushLayerCommit}
-                depthMapVisible={depthMapVisible}
-                onToggleDepthMap={setDepthMapVisible}
-                depthModel={depthModel}
-                onPickDepthModel={handlePickDepthModel}
-                onResetDepthModel={handleResetDepthModel}
-                framePresets={frameTool.templates}
-                frameThumbs={frameTool.thumbs}
-                frameCellAspect={frameTool.cellAspect}
-                onApplyPreset={applyFramePreset}
-                onClearPreset={clearFramePreset}
-                onSaveTemplate={saveFrameTemplate}
-                onRenameTemplate={(id, name) => frameTool.renameTemplate(id, name)}
-                onDuplicateTemplate={(id, name) => frameTool.duplicateTemplate(id, name)}
-                onDeleteTemplate={(id) => frameTool.deleteTemplate(id)}
-                mode={tool}
-                onAddFrameInfo={(key, tokenSource) => addFrameText({
-                  text: frameTool.resolveSource(tokenSource), tokenSource, secondary: key === "lens_model" || key === "exif",
-                })}
-                onAddFrameText={() => addFrameText({ text: t("frame.newText") })}
-                onPlaceLogo={(logo) => placePersonalLogo(logo)}
-                cameraLogo={frameTool.cameraLogo}
-                onPlaceCameraLogo={(mark) => placeCameraLogo(mark)}
-                onChooseCameraLogo={(logo, scope) => chooseCameraLogo(logo, scope)}
-                canvasPad={editorState.canvas?.pad}
-                canvasBg={editorState.canvas?.bg}
-                canvasAspect={editorState.canvas?.aspect ?? null}
-                canvasPhoto={editorState.canvas?.photo ?? null}
-                bgPalette={bgPalette}
-                bgPaletteNow={plain.palette}
-                onCanvasPad={(patch) => {
-                  // Live (no history) while dragging the slider — keeps it smooth.
-                  const s = editorStateRef.current;
-                  applyCanvasPad({ ...s.canvas.pad, ...patch });
-                }}
-                onCanvasPadCommit={() => recordState(editorStateRef.current)}
-                onCanvasBg={(nextBg, { live = false } = {}) => {
-                  // A slider mid-drag: show it, record on release.
-                  if (live) {
+              <div data-editor-panel={panel}>
+                <TextPanel
+                  layers={displayLayers}
+                  selectedIds={selectedIds}
+                  onPatch={commitPatch}
+                  onPatchCoalesced={coalescePatch}
+                  onAddText={addText}
+                  onAdd={addShownLayers}
+                  onSelectionChange={setSelectedIds}
+                  onReset={tool === "frame" ? clearFramePreset : resetText}
+                  onUndo={handleUndo}
+                  onRedo={handleRedo}
+                  canUndo={historyIndex > 0}
+                  canRedo={historyIndex >= 0 && historyIndex < history.length - 1}
+                  hasSceneDepth={!!depthField}
+                  isAttached={(id) => attachedIds.has(id)}
+                  depthGenerating={depthGenerating}
+                  depthError={depthError}
+                  onComputeDepth={rendition ? handleComputeDepth : null}
+                  onClearDepth={handleClearDepth}
+                  depthFeather={depthFeather}
+                  onDepthFeatherChange={setDepthFeather}
+                  onDepthFeatherCommit={flushLayerCommit}
+                  depthMapVisible={depthMapVisible}
+                  onToggleDepthMap={setDepthMapVisible}
+                  depthModel={depthModel}
+                  onPickDepthModel={handlePickDepthModel}
+                  onResetDepthModel={handleResetDepthModel}
+                  framePresets={frameTool.templates}
+                  frameThumbs={frameTool.thumbs}
+                  frameCellAspect={frameTool.cellAspect}
+                  onApplyPreset={applyFramePreset}
+                  onClearPreset={clearFramePreset}
+                  onSaveTemplate={saveFrameTemplate}
+                  onRenameTemplate={(id, name) => frameTool.renameTemplate(id, name)}
+                  onDuplicateTemplate={(id, name) => frameTool.duplicateTemplate(id, name)}
+                  onDeleteTemplate={(id) => frameTool.deleteTemplate(id)}
+                  mode={tool}
+                  onAddFrameInfo={(key, tokenSource) => addFrameText({
+                    text: frameTool.resolveSource(tokenSource), tokenSource, secondary: key === "lens_model" || key === "exif",
+                  })}
+                  onAddFrameText={() => addFrameText({ text: t("frame.newText") })}
+                  onPlaceLogo={(logo) => placePersonalLogo(logo)}
+                  cameraLogo={frameTool.cameraLogo}
+                  onPlaceCameraLogo={(mark) => placeCameraLogo(mark)}
+                  onChooseCameraLogo={(logo, scope) => chooseCameraLogo(logo, scope)}
+                  canvasPad={editorState.canvas?.pad}
+                  canvasBg={editorState.canvas?.bg}
+                  canvasAspect={editorState.canvas?.aspect ?? null}
+                  canvasPhoto={editorState.canvas?.photo ?? null}
+                  bgPalette={bgPalette}
+                  bgPaletteNow={plain.palette}
+                  onCanvasPad={(patch) => {
+                    // Live (no history) while dragging the slider — keeps it smooth.
                     const s = editorStateRef.current;
-                    bgLiveRef.current = true;
-                    applyState({ ...s, canvas: { ...s.canvas, bg: nextBg } });
-                    return;
-                  }
-                  // A margin, corners and a shadow come with a background made
-                  // from the photo, as apply_frame gives them (photoBgPatch).
-                  recordCanvasInTurn((canvas) => photoBgPatch(canvas, nextBg));
-                }}
-                onCanvasAspect={(aspect) => recordCanvasInTurn(() => ({ aspect }))}
-                onCanvasPhoto={applyCanvasPhoto}
-                onCanvasPhotoCommit={() => recordState(editorStateRef.current)}
-                canvasMockup={mockupAsset ? camera : null}
-                mockupRotation={mockupAsset && contentDims
-                  ? mockupRotation(mockupAsset, camera, contentDims.width, contentDims.height)
-                  : 0}
-                onCanvasMockup={changeMockup}
-                mockupMissing={frameTool.mockupMissing}
-                styleBasis={styleBasisOf(edit.transition.sizeBasis(edit.doc), transformedPreview, normalizedCrop, layoutPad)}
-              />
+                    applyCanvasPad({ ...s.canvas.pad, ...patch });
+                  }}
+                  onCanvasPadCommit={() => recordState(editorStateRef.current)}
+                  onCanvasBg={(nextBg, { live = false } = {}) => {
+                    // A slider mid-drag: show it, record on release.
+                    if (live) {
+                      const s = editorStateRef.current;
+                      bgLiveRef.current = true;
+                      applyState({ ...s, canvas: { ...s.canvas, bg: nextBg } });
+                      return;
+                    }
+                    // A margin, corners and a shadow come with a background made
+                    // from the photo, as apply_frame gives them (photoBgPatch).
+                    recordCanvasInTurn((canvas) => photoBgPatch(canvas, nextBg));
+                  }}
+                  onCanvasAspect={(aspect) => recordCanvasInTurn(() => ({ aspect }))}
+                  onCanvasPhoto={applyCanvasPhoto}
+                  onCanvasPhotoCommit={() => recordState(editorStateRef.current)}
+                  canvasMockup={mockupAsset ? camera : null}
+                  mockupRotation={mockupAsset && contentDims
+                    ? mockupRotation(mockupAsset, camera, contentDims.width, contentDims.height)
+                    : 0}
+                  onCanvasMockup={changeMockup}
+                  mockupMissing={frameTool.mockupMissing}
+                  styleBasis={styleBasisOf(edit.transition.sizeBasis(edit.doc), transformedPreview, normalizedCrop, layoutPad)}
+                />
+              </div>
             ) : tool === "split" ? (
-              <SplitPanel
-                t={t}
-                aspectKey={splitTool.aspectKey}
-                customAspect={splitTool.custom}
-                onCommitAspect={splitTool.commitAspect}
-                count={splitTool.count}
-                isAutoCount={splitTool.isAutoCount}
-                onCommitCount={splitTool.commitCount}
-                rect={splitTool.rect}
-                previewSource={transformedPreview}
-                sourceDims={splitSourceDims}
-                onResetRegion={splitTool.resetRegion}
-                outputDir={resolveSplitOutputDir(saveBasePath, splitOutputDir, splitSubfolder)}
-                subfolder={splitSubfolder}
-                onSubfolderChange={setSplitSubfolder}
-                onChooseFolder={chooseSplitFolder}
-                onUseOriginalFolder={splitOutputDir ? forgetSplitDir : null}
-                folder={fileSaveFolder}
-                addToFolder={folderJoin.addToFolder}
-                onAddToFolderChange={folderJoin.setAddToFolder}
-                blockedReason={splitBlockedReason}
-                canExport={splitCanExport}
-                exporting={splitExport.exporting}
-                progress={splitExport.progress}
-                onExport={() => splitExportRef.current?.()}
-                onUndo={handleUndo}
-                canUndo={historyIndex > 0}
-                onRedo={handleRedo}
-                canRedo={historyIndex >= 0 && historyIndex < history.length - 1}
-              />
-            ) : tool === "lut" ? (
-              <Suspense fallback={null}>
-                <LutPanel
-                  tool={lutTool}
-                  lut={editorState.lut}
-                  base={lutTool.base}
+              <div data-editor-panel={panel}>
+                <SplitPanel
+                  t={t}
+                  aspectKey={splitTool.aspectKey}
+                  customAspect={splitTool.custom}
+                  onCommitAspect={splitTool.commitAspect}
+                  count={splitTool.count}
+                  isAutoCount={splitTool.isAutoCount}
+                  onCommitCount={splitTool.commitCount}
+                  rect={splitTool.rect}
+                  previewSource={transformedPreview}
+                  sourceDims={splitSourceDims}
+                  onResetRegion={splitTool.resetRegion}
+                  outputDir={resolveSplitOutputDir(saveBasePath, splitOutputDir, splitSubfolder)}
+                  subfolder={splitSubfolder}
+                  onSubfolderChange={setSplitSubfolder}
+                  onChooseFolder={chooseSplitFolder}
+                  onUseOriginalFolder={splitOutputDir ? forgetSplitDir : null}
+                  folder={fileSaveFolder}
+                  addToFolder={folderJoin.addToFolder}
+                  onAddToFolderChange={folderJoin.setAddToFolder}
+                  blockedReason={splitBlockedReason}
+                  canExport={splitCanExport}
+                  exporting={splitExport.exporting}
+                  progress={splitExport.progress}
+                  onExport={() => splitExportRef.current?.()}
                   onUndo={handleUndo}
                   canUndo={historyIndex > 0}
                   onRedo={handleRedo}
                   canRedo={historyIndex >= 0 && historyIndex < history.length - 1}
                 />
+              </div>
+            ) : tool === "lut" ? (
+              <Suspense fallback={null}>
+                {/* Inside the Suspense: there once the panel's chunk is. */}
+                <div data-editor-panel={panel}>
+                  <LutPanel
+                    tool={lutTool}
+                    lut={editorState.lut}
+                    base={lutTool.base}
+                    onUndo={handleUndo}
+                    canUndo={historyIndex > 0}
+                    onRedo={handleRedo}
+                    canRedo={historyIndex >= 0 && historyIndex < history.length - 1}
+                  />
+                </div>
               </Suspense>
             ) : tool === "sticker" ? (
-              <div className="flex max-h-[calc(100vh-10rem)] flex-col overflow-hidden">
+              <div className="flex max-h-[calc(100vh-10rem)] flex-col overflow-hidden" data-editor-panel={panel}>
                 <Suspense fallback={null}>
                   <StickerPanel
                     sourcePath={sourcePath}
@@ -1759,8 +1775,9 @@ export default function EditorOverlay({
                 </Suspense>
               </div>
             ) : null}
-            {/* Always mounted so data loads when editor opens, hidden when not active */}
-            <div className={tool === "ai" ? "flex max-h-[calc(100vh-10rem)] flex-col" : "hidden"}>
+            {/* Always mounted so data loads when editor opens, hidden when not active;
+                named the panel shown (data-editor-panel) only while active */}
+            <div className={tool === "ai" ? "flex max-h-[calc(100vh-10rem)] flex-col" : "hidden"} data-editor-panel={tool === "ai" ? panel : undefined}>
               <AiRepaintPanel
                 sourcePath={sourcePath}
                 inputPath={pixelPath}

@@ -239,6 +239,61 @@ describe("the crop", () => {
   });
 });
 
+describe("a tool opened as the rail opens it", () => {
+  // The editor in the crop tool, on a page that shows a tool's panel a task after the
+  // tool is switched to (selectTool, as the rail's click does), or never.
+  function editor({ capabilities = {}, shows = true } = {}) {
+    vi.stubGlobal("window", { mediaWorkspace: { capabilities } });
+    let onPage = "crop";
+    vi.stubGlobal("document", { querySelector: (selector) => (selector === `[data-editor-panel="${onPage}"]` ? {} : null) });
+    const handles = {
+      lutTool: { testApi: {} }, stickerTool: { testApi: {} }, tool: "crop", panel: "crop", switched: [],
+      editorStateRef: ref(BASE_STATE), cropViewRef: ref({ zoom: 1 }), baseSnapshotRef: ref(), viewportSize: { width: 0, height: 0 },
+      layers: [], displayLayers: [], selectedIds: [], historyIndexRef: ref(0), historyRef: ref([{}]), layersPanel: {},
+    };
+    handles.selectTool = (key) => {
+      handles.switched.push(key);
+      Object.assign(handles, { tool: key, panel: key });
+      if (shows) setTimeout(() => { onPage = key; }, 0);
+    };
+    return { api: buildEditorTestApi(handles, () => handles), handles };
+  }
+
+  it("is opened by its key, the way the rail switches, and is there once its panel is on the page", async () => {
+    const { api, handles } = editor();
+    expect(api.getState().panel).toBe("crop");
+    await expect(api.openTool("text")).resolves.toEqual({ tool: "text", panel: "text" });
+    expect(handles.switched).toEqual(["text"]);
+    expect(api.getState()).toMatchObject({ tool: "text", panel: "text" });
+  });
+
+  it("is not opened by its label, nor by a key no tool has", async () => {
+    const { api, handles } = editor();
+    for (const key of ["Text", "tool-text", "properties", undefined]) {
+      await expect(api.openTool(key)).rejects.toThrow(/openTool: there is no tool .*crop, lut, split, text, frame, sticker, ai/);
+    }
+    expect(handles.switched).toEqual([]);
+  });
+
+  it("is not opened when this version lacks it, as the rail hides or locks it", async () => {
+    const { api, handles } = editor({ capabilities: { lut: false, aiRepaint: false } });
+    await expect(api.openTool("lut")).rejects.toThrow("openTool: this version has no lut tool (it needs lut)");
+    await expect(api.openTool("ai")).rejects.toThrow("openTool: this version has no ai tool (it needs aiRepaint)");
+    expect(handles.switched).toEqual([]);
+    await expect(api.openTool("sticker")).resolves.toEqual({ tool: "sticker", panel: "sticker" });
+  });
+
+  it("says which tool and which panel there were when its panel does not come", async () => {
+    const { api } = editor({ shows: false });
+    const now = vi.spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValue(6000);
+    try {
+      await expect(api.openTool("frame")).rejects.toThrow("openTool: the frame tool's panel was not there after 5000 ms (the tool is frame, its panel frame)");
+    } finally {
+      now.mockRestore();
+    }
+  });
+});
+
 describe("the edit", () => {
   const FRAME_ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
   const FULL = { width: 6048, height: 4024 };
