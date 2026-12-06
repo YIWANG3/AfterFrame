@@ -1007,39 +1007,12 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
       } else if (action === "import:previews") {
         await importPipeline.runPreviewGeneration();
       } else if (action === "library:verify") {
-        const result = await api.verifyAssets();
-        if (result) {
-          const { missing = 0, checked = 0, recovered = 0, offline = 0 } = result;
-          // Photos on a drive or share that isn't connected were not checked:
-          // they are neither missing nor present (#518).
-          const notConnected = offline > 0 ? ` ${t("verifyOfflineMsg", { count: offline })}` : "";
-          pushToast?.(
-            missing > 0
-              ? {
-                  title: t("verifyMissing", { count: missing }),
-                  message: t("verifyMissingMsg", { checked }) + notConnected,
-                  ttl: 7000,
-                  tone: "error",
-                  ...(onShowMissing ? { actions: [{ label: t("verifyView"), primary: true, onClick: () => onShowMissing() }] } : {}),
-                }
-              : offline > 0
-                ? {
-                    title: t("verifyOffline", { count: offline }),
-                    message: (recovered
-                      ? t("verifyCheckedRecoveredMsg", { checked, recovered })
-                      : t("verifyCheckedMsg", { checked })) + notConnected,
-                    ttl: 7000,
-                  }
-                : {
-                    title: t("verifyAllPresent"),
-                    message: recovered
-                      ? t("verifyCheckedRecoveredMsg", { checked, recovered })
-                      : t("verifyCheckedMsg", { checked }),
-                    ttl: 4000,
-                  },
-          );
-        }
-        await refreshAll();
+        // A job (tasks.js startVerifyTask): its card shows how far it is,
+        // browsing goes on meanwhile, and its result is told when it ends
+        // (the effect below).
+        if (!api.has("startVerify")) return;
+        const started = await api.startVerify();
+        pokeJobs(started?.jobId ? { jobId: started.jobId, jobType: "verify" } : undefined);
       } else if (action === "view:toggle-theme") {
         // Toggle off whatever is *applied* (handles "system" → explicit flip).
         const applied = document.documentElement.dataset.theme === "light" ? "light" : "dark";
@@ -1052,6 +1025,41 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
     if (!api.has("onMenuAction")) return undefined;
     return api.onMenuAction((action) => menuActionRef.current?.(action));
   }, []);
+
+  // What Verify Files found, once its job is over (the badges and the
+  // Missing view were refreshed by then, useJobs).
+  const showVerifyResult = useEffectEvent((result) => {
+    const { missing = 0, checked = 0, recovered = 0, offline = 0, unchecked = 0 } = result || {};
+    // Photos on a drive or share that isn't connected were not checked:
+    // they are neither missing nor present (#518). Nor are the ones whose
+    // share answered but not in time: not checked, and not "not connected"
+    // either (docs/review/2026-12-05-前后台资源争用梳理.md, A2).
+    const notReached = (offline > 0 ? ` ${t("verifyOfflineMsg", { count: offline })}` : "")
+      + (unchecked > 0 ? ` ${t("verifyUncheckedMsg", { count: unchecked })}` : "");
+    const checkedMsg = recovered ? t("verifyCheckedRecoveredMsg", { checked, recovered }) : t("verifyCheckedMsg", { checked });
+    if (missing > 0) {
+      pushToast?.({
+        title: t("verifyMissing", { count: missing }),
+        message: t("verifyMissingMsg", { checked }) + notReached,
+        ttl: 7000,
+        tone: "error",
+        ...(onShowMissing ? { actions: [{ label: t("verifyView"), primary: true, onClick: () => onShowMissing() }] } : {}),
+      });
+    } else if (offline > 0 || unchecked > 0) {
+      pushToast?.({
+        title: offline > 0 ? t("verifyOffline", { count: offline }) : t("verifyUnchecked", { count: unchecked }),
+        message: checkedMsg + notReached,
+        ttl: 7000,
+      });
+    } else {
+      pushToast?.({ title: t("verifyAllPresent"), message: checkedMsg, ttl: 4000 });
+    }
+  });
+  useEffect(() => {
+    if (lastFinishedJob?.jobType === "verify" && lastFinishedJob.status === "succeeded") {
+      showVerifyResult(lastFinishedJob.result);
+    }
+  }, [lastFinishedJob]);
 
   const activeSmartCollection = scope.smartCollectionId
     ? collections.find((c) => c.collection_id === scope.smartCollectionId) || null

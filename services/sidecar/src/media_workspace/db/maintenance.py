@@ -8,7 +8,7 @@ import os
 import sqlite3
 from pathlib import Path
 
-from ..source_presence import gone, probe, probe_all
+from ..source_presence import gone, probe, probe_all, verify_all
 from .browse import count_image_assets
 from .locations import delete_asset_location
 from .resource_sets import get_resource_set_for_asset
@@ -22,6 +22,8 @@ def verify_assets(
     paths: list[str] | None = None,
     catalog_root: Path | None = None,
     commit: bool = True,
+    patient: bool = False,
+    progress=None,
 ) -> dict[str, int]:
     """Stat every asset's original file and reconcile assets.exists_on_disk.
 
@@ -29,11 +31,16 @@ def verify_assets(
     menu action (the grid only asks about the cards in view, read-only). The
     files are asked in parallel, a chunk at a time within a time budget
     (source_presence.probe_all): on a network share a stat is a round trip.
+    `patient`, for Verify Files (job_runner.run_verify_job), waits for a slow
+    volume instead (source_presence.verify_all); `progress` is then told
+    {processed, total} after each chunk.
 
-    A file on a drive or share that isn't connected, or that didn't answer in
-    time, is neither present nor missing: its flag is left as it was, and it
-    is counted in `offline`. Only a file whose folder answered and that isn't
-    there is missing (#518).
+    A file on a drive or share that isn't connected is neither present nor
+    missing: its flag is left as it was, and it is counted in `offline`. One
+    that didn't answer in time is left as it was too, and counted in
+    `unchecked`: its volume answered, so it is not "not connected" (it was,
+    in Verify's report, until review 2026-12-05 A2). Only a file whose
+    folder answered and that isn't there is missing (#518).
 
     scope: 'all' | 'image' | 'raw'. `under`: only the files in that folder on
     disk and below (a folder's Sync, db/folders.py). `paths`: only the assets
@@ -42,7 +49,7 @@ def verify_assets(
     A missing record whose file was copied elsewhere and imported first (a
     move between disks) takes its copy's place (fold_copies): it is then
     present, not missing, and counted in `folded`.
-    Returns {checked, present, missing, offline, newly_missing, recovered, folded}.
+    Returns {checked, present, missing, offline, unchecked, newly_missing, recovered, folded}.
     """
     conditions: list[str] = []
     params: list[object] = []
@@ -59,7 +66,7 @@ def verify_assets(
         params.extend(clause_params)
     if paths is not None:
         if not paths:
-            return {"checked": 0, "present": 0, "missing": 0, "offline": 0, "newly_missing": 0, "recovered": 0, "folded": 0}
+            return {"checked": 0, "present": 0, "missing": 0, "offline": 0, "unchecked": 0, "newly_missing": 0, "recovered": 0, "folded": 0}
         conditions.append(f"canonical_path IN ({','.join('?' * len(paths))})")
         params.extend(paths)
     where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
@@ -69,17 +76,18 @@ def verify_assets(
         params,
     ).fetchall()
 
-    metrics = {"checked": 0, "present": 0, "missing": 0, "offline": 0, "newly_missing": 0, "recovered": 0, "folded": 0}
+    metrics = {"checked": 0, "present": 0, "missing": 0, "offline": 0, "unchecked": 0, "newly_missing": 0, "recovered": 0, "folded": 0}
     missing: list[str] = []
     was_missing: set[str] = set()
-    states = probe_all([str(row["canonical_path"]) for row in rows if row["canonical_path"]])
+    files = [str(row["canonical_path"]) for row in rows if row["canonical_path"]]
+    states = verify_all(files, progress=progress) if patient else probe_all(files)
     for row in rows:
         metrics["checked"] += 1
         path = str(row["canonical_path"] or "")
         state = states.get(path, ("unknown", None))[0] if path else "missing"
         if state not in ("present", "missing"):
             # Not connected, or no answer in time: nothing is known of it.
-            metrics["offline"] += 1
+            metrics["offline" if state == "offline" else "unchecked"] += 1
             continue
         present = state == "present"
         flag = 1 if present else 0

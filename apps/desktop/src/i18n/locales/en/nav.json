@@ -510,7 +510,8 @@
       "read_orientation": "Read Orientation",
       "people_pets_index": "Analyze People and Pets",
       "people_pets_cluster": "Build People and Pet Candidates",
-      "check_watched_folders": "Check folders"
+      "check_watched_folders": "Check folders",
+      "verify_files": "Check files"
     },
     "jobs": {
       "import": "Import",
@@ -522,7 +523,8 @@
       "colors": "Colour analysis",
       "visual": "Look-alikes",
       "orientation": "Photo orientation",
-      "watched_scan": "Synced folder check"
+      "watched_scan": "Synced folder check",
+      "verify": "Verify Files"
     }
   },
   "lightbox": {

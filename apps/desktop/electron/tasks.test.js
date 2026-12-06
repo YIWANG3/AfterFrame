@@ -120,3 +120,30 @@ test("the watched-folder catch-up runs as a job of its own, listed below the use
   const none = await tasks.startWatchedScanTask([]);
   assert.deepEqual([none.jobId, none.running, created.length], [null, false, 1]);
 });
+
+test("Verify Files runs as a job of its own, the user's, one at a time", async () => {
+  const created = [];
+  const launched = [];
+  let latest = null;
+  const tasks = starters({
+    commands: {
+      latestJob: async () => latest,
+      createJob: async (type, payload, options) => {
+        created.push([type, payload, options]);
+        return { job_id: "v1", job_type: type, status: "queued", payload };
+      },
+    },
+    launchSidecarJob: (argv) => launched.push(argv),
+  });
+  const started = await tasks.startVerifyTask();
+  assert.deepEqual(created, [["verify", { scope: "all" }, { priority: 1 }]]);
+  assert.deepEqual(launched, [["run-verify-job", "--job-id", "v1"]]);
+  assert.deepEqual([started.jobId, started.running], ["v1", true]);
+  // An unknown scope is the whole library.
+  await tasks.startVerifyTask({ scope: "everything" });
+  assert.deepEqual(created[1][1], { scope: "all" });
+
+  latest = { job_id: "v0", job_type: "verify", status: "running", payload: { scope: "all" } };
+  const following = await tasks.startVerifyTask({ scope: "raw" });
+  assert.deepEqual([following.jobId, created.length, launched.length], ["v0", 2, 2]);
+});
