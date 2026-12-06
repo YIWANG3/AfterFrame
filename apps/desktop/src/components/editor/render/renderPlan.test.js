@@ -193,12 +193,53 @@ describe("a document's render plan", () => {
     expect(planOf(entry, { doc: { ...entry.doc, encode: { format: "webp", quality: 80 } } }).encode).toEqual({ format: "webp", quality: 80 });
   });
 
-  it("is of the export: a thumbnail, a slice, the preview and a layer alone are later steps'", () => {
+  it("is of the export or of a thumbnail: a slice, the preview and a layer alone are later steps'", () => {
     const entry = named("layers/text-plain");
     const layout = transitionOf(entry).layoutOf(entry.doc);
-    for (const [kind, step] of [["thumbnail", /C9/], ["slice", /R3/], ["view", /R4/], ["layer", /R4/], ["print", /no target/]]) {
+    for (const [kind, step] of [["slice", /R3/], ["view", /R4/], ["layer", /R4/], ["print", /no target/]]) {
       expect(() => planDocument(entry.doc, layout, { kind }, { sources: sourcesOf(entry) })).toThrow(step);
     }
+  });
+
+  // A template's thumbnail (R2's C9): of a small picture of the photo, at that picture's own
+  // size whatever the export says, a JPEG of quality 82, nothing behind the subject.
+  describe("of a thumbnail", () => {
+    const SMALL = { w: 240, h: 160 };
+    const thumbnailOf = (entry, { doc = entry.doc, maxEdge } = {}) => (
+      planDocument(doc, transitionOf(entry).layoutOf(doc), { kind: "thumbnail", maxEdge }, { sources: sourcesOf(entry, SMALL) })
+    );
+    const exportScaled = (doc, scale) => patchBoard(doc, { export: { ...boardOf(doc).export, scale } });
+
+    it("is the picture's own size, the export's at its native scale, whatever scale the export has", () => {
+      const entry = named("frame/bar-id/3x2");
+      const native = planDocument(entry.doc, transitionOf(entry).layoutOf(entry.doc), EXPORT, { sources: sourcesOf(entry, SMALL) });
+      const plan = thumbnailOf(entry);
+      expect(imageOf(plan)).toMatchObject({ k: 1, place: { w: SMALL.w, h: SMALL.h } });
+      expect(plan.size.h).toBeGreaterThan(SMALL.h);
+      expect([plan.size, imageOf(plan).place]).toEqual([native.size, imageOf(native).place]);
+      expect(thumbnailOf(entry, { doc: exportScaled(entry.doc, { mode: "width", px: 4000 }) }).size).toEqual(plan.size);
+      expect(thumbnailOf(entry, { doc: exportScaled(entry.doc, { mode: "factor", k: 3 }) }).size).toEqual(plan.size);
+      expect(plan).toMatchObject({ target: { kind: "thumbnail" }, encode: { format: "jpeg", quality: 82 }, exportScale: { mode: "native" }, shrink: 1 });
+    });
+
+    it("is drawn smaller where its long edge would be past maxEdge", () => {
+      const entry = named("frame/bar-id/3x2");
+      const whole = thumbnailOf(entry);
+      const plan = thumbnailOf(entry, { maxEdge: 120 });
+      expect(plan.shrink).toBeCloseTo(120 / Math.max(whole.size.w, whole.size.h), 9);
+      expect(Math.max(plan.size.w, plan.size.h)).toBeLessThanOrEqual(121);
+      expect(plan.size.w / plan.size.h).toBeCloseTo(whole.size.w / whole.size.h, 1);
+      expect(thumbnailOf(entry, { maxEdge: 10_000 })).toMatchObject({ size: whole.size, shrink: 1 });
+    });
+
+    it("has nothing behind the subject: there is no depth to hide it", () => {
+      const entry = named("layers/depth-behind");
+      expect(planOf(entry).need.masks).toEqual(["depth"]);
+      const plan = thumbnailOf(entry);
+      expect(plan.need.masks).toEqual([]);
+      expect(imageOf(plan).masks).toBeNull();
+      expect(drawOrder(plan)).toEqual(drawOrder(planOf(entry)));
+    });
   });
 
   // No command makes a group, nor puts anything under the photo: the documents below are

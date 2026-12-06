@@ -6,12 +6,13 @@
 // template's wash. What is in a margin made from the photo goes by the photo.
 //
 // Either way pixels are read, and none of them from the GPU here: what is drawn is
-// copied into memory first (inMemoryCopy).
+// copied into memory first (inMemoryCopy). Of a photo that is in memory already (a
+// template's thumbnail's) the board is drawn in memory too, and copied as it is.
 
 import { stableHash } from "../../../../shared/editGeometry.mjs";
 import { backgroundLightness, plainSampleRect } from "../logoPlacement";
 import { mockupById, mockupImageIfLoaded } from "../mockups";
-import { IN_MEMORY, drawScrim, releaseCanvasImage } from "./canvasHelpers";
+import { IN_MEMORY, drawScrim, isInMemory, releaseCanvasImage } from "./canvasHelpers";
 import { composeArtboard } from "./composeArtboard";
 import { photoPalette } from "./frameBackdrop";
 import { sampleLuminance } from "./frameRender";
@@ -291,18 +292,27 @@ function drawnBoard(board, photo, palette) {
   const { W, H } = sampledSize(board, photo);
   canvas.width = W;
   canvas.height = H;
-  drawSampledBoard(canvas.getContext("2d"), board, photo, palette);
+  drawSampledBoard(canvas.getContext("2d", isInMemory(photo) ? IN_MEMORY : undefined), board, photo, palette);
   return canvas;
 }
 
 async function copyOf(canvas) {
   if (!canvas?.width) return null;
   try {
-    return await inMemoryCopy(canvas);
+    return isInMemory(canvas) ? copiedInMemory(canvas) : await inMemoryCopy(canvas);
   } catch (error) {
     console.warn("[sampleBase] a canvas could not be read:", error?.message || error);
     return null;
   }
+}
+
+// A canvas in memory, copied on one: nothing waits for the GPU.
+function copiedInMemory(canvas) {
+  const copy = document.createElement("canvas");
+  copy.width = canvas.width;
+  copy.height = canvas.height;
+  copy.getContext("2d", IN_MEMORY).drawImage(canvas, 0, 0);
+  return copy;
 }
 
 function attempt(make) {

@@ -108,6 +108,26 @@ describe("what is read", () => {
     expect(["profile", "registry"].map(readsOf)).toEqual([2, 1]);
   });
 
+  // R2's N23: what the Frame tool's thumbnails are made again for is what these are.
+  it("is the same profile, templates and EXIF where they are read again unchanged", async () => {
+    // The row has what the detail has.
+    await show({ active: true, item: { asset_id: "a", image_metadata: { camera_model: "the camera of a" } } });
+    await later();
+    const { profile, userTemplates, exif } = resources;
+    expect(readsOf("detail")).toBe(1);
+    expect(profile).toEqual({ author: "Y" });
+    await show({ active: false });
+    await later();
+    await show({ active: true });
+    await later();
+    expect(readsOf("profile")).toBe(2);
+    expect(resources.profile).toBe(profile);
+    expect(resources.userTemplates).toBe(userTemplates);
+    await show({ item: { ...props.item } });
+    await later();
+    expect(resources.exif).toBe(exif);
+  });
+
   it("is caught up with once every read is done and rendered", async () => {
     let give;
     io.registry = new Promise((resolve) => { give = resolve; });

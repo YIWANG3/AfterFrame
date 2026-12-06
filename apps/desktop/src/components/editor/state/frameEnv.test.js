@@ -42,6 +42,7 @@ vi.mock("../textState", () => ({ measureTextWidthDOM: () => 10 }));
 vi.mock("../fontFaces", () => ({ fontLoaded: () => true }));
 
 const { SETTLE_LIMIT_MS, envFor } = await import("./frameEnv");
+const { createFrameResources } = await import("../doc/frameResources");
 
 const LOGO = { key: "canon/wordmark/#ffffff" };
 const FONT = { type: "text", text: "R5", fontFamily: "Outfit", fontWeight: 500 };
@@ -112,6 +113,25 @@ describe("envFor", () => {
     expect(sampling.pictures).toEqual([[board, "/photo.jpg", CUT]]);
     expect(layouts.made.at(-1).light).toBe(0.8);
     expect(made.env.marginLight()).toBe(0.8);
+  });
+
+  it("has what an env before it loaded, given its resources: nothing is asked again", async () => {
+    const { asked, load } = loaders();
+    const resources = createFrameResources({ load });
+    const env = (photoKey) => envFor({
+      sid: "s1", source: CUT, cut: () => CUT, photoKey, exif: EXIF, logos: REGISTRY, resources,
+    });
+    const first = env("small 1");
+    const settled = first.settle({ needs: { logos: [LOGO] } });
+    await promises();
+    const logo = { src: "data:logo", naturalWidth: 30, naturalHeight: 10 };
+    asked[0].resolve(logo);
+    await settled;
+    const second = env("small 2");
+    await second.settle({ needs: { logos: [LOGO] } });
+    expect(asked).toHaveLength(1);
+    expect(second.env.logoImage(LOGO)).toBe(logo);
+    expect([...second.pictures]).toEqual([["data:logo", logo]]);
   });
 
   it("gives up after 10 s, saying what had not come", async () => {

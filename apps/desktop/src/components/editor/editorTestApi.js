@@ -493,6 +493,9 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
       h.applyCanvasPad({ top: 0, right: 0, bottom: 0, left: 0, ...pad }, { record: true });
     },
     clearFramePreset: () => h.clearFramePreset(),
+    // How many sets of the Frame panel's thumbnails were made: one more each time they
+    // are all made again and shown in the panel (useFrameTool).
+    getFrameThumbsMade: () => h.frameToolRef.current?.thumbsMade?.() ?? 0,
     applyFramePreset: (templateId) => {
       const tpl = h.frameToolRef.current?.templates?.find((x) => x.id === templateId);
       return tpl ? h.applyFramePreset(tpl) : undefined;

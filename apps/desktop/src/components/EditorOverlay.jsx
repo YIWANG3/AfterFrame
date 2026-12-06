@@ -913,6 +913,9 @@ export default function EditorOverlay({
     freeAngle,
     plain,
     resources: layoutEnv.resources,
+    doc: edit.doc,
+    blobs,
+    stickerImageCache,
   });
   // Fresh handle to the frame tool for the e2e backdoor (frameTool is a new
   // object each render; the backdoor effect's deps don't track it).

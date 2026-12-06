@@ -72,6 +72,9 @@ function nameOf({ kind, item }) {
  *   exif, profile, logos: as envOf's
  *   blobs: the documents' pixels
  *   load: { [kind]: (item) => Promise }, frameLoaders' by default
+ *   resources: createFrameResources's, where what an env before this one loaded is to be
+ *     had again (the thumbnails of one photo after another's); one of its own, of `load`,
+ *     by default
  *   dom, isLoaded: as createLayoutEnv's, the DOM's by default
  * @returns {object}
  *   exif: `exif` as a frame has it (labelledExif's)
@@ -82,12 +85,12 @@ function nameOf({ kind, item }) {
  *     after `limit` ms (10 s), saying what had not come
  */
 export function envFor({
-  sid, source, cut, photoKey, exif = {}, profile = {}, logos = null, blobs = null, load = null,
+  sid, source, cut, photoKey, exif = {}, profile = {}, logos = null, blobs = null, load = null, resources: had = null,
   dom = measureTextWidthDOM, isLoaded = fontLoaded,
 }) {
   const store = createLayoutEnv({ dom, isLoaded });
   const samples = createSampleBase({ onChange: () => store.touch() });
-  const resources = createFrameResources({ load: load ?? frameLoaders({ logos: async () => logos, blobs: () => blobs }) });
+  const resources = had ?? createFrameResources({ load: load ?? frameLoaders({ logos: async () => logos, blobs: () => blobs }) });
   const pictures = new Map();
   const labelled = labelledExif(exif, logos);
   const { width, height } = getSourceDimensions(source);
@@ -105,23 +108,27 @@ export function envFor({
   async function settle(doc, { limit = SETTLE_LIMIT_MS } = {}) {
     const deadline = performance.now() + limit;
     const remaining = () => Math.max(0, deadline - performance.now());
-    const left = () => {
-      const { missing } = resources.during(() => layOutColoured(doc, store.env));
-      return resources.pending(needsResources(doc, store.env), missing);
+    // Laid out as the env is now, and what it is still to be drawn with.
+    const laidOut = () => {
+      const { made, missing } = resources.during(() => layOutColoured(doc, store.env));
+      return { layout: made, left: resources.pending(needsResources(doc, store.env), missing) };
     };
+    const left = () => laidOut().left;
     const late = (what) => new Error(`The frame was not ready after ${limit / 1000} s: ${what} had not loaded. Nothing was saved.`);
     for (;;) {
-      if (left().length) {
+      const version = store.env.version;
+      const now = laidOut();
+      if (now.left.length) {
         if (!await resources.ready(left, { limit: remaining() })) throw late(left().map(nameOf).join(", "));
         // What was measured in another font is measured again.
         store.fontsLoaded();
+        continue;
       }
       // The pixels its colours are of, read once what is drawn under its text (a camera)
       // has come; laid out again with them, a logo can be asked for in another colour.
-      const version = store.env.version;
-      const board = sampledBoard(doc, resolveArtboard(doc, store.env));
+      const board = sampledBoard(doc, now.layout);
       if (board && !await within(read(board), remaining())) throw late("the photo's pixels");
-      if (store.env.version === version && !left().length) return layOutColoured(doc, store.env);
+      if (store.env.version === version) return now.layout;
     }
   }
 

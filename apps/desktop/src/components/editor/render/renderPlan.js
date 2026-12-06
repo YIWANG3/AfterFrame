@@ -13,7 +13,7 @@ import { affine, geometryFromLegacy, legacyFromGeometry, makeFrames, rasterize, 
 import { isLayer, isOffBoard } from "../doc/boardLayers";
 import { featherOf, photoOf } from "../doc/commands";
 import { fillToLegacy } from "../doc/legacy";
-import { exportScaleOf } from "../doc/layout";
+import { exportScaleOf, nativeScale } from "../doc/layout";
 import { canvasActive, canvasMockupAsset, getNormalizedCrop, getOutputDimensions, resolveCanvasPad } from "../imageMath";
 import { depthMatrixForOutput } from "./depthProjection";
 import { mockupOutputScale } from "./mockupLayout";
@@ -24,7 +24,6 @@ const EDGES = ["top", "right", "bottom", "left"];
 
 // What is planned of a target that only a later step of the plan draws.
 const LATER = {
-  thumbnail: "a template's thumbnail is planned from R2's C9",
   slice: "slices are planned from R3",
   view: "the preview is planned from R4",
   layer: "a layer alone is planned from R4",
@@ -246,8 +245,11 @@ function boardNodesOf(board, photo, layout) {
  * Plans the drawing of a document.
  * @param {object} doc  as normalizeDoc gives it, and validateDoc has nothing against
  * @param {object} layout  doc/layout.js's of it
- * @param {object} target  { kind: "export" }; "thumbnail", "slice", "view" and "layer"
- *   are a later step's
+ * @param {object} target  { kind: "export" }, or { kind: "thumbnail", maxEdge }: a
+ *   template's thumbnail (useFrameTool), at the photo's own size whatever the artboard's
+ *   export scale says, drawn smaller where its long edge would be past `maxEdge` px, with
+ *   nothing behind the subject (a thumbnail has no depth), as a JPEG of quality 82.
+ *   "slice", "view" and "layer" are a later step's
  * @param {object} env
  *   sources: { [sid]: { w, h, downsampled } } the size of the picture each photo is drawn
  *     from, and whether it is smaller than the file (useEditorImage); a photo without one
@@ -255,7 +257,8 @@ function boardNodesOf(board, photo, layout) {
  *   rule: latticeOf's, "plan" where it is not given; "today" for the tests that hold the
  *     plan to the save before it
  *   shrink: by how much it is drawn smaller than its export scale says, 1 where it is not
- *     (latticeOf's; saveDocument's, where a canvas cannot be that large)
+ *     (latticeOf's; saveDocument's, where a canvas cannot be that large); a thumbnail's
+ *     is its own
  * @returns {object} DocPlan:
  *   target; size { w, h } in px, null where the photo's picture is not known
  *   fill { drawn, bg }: whether the background and the photo's style are drawn (margins, a
@@ -271,9 +274,10 @@ function boardNodesOf(board, photo, layout) {
  *     not given; need: what an executor needs
  */
 export function planDocument(doc, layout, target, env = {}) {
-  if (target?.kind !== "export") {
+  if (target?.kind !== "export" && target?.kind !== "thumbnail") {
     throw new RangeError(`planDocument: ${LATER[target?.kind] ?? `there is no target "${target?.kind}"`}`);
   }
+  const thumbnail = target.kind === "thumbnail";
   const [board] = doc.artboards;
   refuseGroups(board.children);
   const photo = photoOf(doc);
@@ -294,15 +298,20 @@ export function planDocument(doc, layout, target, env = {}) {
   const s1 = picture?.w > 0 && picture?.h > 0 ? { w: picture.w, h: picture.h } : null;
   const frames = s1 && makeFrames(photo.geometry, { s1 });
   const rule = env.rule ?? "plan";
-  const shrink = env.shrink ?? 1;
-  const lattice = frames && (rule === "plan"
-    ? latticeOf(frames, layout, { rule, board, pxPerR: exportScaleOf(doc, layout, s1), overflow: !!photo.geometry.overflow, shrink })
-    : latticeOf(frames, layout, { rule, normalizedCrop, canvas }));
+  let shrink = env.shrink ?? 1;
+  let lattice;
+  if (thumbnail) {
+    ({ lattice, shrink } = thumbnailLattice(frames, layout, { board, s1, photo, maxEdge: target.maxEdge }));
+  } else {
+    lattice = frames && (rule === "plan"
+      ? latticeOf(frames, layout, { rule, board, pxPerR: exportScaleOf(doc, layout, s1), overflow: !!photo.geometry.overflow, shrink })
+      : latticeOf(frames, layout, { rule, normalizedCrop, canvas }));
+  }
 
   const { onPhoto, order } = boardNodesOf(board, photo, layout);
   const attached = photo.children.filter(({ visible }) => visible).map((node) => ({ id: node.id, from: "attached", node }));
   const children = [...onPhoto, ...attached];
-  const behind = children.some(({ node }) => node.occlusion && node.occlusion.z < 1);
+  const behind = !thumbnail && children.some(({ node }) => node.occlusion && node.occlusion.z < 1);
   const adjust = adjustOf(photo);
 
   const image = imagePlan({ photo, turns, normalizedCrop, picture, s1, frames, lattice, drawn, adjust, children });
@@ -313,9 +322,9 @@ export function planDocument(doc, layout, target, env = {}) {
     size: lattice?.size ?? null,
     fill: { drawn, bg: fillToLegacy(board.fill) },
     ops: [...(asset ? [{ op: "camera", spec: canvas.mockup, asset }] : []), ...order.map((item) => (item === PHOTO ? image : item))],
-    encode: { format: doc.encode?.format ?? null, quality: doc.encode?.quality ?? 92 },
+    encode: thumbnail ? { format: "jpeg", quality: 82 } : { format: doc.encode?.format ?? null, quality: doc.encode?.quality ?? 92 },
     layout,
-    exportScale: board.export?.scale ?? { mode: "native" },
+    exportScale: thumbnail ? NATIVE : board.export?.scale ?? { mode: "native" },
     shrink,
     need: {
       process: photo.process ?? PROCESS_VERSION,
@@ -323,6 +332,22 @@ export function planDocument(doc, layout, target, env = {}) {
       masks: behind ? ["depth"] : [],
     },
   };
+}
+
+const NATIVE = Object.freeze({ mode: "native" });
+
+// A thumbnail's whole pixels: latticeOf's, at the photo's own px to the R (under the
+// camera's limit), and smaller where the long edge is past `maxEdge`.
+function thumbnailLattice(frames, layout, { board, s1, photo, maxEdge = Infinity }) {
+  if (!frames) return { lattice: null, shrink: 1 };
+  const native = { ...board, export: { ...board.export, scale: NATIVE } };
+  const pxPerR = nativeScale(photo.geometry, s1, layout.camera ?? null).pxPerR;
+  const at = (shrink) => latticeOf(frames, layout, { rule: "plan", board: native, pxPerR, shrink });
+  const whole = at(1);
+  const long = Math.max(whole.size.w, whole.size.h);
+  if (!(long > maxEdge)) return { lattice: whole, shrink: 1 };
+  const shrink = maxEdge / long;
+  return { lattice: at(shrink), shrink };
 }
 
 /**

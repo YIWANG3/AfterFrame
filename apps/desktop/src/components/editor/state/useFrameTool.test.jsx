@@ -1,17 +1,19 @@
 // What the Frame tool draws its thumbnails on: the photo as it is seen, and when. And
-// what it saves as a template.
+// what it saves as a template. How each is drawn is frameThumbnails.test.js's.
 
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const files = vi.hoisted(() => ({ saved: [] }));
+const stored = vi.hoisted(() => ({ profile: {} }));
 vi.mock("../../../api", () => {
-  const profile = {}, templates = [];
+  const templates = [];
+  // Each read is another object, as one over IPC is.
   return { default: {
     getAssetDetailById: async () => null,
-    getWatermarkProfile: async () => profile,
-    listFrameTemplates: async () => templates,
+    getWatermarkProfile: async () => structuredClone(stored.profile),
+    listFrameTemplates: async () => structuredClone(templates),
     saveFrameTemplates: async (next) => {
       files.saved.push(next);
       return next;
@@ -27,26 +29,24 @@ vi.mock("../render/brandLogos", () => ({
   setBrandLogo: async () => {},
   subscribeBrandLogos: () => () => {},
 }));
-vi.mock("../render/mockupRender", async (original) => ({ ...(await original()), prepareMockup: async (template) => template }));
 vi.mock("../mockups", async (original) => ({ ...(await original()), mockupMatchFor: () => "own" }));
 vi.mock("../render/inMemoryCopy", () => ({ inMemoryCopy: async (canvas) => canvas }));
-vi.mock("../../../utils/nextTask", () => ({ nextTask: async () => {} }));
-// What is drawn, and of which photo.
-const drawn = vi.hoisted(() => ({ thumbs: [] }));
-vi.mock("../render/frameRender", async (original) => ({
-  ...(await original()),
-  collectLogoNeeds: () => [],
-  renderFrame: ({ photo }) => {
-    drawn.thumbs.push(photo);
-    return { width: 4, height: 5, toDataURL: () => `thumb ${drawn.thumbs.length}` };
+// What is drawn, and of which photo and document.
+const drawn = vi.hoisted(() => ({ thumbs: [], sets: [] }));
+vi.mock("./frameThumbnails", () => ({
+  drawThumbnails: async (given) => {
+    drawn.thumbs.push(given.small);
+    drawn.sets.push(given);
+    return { thumbs: new Map(given.templates.map(({ id }) => [id, `thumb ${drawn.sets.length}`])), aspect: 0.8 };
   },
 }));
 
 import { withColors } from "../doc/frameColors";
 import { resolveArtboard } from "../doc/layout";
 import { fillFromLegacy } from "../doc/legacy";
+import { mapAttached } from "../doc/commands";
 import { setMockup } from "../doc/frameCommands";
-import { framed } from "../doc/testing/boardEdit";
+import { builtin, framed, openBoard, ownText } from "../doc/testing/boardEdit";
 import { EXIF, envOf, measure } from "../doc/testing/todaysFrame";
 import { userTemplateFromArtboard } from "../doc/userTemplate";
 import { FRAME_TEMPLATES } from "../frameTemplates";
@@ -90,12 +90,14 @@ const later = (ms) => act(async () => { await vi.advanceTimersByTimeAsync(ms); }
 beforeEach(() => {
   vi.useFakeTimers();
   drawn.thumbs.length = 0;
+  drawn.sets.length = 0;
+  stored.profile = {};
   files.saved.length = 0;
   labels.camera = null;
   plains = [];
   root = createRoot(stubDocument());
   props = {
-    active: true, item, transformedPreview: r.picture("base", 2200, 1467), normalizedCrop: CROP, freeAngle: 7,
+    active: true, item, transformedPreview: r.picture("base", 2200, 1467), normalizedCrop: CROP, freeAngle: 7, doc: openBoard().doc,
     plain: {
       ready: true, layoutKey: "as it is",
       layoutPlain: (...asked) => {
@@ -117,6 +119,8 @@ describe("the thumbnails", () => {
     await show();
     await later(300);
     expect(tool.thumbs.size).toBe(FRAME_TEMPLATES.length);
+    expect([drawn.sets.length, tool.thumbsMade()]).toEqual([1, 1]);
+    expect(drawn.sets[0]).toMatchObject({ doc: props.doc, templates: FRAME_TEMPLATES, photoKey: "as it is" });
     expect(plains.map(({ asked }) => asked)).toEqual([[props.transformedPreview, CROP, 7]]);
     const small = drawn.thumbs[0];
     expect([small.width, small.height]).toEqual([260, 208]);
@@ -167,6 +171,37 @@ describe("the thumbnails", () => {
     expect(plains.length).toBe(1);
     await later(200);
     expect(plains.length).toBe(2);
+  });
+
+  // R2's C9: a thumbnail is what clicking it puts on, the rest of the edit with it.
+  it("are made again for what is on the photo, and not for a template put on, nor its ratio", async () => {
+    const edit = openBoard();
+    await show({ doc: edit.doc });
+    await later(300);
+    for (const id of ["bar-id", "camera-screen"]) {
+      await show({ doc: edit.template(builtin(id)).doc });
+      await later(300);
+    }
+    expect([plains.length, tool.thumbsMade()]).toEqual([1, 1]);
+    await show({ doc: edit.attach(ownText({ id: "words" })).doc });
+    await later(100);
+    await show({ doc: edit.run((d) => mapAttached(d, (node) => ({ ...node, text: "Other words" }))).doc });
+    await later(100);
+    expect(plains.length).toBe(1);
+    await later(100);
+    expect([plains.length, tool.thumbsMade()]).toEqual([2, 2]);
+    expect(drawn.sets[1].doc).toBe(edit.doc);
+  });
+
+  it("are made again for the author, which is read again on each visit to the tool", async () => {
+    await show();
+    await later(300);
+    await show({ active: false });
+    stored.profile = { author: "Someone" };
+    await show({ active: true });
+    await later(300);
+    expect([plains.length, tool.thumbsMade()]).toEqual([2, 2]);
+    expect(drawn.sets[1].profile).toEqual({ author: "Someone" });
   });
 });
 

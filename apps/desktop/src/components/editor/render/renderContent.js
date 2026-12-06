@@ -6,7 +6,7 @@
 // makes it from pictures that are turned, and graded, already: the preview's.
 
 import { steady } from "../../../utils/math";
-import { buildTransformedCanvas, cutRotatedCrop, getSourceDimensions, releaseCanvasImage } from "./canvasHelpers";
+import { IN_MEMORY, buildTransformedCanvas, cutRotatedCrop, getSourceDimensions, releaseCanvasImage } from "./canvasHelpers";
 
 const wholePixels = ({ x, y, width, height }) => ({
   x: Math.round(x),
@@ -60,10 +60,13 @@ export function previewContentRect(crop, W, H, freeAngle = 0) {
  *   where it is not given
  * @param {Function|null} [o.gradeContent]  the LUT: async (canvas) => graded canvas
  * @param {Function} [o.trace]  called with the name of each step done
+ * @param {boolean} [o.inMemory]  the canvases it makes kept in memory (IN_MEMORY), for a
+ *   source that is: read without the GPU
  * @returns {Promise<{canvas, rect, fullW, fullH}>} the content, its rect in
  *   the turned photo, and the turned photo's size
  */
-export async function renderContent({ sourceImage, quarterTurns, flipX, flipY, freeAngle, normalizedCrop, cut = null, gradeContent = null, trace }) {
+export async function renderContent({ sourceImage, quarterTurns, flipX, flipY, freeAngle, normalizedCrop, cut = null, gradeContent = null, trace, inMemory = false }) {
+  const attrs = inMemory ? IN_MEMORY : undefined;
   const { width: sourceWidth, height: sourceHeight } = getSourceDimensions(sourceImage);
   // Quarter turns + flips only: that is the basis the preview, the crop rect and
   // the layers are expressed in. The free angle is applied when the crop is cut
@@ -76,14 +79,14 @@ export async function renderContent({ sourceImage, quarterTurns, flipX, flipY, f
   const direct = ((quarterTurns % 4) + 4) % 4 === 0 && !flipX && !flipY && !freeAngle;
   const transformedFull = direct
     ? null
-    : buildTransformedCanvas(sourceImage, sourceWidth, sourceHeight, quarterTurns * 90, flipX, flipY);
+    : buildTransformedCanvas(sourceImage, sourceWidth, sourceHeight, quarterTurns * 90, flipX, flipY, attrs);
   const basis = transformedFull || sourceImage;
 
   const fullW = transformedFull ? transformedFull.width : sourceWidth;
   const fullH = transformedFull ? transformedFull.height : sourceHeight;
 
   const rect = cut ?? contentRect(normalizedCrop, fullW, fullH);
-  let canvas = cutRotatedCrop(basis, rect, freeAngle);
+  let canvas = cutRotatedCrop(basis, rect, freeAngle, attrs);
   // The turned copy was only there to cut from.
   releaseCanvasImage(transformedFull);
   trace?.("cut");

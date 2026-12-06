@@ -6,6 +6,7 @@
 
 import api from "../../../api";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { valueEquals } from "../../../../shared/editDocument.mjs";
 import { createFrameResources } from "../doc/frameResources";
 import { FRAME_FONTS } from "../frameTemplates";
 import { loadLogoRegistry, subscribeBrandLogos } from "../render/brandLogos";
@@ -82,15 +83,19 @@ export function cameraLabel(exif, lg, level) {
 
 
 // A state, and what it was last set to: until a render has it, the two are not the same.
-function useTracked(initial) {
+// `same(next, last)`: what is set is what there is (data read again, unchanged): the one
+// there is is kept, and nothing is rendered for it (R2's N23).
+function useTracked(initial, { same = null } = {}) {
   const [value, setValue] = useState(initial);
   const latest = useRef(value);
   const set = useCallback((next) => {
+    if (same?.(next, latest.current)) return;
     latest.current = next;
     setValue(next);
-  }, []);
+  }, [same]);
   return [value, set, latest];
 }
+const AS_DATA = { same: valueEquals };
 
 /**
  * @param {object} options
@@ -109,7 +114,7 @@ export function useFrameResources({ active, needed = false, item, photoKey = ite
 
   // Start from the browse item, then upgrade to full detail (complete EXIF) —
   // once per asset, not per tool activation.
-  const [exif, setExif, exifRef] = useTracked(exifFromItem(item));
+  const [exif, setExif, exifRef] = useTracked(exifFromItem(item), AS_DATA);
   const detailRef = useRef(null); // the read of the detail, settled either way
   useEffect(() => { setExif(exifFromItem(item)); }, [item, setExif]);
   useEffect(() => {
@@ -134,8 +139,8 @@ export function useFrameResources({ active, needed = false, item, photoKey = ite
   // The watermark profile ({author}) and the user's own templates. Read on
   // every activation (Settings may have changed the name since); the promise
   // lets a template that is put on wait for the first read.
-  const [profile, setProfile, profileRef] = useTracked({});
-  const [userTemplates, setUserTemplates, userTemplatesRef] = useTracked([]);
+  const [profile, setProfile, profileRef] = useTracked({}, AS_DATA);
+  const [userTemplates, setUserTemplates, userTemplatesRef] = useTracked([], AS_DATA);
   const userDataRef = useRef(null);
   function loadUserData() {
     if (!userDataRef.current) {

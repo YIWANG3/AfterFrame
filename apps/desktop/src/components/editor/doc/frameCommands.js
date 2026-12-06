@@ -90,6 +90,17 @@ function keptUnder(component, before, key, now) {
   return said !== undefined && valueEquals(said, now) ? null : now;
 }
 
+/** The ratio and the photo's style that are the user's own, whatever template is on: what
+ *  one that says nothing of them keeps. { aspect, photo } */
+export function ownCanvas(doc) {
+  const before = componentOf(doc);
+  const silent = { def: { canvas: {} } };
+  return {
+    aspect: keptUnder(silent, before, "aspect", boardOf(doc).size.aspect),
+    photo: keptUnder(silent, before, "photo", photoOf(doc).style),
+  };
+}
+
 // A colour without a mode is a solid one, and none is white. One with a mode is kept
 // whole: the frame panel keeps a gradient and a blur in a solid one, for when it is
 // switched back. A copy, so the template's own stays as it is.

@@ -23,6 +23,10 @@
 // them on and saved as the editor saves them, so an agent's frame is the editor's file of
 // the same frame, a background made from the photo bringing the panel's margin, corners
 // and shadow. A template's logo on the photo has its soft shadow in the editor too.
+//
+// And the Frame panel's thumbnails (R2's C9): each is what clicking it puts on, the text
+// on the photo and the artboard's ratio with it; going back to the Frame tool does not
+// make them again, another author does.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -822,3 +826,90 @@ for (const background of ["#ffffff", "#000000"]) {
     expectSameFrame(editor, await applyFrame({ template: tpl.id }));
   });
 }
+
+// ── The Frame panel's thumbnails (R2's C9) ───────────────────────────────────────────
+
+// How many sets of the Frame panel's thumbnails were made and shown. The panel keeps the
+// last photo's until this one's are made: wait for one more than before.
+const thumbsMade = () => backdoor("getFrameThumbsMade");
+const madeAfter = (sets) => expect.poll(thumbsMade, { timeout: 30_000 }).toBeGreaterThan(sets);
+
+// A template's thumbnail in the Frame panel once it is drawn: its data URL and pixels.
+async function thumbnailOf(id) {
+  const img = ctx.window.locator(`[data-frame-template="${id}"] img`).first();
+  await expect(img).toHaveAttribute("src", /^data:image\/jpeg/, { timeout: 30_000 });
+  const src = await img.getAttribute("src");
+  return { src, raw: await readRaw(Buffer.from(src.slice(src.indexOf(",") + 1), "base64")) };
+}
+
+test("a template's thumbnail has the text on the photo, at the artboard's ratio", async () => {
+  await open(photos.blue);
+  await addLayers(text("words", { fillColor: "#ffffff", x: 0.5, y: 0.5 }));
+  await layOut((board) => { board.size = { ...board.size, aspect: "4:5" }; });
+  const sets = await thumbsMade();
+  await backdoor("setTool", "frame");
+  await madeAfter(sets);
+  const { raw } = await thumbnailOf("bar-id");
+  // The photo's box: where its blue is.
+  const box = { x0: raw.width, y0: raw.height, x1: -1, y1: -1 };
+  for (let y = 0; y < raw.height; y++) {
+    for (let x = 0; x < raw.width; x++) {
+      if (!near(pixelAt(raw, x, y), BLUE, 30)) continue;
+      Object.assign(box, { x0: Math.min(box.x0, x), y0: Math.min(box.y0, y), x1: Math.max(box.x1, x), y1: Math.max(box.y1, y) });
+    }
+  }
+  const [w, h] = [box.x1 - box.x0 + 1, box.y1 - box.y0 + 1];
+  expect(w, "the photo is in it, as wide as it").toBeGreaterThan(raw.width * 0.9);
+  // The text's white in the middle of the photo.
+  let white = 0;
+  for (let y = Math.round(box.y0 + h * 0.3); y < box.y0 + h * 0.7; y++) {
+    for (let x = Math.round(box.x0 + w * 0.2); x < box.x0 + w * 0.8; x++) if (near(pixelAt(raw, x, y), WHITE, 40)) white += 1;
+  }
+  expect(white, "white pixels of the text on the photo").toBeGreaterThan(40);
+  // As wide to as high as the artboard is once bar-id is clicked: to a pixel.
+  await applyTemplate("bar-id");
+  const file = await sharp(await saveTo("thumbnail-bar-id-4x5.jpg")).metadata();
+  expect(file.width * 5).toBe(file.height * 4);
+  expect(Math.abs(raw.height - (raw.width * file.height) / file.width)).toBeLessThanOrEqual(1);
+  await close();
+});
+
+test("the thumbnails are not made again for going back to the Frame tool; they are for another author", async () => {
+  const made = thumbsMade;
+  // As many sets as there are once nothing more is coming: after the 200 ms they wait and
+  // the profile read as the tool is picked up, many times over.
+  const settled = async () => {
+    let last = -1;
+    let now = await made();
+    while (now !== last) {
+      last = now;
+      await ctx.window.waitForTimeout(1500);
+      now = await made();
+    }
+    return now;
+  };
+  await open(photos.grey);
+  const earlier = await made();
+  await backdoor("setTool", "frame");
+  await madeAfter(earlier);
+  const sets = await settled();
+  const before = await thumbnailOf("bar-id");
+
+  await backdoor("setTool", "text");
+  await backdoor("setTool", "frame");
+  expect(await settled()).toBe(sets);
+  expect((await thumbnailOf("bar-id")).src).toBe(before.src);
+
+  // Settings would say it while the tool is put down; it is read as the tool is picked up.
+  await backdoor("setTool", "text");
+  const profile = await ctx.window.evaluate(() => window.mediaWorkspace.getWatermarkProfile());
+  try {
+    await ctx.window.evaluate((p) => window.mediaWorkspace.saveWatermarkProfile(p), { ...profile, author: "Another Author" });
+    await backdoor("setTool", "frame");
+    await expect.poll(made, { timeout: 30_000 }).toBe(sets + 1);
+    expect(await settled()).toBe(sets + 1);
+  } finally {
+    await ctx.window.evaluate((p) => window.mediaWorkspace.saveWatermarkProfile(p), profile);
+  }
+  await close();
+});

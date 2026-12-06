@@ -561,6 +561,21 @@ describe("the artboard read before it is asked for", () => {
     expect(s.copied.map(([, h]) => h)).toEqual([1000, 1300]);
   });
 
+  // A template's thumbnail (R2's C9) is laid out on a small photo kept in memory.
+  it("of a photo kept in memory, is drawn in memory and read without the worker, and is as light", async () => {
+    const viaWorker = store();
+    viaWorker.light = 0.9;
+    await viaWorker.base.readPicture({ board: overlay(), photoKey: "p1", cut: viaWorker.cut });
+    const s = store();
+    const inMemory = () => canvasStub(1500, 1000, { inMemory: true, light: 0.9 });
+    await s.base.readPicture({ board: overlay(), photoKey: "p1", cut: inMemory });
+    await s.base.readPhoto({ photoKey: "p1", cut: inMemory });
+    expect([s.copied, gpuReads, s.changes]).toEqual([[], 0, 2]);
+    expect(s.base.sampleBase(RECT)).toBe(viaWorker.base.sampleBase(RECT));
+    const doc = framed(template("bar-id"), SIZE, { bg: BLUR });
+    expect(s.base.marginLight(RECT, { fill: doc.artboards[0].fill, layout: resolveArtboard(doc, env) })).toBeCloseTo(0.9 * 0.94, 2);
+  });
+
   it("of a background of the photo's colours, reads the photo for them first", async () => {
     const s = store();
     const board = boardOf(framed(template("overlay-exif"), SIZE, { bg: COLORS }));
