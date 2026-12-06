@@ -370,8 +370,8 @@ export function drawPhotoInnerBorder(ctx, { x, y, width, height }, photoStyle, s
   ctx.beginPath();
   const outer = [x - edge, y - edge, width + 2 * edge, height + 2 * edge];
   if (radius > 0) roundRectPath(ctx, ...outer, radius + edge);
-  // A 6 px chamfer on a 2000 px short edge, contained in even a thin border.
-  else chamferedRectPath(ctx, ...outer, Math.min(edge, short * 0.003));
+  // A 10 px chamfer on a 2000 px short edge, contained in even a thin border.
+  else chamferedRectPath(ctx, ...outer, Math.min(edge, short * 0.005));
   roundRectPath(ctx, x, y, width, height, radius);
   ctx.fill("evenodd");
   ctx.restore();

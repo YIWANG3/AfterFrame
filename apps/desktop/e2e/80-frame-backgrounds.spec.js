@@ -422,8 +422,8 @@ test.describe("Frame backgrounds made from the photo", () => {
     for (const [x, y] of [[900, 85], [900, 1115], [85, 600], [1715, 600]]) {
       expect(lum(at(x, y))).toBeLessThan(16);
     }
-    // The 3 px cuts expose white one pixel inward from each outer corner.
-    for (const [x, y] of [[81, 80], [1718, 80], [1718, 1119], [81, 1119]]) {
+    // The 5 px cuts expose white three pixels inward from each outer corner.
+    for (const [x, y] of [[83, 80], [1716, 80], [1716, 1119], [83, 1119]]) {
       expect(at(x, y)).toEqual([255, 255, 255]);
     }
     expect(at(84, 84)).toEqual([0, 0, 0]);
