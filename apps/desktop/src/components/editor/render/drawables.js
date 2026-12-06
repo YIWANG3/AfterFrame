@@ -48,7 +48,7 @@ export function projectPlaced(node, { frames, toTarget, target, layout }) {
 // The layer's fields, at the place it is projected to, turned by as much as the target is
 // turned against the photo (today it is not). Its sizes are the layer's (against the turned
 // photo's width) times the target's width against that, worked out in the order the save
-// before the plan did (saveImage.js, mapLayer): the same numbers to the last bit. A canvas
+// before the plan did (its mapLayer): the same numbers to the last bit. A canvas
 // rounds some of them up (drawLayers: the scratch canvas a text or a sticker is drawn on),
 // and a size a bit over a whole number of pixels is a pixel more.
 function onTarget(layer, { x, y }, { place, target, turn, k }) {

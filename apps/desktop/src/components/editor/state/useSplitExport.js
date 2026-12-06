@@ -1,7 +1,8 @@
 // Export for the seamless split tool: N panel files into a subfolder next to
 // the original, each registered as a derived version of the source asset.
 //
-// Two paths, chosen like saveImage.js:
+// Two paths, chosen as the editor's save chose them before the render plan (R3
+// moves the split onto it):
 //  • native — the main process cuts the region once out of the source file
 //    and slices it (processAndSavePanels), full source resolution, EXIF
 //    carried over.

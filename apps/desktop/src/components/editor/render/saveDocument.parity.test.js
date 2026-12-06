@@ -3,11 +3,12 @@
 // the save does is the calls it makes to the canvas and to the main process.
 //
 // The left side is the frozen copy of the save before the render plan
-// (testing/legacySave.js), given what the editor gives it (the frozen saveArgs). It is held
-// to the live saveEditedImage, which makes the same calls (the copy is right), and to
-// saveDocument (R2), which must too: the same route, the same arguments to the main
-// process, the same canvases of the same sizes and every call on them, numbers to 1e-6.
-// Where saveDocument is meant to differ, a commit says so in KNOWN, below.
+// (testing/legacySave.js), given what the editor gave it (the frozen saveArgs). Until R2's
+// C10 it was held to the live saveEditedImage too, which made the same calls (the copy is
+// right). It is held to saveDocument (R2), which must make them too: the same route, the
+// same arguments to the main process, the same canvases of the same sizes and every call
+// on them, numbers to 1e-6. Where saveDocument is meant to differ, a commit says so in
+// KNOWN, below.
 //
 // The frozen side's calls over the fixed corpus are kept as hashes
 // (testing/saveCorpus.calls.json): what it draws with is the live code's, and a change
@@ -59,15 +60,13 @@ vi.mock("../mockups", async (original) => ({
   mockupImageIfLoaded: () => io.camera,
 }));
 
-const { saveEditedImage } = await import("./saveImage");
 const { saveDocument } = await import("./saveDocument");
 const { layerDrawer } = await import("./drawLayers");
 const { differences } = await import("./testing/nearly");
 const { featherOf, photoOf: photoNodeOf } = await import("../doc/commands");
 const { deleteNodes } = await import("../doc/layerCommands");
-const { saveArgs: liveSaveArgs } = await import("./saveArgs");
 const { legacyEditArgs, legacyEditorArgs, legacySaveArgs, legacySaveEditedImage, legacySavedEdit } = await import("./testing/legacySave");
-const { agentEntries, corpusEnv, corpusGroups } = await import("./testing/saveCorpus");
+const { agentEntries, corpusEnv, corpusGroups, marginGroups } = await import("./testing/saveCorpus");
 const { createTransition } = await import("../doc/transition");
 const { validateDoc } = await import("../../../../shared/editDocument.mjs");
 const { canvasMockupAsset } = await import("../imageMath");
@@ -134,7 +133,7 @@ async function recorded(entry, save) {
   io.entry = entry;
   io.log = r.log;
   io.nameOf = r.nameOf;
-  io.camera = r.picture("camera", 1143, 849);
+  io.camera = entry.camera === "missing" ? null : r.picture("camera", 1143, 849);
   io.qualities = [];
   let result;
   try {
@@ -148,16 +147,16 @@ async function recorded(entry, save) {
 // Overwrite's copy of the photo (useHeldOriginal), which is what it is read from.
 const heldOf = (entry) => entry.overwrite && { id: "held-1", heldPath: "/held/1/photo.jpg", restore: entry.overwrite.restore, label: "too large" };
 
-/** An entry of the corpus saved by the editor: frozen, or live. */
-function editorSave(entry, transition, { frozen }) {
+/** An entry of the corpus saved by the editor before the render plan, frozen. */
+function editorSave(entry, transition) {
   return async (r) => {
     const layers = transition.layers(entry.doc);
     const overwrite = heldOf(entry);
     const args = legacyEditorArgs(
       { doc: entry.doc, transition, photo: photoOf(r, entry, layers), paths: pathsOf(entry), overwrite },
-      { saveArgs: frozen ? legacySaveArgs : liveSaveArgs },
+      { saveArgs: legacySaveArgs },
     );
-    return (frozen ? legacySaveEditedImage : saveEditedImage)(args);
+    return legacySaveEditedImage(args);
   };
 }
 
@@ -204,7 +203,7 @@ async function referenceOf(entry, transition, frozen, made = {}) {
   const without = { ...entry, doc: deleteNodes(entry.doc, offBoard) };
   const other = transitionOf(without, made);
   return {
-    reference: await recorded(without, editorSave(without, other, { frozen: true })),
+    reference: await recorded(without, editorSave(without, other)),
     layers: other.layers(without.doc),
     extra: [{ kind: "off-board", ids: offBoard, text: `drawn off the artboard: ${offBoard.join(", ")}` }],
   };
@@ -233,7 +232,7 @@ const routeOf = ({ log }) => {
  * camera, every sticker and logo, every line of text. A save that draws none of it, or
  * fails, is no save to hold another against.
  */
-function expectDrawn(run, { layers, mockup, throws }) {
+function expectDrawn(run, { layers, mockup, throws, camera: picture = "loaded" }) {
   if (throws) {
     expect(run.error).toMatch(throws);
     return;
@@ -246,7 +245,7 @@ function expectDrawn(run, { layers, mockup, throws }) {
     return;
   }
   const pictures = new Set(run.log.filter(([, call]) => call === "drawImage").map(([, , picture]) => picture).filter((name) => !isCanvas(name)));
-  const camera = canvasMockupAsset({ mockup }) ? ["camera"] : [];
+  const camera = canvasMockupAsset({ mockup }) && picture === "loaded" ? ["camera"] : [];
   expect([...pictures].sort()).toEqual([...new Set(["photo", ...camera, ...layers.filter(isStickerLayer).map((l) => l.stickerPath)])].sort());
   const lines = layers.filter(isTextLayer).flatMap((layer) => (applyTextCase(layer.text, layer.textCase) || " ").split("\n").filter(Boolean));
   expect(run.log.filter(([, call]) => call === "fillText").length).toBe(lines.length);
@@ -352,14 +351,14 @@ const ratioOf = (aspect) => {
 };
 
 /** What the rows ask of an entry's edit: its plan's photo and output, and the save before
- *  it's cut of the photo. */
-function featuresOf(entry, transition) {
+ *  it's cut of the photo and the size it encoded (`before`, encodedSize's; none where the
+ *  main process saved it). */
+function featuresOf(entry, transition, before) {
   const layout = transition.layoutOf(entry.doc);
   const { sid } = photoNodeOf(entry.doc).source;
   const downsampled = entry.source === "downsampled";
   const sources = { [sid]: { ...entry.s1, downsampled } };
   const plan = planDocument(entry.doc, layout, { kind: "export" }, { sources });
-  const before = planDocument(entry.doc, layout, { kind: "export" }, { sources, rule: "today" }).size;
   const image = imageOf(plan);
   const { quarterTurns, normalizedCrop } = image.source.edit;
   const [fullW, fullH] = quarterTurns % 2 ? [entry.s1.h, entry.s1.w] : [entry.s1.w, entry.s1.h];
@@ -374,10 +373,11 @@ function featuresOf(entry, transition) {
     downsampled,
     angle,
     camera: plan.ops.some(({ op }) => op === "camera"),
+    blurred: boardOf(entry.doc).fill?.mode === "blur",
     margins: Object.values(layout.pad).some((side) => side > 0),
     ratio: ratioOf(boardOf(entry.doc).size.aspect),
     // How much the output grew or shrank, on the side it did most.
-    grown: plan.size && before ? Math.max(Math.abs(plan.size.w - before.w), Math.abs(plan.size.h - before.h)) : 0,
+    grown: plan.size && before ? Math.max(Math.abs(plan.size.w - before.width), Math.abs(plan.size.h - before.height)) : 0,
     // How far the cut was moved back inside the photo, where it was cut past its edge.
     movedBack: !angle && cut && cut.width === was.width && cut.height === was.height ? Math.max(Math.abs(cut.x - was.x), Math.abs(cut.y - was.y)) : 0,
     // edit_asset's recipe; a cut of it the main process cannot make (out past the photo),
@@ -442,6 +442,13 @@ const KNOWN = [
     applies: ({ camera }) => camera,
     explains: (delta) => (delta.kind === "number" || delta.kind === "size") && within(delta, 2),
     why: "Around a camera the file is latticeOf's: up to 2 px each way from the save before, the photo moved with it.",
+  },
+  {
+    // Seen once the saves with margins of composeArtboard.test.js were in the corpus (C10).
+    id: "K4-blur", commit: "C4", witness: "margins/blur/plain/stack/big",
+    applies: ({ camera, blurred }) => camera && blurred,
+    explains: (delta) => delta.kind === "number" && delta.call === "drawImage" && within(delta, 3),
+    why: "Around a camera the photo blurred behind it is worked on a canvas a blur's reach wider each way (drawBlurredCover); where that reach is a whole number of pixels, the last bit of K4's short edge takes it a pixel further: the photo drawn over it up to 3 px bigger, the file as K4 has it.",
   },
   {
     id: "K-ratio", commit: "C4", witness: "edge/4032x3024/1x1",
@@ -513,23 +520,20 @@ function unknownOf(entry, deltas, features, { known = KNOWN, seen = witnessed } 
 }
 const witnessed = new Set();
 
-/** The frozen save, the live one and the document's of a corpus entry: the same calls, of
- *  a save that drew what it had to. The frozen one's hash is kept. */
+/** The frozen save and the document's of a corpus entry: the same calls, of a save that
+ *  drew what it had to. The frozen one's hash is kept. */
 async function holdEditor(entry) {
   const transition = transitionOf(entry);
   const layers = transition.layers(entry.doc);
   const mockup = cameraOf(transition.layoutOf(entry.doc));
-  const frozen = await recorded(entry, editorSave(entry, transition, { frozen: true }));
-  const live = await recorded(entry, editorSave(entry, transition, { frozen: false }));
+  const frozen = await recorded(entry, editorSave(entry, transition));
   const planned = await recorded(entry, documentSave(entry, transition));
   const { reference, layers: drawn, extra } = await referenceOf(entry, transition, frozen);
-  expectDrawn(frozen, { layers, mockup, throws: entry.throws });
-  expectDrawn(planned, { layers: drawn, mockup, throws: entry.throws });
-  expect(live.log).toEqual(frozen.log);
-  expect(live.saved).toEqual(frozen.saved);
-  expect(live.error).toEqual(frozen.error);
+  expectDrawn(frozen, { layers, mockup, throws: entry.throws, camera: entry.camera });
+  expectDrawn(planned, { layers: drawn, mockup, throws: entry.throws, camera: entry.camera });
   const deltas = [...extra, ...deltasOf(planned, reference)];
-  return { route: routeOf(frozen), hash: hashOf(frozen), unknown: unknownOf(entry, deltas, featuresOf(entry, transition)), planned };
+  const features = featuresOf(entry, transition, encodedSize(reference));
+  return { route: routeOf(frozen), hash: hashOf(frozen), unknown: unknownOf(entry, deltas, features), planned };
 }
 
 function checkKept(name, hash) {
@@ -553,7 +557,7 @@ async function agentDeltas({ name, s1, recipe, payload, entry, frozen, planned, 
   }
   const stickers = new Map((recipe.layers ?? []).filter(({ type }) => type === "sticker").map(({ path }) => [path, { naturalWidth: 900, naturalHeight: 600 }]));
   const { doc, transition } = recipeDocument(recipe, { s1, source: { assetId: "agent", path: payload.imagePath }, measure, stickers });
-  const features = featuresOf({ ...entry, doc }, transition);
+  const features = featuresOf({ ...entry, doc }, transition, encodedSize(frozen));
   // The layers, as the document draws them: on the photo (but its wash), then on the artboard.
   const photo = photoNodeOf(doc);
   const ids = [...photo.children, ...boardOf(doc).children.filter((node) => node !== photo)]
@@ -576,10 +580,10 @@ async function agentDeltas({ name, s1, recipe, payload, entry, frozen, planned, 
 
 // ── The corpus ───────────────────────────────────────────────────────────────
 
-const GROUPS = corpusGroups();
+const GROUPS = { ...corpusGroups(), ...marginGroups() };
 const routes = {};
 
-describe("the frozen save, the live one and the document's, over the corpus", () => {
+describe("the frozen save and the document's, over the corpus", () => {
   // As the editor could have them: the built app's run of the corpus loads them whole
   // (loadDocument), which takes nothing less.
   it("are of documents the editor could have", () => {
@@ -606,7 +610,7 @@ describe("the frozen save, the live one and the document's, over the corpus", ()
   }
 
   // edit_asset's: the frozen save of what its handler gave saveEditedImage before R2's C7
-  // (legacyEditArgs), the live saveEditedImage, and the document's (agent/editRecipe.js).
+  // (legacyEditArgs), and the document's (agent/editRecipe.js).
   it("make the same calls, and so does the document's save: the agent's recipes", async () => {
     const drifted = [];
     const unknown = [];
@@ -617,14 +621,12 @@ describe("the frozen save, the live one and the document's, over the corpus", ()
       const loadImage = (r) => async (path) => Object.assign(r.picture(path, 900, 600), { src: path });
       const legacy = (save, given = payload) => async (r) => save(await legacyEditArgs(given, r.picture("photo", s1.w, s1.h), { loadImage: loadImage(r) }));
       const frozen = await recorded(entry, legacy(legacySaveEditedImage));
-      const live = await recorded(entry, legacy(saveEditedImage));
       const planned = await recorded(entry, (r) => saveRecipe(
         { pixelPath: payload.imagePath, originPath: payload.imagePath, assetId: "agent", savePath: payload.savePath, ...recipe },
         { picture: r.picture("photo", s1.w, s1.h), loadImage: loadImage(r), measure },
       ));
       const layers = (await legacyEditArgs(payload, { width: s1.w, height: s1.h }, { loadImage: async (path) => ({ src: path, naturalWidth: 900, naturalHeight: 600 }) })).layers;
       expectDrawn(frozen, { layers, mockup: null });
-      expect(live.log).toEqual(frozen.log);
       routes[name] = routeOf(frozen);
       const wrong = checkKept(name, hashOf(frozen));
       if (wrong) drifted.push(wrong);
@@ -639,7 +641,7 @@ describe("the frozen save, the live one and the document's, over the corpus", ()
   it("draw a text, a template's logo, and a camera stacked with a sticker", async () => {
     const named = (group, name) => GROUPS[group]().find((entry) => entry.name === name);
     const drawn = async (entry) => {
-      const { log } = await recorded(entry, editorSave(entry, transitionOf(entry), { frozen: false }));
+      const { log } = await recorded(entry, documentSave(entry, transitionOf(entry)));
       return {
         pictures: [...new Set(log.filter(([, call]) => call === "drawImage").map(([, , picture]) => picture).filter((name) => !isCanvas(name)))].sort(),
         texts: log.filter(([, call]) => call === "fillText").map(([, , text]) => text),
@@ -719,7 +721,7 @@ describe("the frozen save, the live one and the document's, over the corpus", ()
 
 // Long edits made at random, saved at steps along the way: not kept, as how many there
 // are is the run's (R2_PARITY_RUNS).
-describe("the frozen save, the live one and the document's, over long random edits", () => {
+describe("the frozen save and the document's, over long random edits", () => {
   for (let run = 1; run <= RUNS; run += 1) {
     it(`make the same calls: edit ${run}`, async () => {
       const { history, env: given, photo } = runEdit(run, newReport());
@@ -729,14 +731,13 @@ describe("the frozen save, the live one and the document's, over long random edi
         const entry = { name: `random/${run}/${i}`, doc, s1: photo.s1, source: "file", format: "png", overwrite: null };
         const transition = transitionOf(entry, { blobs: history.blobs, env: given });
         const layers = transition.layers(doc);
-        const frozen = await recorded(entry, editorSave(entry, transition, { frozen: true }));
-        const live = await recorded(entry, editorSave(entry, transition, { frozen: false }));
+        const frozen = await recorded(entry, editorSave(entry, transition));
         const planned = await recorded(entry, documentSave(entry, transition, history.blobs));
         const { reference, extra } = await referenceOf(entry, transition, frozen, { blobs: history.blobs, env: given });
         expectDrawn(frozen, { layers, mockup: cameraOf(transition.layoutOf(doc)) });
-        expect(live.log).toEqual(frozen.log);
         // What a known row explains, but on no witness: what a random edit shows is not seen.
-        expect(unknownOf(entry, [...extra, ...deltasOf(planned, reference)], featuresOf(entry, transition), { seen: new Set() })).toEqual([]);
+        const features = featuresOf(entry, transition, encodedSize(reference));
+        expect(unknownOf(entry, [...extra, ...deltasOf(planned, reference)], features, { seen: new Set() })).toEqual([]);
       }
     });
   }

@@ -24,9 +24,9 @@ let mainLog = ""; // the main process's: which saves it made
 // The pixel tests below look at what a render puts where: an edit's crop, margins,
 // caption and scrim, and a frame's text. Their photos are made here, so every pixel of
 // one is known, and where things have to be is worked out from the request and the
-// photo's size, as render/saveImage.js and render/frameRender.js lay them out today. A
-// guard for the render plan (R2 in docs/edit-document.md) and for frames laid out by the
-// document (D4): neither is to move them. Of a text nothing is asked but where the app's
+// photo's size, as the save and the frame renderer before the render plan laid them out.
+// A guard for the render plan (R2 in docs/edit-document.md) and for frames laid out by
+// the document (D4): neither is to move them. Of a text nothing is asked but where the app's
 // own fonts have its letters, so it holds on macOS and Windows alike.
 
 // Both ways up: an edit's text is sized by the photo's width and its margins by the
@@ -168,11 +168,11 @@ const EDIT = {
 };
 const CAPTION = { type: "text", text: "AFTERFRAME", x: 0.35, y: 0.93, size: 0.05, color: "#222222" };
 
-// Where an edit puts things (render/saveImage.js): the crop, in the photo's pixels, with
-// the margins, of the crop's short edge, around it; whole pixels for these photos. A
-// layer's place is a fraction of the whole photo, before the crop, and its size one of
-// the photo's width (doc/agentRecipe.js): `at` is where a place lands in the file, and
-// `source` what of the photo is at a pixel of it.
+// Where an edit puts things (as the save before the render plan did): the crop, in the
+// photo's pixels, with the margins, of the crop's short edge, around it; whole pixels for
+// these photos. A layer's place is a fraction of the whole photo, before the crop, and its
+// size one of the photo's width (doc/agentRecipe.js): `at` is where a place lands in the
+// file, and `source` what of the photo is at a pixel of it.
 function edited({ width, height }) {
   const { crop } = EDIT.geometry;
   const cut = { left: crop.x * width, top: crop.y * height, width: crop.w * width, height: crop.h * height };

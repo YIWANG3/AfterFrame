@@ -1,7 +1,7 @@
-// Which plans the main process saves (sharpRoute.js), and with what: those today's save gave
-// it (saveImage.js), with the same numbers and the whole pixels the main process works out
-// of the file itself (electron/ipc/saveFile.js), and none whose export is not at the
-// photo's own pixels.
+// Which plans the main process saves (sharpRoute.js), and with what: those the save
+// before the plan gave it (testing/legacySave.js), with the same numbers and the whole
+// pixels the main process works out of the file itself (electron/ipc/saveFile.js), and
+// none whose export is not at the photo's own pixels.
 
 import { describe, expect, it } from "vitest";
 import { geometryFromLegacy, makeFrames, sharpLattice } from "../../../../shared/editGeometry.mjs";
@@ -39,7 +39,7 @@ describe("the main process's save of a plan", () => {
       const { plan, transition } = planOf(entry);
       const edit = legacySavedEdit({ state: transition.state(entry.doc), layers: transition.layers(entry.doc), depthFeather: 0, layout: transition.layoutOf(entry.doc) });
       const { quarterTurns, freeAngle, flipX, flipY, normalizedCrop, canvasPad: pad, canvasAspect: aspect, canvasMockup: mockup, layers, lut, offBoard } = edit;
-      // saveImage.js: no layer, no margins, ratio or camera, no LUT (the corpus grades every one).
+      // The save before: no layer, no margins, ratio or camera, no LUT (the corpus grades every one).
       // But for what the user moved wholly off the artboard, which it drew and the plan does
       // not (R2's C6, question 8).
       const drawn = layers.filter(({ id }) => !offBoard.includes(id));

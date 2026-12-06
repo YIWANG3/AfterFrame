@@ -1,16 +1,18 @@
 // What the plan draws over the photo (drawables.js), projected straight from the document,
 // is where the save before it put each layer (saveImage.js's mapLayer, of the editor's v1
-// layers): by the plan's whole pixels of that save ("today"), over the save's whole corpus,
-// to the last digits a sum of floats can differ in; by its own, within a pixel.
-// doc/projectLayers.test.js proves the same of one attached layer and its numbers alone.
+// layers): on the whole pixels of that save (testing/legacySave.js, legacyLattice), over
+// the save's whole corpus, to the last digits a sum of floats can differ in; on the plan's
+// own, within a pixel. doc/projectLayers.test.js proves the same of one attached layer and
+// its numbers alone.
 
 import { describe, expect, it } from "vitest";
-import { featherOf, photoOf } from "../doc/commands";
+import { makeFrames } from "../../../../shared/editGeometry.mjs";
+import { boardOf, featherOf, photoOf } from "../doc/commands";
 import { createTransition } from "../doc/transition";
 import { scaledSizes } from "../layerSizeFields";
 import { drawablesOf, projectPlaced } from "./drawables";
 import { imageOf, planDocument } from "./renderPlan";
-import { legacySavedEdit } from "./testing/legacySave";
+import { legacyLattice, legacySavedEdit } from "./testing/legacySave";
 import { differences } from "./testing/nearly";
 import { corpusEnv, corpusGroups } from "./testing/saveCorpus";
 
@@ -18,9 +20,9 @@ const GROUPS = corpusGroups();
 
 const transitionOf = (entry) => createTransition({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) });
 
-/** saveImage.js's mapLayer, on the output the plan has (renderPlan.test.js holds that to
- *  today's): a photo pixel (X, Y) of the turned photo lands at the photo's box plus its
- *  distance from the cut's corner, and sizes go by the output's width. */
+/** saveImage.js's mapLayer, on the output the plan has: a photo pixel (X, Y) of the turned
+ *  photo lands at the photo's box plus its distance from the cut's corner, and sizes go by
+ *  the output's width. */
 function mapLayerOf(plan) {
   const image = imageOf(plan);
   const { cut, edit: { quarterTurns } } = image.source;
@@ -49,11 +51,23 @@ function todaysLayers(entry, transition, layout) {
   return layers.filter(({ id }) => !offBoard.includes(id));
 }
 
-function drawnBoth(entry, rule = "today") {
+// The plan on the whole pixels of the save before it: its size, and the photo's box, scale,
+// cut and M(S3 → target) on it.
+function onLegacyLattice(plan, entry, layout) {
+  const image = imageOf(plan);
+  const { pad, aspect } = boardOf(entry.doc).size;
+  const canvas = { pad: { ...pad }, aspect: aspect && typeof aspect === "object" ? `${aspect.w}:${aspect.h}` : aspect, mockup: layout.camera ?? null };
+  const lattice = legacyLattice(makeFrames(image.geometry, { s1: image.s1 }), layout, { normalizedCrop: image.source.edit.normalizedCrop, canvas });
+  const moved = { ...image, place: lattice.photo, k: lattice.k, toTarget: lattice.toTarget, source: { ...image.source, cut: lattice.cut } };
+  return { ...plan, size: lattice.size, ops: plan.ops.map((op) => (op === image ? moved : op)) };
+}
+
+function drawnBoth(entry, { legacy = true } = {}) {
   const transition = transitionOf(entry);
   const layout = transition.layoutOf(entry.doc);
   const sources = { [photoOf(entry.doc).source.sid]: { ...entry.s1, downsampled: false } };
-  const plan = planDocument(entry.doc, layout, { kind: "export" }, { sources, rule });
+  const planned = planDocument(entry.doc, layout, { kind: "export" }, { sources });
+  const plan = legacy ? onLegacyLattice(planned, entry, layout) : planned;
   return {
     plan,
     planned: drawablesOf(plan, { layout, blobs: entry.blobs }).map(({ layer }) => layer),
@@ -63,7 +77,7 @@ function drawnBoth(entry, rule = "today") {
 
 describe("what the plan draws over the photo", () => {
   for (const [group, make] of Object.entries(GROUPS)) {
-    it(`is where today's save drew it, to 1e-9: ${group}`, () => {
+    it(`is where the save before drew it, on its whole pixels, to 1e-9: ${group}`, () => {
       const wrong = make().flatMap((entry) => {
         const { planned, today } = drawnBoth(entry);
         return differences(planned, today, { at: entry.name });
@@ -78,7 +92,7 @@ describe("what the plan draws over the photo", () => {
   for (const [group, make] of Object.entries(GROUPS)) {
     it(`is, by the plan's own whole pixels, within a pixel of where mapLayer puts it on that file: ${group}`, () => {
       const far = make().flatMap((entry) => {
-        const { plan, planned, today } = drawnBoth(entry, "plan");
+        const { plan, planned, today } = drawnBoth(entry, { legacy: false });
         const { w, h } = plan.size;
         return planned.flatMap((layer, i) => {
           const was = today[i];

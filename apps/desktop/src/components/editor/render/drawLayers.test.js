@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { layerDrawer, loadLayerFonts } from "./drawLayers";
+import { drawLayersOnCanvas, layerDrawer, loadLayerFonts } from "./drawLayers";
 import { createDefaultLayer, createOverlayLayer } from "../textState";
+import { recorder } from "./testing/recordingContext";
 
 // document.fonts stand-in: records each load(font, text) and answers with `answer`.
 function stubFonts(answer = () => Promise.resolve([])) {
@@ -120,5 +121,29 @@ describe("layerDrawer", () => {
     expect(pictures).toHaveLength(1);
     expect(drawn).toContain(pictures[0]);
     expect(cache.size).toBe(0);
+  });
+});
+
+describe("a wash", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const drawn = (layer) => {
+    const r = recorder();
+    vi.stubGlobal("document", r.document);
+    const canvas = document.createElement("canvas");
+    drawLayersOnCanvas(canvas.getContext("2d"), 400, 200, [{ ...layer, overlayRect: { x: 0.25, y: 0.1, width: 0.5, height: 0.6 } }], new Map());
+    return r.log.filter(([on]) => on === "c0.ctx");
+  };
+
+  it("is turned about its box's centre by its rotation", () => {
+    const wash = createOverlayLayer({ mode: "solid", color: "#003300", opacity: 40 });
+    const flat = drawn(wash);
+    const turned = drawn({ ...wash, rotation: 30 });
+    // The box is 200 × 120 at (100, 20): its centre is (200, 80).
+    expect(turned.slice(0, 4)).toEqual([["c0.ctx", "save"], ["c0.ctx", "translate", 200, 80], ["c0.ctx", "rotate", Math.PI / 6], ["c0.ctx", "translate", -200, -80]]);
+    expect(turned.slice(4, -1)).toEqual(flat);
+    expect(turned.at(-1)).toEqual(["c0.ctx", "restore"]);
+    expect(flat.some(([, method]) => method === "fillRect")).toBe(true);
+    expect(flat.some(([, method]) => method === "rotate")).toBe(false);
   });
 });

@@ -14,11 +14,11 @@ import { FRAME_TEMPLATES } from "../../frameTemplates";
 import { BASE_STATE } from "../../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../../textState";
 import { createBlobStore } from "../../doc/blobStore";
-import { boardOf, patchPhoto, photoOf, setGeometry } from "../../doc/commands";
+import { boardOf, patchBoard, patchPhoto, photoOf, setGeometry } from "../../doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "../../doc/components";
 import { applyTemplate, frameOf, setHidden, setMockup } from "../../doc/frameCommands";
 import { setShown } from "../../doc/layerCommands";
-import { adjustmentsFromLegacy, docFromLegacy } from "../../doc/legacy";
+import { adjustmentsFromLegacy, docFromLegacy, fillFromLegacy } from "../../doc/legacy";
 import { EXIF, envOf, savedTemplate } from "../../doc/testing/todaysFrame";
 
 export const CAMERA_EXIF = EXIF["Canon R5"];
@@ -50,16 +50,18 @@ const PAD0 = { top: 0, right: 0, bottom: 0, left: 0 };
  *   overwrite: null, or { restore } (every edit undone: the photo as it was)
  *   depth: the photo has a depth field
  *   throws: the error the save ends in, where it ends in one
+ *   camera: "loaded", or "missing" where a camera's picture cannot be loaded
  *   e2e: false where the built app cannot be given it
  */
 function entry(name, { doc, blobs }, more = {}) {
   const {
     s1, orientation = 1, source = "file", format = "png", overwrite = null, depth = false, throws = null, exif = CAMERA_EXIF,
+    camera = "loaded",
   } = more;
   const plain = source === "file" && !overwrite && !depth && !throws && !photoOf(doc).adjustments.length;
   return {
-    name, doc, blobs, s1, exif, orientation, source, format, overwrite, depth, throws,
-    e2e: more.e2e ?? (plain && !usesBlobs(doc)),
+    name, doc, blobs, s1, exif, orientation, source, format, overwrite, depth, throws, camera,
+    e2e: more.e2e ?? (plain && camera === "loaded" && !usesBlobs(doc)),
   };
 }
 
@@ -331,6 +333,70 @@ export function sourceGroups() {
       entry("overwrite/changed-bare", bare(), { s1, source: "changed", overwrite: { restore: false }, format: "jpg" }),
     ],
   };
+}
+
+// ── Margins ──────────────────────────────────────────────────────────────────
+
+/**
+ * The saves with margins composeArtboard.test.js held to the save before until R2's C10:
+ * each background, the photo plain and rounded with a shadow, on a camera's screen and in
+ * a stack (the camera's picture loaded, and not), a scrim, a LUT, a photo turned and
+ * straightened at 9:16; on a small photo and one big enough to be brought down to the
+ * camera's resolution. A group a background. Not in corpusGroups: only the parity test
+ * saves them (composeArtboard.test.js holds composeArtboard itself to every one).
+ */
+export function marginGroups() {
+  const pad = { top: 0.07, right: 0.05, bottom: 0.13, left: 0.061 };
+  const sizes = { small: { w: 601, h: 399 }, big: { w: 6000, h: 4000 } };
+  const styles = { plain: null, rounded: { radius: 35, shadow: 60 } };
+  const cameras = {
+    screen: { id: "hasselblad-x2d-ii", fit: "fill", rotation: "auto", layout: "screen", reflection: true, exposure: 20, radius: 0 },
+    stack: { id: "leica-m11-p", fit: "contain", rotation: "auto", layout: "stack", reflection: false, exposure: 0, radius: 30 },
+  };
+  const backgrounds = {
+    colour: { mode: "solid", color: "#d8c7a1" },
+    gradient: { mode: "gradient", gradient: { angle: 37, stops: [{ pos: 0, color: "#112233", opacity: 1 }, { pos: 1, color: "#ffffff", opacity: 0.5 }] } },
+    blur: { mode: "blur", blur: 63 },
+    palette: { mode: "palette", angle: 120 },
+    none: undefined,
+  };
+  // The photo in margins, or on a camera with its background and style.
+  const bare = (s1, bg, photo) => fromLegacy({ s1, state: { canvas: { pad, bg, photo } } });
+  const onCamera = (s1, bg, photo, camera, state = {}) => {
+    const made = framed(fromLegacy({ s1, state }), componentFromBuiltin({ id: "camera-screen-plain" }));
+    let doc = setMockup(made.doc, camera, { exif: CAMERA_EXIF });
+    doc = patchPhoto(patchBoard(doc, { fill: fillFromLegacy(bg ?? { mode: "solid", color: "#ffffff" }) }), { style: photo });
+    return { ...made, doc };
+  };
+  const groups = {};
+  for (const [b, bg] of Object.entries(backgrounds)) {
+    groups[b] = () => Object.entries(sizes).flatMap(([size, s1]) => Object.entries(styles).flatMap(([style, photo]) => [
+      entry(`margins/${b}/${style}/${size}`, bare(s1, bg, photo), { s1 }),
+      ...Object.entries(cameras).map(([at, camera]) => entry(`margins/${b}/${style}/${at}/${size}`, onCamera(s1, bg, photo, camera), { s1 })),
+    ]));
+  }
+  groups.more = () => {
+    const s1 = sizes.small;
+    const lut = { id: "lut-1", name: "Film", strength: 0.8 };
+    const graded = (made) => ({ ...made, doc: patchPhoto(made.doc, { adjustments: adjustmentsFromLegacy(lut) }) });
+    const crop = { x: 0.13, y: 0.07, width: 0.61, height: 0.55 };
+    const scrim = { edge: "bottom", from: "rgba(0,0,0,0)", to: "rgba(0,0,0,0.6)", height: 0.4 };
+    // The scrim over a camera that stands in for the photo too.
+    const screened = onCamera(s1, backgrounds.colour, null, cameras.screen, { canvas: { scrim: { mode: "solid", color: "#003300", opacity: 40 } } });
+    const turned = withGeometry(
+      fromLegacy({ s1, state: { canvas: { pad, aspect: "9:16", bg: backgrounds.blur, photo: styles.rounded } } }),
+      fitted(s1, { quarterTurns: 1, flipY: true, freeAngle: 7.3, normalizedCrop: { x: 0.2, y: 0.2, width: 0.6, height: 0.5 } }),
+    );
+    return [
+      entry("margins/crop-lut-scrim", graded(fromLegacy({ s1, state: { normalizedCrop: crop, canvas: { pad, bg: backgrounds.palette, scrim } } })), { s1 }),
+      entry("margins/scrim-on-screen", screened, { s1 }),
+      entry("margins/turned-9x16", turned, { s1 }),
+      ...Object.entries(cameras).flatMap(([at, camera]) => Object.entries(sizes).map(([size, size1]) => (
+        entry(`margins/${at}/${size}/camera-missing`, onCamera(size1, backgrounds.colour, null, camera), { s1: size1, camera: "missing" })
+      ))),
+    ];
+  };
+  return prefixed("margins", groups);
 }
 
 // ── The agent's recipes (edit_asset) ─────────────────────────────────────────

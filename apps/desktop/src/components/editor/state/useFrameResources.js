@@ -20,15 +20,14 @@ export { loadedFonts } from "./frameLoaders";
 const choicesOf = (p) => JSON.stringify([p?.brandLogos || {}, p?.cameraNames || {}]);
 
 // Canvas measureText silently substitutes a system fallback until the bundled
-// @font-face (Outfit, font-display: swap) has actually loaded. buildFrameLayers
-// measures each text line to place its VISUAL CENTER (box.cx), and the editor
+// @font-face (Outfit, font-display: swap) has actually loaded. A template's
+// layout measures each text line to place its VISUAL CENTER, and the editor
 // centers left/right-anchored preset text at that center — so a wrong-width
 // measure shifts a line by an amount PROPORTIONAL to its width, i.e. a wider
 // line (the EXIF row) drifts further right than a narrower one (the model row),
 // breaking their shared left edge. The baked preview pins the left edge instead,
 // so it stays correct — which is why the mismatch only shows in the editor.
-// Force the frame fonts to load before measuring (frame-lab awaits
-// document.fonts.ready for the same reason). Memoized: fonts load once.
+// Force the frame fonts to load before measuring. Memoized: fonts load once.
 let _frameFontsReady = null;
 export function ensureFrameFontsLoaded() {
   if (_frameFontsReady) return _frameFontsReady;

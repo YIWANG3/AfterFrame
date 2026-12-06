@@ -2,9 +2,9 @@
 // template's elements as nodes, each with the key of its element, with what the
 // user changed of them and without those they deleted.
 //
-// resolveBuiltin is buildFrameLayers (render/frameRender.js) in the artboard's
-// own lengths. It is another copy so that the two can be held against each other
-// (layout.test.js) while both are in use: a change to one is a change to both.
+// resolveBuiltin is what render/frameRender.js's buildFrameLayers was, in the
+// artboard's own lengths; layout.test.js holds the two together, the old one frozen
+// (doc/testing/frozenFrameRender.js) since R2 drew frames by the render plan.
 //
 // A node with a `place` is on the artboard; one without is on the instance's
 // photo, under what the user attached to it. The ones on the photo are placed

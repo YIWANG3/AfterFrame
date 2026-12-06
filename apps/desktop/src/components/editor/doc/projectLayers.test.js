@@ -21,8 +21,8 @@ const ANGLES = [0, 12.5, -30];
 const CROPS = [null, { x: 0.3, y: 0.15, width: 0.45, height: 0.5 }, { x: -0.06, y: 0.31, width: 1.12, height: 0.28 }];
 const PADS = [null, { top: 0.05, right: 0.1, bottom: 0.2, left: 0.15 }];
 
-// Today's save (saveImage.js, the canvas path): the output's size, where the
-// content is on it, and a layer there.
+// The save before the render plan (render/saveImage.js, the canvas path, until R2's
+// C10): the output's size, where the content is on it, and a layer there.
 function todaysSave({ fullW, fullH, crop, pad, outScale }) {
   const contentSrc = crop
     ? { x: Math.round(crop.x * fullW), y: Math.round(crop.y * fullH), width: Math.round(crop.width * fullW), height: Math.round(crop.height * fullH) }

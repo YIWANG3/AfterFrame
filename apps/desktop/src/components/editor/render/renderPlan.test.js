@@ -1,7 +1,8 @@
 // The render plan (renderPlan.js) of the documents of the save's corpus (testing/saveCorpus.js):
-// by the rule of the save before it ("today"), that save's numbers; and what it draws in the
-// order that save drew it. Its whole pixels by its own rule (latticeOf): the photo on whole
-// pixels inside the file, the file the size its label says.
+// what it draws is what the save before it drew, in the order that save drew it, with the
+// same background, style, camera, edit and depth. Its whole pixels are its own (latticeOf):
+// the photo on whole pixels inside the file, the file the size its label says, the save
+// before's but where that was wrong.
 
 import { describe, expect, it } from "vitest";
 import { createGroup, createTextLayer, validateDoc } from "../../../../shared/editDocument.mjs";
@@ -36,12 +37,13 @@ const transitionOf = (entry) => createTransition({ s1: entry.s1, blobs: entry.bl
 const sourcesOf = (entry, picture = entry.s1) => ({
   [photoOf(entry.doc).source.sid]: { ...picture, downsampled: entry.source === "downsampled" },
 });
-const planOf = (entry, { transition = transitionOf(entry), doc = entry.doc, sources = sourcesOf(entry), rule } = {}) => (
-  planDocument(doc, transition.layoutOf(doc), EXPORT, { sources, rule })
+const planOf = (entry, { transition = transitionOf(entry), doc = entry.doc, sources = sourcesOf(entry) } = {}) => (
+  planDocument(doc, transition.layoutOf(doc), EXPORT, { sources })
 );
 
-/** Today's save (saveImage.js, the canvas path) of an entry, from what the editor gives it
- *  (saveArgs.js): the output's size, the photo's box on it, the depth's matrix. But for
+/** The save before the plan (render/saveImage.js, the canvas path, until R2's C10) of an
+ *  entry, from what the editor gave it (testing/legacySave.js): the output's size, the
+ *  photo's box on it, the depth's matrix. But for
  *  what the user moved wholly off the artboard, which it drew and the plan does not (R2's
  *  C6, question 8): its layers are those it drew of the rest. */
 function todays(entry, transition) {
@@ -68,7 +70,7 @@ function todays(entry, transition) {
   const s1 = quarterTurns % 2 ? { w: fullH, h: fullW } : { w: fullW, h: fullH };
   const frames = makeFrames(geometryFromLegacy({ quarterTurns, flipX, flipY, freeAngle, normalizedCrop }), { s1 });
   return {
-    edit, layers, padActive, camera: padActive && asset ? edit.canvasMockup : null, size, cut, outScale,
+    edit, layers, padActive, camera: padActive && asset ? edit.canvasMockup : null, size, cut, outScale, frames,
     place: { x: rect.x, y: rect.y, w: rect.width, h: rect.height },
     depth: layers.some(({ zPosition }) => zPosition != null && zPosition < 1)
       ? { feather: edit.depthFeather, matrix: depthMatrixForOutput({ frames, contentRect: rect }), clip: padActive ? rect : null }
@@ -77,26 +79,28 @@ function todays(entry, transition) {
 }
 
 describe("a document's render plan", () => {
+  // Until R2's C10 the plan was also held to the save before in its numbers, by that save's
+  // rule (latticeOf's "today"); its own are held below ("the plan's whole pixels").
   for (const [group, make] of Object.entries(GROUPS)) {
-    it(`is, by today's rule, today's save of it, in its numbers and in what it draws: ${group}`, () => {
+    it(`draws what the save before it drew, in its order, as it drew it: ${group}`, () => {
       for (const entry of make()) {
         const transition = transitionOf(entry);
-        const plan = planOf(entry, { transition, rule: "today" });
+        const plan = planOf(entry, { transition });
         const image = imageOf(plan);
         const today = todays(entry, transition);
         const at = entry.name;
         // What is drawn, in the order it is drawn: the strong invariant of R2's C1.
         expect(drawOrder(plan), at).toEqual(today.layers.map(({ id }) => id));
-        expect(plan.size, at).toEqual(today.size);
-        expect(image.place, at).toEqual(today.place);
-        expect(image.k, at).toBe(today.outScale);
-        expect(image.source.cut, at).toEqual(today.cut);
         expect(plan.fill, at).toEqual({ drawn: today.padActive, bg: today.edit.canvasBg });
         expect(image.style, at).toEqual(today.padActive ? today.edit.canvasPhoto : null);
         expect(plan.ops.find(({ op }) => op === "camera")?.spec ?? null, at).toEqual(today.camera);
         const { quarterTurns, flipX, flipY, freeAngle, normalizedCrop } = today.edit;
         expect(image.source.edit, at).toEqual({ quarterTurns, flipX, flipY, freeAngle, normalizedCrop });
-        expect(image.masks?.depth ?? null, at).toEqual(today.depth);
+        // The depth goes with the photo, where the plan puts it, clipped to it in margins.
+        const rect = { x: image.place.x, y: image.place.y, width: image.place.w, height: image.place.h };
+        expect(image.masks?.depth ?? null, at).toEqual(today.depth && {
+          feather: today.depth.feather, matrix: depthMatrixForOutput({ frames: today.frames, contentRect: rect }), clip: today.padActive ? rect : null,
+        });
         expect(plan.ops.findIndex(({ op }) => op === "image"), at).toBe(today.camera ? 1 : 0);
       }
     });
@@ -436,19 +440,14 @@ describe("the plan's whole pixels", () => {
     expect(straight.source.lattice.expected.extract).toMatchObject({ width: straight.place.w, height: straight.place.h });
   });
 
-  it("are by the rule asked for: the plan's, today's (until R2's C10), no other", () => {
+  it("are the photo's own on a bare artboard, and never a side less than nothing", () => {
     const frames = makeFrames(geometryFromLegacy({}), { s1: { w: 30, h: 20 } });
-    expect(() => latticeOf(frames, { pad: null }, { rule: "tomorrow" })).toThrow(/rule/);
-    expect(latticeOf(frames, { pad: null }, { rule: "today", normalizedCrop: null, canvas: {} })).toMatchObject({
-      size: { w: 30, h: 20 }, photo: { x: 0, y: 0, w: 30, h: 20 }, k: 1, cut: { x: 0, y: 0, width: 30, height: 20 }, short: 20,
-    });
     const none = { top: 0, right: 0, bottom: 0, left: 0 };
     const board = { size: { pad: none, aspect: null }, export: { scale: { mode: "native" } } };
-    expect(latticeOf(frames, { pad: none, bands: none }, { rule: "plan", board, pxPerR: 20 })).toMatchObject({
+    expect(latticeOf(frames, { pad: none, bands: none }, { board, pxPerR: 20 })).toMatchObject({
       size: { w: 30, h: 20 }, photo: { x: 0, y: 0, w: 30, h: 20 }, k: 1, cut: { x: 0, y: 0, width: 30, height: 20 }, short: 20,
     });
-    // A side less than nothing is never saved.
     const inward = { ...none, left: -1 };
-    expect(() => latticeOf(frames, { pad: inward, bands: none }, { rule: "plan", board: { ...board, size: { pad: none } }, pxPerR: 20 })).toThrow(/not inside/);
+    expect(() => latticeOf(frames, { pad: inward, bands: none }, { board: { ...board, size: { pad: none } }, pxPerR: 20 })).toThrow(/not inside/);
   });
 });

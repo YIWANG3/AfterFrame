@@ -11,11 +11,12 @@ import { isOfFrame } from "../legacyLayers";
 import { layerBoxes, readableLogoColor, readableTextColor } from "../../logoPlacement";
 import { releaseCanvasImage } from "../../render/canvasHelpers";
 import { buildLogoRegistry, logoHeightFactor } from "../../render/frameLogos";
-import { buildFrameLayers, collectLogoNeeds, geometry, onPhotoPixels } from "../../render/frameRender";
+import { collectLogoNeeds, geometry } from "../../render/frameRender";
 import { withMockupFor } from "../../render/mockupRender";
 import { isPersonalLogoRef } from "../../render/personalLogos";
 import { marginLightness, photoLightness } from "../../render/sampleBase";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../../textState";
+import { buildFrameLayers, onPhotoPixels } from "./frozenFrameRender";
 
 export const registry = buildLogoRegistry(logos);
 

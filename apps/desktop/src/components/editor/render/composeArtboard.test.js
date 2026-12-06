@@ -1,30 +1,19 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { IN_MEMORY, angledLinearGradient, drawScrim, releaseCanvasImage } from "./canvasHelpers";
+import { IN_MEMORY, angledLinearGradient, drawScrim } from "./canvasHelpers";
 import {
   averageBlocks, bgBlurPx, clipToPhoto, drawBlurredCover, drawPhotoShadow, paletteFromPixels, paletteGradient,
 } from "./frameBackdrop";
 import { composeArtboard } from "./composeArtboard";
-import { renderContent } from "./renderContent";
-import { mockupHidesPhoto, mockupOutputScale } from "./mockupLayout";
-import { drawMockup, photoForMockup, withMockupFor } from "./mockupRender";
-import { drawFrameBase, geometry, renderFrame } from "./frameRender";
-import { outputGeometry, renderUserTemplate } from "../frameUserTemplates";
-import { canvasMockupAsset, getOutputDimensions, resolveCanvasPad } from "../imageMath";
+import { mockupHidesPhoto } from "./mockupLayout";
+import { drawMockup } from "./mockupRender";
+import { geometry } from "./frameRender";
+import { drawFrameBase } from "../doc/testing/frozenFrameRender";
 import { recorder } from "./testing/recordingContext";
 
 // Nothing here can load a picture: a camera's is this one.
 const camera = vi.hoisted(() => ({ image: null }));
-vi.mock("../mockups", async (original) => ({
-  ...(await original()),
-  loadMockupImage: async () => camera.image,
-  mockupImageIfLoaded: () => camera.image,
-}));
-// A save ends where its picture would be encoded and written.
-vi.mock("../../../api", () => ({ default: { has: () => false, saveImage: async () => {}, quickRegister: async () => null } }));
-const saved = vi.hoisted(() => ({ encode: null }));
-vi.mock("./encodeCanvas", () => ({ encodeCanvas: async (canvas) => saved.encode(canvas) }));
+vi.mock("../mockups", async (original) => ({ ...(await original()), mockupImageIfLoaded: () => camera.image }));
 
-const { saveEditedImage, traceNextSave } = await import("./saveImage");
 const { mockupById } = await import("../mockups");
 
 afterEach(() => vi.unstubAllGlobals());
@@ -61,7 +50,8 @@ function backgroundAsDrawn(ctx, bg, { W, H, source, short }) {
   ctx.fillRect(0, 0, W, H);
 }
 
-// saveImage.js, the output with margins.
+// render/saveImage.js (gone since R2's C10), the output with margins. A save with margins
+// is held to the one before by saveDocument.parity.test.js (saveCorpus.js, marginGroups).
 function savedArtboard(outCtx, { compW, compH, contentRect, outShort, content, canvasBg, canvasPhoto, canvasMockup, mockupAsset, image }) {
   backgroundAsDrawn(outCtx, canvasBg, { W: compW, H: compH, source: content, short: outShort });
   if (mockupAsset) {
@@ -80,46 +70,8 @@ function savedArtboard(outCtx, { compW, compH, contentRect, outShort, content, c
   }
 }
 
-// saveImage.js from the cut content to the encoded file, with margins.
-async function savedWithMargins({
-  sourceImage, quarterTurns, freeAngle, flipX, flipY, normalizedCrop, gradeContent,
-  canvasPad, canvasBg, canvasScrim, canvasAspect, canvasPhoto, canvasMockup,
-}) {
-  const { canvas: content, rect: contentSrc, fullW, fullH } = await renderContent({
-    sourceImage, quarterTurns, flipX, flipY, freeAngle, normalizedCrop, gradeContent,
-  });
-  const mockupAsset = canvasMockupAsset({ mockup: canvasMockup });
-  let outScale = 1;
-  const short = Math.min(contentSrc.width, contentSrc.height);
-  const userPad = { top: 0, right: 0, bottom: 0, left: 0, ...(canvasPad || {}) };
-  const pad = resolveCanvasPad({ pad: userPad, aspect: canvasAspect, mockup: canvasMockup }, contentSrc.width, contentSrc.height);
-  const dims = getOutputDimensions({ width: fullW, height: fullH }, pad, normalizedCrop);
-  if (mockupAsset) outScale = mockupOutputScale(mockupAsset, canvasMockup, contentSrc.width, contentSrc.height);
-  const compW = Math.max(1, Math.round(dims.width * outScale));
-  const compH = Math.max(1, Math.round(dims.height * outScale));
-  const contentRect = {
-    x: pad.left * short * outScale,
-    y: pad.top * short * outScale,
-    width: contentSrc.width * outScale,
-    height: contentSrc.height * outScale,
-  };
-  const outputCanvas = document.createElement("canvas");
-  outputCanvas.width = compW;
-  outputCanvas.height = compH;
-  const outCtx = outputCanvas.getContext("2d");
-  outCtx.imageSmoothingEnabled = true;
-  outCtx.imageSmoothingQuality = "high";
-  savedArtboard(outCtx, {
-    compW, compH, contentRect, outShort: short * outScale, content, canvasBg, canvasPhoto, canvasMockup, mockupAsset, image: camera.image,
-  });
-  releaseCanvasImage(content);
-  drawScrim(outCtx, canvasScrim, contentRect);
-  saved.encode(outputCanvas);
-  releaseCanvasImage(content);
-  releaseCanvasImage(outputCanvas);
-}
-
-// frameRender.js, the canvas of a built-in template.
+// frameRender.js, the canvas of a built-in template, before drawFrameBase
+// (doc/testing/frozenFrameRender.js, since R2 drew frames by the render plan).
 function frameBaseAsDrawn(ctx, template, photo, g) {
   const short = Math.min(g.photoW, g.href);
   const rect = { x: g.padPx.left, y: g.padPx.top, width: g.photoW, height: g.href };
@@ -137,34 +89,6 @@ function frameBaseAsDrawn(ctx, template, photo, g) {
   ctx.drawImage(photo, rect.x, rect.y, rect.width, rect.height);
   ctx.restore();
   drawScrim(ctx, template.canvas?.scrim, rect);
-}
-
-// frameUserTemplates.js, a user template without its layers.
-function userTemplateAsDrawn({ photo: given, template: asGiven, exif, inMemory }) {
-  const template = withMockupFor(asGiven, exif, given.naturalWidth || given.width, given.naturalHeight || given.height);
-  const photo = photoForMockup(template, given);
-  const fullW = photo.naturalWidth || photo.width;
-  const fullH = photo.naturalHeight || photo.height;
-  const g = outputGeometry({ fullW, fullH, pad: resolveCanvasPad(template.canvas, fullW, fullH) });
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(g.outW);
-  canvas.height = Math.round(g.outH);
-  const ctx = canvas.getContext("2d", inMemory ? IN_MEMORY : undefined);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
-  const photoStyle = template.canvas?.photo || null;
-  const contentRect = { x: g.left, y: g.top, width: g.contentW, height: g.contentH };
-  backgroundAsDrawn(ctx, template.canvas?.bg, { W: canvas.width, H: canvas.height, source: photo, short: g.short });
-  const mockup = template.canvas?.mockup;
-  const asset = mockup ? mockupById(mockup.id) : null;
-  if (asset) drawMockup(ctx, { asset, spec: mockup, contentRect, photo, image: camera.image });
-  if (!asset || !mockupHidesPhoto(mockup)) {
-    drawPhotoShadow(ctx, contentRect, photoStyle, g.short);
-    ctx.save();
-    clipToPhoto(ctx, contentRect, photoStyle, g.short);
-    ctx.drawImage(photo, g.left, g.top, g.contentW, g.contentH);
-    ctx.restore();
-  }
 }
 
 // ── What there is to draw ───────────────────────────────────────────────────
@@ -267,70 +191,6 @@ describe("composeArtboard", () => {
   }
 });
 
-describe("a save with margins", () => {
-  const still = { quarterTurns: 0, flipX: false, flipY: false, freeAngle: 0, normalizedCrop: null };
-  const none = { canvasScrim: null, canvasAspect: null, canvasPhoto: null, canvasMockup: null, gradeContent: null };
-  const pad = { top: 0.07, right: 0.05, bottom: 0.13, left: 0.061 };
-  const graded = async (canvas) => {
-    const c = document.createElement("canvas");
-    c.width = canvas.width;
-    c.height = canvas.height;
-    c.getContext("2d").drawImage(canvas, 0, 0);
-    return c;
-  };
-  const edits = {
-    ...Object.fromEntries(EVERY.map(({ name, bg, mockup, photoStyle }) => [name, { canvasBg: bg, canvasMockup: mockup, canvasPhoto: photoStyle }])),
-    "a crop, a LUT and a scrim": {
-      normalizedCrop: { x: 0.13, y: 0.07, width: 0.61, height: 0.55 }, gradeContent: graded, canvasBg: BACKGROUNDS["the photo's colours"],
-      canvasScrim: { edge: "bottom", from: "rgba(0,0,0,0)", to: "rgba(0,0,0,0.6)", height: 0.4 },
-    },
-    // The scrim is drawn over a camera that stands in for the photo too.
-    "a scrim on a camera's screen": { canvasMockup: screen, canvasScrim: { mode: "solid", color: "#003300", opacity: 40 } },
-    "turned and straightened, 9:16": {
-      quarterTurns: 1, flipY: true, freeAngle: 7.3, normalizedCrop: { x: 0.2, y: 0.2, width: 0.6, height: 0.5 },
-      canvasAspect: "9:16", canvasBg: BACKGROUNDS["the photo blurred"], canvasPhoto: STYLES["rounded, with a shadow"],
-    },
-    ...Object.fromEntries(ON_A_CAMERA.map(([name, mockup]) => [`${name}, its picture not loaded`, { canvasMockup: mockup, cameraLoaded: false }])),
-  };
-  for (const [name, { cameraLoaded, ...edit }] of Object.entries(edits)) {
-    it(`makes the calls it made, and lets go of its canvases in the same order: ${name}`, async () => {
-      // A photo big enough to be brought down to the camera's resolution too.
-      for (const size of [[601, 399], [6000, 4000]]) {
-        const logs = [];
-        for (const now of [true, false]) {
-          const r = record(size, { cameraLoaded });
-          saved.encode = (canvas) => { r.log.push(["encoded", r.nameOf(canvas)]); };
-          const state = { sourceImage: r.photo, ...still, ...none, canvasPad: pad, canvasBg: BACKGROUNDS["a colour"], ...edit };
-          if (now) {
-            await saveEditedImage({
-              ...state, savePath: "/out/photo.png", sourcePath: "/in/photo.jpg", transformedPreview: r.photo,
-              layers: [], depthField: null, isLayerRenderable: () => true,
-            });
-          } else {
-            await savedWithMargins(state);
-          }
-          logs.push(r.log);
-        }
-        expect(logs[0]).toEqual(logs[1]);
-        expect(logs[0].some(([what]) => what === "encoded")).toBe(true);
-      }
-    });
-  }
-
-  it("says each of its steps, the cut among them", async () => {
-    const r = record();
-    saved.encode = () => {};
-    const steps = [];
-    traceNextSave((step) => steps.push(step.replace(/ \+\d+ms$/, "")));
-    await saveEditedImage({
-      sourceImage: r.photo, ...still, ...none, canvasPad: pad, canvasBg: BACKGROUNDS["a colour"],
-      savePath: "/out/photo.png", sourcePath: "/in/photo.jpg", transformedPreview: r.photo,
-      layers: [], depthField: null, isLayerRenderable: () => true,
-    });
-    expect(steps).toEqual(["start", "fonts loaded", "decoded", "cut", "composed", "encoded", "written"]);
-  });
-});
-
 // Both drew the photo with drawImage(photo, x, y, w, h): the whole of it, as
 // composeArtboard draws it. The logs are compared with that call in full.
 const PAD = { top: 0.07, right: 0.05, bottom: 0.13, left: 0.061 };
@@ -357,62 +217,6 @@ describe("a built-in template", () => {
       const logs = [drawFrameBase, frameBaseAsDrawn].map((draw) => {
         const r = record(undefined, { cameraLoaded: false });
         draw(artboard(r).ctx, template, r.photo, geometry(r.photo, template, { text: 1, margin: 1 }));
-        return r.inFull();
-      });
-      expect(logs[0]).toEqual(logs[1]);
-    });
-  }
-
-  it("is drawn on its canvas whole, a big photo brought down to the camera first", () => {
-    const template = { family: "bar", canvas: { pad: PAD, bg: BACKGROUNDS["a colour"], mockup: stack, photo: null }, elements: [] };
-    const registry = { byId: new Map() };
-    const logs = [true, false].map((now) => {
-      const r = record([6000, 4000]);
-      if (now) {
-        renderFrame({ photo: r.photo, template, registry });
-      } else {
-        const photo = photoForMockup(withMockupFor(template, {}, 6000, 4000), r.photo);
-        expect(photo).not.toBe(r.photo);
-        const g = geometry(photo, template, { text: 1, margin: 1 });
-        const canvas = document.createElement("canvas");
-        canvas.width = g.outW;
-        canvas.height = g.outH;
-        const ctx = canvas.getContext("2d", undefined);
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = "high";
-        frameBaseAsDrawn(ctx, template, photo, g);
-      }
-      return r.inFull();
-    });
-    expect(logs[0]).toEqual(logs[1]);
-  });
-});
-
-describe("a user template", () => {
-  for (const { name, bg, mockup, photoStyle } of EVERY) {
-    it(`makes the calls it made: ${name}`, () => {
-      for (const inMemory of [false, true]) {
-        for (const aspect of [null, "4:5"]) {
-          for (const size of [[601, 399], [6000, 4000]]) {
-            const template = { kind: "layers", canvas: { pad: PAD, bg, mockup, photo: photoStyle, aspect }, layers: [] };
-            const logs = [renderUserTemplate, userTemplateAsDrawn].map((draw) => {
-              const r = record(size);
-              draw({ photo: r.photo, template, exif: {}, profile: {}, measure: () => 100, inMemory });
-              return r.inFull();
-            });
-            expect(logs[0], `${size} ${aspect} ${inMemory}`).toEqual(logs[1]);
-          }
-        }
-      }
-    });
-  }
-
-  for (const [name, mockup] of ON_A_CAMERA) {
-    it(`makes the calls it made without the camera's picture: ${name}`, () => {
-      const template = { kind: "layers", canvas: { pad: PAD, bg: BACKGROUNDS["a colour"], mockup, photo: null }, layers: [] };
-      const logs = [renderUserTemplate, userTemplateAsDrawn].map((draw) => {
-        const r = record(undefined, { cameraLoaded: false });
-        draw({ photo: r.photo, template, exif: {}, profile: {}, measure: () => 100 });
         return r.inFull();
       });
       expect(logs[0]).toEqual(logs[1]);

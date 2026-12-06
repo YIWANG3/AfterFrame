@@ -2,8 +2,8 @@
 // personal logos, stickers, text images.
 
 // Frame logos: same static assets the desktop reads from disk
-// (electron/ipc/frameLogos.js), bundled at build time the way frame-lab.js
-// does. Keys mirror the desktop shape: file paths relative to frame-logos/.
+// (electron/ipc/frameLogos.js), bundled at build time. Keys mirror the
+// desktop shape: file paths relative to frame-logos/.
 import frameLogoManifest from "/frame-logos/logos.json";
 const frameLogoGlob = import.meta.glob("/frame-logos/**/*.svg", { query: "?raw", import: "default", eager: true });
 const frameLogoSvgs = Object.fromEntries(

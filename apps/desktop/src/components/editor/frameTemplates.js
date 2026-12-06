@@ -157,7 +157,7 @@ export const FRAME_TEMPLATES = [
   // The margin is the photo blurred or the photo's own colours (bg in the
   // editor's own form), the photo a card on it with soft corners and a shadow
   // (`photo`, 0..100 as on the sliders); a few set a canvas ratio. Text over
-  // those pixels goes black or white by what is behind it (onPhotoPixels).
+  // those pixels goes black or white by what is behind it (resolveInstance.isOverPhoto).
   {
     id: "blur-card", version: 1, name: "虚化 · 卡片", family: "photo-bg",
     canvas: {

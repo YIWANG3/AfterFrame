@@ -1,5 +1,5 @@
 // The canvas executor's drawing of a plan (renderPlan.js), as the save before the plan drew
-// an edit (saveImage.js): the photo cut and graded (renderContent), the background, the
+// an edit: the photo cut and graded (renderContent), the background, the
 // camera, the photo's style and the photo (composeArtboard, which the preview and the
 // sampling draw with too, until R4 makes them nodes of their own), then each node over the
 // photo, one that is behind the subject on a canvas of its own first. Every number is the

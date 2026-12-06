@@ -292,7 +292,16 @@ function firstOf(iterator) {
 }
 
 function fillArtboard(board) {
-  return createArtboard({ ...board, children: mapItems(board.children, (node) => fillNode(node, false, 1)) });
+  return createArtboard({ ...board, fill: solidOf(board.fill), children: mapItems(board.children, (node) => fillNode(node, false, 1)) });
+}
+
+// A flat colour as the built-in templates and the agent's frame options write one,
+// { type: "solid", color }, is a solid fill: a document says what a fill is by its
+// `kind` (N18).
+function solidOf(fill) {
+  if (!isPlain(fill) || fill.kind != null || fill.type !== "solid") return fill;
+  const { type: _type, ...rest } = fill;
+  return { ...rest, kind: "solid" };
 }
 
 function fillNode(raw, attached, depth) {
@@ -656,7 +665,9 @@ function checkArtboard(board, path, { doc, transition, add }) {
   const slotted = slotTargets(instances);
 
   if (board.driver != null && !driver) add(`${path}.driver`, "driver");
-  // Under all else: the old way of saving draws it first (R2 lets that go).
+  // Under all else: the photo is fixed at the bottom of the artboard (U1, docs/edit-document.md
+  // 8.2 and the end of 13.3); U3 decides it again, with the layers panel, when nodes can
+  // change parents.
   if (driver && list(board.children)[0] !== driver) add(`${path}.children`, "driver-order");
   if (size.mode === "hug") {
     if (board.driver == null) add(`${path}.driver`, "driver");

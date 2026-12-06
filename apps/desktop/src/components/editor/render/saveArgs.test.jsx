@@ -3,7 +3,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { featherOf, setNodeFields } from "../doc/commands";
+import { featherOf, photoOf, setNodeFields } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
 import { frameOf } from "../doc/frameCommands";
 import { BASE_STATE } from "../state/editorStateModel";
@@ -11,7 +11,8 @@ import { UNEDITED, outputOf, sameOutput } from "../state/savedOutput";
 import { useEditDocument } from "../state/useEditDocument";
 import { useEditorView } from "../state/useEditorView";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
-import { saveArgs, savedEdit } from "./saveArgs";
+import { layerDrawer } from "./drawLayers";
+import { savedEdit } from "./saveArgs";
 
 // Just enough of a document for a component that draws nothing.
 function stubDocument() {
@@ -23,7 +24,8 @@ function stubDocument() {
   return { ...on, nodeType: 1, nodeName: "DIV", tagName: "DIV", namespaceURI: "http://www.w3.org/1999/xhtml", ownerDocument: document };
 }
 
-// As EditorOverlay has it.
+// As EditorOverlay has it: buildSave, the document and what it is drawn with, and
+// savedEditNow, what of the same edit goes into the file.
 function Host() {
   const {
     editorState, editorStateRef, layers, layersRef, depthFeather, depthFeatherRef, layout, layoutRef, ...edits
@@ -32,16 +34,25 @@ function Host() {
     ...edits,
     layoutRef,
     shown: savedEdit({ state: editorState, layers, depthFeather, layout }),
-    buildSaveArgs: (savePath) => saveArgs({
-      savePath, sourcePath: "/held/1/a.jpg", depthField: FIELD,
-      state: editorStateRef.current, layers: layersRef.current, depthFeather: depthFeatherRef.current,
-      layout: layoutRef.current, stickerImageCache, grader,
+    buildSave: () => {
+      const { doc } = edits.editRef.current;
+      const { sid } = photoOf(doc).source;
+      return {
+        doc,
+        env: { layout: layoutRef.current, depth: { [sid]: FIELD }, pictures: layerDrawer(stickerImageCache), grade: grader },
+        photo: { sid, picture: PICTURE, pixelPath: "/held/1/a.jpg" },
+      };
+    },
+    savedEditNow: () => ({
+      ...savedEdit({ state: editorStateRef.current, layers: layersRef.current, depthFeather: depthFeatherRef.current, layout: layoutRef.current }),
+      depthField: FIELD,
     }),
   };
   return null;
 }
 
 const FIELD = { fw: 4, fh: 4 };
+const PICTURE = { width: 6048, height: 4024 };
 const LUT = { id: "L", name: "Look", strength: 0.5 };
 const EDIT = {
   ...BASE_STATE,
@@ -84,18 +95,18 @@ describe("a save asked for in the tick of an edit", () => {
   // The camera is the template's, put on by its commands: the state's says nothing of it.
   // An old frame's scrim is that template's element, drawn as a layer (legacy.js).
   function editAndAsk(alsoAsk = () => {}) {
-    let args;
+    let asked;
     act(() => {
       editor.applyTemplate(CAMERA);
       editor.setMockup(EDIT.canvas.mockup);
       editor.record(EDIT);
       editor.commitLayers(() => LAYERS);
       editor.setDepthFeather(0.2);
-      args = editor.buildSaveArgs("/out/a.jpg");
+      asked = { save: editor.buildSave(), edit: editor.savedEditNow() };
       alsoAsk();
       expect(editor.shown).toMatchObject({ quarterTurns: 0, layers: [], lut: null, depthFeather: 0.08 }); // not rendered yet
     });
-    return args;
+    return asked;
   }
 
   // EditorOverlay's buildSave: the document, and the layout the preview has of it. The file
@@ -103,25 +114,27 @@ describe("a save asked for in the tick of an edit", () => {
   // goes into it.
   it("is the document as it is, laid out as the preview has it", () => {
     let doc, layout;
-    const args = editAndAsk(() => {
+    const { save, edit } = editAndAsk(() => {
       ({ doc } = editor.editRef.current);
       layout = editor.layoutRef.current;
     });
     const { transition } = editor.editRef.current;
-    const { savePath, sourcePath, depthField, loadLayerPictures, drawLayersToCtx, gradeContent, ...edit } = args;
-    expect(savedEdit({ state: transition.state(doc), layers: transition.layers(doc), depthFeather: featherOf(doc), layout })).toEqual(edit);
+    expect(save.doc).toBe(doc);
+    expect(save.env.layout).toBe(layout);
     expect(layout).toEqual(transition.layoutOf(doc));
+    const { depthField, ...drawn } = edit;
+    expect(savedEdit({ state: transition.state(doc), layers: transition.layers(doc), depthFeather: featherOf(doc), layout })).toEqual(drawn);
+    expect(depthField).toBe(FIELD);
     expect(featherOf(doc)).toBe(0.2);
   });
 
   it("is given all of it, and what it is told of the photo", () => {
-    const {
-      normalizedCrop, layers, isLayerRenderable, loadLayerPictures, drawLayersToCtx, gradeContent, ...rest
-    } = editAndAsk();
+    const { save, edit } = editAndAsk();
+    const { normalizedCrop, layers, isLayerRenderable, ...rest } = edit;
     expect(rest).toEqual({
-      savePath: "/out/a.jpg", sourcePath: "/held/1/a.jpg", depthField: FIELD, depthFeather: 0.2,
+      depthField: FIELD, depthFeather: 0.2,
       quarterTurns: 1, flipX: true, flipY: false, freeAngle: 7,
-      canvasPad: EDIT.canvas.pad, layoutPad: editor.layoutRef.current.pad, canvasBg: EDIT.canvas.bg, canvasScrim: null,
+      canvasPad: EDIT.canvas.pad, layoutPad: editor.layoutRef.current.pad, canvasBg: EDIT.canvas.bg,
       canvasAspect: "4:5", canvasPhoto: EDIT.canvas.photo, canvasMockup: frameOf(editor.edit.doc).params.mockup,
       lut: LUT, offBoard: [], // nothing of the user's is wholly off the artboard
     });
@@ -133,28 +146,32 @@ describe("a save asked for in the tick of an edit", () => {
     expect(layers).toEqual(LAYERS.map((layer) => expect.objectContaining(layer)));
     expect(layers.map(isLayerRenderable)).toEqual([true, true, true]);
     expect(isLayerRenderable({ type: "image" })).toBe(false);
-    expect([loadLayerPictures, drawLayersToCtx].map((draw) => typeof draw)).toEqual(["function", "function"]);
-    expect(grader.mock.calls).toEqual([[LUT]]);
-    expect(gradeContent).toBe(grader.mock.results[0].value);
+    // The photo, its depth, the pictures and the LUT's grade the file is drawn with.
+    const { sid } = photoOf(save.doc).source;
+    expect(save.photo).toEqual({ sid, picture: PICTURE, pixelPath: "/held/1/a.jpg" });
+    expect(save.env.depth).toEqual({ [sid]: FIELD });
+    expect([save.env.pictures.loadLayerPictures, save.env.pictures.drawLayersToCtx].map((draw) => typeof draw)).toEqual(["function", "function"]);
+    expect(save.env.grade).toBe(grader);
+    expect(photoOf(save.doc).adjustments).toEqual([expect.objectContaining({ lut: expect.objectContaining({ id: LUT.id }) })]);
   });
 
   it("is of what is rendered next", () => {
-    const { savePath, sourcePath, loadLayerPictures, drawLayersToCtx, gradeContent, depthField, ...edit } = editAndAsk();
+    const { edit: { depthField, ...edit } } = editAndAsk();
     expect(editor.shown).toEqual(edit);
     expect(editor.shown.layers).toBe(edit.layers);
   });
 
   it("is not changed by what is edited after it", () => {
-    const { layers, normalizedCrop, canvasPad, lut, ...args } = editAndAsk();
-    const before = structuredClone({ layers, normalizedCrop, canvasPad, lut });
+    const { save, edit: { layers, normalizedCrop, canvasPad, lut, ...rest } } = editAndAsk();
+    const before = structuredClone({ layers, normalizedCrop, canvasPad, lut, doc: save.doc });
     act(() => {
       editor.record({ ...BASE_STATE, lut: { ...LUT, strength: 1 } });
       editor.commitLayers(() => []);
       editor.undo();
       editor.end();
     });
-    expect({ layers, normalizedCrop, canvasPad, lut }).toEqual(before);
-    expect(args).toMatchObject({ quarterTurns: 1, flipX: true, freeAngle: 7 });
+    expect({ layers, normalizedCrop, canvasPad, lut, doc: save.doc }).toEqual(before);
+    expect(rest).toMatchObject({ quarterTurns: 1, flipX: true, freeAngle: 7 });
   });
 
   // A template around a camera, hidden in the layers panel (U1): the artboard is the photo
@@ -164,13 +181,14 @@ describe("a save asked for in the tick of an edit", () => {
       editor.applyTemplate(CAMERA);
       editor.record({ ...BASE_STATE, canvas: { ...BASE_STATE.canvas, pad: { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 } } });
     });
-    const shown = editor.buildSaveArgs("/out/a.jpg");
+    const shown = editor.savedEditNow();
     act(() => editor.command((doc) => setNodeFields(doc, "frame", { visible: false })));
-    const hidden = editor.buildSaveArgs("/out/a.jpg");
+    const hidden = editor.savedEditNow();
     expect(frameOf(editor.edit.doc).params.mockup).toBeTruthy();
     expect(shown.canvasMockup).toMatchObject({ layout: "screen" });
     expect(hidden.canvasMockup).toBe(null);
     expect(hidden.layoutPad).toBe(editor.layoutRef.current.pad);
+    expect(editor.buildSave().env.layout).toBe(editor.layoutRef.current);
     for (const edge of ["top", "right", "bottom", "left"]) {
       expect(hidden.layoutPad[edge]).toBeCloseTo(0.1, 12);
       expect(shown.layoutPad[edge]).toBeGreaterThan(hidden.layoutPad[edge]);
@@ -180,10 +198,10 @@ describe("a save asked for in the tick of an edit", () => {
 
   it("has the stickers' pictures there were, when the editor has let go of them", async () => {
     stickerImageCache.set("data:s", { complete: true });
-    const args = editAndAsk();
+    const { save, edit } = editAndAsk();
     stickerImageCache.clear();
     // With no Image here to load one by.
-    await expect(args.loadLayerPictures(args.layers)).resolves.toBeUndefined();
+    await expect(save.env.pictures.loadLayerPictures(edit.layers)).resolves.toBeUndefined();
   });
 });
 

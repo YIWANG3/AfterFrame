@@ -2,7 +2,11 @@
 // for the tests that hold the new one against it (saveDocument.parity.test.js):
 // render/saveImage.js's saveEditedImage, render/saveArgs.js's savedEdit and
 // saveArgs, and what agent/renderBridge.js's handleEdit gave saveEditedImage,
-// copied as they were at e6009481. Only tests import this.
+// copied as they were at e6009481; and the whole pixels of that save as the render
+// plan once had them (render/renderPlan.js, latticeOf's rule "today", until R2's
+// C10). Only tests import this. One name differs from the copied code: the
+// artboard's scrim is `scrim` here, where the live code called it canvasScrim
+// (gone since C10).
 //
 // The helpers it draws with (renderContent, composeArtboard, getOutputDimensions,
 // resolveCanvasPad, mockupOutputScale, depthMatrixForOutput …) are the live ones.
@@ -14,7 +18,7 @@ import { drawScrim, inferMimeType, releaseCanvasImage, decodeWithin } from "../c
 import { applyDepthOcclusion, buildDepthOcclusion, depthMatrixForOutput, depthPlacement } from "../depthProjection";
 import { encodeCanvas } from "../encodeCanvas";
 import { canvasActive, canvasMockupAsset, getNormalizedCrop, getOutputDimensions, resolveCanvasPad } from "../../imageMath";
-import { renderContent } from "../renderContent";
+import { contentRect, renderContent } from "../renderContent";
 import { composeArtboard } from "../composeArtboard";
 import { loadMockupImage } from "../../mockups";
 import { mockupOutputScale } from "../mockupLayout";
@@ -27,7 +31,7 @@ import { FRAME_ID } from "../../doc/legacy";
 import { cameraOf } from "../../doc/layout";
 import { isOverlayLayer, isStickerLayer, isTextLayer } from "../../layerStack";
 import { createDefaultLayer, createStickerLayer, FONT_OPTIONS } from "../../textState";
-import { geometryFromLegacy, makeFrames } from "../../../../../shared/editGeometry.mjs";
+import { affine, geometryFromLegacy, makeFrames } from "../../../../../shared/editGeometry.mjs";
 
 // ── render/saveArgs.js ───────────────────────────────────────────────────────
 
@@ -49,7 +53,7 @@ export function legacySavedEdit({ state, layers, depthFeather, layout = null }) 
     canvasPad: canvas.pad,
     layoutPad: layout?.pad ?? null,
     canvasBg: canvas.bg,
-    canvasScrim: canvas.scrim,
+    scrim: canvas.scrim,
     canvasAspect: canvas.aspect,
     canvasPhoto: canvas.photo,
     canvasMockup: layout ? cameraOf(layout) : canvas.mockup,
@@ -138,7 +142,7 @@ export async function legacySaveEditedImage(ctx) {
     canvasPad,
     layoutPad = null,
     canvasBg,
-    canvasScrim,
+    scrim,
     canvasAspect = null,
     canvasPhoto = null,
     canvasMockup = null,
@@ -165,7 +169,7 @@ export async function legacySaveEditedImage(ctx) {
   if (overwriteId && restoreOriginal) return await overwrite({ original: true });
 
   if (
-    api.has("processAndSave") && sourcePath && layers.length === 0 && !padActive && !canvasScrim && !gradeContent
+    api.has("processAndSave") && sourcePath && layers.length === 0 && !padActive && !scrim && !gradeContent
     && await isAsLoaded(sourcePath, sourceVersion)
   ) {
     const transform = { quarterTurns, freeAngle, flipX, flipY, crop: normalizedCrop };
@@ -269,7 +273,7 @@ export async function legacySaveEditedImage(ctx) {
     };
   };
 
-  drawScrim(outCtx, canvasScrim, contentRect);
+  drawScrim(outCtx, scrim, contentRect);
 
   let depthGeometry = null;
   const hideBehindPhoto = (ctx2, zPosition) => {
@@ -408,7 +412,7 @@ export async function legacyEditArgs(payload, image, { loadImage }) {
       : null,
     canvasPad: pad,
     canvasBg: canvas.bg ? { mode: "solid", color: String(canvas.bg) } : { mode: "solid", color: "#ffffff" },
-    canvasScrim: canvas.scrim || null,
+    scrim: canvas.scrim || null,
     layers: builtLayers,
     depthField: null,
     depthFeather: 0,
@@ -416,4 +420,44 @@ export async function legacyEditArgs(payload, image, { loadImage }) {
     isLayerRenderable,
     quality,
   };
+}
+
+// ── render/renderPlan.js's latticeOf, the rule "today" ───────────────────────
+
+const NO_PAD = { top: 0, right: 0, bottom: 0, left: 0 };
+
+/**
+ * The whole pixels of the save before the plan, as latticeOf's rule "today" had them:
+ * the crop cut to whole pixels, each of its four numbers rounded on its own; with margins
+ * the size is the content's (getContentDims, of steady lengths) and the margins rounded
+ * as one, times the camera's limit, while the photo is at a fraction of a pixel, from the
+ * cut.
+ * @param {object} frames  makeFrames() of the photo
+ * @param {object} layout  doc/layout.js's
+ * @param {object} options
+ *   normalizedCrop, the crop by its corner (imageMath.getNormalizedCrop), or null;
+ *   canvas: { pad, aspect, mockup } as the editor's state has them
+ * @returns {{ size, photo, k, cut, short, toTarget }} as latticeOf's
+ */
+export function legacyLattice(frames, layout, { normalizedCrop, canvas }) {
+  const { w: fullW, h: fullH } = frames.s2;
+  const cut = contentRect(normalizedCrop, fullW, fullH);
+  const short = Math.min(cut.width, cut.height);
+  const today = (size, photo, k, onTarget) => ({
+    size, photo, k, cut, short: onTarget,
+    toTarget: affine.mul(affine.translate(photo.x, photo.y), affine.scale(k), affine.translate(-cut.x, -cut.y), frames.M("S3", "W")),
+  });
+  if (!canvasActive(canvas)) {
+    return today({ w: cut.width, h: cut.height }, { x: 0, y: 0, w: cut.width, h: cut.height }, 1, short);
+  }
+  const pad = layout.pad ?? resolveCanvasPad({ ...canvas, pad: { ...NO_PAD, ...canvas.pad } }, cut.width, cut.height);
+  const dims = getOutputDimensions({ width: fullW, height: fullH }, pad, normalizedCrop);
+  const asset = canvasMockupAsset(canvas);
+  const k = asset ? mockupOutputScale(asset, canvas.mockup, cut.width, cut.height) : 1;
+  return today(
+    { w: Math.max(1, Math.round(dims.width * k)), h: Math.max(1, Math.round(dims.height * k)) },
+    { x: pad.left * short * k, y: pad.top * short * k, w: cut.width * k, h: cut.height * k },
+    k,
+    short * k,
+  );
 }

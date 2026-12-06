@@ -3,8 +3,8 @@
 // copy of this math rounds and composes a little differently. What they share
 // today is the orientation algebra and rotatedBounds (ipc/saveFile.js, and
 // canvasHelpers.buildTransformedCanvas in the renderer). Straightening, cropping
-// and rounding are still each one's own: saveFile.js, canvasHelpers.cutRotatedCrop,
-// saveImage.js and splitMath.js.
+// and rounding are still each one's own: saveFile.js, canvasHelpers.cutRotatedCrop
+// and splitMath.js (the render plan cuts as saveFile.js does: sharpLattice).
 //
 // Plain ESM with no imports and no DOM, for the same reason as
 // splitGeometry.mjs: Vite bundles it into the renderer and the main process

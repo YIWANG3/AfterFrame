@@ -12,7 +12,7 @@ const S1 = { w: 6000, h: 4000 };
 const STICKER = { width: 900, height: 600 };
 
 // The save before the document (R2's C7 made handleEdit save one): what it would draw,
-// the frozen copy of what its handler gave saveEditedImage.
+// the frozen copy of what its handler gave the save (testing/legacySave.js).
 async function todays(payload) {
   const loadImage = async (path) => ({ src: `media://${path}`, naturalWidth: STICKER.width, naturalHeight: STICKER.height });
   return legacyEditArgs({ imagePath: "/photo.jpg", savePath: "/out.jpg", ...payload }, { width: S1.w, height: S1.h }, { loadImage });

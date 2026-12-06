@@ -129,8 +129,8 @@ function isPermutation(ids, of) {
 // What is on the artboard but its photo, in the order it is drawn, hidden ones too.
 const boardOrder = (doc) => boardOf(doc).children.filter((node) => node.id !== boardOf(doc).driver).map(({ id }) => id);
 
-// The artboard's children in this order, its photo at the bottom: the old way of saving
-// needs it there (R2 lets it go).
+// The artboard's children in this order, its photo at the bottom, where it is fixed (U1,
+// docs/edit-document.md 8.2 and the end of 13.3; validateDoc's driver-order).
 function orderBoard(doc, ids) {
   const { driver, children } = boardOf(doc);
   const byId = new Map(children.map((node) => [node.id, node]));

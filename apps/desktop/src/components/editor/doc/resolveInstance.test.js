@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { createInstance, validateDoc } from "../../../../shared/editDocument.mjs";
 import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { FRAME_TEMPLATES } from "../frameTemplates";
 import { blobKeysOf } from "./blobStore";
 import { componentFromBuiltin, componentFromUserTemplate, componentId } from "./components";
 import { needsResources, resolveArtboard } from "./layout";
 import { legacyFromNode } from "./legacyLayers";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
+import { isOverPhoto } from "./resolveInstance";
 import { EXIF, envOf, savedTemplate, todaysUser } from "./testing/todaysFrame";
 import { userTemplateFromArtboard } from "./userTemplate";
 
@@ -148,5 +150,26 @@ describe("a template's sticker that is a data: URL", () => {
     const { template: saved, skipped } = userTemplateFromArtboard(doc, layout, { id: "user:9", name: "Again", measure: envOf(CANON).measure });
     expect(skipped).toBe(1);
     expect(JSON.stringify(saved)).not.toContain("data:");
+  });
+});
+
+// Such text is black or white by what is behind it, with a soft shadow of the other,
+// as no fixed colour reads on every photo.
+describe("a built-in's text over the photo's pixels", () => {
+  it("is the overlay family's, and that of a template whose margin is made of the photo", () => {
+    expect(isOverPhoto({ family: "overlay", canvas: {} }, false)).toBe(true);
+    expect(isOverPhoto({ family: "photo-bg", canvas: { bg: { mode: "blur" } } }, true)).toBe(true);
+    expect(isOverPhoto({ family: "photo-bg", canvas: { bg: { mode: "palette" } } }, true)).toBe(true);
+    expect(isOverPhoto({ family: "bar", canvas: { bg: { kind: "solid", color: "#ffffff" } } }, false)).toBe(false);
+  });
+
+  it("is not where the user filled that margin with a colour of their own", () => {
+    expect(isOverPhoto({ family: "photo-bg", canvas: { bg: { mode: "blur" } } }, false)).toBe(false);
+  });
+
+  it("covers every built-in that uses the photo as its background", () => {
+    const photoBg = FRAME_TEMPLATES.filter((t) => ["blur", "palette"].includes(t.canvas?.bg?.mode));
+    expect(photoBg.map((t) => t.id)).toEqual(["blur-card", "palette-card", "blur-story", "palette-45"]);
+    for (const t of photoBg) expect(isOverPhoto(t, true)).toBe(true);
   });
 });

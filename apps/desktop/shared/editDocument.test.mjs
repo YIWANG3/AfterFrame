@@ -486,6 +486,19 @@ test("every file format, every fill from the photo, and every token a template m
   }
 });
 
+// N18: a flat colour as the built-in templates write one is the document's solid fill.
+test("a background of { type: \"solid\" } is read as a fill of kind solid", () => {
+  const raw = changed((d) => { board(d).fill = { type: "solid", color: "#fafafa" }; });
+  const { doc, readOnly } = normalizeDoc(raw);
+  assert.equal(readOnly, null);
+  assert.deepEqual(board(doc).fill, { kind: "solid", color: "#fafafa" });
+  assert.deepEqual(validateDoc(doc, { forWrite: true }), []);
+  // One that says its kind keeps it, and so does what is no fill.
+  const gradient = { kind: "gradient", type: "solid", gradient: { angle: 0, stops: [] } };
+  assert.deepEqual(board(normalizeDoc(changed((d) => { board(d).fill = gradient; })).doc).fill, gradient);
+  assert.equal(board(normalizeDoc(changed((d) => { board(d).fill = null; })).doc).fill, null);
+});
+
 test("registered kinds are no structural mistake, only not to be written", () => {
   for (const change of [
     (d) => { board(d).children.push({ id: "a", type: "adjustment", blend: "normal", adjustments: [] }); },

@@ -92,8 +92,8 @@ const pxPerR = ({ width, height }) => Math.min(width, height);
 // ── The artboard under a frame's text ────────────────────────────────────────
 
 /**
- * The artboard as it is under a template's text: for a document what
- * frameRender.drawFrameBase is for a template.
+ * The artboard as it is under a template's text: for a document what frameRender's
+ * drawFrameBase was for a template (frozen in doc/testing/frozenFrameRender.js).
  * @param {CanvasRenderingContext2D} ctx  of a canvas of sampledSize
  * @param {object} board  doc/sampledBoard.js's
  * @param {HTMLCanvasElement} photo  the content as it is seen

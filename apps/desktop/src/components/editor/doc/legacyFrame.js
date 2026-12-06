@@ -181,9 +181,9 @@ function textColors(made, isSampled) {
   return reachable(isSampled ? [made, "#ffffff", "#141414"] : [made], readableTextColor);
 }
 
-// Today a text of this template that is laid out on such a background (made from the
-// photo, or not) is black or white by the pixels behind it, with a shadow of the other
-// (frameRender.onPhotoPixels).
+// Before the document a text of this template that was laid out on such a background
+// (made from the photo, or not) was black or white by the pixels behind it, with a shadow
+// of the other (resolveInstance.isOverPhoto has it now).
 function wasSampled({ format, def }, derivedFill) {
   return format === BUILTIN_FRAME_FORMAT && (def.family === "overlay" || derivedFill);
 }
