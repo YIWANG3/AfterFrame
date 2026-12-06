@@ -70,4 +70,104 @@ function pruneCache(dir, keep = CACHE_KEEP) {
   return stale.map(({ file }) => file);
 }
 
-module.exports = { cacheName, fullRenderNeeded, pruneCache, readRenderer, writeRenderer };
+// A file's pixel size, read from its header (sharp's metadata), or null.
+async function headerSize(file) {
+  const meta = await require("./sharp")(file).metadata().catch(() => null);
+  return meta ? { width: meta.width, height: meta.height } : null;
+}
+
+/**
+ * The picture a RAW is edited from, the one answer for the editor
+ * (workspace:raw-edit-source) and for an agent (editSourceFor: edit_asset,
+ * apply_frame, crop_assets).
+ * @param {object} deps
+ *   commands: the sidecar's (renderRawFull; ensureHdPreviews and assetDetail
+ *     for editSourceFor); getUserDataPath() → where the renders are cached, or
+ *     none (then a RAW is edited from its HD); addAllowedMediaDir(dir): the
+ *     cache is read through media://; sizeOf(path) → { width, height } | null
+ */
+function createRawEditSource({ commands, getUserDataPath, addAllowedMediaDir, sizeOf = headerSize }) {
+  /**
+   * @param {object} options  { path, hdPath, width, height, neutral }: the RAW, its HD
+   *   preview, the RAW's size; `neutral`: always the full render, never the camera's
+   *   embedded JPEG (the LUT tool's, docs/lut-plan.md)
+   * @returns {Promise<object|null>} { path, full, renderer } ("image-io", "libraw";
+   *   null for the HD), with `error`, `width` and `height` (the HD's) where a render
+   *   that was needed failed; null where there is no RAW to read
+   */
+  async function rawEditSource(options) {
+    const rawPath = options?.path ? String(options.path) : "";
+    if (!rawPath || !fs.existsSync(rawPath)) return null;
+    const hdPath = options?.hdPath ? String(options.hdPath) : "";
+    if (!options?.neutral && hdPath && fs.existsSync(hdPath)) {
+      const hdSize = await sizeOf(hdPath);
+      if (!fullRenderNeeded(hdSize, { width: options.width, height: options.height })) return { path: hdPath, full: false };
+    }
+    if (!getUserDataPath) return hdPath ? { path: hdPath, full: false } : null;
+    const dir = path.join(getUserDataPath(), "raw-edit-cache");
+    const target = path.join(dir, cacheName(rawPath, fs.statSync(rawPath)));
+    let renderer;
+    if (fs.existsSync(target)) {
+      const now = new Date();
+      fs.utimesSync(target, now, now); // most recently used
+      renderer = readRenderer(target);
+    } else {
+      try {
+        renderer = (await commands.renderRawFull(rawPath, target))?.renderer || null;
+        if (renderer) writeRenderer(target, renderer);
+      } catch (err) {
+        // The HD is still something to edit; a render that failed is no reason
+        // to keep the editor from opening. Its size goes with it, so the editor
+        // can say a save will have that many pixels and not the RAW's (a JPEG
+        // XL DNG on Windows, whose LibRaw has no JPEG XL decoder).
+        console.warn("[workspace:raw-edit-source] full render failed:", err?.message || err);
+        if (!hdPath) return null;
+        const hdSize = await sizeOf(hdPath);
+        return {
+          path: hdPath, full: false, renderer: null, error: String(err?.message || err),
+          width: hdSize?.width || null, height: hdSize?.height || null,
+        };
+      }
+      pruneCache(dir);
+    }
+    addAllowedMediaDir?.(dir);
+    return { path: target, full: true, renderer };
+  }
+
+  // A RAW's HD preview is made on demand, not at import: made here where it is
+  // missing (as the MCP server's withRawHdPreviews does), and the asset read again.
+  async function withHdPreview(detail) {
+    if (detail.image_preview_hd_path || detail.preview_hd_path) return detail;
+    await commands.ensureHdPreviews?.([detail.image_path]).catch(() => null);
+    const fresh = await commands.assetDetail?.({ assetId: detail.asset_id }).catch(() => null);
+    return fresh?.image_path ? fresh : detail;
+  }
+
+  /**
+   * The file an agent's edit of an asset reads its pixels from: the asset's own
+   * file, or for a RAW, which nothing in the renderer decodes, the picture the
+   * editor would edit (rawEditSource). What the result is a version of, and
+   * whose EXIF it has, is the asset's own file all the same: the caller's.
+   * @param {object} detail  the asset (commands.assetDetail)
+   * @param {object} [options]
+   *   withHd(detail) → the asset with its HD preview made (withHdPreview, by default)
+   * @returns {Promise<object>} { path, source, error? }: source "original" (the
+   *   asset's file), "full-render" (the RAW rendered at full size, cached) or "hd"
+   *   (its HD preview: as large as the RAW, or the render failed, which `error` says)
+   */
+  async function editSourceFor(detail, { withHd = withHdPreview } = {}) {
+    if (detail?.asset_type !== "raw") return { path: detail.image_path, source: "original" };
+    const raw = await withHd(detail);
+    const hdPath = raw.image_preview_hd_path || raw.preview_hd_path || null;
+    const answer = await rawEditSource({
+      path: raw.image_path, hdPath,
+      width: Number(raw.image_metadata?.width) || 0, height: Number(raw.image_metadata?.height) || 0,
+    });
+    if (!answer?.path) throw new Error(`${raw.image_path}: the RAW has no picture to edit (no HD preview, no render)`);
+    return { path: answer.path, source: answer.full ? "full-render" : "hd", ...(answer.error ? { error: answer.error } : null) };
+  }
+
+  return { rawEditSource, editSourceFor };
+}
+
+module.exports = { cacheName, createRawEditSource, fullRenderNeeded, pruneCache, readRenderer, writeRenderer };

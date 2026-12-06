@@ -343,11 +343,13 @@ const AGENT_LAYERS = [
 ];
 const EDIT = { geometry: { crop: { x: 0.1, y: 0.1, w: 0.8, h: 0.8 } }, canvas: { pad: { top: 0.05, right: 0.05, bottom: 0.18, left: 0.05 }, bg: "#ffffff" } };
 const CAPTION = { type: "text", text: "AFTERFRAME", x: 0.35, y: 0.93, size: 0.05, color: "#222222" };
+// On the photo, its lower half over the caption in the margin under it (K5).
+const UNDER = { type: "text", text: "UNDER", x: 0.35, y: 0.84, size: 0.15, color: "#d02020" };
 
 /** edit_asset's recipes as the bridge gets them: `payload` without its paths. */
 export function agentEntries() {
   const s1 = { w: 1200, h: 800 };
-  const recipe = (name, payload) => ({ name: `agent/${name}`, s1, recipe: payload, e2e: true });
+  const recipe = (name, payload, e2e = true) => ({ name: `agent/${name}`, s1, recipe: payload, e2e });
   return [
     recipe("geometry-only", { geometry: { quarter_turns: 1, crop: { x: 0.05, y: 0.2, w: 0.9, h: 0.5 } } }),
     recipe("layers", { layers: AGENT_LAYERS }),
@@ -358,6 +360,11 @@ export function agentEntries() {
     recipe("scrim", { canvas: { scrim: { mode: "gradient", edge: "bottom", coverage: 0.4, opacity: 60 } }, layers: [AGENT_LAYERS[1]] }),
     // A box out past the photo, as only an agent can ask for.
     recipe("overflow", { geometry: { crop: { x: -0.1, y: 0.2, w: 0.7, h: 0.9 } }, layers: [CAPTION] }),
+    // R2's C7: a margin's text given before a text on the photo it is over (K5); the box
+    // out past the photo and nothing else (K6); half a quarter turn, refused (K7).
+    recipe("overlap", { ...EDIT, layers: [CAPTION, UNDER] }),
+    recipe("overflow-bare", { geometry: { crop: { x: -0.1, y: 0.2, w: 0.7, h: 0.9 } } }),
+    recipe("half-turn", { geometry: { quarter_turns: 1.5 } }, false),
   ];
 }
 

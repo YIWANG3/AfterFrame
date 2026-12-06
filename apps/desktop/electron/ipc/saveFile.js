@@ -15,6 +15,7 @@ const {
 } = require("../../shared/editGeometry.mjs");
 const { exportFormatForTarget } = require("../../shared/formats.mjs");
 const { writeWhole } = require("../atomicReplace");
+const { readSourceExif } = require("../exif");
 // The orientation the editor sees a photo in (none for a WebP's tag).
 const { orientationOf } = require("./renditionInfo");
 
@@ -54,7 +55,8 @@ function qualityOf(options) {
 // make a dialog modal to the asking window where the platform wants that.
 // t: returns a translator for the app's language (../i18n). A caller names
 // its own title or button (the collage's "Save Collage"); the rest are these
-// defaults, in that language.
+// defaults, in that language. commands: the sidecar's (readImageMetadata, for
+// processAndSave's metadataPath).
 function register({
   ipcMain,
   dialogs,
@@ -62,6 +64,7 @@ function register({
   writeImageWithSourceMetadata,
   media: { addAllowedMediaDir },
   t,
+  commands = null,
 }) {
   ipcMain.handle("workspace:pick-save-path", async (event, options) => {
     const translate = t();
@@ -251,13 +254,26 @@ function register({
     return pipeline.jpeg({ quality });
   }
 
+  // The EXIF of `metadataPath`, where it is another file than the pixels': a
+  // RAW's, for a save cut from its rendition (an agent's, R2's C7). Only the
+  // EXIF: the XMP stays the pixels' file's, as crop_assets has it. A RAW the
+  // sidecar cannot read is saved with what the rendition has.
+  async function exifOf({ sourcePath, metadataPath, exif }) {
+    if (exif || !metadataPath || metadataPath === sourcePath || !commands?.readImageMetadata) return exif;
+    return await readSourceExif(commands.readImageMetadata, metadataPath).catch((error) => {
+      console.warn(`[process-and-save] no EXIF read from ${metadataPath}:`, error?.message || error);
+      return null;
+    }) || undefined;
+  }
+
   // Sharp-based "fast path" — bypasses canvas entirely and works at the
   // source's native resolution. Used by the editor when there are no overlay
   // layers (just rotate/flip/crop on the original image), and by the MCP
   // crop_assets tool's rect/rotate mode (hence the named function).
   // `exif` ({ IFD0, IFD2, IFD3 }, ../exif.js buildExifPayload) is merged over
   // the source's own: crop_assets passes the original's when `sourcePath` is
-  // a render of it (../mcp/saveGeometry.js).
+  // a render of it (../mcp/saveGeometry.js). `metadataPath`: the file whose
+  // EXIF that is, read here (exifOf), where no `exif` is given.
   async function processAndSave(options) {
     const { sourcePath, savePath } = options || {};
     if (!sourcePath || !savePath) throw new Error("Missing source or save path");
@@ -265,7 +281,8 @@ function register({
     const t0 = Date.now();
     console.log("[process-and-save] source:", sourcePath);
 
-    const pipeline = await encodeRegion(options, exportFormatForTarget(savePath));
+    const exif = await exifOf(options);
+    const pipeline = await encodeRegion({ ...options, exif }, exportFormatForTarget(savePath));
     await fs.promises.mkdir(path.dirname(savePath), { recursive: true });
     // Beside the target first: it may be the very file the pixels are read
     // from, under a name that doesn't show it (another case, a link).

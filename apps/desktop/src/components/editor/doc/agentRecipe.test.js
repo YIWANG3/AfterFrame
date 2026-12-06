@@ -1,44 +1,22 @@
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { validateDoc } from "../../../../shared/editDocument.mjs";
 import { d4FromLegacy, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { normalizeScrim } from "../render/canvasHelpers";
-import { docFromAgentRecipe } from "./agentRecipe";
+import { legacyEditArgs } from "../render/testing/legacySave";
+import { docFromAgentRecipe, recipeLayers } from "./agentRecipe";
 import { resolveArtboard } from "./layout";
 import { legacyFromDoc } from "./legacy";
 import { legacyFromAttached } from "./legacyLayers";
 
-// Today's handler, up to the save: what it would draw.
-const bridge = vi.hoisted(() => ({ request: null, saved: null, reply: null }));
-vi.mock("../../../api", () => ({
-  default: {
-    onAgentRender: (handler) => { bridge.request = handler; return () => {}; },
-    sendAgentRenderResult: (_id, result) => { bridge.reply = result; },
-    quickRegister: async () => ({ asset_id: "new" }),
-  },
-}));
-vi.mock("../render/saveImage", () => ({ saveEditedImage: async (ctx) => { bridge.saved = ctx; } }));
-
 const S1 = { w: 6000, h: 4000 };
 const STICKER = { width: 900, height: 600 };
 
+// The save before the document (R2's C7 made handleEdit save one): what it would draw,
+// the frozen copy of what its handler gave saveEditedImage.
 async function todays(payload) {
-  bridge.saved = null;
-  bridge.reply = null;
-  await bridge.request({ requestId: 1, kind: "edit", payload: { imagePath: "/photo.jpg", savePath: "/out.jpg", ...payload } });
-  if (bridge.reply.error) throw new Error(bridge.reply.error);
-  return bridge.saved;
+  const loadImage = async (path) => ({ src: `media://${path}`, naturalWidth: STICKER.width, naturalHeight: STICKER.height });
+  return legacyEditArgs({ imagePath: "/photo.jpg", savePath: "/out.jpg", ...payload }, { width: S1.w, height: S1.h }, { loadImage });
 }
-
-beforeAll(async () => {
-  vi.stubGlobal("Image", class {
-    naturalWidth = STICKER.width;
-    naturalHeight = STICKER.height;
-    set src(value) { this.url = value; queueMicrotask(() => this.onload()); }
-    get src() { return this.url; }
-  });
-  const { registerRenderBridge } = await import("../../../agent/renderBridge");
-  registerRenderBridge();
-});
 
 // Monospace stand-in for the DOM measure: half an em per character.
 const measure = (text, { fontPx }) => String(text).length * fontPx * 0.5;
@@ -309,7 +287,17 @@ describe("the edit_asset shorthand as a document", () => {
       const error = await todays({ layers }).then(() => null, (e) => e.message);
       expect(error).toBeTruthy();
       expect(() => docOf({ layers })).toThrow(error);
+      // Before anything is loaded for the save (src/agent/editRecipe.js).
+      expect(() => recipeLayers({ layers })).toThrow(error);
     }
+  });
+
+  it("gives the layers of the document, the editor's, for their fonts to be loaded", () => {
+    const layers = recipeLayers({ layers: LAYERS }, (path) => (path.endsWith("cat.png") ? STICKER : null));
+    expect(layers.map(({ id, type }) => [id, type])).toEqual(LAYERS.map((spec, i) => [`layer-${i}`, spec.type]));
+    expect(layers[0]).toMatchObject({ text: "AfterFrame 测试", fontFamily: "Caveat", bold: true });
+    expect(layers[4]).toMatchObject({ stickerPath: "/stickers/cat.png", naturalWidth: 900, naturalHeight: 600 });
+    expect(recipeLayers({})).toEqual([]);
   });
 
   it("refuses half a quarter turn, which a document has no word for", () => {

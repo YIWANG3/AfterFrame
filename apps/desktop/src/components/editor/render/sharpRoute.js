@@ -16,6 +16,9 @@ const isNative = ({ mode, k }) => mode === "native" || (mode === "factor" && k =
  *   - the photo is in a larger output (margins, a ratio, a camera) or graded (a LUT);
  *   - the export is not at the photo's own pixels (nor drawn smaller than it, plan.shrink),
  *     or is around a camera.
+ *   - the main process cannot cut it at the size asked for: a crop out past the photo (an
+ *     agent's), which it would move inside or cut short (K6 of R2's plan). On a canvas it
+ *     keeps its size, what no photo covers empty.
  * Whether the file is still the one the editor loaded is for the caller to ask (it is
  * asked of the main process).
  * @param {object} plan  planDocument's
@@ -27,16 +30,16 @@ const isNative = ({ mode, k }) => mode === "native" || (mode === "factor" && k =
  * @returns {null | { transform, quality, metadataPath? }} transform: the normalized
  *   geometry { quarterTurns, freeAngle, flipX, flipY, crop } the main process takes, and
  *   `lattice: { expected }`, the pixels the plan has it cut (renderPlan.fileLattice), which
- *   it works out of the file and holds to these where they are given. Without `lattice`
- *   (a crop out past the photo, an agent's) it cuts as it did before the plan.
+ *   it works out of the file and holds to these where they are given.
  */
 export function sharpArgsOf(plan, { api, pixelPath, metadataPath = pixelPath, grade = null, quality = plan.encode.quality }) {
   if (!api.has("processAndSave") || !pixelPath) return null;
   if (drawOrder(plan).length || plan.fill.drawn || grade) return null;
   if (!isNative(plan.exportScale) || plan.shrink !== 1 || plan.ops.some(({ op }) => op === "camera")) return null;
   const { sharp, lattice } = imageOf(plan).source;
+  if (!lattice) return null;
   return {
-    transform: { ...sharp, ...(lattice ? { lattice: { expected: lattice.expected } } : null) },
+    transform: { ...sharp, lattice: { expected: lattice.expected } },
     quality,
     ...(metadataPath && metadataPath !== pixelPath ? { metadataPath } : null),
   };

@@ -1,10 +1,10 @@
-// The MCP edit_asset shorthand (electron/mcp/tools/render.js) as a document.
-// The output is the one src/agent/renderBridge.js handleEdit draws from it
-// today: positions are fractions of the turned photo, text sizes of its width.
-// But for the order: what is on the artboard is over everything on the photo,
-// whichever came first, where today all layers are drawn in the order they came.
-// The layers are built there and here alike, until handleEdit draws a document
-// (agentRecipe.test.js keeps the two the same).
+// The MCP edit_asset shorthand (electron/mcp/tools/render.js) as a document,
+// which src/agent/editRecipe.js saves (R2's C7). The output is the one the save
+// before drew of it (render/testing/legacySave.js legacyEditArgs): positions are
+// fractions of the turned photo, text sizes of its width. But for the order:
+// what is on the artboard is over everything on the photo, whichever came first,
+// where it drew all layers in the order they came (K5); and half a quarter turn
+// is refused (K7). agentRecipe.test.js keeps the layers the same.
 
 import { createShapeLayer } from "../../../../shared/editDocument.mjs";
 import { cropFits, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
@@ -67,6 +67,17 @@ export function docFromAgentRecipe({ geometry = {}, canvas = {}, layers = [] }, 
       children: placed,
     },
   });
+}
+
+/**
+ * The recipe's layers as the editor's layers (v1), each checked as the document's are:
+ * what a save loads the fonts of before the document is made, whose margin texts are
+ * measured. Throws what docFromAgentRecipe throws of a layer.
+ * @param {object} payload  { layers }
+ * @param {Function} [stickerSize]  as in docFromAgentRecipe
+ */
+export function recipeLayers({ layers = [] }, stickerSize = null) {
+  return layers.map((spec, i) => layerFromSpec(spec, `layer-${i}`, stickerSize));
 }
 
 // Under every layer, as the save draws it.

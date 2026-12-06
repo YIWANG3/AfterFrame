@@ -1,10 +1,11 @@
 // The scrim edit_asset's inputSchema declares (electron/mcp/tools/render.js) is
-// handed to the editor's save as it is given (renderBridge handleEdit), which
-// reads it with normalizeScrim. What the schema lists, and the defaults it
-// states, are what that reads. electron/mcp/editAssetScrim.test.js checks that
-// the server passes the scrim on unchanged.
+// the wash of the document the handler saves (renderBridge handleEdit,
+// doc/agentRecipe.js), read with normalizeScrim. What the schema lists, and the
+// defaults it states, are what that reads. electron/mcp/editAssetScrim.test.js
+// checks that the server passes the scrim on unchanged.
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
+import { docFromAgentRecipe } from "../components/editor/doc/agentRecipe";
 import { normalizeScrim, OVERLAY_EDGES } from "../components/editor/render/canvasHelpers";
 
 const require = createRequire(import.meta.url);
@@ -28,6 +29,10 @@ describe("edit_asset's canvas.scrim", () => {
     const read = normalizeScrim(given);
     expect(read).toMatchObject({ mode: "solid", color: "#102030", opacity: 40, edge: "left", coverage: 0.5 });
     expect(read.gradient).toMatchObject({ angle: 90, stops });
+    // The document's wash, under everything on the photo, is what it reads.
+    const doc = docFromAgentRecipe({ canvas: { scrim: given } }, { s1: { w: 1200, h: 800 }, measure: () => 0 });
+    const [wash] = doc.artboards[0].children[0].children;
+    expect(wash).toMatchObject({ id: "scrim", ...read });
   });
 
   it("has the defaults its descriptions state", () => {

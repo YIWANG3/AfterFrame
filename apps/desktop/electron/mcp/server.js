@@ -11,6 +11,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { requireCatalogPath } = require("../ipc/guard");
 const { createTools } = require("./tools");
+const { createRawEditSource } = require("../rawEditSource");
 const { mimeForExport } = require("../../shared/formats.mjs");
 
 const DEFAULT_PORT = 41706;
@@ -179,6 +180,13 @@ function createMcpServer(host, { port = DEFAULT_PORT, name = "afterframe" } = {}
     return dir;
   }
 
+  // The file an agent's edit reads an asset's pixels from: for a RAW, the picture
+  // the editor edits (../rawEditSource.js), its HD preview made first where missing.
+  const rawSource = createRawEditSource({ commands, getUserDataPath: host.getUserDataPath, addAllowedMediaDir: host.media?.addAllowedMediaDir });
+  const editSourceFor = (detail) => rawSource.editSourceFor(detail, {
+    withHd: async (raw) => (await withRawHdPreviews([raw.asset_id], [raw]))[0],
+  });
+
   // ---- Tool definitions: ./tools/*.js ---------------------------------------
 
   const tools = createTools({
@@ -186,7 +194,7 @@ function createMcpServer(host, { port = DEFAULT_PORT, name = "afterframe" } = {}
     startImportTask, formatJobStatus, registerRoots,
     requireCatalog, derivedOutputDir,
     rememberPreview, forgetPreview: (assetId) => previewPathCache.delete(assetId),
-    resolvePreviewPaths, withRawHdPreviews,
+    resolvePreviewPaths, withRawHdPreviews, editSourceFor,
   });
 
   const toolsByName = new Map(tools.map((tool) => [tool.name, tool]));

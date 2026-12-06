@@ -106,8 +106,17 @@ function buildExifPayload(metadata) {
   return Object.keys(exif).length ? exif : null;
 }
 
+// A file's EXIF as sharp's withExif / withExifMerge take it, null for none: read by the
+// sidecar, which reads what sharp cannot (a RAW, a HEIC). A save cut from a picture of
+// another file (a RAW's rendition, a HEIC's render) keeps that file's.
+// readImageMetadata(path) → the sidecar's structured metadata (commands.readImageMetadata).
+async function readSourceExif(readImageMetadata, file) {
+  return buildExifPayload(await readImageMetadata(file));
+}
+
 module.exports = {
   buildExifPayload,
+  readSourceExif,
   formatExifDateTime,
   toExifRational,
   toExifGpsCoordinate,

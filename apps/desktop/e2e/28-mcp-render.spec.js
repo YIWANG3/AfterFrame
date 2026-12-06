@@ -6,7 +6,8 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, mcpCall, callToolOk, waitForMcp, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, mcpCall, callToolOk, waitForMcp, galleryCards, importAndWait } = require("./helpers/app");
+const { writeSyntheticDng } = require("./helpers/images");
 
 // Decode saved output with the repo's own sharp to verify real pixels landed.
 async function imageMeta(filePath) {
@@ -17,6 +18,7 @@ async function imageMeta(filePath) {
 let ctx;
 let photoIds; // stable id set from the seeded catalog
 let tmp; // the photos made for the pixel tests
+let mainLog = ""; // the main process's: which saves it made
 
 // ── Where things are in the saved file ───────────────────────────────────────
 // The pixel tests below look at what a render puts where: an edit's crop, margins,
@@ -78,6 +80,7 @@ function gridPhoto(shape) {
   })();
   return grids[shape];
 }
+const gridFile = (shape) => path.join(tmp, `grid-${shape}.png`);
 
 // A flat grey photo taken with a camera, as e2e/139 has it, which names no lens.
 async function cameraPhoto(shape) {
@@ -248,6 +251,7 @@ test.describe("MCP render bridge tools", () => {
   test.beforeAll(async () => {
     tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "af-mcp-render-")));
     ctx = await launchApp({ testName: "mcp-render" });
+    ctx.app.process().stdout.on("data", (chunk) => { mainLog += chunk.toString(); });
     await waitForMcp(ctx.mcpPort);
     // The render bridge registers when the React app mounts — later than the
     // MCP server. Wait for the gallery so bridge-backed tools are reachable.
@@ -394,6 +398,115 @@ test.describe("MCP render bridge tools", () => {
     for (const [side, strip] of Object.entries(marginsOf(saved, edit.photo))) {
       expect(offPixels(saved, strip, () => WHITE), `the margin, ${side}`).toEqual([]);
     }
+  });
+
+  // R2's C7: edit_asset is saved as the editor's document, at the quality asked for.
+  test("edit_asset's quality: 92 unless asked, lower makes a smaller file, and only a whole number from 1 to 100", async () => {
+    const id = await gridPhoto("landscape");
+    const asJpeg = { ...EDIT, format: "jpeg", layers: [CAPTION] };
+    const plain = await callToolOk(ctx.mcpPort, "edit_asset", { asset_id: id, ...asJpeg });
+    const at92 = await callToolOk(ctx.mcpPort, "edit_asset", { asset_id: id, ...asJpeg, quality: 92 });
+    const at40 = await callToolOk(ctx.mcpPort, "edit_asset", { asset_id: id, ...asJpeg, quality: 40 });
+    expect(path.extname(plain.path)).toBe(".jpg");
+    const sharp = require("sharp");
+    const decoded = async (file) => sharp(file).raw().toBuffer();
+    expect((await decoded(plain.path)).equals(await decoded(at92.path)), "the default is 92").toBe(true);
+    expect(fs.statSync(at40.path).size).toBeLessThan(fs.statSync(plain.path).size * 0.8);
+    for (const quality of [0, 101, 92.5, "92"]) {
+      const result = await mcpCall(ctx.mcpPort, "tools/call", { name: "edit_asset", arguments: { asset_id: id, ...asJpeg, quality } });
+      expect(result.isError, `quality ${JSON.stringify(quality)}`).toBe(true);
+      expect(result.content[0].text).toContain("quality is a whole number from 1 to 100");
+    }
+  });
+
+  // A free angle and no crop: the photo's own size, its corners empty (see-through, or
+  // black where the file has no alpha, as sharp turns a photo without one), the photo
+  // turned about its middle as sharp turns it.
+  test("edit_asset, free_angle alone: the photo's size, the corners empty, the middle sharp's turn of it", async () => {
+    const size = SHAPES.landscape;
+    const angle = 6;
+    const out = await callToolOk(ctx.mcpPort, "edit_asset", { asset_id: await gridPhoto("landscape"), geometry: { free_angle: angle }, format: "png" });
+    const sharp = require("sharp");
+    const { data, info } = await sharp(out.path).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    expect([info.width, info.height]).toEqual([size.width, size.height]);
+    const empty = (x, y) => {
+      const [r, g, b, a] = data.subarray((y * info.width + x) * 4, (y * info.width + x) * 4 + 4);
+      return a === 0 || Math.max(r, g, b) < 12;
+    };
+    for (const [x, y] of [[2, 2], [info.width - 3, 2], [2, info.height - 3], [info.width - 3, info.height - 3]]) {
+      expect(empty(x, y), `the corner at ${x}, ${y}`).toBe(true);
+    }
+    // sharp's turn of the photo, the box it turns in cut back to the photo's size about its middle.
+    const turned = await sharp(gridFile("landscape")).rotate(angle, { background: { r: 0, g: 0, b: 0, alpha: 0 } }).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const ox = Math.round((turned.info.width - size.width) / 2);
+    const oy = Math.round((turned.info.height - size.height) / 2);
+    let sum = 0;
+    let n = 0;
+    for (let y = Math.round(size.height * 0.25); y < size.height * 0.75; y += 1) {
+      for (let x = Math.round(size.width * 0.25); x < size.width * 0.75; x += 1) {
+        const i = (y * info.width + x) * 4;
+        const j = ((y + oy) * turned.info.width + x + ox) * 4;
+        for (let c = 0; c < 3; c += 1) sum += Math.abs(data[i + c] - turned.data[j + c]);
+        n += 3;
+      }
+    }
+    expect(sum / n).toBeLessThan(2);
+  });
+
+  // A RAW: edited from the picture the editor edits it from (its full render, as the
+  // embedded preview of this DNG is smaller than it), a version of the RAW, with the RAW's
+  // EXIF. The render is made first, and its EXIF made another camera's (sips keeps the
+  // RAW's): what the results say comes from the RAW itself, on the canvas's save and on
+  // the main process's.
+  test("edit_asset and apply_frame on a RAW: cut from its full render, versions of the RAW, with the RAW's EXIF", async () => {
+    test.setTimeout(150_000);
+    const sharp = require("sharp");
+    const dir = path.join(tmp, "raw");
+    fs.mkdirSync(dir);
+    const rawFile = path.join(dir, "synthetic.dng");
+    await writeSyntheticDng(rawFile);
+    const imported = await importAndWait(ctx.mcpPort, { image_dirs: [dir] });
+    expect(imported.status, JSON.stringify(imported)).toBe("succeeded");
+    const raw = await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), rawFile);
+    expect(raw).toMatchObject({ asset_type: "raw", image_metadata: { width: 2048, height: 1152 } });
+
+    const render = await ctx.window.evaluate((p) => window.mediaWorkspace.rawEditSource({ path: p, neutral: true }), raw.image_path);
+    expect(render.full).toBe(true);
+    const renamed = await sharp(render.path).withExif({ IFD0: { Make: "Rendition", Model: "Not the RAW" } }).jpeg({ quality: 95 }).toBuffer();
+    fs.writeFileSync(render.path, renamed);
+
+    const versionOfTheRaw = async (result, { width, height, slack = 0 }) => {
+      expect(result.error, JSON.stringify(result)).toBeUndefined();
+      expect(result.source, JSON.stringify(result)).toBe("full-render");
+      const meta = await sharp(result.path).metadata();
+      expect(meta.width).toBe(width);
+      expect(Math.abs(meta.height - height), `${meta.height} rows for ${height}`).toBeLessThanOrEqual(slack);
+      const exif = meta.exif?.toString("latin1") ?? "";
+      expect(exif, "the RAW's camera").toContain("Synthetic DNG");
+      expect(exif).not.toContain("Not the RAW");
+      await expect.poll(async () => (await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), result.path))?.raw_path, { timeout: 15_000 })
+        .toBe(raw.image_path);
+    };
+    const middle = { crop: { x: 0.25, y: 0.25, w: 0.5, h: 0.5 } };
+
+    // With a line on it, on a canvas.
+    const captioned = await callToolOk(ctx.mcpPort, "edit_asset", {
+      asset_id: raw.asset_id, geometry: middle, layers: [{ ...CAPTION, x: 0.5, y: 0.6, color: "#ffffff" }],
+    });
+    await versionOfTheRaw(captioned, { width: 1024, height: 576 });
+    expect(mainLog).not.toContain(`[process-and-save] source: ${render.path}`);
+
+    // The crop alone, by the main process, which reads the render's pixels and the RAW's EXIF.
+    const cut = await callToolOk(ctx.mcpPort, "edit_asset", { asset_id: raw.asset_id, geometry: middle });
+    await versionOfTheRaw(cut, { width: 1024, height: 576 });
+    expect(mainLog).toContain(`[process-and-save] source: ${render.path}`);
+
+    // Framed: as wide as the RAW, not its embedded preview's 2000 px; square, to a row or two
+    // (as the frame at 1:1 above).
+    const framed = await callToolOk(ctx.mcpPort, "apply_frame", { asset_ids: [raw.asset_id], ...BAR_OPTIONS });
+    const bar = barId({ width: 2048, height: 1152 });
+    expect([bar.width, bar.height]).toEqual([2048, 2048]);
+    await versionOfTheRaw(framed.results[0], { width: bar.width, height: bar.height, slack: 2 });
   });
 
   test("apply_frame: EXIF watermark template renders with margins and registers", async () => {

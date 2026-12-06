@@ -15,14 +15,17 @@
 // process's to save; past the canvas's limit Save As is drawn as large as a canvas draws
 // and says how large, and Overwrite is refused, as it is for a photo the editor could only
 // decode smaller.
+//
+// And edit_asset (R2's C7): the agent's recipe is the editor's document, saved as the
+// editor saves it, with what is in a margin over what is on the photo.
 
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, closeEditor, expectSoundDocument } = require("./helpers/app");
-const { readRaw, pixelAt, crop, meanOf } = require("./helpers/pixels");
+const { launchApp, closeApp, openEditorOn, closeEditor, expectSoundDocument, callToolOk, waitForMcp } = require("./helpers/app");
+const { readRaw, pixelAt, crop, meanOf, difference } = require("./helpers/pixels");
 
 const HEIC_FIXTURE = path.resolve(__dirname, "fixtures", "heic", "iphone-style.heic");
 const HEIC_SIZE = { width: 800, height: 533 }; // as 108-mcp-crop-heic has it
@@ -61,6 +64,18 @@ async function writeOdd(file) {
   await sharp(data, { raw: { width, height, channels: 4 } }).png().toFile(file);
 }
 
+// Something at every pixel, so that a pixel moved shows: smooth ramps and a checker of
+// 8 px, opaque.
+async function writeRamp(file, width, height) {
+  const data = Buffer.alloc(width * height * 3);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      data.set([Math.round((x / width) * 255), Math.round((y / height) * 255), ((x >> 3) + (y >> 3)) & 1 ? 200 : 50], (y * width + x) * 3);
+    }
+  }
+  await sharp(data, { raw: { width, height, channels: 3 } }).png().toFile(file);
+}
+
 // A blue PNG with a see-through hole in its top left: x 60 to 360, y 60 to 300.
 const HOLE = { x: 60, y: 60, w: 300, h: 240 };
 async function writeSeeThrough(file) {
@@ -97,6 +112,8 @@ test.beforeAll(async () => {
   photos.wide = path.join(tmp, "wide.jpg");
   photos.away = path.join(tmp, "away.jpg");
   photos.limit = path.join(tmp, "limit.jpg");
+  photos.ramp = path.join(tmp, "ramp.png");
+  photos.recipe = path.join(tmp, "recipe.jpg");
   await writeSeeThrough(photos.seeThrough);
   await writeFlat(photos.grey, 1600, 1000, GREY);
   await writeFlat(photos.blue, 1600, 1000, BLUE);
@@ -107,6 +124,8 @@ test.beforeAll(async () => {
   await writeFlat(photos.wide, 3000, 2000, BLUE);
   await writeFlat(photos.away, 3000, 2000, BLUE);
   await writeFlat(photos.limit, 3000, 2000, BLUE);
+  await writeRamp(photos.ramp, 1500, 1000);
+  await writeFlat(photos.recipe, 1600, 1000, GREY);
   // The layers panel open, for the size on the artboard's row.
   ctx = await launchApp({ testName: "save-document", layersPanel: "open" });
   // Which way each save went: the main process logs every save it makes ("→ <path>"),
@@ -114,6 +133,7 @@ test.beforeAll(async () => {
   ctx.app.process().stdout.on("data", (chunk) => { mainLog += chunk.toString(); });
   ctx.window.on("console", (message) => { if (/Native sharp save failed/.test(message.text())) fallbacks.push(message.text()); });
   for (const file of Object.values(photos)) await register(file);
+  await waitForMcp(ctx.mcpPort);
 });
 
 test.afterAll(async () => {
@@ -596,4 +616,64 @@ test("too large for a canvas: Save As is as large as one draws and says how larg
   expect(fs.readFileSync(photos.limit).equals(was), "the photo as it was").toBe(true);
   await dismissToasts();
   await close();
+});
+
+// ── edit_asset (R2's C7) ─────────────────────────────────────────────────────
+
+// e2e 28's recipe: a crop, margins of the crop's short edge, white, and a caption in the
+// margin under the photo; as a PNG.
+const RECIPE = {
+  geometry: { crop: { x: 0.1, y: 0.1, w: 0.8, h: 0.8 } },
+  canvas: { pad: { top: 0.05, right: 0.05, bottom: 0.18, left: 0.05 }, bg: "#ffffff" },
+};
+const CAPTION = { type: "text", text: "AFTERFRAME", x: 0.35, y: 0.93, size: 0.05, color: "#222222" };
+// On the photo, its lower half over the caption under it.
+const UNDER = { type: "text", text: "UNDER", x: 0.35, y: 0.84, size: 0.15, color: "#d02020" };
+
+const assetIdOf = async (file) => (await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), file)).asset_id;
+const editAsset = async (file, recipe) => {
+  const out = await callToolOk(ctx.mcpPort, "edit_asset", { asset_id: await assetIdOf(file), ...recipe, format: "png" });
+  expect(out.path, JSON.stringify(out)).toBeTruthy();
+  return out.path;
+};
+
+test("edit_asset draws what the editor draws of its recipe", async () => {
+  const recipe = { ...RECIPE, layers: [CAPTION] };
+  const agent = await readRaw(await editAsset(photos.ramp, recipe));
+  await open(photos.ramp);
+  await backdoor("loadRecipe", recipe);
+  const doc = await backdoor("getDocument");
+  expect(doc.artboards[0].size.pad).toEqual(RECIPE.canvas.pad);
+  const editor = await readRaw(await saveTo("recipe-in-the-editor.png"));
+  // 1200 × 800 of the photo, and margins of 40 and 144 px (of its 800).
+  expect([agent.width, agent.height]).toEqual([1280, 984]);
+  expect([editor.width, editor.height]).toEqual([agent.width, agent.height]);
+  const { mean } = difference(agent, editor);
+  expect(mean, "the mean difference, in levels").toBeLessThan(1);
+  await close();
+});
+
+// Today's save drew the layers in the order they came: the photo's text, given last, was
+// over the caption. A layer in a margin is over every layer on the photo.
+test("edit_asset: a margin's text is over a text on the photo, whichever came first", async () => {
+  const both = await readRaw(await editAsset(photos.recipe, { ...RECIPE, layers: [CAPTION, UNDER] }));
+  const caption = await readRaw(await editAsset(photos.recipe, { ...RECIPE, layers: [CAPTION] }));
+  const under = await readRaw(await editAsset(photos.recipe, { ...RECIPE, layers: [UNDER] }));
+  const CAPTION_INK = [0x22, 0x22, 0x22];
+  // Where the caption alone covers a pixel all but whole (a part of a pixel would show
+  // what is under it), and the text on the photo alone covers it too.
+  let overlap = 0;
+  let wrong = 0;
+  const first = [];
+  for (let y = 0; y < both.height; y++) {
+    for (let x = 0; x < both.width; x++) {
+      if (!near(pixelAt(caption, x, y), CAPTION_INK, 4) || !near(pixelAt(under, x, y), [0xd0, 0x20, 0x20], 16)) continue;
+      overlap += 1;
+      if (near(pixelAt(both, x, y), CAPTION_INK, 16)) continue;
+      wrong += 1;
+      if (first.length < 5) first.push(`${x}, ${y}: ${pixelAt(both, x, y)}`);
+    }
+  }
+  expect(overlap, "pixels both texts cover").toBeGreaterThan(200);
+  expect(wrong, `pixels not the caption's colour where both are, of ${overlap}: ${first.join("; ")}`).toBe(0);
 });

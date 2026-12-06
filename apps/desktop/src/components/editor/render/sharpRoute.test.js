@@ -77,14 +77,19 @@ describe("the main process's save of a plan", () => {
     expect(args.transform.lattice.expected.extract).toMatchObject({ width: 1200, height: 800 });
   });
 
-  // A box out past the photo (an agent's): the main process would move it inside, so it is
-  // given no integers and cuts it as it did before the plan.
-  it("leaves a box out past the photo to be cut as before", () => {
+  // A box out past the photo (an agent's): the main process would move it inside, or cut
+  // it short, so it is drawn on a canvas, at the size asked for (R2's C7, K6). Before C7
+  // the main process cut it as it did before the plan.
+  it("leaves a box out past the photo to a canvas, which keeps its size", () => {
     const s1 = { w: 1200, h: 800 };
     const geometry = { ...geometryFromLegacy({ normalizedCrop: { x: -0.1, y: 0.2, width: 0.7, height: 0.9 } }), overflow: true };
     const entry = { s1, doc: photoDoc({ s1, photo: { geometry } }), blobs: {}, exif: null };
-    const args = sharpArgsOf(planOf(entry).plan, { api: API, pixelPath: "/p.jpg" });
-    expect(args.transform).not.toHaveProperty("lattice");
+    const { plan } = planOf(entry);
+    expect(sharpArgsOf(plan, { api: API, pixelPath: "/p.jpg" })).toBeNull();
+    expect(plan.size).toEqual({ w: 840, h: 720 });
+    // Inside the photo, the same box is the main process's.
+    const inside = { ...entry, doc: photoDoc({ s1, photo: { geometry: geometryFromLegacy({ normalizedCrop: { x: 0.1, y: 0.05, width: 0.7, height: 0.9 } }) } }) };
+    expect(sharpArgsOf(planOf(inside).plan, { api: API, pixelPath: "/p.jpg" }).transform).toHaveProperty("lattice");
   });
 
   it("is not where anything is drawn over the photo, even a wash no one can see, nor around or on it", () => {

@@ -270,6 +270,52 @@ test("an exif payload is merged over the source's, and the saved file stays upri
   for (const value of ["Canon EOS R6m2", "2025:10:04 17:34:08", "sips"]) assert.ok(exif.includes(value), value);
 });
 
+// An agent's crop of a RAW is cut from the RAW's rendition, a version of the
+// RAW all the same (R2's C7): the EXIF is the RAW's, read from `metadataPath`.
+test("metadataPath: the EXIF is that file's, merged over the pixels' file's; without it nothing is read", async (t) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-exif-path-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+  const read = [];
+  const { processAndSave: save } = register({
+    ipcMain: { handle: () => {} },
+    dialogs: {},
+    rootDir: os.tmpdir(),
+    writeImageWithSourceMetadata: async () => {},
+    media: { addAllowedMediaDir: () => {} },
+    commands: {
+      async readImageMetadata(file) {
+        read.push(file);
+        if (file.endsWith("broken.dng")) throw new Error("sidecar down");
+        return { camera_make: "Synthetic", camera_model: "Synthetic DNG", capture_time: "2025-10-04T17:34:08" };
+      },
+    },
+  });
+  const sourcePath = path.join(dir, "render.jpg");
+  await sharp(RAW_PIXELS, { raw: { width: 2, height: 3, channels: 1 } })
+    .withExifMerge({ IFD0: { Software: "sips" } })
+    .jpeg({ quality: 100 })
+    .toFile(sourcePath);
+  const exifOf = async (savePath) => (await sharp(savePath).metadata()).exif?.toString("latin1") || "";
+
+  await save({ sourcePath, savePath: path.join(dir, "raw.jpg"), metadataPath: path.join(dir, "a.dng") });
+  const merged = await exifOf(path.join(dir, "raw.jpg"));
+  for (const value of ["Synthetic DNG", "2025:10:04 17:34:08", "sips"]) assert.ok(merged.includes(value), value);
+
+  // The pixels' own file, or none: as before, nothing read.
+  await save({ sourcePath, savePath: path.join(dir, "same.jpg"), metadataPath: sourcePath });
+  await save({ sourcePath, savePath: path.join(dir, "none.jpg") });
+  assert.deepEqual(read, [path.join(dir, "a.dng")]);
+  assert.deepEqual(
+    await fs.promises.readFile(path.join(dir, "same.jpg")),
+    await fs.promises.readFile(path.join(dir, "none.jpg")),
+  );
+  assert.ok(!(await exifOf(path.join(dir, "none.jpg"))).includes("Synthetic DNG"));
+
+  // A RAW the sidecar cannot read is saved all the same, with the rendition's EXIF.
+  await save({ sourcePath, savePath: path.join(dir, "broken.jpg"), metadataPath: path.join(dir, "broken.dng") });
+  assert.ok((await exifOf(path.join(dir, "broken.jpg"))).includes("sips"));
+});
+
 test("save-image asks for quality 92, never sharp's default 80", async () => {
   const handlers = new Map();
   const calls = [];

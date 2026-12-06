@@ -78,7 +78,8 @@ const { runEdit, newReport } = await import("../doc/testing/editOperations");
 const { imageOf, planDocument } = await import("./renderPlan");
 const { contentRect } = await import("./renderContent");
 const { boardOf } = await import("../doc/commands");
-const { geometryFromLegacy, makeFrames, sharpLattice } = await import("../../../../shared/editGeometry.mjs");
+const { geometryFromLegacy, makeFrames, rasterize, sharpLattice } = await import("../../../../shared/editGeometry.mjs");
+const { recipeDocument, saveRecipe } = await import("../../../agent/editRecipe");
 
 const CALLS = new URL("./testing/saveCorpus.calls.json", import.meta.url);
 const UPDATE = env.R2_PARITY_UPDATE === "1";
@@ -379,6 +380,11 @@ function featuresOf(entry, transition) {
     grown: plan.size && before ? Math.max(Math.abs(plan.size.w - before.w), Math.abs(plan.size.h - before.h)) : 0,
     // How far the cut was moved back inside the photo, where it was cut past its edge.
     movedBack: !angle && cut && cut.width === was.width && cut.height === was.height ? Math.max(Math.abs(cut.x - was.x), Math.abs(cut.y - was.y)) : 0,
+    // edit_asset's recipe; a cut of it the main process cannot make (out past the photo),
+    // and the size it is then drawn at.
+    agent: !!entry.agent,
+    uncut: image.source.lattice === null,
+    asked: rasterize(makeFrames(image.geometry, { s1: entry.s1 }), 1).size,
   };
 }
 
@@ -458,6 +464,24 @@ const KNOWN = [
     why: "A WebP is handed to the desktop's main process as a PNG, which it encodes once: not the page's WebP encoded again.",
   },
   {
+    id: "K5", commit: "C7", witness: "agent/overlap",
+    applies: ({ agent }) => agent,
+    explains: (delta) => delta.kind === "order",
+    why: "edit_asset's layers in a margin are drawn over every layer on the photo, whichever came first: the save is the frozen one of the recipe with its layers in that order.",
+  },
+  {
+    id: "K6", commit: "C7", witness: "agent/overflow-bare",
+    applies: ({ agent, uncut }) => agent && uncut,
+    explains: (delta, { asked }) => delta.kind === "overflow" && delta.route === "canvas" && delta.size.w === asked.w && delta.size.h === asked.h,
+    why: "A crop out past the photo is drawn on a canvas at the size asked for, what no photo covers empty, where the main process cut it short.",
+  },
+  {
+    id: "K7", commit: "C7", witness: "agent/half-turn",
+    applies: ({ agent }) => agent,
+    explains: (delta) => delta.kind === "refused" && /^quarter_turns must be a whole number/.test(delta.error),
+    why: "Half a quarter turn is refused: a document has no word for it, and the save before drew the photo askew.",
+  },
+  {
     id: "K8", commit: "C6", witness: "layers/off-board-bare",
     applies: ({ offBoard }) => offBoard > 0,
     explains: (delta) => delta.kind === "off-board",
@@ -515,6 +539,41 @@ function checkKept(name, hash) {
   return kept[name] === hash ? null : `${name}: the frozen save makes other calls`;
 }
 
+/**
+ * What of an agent's recipe the document's save does otherwise than the frozen one, which
+ * no row explains (unknownOf). Three things are its own, each a delta for its row: it
+ * refuses half a quarter turn ("refused", K7); it draws a crop out past the photo on a
+ * canvas, at its size ("overflow", K6), not a call of the frozen one's the same; and what
+ * is in a margin over what is on the photo ("order", K5), where its reference is the
+ * frozen save of the recipe with the layers in that order.
+ */
+async function agentDeltas({ name, s1, recipe, payload, entry, frozen, planned, legacy, measure }) {
+  if (planned.error && !frozen.error) {
+    return unknownOf(entry, [{ kind: "refused", error: planned.error, text: `error: ${planned.error}` }], { agent: true });
+  }
+  const stickers = new Map((recipe.layers ?? []).filter(({ type }) => type === "sticker").map(({ path }) => [path, { naturalWidth: 900, naturalHeight: 600 }]));
+  const { doc, transition } = recipeDocument(recipe, { s1, source: { assetId: "agent", path: payload.imagePath }, measure, stickers });
+  const features = featuresOf({ ...entry, doc }, transition);
+  // The layers, as the document draws them: on the photo (but its wash), then on the artboard.
+  const photo = photoNodeOf(doc);
+  const ids = [...photo.children, ...boardOf(doc).children.filter((node) => node !== photo)]
+    .map(({ id }) => id).filter((id) => id !== "scrim");
+  const order = ids.map((id) => Number(id.replace("layer-", "")));
+  let reference = frozen;
+  const extra = [];
+  if (order.some((at, i) => at !== i)) {
+    const inOrder = { ...payload, layers: order.map((at) => recipe.layers[at]) };
+    reference = await recorded(entry, legacy(legacySaveEditedImage, inOrder));
+    extra.push({ kind: "order", order, text: `${name}: drawn in the order ${order.join(", ")}` });
+  }
+  if (routeOf(reference) === "sharp" && routeOf(planned) === "canvas" && features.uncut) {
+    expectDrawn(planned, { layers: [], mockup: null });
+    const { width: w, height: h } = planned.saved;
+    return unknownOf(entry, [...extra, { kind: "overflow", route: planned.saved.route, size: { w, h }, text: `${name}: drawn ${w}×${h} on a canvas` }], features);
+  }
+  return unknownOf(entry, [...extra, ...deltasOf(planned, reference)], features);
+}
+
 // ── The corpus ───────────────────────────────────────────────────────────────
 
 const GROUPS = corpusGroups();
@@ -546,25 +605,33 @@ describe("the frozen save, the live one and the document's, over the corpus", ()
     });
   }
 
-  it("make the same calls: the agent's recipes", async () => {
+  // edit_asset's: the frozen save of what its handler gave saveEditedImage before R2's C7
+  // (legacyEditArgs), the live saveEditedImage, and the document's (agent/editRecipe.js).
+  it("make the same calls, and so does the document's save: the agent's recipes", async () => {
     const drifted = [];
+    const unknown = [];
+    const { measure } = corpusEnv();
     for (const { name, s1, recipe } of agentEntries()) {
       const payload = { imagePath: "/photos/agent.jpg", savePath: "/out/agent.png", ...recipe };
-      const entry = { name, s1, source: "file" };
-      const saveWith = (save) => async (r) => {
-        const loadImage = async (path) => Object.assign(r.picture(path, 900, 600), { src: path });
-        return save(await legacyEditArgs(payload, r.picture("photo", s1.w, s1.h), { loadImage }));
-      };
-      const frozen = await recorded(entry, saveWith(legacySaveEditedImage));
-      const live = await recorded(entry, saveWith(saveEditedImage));
+      const entry = { name, s1, source: "file", format: "png", agent: true };
+      const loadImage = (r) => async (path) => Object.assign(r.picture(path, 900, 600), { src: path });
+      const legacy = (save, given = payload) => async (r) => save(await legacyEditArgs(given, r.picture("photo", s1.w, s1.h), { loadImage: loadImage(r) }));
+      const frozen = await recorded(entry, legacy(legacySaveEditedImage));
+      const live = await recorded(entry, legacy(saveEditedImage));
+      const planned = await recorded(entry, (r) => saveRecipe(
+        { pixelPath: payload.imagePath, originPath: payload.imagePath, assetId: "agent", savePath: payload.savePath, ...recipe },
+        { picture: r.picture("photo", s1.w, s1.h), loadImage: loadImage(r), measure },
+      ));
       const layers = (await legacyEditArgs(payload, { width: s1.w, height: s1.h }, { loadImage: async (path) => ({ src: path, naturalWidth: 900, naturalHeight: 600 }) })).layers;
       expectDrawn(frozen, { layers, mockup: null });
       expect(live.log).toEqual(frozen.log);
       routes[name] = routeOf(frozen);
       const wrong = checkKept(name, hashOf(frozen));
       if (wrong) drifted.push(wrong);
+      unknown.push(...await agentDeltas({ name, s1, recipe, payload, entry, frozen, planned, legacy, measure }));
     }
     expect(drifted).toEqual([]);
+    expect(unknown).toEqual([]);
   });
 
   // M2 of R2's plan: three documents the calls were first held on, each drawing what is

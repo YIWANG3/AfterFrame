@@ -14,14 +14,17 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, callToolOk, waitForMcp, importAndWait } = require("./helpers/app");
-const { turnHeifClockwise } = require("./helpers/images");
+const { turnHeifClockwise, writeSyntheticDng } = require("./helpers/images");
 
 const HEIC_FIXTURE = path.resolve(__dirname, "fixtures", "heic", "iphone-style.heic");
 const PSD_FIXTURE = path.resolve(__dirname, "fixtures", "formats", "layered.psd");
 // What the fixtures show: iphone-style.heic is 800 × 533 (its clean aperture
-// cuts the coded 534 rows to 533), layered.psd 320 × 213.
+// cuts the coded 534 rows to 533), layered.psd 320 × 213. And a RAW: a synthetic
+// DNG of 2048 × 1152 whose embedded preview is smaller (helpers/images.js), which the
+// editor edits from the RAW rendered at its full size (R2's C7).
 const HEIC_SIZE = { width: 800, height: 533 };
 const PSD_SIZE = { width: 320, height: 213 };
+const RAW_SIZE = { width: 2048, height: 1152 };
 
 let ctx;
 let importDir;
@@ -62,15 +65,18 @@ async function fileView(file, size) {
 const meanDifference = (a, b) => a.reduce((sum, value, index) => sum + Math.abs(value - b[index]), 0) / a.length;
 
 // One crop_assets result: a file of `width` × `height`, upright, that joined
-// the source's version stack with the original's camera EXIF.
-async function expectDerived(source, result, { width, height }) {
+// the source's version stack with the original's camera EXIF. (A RAW's heads a
+// stack of its own, `ownStack`: see the RAW's test.)
+async function expectDerived(source, result, { width, height }, { ownStack = false } = {}) {
   expect(result.error, JSON.stringify(result)).toBeUndefined();
   expect(fs.existsSync(result.path)).toBe(true);
   const meta = await sharp(result.path).metadata();
   expect({ width: meta.width, height: meta.height }).toEqual({ width, height });
   expect(meta.orientation ?? 1).toBe(1);
   const detail = await callToolOk(ctx.mcpPort, "get_asset", { asset_id: result.new_asset_id });
-  expect(detail.resource_set?.set_id || detail.resource_set_id).toBe(source.resource_set_id);
+  const stack = detail.resource_set?.set_id || detail.resource_set_id;
+  if (ownStack) expect(stack).toBeTruthy();
+  else expect(stack).toBe(source.resource_set_id);
   return detail;
 }
 
@@ -87,11 +93,12 @@ test.beforeAll(async () => {
   fs.copyFileSync(HEIC_FIXTURE, path.join(importDir, "IMG_5102.HEIC"));
   turnHeifClockwise(path.join(importDir, "IMG_5102.HEIC"));
   fs.copyFileSync(PSD_FIXTURE, path.join(importDir, "LAYOUT_5103.psd"));
+  await writeSyntheticDng(path.join(importDir, "RAW_5104.dng"));
   ctx = await launchApp({ testName: "mcp-crop-heic" });
   await waitForMcp(ctx.mcpPort);
   const imported = await importAndWait(ctx.mcpPort, { image_dirs: [importDir] });
   expect(imported.status).toBe("succeeded");
-  for (const name of ["IMG_5101", "IMG_5102", "LAYOUT_5103"]) ids[name] = await findAsset(name);
+  for (const name of ["IMG_5101", "IMG_5102", "LAYOUT_5103", "RAW_5104"]) ids[name] = await findAsset(name);
 });
 
 test.afterAll(async () => {
@@ -143,4 +150,34 @@ test("a PSD is cut from its render too", async () => {
   const cut = (await crop(source.asset_id, { rect: { x: 0, y: 0, w: 0.5, h: 1 } })).results[0];
   const detail = await expectDerived(source, cut, { width: PSD_SIZE.width / 2, height: PSD_SIZE.height });
   expect(detail.image_metadata).toMatchObject({ camera_make: "Canon" });
+});
+
+// A RAW is cut from the picture the editor edits it from: rendered at its full size, as
+// its embedded preview is smaller. The result is a version of the RAW: paired with it,
+// and the first of a version stack of its own, as an edit the editor saves of a RAW is
+// (services/sidecar derived.py register_image_file); the RAW is in none.
+test("a RAW is cut from its full render, as the editor shows it, a version of the RAW", async () => {
+  test.setTimeout(120_000);
+  const source = ids.RAW_5104;
+  const raw = await callToolOk(ctx.mcpPort, "get_asset", { asset_id: source.asset_id });
+  expect(raw.asset_type).toBe("raw");
+  const rect = { x: 0.25, y: 0.25, w: 0.5, h: 0.5 };
+  const cut = (await crop(source.asset_id, { rect })).results[0];
+  expect(cut.source, JSON.stringify(cut)).toBe("full-render");
+  await expectDerived(source, cut, { width: RAW_SIZE.width / 2, height: RAW_SIZE.height / 2 }, { ownStack: true });
+  const after = await callToolOk(ctx.mcpPort, "get_asset", { asset_id: source.asset_id });
+  expect(after.resource_set?.set_id || after.resource_set_id || null).toBe(raw.resource_set?.set_id || raw.resource_set_id || null);
+  await expect.poll(async () => (await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), cut.path))?.raw_path, { timeout: 15_000 })
+    .toBe(raw.image_path);
+
+  // The picture the editor has of the RAW (useRawEditSource): the same render.
+  const hd = (await callToolOk(ctx.mcpPort, "get_asset", { asset_id: source.asset_id })).image_preview_hd_path;
+  const shown = await ctx.window.evaluate((options) => window.mediaWorkspace.rawEditSource(options), {
+    path: raw.image_path, hdPath: hd, width: RAW_SIZE.width, height: RAW_SIZE.height,
+  });
+  expect(shown.full).toBe(true);
+  const size = { width: 32, height: 18 };
+  const editor = await editorView(shown.path, rect, size);
+  expect({ width: editor.width, height: editor.height }).toEqual(RAW_SIZE);
+  expect(meanDifference(await fileView(cut.path, size), editor.rgb)).toBeLessThan(8);
 });

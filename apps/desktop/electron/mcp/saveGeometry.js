@@ -21,7 +21,9 @@ const { TRANSCODE_RE } = require("../../shared/formats.mjs");
 
 // processAndSave(options) → { path, width, height }; transcodeToJpeg(path) →
 // the render's path or null (it logs its own failure); readSourceExif(path) →
-// the original's EXIF for sharp's withExif, or null.
+// the original's EXIF for sharp's withExif, or null (../exif.js). What came of
+// it is processAndSave's, with `source: "transcode"` where it was cut from the
+// render: crop_assets says so.
 async function saveGeometry({ processAndSave, transcodeToJpeg, readSourceExif }, options) {
   try {
     return await processAndSave(options);
@@ -36,7 +38,7 @@ async function saveGeometry({ processAndSave, transcodeToJpeg, readSourceExif },
         console.warn("[crop-assets] failed to read the original's EXIF:", exifError?.message || exifError);
         return null;
       });
-    return processAndSave({ ...options, sourcePath: render, exif: exif || undefined });
+    return { ...(await processAndSave({ ...options, sourcePath: render, exif: exif || undefined })), source: "transcode" };
   }
 }
 
