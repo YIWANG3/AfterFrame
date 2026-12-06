@@ -653,6 +653,17 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
         scale: h.roi?.scale ?? null,
       };
     },
+    // The artboard as it is laid out (doc/layout.js), in R: its size, its margins and of them
+    // the template's bands, the photo's box, and each node's bounds by id ({ x, y, w, h }
+    // around the corners of its box), a template's elements by theirs.
+    getLayout: () => {
+      const layout = h.layoutRef.current;
+      return {
+        size: { ...layout.size }, pad: { ...layout.pad }, bands: { ...layout.bands },
+        photo: layout.photo ? { ...layout.photo.box } : null,
+        boxes: Object.fromEntries(Object.entries(layout.boxes).map(([id, { quad }]) => [id, affine.bbox(quad)])),
+      };
+    },
     // The artboard, as it is drawn (ArtboardCanvas): { key, tier, lutId, width,
     // height, content, settled }. Null without a frame, and before it is drawn.
     getArtboard: () => seenArtboard(h.artboardRef.current),

@@ -29,9 +29,10 @@ function SaveButton({ icon: Icon, label, title, secondary = false, saving, disab
 }
 
 // `offersOverwrite`: a photo has a file to write back to (not on the web);
-// `canOverwrite`: this one's format is one an edit is saved in.
+// `canOverwrite`: this one's format is one an edit is saved in, and the edit is saved at
+// its own size; `overwriteReason`: why one of such a format can't be ("size"), or null.
 export default function EditorHeader({
-  sourceLabel, edited, dimsLabel, saving, ready, offersOverwrite, canOverwrite, hasChanges,
+  sourceLabel, edited, dimsLabel, saving, ready, offersOverwrite, canOverwrite, overwriteReason = null, hasChanges,
   onSaveAs, onOverwrite, onClose, t,
   folder, addToFolder, onAddToFolderChange,
 }) {
@@ -72,7 +73,9 @@ export default function EditorHeader({
           <SaveButton
             icon={Save}
             label={t("overlay.overwrite")}
-            title={canOverwrite ? withKey(t("overlay.overwrite"), "editor.save") : t("overlay.overwriteUnsupported")}
+            title={canOverwrite
+              ? withKey(t("overlay.overwrite"), "editor.save")
+              : t(overwriteReason ? `overlay.overwriteRefused.${overwriteReason}` : "overlay.overwriteUnsupported")}
             secondary={!canOverwrite}
             saving={saving === "overwrite"}
             disabled={busy || !canOverwrite || !hasChanges}

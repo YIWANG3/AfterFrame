@@ -1,12 +1,14 @@
 // The editor's right card as U2 makes it (docs/edit-document.md 8.1, 8.3, 8.6 and section
 // 11's U2): the artboard's section, the size it is exported at, the header's size, and
 // which panel a row of the layers panel opens. On a photo made here, 3000 × 2000, red on
-// its left half and blue on its right, without EXIF: the app's own fixture is smaller
-// than any export size. The layers panel is open throughout: CI collapses it, and a row
-// that is not drawn cannot be clicked.
+// its left half and blue on its right, with a camera's EXIF so a template's bar has text
+// on it: the app's own fixture is smaller than any export size. The layers panel is open
+// throughout: CI collapses it, and a row that is not drawn cannot be clicked.
 //
-// For now the reference the rest starts from: a row clicked in the crop tool is selected
-// and the crop tool stays; the header says the photo's size.
+// The reference the rest starts from: a row clicked in the crop tool is selected and the
+// crop tool stays; the header says the photo's size there. Then the artboard: the header,
+// the artboard's row and the file are one size; the artboard turned the other way round;
+// the size it is exported at, never past the photo's own, and Overwrite only at that size.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -21,6 +23,7 @@ sharp.cache(false);
 const [W, H] = [3000, 2000];
 const RED = { r: 255, g: 0, b: 0 };
 const BLUE = { r: 0, g: 0, b: 255 };
+const CANON = { IFD0: { Make: "Canon", Model: "Canon EOS R5" } };
 
 let ctx;
 let tmp;
@@ -31,10 +34,72 @@ const call = (name, ...args) => window().evaluate(([n, a]) => window.__afterfram
 const state = () => call("getState");
 const rowOf = (id) => window().locator(`[data-testid="layers-panel"] [data-layer-row="${id}"]`);
 const header = () => window().locator(".editor-header-title");
+const artboardRow = () => window().getByTestId("artboard-row");
+const rotateButton = () => window().getByTestId("artboard-rotate");
+const sizeChip = (key) => window().locator(`[data-export-size="${key}"]`);
+const sectionPixels = () => window().locator("[data-export-pixels]");
+const ratioCell = (name) => window().locator("[data-frame-aspect]").getByRole("button", { name, exact: true });
+const overwriteButton = () => window().locator("[data-layer='editor']").getByRole("button", { name: "Overwrite", exact: true });
+const edited = () => header().getByText("Edited", { exact: true });
+const boardOf = (doc) => doc.artboards[0];
+const photoNode = (doc) => boardOf(doc).children.find(({ id }) => id === "photo");
+const SMALLER = "This edit is saved smaller than the photo, and overwriting it would make the photo smaller. Use Save As instead.";
 
 async function rendered() {
   await call("waitForRender");
   return state();
+}
+
+// `edit` as exactly `count` steps, once the one before it has landed.
+async function step(edit, count = 1) {
+  const before = await rendered();
+  await edit();
+  await expect.poll(async () => (await state()).historyIndex).toBe(before.historyIndex + count);
+  return rendered();
+}
+
+// The document changed by `change(board, photo)`, as one step.
+async function layOut(change) {
+  const doc = await call("getDocument");
+  change(boardOf(doc), photoNode(doc));
+  await call("loadDocument", doc);
+}
+
+async function saveTo(name) {
+  const file = path.join(tmp, name);
+  await call("saveAs", file);
+  await expect.poll(() => fs.existsSync(file), { timeout: 30_000 }).toBe(true);
+  return file;
+}
+
+// A saved file's size, and the photo's on it: where the red and the blue are across its
+// middle row and down the middle of its red half. The margins are neither.
+async function readSaved(file) {
+  const { data, info } = await sharp(fs.readFileSync(file)).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const at = (x, y) => { const i = (y * info.width + x) * info.channels; return [data[i], data[i + 1], data[i + 2]]; };
+  const red = ([r, g, b]) => r > 180 && g < 80 && b < 80;
+  const blue = ([r, g, b]) => b > 180 && r < 80 && g < 80;
+  const run = (count, pick, is) => {
+    const hits = Array.from({ length: count }, (_, i) => i).filter((i) => is(pick(i)));
+    return hits.length ? { from: hits[0], to: hits.at(-1) + 1 } : null;
+  };
+  const middle = Math.floor(info.height / 2);
+  const across = run(info.width, (x) => at(x, middle), (px) => red(px) || blue(px));
+  const left = across ? Math.floor(across.from + (across.to - across.from) / 4) : 0;
+  const down = run(info.height, (y) => at(left, y), red);
+  return {
+    width: info.width, height: info.height,
+    photo: across && down ? { w: across.to - across.from, h: down.to - down.from } : null,
+    // Red on its left and blue on its right, as the photo is.
+    asItIs: !!across && red(at(left, middle)) && blue(at(across.to - 1 - (left - across.from), middle)),
+  };
+}
+
+// The size the header, the artboard's row and the artboard's section say.
+async function expectSizeSaid(size) {
+  await expect(header()).toContainText(new RegExp(`· ${size}`));
+  await expect(artboardRow()).toContainText(size);
+  await expect(sectionPixels()).toHaveText(size);
 }
 
 // The editor on the photo, the layers panel shown: a window too narrow for it shows it
@@ -57,13 +122,13 @@ test.beforeAll(async () => {
   photo = path.join(tmp, "u2-wide.jpg");
   await sharp({ create: { width: W, height: H, channels: 3, background: BLUE } })
     .composite([{ input: { create: { width: W / 2, height: H, channels: 3, background: RED } }, left: 0, top: 0 }])
-    .jpeg({ quality: 95 })
+    .withExif(CANON).jpeg({ quality: 95 })
     .toFile(photo);
   ctx = await launchApp({ testName: "artboard-inspector", layersPanel: "open" });
   await window().evaluate((p) => window.mediaWorkspace.quickRegister(p, null), photo);
   await expect.poll(
-    () => window().evaluate((p) => window.mediaWorkspace.getAssetDetail(p).then((d) => d?.asset_id || null), photo),
-    { timeout: 15_000 },
+    () => window().evaluate((p) => window.mediaWorkspace.getAssetDetail(p).then((d) => d?.image_metadata?.camera_model || null), photo),
+    { timeout: 20_000 },
   ).toBeTruthy();
   expect((await open()).layersPanel.shown, "the layers panel shown").toBe(true);
   await closeEditor(window());
@@ -87,4 +152,184 @@ test("reference: a row clicked in the crop tool is selected and the crop tool st
   expect(await state()).toMatchObject({ tool: "crop", selectedIds: ["photo"] });
   expect(await panelOf(window())).toBe("crop");
   await expect(window().locator('[data-editor-panel="crop"]')).toBeVisible();
+});
+
+test("the header, the artboard's row and the artboard's section say the size the file is", async () => {
+  test.setTimeout(120_000);
+  await open();
+  await openTool(window(), "frame");
+  await expectSizeSaid("3000 × 2000");
+  await step(() => call("setPad", { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 }));
+  await expectSizeSaid("3400 × 2400");
+  const saved = await readSaved(await saveTo("margins.jpg"));
+  expect([saved.width, saved.height, saved.photo]).toEqual([3400, 2400, { w: 3000, h: 2000 }]);
+});
+
+test("the artboard turned the other way round: its ratio, the photo kept as it is, and twice as it was", async () => {
+  test.setTimeout(180_000);
+  await open();
+  await openTool(window(), "frame");
+  // 4:5 with margins of 0.05: 3200 × 4000.
+  await layOut((board) => { board.size = { ...board.size, aspect: "4:5", pad: { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 } }; });
+  await expect(ratioCell("4:5")).toHaveAttribute("aria-pressed", "true");
+  await expect(rotateButton()).toHaveAttribute("aria-pressed", "false");
+  const before = await call("getDocument");
+  const upright = await readSaved(await saveTo("upright.jpg"));
+  expect([upright.width, upright.height, upright.photo, upright.asItIs]).toEqual([3200, 4000, { w: 3000, h: 2000 }, true]);
+
+  await step(() => rotateButton().click());
+  const turned = await call("getDocument");
+  expect(boardOf(turned).size.aspect).toBe("5:4");
+  expect(photoNode(turned).geometry).toEqual(photoNode(before).geometry);
+  await expect(rotateButton()).toHaveAttribute("aria-pressed", "true");
+  await expect(ratioCell("4:5")).toHaveAttribute("aria-pressed", "true");
+  // The photo keeps its width, and the margins make the ratio: not its sides swapped.
+  const across = await readSaved(await saveTo("turned.jpg"));
+  expect(Math.abs(across.width - (across.height * 5) / 4)).toBeLessThanOrEqual(1);
+  expect([across.photo, across.asItIs]).toEqual([upright.photo, true]);
+  await expectSizeSaid(`${across.width} × ${across.height}`);
+
+  await step(() => rotateButton().click());
+  expect(boardOf(await call("getDocument")).size.aspect).toBe("4:5");
+  await expect(rotateButton()).toHaveAttribute("aria-pressed", "false");
+  const again = await readSaved(await saveTo("upright-again.jpg"));
+  expect(again).toEqual(upright);
+});
+
+test("the bare photo turned twice is as it was opened: no longer Edited", async () => {
+  await open();
+  await openTool(window(), "frame");
+  await expect(edited()).toHaveCount(0);
+  await step(() => rotateButton().click());
+  await expect(edited()).toBeVisible();
+  await expect(rotateButton()).toHaveAttribute("aria-pressed", "true");
+  await expect(ratioCell("Photo")).toHaveAttribute("aria-pressed", "true");
+  await expectSizeSaid("3000 × 4500");
+  await step(() => rotateButton().click());
+  expect(boardOf(await call("getDocument")).size.aspect ?? null).toBeNull();
+  await expect(edited()).toHaveCount(0);
+  await expectSizeSaid("3000 × 2000");
+});
+
+test("a template's bar turned with the artboard: every element on it, on its new bottom edge", async () => {
+  await open();
+  await openTool(window(), "frame");
+  await step(() => window().locator('[data-frame-template="bar-id"] > button').click());
+  const inBar = (layout) => {
+    const elements = Object.entries(layout.boxes).filter(([id]) => id.startsWith("frame/"));
+    expect(elements.length, "the template's elements").toBeGreaterThan(0);
+    const bottom = layout.photo.y + layout.photo.h;
+    const eps = 1e-6;
+    for (const [id, box] of elements) {
+      expect(box.x, id).toBeGreaterThanOrEqual(-eps);
+      expect(box.x + box.w, id).toBeLessThanOrEqual(layout.size.w + eps);
+      expect(box.y, id).toBeGreaterThanOrEqual(bottom - eps);
+      expect(box.y + box.h, id).toBeLessThanOrEqual(layout.size.h + eps);
+    }
+  };
+  const wide = await call("getLayout");
+  expect(wide.size.w).toBeGreaterThan(wide.size.h);
+  inBar(wide);
+  await step(() => rotateButton().click());
+  await rendered();
+  const tall = await call("getLayout");
+  expect(tall.size.h).toBeGreaterThan(tall.size.w);
+  expect(tall.bands.bottom).toBeGreaterThan(0);
+  expect(tall.photo.w).toBeCloseTo(wide.photo.w, 9);
+  inBar(tall);
+});
+
+test("the export size: a long edge, one typed in, none past the photo's own, and the keys still the editor's", async () => {
+  test.setTimeout(120_000);
+  await open();
+  await openTool(window(), "frame");
+  await expect(sizeChip("native")).toHaveAttribute("aria-pressed", "true");
+  await expect(sizeChip("4096")).toBeDisabled();
+  await expect(sizeChip("4096")).toHaveAttribute("title", "Larger than the photo");
+  await expect(sizeChip("2048")).toBeEnabled();
+
+  // A chip pressed, and the keyboard's Undo right after it: the chip kept no focus.
+  const { historyIndex } = await rendered();
+  await sizeChip("2048").click();
+  await window().keyboard.press("ControlOrMeta+z");
+  await expect.poll(async () => (await state()).historyIndex).toBe(historyIndex);
+  expect(boardOf(await call("getDocument")).export.scale).toEqual({ mode: "native" });
+  await expect(sizeChip("native")).toHaveAttribute("aria-pressed", "true");
+
+  await step(() => sizeChip("2048").click());
+  expect(boardOf(await call("getDocument")).export.scale).toEqual({ mode: "long-edge", px: 2048 });
+  await expect(sizeChip("2048")).toHaveAttribute("aria-pressed", "true");
+  await expect(edited()).toBeVisible();
+  await expectSizeSaid("2048 × 1365");
+  const long = await readSaved(await saveTo("long-edge-2048.jpg"));
+  expect([long.width, long.height, long.asItIs]).toEqual([2048, 1365, true]);
+
+  await sizeChip("custom").click();
+  await expect(window().getByTestId("export-px")).toBeVisible();
+  await step(async () => {
+    await window().getByTestId("export-px").fill("1000");
+    await window().getByTestId("export-px").press("Enter");
+  });
+  expect(boardOf(await call("getDocument")).export.scale).toEqual({ mode: "long-edge", px: 1000 });
+  await expect(sizeChip("custom")).toHaveAttribute("aria-pressed", "true");
+  await expectSizeSaid("1000 × 667");
+  const typed = await readSaved(await saveTo("long-edge-1000.jpg"));
+  expect([typed.width, typed.height]).toEqual([1000, 667]);
+
+  // Opened again, the photo is at its own size: a size is the edit's, not the editor's.
+  await open();
+  await openTool(window(), "frame");
+  await expect(sizeChip("native")).toHaveAttribute("aria-pressed", "true");
+  await expectSizeSaid("3000 × 2000");
+});
+
+test("Overwrite is not for an edit saved smaller than the photo: its title says so, and the Save key saves as", async () => {
+  await open();
+  await openTool(window(), "frame");
+  await step(() => call("setPad", { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 }));
+  await expect(overwriteButton()).toBeEnabled();
+  await step(() => sizeChip("2048").click());
+  await expect(overwriteButton()).toBeDisabled();
+  await expect(overwriteButton()).toHaveAttribute("title", SMALLER);
+
+  // The system's save panel, answered with a cancel in the main process: what it was asked.
+  await ctx.app.evaluate(({ dialog }) => {
+    globalThis.__savePanelCalls = [];
+    globalThis.__showSaveDialog ??= dialog.showSaveDialog;
+    dialog.showSaveDialog = async (...args) => {
+      const options = args.find((arg) => arg && typeof arg === "object" && "filters" in arg) || args.at(-1);
+      globalThis.__savePanelCalls.push(options.defaultPath);
+      return { canceled: true, filePath: "" };
+    };
+  });
+  try {
+    const written = fs.statSync(photo).mtimeMs;
+    await window().keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => ctx.app.evaluate(() => globalThis.__savePanelCalls.length)).toBe(1);
+    expect(fs.statSync(photo).mtimeMs).toBe(written);
+  } finally {
+    await ctx.app.evaluate(({ dialog }) => { dialog.showSaveDialog = globalThis.__showSaveDialog; });
+  }
+
+  await step(() => sizeChip("native").click());
+  await expect(overwriteButton()).toBeEnabled();
+  await expect(overwriteButton()).not.toHaveAttribute("title", SMALLER);
+});
+
+test("a long edge past the photo once it is cropped is the photo's own size: still the one chosen, and Overwrite there", async () => {
+  test.setTimeout(120_000);
+  await open();
+  await openTool(window(), "frame");
+  await step(() => sizeChip("2048").click());
+  await expectSizeSaid("2048 × 1365");
+  // Half its width cut away: 1500 × 2000, short of a long edge of 2048.
+  await layOut((board, photo) => { photo.geometry = { ...photo.geometry, crop: { cx: 0.25, cy: 0.5, w: 0.5, h: 1 } }; });
+  await expectSizeSaid("1500 × 2000");
+  expect(boardOf(await call("getDocument")).export.scale).toEqual({ mode: "long-edge", px: 2048 });
+  await expect(sizeChip("2048")).toHaveAttribute("aria-pressed", "true");
+  await expect(sizeChip("2048")).toBeEnabled();
+  await expect(sizeChip("4096")).toBeDisabled();
+  await expect(overwriteButton()).toBeEnabled();
+  const saved = await readSaved(await saveTo("cropped-2048.jpg"));
+  expect([saved.width, saved.height]).toEqual([1500, 2000]);
 });

@@ -1,7 +1,8 @@
 // The artboard's panel, which is the Frame tool's (docs/edit-document.md 8.6 and 13.3): the
-// templates, the artboard (ratio, margins, background, the photo's corners and shadow), the
-// camera when a template plays the photo back on one, and what to add to the frame. Under
-// them the inspector of the layer selected; with none, nothing: no other layer stands in.
+// templates, the artboard (its ratio and turning it, margins, background, the photo's corners
+// and shadow, the export size), the camera when a template plays the photo back on one, and
+// what to add to the frame. Under them the inspector of the layer selected; with none,
+// nothing: no other layer stands in.
 
 import { useTranslation } from "react-i18next";
 import { Undo2, Redo2, RotateCcw } from "lucide-react";
@@ -61,6 +62,18 @@ export default function ArtboardInspector({
   // and the two colours the photo-colour background would use.
   canvasAspect,
   onCanvasAspect,
+  // The artboard turned the other way round (ArtboardSection's orientation, landscape,
+  // rotateLocked), and the size it is exported at (its exportScale, exportSize, exportEdge,
+  // exportLimit and onExportScale).
+  canvasOrientation = null,
+  canvasLandscape = false,
+  onCanvasRotate,
+  canvasRotateLocked = false,
+  exportScale = null,
+  exportSize = null,
+  exportEdge = null,
+  exportLimit = null,
+  onExportScale,
   canvasPhoto,
   onCanvasPhoto,
   onCanvasPhotoCommit,
@@ -103,6 +116,8 @@ export default function ArtboardInspector({
             <ArtboardSection
               pad={canvasPad} onPad={onCanvasPad} onPadCommit={onCanvasPadCommit} bg={canvasBg} onBg={onCanvasBg}
               aspect={canvasAspect} onAspect={onCanvasAspect}
+              orientation={canvasOrientation} landscape={canvasLandscape} onRotate={onCanvasRotate} rotateLocked={canvasRotateLocked}
+              exportScale={exportScale} exportSize={exportSize} exportEdge={exportEdge} exportLimit={exportLimit} onExportScale={onExportScale}
               // On a camera's display the photo has the display's corners.
               photo={canvasPhoto} onPhoto={canvasMockup && mockupHidesPhoto(canvasMockup) ? undefined : onCanvasPhoto} onPhotoCommit={onCanvasPhotoCommit}
               palette={bgPalette} paletteNow={bgPaletteNow}

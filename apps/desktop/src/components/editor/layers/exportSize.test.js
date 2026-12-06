@@ -5,11 +5,13 @@
 import { describe, expect, it } from "vitest";
 import { geometryFromLegacy } from "../../../../shared/editGeometry.mjs";
 import { exportScaleOf, resolveArtboard } from "../doc/layout";
+import { applyTemplate } from "../doc/frameCommands";
+import { componentFromBuiltin } from "../doc/components";
 import { photoDoc } from "../doc/photoDoc";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
 import { fitFactor } from "../render/canvasLimit";
 import { exportPixelsOf, imageOf, planDocument } from "../render/renderPlan";
-import { exportSizeOf } from "./exportSize";
+import { exportLimitOf, exportSizeOf } from "./exportSize";
 
 const S1 = { w: 6000, h: 4000 };
 const env = envOf(EXIF["Canon R5"]);
@@ -109,5 +111,39 @@ describe("the export's size", () => {
     expect(exportSizeOf(doc, resolveArtboard(doc, env), null)).toBeNull();
     expect(exportSizeOf(doc, resolveArtboard(doc, env), { w: 0, h: 0 })).toBeNull();
     expect(exportSizeOf(doc, null, S1)).toBeNull();
+  });
+});
+
+// U2: the export size's chips go no further than the photo's own size.
+describe("the long edge the export is never larger than", () => {
+  const LONG = (px) => ({ mode: "long-edge", px });
+  const longEdgeOf = (doc) => Math.max(...savedOf(doc).split(" × ").map(Number));
+
+  it("is the artboard's at the photo's own size, whatever size is asked", () => {
+    for (const [state, size, scale] of CASES) {
+      const doc = plain(state, size, scale);
+      const own = longEdgeOf(plain(state, size, null));
+      for (const layout of [withPixels(doc), resolveArtboard(doc, env)]) expect(exportLimitOf(doc, layout, S1)).toBe(own);
+    }
+  });
+
+  it("has the margins in it: 7600 for a 6000 × 4000 photo with margins of 0.2, which a long edge of 7000 is short of", () => {
+    const margins = { pad: { top: 0.2, right: 0.2, bottom: 0.2, left: 0.2 } };
+    const doc = plain({}, margins, LONG(7000));
+    expect(exportLimitOf(doc, withPixels(doc), S1)).toBe(7600);
+    expect(savedOf(doc)).toBe("7000 × 5158");
+  });
+
+  it("is the camera's: 2545 for a 6000 px photo on camera-screen, past which 4096 would go", () => {
+    const doc = applyTemplate(plain({}, {}, LONG(4096)), componentFromBuiltin({ id: "camera-screen" }), { exif: EXIF["Canon R5"] });
+    const layout = withPixels(doc);
+    expect(exportLimitOf(doc, layout, S1)).toBe(2545);
+    expect(exportSizeOf(doc, layout, S1)).toBe("2545 × 2156");
+  });
+
+  it("is not known without the photo's pixels or a layout", () => {
+    const doc = plain();
+    expect(exportLimitOf(doc, resolveArtboard(doc, env), null)).toBeNull();
+    expect(exportLimitOf(doc, null, S1)).toBeNull();
   });
 });

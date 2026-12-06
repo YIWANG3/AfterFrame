@@ -462,6 +462,23 @@ describe("the plan's whole pixels", () => {
       expect(sharpArgsOf(photoOnly.plan, { api: { has: () => true }, pixelPath: "/p.jpg" })).not.toBeNull();
     });
 
+    // The size the export size's chips go no further than (layers/exportSize, exportLimitOf).
+    it("at the photo's own size is that of no size asked, whatever is", () => {
+      for (const given of [
+        { s1: { w: 6000, h: 4000 }, scale: LONG(2048) },
+        { s1: { w: 6000, h: 4000 }, tpl: "camera-screen", scale: LONG(4096) },
+        { s1: { w: 3000, h: 2000 }, pad: u(0.1), aspect: "4:5", scale: { mode: "width", px: 1080 } },
+        { s1: { w: 4032, h: 3024 }, crop: FRAC, scale: { mode: "factor", k: 0.5 } },
+      ]) {
+        const { doc, layout } = caseOf(given);
+        const own = caseOf({ ...given, scale: null }).plan.size;
+        expect(exportPixelsOf(doc, layout, given.s1, { native: true })).toEqual(own);
+        // The same without the photo's pixels in the layout.
+        const bare = { ...layout, R3: null, pxPerR: null, exportScale: null };
+        expect(exportPixelsOf(doc, bare, given.s1, { native: true })).toEqual(own);
+      }
+    });
+
     it("is the photo's own once cropped below what was asked: 3000 wide at 2048, then half of it", () => {
       expect(caseOf({ s1: { w: 3000, h: 2000 }, scale: LONG(2048) }).plan.exportScale).toEqual(LONG(2048));
       const got = asOwn({ s1: { w: 3000, h: 2000 }, crop: { x: 0, y: 0, width: 0.5, height: 1 }, scale: LONG(2048) });

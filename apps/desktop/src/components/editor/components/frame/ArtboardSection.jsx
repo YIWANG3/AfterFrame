@@ -1,13 +1,14 @@
-// The Frame panel's artboard: its ratio (null: the photo's), the margins around the photo
-// (four scrub inputs with a link: linked moves all four together, an asymmetric margin
-// unlinks them), the background (a colour, a gradient, or made from the photo: its colours
-// or a blur of it) and the photo's corners and shadow. Margins are fractions of the
-// photo's short edge; a scrub or slider drag is live, and one step when it is let go of.
+// The Frame panel's artboard: its ratio (null: the photo's) and a button that turns it the
+// other way round, the margins around the photo (four scrub inputs with a link: linked moves
+// all four together, an asymmetric margin unlinks them), the background (a colour, a
+// gradient, or made from the photo: its colours or a blur of it), the photo's corners and
+// shadow, and the size it is exported at. Margins are fractions of the photo's short edge;
+// a scrub or slider drag is live, and one step when it is let go of.
 
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link2, Link2Off, PanelTop, PanelBottom, PanelLeft, PanelRight } from "lucide-react";
-import { NumberInput, SliderRow } from "../../../../ui";
+import { Link2, Link2Off, PanelTop, PanelBottom, PanelLeft, PanelRight, RectangleHorizontal, RectangleVertical } from "lucide-react";
+import { Chip, NumberInput, SliderRow } from "../../../../ui";
 import ColorPickerPopover from "../../../collage/ColorPickerPopover";
 import { COLOR_SWATCHES } from "../../textState";
 import { bgToCss, gradientToCss } from "../../render/canvasHelpers";
@@ -22,12 +23,36 @@ const DEFAULT_GRAD = { from: "#ffffff", to: "#000000", fromOpacity: 1, toOpacity
 // Backgrounds made from the photo itself, in the order the row shows them.
 const PHOTO_BGS = ["palette", "blur"];
 
+// The long edges the export size offers besides the photo's own and one typed in.
+const EXPORT_EDGES = [2048, 4096];
+// The least long edge one typed in can be.
+const LEAST_EDGE = 256;
+
+/** Which of the export size's chips a scale (board.export.scale) is: "native", a long edge
+ *  of EXPORT_EDGES ("2048"), or "custom" for any other: one typed in, or an agent's width
+ *  or factor. */
+export function exportChoiceOf(scale) {
+  if (!scale || scale.mode === "native") return "native";
+  return scale.mode === "long-edge" && EXPORT_EDGES.includes(scale.px) ? String(scale.px) : "custom";
+}
+
 export default function ArtboardSection({
   pad, onPad, onPadCommit, bg, onBg, aspect = null, onAspect, photo = null, onPhoto, onPhotoCommit, palette = null, paletteNow,
+  // Which ratio cell the artboard is, and whether the other way round (orientationOf); null:
+  // by `aspect` alone. `landscape`: wider than tall, which the button turns upright.
+  // `rotateLocked`: a camera is around the photo, which its own Holding turns.
+  orientation = null, landscape = false, onRotate, rotateLocked = false,
+  // The export's scale as it is asked (board.export.scale), the size it is saved at ("3000
+  // × 2000") and that size's long edge, and the long edge it is never larger than
+  // (exportLimitOf); null where not known.
+  exportScale = null, exportSize = null, exportEdge = null, exportLimit = null, onExportScale,
 }) {
   const { t } = useTranslation("editor");
   const [linked, setLinked] = useState(true);
   const [pickerOpen, setPickerOpen] = useState(false);
+  // The scale (as JSON) the Custom chip was opened on, its box shown before anything is
+  // typed in it; none once a size is chosen, and closed by itself once the scale is another.
+  const [typingOn, setTypingOn] = useState(null);
   const swatchRef = useRef(null);
   const p = pad || { top: 0, right: 0, bottom: 0, left: 0 };
   // An asymmetric pad (e.g. a bottom-bar preset) auto-unlinks the edges —
@@ -43,6 +68,17 @@ export default function ArtboardSection({
   const swatchBg = bgToCss(photoBg ? { color: bgColor } : (bg || { color: bgColor }));
   const photoStyle = { radius: 0, shadow: 0, ...(photo || {}) };
   const setPhoto = (patch) => onPhoto?.({ ...photoStyle, ...patch });
+  // A ratio the other way round lights the cell it is the other way of.
+  const lit = (key) => (orientation ? orientation.cell === (key || "photo") : (aspect ?? null) === key);
+  const TurnIcon = landscape ? RectangleVertical : RectangleHorizontal;
+
+  const scaleKey = JSON.stringify(exportScale ?? null);
+  const typing = typingOn === scaleKey;
+  const chosen = typing ? "custom" : exportChoiceOf(exportScale);
+  const chooseScale = (scale) => {
+    setTypingOn(null);
+    onExportScale(scale);
+  };
 
   return (
     <div className="flex flex-col gap-3.5" data-frame-canvas="true">
@@ -50,14 +86,33 @@ export default function ArtboardSection({
         <div className="flex items-center gap-2" data-frame-aspect="true">
           <span className="min-w-[48px] text-[10px] text-muted2">{t("border.aspect")}</span>
           <SegGroup
-            className="flex-1"
+            className="min-w-0 flex-1"
             options={[null, ...CANVAS_ASPECTS].map((key) => ({
               key: key || "photo",
               label: key || t("border.aspectPhoto"),
-              active: (aspect ?? null) === key,
+              active: lit(key),
               onClick: () => onAspect(key),
             }))}
           />
+          {onRotate && (
+            // Not dimmed past taking the pointer: its title says why it can't be pressed.
+            <button
+              type="button"
+              data-testid="artboard-rotate"
+              aria-label={t("artboard.rotate")}
+              title={rotateLocked ? t("artboard.rotateCamera") : t("artboard.rotate")}
+              aria-pressed={!!orientation?.inverted}
+              disabled={rotateLocked}
+              onClick={onRotate}
+              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border transition-colors disabled:cursor-default disabled:opacity-40 ${
+                orientation?.inverted
+                  ? "border-[rgb(var(--accent-color)/0.5)] bg-[rgb(var(--accent-color)/0.12)] text-[rgb(var(--accent-color))]"
+                  : "border-border/60 text-muted enabled:hover:bg-hover enabled:hover:text-text"
+              }`}
+            >
+              <TurnIcon className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       )}
       <div className="flex flex-col gap-1.5">
@@ -202,6 +257,55 @@ export default function ArtboardSection({
                 testId="frame-photo-shadow"
               />
             </div>
+          )}
+        </div>
+      )}
+
+      {onExportScale && (
+        <div className="flex flex-col gap-1.5" data-export="true">
+          <div className="flex items-center justify-between text-[10px] text-muted2">
+            <span>{t("artboard.export")}</span>
+            {exportSize && <span className="tabular-nums" data-export-pixels="true">{exportSize}</span>}
+          </div>
+          <div className="grid grid-cols-2 gap-1">
+            <Chip variant="option" on={chosen === "native"} aria-pressed={chosen === "native"} data-export-size="native" onClick={() => chooseScale({ mode: "native" })}>
+              {t("artboard.exportNative")}
+            </Chip>
+            {EXPORT_EDGES.map((px) => {
+              const on = chosen === String(px);
+              // Past the photo's own size it would be that size: not offered, but the one
+              // chosen stays as it is, the size it comes to beside it.
+              const larger = exportLimit != null && px > exportLimit && exportChoiceOf(exportScale) !== String(px);
+              return (
+                <Chip
+                  key={px} variant="option" on={on} aria-pressed={on} data-export-size={px}
+                  disabled={larger} title={larger ? t("artboard.exportLarger") : undefined}
+                  onClick={() => chooseScale({ mode: "long-edge", px })}
+                >
+                  {t("artboard.exportLongEdge", { px })}
+                </Chip>
+              );
+            })}
+            <Chip variant="option" on={chosen === "custom"} aria-pressed={chosen === "custom"} data-export-size="custom" onClick={() => setTypingOn(chosen === "custom" ? typingOn : scaleKey)}>
+              {t("artboard.exportCustom")}
+            </Chip>
+          </div>
+          {chosen === "custom" && (
+            <NumberInput
+              testId="export-px"
+              ariaLabel={t("artboard.exportCustom")}
+              className="w-16"
+              suffix="px"
+              // Opened by its chip, it is typed in at once; shown for a size there is, it waits.
+              autoFocus={typing}
+              min={Math.min(LEAST_EDGE, exportLimit ?? LEAST_EDGE)}
+              max={exportLimit ?? undefined}
+              value={exportEdge ?? exportScale?.px ?? null}
+              onCommit={(value) => {
+                const px = Math.round(value);
+                if (px >= 1) chooseScale({ mode: "long-edge", px });
+              }}
+            />
           )}
         </div>
       )}

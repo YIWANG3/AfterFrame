@@ -337,6 +337,15 @@
     "uploadCamera": "上传",
     "uploadCameraHint": "上传 SVG 或 PNG，作为这台相机的 logo"
   },
+  "artboard": {
+    "rotate": "转横竖",
+    "rotateCamera": "机模用「方向」转",
+    "export": "导出尺寸",
+    "exportNative": "原尺寸",
+    "exportLongEdge": "长边 {{px}}",
+    "exportCustom": "自定义",
+    "exportLarger": "比照片大"
+  },
   "layers": {
     "title": "图层",
     "artboard": "画板",

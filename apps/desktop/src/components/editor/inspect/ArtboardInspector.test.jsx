@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../../testing/hookHost";
 import { createDefaultLayer, createStickerLayer } from "../textState";
 import MockupControls from "../components/MockupControls";
+import ArtboardSection from "../components/frame/ArtboardSection";
 import TemplateSection from "../components/frame/TemplateSection";
 import { Section } from "../text/controls";
 import LayerInspector from "../text/LayerInspector";
@@ -34,6 +35,19 @@ describe("the artboard's panel", () => {
   it("tells the templates which one is on", () => {
     const current = (props) => opened(props).find((el) => el.type === TemplateSection).props.current;
     expect([current(), current({ currentTemplate: "bar-id" })]).toEqual([null, "bar-id"]);
+  });
+
+  it("gives the artboard's section its turn and its export size", () => {
+    const onRotate = () => {};
+    const onExportScale = () => {};
+    const props = opened({
+      canvasOrientation: { cell: "4:5", inverted: true }, canvasLandscape: true, onCanvasRotate: onRotate, canvasRotateLocked: true,
+      exportScale: { mode: "long-edge", px: 2048 }, exportSize: "2048 × 1365", exportEdge: 2048, exportLimit: 6000, onExportScale,
+    }).find((el) => el.type === ArtboardSection).props;
+    expect(props).toMatchObject({
+      orientation: { cell: "4:5", inverted: true }, landscape: true, onRotate, rotateLocked: true,
+      exportScale: { mode: "long-edge", px: 2048 }, exportSize: "2048 × 1365", exportEdge: 2048, exportLimit: 6000, onExportScale,
+    });
   });
 
   it("inspects the one layer selected, and none with nothing, two or a row that is no layer selected", () => {

@@ -11,7 +11,7 @@ import { affine, geometryFromLegacy, legacyFromGeometry, makeFrames, rasterize, 
 import { isLayer, isOffBoard, offBoardIds } from "../doc/boardLayers";
 import { featherOf, photoOf } from "../doc/commands";
 import { fillToLegacy } from "../doc/legacy";
-import { exportScaleOf, nativeScale, savedScaleOf } from "../doc/layout";
+import { exportScaleOf, nativePxPerROf, nativeScale, savedScaleOf } from "../doc/layout";
 import { canvasActive, canvasMockupAsset, getNormalizedCrop } from "../imageMath";
 import { depthMatrixForOutput } from "./depthProjection";
 
@@ -395,16 +395,18 @@ function depthOnTarget({ s1, place, source: { edit } }, drawn) {
 }
 
 /** The size a document is exported at, { w, h } px, of its photo's pixels `s1` (the
- *  rendition edited): latticeOf's. Null where it is not known (no pixels, an artboard that
- *  does not hug a photo). */
-export function exportPixelsOf(doc, layout, s1) {
+ *  rendition edited): latticeOf's. `native`: at the photo's own size, whatever the export's
+ *  scale asks, which is as large as it is ever saved (the artboard's export sizes go no
+ *  further). Null where it is not known (no pixels, an artboard that does not hug a photo). */
+export function exportPixelsOf(doc, layout, s1, { native = false } = {}) {
   if (!(s1?.w > 0 && s1?.h > 0) || !layout?.photo) return null;
   const [board] = doc.artboards;
   const photo = photoOf(doc);
-  const pxPerR = exportScaleOf(doc, layout, s1);
+  const pxPerR = native ? nativePxPerROf(doc, layout, s1) : exportScaleOf(doc, layout, s1);
   if (!photo?.geometry || !pxPerR) return null;
+  const scale = native ? NATIVE : savedScaleOf(doc, layout, s1);
   try {
-    return latticeOf(makeFrames(photo.geometry, { s1 }), layout, { board, pxPerR, scale: savedScaleOf(doc, layout, s1) }).size;
+    return latticeOf(makeFrames(photo.geometry, { s1 }), layout, { board, pxPerR, scale }).size;
   } catch {
     // A photo that is not inside the size (latticeOf's own check) is the save's to refuse,
     // not a reason to stop drawing what asks for its size.

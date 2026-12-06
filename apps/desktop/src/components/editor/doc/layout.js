@@ -192,7 +192,7 @@ const knowsPixels = (layout) => layout.pxPerR > 0 && layout.R3 > 0;
  */
 export function exportScaleOf(doc, layout, s1) {
   if (knowsPixels(layout)) return layout.pxPerR;
-  const native = nativeOf(doc, layout, s1);
+  const native = nativePxPerROf(doc, layout, s1);
   if (!native) return layout.pxPerR || null;
   return exportPxPerR(doc.artboards[0].export.scale, layout.size, native) || null;
 }
@@ -204,12 +204,13 @@ export function exportScaleOf(doc, layout, s1) {
 export function savedScaleOf(doc, layout, s1) {
   if (knowsPixels(layout) && layout.exportScale) return layout.exportScale;
   const asked = doc.artboards[0].export?.scale ?? NATIVE;
-  return layout?.size ? effectiveScale(asked, layout.size, nativeOf(doc, layout, s1)) : asked;
+  return layout?.size ? effectiveScale(asked, layout.size, nativePxPerROf(doc, layout, s1)) : asked;
 }
 
-// The photo's own px to the R of its pixels `s1`, under the layout's camera; null where
-// they are not known.
-function nativeOf(doc, layout, s1) {
+/** The photo's own px to the R of its pixels `s1` (the rendition edited), under the
+ *  layout's camera: the export's at the photo's own size, whatever its scale asks. Null
+ *  where they are not known. */
+export function nativePxPerROf(doc, layout, s1) {
   if (!(s1?.w > 0 && s1?.h > 0)) return null;
   const [board] = doc.artboards;
   const driver = board.children.find(({ id }) => id === board.driver);

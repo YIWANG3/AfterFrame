@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
 import { orientationOf, rotateArtboard, setExportScale } from "./artboardCommands";
 import { boardOf, patchBoard, photoOf } from "./commands";
-import { applyTemplate, frameOf, patchOverride } from "./frameCommands";
+import { applyTemplate, frameOf, patchOverride, removeFrame } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import { builtin, openBoard } from "./testing/boardEdit";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
@@ -165,6 +165,11 @@ describe("setExportScale", () => {
 
   it("is kept over a template put on and taken away", () => {
     const doc = deepFreeze(setExportScale(bare(), { mode: "long-edge", px: 2048 }));
-    expect(boardOf(applyTemplate(doc, builtin("bar-id"), { exif: CANON })).export.scale).toEqual({ mode: "long-edge", px: 2048 });
+    const framed = deepFreeze(applyTemplate(doc, builtin("bar-id"), { exif: CANON }));
+    expect(boardOf(framed).export.scale).toEqual({ mode: "long-edge", px: 2048 });
+    // Clear, with and without what was put on the artboard.
+    for (const keepPlaced of [true, false]) {
+      expect(boardOf(removeFrame(framed, { keepPlaced })).export.scale, String(keepPlaced)).toEqual({ mode: "long-edge", px: 2048 });
+    }
   });
 });

@@ -44,6 +44,13 @@ describe("the editor's two saves", () => {
     ]);
   });
 
+  it("make Save As the main one where the edit is saved smaller than the photo, and say why", () => {
+    expect(buttons({ canOverwrite: false, overwriteReason: "size" })).toEqual([
+      { label: "saveAs", title: "saveAs (⇧⌘S)", disabled: false, secondary: false, spins: false },
+      { label: "overwrite", title: "overwriteRefused.size", disabled: true, secondary: true, spins: false },
+    ]);
+  });
+
   it("wait for the picture, and for each other: the one going on shows it", () => {
     expect(buttons({ ready: false }).every((button) => button.disabled)).toBe(true);
     for (const [saving, at] of [["saveAs", 0], ["overwrite", 1]]) {

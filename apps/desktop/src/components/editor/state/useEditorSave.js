@@ -13,7 +13,9 @@
 // when that box is ticked. `original` is useHeldOriginal's, `sourceVersion`
 // useEditorImage's. `settle({ limit, isWanted })` (useLayoutEnv's) waits until what
 // the edit is drawn with has come, or failed: a save writes nothing before, nor is it
-// told whether there is anything new to write.
+// told whether there is anything new to write. `exportNative`: the edit is saved at the
+// photo's own size (layout.savedScaleOf); one saved smaller is not written over the photo,
+// whose size it would take away, and the Save key is Save As for it.
 
 import api from "../../../api";
 import { useRef, useState } from "react";
@@ -46,7 +48,7 @@ const sameFile = (a, b) => a === b || (api.platform === "darwin" && a.normalize(
 
 export function useEditorSave({
   item, saveBasePath, sourceVersion, original, shownEdit, buildSave, savedEdit, canSave,
-  onSaveComplete, pushToast, t, joinFolder, settle = null,
+  onSaveComplete, pushToast, t, joinFolder, settle = null, exportNative = true,
 }) {
   const [saving, setSaving] = useState(null); // "saveAs" | "overwrite"
   // Latest-value refs so the async callbacks don't capture stale closures.
@@ -61,7 +63,11 @@ export function useEditorSave({
   const executeSaveRef = useRef(null);
 
   const offersOverwrite = api.has("overwriteOriginal");
-  const canOverwrite = offersOverwrite && overwriteTarget(item) !== null;
+  const ofItsFormat = offersOverwrite && overwriteTarget(item) !== null;
+  const canOverwrite = ofItsFormat && exportNative;
+  // Why a photo of a format that can be overwritten can't be now: "size", or null.
+  const overwriteReason = ofItsFormat && !exportNative ? "size" : null;
+  const whyNot = () => (overwriteReason ? t(`overlay.overwriteRefused.${overwriteReason}`) : t("overlay.overwriteUnsupported"));
   const { stay } = original;
   // Does a save of this edit put anything in the file that it doesn't have?
   const isNew = (edit, on = stay) => !sameOutput(outputOf(edit), on.written ?? UNEDITED);
@@ -216,7 +222,7 @@ export function useEditorSave({
     // about replacing a file does not say that the photo goes. One that can't
     // be overwritten would come out as a JPEG under a TIFF's name.
     if (!(await isThePhoto(savePath))) await executeSave(savePath);
-    else if (!canOverwrite) say(t("overlay.saveFailed"), t("overlay.overwriteUnsupported"));
+    else if (!canOverwrite) say(t("overlay.saveFailed"), whyNot());
     else await overwrite();
   });
 
@@ -225,7 +231,7 @@ export function useEditorSave({
   });
 
   return {
-    saving, executeSaveRef, offersOverwrite, canOverwrite, hasChanges, handleSaveAs, handleOverwrite,
+    saving, executeSaveRef, offersOverwrite, canOverwrite, overwriteReason, hasChanges, handleSaveAs, handleOverwrite,
     // The Save key: where the photo can't be overwritten, Save As.
     handleSave: canOverwrite ? handleOverwrite : handleSaveAs,
   };

@@ -337,6 +337,15 @@
     "uploadCamera": "Upload",
     "uploadCameraHint": "Upload an SVG or PNG as this camera's logo"
   },
+  "artboard": {
+    "rotate": "Swap orientation",
+    "rotateCamera": "Turn the camera with Holding",
+    "export": "Export size",
+    "exportNative": "Original",
+    "exportLongEdge": "Long edge {{px}}",
+    "exportCustom": "Custom",
+    "exportLarger": "Larger than the photo"
+  },
   "layers": {
     "title": "Layers",
     "artboard": "Artboard",

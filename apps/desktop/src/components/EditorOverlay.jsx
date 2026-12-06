@@ -23,16 +23,18 @@ import { paintRoi, roiRectInS2n } from "./editor/render/roiRaster";
 import ArtboardCanvas from "./editor/components/ArtboardCanvas";
 import { mockupHidesPhoto, mockupRotation } from "./editor/render/mockupLayout";
 import { isUserTemplate } from "./editor/frameUserTemplates";
+import { orientationOf, rotateArtboard, setExportScale } from "./editor/doc/artboardCommands";
 import { boardOf, photoOf } from "./editor/doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./editor/doc/components";
 import { applyTemplate as withTemplate, componentOf, frameOf, photoBgPatch, placedOf, setMockup as withMockup } from "./editor/doc/frameCommands";
 import {
   deletable, deleteNodes, kindOf, orderSiblings, renameNode, setLocked, setShown, stepSiblings, toggleLocked, toggleShown,
 } from "./editor/doc/layerCommands";
-import { cameraOf } from "./editor/doc/layout";
+import { cameraOf, isNativeScale, savedScaleOf } from "./editor/doc/layout";
 import { FRAME_ID } from "./editor/doc/legacy";
 import { addLayers, moveLayers, patchLayers } from "./editor/layerEdits";
-import { exportSizeOf } from "./editor/layers/exportSize";
+import { exportLimitOf, exportSizeOf } from "./editor/layers/exportSize";
+import { exportPixelsOf } from "./editor/render/renderPlan";
 import LayersPanel from "./editor/layers/LayersPanel";
 import { lockedIds as lockedIdsOf } from "./editor/layers/layerTree";
 import EditorHeader from "./editor/components/EditorHeader";
@@ -133,6 +135,12 @@ async function dirExists(dir) {
 // The canvas as it is laid out (doc/layout.js): the margins with the camera's body and
 // the ratio's in them, and the camera as settled. What says whether there is an artboard.
 const outputCanvasOf = (canvas, layout) => ({ ...canvas, pad: layout.pad, mockup: cameraOf(layout) });
+
+// A picture's own pixels, { w, h }, or null before there is one.
+function sizeOfSource(source) {
+  const { width, height } = getSourceDimensions(source);
+  return width > 0 && height > 0 ? { w: width, h: height } : null;
+}
 
 // What a photo is opened with: all of it, and nothing on it. An edit that differs from
 // it is Edited, and the crop panel's Reset goes back to its geometry.
@@ -846,20 +854,26 @@ export default function EditorOverlay({
       photo: { sid, picture: sourceImage, pixelPath },
     };
   };
+  // The size it is saved at as it is saved (layout.savedScaleOf), of the picture of the
+  // photo the save draws: one asked past the photo's own size is that size.
+  const savedScaleNow = () => savedScaleOf(editRef.current.doc, layoutRef.current, sizeOfSource(sourceImageRef.current));
+  const savedScale = savedScaleOf(edit.doc, editLayout, sizeOfSource(sourceImage));
   const savedEditNow = () => ({
     ...savedEdit({
       state: editorStateRef.current, layers: layersRef.current, depthFeather: depthFeatherRef.current, layout: layoutRef.current, offBoard: offBoardRef.current,
+      exportScale: savedScaleNow(),
     }),
     depthField,
   });
   const {
-    saving, executeSaveRef, offersOverwrite, canOverwrite, hasChanges, handleSaveAs, handleOverwrite, handleSave,
+    saving, executeSaveRef, offersOverwrite, canOverwrite, overwriteReason, hasChanges, handleSaveAs, handleOverwrite, handleSave,
   } = useEditorSave({
     item,
     saveBasePath,
     sourceVersion,
     original,
-    shownEdit: { ...savedEdit({ state: editorState, layers, depthFeather, layout: editLayout, offBoard }), depthField },
+    shownEdit: { ...savedEdit({ state: editorState, layers, depthFeather, layout: editLayout, offBoard, exportScale: savedScale }), depthField },
+    exportNative: isNativeScale(savedScale),
     buildSave,
     savedEdit: savedEditNow,
     canSave: () => loadState === "ready" && !!normalizedCrop,
@@ -955,6 +969,18 @@ export default function EditorOverlay({
     if (!put) return;
     letGoOfFrameElements();
     setTool("frame");
+  }
+
+  // The artboard turned the other way round (artboardCommands.rotateArtboard), one step: in
+  // turn with the frame's changes that wait, which would otherwise land on it, and the view
+  // fitted to its new shape.
+  function rotateBoard() {
+    return frameTurns.take(() => changeFrame(() => documentCommand((doc) => rotateArtboard(doc, editRef.current.transition.layoutOf(doc)))));
+  }
+
+  // The size the artboard is exported at, as asked (artboardCommands.setExportScale): one step.
+  function chooseExportScale(scale) {
+    documentCommand((doc) => setExportScale(doc, scale));
   }
 
   // Whether these rows have the template's instance among them.
@@ -1275,6 +1301,11 @@ export default function EditorOverlay({
   const editBegun = resetItemRef.current === itemKey;
   const sourceSize = getSourceDimensions(sourceImage);
   const exportSize = exportSizeOf(edit.doc, editLayout, { w: sourceSize.width, h: sourceSize.height });
+  const exportPixels = exportPixelsOf(edit.doc, editLayout, sizeOfSource(sourceImage));
+  const exportLimit = exportLimitOf(edit.doc, editLayout, sizeOfSource(sourceImage));
+  // Which ratio cell the artboard is, the other way round or not; none where it does not
+  // hug the photo, and has no ratio to turn.
+  const orientation = boardOf(edit.doc).size.mode === "hug" && editLayout?.photo ? orientationOf(edit.doc, editLayout) : null;
   // The photo and the artboard have no box of their own on the canvas: selected, or with
   // the pointer on their row, they are outlined there (8.4), in Text and Frame.
   const stageOutlines = [
@@ -1300,6 +1331,9 @@ export default function EditorOverlay({
       const panelH = Math.round(splitTool.rect.height * splitSourceDims.height);
       return `· ${dims} · ${t("overlay.tools.split")} ${splitTool.count} × ${panelW} × ${panelH}`;
     }
+    // Crop and Split are of the photo; the other tools of what is saved: the artboard's
+    // row says the same (8.1).
+    if (tool !== "split" && !showCropUi) return `· ${exportSize ?? dims}`;
     if (!showCropUi || !cropRect) return `· ${dims}`;
     const cropW = Math.round(cropRect.width * scale);
     const cropH = Math.round(cropRect.height * scale);
@@ -1333,6 +1367,7 @@ export default function EditorOverlay({
         ready={loadState === "ready"}
         offersOverwrite={offersOverwrite}
         canOverwrite={canOverwrite}
+        overwriteReason={overwriteReason}
         hasChanges={hasChanges}
         onSaveAs={handleSaveAs}
         onOverwrite={handleOverwrite}
@@ -1686,6 +1721,16 @@ export default function EditorOverlay({
                     recordCanvasInTurn((canvas) => photoBgPatch(canvas, nextBg));
                   }}
                   onCanvasAspect={(aspect) => recordCanvasInTurn(() => ({ aspect }))}
+                  canvasOrientation={orientation}
+                  canvasLandscape={editLayout.size.w > editLayout.size.h}
+                  onCanvasRotate={orientation ? rotateBoard : undefined}
+                  // A camera's picture is turned by how it is held (MockupControls).
+                  canvasRotateLocked={!!camera}
+                  exportScale={boardOf(edit.doc).export?.scale ?? null}
+                  exportSize={exportSize}
+                  exportEdge={exportPixels ? Math.max(exportPixels.w, exportPixels.h) : null}
+                  exportLimit={exportLimit}
+                  onExportScale={chooseExportScale}
                   onCanvasPhoto={applyCanvasPhoto}
                   onCanvasPhotoCommit={() => recordState(editorStateRef.current)}
                   canvasMockup={mockupAsset ? camera : null}

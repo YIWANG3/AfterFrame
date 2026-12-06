@@ -337,6 +337,27 @@ describe("the edit", () => {
     expect(api.getLayerTree()).toHaveLength(elements.length + 4);
   });
 
+  it("is laid out as the layout has it: the artboard, its margins and bands, the photo, and every node's bounds", () => {
+    let view = { zoom: 1 };
+    const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => FRAME_ENV });
+    edits.setPhoto({ s1: { w: FULL.width, h: FULL.height }, source: { assetId: 7, path: "/a.jpg" } });
+    edits.setBaseline(BASE_STATE);
+    edits.record(BASE_STATE);
+    edits.applyTemplate(componentFromBuiltin({ id: "bar-id" }), { exif: EXIF["Canon R5"] });
+    const layoutRef = { get current() { return edits.layoutOf(edits.live.doc); } };
+    const api = buildEditorTestApi({ lutTool: { testApi: {} }, stickerTool: { testApi: {} }, layoutRef });
+    const layout = layoutRef.current;
+    const got = api.getLayout();
+    expect(got).toMatchObject({ size: layout.size, pad: layout.pad, bands: layout.bands, photo: layout.photo.box });
+    expect(got.bands.bottom).toBeGreaterThan(0);
+    const elements = layout.resolved.frame.map(({ id }) => id);
+    expect(elements.length).toBeGreaterThan(1);
+    for (const id of ["photo", "frame", ...elements]) expect(Object.keys(got.boxes[id] ?? {}), id).toEqual(["x", "y", "w", "h"]);
+    expect(got.boxes.photo).toEqual(expect.objectContaining({ x: expect.closeTo(layout.photo.box.x, 9), w: expect.closeTo(layout.photo.box.w, 9) }));
+    got.size.w = 0;
+    expect(api.getLayout().size).toEqual(layout.size);
+  });
+
   it("is the document as it is now, a copy of it", () => {
     const { edits, api } = opened();
     edits.record(STATE);
