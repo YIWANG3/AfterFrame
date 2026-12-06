@@ -19,7 +19,7 @@ const keyOf = (kind, item) => `${kind}/${typeof item === "string" ? item : item.
  *   onSettled(): something has come, or failed
  */
 export function createFrameResources({ load, onSettled = () => {} }) {
-  const all = new Map(); // key → { value, isSettled, settling: Promise }
+  const all = new Map(); // key → { kind, item, value, isSettled, settling: Promise }
 
   function want(kind, item) {
     const key = keyOf(kind, item);
@@ -28,7 +28,8 @@ export function createFrameResources({ load, onSettled = () => {} }) {
   }
 
   function begin(kind, item) {
-    const resource = { value: null, isSettled: false, settling: null };
+    // What it is, for who says what has not come.
+    const resource = { kind, item, value: null, isSettled: false, settling: null };
     const settle = (value) => {
       resource.value = value ?? null;
       resource.isSettled = true;

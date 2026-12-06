@@ -14,8 +14,8 @@ export function componentId(tpl) {
 
 /**
  * The built-in template of this one's id, as the table has it: one that was
- * prepared for a photo (withMockupFor, withFrameOptions) may lack elements, or
- * have the user's margins.
+ * prepared for a photo (withMockupFor) may lack elements, or have the user's
+ * margins.
  */
 export function componentFromBuiltin({ id }) {
   const tpl = FRAME_TEMPLATES.find((item) => item.id === id);

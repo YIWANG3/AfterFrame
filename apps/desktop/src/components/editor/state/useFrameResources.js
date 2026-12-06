@@ -8,13 +8,11 @@ import api from "../../../api";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createFrameResources } from "../doc/frameResources";
 import { FRAME_FONTS } from "../frameTemplates";
-import { loadMockupImage } from "../mockups";
-import { loadLogoRegistry, prepareLogoNeed, subscribeBrandLogos } from "../render/brandLogos";
-import { decodeWithin } from "../render/canvasHelpers";
-import { loadLayerFonts } from "../render/drawLayers";
+import { loadLogoRegistry, subscribeBrandLogos } from "../render/brandLogos";
 import { brandIdForExif, cameraNamesFor, mineFor } from "../render/frameLogos";
-import { ensurePersonalLogos, isPersonalLogoRef, personalLogoKey } from "../render/personalLogos";
-import { STICKER_DEADLINE_MS, loadSticker } from "../render/stickerPictures";
+import { RESOURCE_KINDS as KINDS, frameLoaders } from "./frameLoaders";
+
+export { loadedFonts } from "./frameLoaders";
 
 // The choices a registry was read with (or a profile holds): logos per brand
 // and model, and the user's camera names.
@@ -82,32 +80,6 @@ export function cameraLabel(exif, lg, level) {
   return mineFor(brand, exif.camera_model)?.name || names?.brandName || undefined;
 }
 
-// What a document's frame is drawn with, by what layout.needsResources says of it.
-const KINDS = ["logos", "fonts", "stickers", "mockups"];
-
-async function stickerPicture(source, blobs) {
-  const path = source.kind === "blob" ? blobs?.get(source.sha1) : source.path;
-  if (!path) return null;
-  const image = loadSticker(path);
-  return (await decodeWithin(image, "sticker", STICKER_DEADLINE_MS)) ? image : null;
-}
-
-/** How many of the page's fonts are loaded. */
-export function loadedFonts() {
-  const fonts = typeof document !== "undefined" ? document.fonts : null;
-  let count = 0;
-  fonts?.forEach?.((face) => { if (face.status === "loaded") count += 1; });
-  return count;
-}
-
-// A text's fonts, true when one of them was not loaded before: what was measured in
-// another font is to be measured again. Most are there already, and a letter typed is
-// another text: that is no reason to measure everything again.
-async function fontsOf(layer) {
-  const before = loadedFonts();
-  await loadLayerFonts([layer]);
-  return loadedFonts() > before || null;
-}
 
 // A state, and what it was last set to: until a render has it, the two are not the same.
 function useTracked(initial) {
@@ -253,14 +225,7 @@ export function useFrameResources({ active, needed = false, item, photoKey = ite
   const listenersRef = useRef(new Set());
   const frameRef = useRef(null);
   const frame = useMemo(() => {
-    const load = {
-      logos: (need) => (isPersonalLogoRef(need)
-        ? ensurePersonalLogos([need]).then((images) => images.get(personalLogoKey(need)) ?? null)
-        : loadLogos().then((lg) => prepareLogoNeed(need, lg.svgs))),
-      fonts: fontsOf,
-      stickers: (source) => stickerPicture(source, blobsRef.current),
-      mockups: (id) => loadMockupImage(id),
-    };
+    const load = frameLoaders({ logos: loadLogos, blobs: () => blobsRef.current });
     let came = new Set();
     let telling = null;
     const tell = () => {

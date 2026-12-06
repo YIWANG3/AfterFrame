@@ -18,6 +18,11 @@
 //
 // And edit_asset (R2's C7): the agent's recipe is the editor's document, saved as the
 // editor saves it, with what is in a margin over what is on the photo.
+//
+// And apply_frame (R2's C8): a template and its options are put on as the Frame panel puts
+// them on and saved as the editor saves them, so an agent's frame is the editor's file of
+// the same frame, a background made from the photo bringing the panel's margin, corners
+// and shadow. A template's logo on the photo has its soft shadow in the editor too.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -76,6 +81,19 @@ async function writeRamp(file, width, height) {
   await sharp(data, { raw: { width, height, channels: 3 } }).png().toFile(file);
 }
 
+// A photo taken with a camera (e2e/139's make and model), for a frame's camera name and
+// logo, with colours across it: a background made from it is not one flat colour.
+async function writeCameraPhoto(file, width, height) {
+  const data = Buffer.alloc(width * height * 3);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) data.set([Math.round(60 + (x / width) * 150), Math.round(90 + (y / height) * 110), 150], (y * width + x) * 3);
+  }
+  await sharp(data, { raw: { width, height, channels: 3 } })
+    .withExif({ IFD0: { Make: "Canon", Model: "Canon EOS R6m2" } })
+    .jpeg({ quality: 95 })
+    .toFile(file);
+}
+
 // A blue PNG with a see-through hole in its top left: x 60 to 360, y 60 to 300.
 const HOLE = { x: 60, y: 60, w: 300, h: 240 };
 async function writeSeeThrough(file) {
@@ -114,6 +132,7 @@ test.beforeAll(async () => {
   photos.limit = path.join(tmp, "limit.jpg");
   photos.ramp = path.join(tmp, "ramp.png");
   photos.recipe = path.join(tmp, "recipe.jpg");
+  photos.camera = path.join(tmp, "camera.jpg");
   await writeSeeThrough(photos.seeThrough);
   await writeFlat(photos.grey, 1600, 1000, GREY);
   await writeFlat(photos.blue, 1600, 1000, BLUE);
@@ -126,6 +145,7 @@ test.beforeAll(async () => {
   await writeFlat(photos.limit, 3000, 2000, BLUE);
   await writeRamp(photos.ramp, 1500, 1000);
   await writeFlat(photos.recipe, 1600, 1000, GREY);
+  await writeCameraPhoto(photos.camera, 1600, 1000);
   // The layers panel open, for the size on the artboard's row.
   ctx = await launchApp({ testName: "save-document", layersPanel: "open" });
   // Which way each save went: the main process logs every save it makes ("→ <path>"),
@@ -133,6 +153,11 @@ test.beforeAll(async () => {
   ctx.app.process().stdout.on("data", (chunk) => { mainLog += chunk.toString(); });
   ctx.window.on("console", (message) => { if (/Native sharp save failed/.test(message.text())) fallbacks.push(message.text()); });
   for (const file of Object.values(photos)) await register(file);
+  // A frame's text and logo come of the camera the catalog has read.
+  await expect.poll(
+    () => ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p).then((d) => d?.image_metadata?.camera_model || null), photos.camera),
+    { timeout: 20_000 },
+  ).toBeTruthy();
   await waitForMcp(ctx.mcpPort);
 });
 
@@ -147,6 +172,13 @@ const state = () => backdoor("getState");
 async function open(file, tool) {
   await openEditorOn(ctx.window, file, tool);
 }
+
+// The camera photo as the catalog has it, with its EXIF (a path alone has none), and the
+// frame's camera come: a logo, or a line naming it.
+async function openCamera(tool) {
+  await openEditorOn(ctx.window, await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photos.camera), tool);
+}
+const showsTheCamera = async () => (await state()).layers.some((l) => l.presetKey === "logo" || /Canon/.test(l.text ?? ""));
 
 async function close() {
   await expectSoundDocument(ctx.window);
@@ -259,6 +291,31 @@ test("a white text on overlay-exif's scrim is white", async () => {
   const white = countPairs(without, withText, (a, b) => Math.abs(a[0] - b[0]) > 60 && Math.min(b[0], b[1], b[2]) >= 245);
   expect(drawn).toBeGreaterThan(500);
   expect(white / drawn).toBeGreaterThan(0.5);
+  await close();
+});
+
+// R2's question 1: a template's logo on the photo has the soft shadow apply_frame drew it
+// with (black, 45 %, a blur of 10), in the editor too. The same save with the logo's shadow
+// turned off: what differs is darker, and only darker.
+test("overlay-exif's logo on the photo has its soft shadow in the file", async () => {
+  await openCamera("frame");
+  await applyTemplate("overlay-exif");
+  const logoOf = async () => (await state()).layers.find((l) => l.presetKey === "logo") ?? null;
+  await expect.poll(logoOf).not.toBeNull();
+  expect(await logoOf()).toMatchObject({ shadow: true, shadowX: 0, shadowY: 0 });
+  const shadowed = await readRaw(await saveTo("logo-shadow.png"));
+
+  const doc = await backdoor("getDocument");
+  const frame = doc.artboards[0].children.find(({ id }) => id === "frame");
+  frame.overrides = { ...frame.overrides, logo: { ...frame.overrides?.logo, shadow: false } };
+  await backdoor("loadDocument", doc);
+  await expect.poll(async () => (await logoOf())?.shadow).toBe(false);
+  const plain = await readRaw(await saveTo("logo-no-shadow.png"));
+
+  const darker = countPairs(shadowed, plain, (a, b) => [0, 1, 2].every((c) => a[c] <= b[c] - 8));
+  const lighter = countPairs(shadowed, plain, (a, b) => [0, 1, 2].some((c) => a[c] > b[c]));
+  expect(darker, "pixels the shadow darkens").toBeGreaterThan(300);
+  expect(lighter, "pixels lighter with the shadow").toBe(0);
   await close();
 });
 
@@ -677,3 +734,91 @@ test("edit_asset: a margin's text is over a text on the photo, whichever came fi
   expect(overlap, "pixels both texts cover").toBeGreaterThan(200);
   expect(wrong, `pixels not the caption's colour where both are, of ${overlap}: ${first.join("; ")}`).toBe(0);
 });
+
+// ── apply_frame (R2's C8) ────────────────────────────────────────────────────
+
+// The Frame panel's background buttons: a swatch, or the photo blurred.
+async function pickBackground(background) {
+  if (background === "blur") {
+    await ctx.window.locator('[data-bg-mode="blur"]').click();
+    await expect.poll(async () => (await state()).canvasBg?.mode).toBe("blur");
+  } else {
+    await ctx.window.locator(`[data-bg-color="${background}"]`).click();
+    await expect.poll(async () => (await state()).canvasBg).toMatchObject({ mode: "solid", color: background });
+  }
+}
+
+// What apply_frame saves of the camera photo, as a JPEG at the editor's quality.
+async function applyFrame(args) {
+  const out = await callToolOk(ctx.mcpPort, "apply_frame", { asset_ids: [await assetIdOf(photos.camera)], ...args });
+  expect(out.results[0].error, JSON.stringify(out)).toBeUndefined();
+  return readRaw(out.results[0].path);
+}
+
+// The editor's file and the agent's, of the same frame: one size, a level apart at most
+// on average (each a JPEG at 92), and next to no pixel far apart: a line of text or a logo
+// one has and the other not is a pixel in a few hundred, too few to move the mean.
+function expectSameFrame(editor, agent) {
+  expect([agent.width, agent.height]).toEqual([editor.width, editor.height]);
+  const { mean, pixels } = difference(editor, agent);
+  expect(mean, "the mean difference, in levels").toBeLessThan(1);
+  const far = countPairs(editor, agent, (a, b) => [0, 1, 2].some((c) => Math.abs(a[c] - b[c]) > 48));
+  expect(far, `pixels more than 48 levels apart, of ${pixels}`).toBeLessThan(pixels / 5000);
+}
+
+const FRAMES = [
+  ...["bar-id", "palette-card", "overlay-exif", "camera-screen"].flatMap((template) => [[template, "#ffffff"], [template, "#000000"]]),
+  // R2's question 2: a template with no margin of its own gets one on the photo blurred
+  // (0.08); one with a margin keeps its own and gets the corners and shadow alone.
+  ["overlay-exif", "blur"],
+  ["bar-id", "blur"],
+];
+
+for (const [template, background] of FRAMES) {
+  test(`apply_frame draws what the editor draws: ${template} on ${background}`, async () => {
+    await openCamera("frame");
+    await applyTemplate(template);
+    if (template !== "camera-screen") await expect.poll(showsTheCamera).toBe(true);
+    await pickBackground(background);
+    await backdoor("waitForRender");
+    const editor = await readRaw(await saveTo(`frame-${template}-${background.replace("#", "")}.jpg`));
+    await close();
+    const agent = await applyFrame({ template, background });
+    expectSameFrame(editor, agent);
+    if (background !== "blur") return;
+    if (template === "overlay-exif") {
+      expect(agent.width, "margins at the sides").toBeGreaterThan(1600);
+      expect(agent.height, "margins above and below").toBeGreaterThan(1000);
+    } else {
+      expect(agent.width, "bar-id's margin under the photo alone").toBe(1600);
+    }
+  });
+}
+
+// A template the user saved is applied as saved, its words coloured by what is behind
+// them, by the panel and by an agent alike.
+for (const background of ["#ffffff", "#000000"]) {
+  test(`apply_frame draws what the editor draws: a template of the user's, made on ${background}`, async () => {
+    await openCamera("frame");
+    await applyTemplate("bar-id");
+    await pickBackground(background);
+    const name = `Mine on ${background}`;
+    await ctx.window.locator("[data-save-frame-template]").click();
+    const field = ctx.window.locator("[data-frame-template-name] input");
+    await field.fill(name);
+    await field.press("Enter");
+    let tpl = null;
+    await expect.poll(async () => {
+      tpl = (await ctx.window.evaluate(() => window.mediaWorkspace.listFrameTemplates())).find((t) => t.name === name) ?? null;
+      return tpl?.id ?? null;
+    }).toBeTruthy();
+    await applyTemplate(tpl.id);
+    const componentOn = async () => (await backdoor("getDocument")).artboards[0].children.find(({ id }) => id === "frame")?.component ?? "";
+    await expect.poll(async () => (await componentOn()).startsWith(`${tpl.id}@`)).toBe(true);
+    await expect.poll(showsTheCamera).toBe(true);
+    await backdoor("waitForRender");
+    const editor = await readRaw(await saveTo(`frame-mine-${background.replace("#", "")}.jpg`));
+    await close();
+    expectSameFrame(editor, await applyFrame({ template: tpl.id }));
+  });
+}

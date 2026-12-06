@@ -1,0 +1,80 @@
+// apply_frame saved as a document (R2's C8): the photo's document, the template put on as
+// the editor's Frame panel puts it on and the options given as the panel's commands
+// (doc/frameDocument.js), laid out with an env made as the editor's is
+// (state/frameEnv.js) once everything it is drawn with has come, and saved by
+// saveDocument, the editor's own save. What it draws is the editor's of the same frame
+// (e2e 158).
+
+import { createBlobStore } from "../components/editor/doc/blobStore";
+import { docFromAgentRecipe } from "../components/editor/doc/agentRecipe";
+import { photoOf } from "../components/editor/doc/commands";
+import { frameOf } from "../components/editor/doc/frameCommands";
+import { framedDocument } from "../components/editor/doc/frameDocument";
+import { FRAME_TEMPLATES } from "../components/editor/frameTemplates";
+import { buildPreviewSource, getSourceDimensions, releaseCanvasImage } from "../components/editor/render/canvasHelpers";
+import { layerDrawer } from "../components/editor/render/drawLayers";
+import { previewContent, previewContentRect } from "../components/editor/render/renderContent";
+import { saveDocument } from "../components/editor/render/saveDocument";
+import { envFor } from "../components/editor/state/frameEnv";
+import { exifFromItem } from "../components/editor/state/useFrameResources";
+import { hasFrameOptions } from "./frameOptions";
+
+/** The template a payload names: a built-in, or one the user saved (`mine`). Throws on
+ *  none, and on options for one of the user's. */
+export function frameTemplateOf({ templateId, options }, mine = []) {
+  const builtIn = FRAME_TEMPLATES.find((tpl) => tpl.id === templateId);
+  const found = builtIn ?? mine.find((tpl) => tpl.id === templateId);
+  if (!found) {
+    const valid = [...FRAME_TEMPLATES, ...mine].map((tpl) => tpl.id).join(", ");
+    throw new Error(`unknown frame template '${templateId}' — valid: ${valid}`);
+  }
+  // A template the user saved is the look they made: it is applied as it is.
+  if (hasFrameOptions(options) && !builtIn) {
+    throw new Error(`'${templateId}' is a template the user saved: it is applied as saved, without background, ratio, photo or camera options.`);
+  }
+  return found;
+}
+
+/**
+ * Saves a photo in a frame template: a new file, a version of `originPath`'s with its EXIF,
+ * registered in the catalog or an error. Nothing is written where what the frame is drawn
+ * with has not come within `limit`.
+ * @param {object} payload  the bridge's: { pixelPath, originPath, templateId, exifItem,
+ *   savePath, options, quality }. pixelPath: the file the photo's pixels are read from (a
+ *   RAW's rendition); originPath: the asset's own file
+ * @param {object} context
+ *   picture: pixelPath's picture, loaded
+ *   mine: the user's saved templates; profile: the watermark profile; logos:
+ *     loadLogoRegistry()'s
+ *   limit: frameEnv.settle's; api: the bridge, src/api by default
+ * @returns {Promise<object>} saveDocument's, with the template and the camera it settled on
+ */
+export async function saveFrame(payload, { picture, mine = [], profile = {}, logos = null, limit, api }) {
+  const { pixelPath, originPath = pixelPath, exifItem, savePath, options, quality } = payload;
+  const template = frameTemplateOf(payload, mine);
+  const { width, height } = getSourceDimensions(picture);
+  const blobs = createBlobStore();
+  const base = docFromAgentRecipe({}, { s1: { w: width, h: height }, source: { assetId: exifItem?.asset_id ?? null, path: originPath }, blobs });
+  const { sid } = photoOf(base).source;
+  // The photo as the editor sees it while nothing of it is edited: its preview, uncut.
+  const preview = buildPreviewSource(picture);
+  try {
+    const frame = envFor({
+      sid, source: picture, photoKey: pixelPath, exif: exifFromItem(exifItem || {}), profile, logos, blobs,
+      cut: () => previewContent({ base: preview, rect: previewContentRect(null, preview.width, preview.height, 0) }),
+    });
+    const doc = framedDocument(base, template, { options, exif: frame.exif });
+    const layout = await frame.settle(doc, limit ? { limit } : undefined);
+    const saved = await saveDocument(doc, {
+      layout,
+      sources: { [sid]: { picture, pixelPath, version: null } },
+      blobs,
+      pictures: layerDrawer(frame.pictures),
+      ...(api ? { api } : null),
+    }, { savePath, originPath, metadataPath: originPath, register: "required", format: "jpeg", quality });
+    // The camera a mockup settled on ("auto" became the photo's own).
+    return { ...saved, template, camera: frameOf(doc)?.params.mockup?.id };
+  } finally {
+    releaseCanvasImage(preview);
+  }
+}

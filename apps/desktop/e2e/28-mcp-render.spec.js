@@ -219,10 +219,10 @@ const SCRIM_RGB = [0x10, 0x20, 0x30];
 // White, on the photo under the scrim: drawn after it, it stays white.
 const ON_PHOTO = { type: "text", text: "AFTERFRAME", x: 0.35, y: 0.8, size: 0.05, color: "#ffffff" };
 
-// bar-id as apply_frame lays it out with the options below (render/frameRender.js
-// geometry and resolveAnchor, imageMath.resolveCanvasPad): its unit is 1.5 short edges of
+// bar-id as the document lays it out with the options below, apply_frame's as the editor's
+// (doc/frameDocument.js; doc/layout.js resolveArtboard): its unit is 1.5 short edges of
 // the photo, its bar a margin of 0.122 of that under the photo, and 1:1 widens the
-// margins on the narrow axis, half each side. The camera's name is the bar's one line
+// margins on the narrow axis, half each side, the canvas whole pixels and square. The camera's name is the bar's one line
 // (the photo names no lens): 0.024 in size, 0.05 in from the left, its middle on the bar's.
 const BAR_OPTIONS = { template: "bar-id", background: "#000000", ratio: "1:1", photo_corner: 20 };
 function barId({ width, height }) {
@@ -590,6 +590,21 @@ test.describe("MCP render bridge tools", () => {
       expect(Math.min(...ink.lightest), `${its}: its lightest, ${ink.lightest}`).toBeGreaterThanOrEqual(225);
     });
   }
+
+  // R2's C8: apply_frame is saved as the editor's document, at the quality asked for.
+  test("apply_frame's quality: 92 unless asked, lower makes a smaller file", async () => {
+    const id = await gridPhoto("landscape");
+    const plain = await callToolOk(ctx.mcpPort, "apply_frame", { asset_ids: [id], template: "bar-id" });
+    const at40 = await callToolOk(ctx.mcpPort, "apply_frame", { asset_ids: [id], template: "bar-id", quality: 40 });
+    const [p, q] = [plain.results[0], at40.results[0]];
+    expect(p.error, JSON.stringify(plain)).toBeUndefined();
+    expect(q.error, JSON.stringify(at40)).toBeUndefined();
+    expect([q.width, q.height]).toEqual([p.width, p.height]);
+    expect(fs.statSync(q.path).size).toBeLessThan(fs.statSync(p.path).size * 0.8);
+    const wrong = await mcpCall(ctx.mcpPort, "tools/call", { name: "apply_frame", arguments: { asset_ids: [id], template: "bar-id", quality: 0 } });
+    expect(wrong.isError).toBe(true);
+    expect(wrong.content[0].text).toContain("quality is a whole number from 1 to 100");
+  });
 
   test("apply_frame options: a mockup shows the camera asked for, and only a mockup takes one", async () => {
     const caps = await callToolOk(ctx.mcpPort, "get_editor_capabilities", {});

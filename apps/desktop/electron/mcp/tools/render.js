@@ -4,6 +4,16 @@
 const path = require("node:path");
 const { thumbnailUrl } = require("./shared");
 
+// A JPEG's quality as an agent asks for it, 92 where it does not: checked before the
+// renderer is asked.
+function qualityOf(args) {
+  const quality = args.quality ?? 92;
+  if (!Number.isInteger(quality) || quality < 1 || quality > 100) {
+    throw new Error(`quality is a whole number from 1 to 100, not ${JSON.stringify(args.quality)}.`);
+  }
+  return quality;
+}
+
 module.exports = (ctx) => {
   const { deps, commands, port, requireCatalog, rememberPreview, withRawHdPreviews, derivedOutputDir, editSourceFor } = ctx;
   // The file an edit reads the asset's pixels from (a RAW's rendition), and what it is,
@@ -200,10 +210,7 @@ module.exports = (ctx) => {
         if (!detail?.image_path) throw new Error(`No file path for asset ${args.asset_id}.`);
         const hasWork = args.geometry || args.canvas || (args.layers || []).length;
         if (!hasWork) throw new Error("Nothing to do — pass geometry, canvas and/or layers.");
-        const quality = args.quality ?? 92;
-        if (!Number.isInteger(quality) || quality < 1 || quality > 100) {
-          throw new Error(`quality is a whole number from 1 to 100, not ${JSON.stringify(args.quality)}.`);
-        }
+        const quality = qualityOf(args);
         // Before the renderer is asked, whose wait is for the drawing: a RAW's
         // first render takes seconds.
         const edit = await pixelsOf(detail);
@@ -243,10 +250,15 @@ module.exports = (ctx) => {
         "template ids come from get_editor_capabilities frame_templates, which also lists the user's own " +
         "templates saved in the editor (user: true); their text and logo follow each photo. EXIF is read from the photo " +
         "automatically. A built-in template takes options the way the editor's frame tool changes it: background, " +
-        "background_blur, ratio, photo_corner, photo_shadow and, for a mockup template, camera; text and logos in the " +
-        "margin turn light or dark to read on the background chosen. A user's saved template is applied as saved. " +
-        "A RAW is framed from the picture the app's editor edits it from (the first time takes seconds while " +
-        "the RAW is rendered); each result says which (source: original, hd or full-render). " +
+        "background_blur, ratio, photo_corner, photo_shadow and, for a mockup template, camera. As in the editor, a " +
+        "background made from the photo ('blur', 'palette') over a template's flat one also gives the photo rounded " +
+        "corners and a shadow, and a margin where the template has none; photo_corner and photo_shadow, when given, win. " +
+        "The frame's text and logos are coloured by the editor's rule: in a margin they turn light or dark to read " +
+        "on its background; over the photo they are black or white by the pixels behind them. A user's saved " +
+        "template is applied as saved. The frame waits up to 10 seconds for its fonts, logos and camera picture; " +
+        "what is not ready by then is an error, and nothing is saved. " +
+        "A RAW is framed from the picture the app's editor edits it from (the first call for a RAW may wait " +
+        "seconds while it is rendered); each result says which (source: original, hd or full-render). " +
         "Non-destructive: each result is a new derived version (a RAW's is paired with the RAW, with its EXIF). Requires the app window to be open.",
       inputSchema: {
         type: "object",
@@ -259,6 +271,7 @@ module.exports = (ctx) => {
           photo_corner: { type: "number", description: "The photo's corner rounding, 0-100 as on the editor's slider (0 square)" },
           photo_shadow: { type: "number", description: "The photo's drop shadow, 0-100 as on the editor's slider (0 none)" },
           camera: { type: "string", description: "Mockup templates only: the camera whose screen shows the photo, an id from get_editor_capabilities frame_cameras. Default 'auto': the photo's own camera, else its maker's" },
+          quality: { type: "number", description: "JPEG quality, a whole number 1-100, default 92" },
         },
         required: ["asset_ids", "template"],
       },
@@ -267,6 +280,7 @@ module.exports = (ctx) => {
         if (!deps.askRenderer) throw new Error("Render bridge unavailable.");
         const ids = (args.asset_ids || []).map(String).filter(Boolean);
         if (!ids.length) throw new Error("asset_ids is empty.");
+        const quality = qualityOf(args);
         // The renderer checks them against the template (src/agent/frameOptions.js).
         const options = {
           background: args.background, backgroundBlur: args.background_blur, ratio: args.ratio,
@@ -288,6 +302,7 @@ module.exports = (ctx) => {
               exifItem: { image_metadata: detail.image_metadata, raw_metadata: detail.raw_metadata },
               savePath,
               options,
+              quality,
             });
             rememberPreview(out.asset?.asset_id, null, null);
             results.push({

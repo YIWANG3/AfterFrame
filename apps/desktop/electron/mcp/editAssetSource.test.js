@@ -1,8 +1,8 @@
 // edit_asset and apply_frame ask the renderer for an edit of two files (R2's C7): the one
 // the pixels are read from (a RAW's rendition, ../rawEditSource.js editSourceFor) and the
 // asset's own, which the result is a version of, with its EXIF; and say which picture it
-// was. edit_asset's quality is a whole number from 1 to 100, 92 where none is given,
-// checked before the renderer is asked. Driven through the real JSON-RPC endpoint with a
+// was. Their quality is a whole number from 1 to 100, 92 where none is given, checked
+// before the renderer is asked. Driven through the real JSON-RPC endpoint with a
 // fake renderer; e2e 28-mcp-render saves them.
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -98,4 +98,16 @@ test("apply_frame: a RAW framed from its HD, a version of the RAW", async (t) =>
     ["frame", hd, assets.raw.image_path],
     ["frame", assets.photo.image_path, assets.photo.image_path],
   ]);
+});
+
+test("apply_frame's quality: as edit_asset's, refused before the renderer is asked", async (t) => {
+  const { asked, call } = await server(t);
+  for (const quality of [0, 101, 92.5, "92"]) {
+    const { error } = await call("apply_frame", { asset_ids: ["photo"], template: "bar-id", quality });
+    assert.match(error ?? "", /quality is a whole number from 1 to 100/, JSON.stringify(quality));
+  }
+  assert.equal(asked.length, 0);
+  await call("apply_frame", { asset_ids: ["photo"], template: "bar-id" });
+  await call("apply_frame", { asset_ids: ["photo", "raw"], template: "bar-id", quality: 40 });
+  assert.deepEqual(asked.map(({ payload }) => payload.quality), [92, 40, 40]);
 });

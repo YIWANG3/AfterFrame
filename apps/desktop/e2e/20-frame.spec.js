@@ -4,7 +4,8 @@
 // resolution (not the 2200px preview cap), (2) the preset margin expands the
 // canvas and is filled with the template background. Uses a >2200px fixture so
 // the full-res vs preview distinction is observable. And that each layer says
-// which element of its template it is.
+// which element of its template it is, and that a logo on the photo has its
+// soft shadow.
 
 const { test, expect } = require("@playwright/test");
 const path = require("node:path");
@@ -96,5 +97,23 @@ test.describe("Frame preset save (unified canvas)", () => {
     await expect.poll(elements).toEqual([
       ["overlay", "overlay-exif", "scrim"], ["sticker", "overlay-exif", "logo"], ["text", "overlay-exif", "exif"],
     ]);
+  });
+
+  // R2's question 1: a logo on the photo has a soft shadow, as apply_frame always drew it
+  // (black, 45 %: e2e 158 has it in the file); one in a margin has none.
+  test("a template's logo has a soft shadow on the photo, and none in a margin", async () => {
+    await closeEditor(window);
+    const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 })
+      .then((rows) => rows.find((r) => r.stem === "0Y1A6707-9"))); // Canon EOS R6 Mark II
+    await openEditorOn(window, row, "frame");
+    const logo = () => window.evaluate(() => window.__afterframeTest.getState().layers.find((l) => l.presetKey === "logo") ?? null);
+    await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
+    await expect.poll(async () => (await logo())?.presetId).toBe("bar-id");
+    expect((await logo()).shadow).toBeFalsy();
+    await window.evaluate(() => window.__afterframeTest.applyFramePreset("overlay-exif"));
+    await expect.poll(async () => (await logo())?.presetId).toBe("overlay-exif");
+    const onPhoto = await logo();
+    expect(onPhoto).toMatchObject({ shadow: true, shadowX: 0, shadowY: 0 });
+    expect(onPhoto.shadowBlur).toBeGreaterThan(0);
   });
 });

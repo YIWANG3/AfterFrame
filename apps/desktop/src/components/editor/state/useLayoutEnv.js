@@ -21,11 +21,11 @@ import { sampledBoard } from "../doc/sampledBoard";
 import { fontLoaded } from "../fontFaces";
 import { labelledExif } from "../render/brandLogos";
 import { getSourceDimensions } from "../render/canvasHelpers";
-import { fontHasGlyph } from "../render/frameGlyphs";
 import { createSampleBase } from "../render/sampleBase";
 import { measureTextWidthDOM } from "../textState";
+import { envOf } from "./frameEnv";
 import { createLayoutEnv } from "./layoutEnv";
-import { cameraLabel, loadedFonts, useFrameResources } from "./useFrameResources";
+import { loadedFonts, useFrameResources } from "./useFrameResources";
 
 // How long settle() waits, as a save does (doc/frameResources.js).
 const SETTLE_LIMIT_MS = 10_000;
@@ -120,18 +120,9 @@ export function useLayoutEnv({
   const { width, height } = getSourceDimensions(sourceImage);
   const logoImage = useCallback((need) => frame.get("logos", need), [frame]);
   const pictureSize = useCallback((source) => naturalSize(frame.get("stickers", source)), [frame]);
-  const partsWith = (registry, exifAs) => (sid ? {
-    exif: { [sid]: exifAs },
-    profile,
-    registry: registry?.registry,
-    label: registry ? { [sid]: cameraLabel(exif, registry) ?? null } : undefined,
-    renditions: width && height ? { [sid]: { w: width, h: height } } : undefined,
-    logoImage,
-    pictureSize,
-    hasGlyph: fontHasGlyph,
-    sampleBase: samples.sampleBase,
-    marginLight: samples.marginLight,
-  } : {});
+  const partsWith = (registry, exifAs) => envOf({
+    sid, exif, labelled: exifAs, profile, logos: registry, size: { w: width, h: height }, logoImage, pictureSize, samples,
+  });
   const parts = useMemo(() => partsWith(logos, labelled), [sid, labelled, profile, logos, width, height, logoImage, pictureSize, samples]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A picture came, or a font a text is in (every width measured before its font had is
