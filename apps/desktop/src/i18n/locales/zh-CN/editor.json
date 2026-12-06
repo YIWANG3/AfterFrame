@@ -196,6 +196,8 @@
     "blur": "虚化",
     "radius": "圆角",
     "shadow": "阴影",
+    "innerBorder": "内边框",
+    "innerBorderColor": "内边框颜色",
     "presets": "预设",
     "clear": "清除",
     "collapse": "收起",

@@ -196,6 +196,8 @@
     "blur": "Blur",
     "radius": "Corners",
     "shadow": "Shadow",
+    "innerBorder": "Inner border",
+    "innerBorderColor": "Inner border color",
     "presets": "Presets",
     "clear": "Clear",
     "collapse": "Collapse",

@@ -11,7 +11,7 @@ import { isOverPhoto } from "./resolveInstance";
  * @returns {object|null} null where nothing is told by pixels:
  *   reads: { picture, photo }: is the artboard read (for text over the photo's pixels), and the photo (wherever there is
  *     something on a background made from it)
- *   size, box: the artboard's, and the photo's on it, in R
+ *   size, box, pad: the artboard's size, the photo's box and its margins, in R
  *   bg, photoStyle, mockup, washes: what is drawn of it, as composeArtboard and drawScrim take them
  */
 export function sampledBoard(doc, layout) {
@@ -40,6 +40,7 @@ export function sampledBoard(doc, layout) {
     reads,
     size: layout.size,
     box: layout.photo.box,
+    pad: layout.pad,
     bg: fillToLegacy(board.fill),
     photoStyle: photo.style,
     mockup: instances.map(({ id }) => layout.mockups[id]?.spec).findLast(Boolean) ?? null,

@@ -50,7 +50,7 @@ import { Panel as LutPanel, useTool as useLutTool, useLutSource } from "../../fe
 // through the tool table (manifest `editorTool.overlay`).
 import { Panel as StickerPanel, useTool as useStickerTool } from "../../features/sticker/renderer/index.js";
 import { editorToolFeatures } from "../../features/index.js";
-import { BASE_STATE, withGeometryOf } from "./editor/state/editorStateModel";
+import { BASE_STATE, photoStyleEquals, withGeometryOf } from "./editor/state/editorStateModel";
 import { useEditDocument } from "./editor/state/useEditDocument";
 import { useEditorView } from "./editor/state/useEditorView";
 import { useEditorImage } from "./editor/state/useEditorImage";
@@ -400,11 +400,14 @@ export default function EditorOverlay({
     });
   }
 
-  // The photo's corners / shadow while a slider drags (no history), then
-  // committed as one step by onCanvasPhotoCommit.
-  function applyCanvasPhoto(photo) {
+  // Photo sliders apply live until release; a color selection is a step of its own.
+  function applyCanvasPhoto(patch, { commit = false } = {}) {
     const s = editorStateRef.current;
-    applyState({ ...s, canvas: { ...s.canvas, photo } });
+    const photo = { ...s.canvas.photo, ...patch };
+    if (photoStyleEquals(s.canvas.photo ?? {}, photo)) return;
+    const next = { ...s, canvas: { ...s.canvas, photo } };
+    if (commit) recordState(next);
+    else applyState(next);
   }
 
   // The zoom slider's gesture so far, as a step of its own: at its release,
@@ -1356,6 +1359,7 @@ export default function EditorOverlay({
                     rect={windowView.rect}
                     contentRect={windowView.contentRect}
                     contentDims={contentDims}
+                    pad={layoutPad}
                     bg={editorState.canvas?.bg}
                     photoStyle={editorState.canvas?.photo}
                     mockup={mockupAsset ? camera : null}
@@ -1675,7 +1679,9 @@ export default function EditorOverlay({
                     // before or after the background ends the same.
                     if (bgUsesPhoto(nextBg) && !bgUsesPhoto(canvas?.bg)) {
                       if (!hasPad(canvas?.pad)) patch.pad = { top: 0.08, right: 0.08, bottom: 0.08, left: 0.08 };
-                      if (!canvas?.photo) patch.photo = { radius: 15, shadow: 45 };
+                      if (canvas.photo?.radius == null && canvas.photo?.shadow == null) {
+                        patch.photo = { ...canvas.photo, radius: 15, shadow: 45 };
+                      }
                     }
                     return patch;
                   });

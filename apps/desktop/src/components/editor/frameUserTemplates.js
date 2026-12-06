@@ -305,7 +305,8 @@ export function renderUserTemplate({ photo: given, template: asGiven, exif, prof
   const fullW = photo.naturalWidth || photo.width;
   const fullH = photo.naturalHeight || photo.height;
   // The template's margins, widened to its ratio when it has one.
-  const g = outputGeometry({ fullW, fullH, pad: resolveCanvasPad(template.canvas, fullW, fullH) });
+  const pad = resolveCanvasPad(template.canvas, fullW, fullH);
+  const g = outputGeometry({ fullW, fullH, pad });
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(g.outW);
   canvas.height = Math.round(g.outH);
@@ -316,7 +317,7 @@ export function renderUserTemplate({ photo: given, template: asGiven, exif, prof
   const asset = mockup ? mockupById(mockup.id) : null;
   composeArtboard(ctx, {
     W: canvas.width, H: canvas.height,
-    contentRect: { x: g.left, y: g.top, width: g.contentW, height: g.contentH }, short: g.short, photo,
+    contentRect: { x: g.left, y: g.top, width: g.contentW, height: g.contentH }, short: g.short, pad, photo,
     bg: template.canvas?.bg, photoStyle: template.canvas?.photo || null,
     mockup: asset && { asset, spec: mockup, image: mockupImageIfLoaded(mockup.id) },
   });

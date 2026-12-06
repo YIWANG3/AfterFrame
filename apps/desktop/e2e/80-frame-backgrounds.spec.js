@@ -1,5 +1,5 @@
 // Frame backgrounds made from the photo (its colours, the photo blurred), the
-// canvas ratio, the photo's corners and shadow, and round corners on a text
+// canvas ratio, the photo's corners, shadow and inner border, and round corners on a text
 // background — chosen in the panels, shown in the preview, and in the saved
 // file. The fixture has a blue top half, an orange bottom half and a white
 // square in its top-left corner, so colours and rounded corners can be read
@@ -154,16 +154,19 @@ test.describe("Frame backgrounds made from the photo", () => {
     await expect(window.locator("[data-frame-photo-bg] [data-bg-mode]")).toHaveCount(2);
   });
 
-  test("the blur, corners and shadow sliders sit evenly apart", async () => {
+  test("the sliders are spaced evenly, with the inner border before corners and shadow", async () => {
     const gaps = await window.evaluate(() => {
-      const rows = ["frame-bg-blur", "frame-photo-radius", "frame-photo-shadow"].map((id) => {
+      const rows = ["frame-bg-blur", "frame-photo-inner-border", "frame-photo-radius", "frame-photo-shadow"].map((id) => {
         let el = document.querySelector(`[data-testid="${id}"]`);
         while (el.parentElement && !el.parentElement.matches("[data-frame-sliders], [data-frame-photo-style]")) el = el.parentElement;
         return el.getBoundingClientRect();
       });
-      return [rows[1].top - rows[0].bottom, rows[2].top - rows[1].bottom];
+      return rows.slice(1).map((row, i) => row.top - rows[i].bottom);
     });
-    expect(Math.abs(gaps[0] - gaps[1])).toBeLessThan(1);
+    for (const gap of gaps) {
+      expect(gap).toBeGreaterThan(0);
+      expect(Math.abs(gap - gaps[0])).toBeLessThan(1);
+    }
   });
 
   test("the photo's corners and shadow sliders change the state as one step each", async () => {
@@ -384,5 +387,81 @@ test.describe("Frame backgrounds made from the photo", () => {
     s = await state();
     expect(s.canvasAspect).toBe("1:1");
     expect(s.canvasPhoto).toBeNull();
+  });
+
+  test("the inner border fits half the narrowest positive margin without resizing the output", async () => {
+    await window.evaluate(() => window.__afterframeTest.closeEditor());
+    await window.evaluate((p) => window.__afterframeTest.openEditor(p), FIX);
+    await waitForEditor(window, { preview: true });
+    await window.evaluate(() => window.__afterframeTest.setTool("frame"));
+    const border = window.getByRole("slider", { name: "Inner border" });
+    await expect(border).toBeEnabled();
+    await border.fill("50");
+    await border.dispatchEvent("pointerup");
+    await expect(border).toHaveValue("50");
+
+    const setMargin = async (edge, value) => {
+      const input = window.getByTitle(edge, { exact: true }).getByRole("spinbutton");
+      await input.fill(value);
+      await input.press("Enter");
+    };
+    await setMargin("Top", "10");
+    await window.getByTitle("Edges linked — drag any to move all", { exact: true }).click();
+    await setMargin("Right", "4");
+    await expect(border).toHaveValue("50");
+
+    const atTop = () => window.evaluate(() => window.__afterframeTest.sampleVisiblePixel(0.5, -0.015));
+    await expect.poll(atTop).toEqual([255, 255, 255, 255]);
+    await border.fill("100");
+    await border.dispatchEvent("pointerup");
+    await expect.poll(atTop).toEqual([0, 0, 0, 255]);
+    await window.screenshot({ path: path.join(SHOTS, "inner-border.png") });
+
+    const { info, at } = await readPixels(await saveTo("inner-border.png"));
+    expect(info).toMatchObject({ width: SRC_W + 140, height: SRC_H + 200 });
+    for (const [x, y] of [[900, 85], [900, 1115], [85, 600], [1715, 600]]) {
+      expect(lum(at(x, y))).toBeLessThan(16);
+    }
+    // The 3 px cuts expose white one pixel inward from each outer corner.
+    for (const [x, y] of [[81, 80], [1718, 80], [1718, 1119], [81, 1119]]) {
+      expect(at(x, y)).toEqual([255, 255, 255]);
+    }
+    expect(at(84, 84)).toEqual([0, 0, 0]);
+    expect(lum(at(900, 74))).toBeGreaterThan(235);
+    expect(at(900, 110)[2]).toBeGreaterThan(150);
+
+    await window.evaluate(() => window.__afterframeTest.undo());
+    await expect(border).toHaveValue("50");
+    await expect.poll(atTop).toEqual([255, 255, 255, 255]);
+    await clearToasts();
+    await setMargin("Right", "1");
+    await expect(border).toHaveValue("50");
+    await expect.poll(atTop).toEqual([255, 255, 255, 255]);
+    await setMargin("Right", "0");
+    await expect(border).toBeEnabled();
+    await expect(border).toHaveValue("50");
+    await expect.poll(atTop).toEqual([0, 0, 0, 255]);
+    // A 0.4 px margin at export size still sets the limit before rounding.
+    await setMargin("Right", "0.04");
+    await expect.poll(atTop).toEqual([255, 255, 255, 255]);
+    const { at: narrow } = await readPixels(await saveTo("inner-border-narrow.png"));
+    expect(narrow(900, 85)).toEqual([255, 255, 255]);
+    await clearToasts();
+    await border.fill("75");
+    await border.dispatchEvent("pointerup");
+    await setMargin("Right", "10");
+    await expect(border).toHaveValue("75");
+    await expect.poll(atTop).toEqual([0, 0, 0, 255]);
+
+    const swatch = window.getByRole("button", { name: "Inner border color" });
+    await swatch.click();
+    await window.getByTestId("color-picker-popover").getByTitle("#f55b5b", { exact: true }).click();
+    await expect.poll(atTop).toEqual([245, 91, 91, 255]);
+    await swatch.click();
+    const { at: colored } = await readPixels(await saveTo("inner-border-color.png"));
+    expect(colored(900, 85)).toEqual([245, 91, 91]);
+    expect(colored(900, 40)).toEqual([255, 255, 255]);
+    await window.evaluate(() => window.__afterframeTest.undo());
+    await expect.poll(atTop).toEqual([0, 0, 0, 255]);
   });
 });

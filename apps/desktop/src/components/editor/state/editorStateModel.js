@@ -88,7 +88,9 @@ export function bgEquals(a, b) {
 
 export function photoStyleEquals(a, b) {
   if (!a || !b) return (a ?? null) === (b ?? null);
-  return a.radius === b.radius && a.shadow === b.shadow;
+  return a.radius === b.radius && a.shadow === b.shadow &&
+    a.innerBorderStrength === b.innerBorderStrength &&
+    (a.innerBorderColor ?? "#000000") === (b.innerBorderColor ?? "#000000");
 }
 
 // canvas.scrim is a LEGACY slot: since overlay layers landed, frame presets

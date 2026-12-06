@@ -112,7 +112,7 @@ export default function TextPanel({
   onCanvasPadCommit,
   canvasBg,
   onCanvasBg,
-  // The canvas ratio (null = the photo's), the photo's corners and shadow,
+  // The canvas ratio (null = the photo's), the photo's style,
   // and the two colours the photo-colour background would use.
   canvasAspect,
   onCanvasAspect,

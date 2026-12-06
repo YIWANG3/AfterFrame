@@ -15,7 +15,7 @@ import { BookmarkPlus, ChevronDown, Copy, Link2, Link2Off, PanelTop, PanelBottom
 import { NumberInput, SliderRow } from "../../../ui";
 import ColorPickerPopover from "../../collage/ColorPickerPopover";
 import { COLOR_SWATCHES } from "../textState";
-import { bgToCss, gradientToCss } from "../render/canvasHelpers";
+import { bgToCss, gradientToCss, parseCssColor } from "../render/canvasHelpers";
 import { DEFAULT_BG_BLUR, bgUsesPhoto, paletteGradient } from "../render/frameBackdrop";
 import { CANVAS_ASPECTS } from "../imageMath";
 import { SegGroup } from "../text/controls";
@@ -26,6 +26,7 @@ import { confirm } from "../../confirm";
 
 const EDGE_KEYS = ["top", "bottom", "left", "right"];
 const EDGE_ICON = { top: PanelTop, bottom: PanelBottom, left: PanelLeft, right: PanelRight };
+const INNER_BORDER_SWATCHES = ["#000000", ...COLOR_SWATCHES];
 const toPct = (v) => Math.round((v || 0) * 100);
 const DEFAULT_GRAD = { from: "#ffffff", to: "#000000", fromOpacity: 1, toOpacity: 1, angle: 180 };
 // Backgrounds made from the photo itself, in the order the row shows them.
@@ -42,8 +43,9 @@ export default function BorderControls({
   const [naming, setNaming] = useState(null);
   const [linked, setLinked] = useState(true);
   const [expanded, setExpanded] = useState(false);
-  const [pickerOpen, setPickerOpen] = useState(false);
+  const [picker, setPicker] = useState(null);
   const swatchRef = useRef(null);
+  const innerBorderSwatchRef = useRef(null);
   const p = pad || { top: 0, right: 0, bottom: 0, left: 0 };
   // An asymmetric pad (e.g. a bottom-bar preset) auto-unlinks the edges —
   // otherwise the first linked edit would flatten the preset's layout to a
@@ -57,7 +59,8 @@ export default function BorderControls({
   // The swatch's CSS; the artboard draws the background on its canvas (composeArtboard).
   const swatchBg = bgToCss(photoBg ? { color: bgColor } : (bg || { color: bgColor }));
   const photoStyle = { radius: 0, shadow: 0, ...(photo || {}) };
-  const setPhoto = (patch) => onPhoto?.({ ...photoStyle, ...patch });
+  const setPhoto = (patch) => onPhoto?.({ radius: photoStyle.radius, shadow: photoStyle.shadow, ...patch });
+  const innerBorderColor = parseCssColor(photo?.innerBorderColor).hex;
 
   const Thumb = (tpl) => {
     const thumb = thumbs?.get?.(tpl.id);
@@ -235,15 +238,15 @@ export default function BorderControls({
             ))}
             <button
               ref={swatchRef} type="button" title={t("text.editColor")}
-              onClick={() => setPickerOpen((v) => !v)}
+              onClick={() => setPicker((open) => open === "background" ? null : "background")}
               className="swatch-custom ml-0.5 h-[18px] w-[18px] cursor-pointer rounded-full border border-border/70"
               style={{ background: swatchBg, "--swatch-r": "999px" }}
             />
           </div>
-          {pickerOpen && (
+          {picker === "background" && (
             <ColorPickerPopover
               anchorEl={swatchRef.current}
-              onClose={() => setPickerOpen(false)}
+              onClose={() => setPicker(null)}
               color={bgColor}
               onChange={(hex) => onBg({ ...bg, mode: "solid", color: hex })}
               presets={COLOR_SWATCHES}
@@ -290,7 +293,7 @@ export default function BorderControls({
         </div>
       </div>
 
-      {/* One slider stack, so blur → corners → shadow sit evenly apart. */}
+      {/* One slider stack, with even spacing between rows. */}
       {(photoBg === "blur" || onPhoto) && (
         <div className="flex flex-col gap-1.5" data-frame-sliders="true">
           {photoBg === "blur" && (
@@ -306,6 +309,34 @@ export default function BorderControls({
           )}
           {onPhoto && (
             <div className="flex flex-col gap-1.5" data-frame-photo-style="true">
+              <div className="flex items-center gap-2">
+                <SliderRow
+                  compact
+                  className="min-w-0 flex-1"
+                  label={t("border.innerBorder")}
+                  min={0} max={100}
+                  value={photo?.innerBorderStrength ?? 0}
+                  onChange={(innerBorderStrength) => onPhoto({ innerBorderStrength })}
+                  onCommit={onPhotoCommit}
+                  testId="frame-photo-inner-border"
+                />
+                <button
+                  ref={innerBorderSwatchRef} type="button" title={t("border.innerBorderColor")}
+                  onClick={() => setPicker((open) => open === "innerBorder" ? null : "innerBorder")}
+                  className="swatch-custom h-[18px] w-[18px] shrink-0 cursor-pointer rounded-full border border-border/70"
+                  style={{ background: innerBorderColor, "--swatch-r": "999px" }}
+                />
+                {picker === "innerBorder" && (
+                  <ColorPickerPopover
+                    anchorEl={innerBorderSwatchRef.current}
+                    onClose={() => setPicker(null)}
+                    color={innerBorderColor}
+                    onChange={(innerBorderColor) => onPhoto({ innerBorderColor }, { commit: true })}
+                    presets={INNER_BORDER_SWATCHES}
+                    showOpacity={false}
+                  />
+                )}
+              </div>
               <SliderRow
                 compact
                 label={t("border.radius")}

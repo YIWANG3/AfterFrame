@@ -100,10 +100,10 @@ const pxPerR = ({ width, height }) => Math.min(width, height);
  */
 export function drawSampledBoard(ctx, board, photo, palette) {
   const { W, H, rect } = sampledSize(board, photo);
-  const { bg, photoStyle, mockup, washes } = board;
+  const { bg, photoStyle, pad, mockup, washes } = board;
   const asset = mockup && mockupById(mockup.id);
   composeArtboard(ctx, {
-    W, H, contentRect: rect, short: pxPerR(photo), photo, bg, photoStyle, palette,
+    W, H, contentRect: rect, short: pxPerR(photo), pad, photo, bg, photoStyle, palette,
     mockup: asset && { asset, spec: mockup, image: mockupImageIfLoaded(mockup.id) },
   });
   // On a camera's "screen" the photo is on its display: no wash.

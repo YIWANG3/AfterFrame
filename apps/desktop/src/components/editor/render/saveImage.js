@@ -205,7 +205,7 @@ export async function saveEditedImage(ctx) {
     outCtx.imageSmoothingQuality = "high";
     const image = mockupAsset ? await loadMockupImage(canvasMockup.id) : null;
     composeArtboard(outCtx, {
-      W: compW, H: compH, contentRect, short: short * outScale, photo: content,
+      W: compW, H: compH, contentRect, short: short * outScale, pad, photo: content,
       bg: canvasBg, photoStyle: canvasPhoto,
       mockup: mockupAsset && { asset: mockupAsset, spec: canvasMockup, image },
     });

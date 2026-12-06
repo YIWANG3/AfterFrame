@@ -292,10 +292,11 @@ export function onPhotoPixels(template) {
 export function drawFrameBase(ctx, template, photo, g) {
   const short = Math.min(g.photoW, g.href);
   const rect = { x: g.padPx.left, y: g.padPx.top, width: g.photoW, height: g.href };
+  const pad = Object.fromEntries(Object.entries(g.padPx).map(([side, px]) => [side, px / short]));
   const mockup = template.canvas?.mockup;
   const asset = mockup ? mockupById(mockup.id) : null;
   composeArtboard(ctx, {
-    W: g.outW, H: g.outH, contentRect: rect, short, photo,
+    W: g.outW, H: g.outH, contentRect: rect, short, pad, photo,
     bg: template.canvas?.bg, photoStyle: template.canvas?.photo,
     mockup: asset && { asset, spec: mockup, image: mockupImageIfLoaded(mockup.id) },
   });

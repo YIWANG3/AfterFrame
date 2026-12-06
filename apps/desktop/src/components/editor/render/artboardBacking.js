@@ -40,14 +40,14 @@ const inSteps = (part, whole) => Math.round((part / whole) * LAYOUT_STEPS);
 //   content  what is in it: the photo, what is around it, and where. Not where the
 //            artboard is on screen, nor how large
 //   size     how many pixels it has
-export function artboardKeys({ rect, contentRect, backing, plainKey, bg, photoStyle, mockup }) {
+export function artboardKeys({ rect, contentRect, backing, plainKey, pad, bg, photoStyle, mockup }) {
   return {
     content: [
       plainKey,
       inSteps(rect.height, rect.width),
       inSteps(contentRect.x - rect.x, rect.width), inSteps(contentRect.y - rect.y, rect.height),
       inSteps(contentRect.width, rect.width), inSteps(contentRect.height, rect.height),
-      JSON.stringify([bg || null, photoStyle || null, mockup || null]),
+      JSON.stringify([pad, bg || null, photoStyle || null, mockup || null]),
     ].join("|"),
     size: `${backing.W}x${backing.H}`,
   };

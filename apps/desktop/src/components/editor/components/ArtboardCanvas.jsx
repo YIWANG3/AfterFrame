@@ -43,14 +43,15 @@ function useDevicePixelRatio() {
 }
 
 // `rect` and `contentRect` are the artboard and the photo on screen, `contentDims` the
-// size the margins are laid out on (getContentDims); `bg`, `photoStyle` and `mockup`
+// size the margins are laid out on (getContentDims), `pad` those margins in R.
+// `bg`, `photoStyle` and `mockup`
 // are the canvas's settings (`mockup` with its camera settled); `plain` is
 // usePlainPreview's. `ref` gets { canvas, drawn() }, what is on the canvas, for the
 // test api:
 //   drawn()  { key, tier, lutId, width, height, content, settled }, null before
 //            anything is: the plain preview drawn, the canvas's size, the photo's rect
 //            on it, and whether it is as large and shows what was last asked of it
-export default function ArtboardCanvas({ rect, contentRect, contentDims, bg, photoStyle, mockup, plain, ref }) {
+export default function ArtboardCanvas({ rect, contentRect, contentDims, pad, bg, photoStyle, mockup, plain, ref }) {
   const canvasRef = useRef(null);
   const asset = mockupById(mockup?.id);
   const image = useMockupImage(asset?.id);
@@ -60,7 +61,7 @@ export default function ArtboardCanvas({ rect, contentRect, contentDims, bg, pho
 
   const dpr = useDevicePixelRatio();
   const backing = artboardBacking({ rect, contentRect, dpr });
-  const keys = artboardKeys({ rect, contentRect, backing, plainKey: plain.key, bg, photoStyle, mockup: camera });
+  const keys = artboardKeys({ rect, contentRect, backing, plainKey: plain.key, pad, bg, photoStyle, mockup: camera });
 
   const drawnRef = useRef(null); // what is on the canvas: { keys, image, key, tier, lutId, content }
   function draw() {
@@ -78,7 +79,7 @@ export default function ArtboardCanvas({ rect, contentRect, contentDims, bg, pho
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
     composeArtboard(ctx, {
-      W, H, contentRect: content, short: Math.min(content.width, content.height), photo,
+      W, H, contentRect: content, short: Math.min(content.width, content.height), pad, photo,
       bg, photoStyle, mockup: asset && { asset, spec: camera, image },
       palette: bg?.mode === "palette" ? plain.palette() : undefined,
     });

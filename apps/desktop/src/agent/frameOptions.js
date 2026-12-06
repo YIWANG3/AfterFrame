@@ -81,6 +81,7 @@ export function withFrameOptions(template, options = {}) {
 
   if (given(o.photoCorner) || given(o.photoShadow)) {
     canvas.photo = {
+      ...canvas.photo,
       radius: given(o.photoCorner) ? percent(o.photoCorner, "photo_corner") : canvas.photo?.radius ?? 0,
       shadow: given(o.photoShadow) ? percent(o.photoShadow, "photo_shadow") : canvas.photo?.shadow ?? 0,
     };

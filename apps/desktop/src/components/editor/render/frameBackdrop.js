@@ -8,7 +8,7 @@
 // edge (the cropped photo), like the margins, so a preview at screen size and
 // the export at full resolution look the same.
 
-import { IN_MEMORY, angledLinearGradient, scratchCanvas } from "./canvasHelpers";
+import { IN_MEMORY, angledLinearGradient, parseCssColor, scratchCanvas } from "./canvasHelpers";
 
 export const PHOTO_BG_MODES = ["palette", "blur"];
 export const DEFAULT_BG_BLUR = 50;
@@ -293,16 +293,29 @@ export function drawBlurredCover(ctx, source, W, H, blurPx, { brightness = 1, sa
   ctx.restore();
 }
 
-// ── Rounded rect geometry ───────────────────────────────────────────────────
+// ── Rect geometry ───────────────────────────────────────────────────────────
 
 function roundRectPath(ctx, x, y, w, h, r) {
   const rad = Math.max(0, Math.min(r, w / 2, h / 2));
-  ctx.beginPath();
   if (typeof ctx.roundRect === "function") ctx.roundRect(x, y, w, h, rad);
   else ctx.rect(x, y, w, h);
 }
 
-// ── The photo's corners and shadow ──────────────────────────────────────────
+function chamferedRectPath(ctx, x, y, w, h, cut) {
+  const right = x + w;
+  const bottom = y + h;
+  ctx.moveTo(x + cut, y);
+  ctx.lineTo(right - cut, y);
+  ctx.lineTo(right, y + cut);
+  ctx.lineTo(right, bottom - cut);
+  ctx.lineTo(right - cut, bottom);
+  ctx.lineTo(x + cut, bottom);
+  ctx.lineTo(x, bottom - cut);
+  ctx.lineTo(x, y + cut);
+  ctx.closePath();
+}
+
+// ── The photo's corners, shadow and inner border ─────────────────────────────
 
 export function photoRadiusPx(photoStyle, short) {
   return ((photoStyle?.radius || 0) / 100) * RADIUS_FRACTION_AT_100 * short;
@@ -332,13 +345,41 @@ export function drawPhotoShadow(ctx, rect, photoStyle, short) {
   ctx.shadowBlur = sh.blur;
   ctx.shadowOffsetY = sh.offsetY;
   ctx.fillStyle = "#000";
+  ctx.beginPath();
   roundRectPath(ctx, rect.x, rect.y, rect.width, rect.height, photoRadiusPx(photoStyle, short));
   ctx.fill();
   ctx.restore();
 }
 
+function photoInnerBorderLimit(pad) {
+  let shortest = Infinity;
+  for (const margin of Object.values(pad ?? {})) {
+    if (margin > 0) shortest = Math.min(shortest, margin);
+  }
+  return Number.isFinite(shortest) ? shortest / 2 : 0;
+}
+
+/** Fill a ring outside the photo within half the narrowest positive margin. */
+export function drawPhotoInnerBorder(ctx, { x, y, width, height }, photoStyle, short, pad) {
+  const limit = photoInnerBorderLimit(pad);
+  const edge = Math.min(100, photoStyle?.innerBorderStrength ?? 0) / 100 * limit * short;
+  if (!(edge > 0)) return;
+  const radius = photoRadiusPx(photoStyle, short);
+  ctx.save();
+  ctx.fillStyle = parseCssColor(photoStyle?.innerBorderColor).hex;
+  ctx.beginPath();
+  const outer = [x - edge, y - edge, width + 2 * edge, height + 2 * edge];
+  if (radius > 0) roundRectPath(ctx, ...outer, radius + edge);
+  // A 6 px chamfer on a 2000 px short edge, contained in even a thin border.
+  else chamferedRectPath(ctx, ...outer, Math.min(edge, short * 0.003));
+  roundRectPath(ctx, x, y, width, height, radius);
+  ctx.fill("evenodd");
+  ctx.restore();
+}
+
 /** Clip ctx to the photo's (rounded) rect. Caller saves/restores. */
 export function clipToPhoto(ctx, rect, photoStyle, short) {
+  ctx.beginPath();
   roundRectPath(ctx, rect.x, rect.y, rect.width, rect.height, photoRadiusPx(photoStyle, short));
   ctx.clip();
 }
