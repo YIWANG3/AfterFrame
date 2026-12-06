@@ -23,6 +23,8 @@
     },
     "overwriteNotInLibrary": "照片已覆盖",
     "overwriteNotInLibraryMsg": "图库暂时没能更新，可能还会显示原来的样子。",
+    "savedSmaller": "已存为 {{w}} × {{h}}",
+    "savedSmallerMsg": "照片太大，带这些编辑时没法按原尺寸画。",
     "saving": "保存中…",
     "addToFolder": "保存后加入「{{name}}」",
     "saveFailed": "保存失败",

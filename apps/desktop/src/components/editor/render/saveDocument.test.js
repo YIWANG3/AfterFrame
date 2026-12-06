@@ -21,6 +21,7 @@ const encodeCanvas = vi.hoisted(() => vi.fn(async () => "bytes"));
 vi.mock("./encodeCanvas", () => ({ encodeCanvas }));
 
 const { saveDocument, traceNextSave } = await import("./saveDocument");
+const { setCanvasAreaLimit } = await import("./canvasLimit");
 const { photoOf } = await import("../doc/commands");
 const { createTransition } = await import("../doc/transition");
 const { OverwriteRefused } = await import("../overwriteRefused");
@@ -76,7 +77,7 @@ describe("a document that is the photo turned and cut", () => {
     const saved = await saveDocument(bare.doc, envOf(bare), { ...AS, originPath: "/photos/photo.cr3" });
     expect(saved).toEqual({
       assetId: "saved", asset: { asset_id: "saved" }, catalog: null, path: AS.savePath, width: 840, height: 640,
-      route: "sharp", encode: { format: "png", quality: 92 },
+      route: "sharp", encode: { format: "png", quality: 92 }, smaller: null,
     });
     expect(api.processAndSave.mock.calls).toEqual([[{
       sourcePath: "/photos/photo.jpg", savePath: AS.savePath,
@@ -199,8 +200,58 @@ describe("a document with more on it than the photo", () => {
     const small = Object.assign(r.picture("photo", 660, 440), { downsampled: true });
     await expect(saveDocument(text.doc, envOf(text, { picture: small }), OVER)).rejects.toThrow("too large");
     expect(api.overwriteOriginal).not.toHaveBeenCalled();
-    // Saved as a new file, it is the smaller picture's size.
-    expect(await saveDocument(text.doc, envOf(text, { picture: small }), AS)).toMatchObject({ route: "canvas", width: 594, height: 374 });
+    // Saved as a new file, it is the smaller picture's size, and says so.
+    expect(await saveDocument(text.doc, envOf(text, { picture: small }), AS)).toMatchObject({
+      route: "canvas", width: 594, height: 374, smaller: { w: 594, h: 374 },
+    });
+    expect(await saveDocument(text.doc, envOf(text), AS)).toMatchObject({ width: 1080, height: 680, smaller: null });
+  });
+
+  // R2's question 4: a canvas of more than about 268 million pixels draws nothing
+  // (canvasLimit.js). The backdoor lowers the limit for one save.
+  it("past what a canvas draws is saved as large as one draws, of the same ratio, and says how large", async () => {
+    let encoded = null;
+    encodeCanvas.mockImplementationOnce(async (canvas) => {
+      encoded = [canvas.width, canvas.height];
+      return "bytes";
+    });
+    setCanvasAreaLimit(200_000);
+    const saved = await saveDocument(text.doc, envOf(text), AS);
+    const { width, height } = saved;
+    expect(saved).toMatchObject({ route: "canvas", smaller: { w: width, h: height } });
+    expect(width * height).toBeLessThanOrEqual(200_000);
+    expect(width * height).toBeGreaterThan(199_000);
+    expect(Math.abs(width - (height * 1080) / 680)).toBeLessThanOrEqual(1);
+    expect(encoded).toEqual([width, height]);
+    expect(api.saveImage).toHaveBeenCalledTimes(1);
+    // For the one save: the next is the photo's size.
+    expect(await saveDocument(text.doc, envOf(text), AS)).toMatchObject({ width: 1080, height: 680, smaller: null });
+  });
+
+  it("longer than a canvas's edge is saved as long as one draws", async () => {
+    const s1 = { w: 70_000, h: 1000 };
+    const { doc, layout } = edited(s1, { layers: [createDefaultLayer({ text: "far", x: 0.5, y: 0.5 })] });
+    const { sid } = photoOf(doc).source;
+    const sources = { [sid]: { picture: r.picture("photo", s1.w, s1.h), pixelPath: "/photos/photo.jpg", version: "as loaded" } };
+    const saved = await saveDocument(doc, { layout, sources, pictures: layerDrawer(new Map()) }, AS);
+    expect(saved).toMatchObject({ route: "canvas", smaller: { w: saved.width, h: saved.height } });
+    expect(saved.width).toBeLessThanOrEqual(65535);
+    expect(saved.width).toBeGreaterThan(65400);
+    expect(Math.abs(saved.height - saved.width / 70)).toBeLessThanOrEqual(1);
+  });
+
+  it("past what a canvas draws is not written over the photo, but the photo turned and cut is, whole", async () => {
+    setCanvasAreaLimit(200_000);
+    await expect(saveDocument(text.doc, envOf(text), OVER)).rejects.toThrow("too large");
+    expect(api.overwriteOriginal).not.toHaveBeenCalled();
+    expect(encodeCanvas).not.toHaveBeenCalled();
+    // The main process's: of the file, at its own size.
+    setCanvasAreaLimit(200_000);
+    expect(await saveDocument(bare.doc, envOf(bare), AS)).toMatchObject({ route: "sharp", width: 840, height: 640, smaller: null });
+    setCanvasAreaLimit(200_000);
+    expect(await saveDocument(bare.doc, envOf(bare), OVER)).toMatchObject({ route: "sharp", smaller: null });
+    expect(api.overwriteOriginal).toHaveBeenCalledTimes(1);
+    expect(encodeCanvas).not.toHaveBeenCalled();
   });
 
   it("with a LUT is not drawn by a build that has none, nor saved by the main process", async () => {

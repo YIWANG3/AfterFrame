@@ -262,6 +262,8 @@ export function layerGroups() {
       on("photo-style", [TEXTS.plain()], { canvas: { ...margins, photo: { radius: 35, shadow: 60 } } }),
       // A text wholly off the artboard, which it was dragged off.
       on("off-board", [text({ x: 1.9, y: 0.5 })], { canvas: margins }),
+      // The same on the photo only cropped: all there is to save is the photo (R2's C6).
+      on("off-board-bare", [text({ x: 1.9, y: 0.5 })]),
     ],
     frame: () => {
       const bar = () => framed(fromLegacy({ s1, state: { normalizedCrop: crop } }), componentFromBuiltin({ id: "bar-id" }));

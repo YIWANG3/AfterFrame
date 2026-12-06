@@ -7,6 +7,7 @@ import { geometryFromLegacy } from "../../../../shared/editGeometry.mjs";
 import { exportScaleOf, resolveArtboard } from "../doc/layout";
 import { photoDoc } from "../doc/photoDoc";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
+import { fitFactor } from "../render/canvasLimit";
 import { exportPixelsOf, imageOf, planDocument } from "../render/renderPlan";
 import { exportSizeOf } from "./exportSize";
 
@@ -86,6 +87,21 @@ describe("the export's size", () => {
     expect(label).not.toBe(savedOf(doc));
     const plan = planDocument(doc, resolveArtboard(doc, env), { kind: "export" }, { sources: { s1: { ...small, downsampled: true } } });
     expect(imageOf(plan).source.lattice).toEqual({ expected: null });
+  });
+
+  // The second (R2's question 4): an edit drawn on a canvas that is not that large is saved
+  // smaller (render/saveDocument.js). The row says the photo's size, and the notice after
+  // the save the file's.
+  it("is the whole photo's where a canvas cannot draw it that large", () => {
+    const doc = plain(CROP, { pad: { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 } });
+    const layout = withPixels(doc);
+    const label = exportSizeOf(doc, layout, S1);
+    expect(label).toBe(savedOf(doc));
+    const sources = { s1: { ...S1, downsampled: false } };
+    const full = planDocument(doc, layout, { kind: "export" }, { sources }).size;
+    const { size } = planDocument(doc, layout, { kind: "export" }, { sources, shrink: fitFactor(full, { area: 1_000_000, edge: 65535 }) });
+    expect(size.w * size.h).toBeLessThan(full.w * full.h);
+    expect(label).not.toBe(`${size.w} × ${size.h}`);
   });
 
   it("is not known without the photo's pixels or a layout", () => {

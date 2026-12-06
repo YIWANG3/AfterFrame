@@ -7,7 +7,7 @@ vi.mock("../render/canvasHelpers", () => ({ buildPreviewSource: (image) => image
 
 import { effectHost } from "../../../testing/effectHost";
 import { overwriting } from "../../../utils/replacedFiles";
-import { useEditorImage } from "./useEditorImage";
+import { failNextDecode, useEditorImage } from "./useEditorImage";
 
 const settled = () => new Promise((resolve) => { setTimeout(resolve); });
 
@@ -77,5 +77,29 @@ describe.each([["", false], [" in StrictMode", true]])("the picture the editor l
     await settled();
     expect(loaded).toEqual(["media:///photos/e.jpg?r=e"]);
     expect(host.result.sourceVersion).toBe("e");
+  });
+});
+
+// The e2e backdoor: a photo taken for one the full decode fails on, made smaller.
+describe("failNextDecode", () => {
+  it("has the next photo loaded as the decode fails, at most 2200 px long, once", async () => {
+    const decoded = [];
+    vi.stubGlobal("Image", class {
+      set src(url) { loaded.push(url); }
+      async decode() { decoded.push(loaded.at(-1)); }
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, blob: async () => "blob" })));
+    vi.stubGlobal("createImageBitmap", vi.fn(async (_blob, size) => ({ width: size?.resizeWidth ?? 3000, height: size?.resizeHeight ?? 2000, close() {} })));
+    vi.stubGlobal("document", { createElement: () => ({ getContext: () => ({ drawImage() {} }) }) });
+    failNextDecode();
+    const failed = effectHost(useEditorImage, { open: true, sourcePath: "/photos/big.jpg" });
+    await settled();
+    expect(failed.result.loadState).toBe("ready");
+    expect(failed.result.sourceImage).toMatchObject({ width: 2200, height: 1467, downsampled: true });
+    expect(decoded).toEqual([]);
+    const next = effectHost(useEditorImage, { open: true, sourcePath: "/photos/next.jpg" });
+    await settled();
+    expect(decoded).toHaveLength(1);
+    expect(next.result.sourceImage.downsampled).toBeUndefined();
   });
 });

@@ -38,9 +38,12 @@ describe("the main process's save of a plan", () => {
     for (const entry of ENTRIES()) {
       const { plan, transition } = planOf(entry);
       const edit = legacySavedEdit({ state: transition.state(entry.doc), layers: transition.layers(entry.doc), depthFeather: 0, layout: transition.layoutOf(entry.doc) });
-      const { quarterTurns, freeAngle, flipX, flipY, normalizedCrop, canvasPad: pad, canvasAspect: aspect, canvasMockup: mockup, layers, lut } = edit;
+      const { quarterTurns, freeAngle, flipX, flipY, normalizedCrop, canvasPad: pad, canvasAspect: aspect, canvasMockup: mockup, layers, lut, offBoard } = edit;
       // saveImage.js: no layer, no margins, ratio or camera, no LUT (the corpus grades every one).
-      const today = layers.length === 0 && !canvasActive({ pad, aspect, mockup }) && !lut;
+      // But for what the user moved wholly off the artboard, which it drew and the plan does
+      // not (R2's C6, question 8).
+      const drawn = layers.filter(({ id }) => !offBoard.includes(id));
+      const today = drawn.length === 0 && !canvasActive({ pad, aspect, mockup }) && !lut;
       const args = sharpArgsOf(plan, { api: API, pixelPath: "/photos/photo.jpg", grade: lut && (() => {}) });
       const transform = { quarterTurns, freeAngle, flipX, flipY, crop: normalizedCrop };
       // The integers the plan gives are those the main process works out of the file.
@@ -92,6 +95,14 @@ describe("the main process's save of a plan", () => {
     expect(argsOf(named("layers/lut"))).not.toBeNull();
   });
 
+  // R2's question 8: nothing of it is in the file.
+  it("is where all that is drawn over the photo is wholly off the artboard", () => {
+    const entry = named("layers/off-board-bare");
+    const { transition } = planOf(entry);
+    expect(transition.layers(entry.doc)).toHaveLength(1);
+    expect(argsOf(entry)).toMatchObject({ transform: { crop: expect.any(Object) }, quality: 92 });
+  });
+
   it("is not where there is no main process or no file", () => {
     const entry = named("source/changed-bare");
     expect(argsOf(entry)).not.toBeNull();
@@ -111,6 +122,8 @@ describe("the main process's save of a plan", () => {
     expect(at({ mode: "width", px: 840 })).toBeNull();
     const { plan } = planOf(entry);
     expect(sharpArgsOf({ ...plan, ops: [{ op: "camera" }, ...plan.ops] }, { api: API, pixelPath: "/p.jpg" })).toBeNull();
+    // Drawn smaller than its scale (saveDocument's, under a canvas's limit).
+    expect(sharpArgsOf({ ...plan, shrink: 0.5 }, { api: API, pixelPath: "/p.jpg" })).toBeNull();
   });
 
   it("reads the EXIF of another file where it is given one", () => {

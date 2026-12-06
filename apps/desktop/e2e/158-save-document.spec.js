@@ -9,6 +9,12 @@
 // halved, in a margin, at a ratio. Each holds the file to what it must be from first
 // principles, or to another save on the same machine, so it holds on any machine and in
 // any window. Exact edits are laid out with loadDocument.
+//
+// And what a save leaves out, and what it cannot draw at full size (R2's C6): a text the
+// user dragged wholly off the artboard is in no file, and the photo alone is the main
+// process's to save; past the canvas's limit Save As is drawn as large as a canvas draws
+// and says how large, and Overwrite is refused, as it is for a photo the editor could only
+// decode smaller.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -89,6 +95,8 @@ test.beforeAll(async () => {
   photos.odd = path.join(tmp, "odd.png");
   photos.large = path.join(tmp, "large.jpg");
   photos.wide = path.join(tmp, "wide.jpg");
+  photos.away = path.join(tmp, "away.jpg");
+  photos.limit = path.join(tmp, "limit.jpg");
   await writeSeeThrough(photos.seeThrough);
   await writeFlat(photos.grey, 1600, 1000, GREY);
   await writeFlat(photos.blue, 1600, 1000, BLUE);
@@ -97,6 +105,8 @@ test.beforeAll(async () => {
   await writeOdd(photos.odd);
   await writeFlat(photos.large, 4032, 3024, BLUE);
   await writeFlat(photos.wide, 3000, 2000, BLUE);
+  await writeFlat(photos.away, 3000, 2000, BLUE);
+  await writeFlat(photos.limit, 3000, 2000, BLUE);
   // The layers panel open, for the size on the artboard's row.
   ctx = await launchApp({ testName: "save-document", layersPanel: "open" });
   // Which way each save went: the main process logs every save it makes ("→ <path>"),
@@ -456,5 +466,134 @@ test("a flat photo on white with a margin of 0.0333: the photo's outermost rows 
   expect([right - left + 1, bottom - top + 1]).toEqual([1600, 1000]);
   for (const x of [left, right]) expect(rows.filter((y) => !isBlue(pixelAt(raw, x, y))), `column ${x}`).toEqual([]);
   for (const y of [top, bottom]) expect(columns.filter((x) => !isBlue(pixelAt(raw, x, y))), `row ${y}`).toEqual([]);
+  await close();
+});
+
+// ── R2's C6: what a save leaves out, and what it cannot draw at full size ──────
+
+const editorButton = (name) => ctx.window.locator("[data-layer='editor']").getByRole("button", { name, exact: true });
+const confirmQuestion = () => ctx.window.locator("[data-layer='confirm']");
+const toast = (text) => ctx.window.getByTestId("toast-card").filter({ hasText: text });
+
+async function dismissToasts() {
+  const toasts = ctx.window.getByTestId("toast-card");
+  for (let tries = 0; tries < 10 && (await toasts.count()) > 0; tries += 1) {
+    await toasts.first().getByRole("button", { name: "Dismiss" }).click({ timeout: 2_000 }).catch(() => {});
+  }
+  await expect(toasts).toHaveCount(0);
+}
+
+// The artboard and the photo on the screen, as they were drawn last.
+async function onScreen() {
+  await backdoor("waitForRender");
+  const at = await ctx.window.locator("[data-editor-viewport='true']").boundingBox();
+  const { outputRect: o, outputContentRect: c } = await state();
+  return {
+    board: { x: at.x + o.x, y: at.y + o.y, w: o.width, h: o.height },
+    photo: { x: at.x + c.x, y: at.y + c.y, w: c.width, h: c.height },
+  };
+}
+const drawnBox = (id) => ctx.window.locator(`[data-editor-layer-wrapper="${id}"] > div`).first().boundingBox();
+const isOwnOnBoard = (s, id) => s.artboardLayers.some((layer) => layer.id === id && layer.kind === "own");
+
+// A layer grabbed at its middle and put down with its middle at `to`.
+async function dragTo(id, to) {
+  const from = await drawnBox(id);
+  await ctx.window.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await ctx.window.mouse.down();
+  await ctx.window.mouse.move(to.x, to.y, { steps: 12 });
+  await ctx.window.mouse.up();
+  await backdoor("waitForRender");
+}
+
+// Overwrite pressed and agreed to: what it said.
+async function overwriteRefused(text) {
+  await expect(editorButton("Overwrite")).toBeEnabled();
+  await editorButton("Overwrite").click();
+  await confirmQuestion().getByRole("button", { name: "Overwrite" }).click();
+  await expect(toast(text)).toBeVisible({ timeout: 15_000 });
+}
+
+const OVERWRITE_TOO_LARGE = "This photo is too large to edit at full size here, and overwriting it would make it smaller. Use Save As instead.";
+const SAVED_SMALLER = "The photo is too large to draw at full size with these edits.";
+// Clear of where the canvas snaps what is dragged (TextCanvas, within 6 px), as 141 has it.
+const CLEAR_OF_SNAP_PX = 16;
+
+// R2's question 8: what the user dragged wholly off the artboard is in no file. A text
+// dragged into a margin is the artboard's (141); dragged on past the artboard's edge, and
+// the margin taken away, it is all there is besides the photo: the save is the main
+// process's, of the photo's own pixels, and Overwrite has nothing new to write.
+test("a text dragged wholly off the artboard is in no file: the photo alone, saved by the main process", async () => {
+  await open(photos.away, "text");
+  await addLayers(text("away", { text: "Away", fontSize: 80, x: 0.5, y: 0.8, fillColor: "#ff00ff" }));
+  await backdoor("setPad", { bottom: 0.5 });
+  await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(0.5);
+
+  let screen = await onScreen();
+  const x = screen.board.x + screen.board.w / 2;
+  await dragTo("away", { x, y: (screen.photo.y + screen.photo.h + screen.board.y + screen.board.h) / 2 });
+  await expect.poll(async () => isOwnOnBoard(await state(), "away"), "in the margin, the artboard's").toBe(true);
+  const { height } = await drawnBox("away");
+  await dragTo("away", { x, y: screen.board.y + screen.board.h + CLEAR_OF_SNAP_PX + height / 2 });
+  expect(isOwnOnBoard(await state(), "away"), "past the artboard's edge, the artboard's still").toBe(true);
+
+  await backdoor("setPad", { bottom: 0 });
+  await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(0);
+  screen = await onScreen();
+  const box = await drawnBox("away");
+  expect(box.y, `${JSON.stringify(box)} below the artboard's bottom at ${screen.board.y + screen.board.h}`).toBeGreaterThan(screen.board.y + screen.board.h);
+  expect(isOwnOnBoard(await state(), "away")).toBe(true);
+  await expect(editorButton("Overwrite")).toBeDisabled();
+
+  const file = await saveTo("off-board.png");
+  expect(savedByTheMainProcess(file)).toBe(true);
+  const raw = await readRaw(file);
+  expect([raw.width, raw.height]).toEqual([3000, 2000]);
+  let other = 0;
+  for (let i = 0; i < raw.data.length; i += 4) if (!isBlue([...raw.data.subarray(i, i + 4)])) other += 1;
+  expect(other, "pixels that are not the photo's").toBe(0);
+  await dismissToasts();
+  await close();
+});
+
+// R2's question 4: past Chromium's canvas limit (268 million pixels; lowered here with
+// setCanvasAreaLimit, for one save) an edit drawn on a canvas is saved as large as a canvas
+// draws, and says how large; Overwrite does not write the photo smaller. A photo the editor
+// could not decode whole (failNextDecode) is saved at the picture it has, and says so too.
+test("too large for a canvas: Save As is as large as one draws and says how large, and Overwrite is refused", async () => {
+  test.setTimeout(120_000);
+  const was = fs.readFileSync(photos.limit);
+  await open(photos.limit, "text");
+  await addLayers(text("words", { fontSize: 120, x: 0.5, y: 0.5, fillColor: "#ff00ff" }));
+  await backdoor("waitForRender");
+  await backdoor("setCanvasAreaLimit", 1_000_000);
+  const file = await saveTo("limited.png");
+  const raw = await readRaw(file);
+  expect(raw.width * raw.height).toBeLessThanOrEqual(1_000_000);
+  expect(raw.width * raw.height).toBeGreaterThan(990_000);
+  expect(Math.abs(raw.width - raw.height * 1.5), `${raw.width} × ${raw.height} is 3:2`).toBeLessThanOrEqual(1);
+  await expect(toast(`Saved at ${raw.width} × ${raw.height}`)).toContainText(SAVED_SMALLER);
+  // The row says the photo's size: the file is smaller than it.
+  await expectLabelOf({ width: 3000, height: 2000 });
+  await dismissToasts();
+
+  await backdoor("setCanvasAreaLimit", 1_000_000);
+  await overwriteRefused(OVERWRITE_TOO_LARGE);
+  expect(fs.readFileSync(photos.limit).equals(was), "the photo as it was").toBe(true);
+  await dismissToasts();
+  await close();
+
+  await backdoor("failNextDecode");
+  await open(photos.limit, "text");
+  await expectLabelOf({ width: 2200, height: 1467 });
+  await addLayers(text("words", { fontSize: 120, x: 0.5, y: 0.5, fillColor: "#ff00ff" }));
+  await backdoor("waitForRender");
+  const small = await readRaw(await saveTo("decoded-smaller.png"));
+  expect([small.width, small.height]).toEqual([2200, 1467]);
+  await expect(toast("Saved at 2200 × 1467")).toContainText(SAVED_SMALLER);
+  await dismissToasts();
+  await overwriteRefused(OVERWRITE_TOO_LARGE);
+  expect(fs.readFileSync(photos.limit).equals(was), "the photo as it was").toBe(true);
+  await dismissToasts();
   await close();
 });

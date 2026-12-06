@@ -5,11 +5,12 @@
 // doc/projectLayers.test.js proves the same of one attached layer and its numbers alone.
 
 import { describe, expect, it } from "vitest";
-import { photoOf } from "../doc/commands";
+import { featherOf, photoOf } from "../doc/commands";
 import { createTransition } from "../doc/transition";
 import { scaledSizes } from "../layerSizeFields";
 import { drawablesOf, projectPlaced } from "./drawables";
 import { imageOf, planDocument } from "./renderPlan";
+import { legacySavedEdit } from "./testing/legacySave";
 import { differences } from "./testing/nearly";
 import { corpusEnv, corpusGroups } from "./testing/saveCorpus";
 
@@ -40,6 +41,14 @@ function mapLayerOf(plan) {
   };
 }
 
+// Without what the user moved wholly off the artboard, which today's save drew out of
+// sight and the plan does not draw (R2's question 8).
+function todaysLayers(entry, transition, layout) {
+  const layers = transition.layers(entry.doc);
+  const { offBoard } = legacySavedEdit({ state: transition.state(entry.doc), layers, depthFeather: featherOf(entry.doc), layout });
+  return layers.filter(({ id }) => !offBoard.includes(id));
+}
+
 function drawnBoth(entry, rule = "today") {
   const transition = transitionOf(entry);
   const layout = transition.layoutOf(entry.doc);
@@ -48,7 +57,7 @@ function drawnBoth(entry, rule = "today") {
   return {
     plan,
     planned: drawablesOf(plan, { layout, blobs: entry.blobs }).map(({ layer }) => layer),
-    today: transition.layers(entry.doc).map(mapLayerOf(plan)),
+    today: todaysLayers(entry, transition, layout).map(mapLayerOf(plan)),
   };
 }
 

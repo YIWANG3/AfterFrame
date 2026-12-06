@@ -56,7 +56,7 @@ function mount(patch = {}, strict = false) {
         }),
         savedEdit: () => ({ layers: edit.layers }),
         canSave: () => ready,
-        t: (key, values) => (values?.name ? `${key} ${values.name}` : key),
+        t: (key, values) => (values?.name ? `${key} ${values.name}` : values?.w ? `${key} ${values.w} × ${values.h}` : key),
         settle,
       }),
     };
@@ -329,6 +329,20 @@ describe("Save As", () => {
     expect(saveOf(1).overwrite).toBeNull();
     expect(joinFolder).toHaveBeenCalledWith(["a"]);
     expect(onSaveComplete).toHaveBeenLastCalledWith("/out/copy.jpg");
+  });
+
+  it("drawn smaller than the photo says how large it is", async () => {
+    saveDocument.mockResolvedValueOnce({ assetId: "a", smaller: { w: 1224, h: 816 } });
+    const host = mount({ layers: [layer("one")] });
+    await host.result.handleSaveAs();
+    expect(pushToast.mock.calls.map(([toast]) => [toast.title, toast.message, toast.ttl]))
+      .toEqual([["overlay.savedSmaller 1224 × 816", "overlay.savedSmallerMsg", 20_000]]);
+    expect(onSaveComplete).toHaveBeenCalledWith("/out/copy.jpg");
+    // At the photo's size: no word of it but the caller's.
+    pushToast.mockClear();
+    await host.result.handleSaveAs();
+    expect(pushToast).not.toHaveBeenCalled();
+    expect(onSaveComplete).toHaveBeenCalledTimes(2);
   });
 
   // So that a file another program wrote meanwhile isn't taken for it.

@@ -14,7 +14,8 @@ const isNative = ({ mode, k }) => mode === "native" || (mode === "factor" && k =
  *   - the main process cannot (the web build) or there is no file;
  *   - something is drawn over the photo, even a wash no one can see (opacity 0);
  *   - the photo is in a larger output (margins, a ratio, a camera) or graded (a LUT);
- *   - the export is not at the photo's own pixels, or is around a camera.
+ *   - the export is not at the photo's own pixels (nor drawn smaller than it, plan.shrink),
+ *     or is around a camera.
  * Whether the file is still the one the editor loaded is for the caller to ask (it is
  * asked of the main process).
  * @param {object} plan  planDocument's
@@ -32,7 +33,7 @@ const isNative = ({ mode, k }) => mode === "native" || (mode === "factor" && k =
 export function sharpArgsOf(plan, { api, pixelPath, metadataPath = pixelPath, grade = null, quality = plan.encode.quality }) {
   if (!api.has("processAndSave") || !pixelPath) return null;
   if (drawOrder(plan).length || plan.fill.drawn || grade) return null;
-  if (!isNative(plan.exportScale) || plan.ops.some(({ op }) => op === "camera")) return null;
+  if (!isNative(plan.exportScale) || plan.shrink !== 1 || plan.ops.some(({ op }) => op === "camera")) return null;
   const { sharp, lattice } = imageOf(plan).source;
   return {
     transform: { ...sharp, ...(lattice ? { lattice: { expected: lattice.expected } } : null) },

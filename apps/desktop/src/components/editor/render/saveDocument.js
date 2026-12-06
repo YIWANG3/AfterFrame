@@ -12,11 +12,15 @@ import { lutToLegacy } from "../doc/legacy";
 import { loadMockupImage } from "../mockups";
 import { OverwriteRefused } from "../overwriteRefused";
 import { getSourceDimensions } from "./canvasHelpers";
+import { fitFactor, fitsCanvas, takeCanvasLimit } from "./canvasLimit";
 import { selectExecutor } from "./executors";
 import { imageOf, planDocument } from "./renderPlan";
 import { sharpArgsOf } from "./sharpRoute";
 
 const TOO_LARGE = "The photo is too large to be drawn at its full size";
+// How many times a plan drawn smaller is made again, each a little smaller, where its whole
+// pixels still come to more than the canvas's limit.
+const FIT_TRIES = 3;
 
 // The e2e backdoor's saveAs (editorTestApi) asks for the steps of its next save to be
 // logged. Twice on CI a save hung with not one of its own timers firing (55-personal-logos,
@@ -76,10 +80,12 @@ async function registered(bridge, savePath, originPath, register) {
  *   overwrite: null, or { id, restore, tooLargeLabel }: write over the photo of the held
  *     copy `id` (useHeldOriginal; the photo's pixelPath is the copy's), with the copy
  *     itself where `restore`; tooLargeLabel: why a smaller picture of it is not written
- * @returns {Promise<object>} { assetId, asset, catalog, path, width, height, route, encode }:
- *   the catalog's record of the file (null where it was not registered), for an overwrite
- *   what came of the photo's record; what was written; route "sharp", "canvas" or
- *   "original"; encode { format, quality }. Throws where it was not saved
+ * @returns {Promise<object>} { assetId, asset, catalog, path, width, height, route, encode,
+ *   smaller }: the catalog's record of the file (null where it was not registered), for an
+ *   overwrite what came of the photo's record; what was written; route "sharp", "canvas"
+ *   or "original"; encode { format, quality }; smaller { w, h }, the file's size where it
+ *   is smaller than the photo's own pixels make it (drawn on a canvas, which is not that
+ *   large, or of a smaller picture of the photo), else null. Throws where it was not saved
  */
 export async function saveDocument(doc, env, target) {
   const {
@@ -90,6 +96,7 @@ export async function saveDocument(doc, env, target) {
 
   const log = nextSaveTrace;
   nextSaveTrace = null;
+  const limit = takeCanvasLimit();
   const started = performance.now();
   const trace = (step) => log?.(`${step} +${Math.round(performance.now() - started)}ms`);
   trace("start");
@@ -99,14 +106,16 @@ export async function saveDocument(doc, env, target) {
     if (refused) throw new OverwriteRefused(refused);
     return { assetId: catalog?.asset_id ?? null, asset: null, catalog, path: savePath, ...made };
   };
-  if (overwrite?.restore) return await overwritten({ original: true }, { width: null, height: null, route: "original", encode: null });
+  if (overwrite?.restore) return await overwritten({ original: true }, { width: null, height: null, route: "original", encode: null, smaller: null });
 
   const { sid } = photoOf(doc).source;
   const { picture = null, pixelPath = null, version = null } = sources[sid] ?? {};
   const known = picture && getSourceDimensions(picture);
-  const plan = planDocument(doc, layout, { kind: "export" }, {
+  const planOf = (shrink) => planDocument(doc, layout, { kind: "export" }, {
     sources: known ? { [sid]: { w: known.width, h: known.height, downsampled: !!picture.downsampled } } : {},
+    shrink,
   });
+  const plan = planOf(1);
   const image = imageOf(plan);
   const encode = { format: target.format ?? exportFormatForTarget(savePath), quality: target.quality ?? plan.encode.quality };
   const metadataPath = target.metadataPath ?? pixelPath;
@@ -120,7 +129,7 @@ export async function saveDocument(doc, env, target) {
   if (sharp && await isAsLoaded(bridge, pixelPath, version)) {
     // No canvas where that fails: the canvas has less of the photo (its colours in sRGB,
     // the metadata the catalog knows), and an overwrite has no other copy.
-    const made = { width: null, height: null, route: "sharp", encode };
+    const made = { width: null, height: null, route: "sharp", encode, smaller: null };
     if (overwrite) return await overwritten({ transform: sharp.transform, quality: sharp.quality }, made);
     let written = false;
     let saved = null;
@@ -140,16 +149,20 @@ export async function saveDocument(doc, env, target) {
   }
 
   // On a canvas: the picture the editor has of the photo, which may be smaller than the
-  // file. A photo is not written over with less of it.
+  // file, and no larger than a canvas draws (canvasLimit.js). A photo is not written over
+  // with less of it; a new file is, and says so.
   if (!picture) throw new Error("Image not loaded");
-  if (overwrite && picture.downsampled) throw new Error(overwrite.tooLargeLabel ?? TOO_LARGE);
-  const { executor, reason } = selectExecutor(plan.need, { capabilities });
+  const fits = !plan.size || fitsCanvas(plan.size, limit);
+  if (overwrite && (picture.downsampled || !fits)) throw new Error(overwrite.tooLargeLabel ?? TOO_LARGE);
+  const drawn = fits ? plan : fitted(planOf, plan.size, limit);
+  const { executor, reason } = selectExecutor(drawn.need, { capabilities });
   if (!executor) throw new Error(`This edit cannot be drawn by this app (${reason})`);
   // What fails on the way fails the save: there is no other way to draw it. The main
   // process writes the file, and encodes a WebP itself (encodeOutput).
   const sink = { kind: "encoded", ...encode, mainEncodes: bridge.has("processAndSave") };
-  const { bytes } = await executor.run(plan, { picture, grade, depth: depth[sid] ?? null, pictures, mockupImage, blobs, trace }, sink);
-  const made = { width: plan.size.w, height: plan.size.h, route: "canvas", encode };
+  const { bytes } = await executor.run(drawn, { picture, grade, depth: depth[sid] ?? null, pictures, mockupImage, blobs, trace }, sink);
+  const smaller = drawn !== plan || picture.downsampled ? { w: drawn.size.w, h: drawn.size.h } : null;
+  const made = { width: drawn.size.w, height: drawn.size.h, route: "canvas", encode, smaller };
   if (overwrite) {
     const saved = await overwritten({ bytes, quality: encode.quality }, made);
     trace("written");
@@ -158,4 +171,17 @@ export async function saveDocument(doc, env, target) {
   await bridge.saveImage(savePath, bytes, metadataPath, { quality: encode.quality });
   trace("written");
   return { ...(await registered(bridge, savePath, originPath, register)), catalog: null, path: savePath, ...made };
+}
+
+// The plan drawn as large as a canvas draws it: its export scale times the square root of
+// the limit over its area, made again a little smaller where its whole pixels round up past
+// the limit. `planOf(shrink)` plans it so much smaller.
+function fitted(planOf, size, limit) {
+  let shrink = fitFactor(size, limit);
+  for (let tries = 0; tries < FIT_TRIES; tries += 1) {
+    const plan = planOf(shrink);
+    if (fitsCanvas(plan.size, limit)) return plan;
+    shrink *= 0.999;
+  }
+  throw new Error(TOO_LARGE);
 }

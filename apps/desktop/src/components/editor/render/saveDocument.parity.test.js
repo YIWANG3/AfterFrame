@@ -63,9 +63,10 @@ const { saveEditedImage } = await import("./saveImage");
 const { saveDocument } = await import("./saveDocument");
 const { layerDrawer } = await import("./drawLayers");
 const { differences } = await import("./testing/nearly");
-const { photoOf: photoNodeOf } = await import("../doc/commands");
+const { featherOf, photoOf: photoNodeOf } = await import("../doc/commands");
+const { deleteNodes } = await import("../doc/layerCommands");
 const { saveArgs: liveSaveArgs } = await import("./saveArgs");
-const { legacyEditArgs, legacyEditorArgs, legacySaveArgs, legacySaveEditedImage } = await import("./testing/legacySave");
+const { legacyEditArgs, legacyEditorArgs, legacySaveArgs, legacySaveEditedImage, legacySavedEdit } = await import("./testing/legacySave");
 const { agentEntries, corpusEnv, corpusGroups } = await import("./testing/saveCorpus");
 const { createTransition } = await import("../doc/transition");
 const { validateDoc } = await import("../../../../shared/editDocument.mjs");
@@ -184,6 +185,30 @@ const transitionOf = (entry, { blobs = entry.blobs, env: given = corpusEnv(entry
   createTransition({ s1: entry.s1, blobs, env: () => given })
 );
 
+// What the user moved wholly off the artboard: the save before drew it (its savedEdit's
+// `offBoard` is only what Overwrite compares without), the plan does not (R2's C6).
+const offBoardOf = (transition, doc) => legacySavedEdit({
+  state: transition.state(doc), layers: transition.layers(doc), depthFeather: featherOf(doc), layout: transition.layoutOf(doc),
+}).offBoard;
+
+/**
+ * The frozen save the document's is held to, and the layers it must have drawn: the
+ * entry's (`frozen`), or where the user moved something wholly off the artboard, the
+ * frozen save of the entry without it (deleteNodes), and a delta of its own ("off-board")
+ * for K8 to explain. `made`: transitionOf's options, the entry's own where not given.
+ */
+async function referenceOf(entry, transition, frozen, made = {}) {
+  const offBoard = offBoardOf(transition, entry.doc);
+  if (!offBoard.length) return { reference: frozen, layers: transition.layers(entry.doc), extra: [] };
+  const without = { ...entry, doc: deleteNodes(entry.doc, offBoard) };
+  const other = transitionOf(without, made);
+  return {
+    reference: await recorded(without, editorSave(without, other, { frozen: true })),
+    layers: other.layers(without.doc),
+    extra: [{ kind: "off-board", ids: offBoard, text: `drawn off the artboard: ${offBoard.join(", ")}` }],
+  };
+}
+
 // ── What a save is held to ───────────────────────────────────────────────────
 
 // A number as far as the calls say it: what the last bits of a sum do is no difference.
@@ -245,7 +270,7 @@ function encodedSize({ log }) {
  * size ("size") is a delta of its own, `d` the document's less the frozen one's; the main
  * process given the plan's whole pixels besides ("lattice"), or the quality it is to encode
  * at ("quality"); a WebP handed to it as a PNG ("webp"); anything else ("other") no row
- * explains.
+ * explains. What the user moved off the artboard is referenceOf's ("off-board").
  */
 function deltasOf(planned, frozen) {
   const deltas = [];
@@ -342,6 +367,7 @@ function featuresOf(entry, transition) {
   const angle = makeFrames(image.geometry, { s1: entry.s1 }).angle !== 0;
   return {
     s1: entry.s1,
+    offBoard: offBoardOf(transition, entry.doc).length,
     format: entry.format,
     web: entry.source === "web",
     downsampled,
@@ -431,6 +457,12 @@ const KNOWN = [
     explains: (delta) => delta.kind === "webp",
     why: "A WebP is handed to the desktop's main process as a PNG, which it encodes once: not the page's WebP encoded again.",
   },
+  {
+    id: "K8", commit: "C6", witness: "layers/off-board-bare",
+    applies: ({ offBoard }) => offBoard > 0,
+    explains: (delta) => delta.kind === "off-board",
+    why: "What the user moved wholly off the artboard is not drawn, nor keeps the save from the main process: the save is the frozen one of the document without it.",
+  },
 ];
 
 /** The deltas of an entry no row of `known` explains, as words; the rows that explained
@@ -466,12 +498,14 @@ async function holdEditor(entry) {
   const frozen = await recorded(entry, editorSave(entry, transition, { frozen: true }));
   const live = await recorded(entry, editorSave(entry, transition, { frozen: false }));
   const planned = await recorded(entry, documentSave(entry, transition));
+  const { reference, layers: drawn, extra } = await referenceOf(entry, transition, frozen);
   expectDrawn(frozen, { layers, mockup, throws: entry.throws });
-  expectDrawn(planned, { layers, mockup, throws: entry.throws });
+  expectDrawn(planned, { layers: drawn, mockup, throws: entry.throws });
   expect(live.log).toEqual(frozen.log);
   expect(live.saved).toEqual(frozen.saved);
   expect(live.error).toEqual(frozen.error);
-  return { route: routeOf(frozen), hash: hashOf(frozen), unknown: unknownOf(entry, deltasOf(planned, frozen), featuresOf(entry, transition)), planned };
+  const deltas = [...extra, ...deltasOf(planned, reference)];
+  return { route: routeOf(frozen), hash: hashOf(frozen), unknown: unknownOf(entry, deltas, featuresOf(entry, transition)), planned };
 }
 
 function checkKept(name, hash) {
@@ -631,10 +665,11 @@ describe("the frozen save, the live one and the document's, over long random edi
         const frozen = await recorded(entry, editorSave(entry, transition, { frozen: true }));
         const live = await recorded(entry, editorSave(entry, transition, { frozen: false }));
         const planned = await recorded(entry, documentSave(entry, transition, history.blobs));
+        const { reference, extra } = await referenceOf(entry, transition, frozen, { blobs: history.blobs, env: given });
         expectDrawn(frozen, { layers, mockup: cameraOf(transition.layoutOf(doc)) });
         expect(live.log).toEqual(frozen.log);
         // What a known row explains, but on no witness: what a random edit shows is not seen.
-        expect(unknownOf(entry, deltasOf(planned, frozen), featuresOf(entry, transition), { seen: new Set() })).toEqual([]);
+        expect(unknownOf(entry, [...extra, ...deltasOf(planned, reference)], featuresOf(entry, transition), { seen: new Set() })).toEqual([]);
       }
     });
   }

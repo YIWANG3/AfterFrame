@@ -137,6 +137,9 @@ export function useEditorSave({
       version: pixelPath === saveBasePath ? sourceVersion : null,
     }));
     await joinFolderRef.current?.([saved?.assetId]);
+    // Drawn smaller than the photo's own pixels: a canvas is not that large, or the
+    // picture the editor has of it is smaller (saveDocument).
+    if (saved?.smaller) say(t("overlay.savedSmaller", saved.smaller), t("overlay.savedSmallerMsg"));
     onSaveComplete?.(savePath);
   });
   executeSaveRef.current = executeSave;

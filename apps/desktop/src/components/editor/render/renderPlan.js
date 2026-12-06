@@ -10,7 +10,7 @@
 
 import { ADJUSTMENT_KINDS, PROCESS_VERSION } from "../../../../shared/editDocument.mjs";
 import { affine, geometryFromLegacy, legacyFromGeometry, makeFrames, rasterize, sharpLattice } from "../../../../shared/editGeometry.mjs";
-import { isLayer } from "../doc/boardLayers";
+import { isLayer, isOffBoard } from "../doc/boardLayers";
 import { featherOf, photoOf } from "../doc/commands";
 import { fillToLegacy } from "../doc/legacy";
 import { exportScaleOf } from "../doc/layout";
@@ -40,7 +40,9 @@ const LATER = {
  *     own; with margins the size is the content's (getContentDims, of steady lengths) and
  *     the margins rounded as one, times the camera's limit, while the photo is at a
  *     fraction of a pixel, from the cut
- *   "plan": board, the artboard; pxPerR, the export's px to the R (exportScaleOf)
+ *   "plan": board, the artboard; pxPerR, the export's px to the R (exportScaleOf); shrink,
+ *     where it is drawn smaller than that (saveDocument's, under the canvas's limit), by
+ *     how much: an export of a factor then, its width or long edge not held to the px asked
  *   "today": normalizedCrop, the crop by its corner (imageMath.getNormalizedCrop), or
  *     null; canvas: { pad, aspect, mockup } as today's state has them: whether the photo
  *     is in a larger output (canvasActive), and its margins where the layout has none
@@ -111,13 +113,14 @@ const nearShare = (extra, near, far) => (extra % 2 && far <= 0 && near > 0 ? Mat
  *   7. The far margins are what is left. None is less than nothing.
  * The photo is cut as the main process cuts it (sharpLattice), where the crop is inside it.
  */
-function latticePlan(frames, layout, { board, pxPerR, overflow = false }) {
+function latticePlan(frames, layout, { board, pxPerR: asked, overflow = false, shrink = 1 }) {
   const scale = board.export?.scale ?? { mode: "native" };
   const saved = rasterize(frames, 1);
   const native = Math.min(saved.size.w, saved.size.h);
   const R3 = Math.min(frames.s3.w, frames.s3.h);
   const byPx = scale.mode === "width" || scale.mode === "long-edge";
-  const k = scale.mode === "native" && Math.abs(pxPerR - native) < 1e-9 ? 1 : pxPerR / (byPx ? R3 : native);
+  const pxPerR = asked * shrink;
+  const k = shrink === 1 && scale.mode === "native" && Math.abs(asked - native) < 1e-9 ? 1 : pxPerR / (byPx ? R3 : native);
   const photo = { x: 0, y: 0, ...rasterize(frames, k).size };
 
   const user = { ...NO_PAD, ...board.size.pad };
@@ -139,7 +142,7 @@ function latticePlan(frames, layout, { board, pxPerR, overflow = false }) {
     h = taller;
   }
 
-  if (byPx) {
+  if (byPx && shrink === 1) {
     // An axis made `length` long: its far margin takes the difference, or the photo.
     const pin = (axis, length) => {
       const [total, at, side] = axis === "w" ? [w, photo.x, "w"] : [h, photo.y, "h"];
@@ -215,7 +218,9 @@ function refuseGroups(nodes) {
 // `onPhoto`) and what it puts on the artboard, where the instance is; and what the user put
 // on the artboard. What is hidden is not drawn, and neither is what today's save has
 // nothing like (a node that is no text or picture, a camera's logo this photo's camera has
-// none of). The photo is drawn whatever its `visible` says: nothing hides it (layerCommands).
+// none of), nor what the user moved wholly off the artboard (R2's question 8): none of it
+// is in the file. A template's element is drawn wherever it is. The photo is drawn
+// whatever its `visible` says: nothing hides it (layerCommands).
 const PHOTO = Symbol("photo");
 
 function boardNodesOf(board, photo, layout) {
@@ -230,7 +235,7 @@ function boardNodesOf(board, photo, layout) {
         if (part.place) order.push({ op: "node", id: part.id, from: "element", node: part });
         else onPhoto.push({ id: part.id, from: "element", node: part });
       }
-    } else if (isLayer(node) && layout.logos[node.id] !== null) {
+    } else if (isLayer(node) && layout.logos[node.id] !== null && !isOffBoard(layout, node.id)) {
       order.push({ op: "node", id: node.id, from: "placed", node });
     }
   }
@@ -249,6 +254,8 @@ function boardNodesOf(board, photo, layout) {
  *     has no size in the plan, and cannot be drawn on a canvas
  *   rule: latticeOf's, "plan" where it is not given; "today" for the tests that hold the
  *     plan to the save before it
+ *   shrink: by how much it is drawn smaller than its export scale says, 1 where it is not
+ *     (latticeOf's; saveDocument's, where a canvas cannot be that large)
  * @returns {object} DocPlan:
  *   target; size { w, h } in px, null where the photo's picture is not known
  *   fill { drawn, bg }: whether the background and the photo's style are drawn (margins, a
@@ -260,7 +267,8 @@ function boardNodesOf(board, photo, layout) {
  *   encode { format, quality }: the document's, quality 92 where it says none
  *   layout: the one given, whose words, logos, colours and boxes the nodes are drawn with
  *     (drawables.js)
- *   exportScale: the artboard's export scale ({ mode, … }), need: what an executor needs
+ *   exportScale: the artboard's export scale ({ mode, … }); shrink: env's, 1 where it is
+ *     not given; need: what an executor needs
  */
 export function planDocument(doc, layout, target, env = {}) {
   if (target?.kind !== "export") {
@@ -286,8 +294,9 @@ export function planDocument(doc, layout, target, env = {}) {
   const s1 = picture?.w > 0 && picture?.h > 0 ? { w: picture.w, h: picture.h } : null;
   const frames = s1 && makeFrames(photo.geometry, { s1 });
   const rule = env.rule ?? "plan";
+  const shrink = env.shrink ?? 1;
   const lattice = frames && (rule === "plan"
-    ? latticeOf(frames, layout, { rule, board, pxPerR: exportScaleOf(doc, layout, s1), overflow: !!photo.geometry.overflow })
+    ? latticeOf(frames, layout, { rule, board, pxPerR: exportScaleOf(doc, layout, s1), overflow: !!photo.geometry.overflow, shrink })
     : latticeOf(frames, layout, { rule, normalizedCrop, canvas }));
 
   const { onPhoto, order } = boardNodesOf(board, photo, layout);
@@ -307,6 +316,7 @@ export function planDocument(doc, layout, target, env = {}) {
     encode: { format: doc.encode?.format ?? null, quality: doc.encode?.quality ?? 92 },
     layout,
     exportScale: board.export?.scale ?? { mode: "native" },
+    shrink,
     need: {
       process: photo.process ?? PROCESS_VERSION,
       adjustments: adjust.map(({ kind, v }) => ({ kind, v })),

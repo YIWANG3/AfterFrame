@@ -6,8 +6,9 @@
 import { describe, expect, it } from "vitest";
 import { createGroup, createTextLayer, validateDoc } from "../../../../shared/editDocument.mjs";
 import { constrainCrop, d4Dims, geometryFromLegacy, makeFrames, rasterize } from "../../../../shared/editGeometry.mjs";
+import { isOffBoard } from "../doc/boardLayers";
 import { componentFromBuiltin } from "../doc/components";
-import { boardOf, featherOf, patchBoard, patchPhoto, photoOf, setBoardChildren } from "../doc/commands";
+import { boardOf, featherOf, mapAttached, patchBoard, patchPhoto, photoOf, setBoardChildren } from "../doc/commands";
 import { applyTemplate } from "../doc/frameCommands";
 import { resolveArtboard } from "../doc/layout";
 import { photoDoc } from "../doc/photoDoc";
@@ -40,11 +41,14 @@ const planOf = (entry, { transition = transitionOf(entry), doc = entry.doc, sour
 );
 
 /** Today's save (saveImage.js, the canvas path) of an entry, from what the editor gives it
- *  (saveArgs.js): the output's size, the photo's box on it, the depth's matrix. */
+ *  (saveArgs.js): the output's size, the photo's box on it, the depth's matrix. But for
+ *  what the user moved wholly off the artboard, which it drew and the plan does not (R2's
+ *  C6, question 8): its layers are those it drew of the rest. */
 function todays(entry, transition) {
   const layout = transition.layoutOf(entry.doc);
-  const layers = transition.layers(entry.doc);
-  const edit = legacySavedEdit({ state: transition.state(entry.doc), layers, depthFeather: featherOf(entry.doc), layout });
+  const all = transition.layers(entry.doc);
+  const edit = legacySavedEdit({ state: transition.state(entry.doc), layers: all, depthFeather: featherOf(entry.doc), layout });
+  const layers = all.filter(({ id }) => !edit.offBoard.includes(id));
   const { quarterTurns, flipX, flipY, freeAngle, normalizedCrop } = edit;
   const [fullW, fullH] = quarterTurns % 2 ? [entry.s1.h, entry.s1.w] : [entry.s1.w, entry.s1.h];
   const cut = contentRect(normalizedCrop, fullW, fullH);
@@ -105,7 +109,7 @@ describe("a document's render plan", () => {
     for (const doc of docs) {
       const transition = createTransition({ s1: photo.s1, blobs: history.blobs, env: () => env });
       const entry = { doc, s1: photo.s1, blobs: history.blobs, exif: null };
-      expect(drawOrder(planOf(entry, { transition }))).toEqual(transition.layers(doc).map(({ id }) => id));
+      expect(drawOrder(planOf(entry, { transition }))).toEqual(todays(entry, transition).layers.map(({ id }) => id));
     }
   });
 
@@ -140,6 +144,30 @@ describe("a document's render plan", () => {
     expect(imageOf(camera).k).toBe(1);
     const shownCamera = planOf(named("frame/camera-screen/3x2/screen"));
     expect(shownCamera.ops[0]).toMatchObject({ op: "camera", spec: { id: expect.any(String) } });
+  });
+
+  // R2's question 8: none of it is in the file. A template's element is the template's,
+  // wherever it is.
+  it("has nothing in it that the user moved wholly off the artboard", () => {
+    for (const name of ["layers/off-board", "layers/off-board-bare"]) {
+      const entry = named(name);
+      const transition = transitionOf(entry);
+      const [away] = transition.layers(entry.doc);
+      expect(isOffBoard(transition.layoutOf(entry.doc), away.id), name).toBe(true);
+      const plan = planOf(entry, { transition });
+      expect(drawOrder(plan), name).toEqual([]);
+      expect(plan.need.masks, name).toEqual([]);
+    }
+    // The same text on the artboard is drawn.
+    expect(drawOrder(planOf(named("layers/margin-text")))).toHaveLength(2);
+    // What is attached to the photo is the photo's wherever it is, also wholly past the
+    // artboard's edge (e2e 141): the layout has no box of it (boardTransition.layoutOf),
+    // and it is drawn, as today's save drew it.
+    const plain = named("layers/text-plain");
+    const [words] = photoOf(plain.doc).children;
+    const away = mapAttached(plain.doc, (child) => ({ ...child, anchor: { u: 1.9, v: 0.5 } }));
+    expect(isOffBoard(transitionOf(plain).layoutOf(away), words.id)).toBe(false);
+    expect(drawOrder(planOf(plain, { doc: away }))).toEqual([words.id]);
   });
 
   it("reads a smaller picture of the photo as a preview, which is no pixel-for-pixel copy", () => {
@@ -320,6 +348,24 @@ describe("the plan's whole pixels", () => {
       if (given.scale?.px) expect(given.scale.mode === "width" ? got.plan.size.w : Math.max(got.plan.size.w, got.plan.size.h)).toBe(given.scale.px);
     });
   }
+
+  // R2's question 4: drawn smaller than its scale says, where a canvas is not that large
+  // (saveDocument.js).
+  it("drawn smaller are an export of a factor of the scale, its edge in px not held", () => {
+    const sources = { [photoOf(caseOf({ s1: { w: 4032, h: 3024 } }).doc).source.sid]: { w: 4032, h: 3024, downsampled: false } };
+    const smaller = ({ doc, layout }, shrink) => planDocument(doc, layout, EXPORT, { sources, shrink });
+    const full = caseOf({ s1: { w: 4032, h: 3024 }, crop: FRAC, pad: u(0.0333) });
+    const half = caseOf({ s1: { w: 4032, h: 3024 }, crop: FRAC, pad: u(0.0333), scale: { mode: "factor", k: 0.5 } });
+    const shrunk = smaller(full, 0.5);
+    expect([shrunk.size, imageOf(shrunk).place, imageOf(shrunk).k]).toEqual([half.plan.size, imageOf(half.plan).place, imageOf(half.plan).k]);
+    expect([full.plan.shrink, shrunk.shrink]).toEqual([1, 0.5]);
+    expect(shrunk.exportScale).toEqual({ mode: "native" });
+    // 1600 wide, drawn at half: about 800, the same ratio.
+    const wide = caseOf({ s1: { w: 4032, h: 3024 }, crop: FRAC, pad: u(0.05), scale: { mode: "width", px: 1600 } });
+    const { size } = smaller(wide, 0.5);
+    expect(Math.abs(size.w - 800)).toBeLessThanOrEqual(1);
+    expect(Math.abs(size.w - (size.h * wide.plan.size.w) / wide.plan.size.h)).toBeLessThanOrEqual(1);
+  });
 
   it("keep a box out past the photo (an agent's) as it is: its size, not moved, not cut short", () => {
     const s1 = { w: 1200, h: 800 };

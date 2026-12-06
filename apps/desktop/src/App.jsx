@@ -70,6 +70,8 @@ import { invalidateAnnotations } from "./components/annotation/annotationStore";
 import { invalidateTags } from "./components/annotation/tagStore";
 import WindowTitleBar from "./components/WindowTitleBar";
 import { shouldIgnoreKey } from "./components/editor/keys";
+import { setCanvasAreaLimit } from "./components/editor/render/canvasLimit";
+import { failNextDecode } from "./components/editor/state/useEditorImage";
 import { keyOwner, keyPressesControl, setAppShortcuts, useLayer } from "./ui/layers";
 import { Z } from "./ui";
 import useDiskFolders from "./hooks/useDiskFolders";
@@ -383,6 +385,10 @@ export default function App() {
       getEditorOpen() { return !!editorItem; },
       refresh() { return workspaceRef.current.refreshAll(); },
       async setLocale(lng) { await i18n.changeLanguage(lng); await api.setLocale(lng); },
+      // Set before the editor opens, for its next load or save: the photo taken for one
+      // the full decode fails on, and the canvas's limit lowered (R2's question 4).
+      failNextDecode,
+      setCanvasAreaLimit,
     });
   }, [editorItem]);
   // The feature modules' library views: App holds each one's state for as
