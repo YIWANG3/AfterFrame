@@ -142,6 +142,17 @@ describe("offBoardIds", () => {
     }
   });
 
+  // The env's measure is one function for as long as the editor is open; a font that comes
+  // makes it answer otherwise, and the env another version, laid out anew.
+  it("is told again of the same document when it is laid out again", () => {
+    let wider = 1;
+    const widths = (text, font) => measure(text, font) * wider;
+    const edit = openBoard({ env: { measure: widths } }).attach(ownText({ text: "Mine", x: 1.9, y: 0.5 }));
+    expect(edit.board.offBoardOf(edit.doc)).toEqual(["mine"]);
+    wider = 400;
+    expect(edit.board.offBoardOf(edit.surroundings({}).doc)).toEqual([]);
+  });
+
   it("is not, of what is attached, without a measure of its words: that is drawn", () => {
     const edit = attachedAt(1.9);
     expect(offBoardIds(edit.doc, { ...ctxOf(edit), measure: undefined })).toEqual([]);
