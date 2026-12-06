@@ -106,6 +106,56 @@ show it (`aria-selected="true"`) before pressing a key. `tabindex="0"` is no
 sign on its own: with nothing selected the first row, the artboard, already
 has it.
 
+A few of the editor's test backdoors (`window.__afterframeTest`) exist for the
+specs that hold a save to what it must be (`158-save-document` and the frame
+specs):
+
+| Backdoor | What it does |
+| --- | --- |
+| `loadDocument(doc)` | Writes a whole document of the open photo as one step, once rendered: for what no other backdoor sets to the decimal (a crop, an angle, a turn or mirror, a ground, a template, in any mix). Its sources must be the open photo's (`getDocument()`'s) and it must be sound (`validateDoc`), or it throws and nothing changes. |
+| `loadRecipe(recipe)` | An `edit_asset` recipe made into a document the way the agent's save makes it (`src/agent/editRecipe.js`), then `loadDocument`: what the agent's save draws, in the editor. |
+| `failNextDecode()` | Set before the editor opens: the next photo loaded is taken for one the full decode fails on, once, so a spec reaches the smaller picture without a photo Chromium cannot decode. |
+| `setCanvasAreaLimit(n)` | The canvas area the next save goes by, once, in place of 16384 × 16384, so a spec need not make a photo of 268 million pixels to see Save As drawn smaller and Overwrite refused. |
+| `getFrameThumbsMade()` | How many sets of the Frame panel's thumbnails were made and shown: one more each time they are all drawn again. |
+
+`openEditor(path)` gives the frame layout no EXIF, so a template's texts and
+logo come out empty: a spec that checks them opens the photo by its catalog
+row (`getAssetDetail`), as 158 does. To compare saved files, use
+`e2e/helpers/pixels.js` (`readRaw`, `pixelAt`, `difference`, `bestOffset`,
+`meanOf`, `crop`, `markCentroid`, `columnAlpha`, `rowAlpha`): every file reads
+as RGBA, one with no alpha as opaque.
+
+The editor's save is held by a unit test, not only by e2e:
+`src/components/editor/render/saveDocument.parity.test.js` saves a fixed
+corpus of edits (`render/testing/saveCorpus.js`, about 380) on canvases that
+write down every call, both with `saveDocument` and with the frozen copy of
+the save before the render plan (`render/testing/legacySave.js`), and expects
+the same calls to 1e-6, except where a row of its `KNOWN` table names a
+difference a commit meant (each row has a witness document the difference
+must show on). The frozen side's calls are kept as hashes in
+`render/testing/saveCorpus.calls.json`, so a change to what the save draws
+with fails there too. `R2_PARITY_UPDATE=1` writes the hashes anew (only when
+the change was meant, and say so in the PR); `R2_PARITY_RUNS=n` adds n long
+random edits (one by default, as on CI), e.g. `R2_PARITY_RUNS=40 npx vitest
+run src/components/editor/render/saveDocument.parity.test.js` in
+`apps/desktop`.
+
+To click through the editor by hand without the dev server (port 5173 is
+`strictPort`, and a dev app may already be on it), build and start Electron on
+`dist/` with a throwaway user-data folder, as the e2e launcher does:
+
+```bash
+cd apps/desktop && npm run build
+AFTERFRAME_USER_DATA="$(mktemp -d)" AFTERFRAME_MCP_PORT=41799 \
+  AFTERFRAME_AGENT_HOME="$(mktemp -d)" npx electron .
+```
+
+A fresh user-data folder remembers no catalog, so it opens the repository's
+scratch catalog (`data/ui-import-scratch.afcatalog`), never the one your own
+app last had; `MEDIA_WORKSPACE_CATALOG=<path>` opens another (a copy of
+`e2e/fixtures/test-catalog.afcatalog`, say). The MCP port and the agent home
+keep it off a running app's server and off your agent configs.
+
 At `AFTERFRAME_E2E_WINDOW=1024x684` a few specs CI skips cannot pass locally:
 `17-watched-dirs` counts the cards of the virtualised gallery, which draws
 fewer of them in that window, and `23-map` and `60-map-cluster-covers` click
