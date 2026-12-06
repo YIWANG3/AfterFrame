@@ -253,24 +253,32 @@ export default function useImportPipeline(bridgeRef, lastFinishedJob) {
   // job ended: on a drive, hours of an empty library while the dock counted
   // thousands of indexed files (#130). A light refresh every few seconds,
   // keeping the scroll position; skipped while the window is hidden or the
-  // previous one is still loading.
+  // previous one is still loading. The counts are asked first, and the grid
+  // only when they say something came in since the last time: an import
+  // spends long stretches bringing in nothing (files it already has, its
+  // later phases), and the grid answer grows with how far the grid is
+  // scrolled (docs/review/2026-12-05-前后台资源争用梳理.md, B6).
   const liveImportRefreshRef = useRef(false);
+  const liveImportCountRef = useRef(null);
   const refreshDuringImport = useEffectEvent(async () => {
     if (liveImportRefreshRef.current || document.hidden) return;
     liveImportRefreshRef.current = true;
     const bridge = bridgeRef.current;
     try {
       await fileArrivals();
-      await Promise.all([
-        bridge.refreshBrowse(),
-        api.getSummary().then(bridge.setSummary).catch(() => {}),
-      ]);
+      const summary = await Promise.resolve(api.getSummary()).catch(() => null);
+      if (summary) bridge.setSummary(summary);
+      const count = summary?.browse_assets ?? null;
+      if (count !== null && count === liveImportCountRef.current) return;
+      liveImportCountRef.current = count;
+      await bridge.refreshBrowse();
     } finally {
       liveImportRefreshRef.current = false;
     }
   });
   useEffect(() => {
     if (!importTask?.running) return undefined;
+    liveImportCountRef.current = null;
     const timer = setInterval(() => void refreshDuringImport(), LIVE_IMPORT_REFRESH_MS);
     return () => clearInterval(timer);
   }, [importTask?.running, importTask?.jobId]);
