@@ -9,6 +9,7 @@ import useRawEditSource from "../hooks/useRawEditSource";
 import { Panel as AiRepaintPanel } from "../../features/repaint/renderer/index.js";
 import BeforeAfterCompare from "./editor/BeforeAfterCompare";
 import TextPanel from "./editor/TextPanel";
+import ArtboardInspector from "./editor/inspect/ArtboardInspector";
 import TextCanvas from "./editor/TextCanvas";
 import { useFrameTool } from "./editor/state/useFrameTool";
 import { useFramePlacement } from "./editor/state/useFramePlacement";
@@ -24,7 +25,7 @@ import { mockupHidesPhoto, mockupRotation } from "./editor/render/mockupLayout";
 import { isUserTemplate } from "./editor/frameUserTemplates";
 import { boardOf, photoOf } from "./editor/doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./editor/doc/components";
-import { applyTemplate as withTemplate, frameOf, photoBgPatch, placedOf, setMockup as withMockup } from "./editor/doc/frameCommands";
+import { applyTemplate as withTemplate, componentOf, frameOf, photoBgPatch, placedOf, setMockup as withMockup } from "./editor/doc/frameCommands";
 import {
   deletable, deleteNodes, kindOf, orderSiblings, renameNode, setLocked, setShown, stepSiblings, toggleLocked, toggleShown,
 } from "./editor/doc/layerCommands";
@@ -1628,45 +1629,30 @@ export default function EditorOverlay({
                   canDone={loadState === "ready"}
                 />
               </div>
-            ) : layerTool ? (
+            ) : tool === "frame" ? (
               <div data-editor-panel={panel}>
-                <TextPanel
+                <ArtboardInspector
                   layers={displayLayers}
                   selectedIds={selectedIds}
-                  onPatch={commitPatch}
                   onPatchCoalesced={coalescePatch}
-                  onAddText={addText}
-                  onAdd={addShownLayers}
-                  onSelectionChange={setSelectedIds}
-                  onReset={tool === "frame" ? clearFramePreset : resetText}
+                  isAttached={(id) => attachedIds.has(id)}
+                  hasSceneDepth={!!depthField}
+                  styleBasis={styleBasisOf(edit.transition.sizeBasis(edit.doc), transformedPreview, normalizedCrop, layoutPad)}
+                  onReset={clearFramePreset}
                   onUndo={handleUndo}
                   onRedo={handleRedo}
                   canUndo={historyIndex > 0}
                   canRedo={historyIndex >= 0 && historyIndex < history.length - 1}
-                  hasSceneDepth={!!depthField}
-                  isAttached={(id) => attachedIds.has(id)}
-                  depthGenerating={depthGenerating}
-                  depthError={depthError}
-                  onComputeDepth={rendition ? handleComputeDepth : null}
-                  onClearDepth={handleClearDepth}
-                  depthFeather={depthFeather}
-                  onDepthFeatherChange={setDepthFeather}
-                  onDepthFeatherCommit={flushLayerCommit}
-                  depthMapVisible={depthMapVisible}
-                  onToggleDepthMap={setDepthMapVisible}
-                  depthModel={depthModel}
-                  onPickDepthModel={handlePickDepthModel}
-                  onResetDepthModel={handleResetDepthModel}
                   framePresets={frameTool.templates}
                   frameThumbs={frameTool.thumbs}
                   frameCellAspect={frameTool.cellAspect}
+                  currentTemplate={componentOf(edit.doc)?.id ?? null}
                   onApplyPreset={applyFramePreset}
                   onClearPreset={clearFramePreset}
                   onSaveTemplate={saveFrameTemplate}
                   onRenameTemplate={(id, name) => frameTool.renameTemplate(id, name)}
                   onDuplicateTemplate={(id, name) => frameTool.duplicateTemplate(id, name)}
                   onDeleteTemplate={(id) => frameTool.deleteTemplate(id)}
-                  mode={tool}
                   onAddFrameInfo={(key, tokenSource) => addFrameText({
                     text: frameTool.resolveSource(tokenSource), tokenSource, secondary: key === "lens_model" || key === "exif",
                   })}
@@ -1708,6 +1694,37 @@ export default function EditorOverlay({
                     : 0}
                   onCanvasMockup={changeMockup}
                   mockupMissing={frameTool.mockupMissing}
+                />
+              </div>
+            ) : tool === "text" ? (
+              <div data-editor-panel={panel}>
+                <TextPanel
+                  layers={displayLayers}
+                  selectedIds={selectedIds}
+                  onPatch={commitPatch}
+                  onPatchCoalesced={coalescePatch}
+                  onAddText={addText}
+                  onAdd={addShownLayers}
+                  onSelectionChange={setSelectedIds}
+                  onReset={resetText}
+                  onUndo={handleUndo}
+                  onRedo={handleRedo}
+                  canUndo={historyIndex > 0}
+                  canRedo={historyIndex >= 0 && historyIndex < history.length - 1}
+                  hasSceneDepth={!!depthField}
+                  isAttached={(id) => attachedIds.has(id)}
+                  depthGenerating={depthGenerating}
+                  depthError={depthError}
+                  onComputeDepth={rendition ? handleComputeDepth : null}
+                  onClearDepth={handleClearDepth}
+                  depthFeather={depthFeather}
+                  onDepthFeatherChange={setDepthFeather}
+                  onDepthFeatherCommit={flushLayerCommit}
+                  depthMapVisible={depthMapVisible}
+                  onToggleDepthMap={setDepthMapVisible}
+                  depthModel={depthModel}
+                  onPickDepthModel={handlePickDepthModel}
+                  onResetDepthModel={handleResetDepthModel}
                   styleBasis={styleBasisOf(edit.transition.sizeBasis(edit.doc), transformedPreview, normalizedCrop, layoutPad)}
                 />
               </div>

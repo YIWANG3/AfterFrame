@@ -212,6 +212,7 @@
     "rename": "Rename",
     "duplicate": "Duplicate",
     "delete": "Delete",
+    "more": "More",
     "copyName": "{{name}} copy",
     "deleteTitle": "Delete template “{{name}}”?",
     "deleteMessage": "Photos already framed with it stay as they are.",
@@ -316,7 +317,7 @@
   },
   "frame": {
     "templates": "Templates",
-    "canvas": "Canvas",
+    "canvas": "Artboard",
     "add": "Add to the frame",
     "info": "Photo info",
     "freeText": "Text",

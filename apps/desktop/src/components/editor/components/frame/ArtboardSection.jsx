@@ -1,28 +1,19 @@
-// Border/frame controls, shown inside the Text tool (no separate frame tool).
-//  1. Frame presets — a compact strip (scroll horizontally; the chevron expands
-//     to a full grid). Click one to drop its text + logo layers + margins.
-//     The user's own templates come first, named, with rename / duplicate /
-//     delete on hover; "Save as template" keeps the current look as one.
-//  2. Manual border — four compact scrub-inputs (top/bottom/left/right; drag on
-//     the box or click to type) with a Sketch-style link toggle: linked (default)
-//     moves all four together; unlinked lets each edge move on its own. Plus a
-//     background color. Margins are fractions of the photo's short edge. Scrub
-//     drags are live; onPadCommit records one history entry on release/blur.
+// The Frame panel's artboard: its ratio (null: the photo's), the margins around the photo
+// (four scrub inputs with a link: linked moves all four together, an asymmetric margin
+// unlinks them), the background (a colour, a gradient, or made from the photo: its colours
+// or a blur of it) and the photo's corners and shadow. Margins are fractions of the
+// photo's short edge; a scrub or slider drag is live, and one step when it is let go of.
 
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { BookmarkPlus, ChevronDown, Copy, Link2, Link2Off, PanelTop, PanelBottom, PanelLeft, PanelRight, Pencil, Trash2 } from "lucide-react";
-import { NumberInput, SliderRow } from "../../../ui";
-import ColorPickerPopover from "../../collage/ColorPickerPopover";
-import { COLOR_SWATCHES } from "../textState";
-import { bgToCss, gradientToCss } from "../render/canvasHelpers";
-import { DEFAULT_BG_BLUR, bgUsesPhoto, paletteGradient } from "../render/frameBackdrop";
-import { CANVAS_ASPECTS } from "../imageMath";
-import { SegGroup } from "../text/controls";
-import { isUserTemplate } from "../frameUserTemplates";
-import { builtinTemplateName } from "../layers/layerLabels";
-import InlineEdit from "../../InlineEdit";
-import { confirm } from "../../confirm";
+import { Link2, Link2Off, PanelTop, PanelBottom, PanelLeft, PanelRight } from "lucide-react";
+import { NumberInput, SliderRow } from "../../../../ui";
+import ColorPickerPopover from "../../../collage/ColorPickerPopover";
+import { COLOR_SWATCHES } from "../../textState";
+import { bgToCss, gradientToCss } from "../../render/canvasHelpers";
+import { DEFAULT_BG_BLUR, bgUsesPhoto, paletteGradient } from "../../render/frameBackdrop";
+import { CANVAS_ASPECTS } from "../../imageMath";
+import { SegGroup } from "../../text/controls";
 
 const EDGE_KEYS = ["top", "bottom", "left", "right"];
 const EDGE_ICON = { top: PanelTop, bottom: PanelBottom, left: PanelLeft, right: PanelRight };
@@ -31,17 +22,11 @@ const DEFAULT_GRAD = { from: "#ffffff", to: "#000000", fromOpacity: 1, toOpacity
 // Backgrounds made from the photo itself, in the order the row shows them.
 const PHOTO_BGS = ["palette", "blur"];
 
-export default function BorderControls({
-  templates = [], thumbs, cellAspect, onApplyPreset, onClearPreset, pad, onPad, onPadCommit, bg, onBg,
-  aspect = null, onAspect, photo = null, onPhoto, onPhotoCommit, palette = null, paletteNow,
-  onSaveTemplate, onRenameTemplate, onDuplicateTemplate, onDeleteTemplate, part = "templates",
+export default function ArtboardSection({
+  pad, onPad, onPadCommit, bg, onBg, aspect = null, onAspect, photo = null, onPhoto, onPhotoCommit, palette = null, paletteNow,
 }) {
   const { t } = useTranslation("editor");
-  // A name being typed: { id: null } saves the current look as a new template,
-  // { id } renames that one.
-  const [naming, setNaming] = useState(null);
   const [linked, setLinked] = useState(true);
-  const [expanded, setExpanded] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const swatchRef = useRef(null);
   const p = pad || { top: 0, right: 0, bottom: 0, left: 0 };
@@ -58,114 +43,6 @@ export default function BorderControls({
   const swatchBg = bgToCss(photoBg ? { color: bgColor } : (bg || { color: bgColor }));
   const photoStyle = { radius: 0, shadow: 0, ...(photo || {}) };
   const setPhoto = (patch) => onPhoto?.({ ...photoStyle, ...patch });
-
-  const Thumb = (tpl) => {
-    const thumb = thumbs?.get?.(tpl.id);
-    const mine = isUserTemplate(tpl);
-    const action = (Icon, label, run) => (
-      <button
-        type="button" title={label} aria-label={label}
-        onClick={run}
-        className="flex h-4 w-4 items-center justify-center rounded bg-chrome/90 text-muted2 hover:text-text"
-      >
-        <Icon className="h-2.5 w-2.5" />
-      </button>
-    );
-    return (
-      <div key={tpl.id} className="group relative" data-frame-template={tpl.id}>
-        <button
-          type="button" title={mine ? tpl.name : builtinTemplateName(tpl, t)}
-          onClick={() => onApplyPreset?.(tpl)}
-          style={{ aspectRatio: String(cellAspect || 0.8) }}
-          // The picture fills the cell's box and is contained in it: a tall
-          // template (9:16, a camera held upright) shows whole, not cut.
-          className="relative block w-full shrink-0 overflow-hidden transition hover:bg-hover"
-        >
-          {thumb
-            ? <img src={thumb} alt="" className="absolute inset-0 h-full w-full object-contain p-1" />
-            : <div className="absolute inset-0 m-auto h-3.5 w-3.5 animate-pulse rounded-full bg-hover" />}
-        </button>
-        {mine && <div className="truncate px-0.5 text-center text-[9.5px] text-muted2">{tpl.name}</div>}
-        {mine && (
-          <div className="absolute right-0.5 top-0.5 hidden gap-0.5 group-hover:flex">
-            {action(Pencil, t("border.rename"), () => setNaming({ id: tpl.id, name: tpl.name }))}
-            {action(Copy, t("border.duplicate"), () => onDuplicateTemplate?.(tpl.id, t("border.copyName", { name: tpl.name })))}
-            {action(Trash2, t("border.delete"), async () => {
-              const ok = await confirm({
-                title: t("border.deleteTitle", { name: tpl.name }), message: t("border.deleteMessage"),
-                confirmLabel: t("border.delete"), cancelLabel: t("actions.cancel", { ns: "common" }), danger: true,
-              });
-              if (ok) onDeleteTemplate?.(tpl.id);
-            })}
-          </div>
-        )}
-      </div>
-    );
-  };
-
-  // The Frame panel shows the two parts in their own sections.
-  if (part === "templates") return (
-      <div data-frame-templates="true">
-        <div className="mb-1.5 flex items-center justify-between text-[10px] text-muted2">
-          <span>{t("border.presets")}</span>
-          <div className="flex items-center gap-1">
-            {onSaveTemplate && (
-              <button
-                type="button"
-                data-save-frame-template="true"
-                title={t("border.saveTemplateHint")}
-                onClick={() => setNaming({ id: null, name: "" })}
-                className="flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] text-muted2 hover:bg-hover hover:text-text"
-              >
-                <BookmarkPlus className="h-3 w-3" />
-                {t("border.saveTemplate")}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => onClearPreset?.()}
-              className="rounded px-1.5 py-0.5 text-[10px] text-muted2 hover:bg-hover hover:text-text"
-            >
-              {t("border.clear")}
-            </button>
-            <button
-              type="button"
-              title={expanded ? t("border.collapse") : t("border.expand")}
-              onClick={() => setExpanded((v) => !v)}
-              className="flex h-5 w-5 items-center justify-center rounded hover:bg-hover hover:text-text"
-            >
-              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${expanded ? "rotate-180" : ""}`} />
-            </button>
-          </div>
-        </div>
-        {naming && (
-          <div className="mb-1.5 rounded-md border border-border/70 bg-app text-[11px]" data-frame-template-name="true">
-            <InlineEdit
-              initial={naming.name}
-              onConfirm={async (name) => {
-                const target = naming;
-                setNaming(null);
-                if (target.id) await onRenameTemplate?.(target.id, name);
-                else await onSaveTemplate?.(name);
-              }}
-              onCancel={() => setNaming(null)}
-            />
-          </div>
-        )}
-        {expanded ? (
-          <div className="grid grid-cols-3 gap-1.5">
-            {templates.map(Thumb)}
-          </div>
-        ) : (
-          // Compact strip: scroll horizontally; scrollbar hidden (drag/wheel to scroll).
-          <div className="flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {templates.map((tpl) => (
-              <div key={tpl.id} className="w-[30%] shrink-0">{Thumb(tpl)}</div>
-            ))}
-          </div>
-        )}
-      </div>
-  );
 
   return (
     <div className="flex flex-col gap-3.5" data-frame-canvas="true">

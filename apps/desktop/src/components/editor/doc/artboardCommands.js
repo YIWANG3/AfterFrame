@@ -59,7 +59,7 @@ export function rotateArtboard(doc, layout) {
 }
 
 /**
- * Which of the ratio cells (BorderControls: "photo", the photo's own, and CANVAS_ASPECTS)
+ * Which of the ratio cells (ArtboardSection: "photo", the photo's own, and CANVAS_ASPECTS)
  * the artboard's ratio is, and whether it is that one the other way: { cell, inverted }.
  * A preset turned is called by its preset ("5:4" is 4:5's); a ratio in numbers by what it
  * comes to, the photo's own first, as rotateArtboard makes them. One of no cell (an agent's,

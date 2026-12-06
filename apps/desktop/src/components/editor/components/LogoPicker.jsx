@@ -1,8 +1,9 @@
 // Which logo a camera brand (or one model) uses: its own (the first cell:
 // the built-in marks, "follow the brand" for a model, or none), or one of
 // this brand's camera logos; the last cell uploads a new one for the brand,
-// which is picked at once. Hover a logo to delete it. In the Frame tool's
-// camera logo rows (a popover) and Settings › Watermark.
+// which is picked at once. Each logo has a small delete button on its corner,
+// always shown. In the Frame tool's camera logo rows (a popover) and
+// Settings › Watermark.
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -122,7 +123,7 @@ export default function LogoPicker({ title, selectedId, defaultMarks = [], defau
           {(rankOf
             ? (logos || []).filter((logo) => rankOf(logo) !== Infinity).sort((a, b) => rankOf(a) - rankOf(b))
             : logos || []).map((logo) => (
-            <div key={logo.id} className="group relative">
+            <div key={logo.id} className="relative">
               <button
                 type="button"
                 data-pick-logo={logo.id}
@@ -138,7 +139,7 @@ export default function LogoPicker({ title, selectedId, defaultMarks = [], defau
                 type="button" title={t("border.delete")} aria-label={t("border.delete")}
                 data-delete-logo={logo.id}
                 onClick={() => remove(logo)}
-                className="absolute right-0.5 top-0.5 hidden h-4 w-4 items-center justify-center rounded bg-chrome/90 text-muted2 hover:text-text group-hover:flex"
+                className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded bg-chrome/90 text-muted2 hover:text-text"
               >
                 <Trash2 className="h-2.5 w-2.5" />
               </button>

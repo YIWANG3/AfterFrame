@@ -212,6 +212,7 @@
     "rename": "改名",
     "duplicate": "复制",
     "delete": "删除",
+    "more": "更多",
     "copyName": "{{name}} 副本",
     "deleteTitle": "删除模板「{{name}}」？",
     "deleteMessage": "已经用它加过边框的照片不受影响。",
@@ -316,7 +317,7 @@
   },
   "frame": {
     "templates": "模板",
-    "canvas": "画布",
+    "canvas": "画板",
     "add": "加到边框里",
     "info": "照片信息",
     "freeText": "文字",
