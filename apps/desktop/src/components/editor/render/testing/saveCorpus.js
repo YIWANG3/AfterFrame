@@ -46,7 +46,7 @@ const PAD0 = { top: 0, right: 0, bottom: 0, left: 0 };
  *   source: how the photo is read: "file" (what the editor loaded), "downsampled" (a
  *     smaller picture of it, the file whole), "changed" (another program wrote the file
  *     since), "web" (no main process), "sharp-fails" (the main process cannot read it)
- *   format: of the file saved, "png" or "jpg"
+ *   format: of the file saved, "png", "jpg" or "webp"
  *   overwrite: null, or { restore } (every edit undone: the photo as it was)
  *   depth: the photo has a depth field
  *   throws: the error the save ends in, where it ends in one
@@ -237,6 +237,8 @@ export function layerGroups() {
   return {
     photo: () => [
       on("text-plain", [TEXTS.plain()]),
+      // Encoded by the main process on the desktop (render/encodeOutput.js).
+      on("text-webp", [TEXTS.plain()], {}, { format: "webp" }),
       on("text-styled", [TEXTS.styled()]),
       on("text-gradient", [TEXTS.gradient()]),
       on("sticker", [sticker("cat")]),

@@ -287,6 +287,47 @@ test("save-image asks for quality 92, never sharp's default 80", async () => {
   assert.deepEqual([target, [...buffer], source, options], ["/tmp/out/collage.jpg", [1, 2, 3], "/photos/a.jpg", { quality: 92 }]);
 });
 
+// The quality a save asks for gets through the channel (shared/ipcChannels.mjs forwards
+// four arguments) and the registered handler to the file: a WebP the page handed over as
+// a PNG is encoded once, at it (R2 C5).
+test("save-image writes a WebP at the quality asked for, 92 where none is, and refuses one that is no quality", async () => {
+  const { createImageMetadataWriter } = require("../imageMetadata");
+  const { writeImageWithSourceMetadata } = createImageMetadataWriter({ readSourceMetadata: async () => null });
+  const handlers = new Map();
+  register({
+    ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
+    dialog: {},
+    rootDir: os.tmpdir(),
+    writeImageWithSourceMetadata,
+    media: { addAllowedMediaDir: () => {} },
+  });
+  const saveImage = handlers.get("workspace:save-image");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "af-save-image-"));
+  try {
+    const raw = { width: 48, height: 32, channels: 3 };
+    const pixels = Buffer.from(Array.from({ length: 48 * 32 * 3 }, (_, i) => (i * 7919) % 251));
+    const png = await sharp(pixels, { raw }).png().toBuffer();
+    const decoded = async (input) => (await sharp(input).raw().toBuffer({ resolveWithObject: true })).data;
+    const written = {};
+    for (const [name, options] of [["q40", { quality: 40 }], ["q92", { quality: 92 }], ["none", undefined]]) {
+      const target = path.join(dir, `${name}.webp`);
+      await saveImage({}, target, png.buffer.slice(png.byteOffset, png.byteOffset + png.length), null, options);
+      assert.equal((await sharp(target).metadata()).format, "webp");
+      written[name] = await decoded(target);
+    }
+    assert.ok(written.q40.equals(await decoded(await sharp(png).webp({ quality: 40 }).toBuffer())), "not one WebP pass at 40");
+    assert.ok(written.q92.equals(await decoded(await sharp(png).webp({ quality: 92 }).toBuffer())), "not one WebP pass at 92");
+    assert.ok(!written.q40.equals(written.q92));
+    assert.ok(written.none.equals(written.q92), "no quality is not 92");
+    for (const quality of [0, 101, 92.5, "92"]) {
+      await assert.rejects(saveImage({}, path.join(dir, "bad.webp"), png, null, { quality }), /quality must be a whole number from 1 to 100/);
+    }
+    assert.equal(fs.existsSync(path.join(dir, "bad.webp")), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // A free angle: sharp turns the photo into its bounding box and the crop is
 // cut from that box. metadata() on the rotating pipeline reports the size
 // BEFORE the turn, so the box has to be computed, rounded like libvips.

@@ -23,13 +23,16 @@ import { canvasToBlob, encodeQuality } from "./canvasHelpers";
 // save goes straight to the main-thread encode.
 let workerUnavailable = false;
 // How many canvases were encoded, and how the last one was: "worker" or
-// "main" (the e2e reads it).
+// "main", and as what ("jpeg", "png", "webp"). The e2e reads it.
 let encodes = 0;
 let lastPath = null;
+let lastFormat = null;
 
 export function lastEncode() {
-  return { count: encodes, path: lastPath };
+  return { count: encodes, path: lastPath, format: lastFormat };
 }
+
+const formatOf = (mimeType) => mimeType.replace(/^image\//, "");
 
 // Far longer than an encode takes (a 45 MP JPEG is about a second).
 export const ENCODE_DEADLINE_MS = 15_000;
@@ -106,6 +109,7 @@ export async function encodeCanvas(canvas, mimeType, quality = encodeQuality(mim
       const buffer = await encodeInWorker(bitmap, mimeType, quality);
       encodes += 1;
       lastPath = "worker";
+      lastFormat = formatOf(mimeType);
       return buffer;
     } catch (error) {
       console.warn("[encodeCanvas] encoding on the main thread instead:", error?.message || error);
@@ -114,5 +118,6 @@ export async function encodeCanvas(canvas, mimeType, quality = encodeQuality(mim
   const blob = await canvasToBlob(canvas, mimeType, quality);
   encodes += 1;
   lastPath = "main";
+  lastFormat = formatOf(mimeType);
   return blob.arrayBuffer();
 }

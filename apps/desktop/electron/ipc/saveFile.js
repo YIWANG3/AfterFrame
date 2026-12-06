@@ -40,6 +40,16 @@ function latticeOfFile({ quarterTurns, freeAngle, flipX, flipY, crop }, s1, expe
   return lattice;
 }
 
+// The quality a save asks a lossy file to be encoded at: 1 to 100, 92 where it
+// asks for none, as every save has been.
+function qualityOf(options) {
+  const quality = options?.quality ?? 92;
+  if (!Number.isInteger(quality) || quality < 1 || quality > 100) {
+    throw new Error(`quality must be a whole number from 1 to 100, not ${JSON.stringify(options?.quality)}`);
+  }
+  return quality;
+}
+
 // dialogs: ipc/dialogs.js createDialogs() — the open / save helpers that
 // make a dialog modal to the asking window where the platform wants that.
 // t: returns a translator for the app's language (../i18n). A caller names
@@ -78,16 +88,18 @@ function register({
     return result.filePaths[0];
   });
 
-  ipcMain.handle("workspace:save-image", async (_event, targetPath, arrayBuffer, sourceMetadataPath) => {
+  ipcMain.handle("workspace:save-image", async (_event, targetPath, arrayBuffer, sourceMetadataPath, options) => {
     if (!targetPath) throw new Error("Missing target path");
+    const quality = qualityOf(options);
     addAllowedMediaDir?.(path.dirname(targetPath));
     const output = Buffer.from(arrayBuffer);
-    // The editor's canvas save sends a 0.92 JPEG for a JPEG target: that is
-    // written as it is, the metadata spliced in. Anything else is encoded to
-    // the target's format at this quality (sharp's default would be 80).
-    // Collages send a lossless PNG, so this is their only lossy pass, and a
-    // .png target stays lossless.
-    return await writeImageWithSourceMetadata(targetPath, output, sourceMetadataPath, { quality: 92 });
+    // The editor's canvas save sends a JPEG for a JPEG target: that is written
+    // as it is, the metadata spliced in. Anything else is encoded to the
+    // target's format at the quality asked for, 92 where none is (sharp's
+    // default would be 80). The editor sends a lossless PNG for a WebP, and
+    // collages always do, so this is their only lossy pass; a .png target
+    // stays lossless.
+    return await writeImageWithSourceMetadata(targetPath, output, sourceMetadataPath, { quality });
   });
 
   // Orientation + user transforms + crop, as one sharp pipeline positioned at

@@ -29,7 +29,7 @@ vi.mock("../../../api", () => ({
       io.log.push(["api", "processAndSave", args]);
       if (io.entry.source === "sharp-fails") throw new Error("unsupported image format");
     },
-    saveImage: async (savePath, bytes, sourcePath) => { io.log.push(["api", "saveImage", savePath, bytes, sourcePath]); },
+    saveImage: async (...args) => { io.log.push(["api", "saveImage", ...args]); },
     quickRegister: async (...args) => {
       io.log.push(["api", "quickRegister", ...args]);
       return { asset_id: "saved" };
@@ -243,17 +243,40 @@ function encodedSize({ log }) {
  * { kind, text, … }, for KNOWN's rows to explain one by one. Where both make the same calls
  * of the same canvases with the same words, a number of a call ("number") or a canvas's
  * size ("size") is a delta of its own, `d` the document's less the frozen one's; the main
- * process given the plan's whole pixels besides ("lattice"); anything else ("other") no
- * row explains.
+ * process given the plan's whole pixels besides ("lattice"), or the quality it is to encode
+ * at ("quality"); a WebP handed to it as a PNG ("webp"); anything else ("other") no row
+ * explains.
  */
 function deltasOf(planned, frozen) {
   const deltas = [];
   const other = (text) => deltas.push({ kind: "other", text });
+  // The encodes (qualities' indices) that are a PNG for the frozen save's WebP.
+  const asPng = new Set();
   if (planned.log.length !== frozen.log.length) other(`${planned.log.length} calls for ${frozen.log.length}`);
   else {
-    for (const [i, call] of planned.log.entries()) {
+    let encodes = 0;
+    for (let [i, call] of planned.log.entries()) {
       const was = frozen.log[i];
       const text = `call ${i}: ${JSON.stringify(call)} for ${JSON.stringify(was)}`;
+      if (call[0] === "encode" && was[0] === "encode") {
+        encodes += 1;
+        if (call[1] === was[1] && call[2] === "image/png" && was[2] === "image/webp") {
+          asPng.add(encodes - 1);
+          deltas.push({ kind: "webp", text });
+          continue;
+        }
+      }
+      // The quality the main process encodes at, which the save before gave none of.
+      if (call[0] === "api" && call[1] === "saveImage" && was[1] === "saveImage" && call.length === was.length + 1) {
+        if (differences(call.slice(0, -1), was, { eps: 1e-6 }).length) other(text);
+        else deltas.push({ kind: "quality", quality: call.at(-1)?.quality, text });
+        continue;
+      }
+      if (call[0] === "api" && call[1] === "overwriteOriginal" && call[3]?.quality !== undefined && was[3]?.quality === undefined) {
+        const { quality, ...edit } = call[3];
+        deltas.push({ kind: "quality", quality, text });
+        call = [...call.slice(0, 3), edit];
+      }
       if (call[0] !== was[0] || call[1] !== was[1] || call.length !== was.length) {
         other(text);
         continue;
@@ -275,7 +298,9 @@ function deltasOf(planned, frozen) {
       }
     }
   }
-  for (const text of differences(planned.qualities, frozen.qualities, { at: "quality" })) other(text);
+  // A PNG has no quality.
+  const qualities = (run, png) => run.qualities.map((quality, i) => (asPng.has(i) ? (png ? quality : undefined) : quality));
+  for (const text of differences(qualities(planned, true), qualities(frozen, false), { at: "quality" })) other(text);
   if (planned.error !== frozen.error) other(`error: ${planned.error} for ${frozen.error}`);
   if (frozen.saved) {
     const { route, width, height, ...saved } = planned.saved ?? {};
@@ -317,6 +342,8 @@ function featuresOf(entry, transition) {
   const angle = makeFrames(image.geometry, { s1: entry.s1 }).angle !== 0;
   return {
     s1: entry.s1,
+    format: entry.format,
+    web: entry.source === "web",
     downsampled,
     angle,
     camera: plan.ops.some(({ op }) => op === "camera"),
@@ -391,6 +418,18 @@ const KNOWN = [
       ? (!delta.saved || exactRatio(delta.saved, ratio)) && within(delta, grown)
       : delta.kind === "number" && within(delta, grown + 1)),
     why: "A ratio's canvas is exactly the ratio, of the photo's whole pixels: the side it pads a few pixels from the save before (10 for a panorama at 9:16), the ground filled as much bigger or smaller, the photo moved by about half that.",
+  },
+  {
+    id: "K-quality", commit: "C5", witness: "layers/text-plain",
+    applies: () => true,
+    explains: (delta) => delta.kind === "quality" && delta.quality === 92,
+    why: "The main process is told the quality it encodes a canvas's save at (saveImage's fourth argument, Overwrite's edit): the document's, 92, what it encoded at before.",
+  },
+  {
+    id: "K-webp", commit: "C5", witness: "layers/text-webp",
+    applies: ({ format, web }) => format === "webp" && !web,
+    explains: (delta) => delta.kind === "webp",
+    why: "A WebP is handed to the desktop's main process as a PNG, which it encodes once: not the page's WebP encoded again.",
   },
 ];
 

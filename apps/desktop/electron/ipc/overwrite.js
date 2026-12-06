@@ -6,7 +6,7 @@
 const fs = require("node:fs");
 const { replaceFile } = require("../atomicReplace");
 
-// What every save encodes at (./saveFile.js).
+// What a save encodes at where it asks for no quality (./saveFile.js).
 const QUALITY = 92;
 
 // The catalog can be busy for a while (an import writes to it). Asked again
@@ -75,15 +75,16 @@ function register({
   ipcMain.handle("workspace:release-original", (_event, id) => heldOriginals.release(id));
 
   // Pixels and metadata come from the copy, the format from the file being replaced.
-  async function render(held, { bytes, transform, original } = {}) {
+  // `quality`: what a lossy file is encoded at.
+  async function render(held, { bytes, transform, original, quality = QUALITY } = {}) {
     if (original) return fs.promises.readFile(held.copy);
     if (bytes) {
-      return encodeImageWithSourceMetadata(held.target, Buffer.from(bytes), held.copy, { quality: QUALITY });
+      return encodeImageWithSourceMetadata(held.target, Buffer.from(bytes), held.copy, { quality });
     }
     if (!transform) throw new Error("Nothing to write");
     const { quarterTurns, freeAngle, flipX, flipY, crop, lattice } = transform;
     const pipeline = await services.saveFile.encodeRegion(
-      { sourcePath: held.copy, quarterTurns, freeAngle, flipX, flipY, crop, lattice, quality: QUALITY, keepSource: true },
+      { sourcePath: held.copy, quarterTurns, freeAngle, flipX, flipY, crop, lattice, quality, keepSource: true },
       held.format,
     );
     return pipeline.toBuffer();
@@ -108,9 +109,11 @@ function register({
     }
   }
 
-  // edit: { bytes }, what the canvas rendered; { transform }, what the fast path
-  // renders ({ quarterTurns, freeAngle, flipX, flipY, crop }); or { original:
-  // true }, the file as it was opened, byte for byte.
+  // edit: { bytes }, what the canvas rendered (a PNG for a WebP: it is encoded
+  // here); { transform }, what the fast path renders ({ quarterTurns, freeAngle,
+  // flipX, flipY, crop, lattice }); either with the `quality` a lossy file is
+  // encoded at, 92 where none is given; or { original: true }, the file as it
+  // was opened, byte for byte.
   // → { path, catalog }: `catalog` null when it still has the photo as it was.
   ipcMain.handle("workspace:overwrite-original", (_event, id, edit) => orRefused(async () => {
     const { held, takenIn } = await heldOriginals.inTurn(id, async (hold) => {

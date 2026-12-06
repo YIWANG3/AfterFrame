@@ -129,7 +129,7 @@ describe("a document that is the photo turned and cut", () => {
 
   it("over the photo is cut by the main process, which does not fall back to a canvas", async () => {
     expect(await saveDocument(bare.doc, envOf(bare), OVER)).toMatchObject({ assetId: "photo", catalog: { asset_id: "photo" }, route: "sharp" });
-    expect(api.overwriteOriginal.mock.calls).toEqual([["1", { transform: { quarterTurns: 0, freeAngle: 0, flipX: false, flipY: false, crop: CROP, lattice: LATTICE } }]]);
+    expect(api.overwriteOriginal.mock.calls).toEqual([["1", { transform: { quarterTurns: 0, freeAngle: 0, flipX: false, flipY: false, crop: CROP, lattice: LATTICE }, quality: 92 }]]);
     api.overwriteOriginal.mockRejectedValueOnce(new Error("sharp"));
     await expect(saveDocument(bare.doc, envOf(bare), OVER)).rejects.toThrow("sharp");
     api.overwriteOriginal.mockResolvedValueOnce({ refused: "changed" });
@@ -163,12 +163,26 @@ describe("a document with more on it than the photo", () => {
     expect(saved).toMatchObject({ route: "canvas", width: 1080, height: 680, encode: { format: "png", quality: 92 }, assetId: "saved" });
     expect(api.processAndSave).not.toHaveBeenCalled();
     expect(encodeCanvas.mock.calls[0].slice(1)).toEqual(["image/png", undefined]);
-    expect(api.saveImage.mock.calls).toEqual([[AS.savePath, "bytes", "/photos/photo.cr3"]]);
+    expect(api.saveImage.mock.calls).toEqual([[AS.savePath, "bytes", "/photos/photo.cr3", { quality: 92 }]]);
     expect(api.quickRegister.mock.calls).toEqual([[AS.savePath, "/photos/photo.jpg"]]);
-    await saveDocument(text.doc, envOf(text), { savePath: "/out/photo_edited.webp" });
-    expect(encodeCanvas.mock.calls[1].slice(1)).toEqual(["image/webp", 0.92]);
     await saveDocument(text.doc, envOf(text), { ...AS, format: "jpeg", quality: 80 });
-    expect(encodeCanvas.mock.calls[2].slice(1)).toEqual(["image/jpeg", 0.8]);
+    expect(encodeCanvas.mock.calls[1].slice(1)).toEqual(["image/jpeg", 0.8]);
+    expect(api.saveImage.mock.calls[1][3]).toEqual({ quality: 80 });
+  });
+
+  // R2 C5: the main process encodes a WebP itself, once, from the page's PNG, at the
+  // quality asked for; the web build's download is the page's WebP.
+  it("as a WebP is handed to the main process lossless, at the quality it is to be encoded at; the web build's is encoded by the page", async () => {
+    const webp = { savePath: "/out/photo_edited.webp" };
+    expect(await saveDocument(text.doc, envOf(text), { ...webp, quality: 40 })).toMatchObject({ route: "canvas", encode: { format: "webp", quality: 40 } });
+    expect(encodeCanvas.mock.calls[0].slice(1)).toEqual(["image/png", undefined]);
+    expect(api.saveImage.mock.calls[0]).toEqual([webp.savePath, "bytes", "/photos/photo.jpg", { quality: 40 }]);
+    await saveDocument(text.doc, envOf(text), { savePath: "/photos/photo.webp", overwrite: OVER.overwrite });
+    expect(encodeCanvas.mock.calls[1].slice(1)).toEqual(["image/png", undefined]);
+    expect(api.overwriteOriginal.mock.calls[0][1]).toEqual({ bytes: "bytes", quality: 92 });
+    api.has.mockImplementation((name) => name !== "processAndSave");
+    await saveDocument(text.doc, envOf(text), webp);
+    expect(encodeCanvas.mock.calls[2].slice(1)).toEqual(["image/webp", 0.92]);
   });
 
   it("fails with what failed while it was drawn: it is not tried another way", async () => {
@@ -395,7 +409,7 @@ describe("a layer behind part of the photo", () => {
     expect(await save({ quarterTurns: 1, target })).toMatchObject({ assetId: "photo" });
     const { seen } = check({ quarterTurns: 1, s1: { w: 90, h: 60 }, normalizedCrop: WHOLE }, { x: 0, y: 0, width: 60, height: 90 }, "overwrite");
     expect(Math.min(...seen)).toBeGreaterThan(100);
-    expect(api.overwriteOriginal.mock.calls).toEqual([["1", { bytes: new Uint8Array() }]]);
+    expect(api.overwriteOriginal.mock.calls).toEqual([["1", { bytes: new Uint8Array(), quality: 92 }]]);
     expect(api.saveImage).not.toHaveBeenCalled();
     expect(api.quickRegister).not.toHaveBeenCalled();
   });

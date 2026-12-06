@@ -150,6 +150,30 @@ test("a lossless render is encoded once: exact pixels as PNG, one JPEG pass at t
   assert.equal((await exifr.parse(jpg)).Make, "TestMake");
 });
 
+// The editor's canvas save hands a WebP target over as a PNG (R2 C5): one lossy pass, here,
+// at the quality it asks for.
+test("a lossless render for a WebP target is encoded once, at the quality given", async (t) => {
+  const dir = tempDir(t);
+  const sourcePath = await sourceWithXmp(dir);
+  const { writeImageWithSourceMetadata } = createImageMetadataWriter({ readSourceMetadata: async () => SOURCE_FIELDS });
+  const raw = { width: 64, height: 48, channels: 3 };
+  const pixels = Buffer.from(Array.from({ length: 64 * 48 * 3 }, (_, i) => (i * 7919) % 251));
+  const render = await sharp(pixels, { raw }).png().toBuffer();
+  const decode = async (input) => (await sharp(input).raw().toBuffer({ resolveWithObject: true })).data;
+
+  const at = {};
+  for (const quality of [40, 92]) {
+    const file = path.join(dir, `edited-${quality}.webp`);
+    await writeImageWithSourceMetadata(file, render, sourcePath, { quality });
+    assert.equal((await sharp(file).metadata()).format, "webp");
+    at[quality] = await decode(file);
+    const oncePass = await sharp(render).webp({ quality }).toBuffer();
+    assert.ok(at[quality].equals(await decode(oncePass)), `not a single WebP pass at quality ${quality}`);
+  }
+  assert.ok(!at[40].equals(at[92]), "the quality asked for is not the one written");
+  assert.ok((await sharp(path.join(dir, "edited-92.webp")).metadata()).exif.toString("latin1").includes("TestMake"));
+});
+
 // ── A canvas JPEG for a JPEG target: spliced, not re-encoded ────────────────
 
 const FULL_FIELDS = {

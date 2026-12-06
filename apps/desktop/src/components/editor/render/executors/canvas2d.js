@@ -36,8 +36,8 @@ function smooth(ctx) {
  *   pictures: { loadLayerPictures, drawLayersToCtx } (drawLayers.layerDrawer)
  *   mockupImage: (id) => Promise of a camera's picture
  *   blobs: the document's pixels; trace: (step) => void, or null
- * @param {object} sink  { kind: "encoded", format, quality }: the file's bytes
- *   (encodeOutput), every canvas released; or { kind: "raster" }: the canvas, the
+ * @param {object} sink  { kind: "encoded", format, quality, mainEncodes }: the file's
+ *   bytes (encodeOutput), every canvas released; or { kind: "raster" }: the canvas, the
  *   caller's to release
  * @returns {Promise<{ bytes } | { canvas }>}
  */

@@ -1,6 +1,12 @@
 // A drawn target to the bytes of a file of a format (render plan, encode): JPEG and WebP at
 // a quality of 1 to 100, PNG lossless. The page encodes it (encodeCanvas.js); a quality of
 // 92 is the 0.92 the editor has always encoded at, to the byte.
+//
+// A WebP the main process writes (the desktop's saveImage and Overwrite) it encodes itself,
+// from lossless pixels: the page hands it a PNG, and the file is one lossy generation, not
+// the page's WebP encoded again. A JPEG it writes as the page encoded it, its metadata
+// spliced in (electron/imageMetadata.js), so the page encodes that one. The web build's
+// download is the page's bytes as they are: there the page encodes the WebP.
 
 import { EXPORT_FORMATS } from "../../../../shared/formats.mjs";
 import { encodeCanvas } from "./encodeCanvas";
@@ -10,11 +16,12 @@ import { encodeCanvas } from "./encodeCanvas";
  * @param {object} options
  *   format: "jpeg" | "png" | "webp" (shared/formats.mjs)
  *   quality: 1..100, of JPEG and WebP
- *   mainEncodes: whether the main process encodes the file instead, from lossless
- *     pixels the page hands it; R2's C5 reads it, and until then the page encodes
+ *   mainEncodes: whether the main process encodes what it is handed to the file's format
+ *     (the desktop): a WebP is handed to it as a PNG then
  * @returns {Promise<ArrayBuffer>}
  */
-export function encodeOutput(canvas, { format, quality = 92 }) {
+export function encodeOutput(canvas, { format, quality = 92, mainEncodes = false }) {
   const { mime } = EXPORT_FORMATS[format];
+  if (mainEncodes && format === "webp") return encodeCanvas(canvas, EXPORT_FORMATS.png.mime, undefined);
   return encodeCanvas(canvas, mime, mime === "image/png" ? undefined : quality / 100);
 }

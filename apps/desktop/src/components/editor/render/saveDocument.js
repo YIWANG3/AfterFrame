@@ -121,7 +121,7 @@ export async function saveDocument(doc, env, target) {
     // No canvas where that fails: the canvas has less of the photo (its colours in sRGB,
     // the metadata the catalog knows), and an overwrite has no other copy.
     const made = { width: null, height: null, route: "sharp", encode };
-    if (overwrite) return await overwritten({ transform: sharp.transform }, made);
+    if (overwrite) return await overwritten({ transform: sharp.transform, quality: sharp.quality }, made);
     let written = false;
     let saved = null;
     try {
@@ -145,15 +145,17 @@ export async function saveDocument(doc, env, target) {
   if (overwrite && picture.downsampled) throw new Error(overwrite.tooLargeLabel ?? TOO_LARGE);
   const { executor, reason } = selectExecutor(plan.need, { capabilities });
   if (!executor) throw new Error(`This edit cannot be drawn by this app (${reason})`);
-  // What fails on the way fails the save: there is no other way to draw it.
-  const { bytes } = await executor.run(plan, { picture, grade, depth: depth[sid] ?? null, pictures, mockupImage, blobs, trace }, { kind: "encoded", ...encode });
+  // What fails on the way fails the save: there is no other way to draw it. The main
+  // process writes the file, and encodes a WebP itself (encodeOutput).
+  const sink = { kind: "encoded", ...encode, mainEncodes: bridge.has("processAndSave") };
+  const { bytes } = await executor.run(plan, { picture, grade, depth: depth[sid] ?? null, pictures, mockupImage, blobs, trace }, sink);
   const made = { width: plan.size.w, height: plan.size.h, route: "canvas", encode };
   if (overwrite) {
-    const saved = await overwritten({ bytes }, made);
+    const saved = await overwritten({ bytes, quality: encode.quality }, made);
     trace("written");
     return saved;
   }
-  await bridge.saveImage(savePath, bytes, metadataPath);
+  await bridge.saveImage(savePath, bytes, metadataPath, { quality: encode.quality });
   trace("written");
   return { ...(await registered(bridge, savePath, originPath, register)), catalog: null, path: savePath, ...made };
 }

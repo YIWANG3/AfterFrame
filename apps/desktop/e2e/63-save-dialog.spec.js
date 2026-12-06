@@ -17,6 +17,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { launchApp, closeApp, waitForEditor } = require("./helpers/app");
+const { readRaw, difference } = require("./helpers/pixels");
 
 // libvips keeps the files it read open; Windows can't delete an open file.
 sharp.cache(false);
@@ -114,4 +115,21 @@ test("with a text layer (the canvas pipeline) the picked format is still the one
   await saveThroughPanel({ canceled: false, filePath: out });
   await expectRegistered(out);
   expect((await sharp(out).metadata()).format).toBe("png");
+});
+
+// The canvas hands a WebP to the main process as a PNG, which it encodes once (R2 C5):
+// the file is what sharp makes of the same edit's PNG at 92, not the page's WebP encoded
+// again.
+test("with a text layer, a WebP is the page's PNG encoded once, at 92", async () => {
+  const png = path.join(outDir, "CUA 文字.png");
+  expect(fs.existsSync(png)).toBe(true);
+  const out = path.join(outDir, "CUA 文字.webp");
+  await saveThroughPanel({ canceled: false, filePath: out });
+  await expectRegistered(out);
+  expect((await sharp(out).metadata()).format).toBe("webp");
+  expect((await ctx.window.evaluate(() => window.__afterframeTest.getLastEncode())).format).toBe("png");
+  const once = await readRaw(await sharp(png).webp({ quality: 92 }).toBuffer());
+  const saved = await readRaw(out);
+  expect([saved.width, saved.height]).toEqual([once.width, once.height]);
+  expect(difference(once, saved).max).toBe(0);
 });

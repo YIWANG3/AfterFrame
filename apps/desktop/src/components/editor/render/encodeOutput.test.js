@@ -1,5 +1,6 @@
 // A drawn target encoded (encodeOutput.js): the page's encoder, at the quality a file of
-// its format takes, 92 being the 0.92 the editor has always used.
+// its format takes, 92 being the 0.92 the editor has always used; a WebP the main process
+// encodes handed to it lossless.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -18,6 +19,25 @@ describe("an output encoded", () => {
     await encodeOutput(canvas, { format: "webp", quality: 100 });
     await encodeOutput(canvas, { format: "png", quality: 80 });
     expect(encodeCanvas.mock.calls).toEqual([[canvas, "image/jpeg", 0.8], [canvas, "image/webp", 1], [canvas, "image/png", undefined]]);
+  });
+
+  // The desktop's main process encodes a WebP from what it is handed (saveImage,
+  // Overwrite): a PNG, so the file is one lossy generation. The web build downloads what
+  // the page encoded: the WebP itself.
+  it("is a PNG for a WebP the main process encodes, and the page's WebP where it does not", async () => {
+    const canvas = {};
+    await encodeOutput(canvas, { format: "webp", quality: 40, mainEncodes: true });
+    await encodeOutput(canvas, { format: "jpeg", quality: 40, mainEncodes: true });
+    await encodeOutput(canvas, { format: "png", quality: 40, mainEncodes: true });
+    await encodeOutput(canvas, { format: "webp", quality: 40, mainEncodes: false });
+    await encodeOutput(canvas, { format: "webp", quality: 40 });
+    expect(encodeCanvas.mock.calls).toEqual([
+      [canvas, "image/png", undefined],
+      [canvas, "image/jpeg", 0.4],
+      [canvas, "image/png", undefined],
+      [canvas, "image/webp", 0.4],
+      [canvas, "image/webp", 0.4],
+    ]);
   });
 
   it("is at the editor's quality where it is 92, to the bit, and where none is given", async () => {
