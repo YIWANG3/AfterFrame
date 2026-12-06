@@ -30,6 +30,7 @@ import { resolveSplitOutputDir } from "./state/useSplitExport";
 import { lastEncode } from "./render/encodeCanvas";
 import { roiRectInS2n } from "./render/roiRaster";
 import { traceNextSave } from "./render/saveDocument";
+import { adoptTestDepthEngine } from "./render/executors";
 import { loadLayerFonts } from "./render/drawLayers";
 
 // An edit lands in editRef at once and is rendered a render later. A backdoor call
@@ -330,7 +331,11 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     },
     // A depth field (a file's path or a data URL) as the photo's, as if it had been
     // worked out.
-    loadTestDepth: (path) => h.adoptDepthField(path),
+    // The test's depth stands in for the depth engine, saves included (executors/index.js).
+    loadTestDepth: (path) => {
+      adoptTestDepthEngine();
+      return h.adoptDepthField(path);
+    },
     // The mask a layer is shown through, going by the page, and the size it is:
     // { url, width, height }, null without one.
     getLayerMask: async (id) => {

@@ -40,6 +40,15 @@ export const canvas2d = {
 
 export const EXECUTORS = [canvas2d];
 
+// The e2e backdoor's (loadTestDepth): a depth field of the test's own stands in for the
+// depth engine, so a build without one (Windows, the macOS 12 builds) draws the depth it
+// was given, as a build with one does. Nothing in the app sets it.
+let testDepthEngine = false;
+
+export function adoptTestDepthEngine(on = true) {
+  testDepthEngine = on;
+}
+
 /**
  * The executor that draws what a plan needs, whatever it is drawn for (a file, the
  * preview): { executor } or, where none can, { reason } (normalizeDoc's for the same).
@@ -47,6 +56,7 @@ export const EXECUTORS = [canvas2d];
  * @param {object} [options]  capabilities: this build's flags (capabilities.mjs)
  */
 export function selectExecutor(need, { capabilities = null, executors = EXECUTORS } = {}) {
+  if (testDepthEngine && capabilities?.depth === false) capabilities = { ...capabilities, depth: true };
   let reason = null;
   for (const executor of executors) {
     const problem = executor.supports(need, { capabilities });

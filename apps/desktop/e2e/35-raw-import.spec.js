@@ -25,6 +25,10 @@ const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, mcpCall, waitForEditor, galleryCards, showFacet } = require("./helpers/app");
 const { writeSyntheticDng, writeUnknownCameraArw } = require("./helpers/images");
 
+// libvips keeps the files it read open, a JPEG mapped; Windows can't rewrite a held file
+// (the case that rewrites the app's render of a RAW).
+sharp.cache(false);
+
 const RAW_FIXTURES = path.resolve(__dirname, "fixtures", "raw");
 // A media:// URL into the catalog's previews / previews-hd folder; on Windows
 // the separators arrive encoded as %5C.

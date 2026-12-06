@@ -1,13 +1,13 @@
 // Which executor draws a plan, and why none does: the reason a document opens read-only
 // for (normalizeDoc), from the same function.
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { ADJUSTMENT_KINDS, normalizeDoc, PROCESS_VERSION } from "../../../../../shared/editDocument.mjs";
 import { patchPhoto, photoOf } from "../../doc/commands";
 import { createTransition } from "../../doc/transition";
 import { planDocument } from "../renderPlan";
 import { corpusEnv, layerGroups } from "../testing/saveCorpus";
-import { canvas2d, selectExecutor } from "./index";
+import { adoptTestDepthEngine, canvas2d, selectExecutor } from "./index";
 
 const need = (adjustments = [], { process = PROCESS_VERSION, masks = [] } = {}) => ({ process, adjustments, masks });
 
@@ -58,5 +58,21 @@ describe("a plan no executor draws", () => {
     const [lut] = photoOf(graded.doc).adjustments;
     const doc = patchPhoto(graded.doc, { adjustments: [lut, { ...lut, id: "warm", kind: "white-balance", enabled: false }] });
     expect(selectExecutor(planOf(doc).need)).toEqual({ executor: canvas2d });
+  });
+});
+
+describe("the test's depth engine (e2e's loadTestDepth)", () => {
+  afterEach(() => adoptTestDepthEngine(false));
+
+  it("lets a build without depth draw the depth it was given, and changes nothing else", () => {
+    const depth = need([], { masks: ["depth"] });
+    const lut = need([{ kind: "lut", v: 1 }]);
+    const without = { depth: false, lut: false };
+    expect(selectExecutor(depth, { capabilities: without })).toEqual({ reason: "mask-unavailable" });
+    adoptTestDepthEngine();
+    expect(selectExecutor(depth, { capabilities: without })).toEqual({ executor: canvas2d });
+    expect(selectExecutor(lut, { capabilities: without })).toEqual({ reason: "no-executor" });
+    expect(selectExecutor(need([], { masks: ["subject"] }), { capabilities: without })).toEqual({ reason: "unimplemented-mask" });
+    expect(without).toEqual({ depth: false, lut: false });
   });
 });

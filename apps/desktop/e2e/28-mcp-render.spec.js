@@ -9,6 +9,10 @@ const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, mcpCall, callToolOk, waitForMcp, galleryCards, importAndWait } = require("./helpers/app");
 const { writeSyntheticDng } = require("./helpers/images");
 
+// libvips keeps the files it read open, a JPEG mapped; Windows can't rewrite a held file
+// (the RAW case below rewrites the app's render).
+require("sharp").cache(false);
+
 // Decode saved output with the repo's own sharp to verify real pixels landed.
 async function imageMeta(filePath) {
   const sharp = require("sharp");
