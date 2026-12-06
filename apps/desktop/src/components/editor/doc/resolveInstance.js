@@ -230,6 +230,9 @@ function anchorPoint(anchor, { size, bands }, unit) {
   return { x: size.w / 2 + dx, y, align: "center" };
 }
 
+// In 1/1920 of the artboard's width, as a layer's sizes are (layerSizeFields.js).
+const LOGO_ON_PHOTO_SHADOW = Object.freeze({ shadow: true, shadowColor: "#000000", shadowOpacity: 45, shadowBlur: 10, shadowX: 0, shadowY: 0 });
+
 function builtinLogo(el, { image, variant, ...picture }, { at, anchor, unit, ctx }) {
   const { size } = ctx.layout;
   const natural = naturalSize(image) ?? { w: variant?.aspect || 1, h: 1 };
@@ -243,7 +246,10 @@ function builtinLogo(el, { image, variant, ...picture }, { at, anchor, unit, ctx
     clampY: inStrip, edgeInsetY: inStrip ? (0.015 * unit) / size.h : 0,
   });
   const half = (fitted.w * size.w) / 2;
-  const node = logoNode(createStickerLayer({}, { rotation, opacity: el.style?.opacity ?? 100 }), { image, natural, ...picture }, ctx);
+  // On the photo a light mark has a soft shadow to read on a bright one, as the frame
+  // renderer always gave it. In a margin it is recoloured for the background instead.
+  const shadow = BANDS.includes(anchor.region) ? null : LOGO_ON_PHOTO_SHADOW;
+  const node = logoNode(createStickerLayer({}, { rotation, opacity: el.style?.opacity ?? 100, ...shadow }), { image, natural, ...picture }, ctx);
   return {
     node: { ...node, height: (fitted.scale * size.w) / aspect },
     centre: { x: at.x + (at.align === "left" ? half : at.align === "right" ? -half : 0), y: fitted.y * size.h },

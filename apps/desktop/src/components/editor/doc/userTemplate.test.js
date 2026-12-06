@@ -12,7 +12,9 @@ import { addPlaced, applyTemplate, placedOf, setHidden } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import { docFromLegacy, fillFromLegacy } from "./legacy";
 import { photoDoc } from "./photoDoc";
-import { EXIF, SHAPES, differences, envOf, measure, s1Of, savedTemplate, stubbedDocument, todaysBuiltin, todaysUser } from "./testing/todaysFrame";
+import {
+  EXIF, SHAPES, differences, envOf, measure, s1Of, savedTemplate, stubbedDocument, todaysBuiltin, todaysUser, withLogoShadow,
+} from "./testing/todaysFrame";
 import { userTemplateFromArtboard } from "./userTemplate";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
@@ -53,8 +55,12 @@ describe("a template saved of a document", () => {
       const { canvas, layers } = todaysBuiltin(tpl, { view: { width: s1.w, height: s1.h, crop: null }, base: { width: s1.w, height: s1.h }, exif: CANON });
       const mockup = canvas.mockup && { ...canvas.mockup };
       const ours = saveOf({ canvas, layers }, s1);
-      // The photo's own camera is saved as whichever is the photo's.
-      const theirs = saveToday({ canvas: { ...canvas, mockup: mockup && { ...mockup, id: "auto" } }, layers, layoutPad: canvas.layoutPad }, s1);
+      // The photo's own camera is saved as whichever is the photo's; a logo on the photo
+      // with the shadow the document gives it (withLogoShadow), the artboard's width in
+      // the photo's.
+      const wide = 1 + ((canvas.layoutPad.left + canvas.layoutPad.right) * Math.min(s1.w, s1.h)) / s1.w;
+      const shadowed = layers.map((layer) => withLogoShadow(layer, tpl, wide));
+      const theirs = saveToday({ canvas: { ...canvas, mockup: mockup && { ...mockup, id: "auto" } }, layers: shadowed, layoutPad: canvas.layoutPad }, s1);
       same(ours, theirs);
       expect(ours.skipped).toBe(0);
       expect(ours.template).toMatchObject({ id: "user:2", name: "Saved", kind: "layers" });

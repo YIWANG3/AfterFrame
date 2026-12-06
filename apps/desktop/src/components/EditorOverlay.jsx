@@ -24,7 +24,7 @@ import { mockupHidesPhoto, mockupRotation } from "./editor/render/mockupLayout";
 import { isUserTemplate } from "./editor/frameUserTemplates";
 import { boardOf, photoOf } from "./editor/doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./editor/doc/components";
-import { applyTemplate as withTemplate, frameOf, placedOf, setMockup as withMockup } from "./editor/doc/frameCommands";
+import { applyTemplate as withTemplate, frameOf, photoBgPatch, placedOf, setMockup as withMockup } from "./editor/doc/frameCommands";
 import {
   deletable, deleteNodes, kindOf, orderSiblings, renameNode, setLocked, setShown, stepSiblings, toggleLocked, toggleShown,
 } from "./editor/doc/layerCommands";
@@ -95,7 +95,6 @@ import {
   canvasMockupAsset,
   canvasShapeEquals,
   getContentDims,
-  hasPad,
   layersToDisplay,
   layersFromDisplay,
   layersInsetFor,
@@ -1674,19 +1673,9 @@ export default function EditorOverlay({
                     applyState({ ...s, canvas: { ...s.canvas, bg: nextBg } });
                     return;
                   }
-                  recordCanvasInTurn((canvas) => {
-                    const patch = { bg: nextBg };
-                    // A background made from the photo needs room to show: with
-                    // no margin of the user's own yet, give it one, and the photo
-                    // soft corners and a shadow so it sits on it. A canvas ratio
-                    // doesn't count: it only widens one axis, and picking it
-                    // before or after the background ends the same.
-                    if (bgUsesPhoto(nextBg) && !bgUsesPhoto(canvas?.bg)) {
-                      if (!hasPad(canvas?.pad)) patch.pad = { top: 0.08, right: 0.08, bottom: 0.08, left: 0.08 };
-                      if (!canvas?.photo) patch.photo = { radius: 15, shadow: 45 };
-                    }
-                    return patch;
-                  });
+                  // A margin, corners and a shadow come with a background made
+                  // from the photo, as apply_frame gives them (photoBgPatch).
+                  recordCanvasInTurn((canvas) => photoBgPatch(canvas, nextBg));
                 }}
                 onCanvasAspect={(aspect) => recordCanvasInTurn(() => ({ aspect }))}
                 onCanvasPhoto={applyCanvasPhoto}
