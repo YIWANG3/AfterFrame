@@ -135,12 +135,27 @@ describe("the main process's save of a plan", () => {
     expect(at({ mode: "native" })).not.toBeNull();
     expect(at({ mode: "factor", k: 1 })).not.toBeNull();
     expect(at({ mode: "factor", k: 0.5 })).toBeNull();
-    expect(at({ mode: "long-edge", px: 2048 })).toBeNull();
-    expect(at({ mode: "width", px: 840 })).toBeNull();
+    // Short of its own 840 × 640 (U2: past it, it is that size, below).
+    expect(at({ mode: "long-edge", px: 512 })).toBeNull();
+    expect(at({ mode: "width", px: 600 })).toBeNull();
     const { plan } = planOf(entry);
     expect(sharpArgsOf({ ...plan, ops: [{ op: "camera" }, ...plan.ops] }, { api: API, pixelPath: "/p.jpg" })).toBeNull();
     // Drawn smaller than its scale (saveDocument's, under a canvas's limit).
     expect(sharpArgsOf({ ...plan, shrink: 0.5 }, { api: API, pixelPath: "/p.jpg" })).toBeNull();
+  });
+
+  // U2: a width or a long edge past the photo's own size is that size (layout.js
+  // effectiveScale), which the main process saves as well as ever.
+  it("is of a width or a long edge at or past the photo's own size, which is that size", () => {
+    const entry = named("source/changed-bare");
+    const at = (scale) => sharpArgsOf(planOf(entry, withScale(entry.doc, scale)).plan, { api: API, pixelPath: "/p.jpg" });
+    const own = at({ mode: "native" });
+    const { w, h } = planOf(entry).plan.size;
+    expect(own).not.toBeNull();
+    for (const scale of [{ mode: "long-edge", px: Math.max(w, h) }, { mode: "long-edge", px: 100000 }, { mode: "width", px: w }, { mode: "width", px: 100000 }]) {
+      expect(at(scale), JSON.stringify(scale)).toEqual(own);
+    }
+    expect(at({ mode: "long-edge", px: Math.max(w, h) - 1 })).toBeNull();
   });
 
   it("reads the EXIF of another file where it is given one", () => {

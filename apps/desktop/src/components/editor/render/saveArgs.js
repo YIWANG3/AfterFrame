@@ -22,8 +22,9 @@ const offBoardOf = (layout, layers) => layers
  *  margins and camera the preview is drawn with: the file has the same ones. `offBoard`:
  *  the ids of what is wholly off the artboard (transition.offBoardOf), what is attached to
  *  the photo with them; by the layout's boxes where it is not given, which have none of
- *  that. */
-export function savedEdit({ state, layers, depthFeather, layout = null, offBoard = null }) {
+ *  that. `exportScale`: the artboard's export scale as it is saved (layout.savedScaleOf),
+ *  not as it is stored: one asked past the photo's own size is that size, and no change. */
+export function savedEdit({ state, layers, depthFeather, layout = null, offBoard = null, exportScale = null }) {
   const { quarterTurns, freeAngle, flipX, flipY, canvas, lut } = state;
   return {
     quarterTurns,
@@ -42,5 +43,6 @@ export function savedEdit({ state, layers, depthFeather, layout = null, offBoard
     offBoard: offBoard ?? (layout ? offBoardOf(layout, layers) : []),
     depthFeather,
     lut,
+    exportScale,
   };
 }

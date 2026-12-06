@@ -7,7 +7,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_FEATHER, valueEquals } from "../../../../shared/editDocument.mjs";
 import { mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
-import { boardOf, featherOf, photoOf } from "../doc/commands";
+import { boardOf, featherOf, photoOf, setNodeFields } from "../doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "../doc/components";
 import { createEditHistory } from "../doc/editHistory";
 import { frameOf, placedOf } from "../doc/frameCommands";
@@ -839,6 +839,37 @@ for (const strict of [false, true]) {
       run((h) => h.seed(BASE_STATE, photo(OTHER_SHAPE, "/b.jpg")));
       wait(1000);
       expect([at(), editor.layers]).toEqual([[0, 1], []]);
+    });
+  });
+
+  // The inspector's writes of a node its eye hides (U2), as commands.
+  describe(`a run of commands${strict ? " (StrictMode)" : ""}`, () => {
+    const sized = (fontSize) => (h) => h.commandCoalesced("a:fontSize", (doc) => setNodeFields(doc, photoOf(doc).children[0].id, { fontSize }));
+    const sizeNow = () => photoOf(editor.edit.doc).children[0].fontSize;
+    beforeEach(() => {
+      mount(strict);
+      open();
+      run((h) => h.commitLayers(() => TEXT));
+    });
+
+    it("is one step, when nothing more has come for a while", () => {
+      for (const size of [70, 80, 90]) {
+        run(sized(size));
+        wait(349);
+      }
+      expect([at(), sizeNow()]).toEqual([[1, 2], 90]);
+      wait(1);
+      expect(at()).toEqual([2, 3]);
+      run((h) => h.undo());
+      expect(sizeNow()).not.toBe(90);
+    });
+
+    it("is ended by a run of layer edits, whose own wait then counts", () => {
+      run(sized(70));
+      run(movedTo(0.2));
+      expect(at()).toEqual([2, 3]);
+      wait(350);
+      expect(at()).toEqual([3, 4]);
     });
   });
 

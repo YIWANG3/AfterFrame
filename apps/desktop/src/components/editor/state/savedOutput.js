@@ -7,6 +7,7 @@
 // document, so a logo or an author's name that is another is another output.
 
 import { d4FromLegacy } from "../../../../shared/editGeometry.mjs";
+import { isNativeScale } from "../doc/layout";
 import { canvasActive } from "../imageMath";
 
 // A crop moved by less than this, in fractions of the photo, is the same one:
@@ -33,7 +34,7 @@ const unnamed = ({ sourceLabel: _name, ...layer }) => layer;
 export function outputOf({
   quarterTurns = 0, flipX = false, flipY = false, freeAngle = 0, normalizedCrop = null,
   canvasPad = null, canvasBg = null, canvasAspect = null, canvasPhoto = null, canvasMockup = null,
-  layers = [], isLayerRenderable = () => true, offBoard = [], depthField = null, depthFeather = null, lut = null,
+  layers = [], isLayerRenderable = () => true, offBoard = [], depthField = null, depthFeather = null, lut = null, exportScale = null,
 } = {}) {
   // A template is on the artboard whether or not it draws anything: what counts is what does,
   // a margin, a ratio, a camera, or one of its elements.
@@ -50,6 +51,8 @@ export function outputOf({
     lut: lut && lut.strength > 0 ? { id: lut.id, strength: lut.strength } : null,
     layers: drawn,
     depth: behind ? { field: fieldId(depthField), feather: depthFeather } : null,
+    // The size it is saved at, as it is saved (layout.savedScaleOf): none at the photo's own.
+    scale: exportScale && !isNativeScale(exportScale) ? exportScale : null,
   };
 }
 

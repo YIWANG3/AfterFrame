@@ -62,6 +62,7 @@ export const cameraOf = (layout) => layout.camera ?? null;
  *   driver, photo: the driver's id, and its { sid, box, toS1n, unit }: its content, M(artboard → S1n), and its width (S1) in R; null on a fixed artboard
  *   sids: { [imageId]: sid }, derivedFill: is the artboard's background made from the photo
  *   R3, pxPerR: px of the driver's photo to the R, and of the export; null when the rendition is not known
+ *   exportScale: the export's scale as it is saved (effectiveScale); as it is asked when the rendition is not known
  *   key: layoutKey(doc, env)
  */
 export function resolveArtboard(doc, env) {
@@ -143,17 +144,45 @@ function cameraAround(mockups, context) {
 
 function scaleOf(board, { size, mockups }, context) {
   const native = nativeSize(board, mockups, context);
-  return { R3: native.R3, pxPerR: exportPxPerR(board.export.scale, size, native.pxPerR) };
+  const { scale } = board.export;
+  return { R3: native.R3, pxPerR: exportPxPerR(scale, size, native.pxPerR), exportScale: effectiveScale(scale, size, native.pxPerR) };
+}
+
+const NATIVE = Object.freeze({ mode: "native" });
+
+/** Is an export scale the photo's own size: what the main process saves at (sharpRoute),
+ *  and what Overwrite writes over the photo (saveDocument)? */
+export const isNativeScale = ({ mode, k }) => mode === "native" || (mode === "factor" && k === 1);
+
+/**
+ * The export's scale as it is saved (U2): the one asked, but a width or a long edge that
+ * would make the photo larger than its own pixels is the photo's own size. `native`: its own
+ * px to the R, under a camera's limit (nativeScale); null where it is not known, and then
+ * nothing is capped. Not to the last bit: the very size typed in (a margin of 0.1 on a
+ * 3000 px photo is 3400) is a little short of it in R. A factor is not capped: only an
+ * agent writes one.
+ */
+export function effectiveScale(scale, size, native) {
+  const asked = scale ?? NATIVE;
+  if (!native || (asked.mode !== "width" && asked.mode !== "long-edge")) return asked;
+  const edge = asked.mode === "width" ? size.w : Math.max(size.w, size.h);
+  return asked.px / edge >= native * (1 - 1e-9) ? NATIVE : asked;
 }
 
 /** The export's px to the R by its scale ({ mode, px, k }), of an artboard `size` (in R):
  *  a width or a long edge in px, else of the photo's own px to the R (`native`, null where
- *  it is not known), times k. The artboard row's size goes by it too (layers/exportSize). */
-export function exportPxPerR({ mode, px, k }, size, native) {
+ *  it is not known), times k; never more than that for a width or a long edge
+ *  (effectiveScale). The artboard row's size goes by it too (layers/exportSize). */
+export function exportPxPerR(scale, size, native) {
+  const { mode, px, k } = effectiveScale(scale, size, native);
   if (mode === "width") return px / size.w;
   if (mode === "long-edge") return px / Math.max(size.w, size.h);
   return native && native * (mode === "factor" ? k : 1);
 }
+
+// Whether the layout had the photo's pixels (env.renditions): without them it still has a
+// px to the R for a width or a long edge, which nothing caps.
+const knowsPixels = (layout) => layout.pxPerR > 0 && layout.R3 > 0;
 
 /**
  * The export's px to the R: the layout's, and where the layout was made without the photo's
@@ -162,11 +191,29 @@ export function exportPxPerR({ mode, px, k }, size, native) {
  * it is cropped and turned and under the camera the layout has. Null where neither is known.
  */
 export function exportScaleOf(doc, layout, s1) {
-  if (layout.pxPerR) return layout.pxPerR;
+  if (knowsPixels(layout)) return layout.pxPerR;
+  const native = nativeOf(doc, layout, s1);
+  if (!native) return layout.pxPerR || null;
+  return exportPxPerR(doc.artboards[0].export.scale, layout.size, native) || null;
+}
+
+/** The export's scale as it is saved (effectiveScale): as the layout's px to the R has it
+ *  where the layout knows the photo's pixels, else of its pixels `s1` (the rendition
+ *  edited, or the picture saved from) as exportScaleOf works it out. What is asked where
+ *  neither is known. */
+export function savedScaleOf(doc, layout, s1) {
+  if (knowsPixels(layout) && layout.exportScale) return layout.exportScale;
+  const asked = doc.artboards[0].export?.scale ?? NATIVE;
+  return layout?.size ? effectiveScale(asked, layout.size, nativeOf(doc, layout, s1)) : asked;
+}
+
+// The photo's own px to the R of its pixels `s1`, under the layout's camera; null where
+// they are not known.
+function nativeOf(doc, layout, s1) {
   if (!(s1?.w > 0 && s1?.h > 0)) return null;
   const [board] = doc.artboards;
   const driver = board.children.find(({ id }) => id === board.driver);
-  return (driver?.geometry && exportPxPerR(board.export.scale, layout.size, nativeScale(driver.geometry, s1, layout.camera).pxPerR)) || null;
+  return driver?.geometry ? nativeScale(driver.geometry, s1, layout.camera).pxPerR : null;
 }
 
 /** The photo as it is cropped and turned, of its pixels `s1` (the rendition edited): R3,

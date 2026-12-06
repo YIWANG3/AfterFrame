@@ -145,6 +145,21 @@ export function patchFeather(doc, feather) {
   return patchPhoto(doc, { masks: masks.map((item) => (item === mask ? { ...mask, feather } : item)) });
 }
 
+/**
+ * How far behind the photo's subject something attached to it is: z in [0, 1), and 1 in
+ * front of it (v1's zPosition, legacyLayers.attachedFromLegacy). The depth mask is there
+ * while something is behind, as patchFeather has it.
+ */
+export function setOcclusion(doc, id, z) {
+  const node = photoOf(doc).children.find((child) => child.id === id);
+  if (!node) throw new RangeError(`Not attached to the photo: ${id}`);
+  if (!(typeof z === "number" && z >= 0 && z <= 1)) throw new RangeError(`Not a place in front of or behind the subject: ${z}`);
+  // A wash in front has no occlusion at all, a picture or text one of null (createShapeLayer).
+  const front = node.type === "shape" ? undefined : null;
+  const out = setNodeFields(doc, id, { occlusion: z < 1 ? { mask: DEPTH_MASK_ID, invert: false, z } : front });
+  return out === doc ? doc : patchFeather(out, featherOf(out));
+}
+
 // `of` has each once.
 function isPermutation(ids, of) {
   const all = new Set(ids);

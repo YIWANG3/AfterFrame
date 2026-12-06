@@ -19,7 +19,8 @@
       "format": "This file isn’t in the format its name says. Use Save As instead.",
       "animated": "This is an animated picture, and overwriting it would leave only one frame. Use Save As instead.",
       "depth": "This is a 16-bit picture, and overwriting it would make it 8-bit. Use Save As instead.",
-      "cmyk": "This is a CMYK picture, and overwriting it would turn its colors into RGB. Use Save As instead."
+      "cmyk": "This is a CMYK picture, and overwriting it would turn its colors into RGB. Use Save As instead.",
+      "size": "This edit is saved smaller than the photo, and overwriting it would make the photo smaller. Use Save As instead."
     },
     "overwriteNotInLibrary": "The photo was overwritten",
     "overwriteNotInLibraryMsg": "The library couldn’t be updated yet and may still show the photo as it was.",

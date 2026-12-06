@@ -1,6 +1,6 @@
 // What a template instance draws on its photo (docs/edit-document.md, 7.3): the
 // template's elements as nodes, each with the key of its element, with what the
-// user changed of them and without those they deleted.
+// user changed of them and without those they deleted or detached.
 //
 // resolveBuiltin is what render/frameRender.js's buildFrameLayers was, in the
 // artboard's own lengths; layout.test.js holds the two together, the old one frozen
@@ -60,8 +60,10 @@ export function resolveInstance(node, component, layout, env) {
     overrideOf: (key) => overrideOf(node, key),
     camera: layout.mockups[node.id]?.camera ?? null,
   };
+  // Neither what was deleted nor what was made a node of the user's own (`detached`).
+  const gone = new Set([...node.hidden, ...(node.detached ?? [])]);
   return resolve(ctx)
-    .filter(({ element }) => !node.hidden.includes(element))
+    .filter(({ element }) => !gone.has(element))
     .map(({ element, onPhoto, ...resolved }) => {
       const changed = withOverride(resolved.node, ctx.overrideOf(element));
       return { ...(onPhoto ? onThePhoto(changed, ctx) : changed), id: `${node.id}/${element}`, element };

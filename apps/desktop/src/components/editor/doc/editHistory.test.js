@@ -9,9 +9,11 @@ import { carriedNodes, carryCrop } from "../state/cropGestures";
 import { BASE_STATE, cloneState } from "../state/editorStateModel";
 import { resolveTokens } from "../render/frameRender";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
-import { boardOf, featherOf, patchPhoto, photoOf, setNodeFields } from "./commands";
+import { rotateArtboard, setExportScale } from "./artboardCommands";
+import { boardOf, featherOf, patchPhoto, photoOf, setNodeFields, setOcclusion } from "./commands";
 import { componentFromBuiltin } from "./components";
-import { componentOf, frameOf, placedOf, unitOf } from "./frameCommands";
+import { componentOf, detachElement, frameOf, patchOverride, placedOf, restoreAll, restoreElement, setOverride, unitOf } from "./frameCommands";
+import { resolveArtboard } from "./layout";
 import { createEditHistory, sameView } from "./editHistory";
 import { docFromLegacy, legacyFromDoc } from "./legacy";
 import { createTransition } from "./transition";
@@ -348,6 +350,116 @@ describe("a run of layer edits", () => {
     h.flushLayerCommit();
     expect(h.index).toBe(2);
     expect(h.layersOf(h.steps[2])[0].x).toBe(0.6);
+  });
+});
+
+// The inspector's writes of a node its eye hides (U2): commands, which a run of one
+// signature makes one step of, as of the layers.
+describe("a run of commands", () => {
+  const sized = (fontSize) => (doc) => setNodeFields(doc, "a", { fontSize });
+  const sizeOf = () => nodeOf(h.live.doc, "a").fontSize;
+  beforeEach(() => {
+    h.commitLayers([text("a")]);
+  });
+
+  it("of one signature is one step", () => {
+    const was = sizeOf();
+    for (const size of [70, 80, 90]) h.commandCoalesced("a:fontSize", sized(size));
+    expect([h.index, sizeOf()]).toEqual([1, 90]);
+    h.flushLayerCommit();
+    expect(h.index).toBe(2);
+    h.undo();
+    expect(sizeOf()).toBe(was);
+  });
+
+  it("of another signature is another step", () => {
+    h.commandCoalesced("a:fontSize", sized(80));
+    h.commandCoalesced("a:fillColor", (doc) => setNodeFields(doc, "a", { fillColor: "#ff0000" }));
+    expect(h.index).toBe(2);
+    h.flushLayerCommit();
+    expect(h.index).toBe(3);
+    h.undo();
+    expect([sizeOf(), nodeOf(h.live.doc, "a").fillColor]).toEqual([80, text("a").fillColor]);
+  });
+
+  it("ends at a command, an undo, or a run of layer edits", () => {
+    h.commandCoalesced("a:fontSize", sized(80));
+    h.command(sized(90));
+    expect(h.index).toBe(3);
+    h.commandCoalesced("a:fontSize", sized(70));
+    h.commitLayersCoalesced(withLayer(h.layers, "a", { x: 0.6 }), "a:x");
+    expect(h.index).toBe(4);
+    h.undo();
+    expect(sizeOf()).toBe(70);
+  });
+
+  it("is given the document of the current step, which the run began from", () => {
+    const heads = [];
+    for (const size of [70, 80]) h.commandCoalesced("a:fontSize", (doc, head) => { heads.push(head); return sized(size)(doc); });
+    expect(heads).toEqual([h.steps[1].doc, h.steps[1].doc]);
+  });
+
+  it("that changes nothing is no step", () => {
+    h.commandCoalesced("a:fontSize", (doc) => doc);
+    h.flushLayerCommit();
+    expect([h.index, h.steps.length]).toEqual([1, 2]);
+  });
+});
+
+// Each of U2's commands is a step, which Undo takes back, and Edited goes by (16.8).
+describe("U2's commands", () => {
+  beforeAll(() => vi.stubGlobal("document", stubbedDocument()));
+  afterAll(() => vi.unstubAllGlobals());
+  const ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
+  const layoutOf = (doc) => resolveArtboard(doc, ENV);
+  beforeEach(() => {
+    h = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => ENV });
+    open();
+    h.commitLayers([text("a")]);
+  });
+  const framed = () => {
+    h.applyTemplate(builtin("bar-full"), { exif: EXIF["Canon R5"] });
+    h.command((doc) => patchOverride(setOverride(doc, "model", { fontSize: 90 }), "model", { locked: true }));
+  };
+
+  it.each([
+    ["restoreElement", framed, (doc) => restoreElement(doc, "model")],
+    ["restoreAll", framed, restoreAll],
+    ["detachElement", framed, (doc) => detachElement(doc, "lens", { layout: layoutOf(doc), id: "mine" })],
+    ["rotateArtboard", () => {}, (doc) => rotateArtboard(doc, layoutOf(doc))],
+    ["setExportScale", () => {}, (doc) => setExportScale(doc, { mode: "long-edge", px: 2048 })],
+    ["setOcclusion", () => {}, (doc) => setOcclusion(doc, "a", 0.4)],
+  ])("%s is one step, which Undo takes back", (_name, before, make) => {
+    before();
+    const [at, doc] = [h.index, h.live.doc];
+    h.command(make);
+    expect(h.index).toBe(at + 1);
+    expect(docEquals(h.live.doc, doc)).toBe(false);
+    expect(h.isEdited(h.live)).toBe(true);
+    expect(h.problems).toEqual([]);
+    const made = h.live.doc;
+    h.undo();
+    expect(h.live.doc).toBe(doc);
+    h.redo();
+    expect([h.index, h.live.doc]).toEqual([at + 1, made]);
+  });
+
+  it("there and back is not Edited: turned twice, the size back to the photo's own, in front again", () => {
+    h.command((doc) => rotateArtboard(doc, layoutOf(doc)));
+    h.command((doc) => rotateArtboard(doc, layoutOf(doc)));
+    h.command((doc) => setExportScale(doc, { mode: "long-edge", px: 2048 }));
+    h.command((doc) => setExportScale(doc, { mode: "native" }));
+    h.command((doc) => setOcclusion(doc, "a", 0.4));
+    h.command((doc) => setOcclusion(doc, "a", 1));
+    expect(docEquals(h.live.doc, h.steps[1].doc)).toBe(true);
+  });
+
+  it("restored is no more Edited than a template put on", () => {
+    h.applyTemplate(builtin("bar-full"), { exif: EXIF["Canon R5"] });
+    const put = h.live.doc;
+    h.command((doc) => setOverride(doc, "model", { fontSize: 90 }));
+    h.command(restoreAll);
+    expect(docEquals(h.live.doc, put)).toBe(true);
   });
 });
 

@@ -125,6 +125,8 @@ const BROKEN = [
   ["a clip group without a height", (d) => { board(d).children.push(createGroup({ id: "g", kind: "clip", width: 1, place: place() })); }, "artboards[0].children[3]", "clip-size"],
   ["a text with layers of its own", (d) => { node(d, "sig").children = [text()]; }, "artboards[0].children[2].children", "children"],
   ["an instance with layers of its own", (d) => { node(d, "frame").children = [text()]; }, "artboards[0].children[1].children", "children"],
+  ["an element detached twice", (d) => { node(d, "frame").detached = ["model", "model"]; }, "artboards[0].children[1].detached", "detached-duplicate"],
+  ["an element both detached and deleted", (d) => { node(d, "frame").detached = ["lens"]; }, "artboards[0].children[1].detached", "detached-hidden"],
   ["a wash with layers of its own", (d) => { board(d).children.push(wash({ children: [createGroup({ id: "g" })] })); }, "artboards[0].children[3].children", "children"],
   ["a mirror that is neither", (d) => { photo(d).geometry.orient.flop = "yes"; }, "artboards[0].children[0].geometry", "geometry"],
   ["an angle that is no number", (d) => { photo(d).geometry.angle = NaN; }, "artboards[0].children[0].geometry", "geometry"],
@@ -265,6 +267,8 @@ const MISTYPED = [
   ["a template of the user's whose layers are no list", (d) => { Object.assign(d.components[BAR], { format: "frame-user@1", def: { layers: { 0: { type: "text", tokenSource: { content: "{weather}" } } } } }); }, `components["${BAR}"].def.layers`, "not-a-list"],
   ["a template of the user's with nothing for a layer", (d) => { Object.assign(d.components[BAR], { format: "frame-user@1", def: { layers: [null] } }); }, `components["${BAR}"].def.layers[0]`, "not-an-object"],
   ["deleted elements that are no list", (d) => { node(d, "frame").hidden = { lens: true }; }, "artboards[0].children[1].hidden", "not-a-list"],
+  ["detached elements that are no list", (d) => { node(d, "frame").detached = "model"; }, "artboards[0].children[1].detached", "detached-key"],
+  ["a detached element that is no key", (d) => { node(d, "frame").detached = ["model", 5]; }, "artboards[0].children[1].detached", "detached-key"],
 ];
 
 const BROKEN_COLLAGE = [
@@ -311,6 +315,8 @@ for (const [what, change, path] of MISTYPED) {
 test("sound: what looks like one of those and is not", () => {
   const SOUND = [
     ["keys of elements the template no longer has", (d) => { node(d, "frame").hidden.push("gone"); node(d, "frame").overrides.gone = { text: "x" }; }],
+    ["elements detached, one the template no longer has, and none", (d) => { node(d, "frame").detached = ["model", "gone"]; }],
+    ["no element detached", (d) => { node(d, "frame").detached = []; }],
     ["a mask nothing refers to", (d) => { node(d, "t1").occlusion = null; }],
     ["slots, overrides and a template's elements that are left out as null", (d) => { Object.assign(node(d, "frame").slots, { photo: null, cells: null }); node(d, "frame").overrides.model = null; d.components[BAR].def.elements = null; }],
   ["a template of a format this app does not know, whatever it is", (d) => { Object.assign(d.components[BAR], { format: "frame-builtin@2", def: ["x"] }); }],
@@ -347,6 +353,15 @@ test("sound: what looks like one of those and is not", () => {
     ["hidden, locked and named, and none of it said", (d) => { Object.assign(node(d, "sig"), { visible: false, locked: true, name: "Mine" }); Object.assign(node(d, "frame"), { visible: false, name: "" }); Object.assign(node(d, "t1"), { visible: null, locked: null, name: null }); delete node(d, "k1").visible; delete node(d, "k1").locked; delete node(d, "k1").name; }],
   ];
   for (const [what, change] of SOUND) assert.deepEqual(validateDoc(changed(change)), [], what);
+});
+
+test("an instance has detached elements only where it is given them, and only a frame's are looked at", () => {
+  assert.equal("detached" in createInstance({ id: "i", component: BAR }), false);
+  assert.deepEqual(createInstance({ id: "i", component: BAR, detached: ["model"] }).detached, ["model"]);
+  const framed = changed((d) => { node(d, "frame").detached = ["model"]; });
+  assert.deepEqual(normalizeDoc(framed).doc, framed);
+  // What a collage's instance has of it is not a frame's: nothing says what it is there.
+  assert.deepEqual(validateDoc(changed((d) => { node(d, "grid").detached = "c1"; }, "collage")), []);
 });
 
 test("the transition allows its one exception and nothing else", () => {

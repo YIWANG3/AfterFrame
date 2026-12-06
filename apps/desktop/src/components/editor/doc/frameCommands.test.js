@@ -7,13 +7,16 @@ import { templateLayoutUnit } from "../render/frameRender";
 import { addAttached, boardOf, patchBoard, patchPhoto, photoOf, setBoardChildren, setGeometry, setNodeFields } from "./commands";
 import { componentId } from "./components";
 import { canvasToLegacy } from "./legacy";
+import { planDocument } from "../render/renderPlan";
+import { withColors } from "./frameColors";
 import {
-  addPlaced, applyTemplate, componentOf, frameOf, hasCameraLogo, patchOverride, photoBgPatch, placedOf, removeFrame, replaceOnBoard, setHidden,
-  setMockup, setOverride, unitOf, withCameraPad, withUsedComponents,
+  addPlaced, applyTemplate, componentOf, deletedElementsOf, detachableOf, detachElement, frameOf, hasCameraLogo, patchOverride, photoBgPatch,
+  placedOf, removeFrame, replaceOnBoard, restoreAll, restoreElement, setHidden, setMockup, setOverride, unitOf, withCameraPad, withUsedComponents,
 } from "./frameCommands";
+import { resolveArtboard } from "./layout";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
 import { builtin, framed, openBoard, ownLogo, ownSticker, ownText, userTemplate } from "./testing/boardEdit";
-import { EXIF, SCREEN, stubbedDocument } from "./testing/todaysFrame";
+import { EXIF, SCREEN, envOf, stubbedDocument } from "./testing/todaysFrame";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
 afterAll(() => vi.unstubAllGlobals());
@@ -517,6 +520,266 @@ describe("a template's elements", () => {
     expect(() => setOverride(bare(), "model", { fontSize: 90 })).toThrow(RangeError);
     expect(() => setHidden(bare(), "model", true)).toThrow(RangeError);
     expect(() => patchOverride(bare(), "model", { visible: false })).toThrow(RangeError);
+  });
+});
+
+// ── Restoring and detaching (U2) ─────────────────────────────────────────────
+
+const ENV = envOf(CANON.exif);
+// The layout without the app's colours (frameColors), which detachElement takes.
+const layoutOf = (doc) => resolveArtboard(doc, ENV);
+const partsOf = (doc) => layoutOf(doc).resolved.frame ?? [];
+const partOf = (doc, key) => partsOf(doc).find(({ element }) => element === key) ?? null;
+const detached = (doc, key, id = `own-${key}`) => deepFreeze(detachElement(doc, key, { layout: layoutOf(doc), id }));
+
+// What is drawn, as the save draws it (renderPlan): on the artboard in order, and on the
+// photo; each where it is (its box) and how, but not what it is called, nor how it is pinned.
+function drawn(doc) {
+  const layout = layoutOf(doc);
+  const plan = planDocument(doc, layout, { kind: "export" }, { sources: { [photoOf(doc).source.sid]: { w: 6000, h: 4000, downsampled: false } } });
+  const look = ({ id, node }) => {
+    const { id: _id, element: _element, place: _place, src, pixels, ...rest } = node;
+    const drawnFrom = src ?? layout.logos[id]?.src ?? pixels?.path ?? pixels;
+    return { ...rest, src: drawnFrom, box: layout.boxes[id].quad.flat().map((n) => Number(n.toFixed(6))) };
+  };
+  const image = plan.ops.find(({ op }) => op === "image");
+  return { size: plan.size, board: plan.ops.filter(({ op }) => op === "node").map(look), photo: image.children.map(look) };
+}
+const sorted = (looks) => looks.map((look) => JSON.stringify(look)).sort();
+
+describe("restoring a template's elements", () => {
+  const changed = () => deepFreeze(patchOverride(setOverride(of("bar-full"), "model", { fontSize: 90, text: "Mine" }), "model", { visible: false, locked: true }));
+
+  it("restoreElement gives one back as its template has it, keeping its eye and lock", () => {
+    const out = deepFreeze(restoreElement(changed(), "model"));
+    expect(frameOf(out).overrides).toEqual({ model: { visible: false, locked: true } });
+    expect(partOf(out, "model")).toEqual({ ...partOf(of("bar-full"), "model"), visible: false, locked: true });
+    sound(out);
+  });
+
+  it("restoreElement puts a deleted one back", () => {
+    const doc = deepFreeze(setHidden(setOverride(of("bar-full"), "lens", { fontSize: 90 }), "lens", true));
+    expect(partOf(doc, "lens")).toBe(null);
+    const out = restoreElement(doc, "lens");
+    expect(frameOf(out)).toMatchObject({ overrides: {}, hidden: [] });
+    expect(docEquals(out, of("bar-full"))).toBe(true);
+  });
+
+  it("restoreElement is the document itself where there is nothing to restore", () => {
+    const doc = deepFreeze(patchOverride(of("bar-full"), "model", { visible: false }));
+    expect(restoreElement(doc, "model")).toBe(doc);
+    expect(restoreElement(doc, "lens")).toBe(doc);
+    expect(restoreElement(doc, "nothing")).toBe(doc);
+  });
+
+  it("restoreAll gives every one back, deleted ones too, and leaves those detached", () => {
+    let doc = setHidden(setOverride(changed(), "lens", { fontSize: 50 }), "exif", true);
+    doc = detached(setOverride(doc, "logo", { tint: { color: "#ff0000" } }), "logo");
+    const out = deepFreeze(restoreAll(doc));
+    expect(frameOf(out)).toMatchObject({ overrides: { model: { visible: false, locked: true } }, hidden: [], detached: ["logo"] });
+    expect(partOf(out, "logo")).toBe(null);
+    expect(idsOnBoard(out)).toEqual([PHOTO_ID, "frame", "own-logo"]);
+    expect(boardOf(out).children[2]).toBe(boardOf(doc).children[2]);
+    sound(out);
+  });
+
+  it("restoreAll is the document itself where nothing is changed", () => {
+    const doc = deepFreeze(patchOverride(of("bar-full"), "model", { locked: true }));
+    expect(restoreAll(doc)).toBe(doc);
+  });
+
+  it("restoreElement leaves one detached as it is", () => {
+    const doc = detached(of("bar-full"), "model");
+    expect(restoreElement(doc, "model")).toBe(doc);
+  });
+
+  it("there is nothing to restore without a template", () => {
+    expect(() => restoreElement(bare(), "model")).toThrow(RangeError);
+    expect(() => restoreAll(bare())).toThrow(RangeError);
+  });
+});
+
+describe("deletedElementsOf", () => {
+  it("is none without a template, and none where nothing is deleted", () => {
+    expect(deletedElementsOf(bare())).toEqual([]);
+    expect(deletedElementsOf(of("bar-full"))).toEqual([]);
+  });
+
+  it("is those deleted in the template's order, called by their words on this photo", () => {
+    const doc = deepFreeze(setHidden(setHidden(of("bar-full"), "exif", true), "model", true));
+    const words = (key) => partOf(of("bar-full"), key).text;
+    expect(deletedElementsOf(doc, { layout: layoutOf(doc), env: ENV })).toEqual([
+      { key: "model", label: words("model") }, { key: "exif", label: words("exif") },
+    ]);
+  });
+
+  it("calls them by what they are without a layout, and leaves out keys the template has not", () => {
+    const doc = deepFreeze(setNodeFields(setHidden(of("bar-full"), "logo", true), "frame", { hidden: ["logo", "lens", "gone"] }));
+    expect(deletedElementsOf(doc)).toEqual([{ key: "lens", label: "Empty" }, { key: "logo", label: "Logo" }]);
+    expect(deletedElementsOf(doc, { t: (key) => `t:${key}` })).toEqual([{ key: "lens", label: "t:layers.names.empty" }, { key: "logo", label: "t:layers.names.logo" }]);
+  });
+
+  it("calls a user's template's by its saved words, or what they are", () => {
+    const put = deepFreeze(applyTemplate(bare(), userTemplate(), CANON));
+    const doc = deepFreeze(setNodeFields(put, "frame", { hidden: ["l6", "l2", "l0", "l4"] }));
+    expect(deletedElementsOf(doc)).toEqual([
+      { key: "l0", label: "Overlay" }, { key: "l2", label: "typed α" }, { key: "l4", label: "Logo" }, { key: "l6", label: "Sticker" },
+    ]);
+    // A row of an element is not called by the name its template gave it (useLayerRows).
+    expect(deletedElementsOf(doc, { layout: layoutOf(doc), env: ENV }).map(({ label }) => label)).toEqual(["Overlay", "typed α", "Logo", "Sticker"]);
+  });
+});
+
+describe("detachElement", () => {
+  // In a margin: the same is drawn, where it was and as it was, but for what it is called.
+  it.each([["bar-full"], ["bar-id"], ["blur-story"]])("%s: what is in a margin is drawn as it was", (id) => {
+    const doc = of(id);
+    const before = drawn(doc);
+    const keys = partsOf(doc).filter(({ place }) => place).map(({ element }) => element);
+    expect(keys.length).toBeGreaterThan(1);
+    for (const key of keys) {
+      const out = detached(doc, key);
+      sound(out);
+      const after = drawn(out);
+      expect(after.size).toEqual(before.size);
+      expect(after.photo).toEqual(before.photo);
+      expect(sorted(after.board)).toEqual(sorted(before.board));
+    }
+    // The last of them is drawn where it was in the order too: right over the template.
+    expect(drawn(detached(doc, keys.at(-1)))).toEqual(before);
+  });
+
+  it("a user's template: what is on the artboard is drawn as it was", () => {
+    const doc = deepFreeze(applyTemplate(bare(), userTemplate(), CANON));
+    const before = drawn(doc);
+    for (const key of ["l1", "l2", "l4", "l5", "l6"]) {
+      const out = detached(doc, key);
+      sound(out);
+      expect(sorted(drawn(out).board)).toEqual(sorted(before.board));
+    }
+    expect(detachableOf(doc, layoutOf(doc), "l0")).toEqual({ ok: false, reason: "scrim" });
+  });
+
+  it("a logo of the user's keeps the pixels it is drawn with: in the blobs where they are given", () => {
+    const doc = deepFreeze(applyTemplate(bare(), userTemplate(), CANON));
+    const { src } = partOf(doc, "l5");
+    const kept = boardOf(detached(doc, "l5")).children[2];
+    expect(kept).toMatchObject({ source: { kind: "personal-logo", key: "me" }, pixels: { kind: "file", path: src } });
+    const { blobs } = openBoard();
+    const node = boardOf(detachElement(doc, "l5", { layout: layoutOf(doc), id: "own", blobs })).children[2];
+    expect(node.pixels.kind).toBe("blob");
+    expect(blobs.get(node.pixels.sha1)).toBe(src);
+  });
+
+  it("puts it right over the template, under what is the user's own, pinned where it is drawn", () => {
+    const doc = withOwn(of("bar-full"), "a");
+    const out = detached(doc, "model");
+    expect(idsOnBoard(out)).toEqual([PHOTO_ID, "frame", "own-model", "a"]);
+    expect(frameOf(out).detached).toEqual(["model"]);
+    expect(partOf(out, "model")).toBe(null);
+    expect(layoutOf(out).boxes["own-model"]).toEqual(layoutOf(doc).boxes["frame/model"]);
+    expect(frameOf(detached(out, "lens")).detached).toEqual(["model", "lens"]);
+  });
+
+  it("takes what was changed of it along, and leaves no override of it", () => {
+    const doc = deepFreeze(setOverride(of("bar-full"), "model", { fontSize: 90, text: "Mine", visible: false }));
+    const out = detached(doc, "model");
+    const node = boardOf(out).children.find(({ id }) => id === "own-model");
+    expect(node).toMatchObject({ type: "text", fontSize: 90, text: "Mine", visible: false, autoColor: true });
+    expect(frameOf(out).overrides).toEqual({});
+  });
+
+  it("a text keeps its binding to the photo's EXIF", () => {
+    const part = partOf(of("bar-full"), "model");
+    const node = boardOf(detached(of("bar-full"), "model")).children[2];
+    expect(part.bind).toBeTruthy();
+    expect(node.bind).toEqual(part.bind);
+    expect(node.text).toBe(part.text);
+  });
+
+  // The colour the app gives a text in a margin (frameColors) is the one it gives the
+  // element there: on another background too.
+  it.each([["#000000"], ["#ffffff"]])("a text in a margin takes the background's colour as the element does, on %s", (color) => {
+    const onFill = (doc) => deepFreeze(patchBoard(doc, { fill: { kind: "solid", color } }));
+    const doc = onFill(of("bar-full"));
+    const out = onFill(detached(of("bar-full"), "model"));
+    const element = withColors(doc, layoutOf(doc), ENV).resolved.frame.find(({ element: key }) => key === "model");
+    // No colour given is the one it has.
+    const own = withColors(out, layoutOf(out), ENV).colors["own-model"]?.fillColor ?? boardOf(out).children[2].fillColor;
+    expect(own).toBe(element.fillColor);
+  });
+
+  it("a text in a margin has another colour on a dark background than on a light one", () => {
+    const colorOn = (color) => {
+      const doc = deepFreeze(patchBoard(detached(of("bar-full"), "model"), { fill: { kind: "solid", color } }));
+      return withColors(doc, layoutOf(doc), ENV).colors["own-model"]?.fillColor ?? boardOf(doc).children[2].fillColor;
+    };
+    expect(colorOn("#000000")).not.toBe(colorOn("#ffffff"));
+  });
+
+  it("a text whose colour was chosen keeps it on every background", () => {
+    const doc = deepFreeze(setOverride(of("bar-full"), "model", { fillColor: "#ff0000" }));
+    const out = deepFreeze(patchBoard(detached(doc, "model"), { fill: { kind: "solid", color: "#000000" } }));
+    expect(boardOf(out).children[2]).toMatchObject({ fillColor: "#ff0000", autoColor: false });
+    expect(withColors(out, layoutOf(out), ENV).colors["own-model"]).toBeUndefined();
+  });
+
+  it("a text whose colour is for the photo's pixels (blur-story) has none of the background's", () => {
+    expect(boardOf(detached(of("blur-story"), "exif")).children[2].autoColor).toBe(false);
+  });
+
+  // On the photo: attached to it, under what the user attached, drawn as it was.
+  it("overlay-exif: its text on the photo is attached to the photo and drawn as it was", () => {
+    const doc = deepFreeze(addAttached(of("overlay-exif"), { layerId: PHOTO_ID, node: createTextLayer({ id: "mine", text: "Mine", anchor: { u: 0.5, v: 0.5 } }) }));
+    const before = drawn(doc);
+    const out = detached(doc, "exif");
+    sound(out);
+    expect(photoOf(out).children.map(({ id }) => id)).toEqual(["own-exif", "mine"]);
+    expect(drawn(out)).toEqual(before);
+  });
+
+  it("does not detach a scrim, a logo on the photo, or what is not laid out", () => {
+    const doc = of("overlay-exif");
+    const layout = layoutOf(doc);
+    const cases = [["scrim", "scrim"], ["logo", "logo-on-photo"], ["gone", "not-laid-out"]];
+    for (const [key, reason] of cases) {
+      expect(detachableOf(doc, layout, key)).toEqual({ ok: false, reason });
+      expect(() => detachElement(doc, key, { layout, id: "own" })).toThrow(RangeError);
+    }
+    expect(detachableOf(doc, layout, "exif")).toEqual({ ok: true, reason: null });
+    const deleted = deepFreeze(setHidden(of("bar-full"), "model", true));
+    expect(detachableOf(deleted, layoutOf(deleted), "model")).toEqual({ ok: false, reason: "not-laid-out" });
+    expect(detachableOf(bare(), layoutOf(bare()), "model")).toEqual({ ok: false, reason: "not-laid-out" });
+    expect(detachableOf(of("bar-full"), null, "model")).toEqual({ ok: false, reason: "not-laid-out" });
+  });
+
+  it("takes an id of its own, and the layout without the app's colours", () => {
+    const doc = withOwn(of("bar-full"), "a");
+    const layout = layoutOf(doc);
+    for (const id of ["a", "frame/x", "frame", PHOTO_ID, "", "constructor"]) {
+      expect(() => detachElement(doc, "model", { layout, id })).toThrow(RangeError);
+    }
+    expect(() => detachElement(doc, "model", { layout: withColors(doc, layout, ENV), id: "b" })).toThrow(RangeError);
+  });
+
+  it("the same template again keeps what was detached, and puts none of it there twice", () => {
+    const doc = withOwn(detached(of("bar-full"), "model"), "a");
+    const again = deepFreeze(applyTemplate(setOverride(doc, "lens", { fontSize: 90 }), builtin("bar-full"), CANON));
+    expect(frameOf(again).detached).toEqual(["model"]);
+    expect(frameOf(again).overrides).toEqual({});
+    expect(partOf(again, "model")).toBe(null);
+    expect(idsOnBoard(again)).toEqual([PHOTO_ID, "frame", "own-model", "a"]);
+    expect(applyTemplate(doc, builtin("bar-full"), CANON)).toBe(doc);
+    sound(again);
+  });
+
+  it("another template has all of its own, and what was detached stays as it is", () => {
+    const doc = detached(of("bar-full"), "model");
+    const other = deepFreeze(applyTemplate(doc, builtin("bar-id"), CANON));
+    expect(frameOf(other)).not.toHaveProperty("detached");
+    expect(partOf(other, "model")).not.toBe(null);
+    expect(boardOf(other).children.find(({ id }) => id === "own-model")).toBe(boardOf(doc).children[2]);
+    sound(other);
   });
 });
 

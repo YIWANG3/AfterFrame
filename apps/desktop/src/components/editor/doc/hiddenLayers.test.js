@@ -1,0 +1,129 @@
+// What the inspector writes of a node its eye hides (U2) is what it would write were the
+// node shown: shown, written through today's tools, and hidden again.
+
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { createTextLayer, deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
+import { layersFromDisplay, layersToDisplay } from "../imageMath";
+import { patchLayers } from "../layerEdits";
+import { BASE_STATE } from "../state/editorStateModel";
+import { createDefaultLayer } from "../textState";
+import { createBlobStore } from "./blobStore";
+import { photoOf, setNodeFields } from "./commands";
+import { componentFromBuiltin } from "./components";
+import { addPlaced, applyTemplate, frameOf, patchOverride, placedOf, setHidden } from "./frameCommands";
+import { writeHiddenNode } from "./hiddenLayers";
+import { docFromLegacy } from "./legacy";
+import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
+import { createTransition } from "./transition";
+
+beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
+afterAll(() => vi.unstubAllGlobals());
+
+const S1 = { w: 6000, h: 4000 };
+const ENV = Object.freeze({ ...envOf(EXIF["Canon R5"]), version: 1 });
+// The left half of the photo on screen: what is shown is twice as large as it is stored.
+const PREVIEW = { width: 1200, height: 800 };
+const CROP = { x: 0, y: 0, width: 0.5, height: 1 };
+const VIEW = {
+  toDisplay: (stored) => layersToDisplay(stored, PREVIEW, CROP, null),
+  fromDisplay: (shown) => layersFromDisplay(shown, PREVIEW, CROP, null),
+};
+const place = { h: { edge: "left", d: 0.1 }, v: { edge: "bottom", d: 0.05 }, of: "parent" };
+
+// A text attached to the photo, one of the user's on the artboard, and bar-full: each hidden.
+function open() {
+  const blobs = createBlobStore();
+  const T = createTransition({ s1: S1, blobs, env: () => ENV });
+  let doc = docFromLegacy({ editorState: BASE_STATE, layers: [createDefaultLayer({ id: "t", text: "t", x: 0.3, y: 0.6, fontSize: 120 })] }, { s1: S1, blobs, env: ENV });
+  doc = applyTemplate(doc, componentFromBuiltin({ id: "bar-full" }), { exif: ENV.exif.s1 });
+  doc = addPlaced(doc, createTextLayer({ id: "p", text: "Mine", fontSize: 40, autoColor: true, place }));
+  doc = patchOverride(setNodeFields(setNodeFields(doc, "t", { visible: false }), "p", { visible: false }), "model", { visible: false });
+  return { T, doc: deepFreeze(doc) };
+}
+
+// Each hidden node, and what shows and hides it as the layers panel's eye does.
+const KINDS = {
+  "attached to the photo": { id: "t", show: (doc) => setNodeFields(doc, "t", { visible: true }), hide: (doc) => setNodeFields(doc, "t", { visible: false }) },
+  "on the artboard": { id: "p", show: (doc) => setNodeFields(doc, "p", { visible: true }), hide: (doc) => setNodeFields(doc, "p", { visible: false }) },
+  "a template's element": {
+    id: "frame/model", show: (doc) => patchOverride(doc, "model", { visible: true }), hide: (doc) => patchOverride(doc, "model", { visible: false }),
+  },
+};
+const EACH = Object.entries(KINDS);
+
+const shownOf = (layer) => VIEW.toDisplay([layer])[0];
+const PATCHES = {
+  "fields": { fontSize: 80, fillColor: "#ff0000" },
+  "a function of the layer": (layer) => ({ fontSize: shownOf(layer).fontSize * 1.5, fillColor: "#00ff00" }),
+};
+
+// Shown, written as a layer that is shown, and hidden again.
+function viaShown(T, doc, { id, show, hide }, patch, head = null) {
+  const shown = show(doc);
+  return hide(T.writeLayers(shown, patchLayers(T.layers(shown), { [id]: patch }, VIEW, null), head));
+}
+
+const nodeOf = (doc, id) => [...photoOf(doc).children, ...placedOf(doc)].find((node) => node.id === id);
+
+describe("writeHiddenNode", () => {
+  it.each(EACH.flatMap(([kind, of]) => Object.entries(PATCHES).map(([what, patch]) => [kind, what, of, patch])))(
+    "%s, %s: is what the tools write of it shown, and it stays hidden", (_kind, _what, of, patch) => {
+      const { T, doc } = open();
+      expect(T.layers(doc).some(({ id }) => id === of.id)).toBe(false);
+      const out = deepFreeze(writeHiddenNode(doc, of.id, patch, { view: VIEW, transition: T }));
+      expect(out).not.toBe(doc);
+      expect(docEquals(out, viaShown(T, doc, of, patch))).toBe(true);
+      expect(T.layers(out).some(({ id }) => id === of.id)).toBe(false);
+      expect(validateDoc(out, { transition: true })).toEqual([]);
+    },
+  );
+
+  it.each(EACH)("%s: writes the size as it is stored, and the colour", (_kind, of) => {
+    const { T, doc } = open();
+    const out = writeHiddenNode(doc, of.id, { fontSize: 80, fillColor: "#ff0000" }, { view: VIEW, transition: T });
+    const read = T.layers(of.show(out)).find(({ id }) => id === of.id);
+    expect(shownOf(read).fontSize).toBeCloseTo(80, 9);
+    expect(read.fillColor).toBe("#ff0000");
+    if (of.id === "frame/model") expect(frameOf(out).overrides.model).toMatchObject({ visible: false, fillColor: "#ff0000" });
+    else expect(nodeOf(out, of.id)).toMatchObject({ visible: false, fillColor: "#ff0000" });
+  });
+
+  it.each(EACH)("%s: back to what the current step shows is that step's own again", (_kind, of) => {
+    const { T, doc } = open();
+    const was = shownOf(T.layers(of.show(doc)).find(({ id }) => id === of.id)).fontSize;
+    const changed = deepFreeze(writeHiddenNode(doc, of.id, { fontSize: 80 }, { view: VIEW, transition: T }));
+    const back = writeHiddenNode(changed, of.id, { fontSize: was }, { view: VIEW, head: doc, transition: T });
+    expect(docEquals(back, doc)).toBe(true);
+  });
+
+  it.each(EACH)("%s: is the document itself where nothing is changed", (_kind, of) => {
+    const { T, doc } = open();
+    const was = shownOf(T.layers(of.show(doc)).find(({ id }) => id === of.id));
+    expect(writeHiddenNode(doc, of.id, { fontSize: was.fontSize }, { view: VIEW, transition: T })).toBe(doc);
+  });
+
+  it("writes an element of a template that is hidden, which stays hidden", () => {
+    const { T, doc: opened } = open();
+    const doc = deepFreeze(setNodeFields(opened, "frame", { visible: false }));
+    const of = { id: "frame/lens", show: (d) => setNodeFields(d, "frame", { visible: true }), hide: (d) => setNodeFields(d, "frame", { visible: false }) };
+    const out = writeHiddenNode(doc, "frame/lens", { fontSize: 80 }, { view: VIEW, transition: T });
+    expect(docEquals(out, viaShown(T, doc, of, { fontSize: 80 }))).toBe(true);
+    expect(frameOf(out).visible).toBe(false);
+    expect(frameOf(out).overrides.lens.fontSize).toBeDefined();
+  });
+
+  it("writes one that is shown as the tools do", () => {
+    const { T, doc } = open();
+    const shown = deepFreeze(setNodeFields(doc, "t", { visible: true }));
+    const out = writeHiddenNode(shown, "t", { fontSize: 80 }, { view: VIEW, transition: T });
+    expect(docEquals(out, T.writeLayers(shown, patchLayers(T.layers(shown), { t: { fontSize: 80 } }, VIEW, null)))).toBe(true);
+  });
+
+  it("has nothing to write of what is not there, nor of an element deleted", () => {
+    const { T, doc } = open();
+    const deleted = deepFreeze(setHidden(doc, "lens", true));
+    for (const [from, id] of [[doc, "nothing"], [doc, "frame/never"], [deleted, "frame/lens"], [doc, "frame"]]) {
+      expect(() => writeHiddenNode(from, id, { fontSize: 80 }, { view: VIEW, transition: T })).toThrow(RangeError);
+    }
+  });
+});

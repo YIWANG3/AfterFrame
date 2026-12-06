@@ -3,16 +3,21 @@
 // in commands.js a command that changes nothing returns the document itself, and
 // asking for what cannot be done throws a RangeError.
 
-import { createInstance, isSoundId, valueEquals, walkNodes } from "../../../../shared/editDocument.mjs";
-import { makeFrames } from "../../../../shared/editGeometry.mjs";
+import {
+  BUILTIN_FRAME_FORMAT, USER_FRAME_FORMAT, createImageLayer, createInstance, createTextLayer, isSoundId, valueEquals, walkNodes,
+} from "../../../../shared/editDocument.mjs";
+import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { hasPad } from "../imageMath";
+import { englishLabels, isLogo, nodeLabel } from "../layers/layerLabels";
 import { resolveMockupSpec } from "../mockups";
 import { bgUsesPhoto } from "../render/frameBackdrop";
 import { templateLayoutUnit } from "../render/frameRender";
-import { boardOf, isTaken, patchBoard, patchPhoto, photoOf, removeNode, setBoardChildren, setNodeFields } from "./commands";
+import { pinsAt } from "./boxes";
+import { addAttached, boardOf, isTaken, patchBoard, patchPhoto, photoOf, removeNode, setBoardChildren, setNodeFields } from "./commands";
 import { componentId, templateOfComponent } from "./components";
 import { FRAME_ID, fillFromLegacy } from "./legacy";
-import { cameraLogoKeys } from "./resolveInstance";
+import { logoRefOfPicture, pictureFromLegacy, pictureFromTemplate } from "./pictures";
+import { cameraLogoKeys, elementKeys, resolveInstance } from "./resolveInstance";
 
 const EDGES = ["top", "right", "bottom", "left"];
 const NO_MARGINS = Object.freeze({ top: 0, right: 0, bottom: 0, left: 0 });
@@ -113,7 +118,9 @@ function fillOfTemplate(bg) {
 /**
  * Puts a template on, whole, in place of the one there is: what was changed of that
  * one's elements, and which were deleted, goes with it, though it be the same template.
- * What is the user's own on the artboard stays.
+ * What is the user's own on the artboard stays. The same template again keeps which of its
+ * elements were detached (detachElement): those are on the artboard as nodes of their own,
+ * and would be there twice. Another one is all of it.
  * @param {object} component  a template, as components.js makes it
  * @param {{ exif }} photo    its EXIF, for the camera the template asks for
  */
@@ -128,7 +135,8 @@ export function applyTemplate(doc, component, { exif } = {}) {
   const canvas = component.def.canvas ?? {};
   const mockup = settledMockup(doc, canvas.mockup, exif);
   const id = componentId(component.def);
-  const frame = createInstance({ id: FRAME_ID, component: id, slots: { photo: photo.id }, params: mockup ? { mockup } : {} });
+  const detached = old?.component === id && old.detached !== undefined ? { detached: old.detached } : null;
+  const frame = createInstance({ id: FRAME_ID, component: id, slots: { photo: photo.id }, params: mockup ? { mockup } : {}, ...detached });
 
   const on = setBoardChildren(doc, old
     ? children.map((node) => (node === old ? frame : node))
@@ -282,6 +290,138 @@ export function setHidden(doc, key, hidden) {
   const frame = frameIn(doc);
   if (frame.hidden.includes(key) === hidden) return doc;
   return setNodeFields(doc, frame.id, { hidden: hidden ? [...frame.hidden, key] : frame.hidden.filter((other) => other !== key) });
+}
+
+// What of an element's change is not a change of how it looks: whether it is shown, and
+// locked. Restoring it leaves those.
+const FLAGS = ["visible", "locked"];
+const flagsOf = (override) => Object.fromEntries(Object.entries(override ?? {}).filter(([field]) => FLAGS.includes(field)));
+const overrideOf = (frame, key) => (Object.hasOwn(frame.overrides, key) ? frame.overrides[key] : null);
+
+/** One element as its template has it again, and back if it was deleted: one step. Its eye
+ *  and lock stay. Nothing to restore is the document itself. */
+export function restoreElement(doc, key) {
+  const frame = frameIn(doc);
+  return setHidden(setOverride(doc, key, flagsOf(overrideOf(frame, key))), key, false);
+}
+
+/** Every element as its template has it, and every deleted one back. Those detached stay
+ *  the user's own: they are not the template's any more. */
+export function restoreAll(doc) {
+  const frame = frameIn(doc);
+  const overrides = Object.fromEntries(Object.entries(frame.overrides).flatMap(([key, override]) => {
+    const kept = flagsOf(override);
+    return Object.keys(kept).length ? [[key, kept]] : [];
+  }));
+  return setNodeFields(doc, frame.id, { overrides, hidden: [] });
+}
+
+// The kinds of a template's elements, for one that has no words or picture to be called
+// by: a built-in's by its element, a user's by its saved layer.
+function kindOfElement(component, key) {
+  if (key === "scrim") return { type: "shape" };
+  if (component?.format === BUILTIN_FRAME_FORMAT) {
+    const el = (component.def.elements ?? []).find((item) => item?.key === key);
+    return { type: el?.type === "logo" ? "image" : "text", source: el?.type === "logo" ? { kind: "brand-logo" } : null };
+  }
+  if (component?.format === USER_FRAME_FORMAT) {
+    const saved = component.def.layers?.[Number(key.slice(1))];
+    if (saved?.type === "overlay") return { type: "shape" };
+    if (saved?.type === "sticker") return { type: "image", source: saved.logoRef ? { kind: "brand-logo" } : null };
+    return { type: "text", text: saved?.text ?? "" };
+  }
+  return { type: "text" };
+}
+
+/**
+ * The template's elements that are deleted, in its order: { key, label }, each called as
+ * its row was (layers/layerLabels): by the words it would show on this photo, where
+ * `layout` and `env` (resolveArtboard's) are given and it has some, else by what it is.
+ */
+export function deletedElementsOf(doc, { layout = null, env = {}, t = englishLabels } = {}) {
+  const frame = frameOf(doc);
+  const component = componentOf(doc, frame);
+  if (!frame || !component) return [];
+  const keys = elementKeys(component).filter((key) => frame.hidden.includes(key));
+  const parts = keys.length && layout ? resolveInstance({ ...frame, hidden: [] }, component, layout, env) : [];
+  return keys.map((key) => {
+    const part = parts.find(({ element }) => element === key);
+    return { key, label: nodeLabel(part ? { ...part, name: null } : kindOfElement(component, key), t) };
+  });
+}
+
+/**
+ * Whether an element can be made a node of the user's own (detachElement): { ok, reason },
+ * the reason it cannot one of
+ *   "scrim": a wash, which over the photo would cover what is left of the template;
+ *   "logo-on-photo": a logo on the photo, for which nothing finds a picture there (only a
+ *     logo on the artboard has one found, layout.js withLogo);
+ *   "not-laid-out": it is not laid out: deleted, without words or a picture on this photo,
+ *     or there is no template.
+ * @param {object} layout  resolveArtboard's, with colours or without
+ */
+export function detachableOf(doc, layout, key) {
+  const frame = frameOf(doc);
+  const part = frame && layout?.resolved?.[frame.id]?.find(({ element }) => element === key);
+  if (!part) return { ok: false, reason: "not-laid-out" };
+  if (part.type === "shape") return { ok: false, reason: "scrim" };
+  if (!part.place && part.type === "image" && isLogo(part)) return { ok: false, reason: "logo-on-photo" };
+  return { ok: true, reason: null };
+}
+
+// What only the resolution has of an element: which it is, and the picture it found.
+const RESOLVED_ONLY = ["id", "element", "src"];
+
+// A logo of the user's is drawn from the pixels it has (pictures.js), as one they put on the
+// artboard themselves is; a camera's the layout finds again (layout.js withLogo). A data:
+// URL goes in `blobs` where they are given, as a pasted one's does; else it stays a URL, as
+// a template's does.
+function picturePixels(part, blobs) {
+  if (part.type !== "image" || part.source?.kind !== "personal-logo" || !part.src) return null;
+  const saved = { stickerPath: part.src, logoRef: logoRefOfPicture(part) };
+  return { pixels: (blobs ? pictureFromLegacy(saved, blobs) : pictureFromTemplate(saved)).pixels };
+}
+
+/**
+ * An element made a node of the user's own, where it is and as it is drawn, in place of
+ * the template's: one on the artboard goes right over the instance, pinned to the edges it
+ * is nearest; one on the photo is attached to it, under what the user attached. Its words,
+ * look, binding and picture go with it, and a text in a margin goes on taking its colour
+ * from the background, unless one was chosen for it. Its key is the instance's `detached`:
+ * the template no longer has it, whatever is restored. What detachableOf says cannot be
+ * detached throws.
+ * @param {object} options
+ *   layout: resolveArtboard's, without the app's colours (frameColors.withColors), which
+ *     are of the background there is now: the node is to start from the template's own
+ *   id: the node's, its own: not a template's ("frame/…")
+ *   blobs: the document's pixels (blobStore), for a logo of the user's; may be left out
+ */
+export function detachElement(doc, key, { layout, id, blobs = null }) {
+  if (layout?.colors) throw new RangeError("The layout to detach from is without the app's colours");
+  const { ok, reason } = detachableOf(doc, layout, key);
+  if (!ok) throw new RangeError(`Not an element to detach (${reason}): ${key}`);
+  if (!isSoundId(id) || isFramesId(id) || isTaken(doc, id)) throw new RangeError(`Not an id of its own: ${id}`);
+  const frame = frameOf(doc);
+  const part = layout.resolved[frame.id].find(({ element }) => element === key);
+  // Its `autoColor` is the part's: false where the template's colour is chosen for the photo's
+  // pixels, or the user chose one (resolveInstance withOverride), as frameColors gives none then.
+  const own = { ...Object.fromEntries(Object.entries(part).filter(([field]) => !RESOLVED_ONLY.includes(field))), ...picturePixels(part, blobs) };
+  const make = part.type === "text" ? createTextLayer : createImageLayer;
+  let out;
+  if (part.place) {
+    const box = layout.boxes[part.id];
+    const [x, y] = affine.apply(box.matrix, [0.5, 0.5]);
+    const [a, c, , b, d] = box.matrix;
+    const place = pinsAt({ x, y }, { w: Math.hypot(a, b), h: Math.hypot(c, d) }, part.rotation ?? 0, { x: 0, y: 0, ...layout.size });
+    const node = make({ ...own, id, place });
+    const { children } = boardOf(doc);
+    const at = children.indexOf(frame) + 1;
+    out = setBoardChildren(doc, [...children.slice(0, at), node, ...children.slice(at)]);
+  } else {
+    out = addAttached(doc, { layerId: photoOf(doc).id, node: make({ ...own, id }), index: 0 });
+  }
+  const detached = [...(frame.detached ?? []), key];
+  return setNodeFields(setOverride(out, key, null), frame.id, { detached });
 }
 
 // ── What is the user's own on the artboard ───────────────────────────────────

@@ -8,6 +8,7 @@
 import api from "../../../api";
 import { exportFormatForTarget } from "../../../../shared/formats.mjs";
 import { photoOf } from "../doc/commands";
+import { isNativeScale } from "../doc/layout";
 import { lutToLegacy } from "../doc/legacy";
 import { loadMockupImage } from "../mockups";
 import { OverwriteRefused } from "../overwriteRefused";
@@ -82,13 +83,16 @@ async function registered(bridge, savePath, originPath, register) {
  *   register: "best-effort" (the editor's) or "required" (an agent's)
  *   overwrite: null, or { id, restore, tooLargeLabel }: write over the photo of the held
  *     copy `id` (useHeldOriginal; the photo's pixelPath is the copy's), with the copy
- *     itself where `restore`; tooLargeLabel: why a smaller picture of it is not written
+ *     itself where `restore`; tooLargeLabel: why a smaller picture of it is not written.
+ *     An export of another size than the photo's own (the artboard's export scale, as it
+ *     is saved) is not written over it: OverwriteRefused("size")
  * @returns {Promise<object>} { assetId, asset, catalog, path, width, height, route, encode,
  *   smaller }: the catalog's record of the file (null where it was not registered), for an
  *   overwrite what came of the photo's record; what was written; route "sharp", "canvas"
  *   or "original"; encode { format, quality }; smaller { w, h }, the file's size where it
  *   is smaller than the photo's own pixels make it (drawn on a canvas, which is not that
- *   large, or of a smaller picture of the photo), else null. Throws where it was not saved
+ *   large, or at the photo's own size of a smaller picture of it), else null. Throws where
+ *   it was not saved
  */
 export async function saveDocument(doc, env, target) {
   const {
@@ -119,6 +123,8 @@ export async function saveDocument(doc, env, target) {
     shrink, measure, blobs,
   });
   const plan = planOf(1);
+  // Overwrite is the photo again, at its own size: one made smaller is a Save As (U2).
+  if (overwrite && !isNativeScale(plan.exportScale)) throw new OverwriteRefused("size");
   const image = imageOf(plan);
   const encode = { format: target.format ?? exportFormatForTarget(savePath), quality: target.quality ?? plan.encode.quality };
   const metadataPath = target.metadataPath ?? pixelPath;
@@ -164,7 +170,9 @@ export async function saveDocument(doc, env, target) {
   // process writes the file, and encodes a WebP itself (encodeOutput).
   const sink = { kind: "encoded", ...encode, mainEncodes: bridge.has("processAndSave") };
   const { bytes } = await executor.run(drawn, { picture, grade, depth: depth[sid] ?? null, pictures, mockupImage, blobs, trace, limit }, sink);
-  const smaller = drawn !== plan || picture.downsampled ? { w: drawn.size.w, h: drawn.size.h } : null;
+  // A smaller picture of the photo (useEditorImage's fallback) is planned at its own pixels:
+  // at the photo's own size the file is smaller than the photo, at a size in px it is not.
+  const smaller = drawn !== plan || (picture.downsampled && isNativeScale(plan.exportScale)) ? { w: drawn.size.w, h: drawn.size.h } : null;
   const made = { width: drawn.size.w, height: drawn.size.h, route: "canvas", encode, smaller };
   if (overwrite) {
     const saved = await overwritten({ bytes, quality: encode.quality }, made);

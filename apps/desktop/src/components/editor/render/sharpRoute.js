@@ -3,10 +3,8 @@
 // colours and metadata, which a canvas has less of. Only where the plan is that and
 // nothing else.
 
+import { isNativeScale } from "../doc/layout";
 import { drawOrder, imageOf } from "./renderPlan";
-
-// An export at the photo's own pixels: what the main process saves at.
-const isNative = ({ mode, k }) => mode === "native" || (mode === "factor" && k === 1);
 
 /**
  * What processAndSave (and Overwrite's main-process save) is given for a plan, or null
@@ -35,7 +33,7 @@ const isNative = ({ mode, k }) => mode === "native" || (mode === "factor" && k =
 export function sharpArgsOf(plan, { api, pixelPath, metadataPath = pixelPath, grade = null, quality = plan.encode.quality }) {
   if (!api.has("processAndSave") || !pixelPath) return null;
   if (drawOrder(plan).length || plan.fill.drawn || grade) return null;
-  if (!isNative(plan.exportScale) || plan.shrink !== 1 || plan.ops.some(({ op }) => op === "camera")) return null;
+  if (!isNativeScale(plan.exportScale) || plan.shrink !== 1 || plan.ops.some(({ op }) => op === "camera")) return null;
   const { sharp, lattice } = imageOf(plan).source;
   if (!lattice) return null;
   return {

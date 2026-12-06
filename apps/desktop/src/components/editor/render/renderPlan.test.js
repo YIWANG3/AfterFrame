@@ -22,6 +22,7 @@ import { depthMatrixForOutput } from "./depthProjection";
 import { mockupOutputScale } from "./mockupLayout";
 import { contentRect } from "./renderContent";
 import { drawOrder, exportPixelsOf, imageOf, latticeOf, planDocument } from "./renderPlan";
+import { sharpArgsOf } from "./sharpRoute";
 import { legacySavedEdit } from "./testing/legacySave";
 import { corpusEnv, corpusGroups } from "./testing/saveCorpus";
 
@@ -378,7 +379,8 @@ describe("the plan's whole pixels", () => {
     // An export in pixels: its edge exactly that (rule-6).
     ["long edge 2048, turned, straightened, uneven margins", { s1: { w: 4032, h: 3024 }, q: 1, angle: 0.5, pad: UNEVEN, scale: { mode: "long-edge", px: 2048 } }, "1609x2048 photo 1424x1898@71,47", {}],
     ["long edge 2048, 4:5, uneven margins: pinned on the margins", { s1: { w: 4032, h: 3024 }, aspect: "4:5", pad: UNEVEN, scale: { mode: "long-edge", px: 2048 } }, "1638x2048 photo 1493x1120@56,442", {}],
-    ["long edge 2048 of a small panorama", { s1: { w: 120, h: 80 }, crop: PANO, scale: { mode: "long-edge", px: 2048 } }, "2048x176 photo 2048x176@0,0", {}],
+    // U2: never larger than the photo's own pixels. R2 had this one made larger, 2048x176.
+    ["long edge 2048 of a small panorama: its own size", { s1: { w: 120, h: 80 }, crop: PANO, scale: { mode: "long-edge", px: 2048 }, capped: true }, "115x10 photo 115x10@0,0", {}],
     ["width 1600", { s1: { w: 4032, h: 3024 }, crop: FRAC, pad: u(0.05), scale: { mode: "width", px: 1600 } }, "1600x1278 photo 1484x1162@58,58", { right: 58, bottom: 58 }],
     ["half the size", { s1: { w: 4032, h: 3024 }, crop: FRAC, pad: u(0.0333), scale: { mode: "factor", k: 0.5 } }, "1650x1310 photo 1568x1228@41,41", {}],
     // A crop only, a margin, a ratio, the half pixel at the edge.
@@ -403,9 +405,69 @@ describe("the plan's whole pixels", () => {
         const { w, h } = got.plan.size;
         expect(w === Math.round((h * ratio.a) / ratio.b) || h === Math.round((w * ratio.b) / ratio.a)).toBe(true);
       }
-      if (given.scale?.px) expect(given.scale.mode === "width" ? got.plan.size.w : Math.max(got.plan.size.w, got.plan.size.h)).toBe(given.scale.px);
+      if (given.scale?.px) {
+        const edge = given.scale.mode === "width" ? got.plan.size.w : Math.max(got.plan.size.w, got.plan.size.h);
+        // Asked past the photo's own size, it is that size, and saved as that.
+        if (given.capped) {
+          expect(edge).toBeLessThan(given.scale.px);
+          expect(got.plan.exportScale).toEqual({ mode: "native" });
+        } else {
+          expect(edge).toBe(given.scale.px);
+          expect(got.plan.exportScale).toEqual(given.scale);
+        }
+      }
     });
   }
+
+  // U2: a width or a long edge never makes the photo larger than its own pixels. What the
+  // header says (exportPixelsOf), what the artboard's row says (exportSize) and the file
+  // (planDocument) are one size, and the plan says the scale it is saved at.
+  describe("never past the photo's own size", () => {
+    const NATIVE = { mode: "native" };
+    const LONG = (px) => ({ mode: "long-edge", px });
+    const of = (given) => {
+      const got = caseOf(given);
+      return { got, seen: { at: got.at, header: exportPixelsOf(got.doc, got.layout, given.s1), label: got.label, scale: got.plan.exportScale } };
+    };
+    // Asked past the photo's own size: as with no size asked, and saved at the photo's own.
+    const asOwn = (given) => {
+      const { got, seen } = of(given);
+      expect(seen).toEqual({ ...of({ ...given, scale: null }).seen, scale: NATIVE });
+      expect(seen.header).toEqual(got.plan.size);
+      return got;
+    };
+
+    it("is the photo's own of a 1000 px photo asked for a long edge of 2048", () => {
+      expect(asOwn({ s1: { w: 1000, h: 667 }, scale: LONG(2048) }).at).toBe("1000x667 photo 1000x667@0,0");
+    });
+
+    it("is the camera's limit of camera-screen asked for 4096, one size in all three places", () => {
+      const got = asOwn({ s1: { w: 6000, h: 4000 }, tpl: "camera-screen", scale: LONG(4096) });
+      expect(got.plan.size).toEqual({ w: 2545, h: 2156 });
+      expect(got.label).toBe("2545 × 2156");
+    });
+
+    it("is exactly what is asked short of it: 6000 × 4000 at 2048 is 2048 × 1365", () => {
+      const got = caseOf({ s1: { w: 6000, h: 4000 }, scale: LONG(2048) });
+      expect(got.plan.size).toEqual({ w: 2048, h: 1365 });
+      expect(got.plan.exportScale).toEqual(LONG(2048));
+      expect(exportPixelsOf(got.doc, got.layout, { w: 6000, h: 4000 })).toEqual(got.plan.size);
+      expect(got.label).toBe("2048 × 1365");
+    });
+
+    it("is the photo's own at its own long edge typed in: 3000 × 2000 with margins of 0.1 at 3400, saved by the main process", () => {
+      const got = asOwn({ s1: { w: 3000, h: 2000 }, pad: u(0.1), scale: LONG(3400) });
+      expect(got.plan.size).toEqual({ w: 3400, h: 2400 });
+      const photoOnly = asOwn({ s1: { w: 3000, h: 2000 }, scale: LONG(3000) });
+      expect(sharpArgsOf(photoOnly.plan, { api: { has: () => true }, pixelPath: "/p.jpg" })).not.toBeNull();
+    });
+
+    it("is the photo's own once cropped below what was asked: 3000 wide at 2048, then half of it", () => {
+      expect(caseOf({ s1: { w: 3000, h: 2000 }, scale: LONG(2048) }).plan.exportScale).toEqual(LONG(2048));
+      const got = asOwn({ s1: { w: 3000, h: 2000 }, crop: { x: 0, y: 0, width: 0.5, height: 1 }, scale: LONG(2048) });
+      expect(got.plan.size).toEqual({ w: 1500, h: 2000 });
+    });
+  });
 
   // R2's question 4: drawn smaller than its scale says, where a canvas is not that large
   // (saveDocument.js).
