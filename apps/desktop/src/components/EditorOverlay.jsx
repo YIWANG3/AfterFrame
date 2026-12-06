@@ -13,6 +13,7 @@ import ArtboardInspector from "./editor/inspect/ArtboardInspector";
 import TextCanvas from "./editor/TextCanvas";
 import { useFrameTool } from "./editor/state/useFrameTool";
 import { useFramePlacement } from "./editor/state/useFramePlacement";
+import { keyOfElement, useInstanceEdits } from "./editor/state/useInstanceEdits";
 import { useEditorTestApi } from "./editor/editorTestApi";
 import { getSourceDimensions, buildTransformedCanvas } from "./editor/render/canvasHelpers";
 import { savedEdit } from "./editor/render/saveArgs";
@@ -983,6 +984,18 @@ export default function EditorOverlay({
     documentCommand((doc) => setExportScale(doc, scale));
   }
 
+  // What of the template's elements is changed and deleted, put back one by one or all at
+  // once, and one made a node of the user's own: each one step.
+  const instanceEdits = useInstanceEdits({
+    doc: edit.doc, layout: editLayout, editRef, envRef: layoutEnvRef, blobs,
+    command: documentCommand, changeFrame, setSelectedIds, t,
+  });
+  const elementEdits = {
+    elementOf: instanceEdits.elementOf,
+    onRestoreElement: (id) => instanceEdits.restore(keyOfElement(id)),
+    onDetachElement: (id) => instanceEdits.detach(keyOfElement(id)),
+  };
+
   // Whether these rows have the template's instance among them.
   const namesFrame = (ids) => ids.some((id) => kindOf(editRef.current.doc, id) === "instance");
 
@@ -1688,6 +1701,11 @@ export default function EditorOverlay({
                   onRenameTemplate={(id, name) => frameTool.renameTemplate(id, name)}
                   onDuplicateTemplate={(id, name) => frameTool.duplicateTemplate(id, name)}
                   onDeleteTemplate={(id) => frameTool.deleteTemplate(id)}
+                  changedElements={instanceEdits.changed}
+                  removedElements={instanceEdits.removed}
+                  onRestoreAll={instanceEdits.restoreAll}
+                  onRestoreRemoved={instanceEdits.restore}
+                  {...elementEdits}
                   onAddFrameInfo={(key, tokenSource) => addFrameText({
                     text: frameTool.resolveSource(tokenSource), tokenSource, secondary: key === "lens_model" || key === "exif",
                   })}
@@ -1771,6 +1789,7 @@ export default function EditorOverlay({
                   onPickDepthModel={handlePickDepthModel}
                   onResetDepthModel={handleResetDepthModel}
                   styleBasis={styleBasisOf(edit.transition.sizeBasis(edit.doc), transformedPreview, normalizedCrop, layoutPad)}
+                  {...elementEdits}
                 />
               </div>
             ) : tool === "split" ? (

@@ -1,7 +1,7 @@
 // The inspector of one layer, which the Text and the Frame panels show: which controls for
 // which layer, and what a field writes.
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../../testing/hookHost";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { Section } from "./controls";
@@ -20,23 +20,26 @@ const WASH = { ...createOverlayLayer({ sourceLabel: "w" }), id: "w" };
 
 const opened = (props) => elementsOf(hookHost(LayerInspector, { onPatchCoalesced() {}, ...props }).tree);
 const sections = (layer) => opened({ layer }).filter((el) => el.type === Section).map((el) => el.props.label);
+const ofType = (props, type) => opened(props).find((el) => el.type === type);
+const byTestId = (elements, testId) => elements.find((el) => el.props?.["data-testid"] === testId);
 
 describe("the inspector of a layer", () => {
   it("is a text's sections for a text, a sticker's or a wash's inspector for those, nothing for none", () => {
     expect(sections(TEXT)).toEqual(["text.content", "text.font", "text.fill", "text.stroke", "text.background", "text.shadow"]);
-    expect(opened({ layer: STICKER }).map((el) => el.type)).toEqual([StickerLayerInspector]);
-    expect(opened({ layer: WASH }).map((el) => el.type)).toEqual([OverlayLayerInspector]);
+    expect(opened({ layer: STICKER }).map((el) => el.type)).toEqual(["div", StickerLayerInspector]);
+    expect(opened({ layer: WASH }).map((el) => el.type)).toEqual(["div", OverlayLayerInspector]);
+    expect(opened({ layer: TEXT })[0].props["data-layer-inspector"]).toBe("a");
     expect(opened({ layer: null })).toEqual([]);
   });
 
   it("lets a sticker be set in the depth only as it is told", () => {
-    const of = (hasSceneDepth) => opened({ layer: STICKER, hasSceneDepth })[0].props.hasSceneDepth;
-    expect([of(true), of(false), opened({ layer: STICKER })[0].props.hasSceneDepth]).toEqual([true, false, false]);
+    const of = (hasSceneDepth) => ofType({ layer: STICKER, hasSceneDepth }, StickerLayerInspector).props.hasSceneDepth;
+    expect([of(true), of(false), ofType({ layer: STICKER }, StickerLayerInspector).props.hasSceneDepth]).toEqual([true, false, false]);
   });
 
   it("writes a field of its one layer as one step with what follows of the same fields", () => {
     const onPatchCoalesced = vi.fn();
-    const { update } = opened({ layer: STICKER, onPatchCoalesced })[0].props;
+    const { update } = ofType({ layer: STICKER, onPatchCoalesced }, StickerLayerInspector).props;
     update("s", { scale: 0.5 });
     update("s", { shadowY: 1, shadowX: 2 });
     const fill = () => ({});
@@ -46,5 +49,53 @@ describe("the inspector of a layer", () => {
       [{ s: { shadowY: 1, shadowX: 2 } }, "s|shadowX,shadowY"],
       [{ s: fill }, "s|handwriting,stickerPath"],
     ]);
+  });
+});
+
+// A template's element: over its inspector, Restore and Detach (docs/edit-document.md 3.9, U2).
+describe("the inspector of a template's element", () => {
+  // keyboardFocused asks whether a button has the keyboard's focus: these are clicked.
+  beforeEach(() => { vi.stubGlobal("Element", class {}); });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  const element = (detach = { ok: true, reason: null }, restorable = true) => () => ({ restorable, detach });
+  const row = (props) => {
+    const elements = opened(props);
+    return { restore: byTestId(elements, "instance-restore"), detach: byTestId(elements, "instance-detach"), elements };
+  };
+
+  it("has Restore and Detach over its controls, and any other layer has neither", () => {
+    const { restore, detach, elements } = row({ layer: TEXT, elementOf: (id) => (id === "a" ? element()() : null) });
+    expect([restore.props.children[1], detach.props.children[1]]).toEqual(["instance.restore", "instance.detach"]);
+    // The row is the first thing in it, before its first section.
+    const root = elements[0];
+    expect(elementsOf(root.props.children[0]).some((el) => el === restore)).toBe(true);
+    expect(elements.indexOf(restore)).toBeLessThan(elements.findIndex((el) => el.type === Section));
+    for (const layer of [TEXT, STICKER, WASH]) {
+      expect(row({ layer }).restore).toBeUndefined();
+      expect(row({ layer, elementOf: () => null }).detach).toBeUndefined();
+    }
+    expect(row({ layer: STICKER, elementOf: element() }).restore).toBeDefined();
+    expect(row({ layer: WASH, elementOf: element() }).detach).toBeDefined();
+  });
+
+  it("restores only what is changed, and says why what can't be detached can't", () => {
+    expect(row({ layer: TEXT, elementOf: element(undefined, false) }).restore.props.disabled).toBe(true);
+    expect(row({ layer: TEXT, elementOf: element() }).restore.props.disabled).toBe(false);
+    const titled = (reason) => row({ layer: TEXT, elementOf: element({ ok: false, reason }) }).detach.props;
+    expect(titled("scrim")).toMatchObject({ disabled: true, title: "instance.detachScrim" });
+    expect(titled("logo-on-photo")).toMatchObject({ disabled: true, title: "instance.detachLogo" });
+    expect(titled("not-laid-out")).toMatchObject({ disabled: true, title: "instance.detachNotReady" });
+    expect(row({ layer: TEXT, elementOf: element() }).detach.props).toMatchObject({ disabled: false, title: undefined });
+    // Greyed, it still takes the pointer, or its title would not show.
+    expect(titled("scrim").className).not.toContain("pointer-events-none");
+  });
+
+  it("restores and detaches the element it is of", () => {
+    const [onRestoreElement, onDetachElement] = [vi.fn(), vi.fn(() => true)];
+    const { restore, detach } = row({ layer: TEXT, elementOf: element(), onRestoreElement, onDetachElement });
+    restore.props.onClick({ currentTarget: {} });
+    detach.props.onClick({ currentTarget: {} });
+    expect([onRestoreElement.mock.calls, onDetachElement.mock.calls]).toEqual([[["a"]], [["a"]]]);
   });
 });

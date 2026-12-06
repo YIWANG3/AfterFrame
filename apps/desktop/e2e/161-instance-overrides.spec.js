@@ -6,9 +6,12 @@
 // clicked.
 //
 // The reference the rest starts from: with bar-id on, its elements are rows under its
-// instance's. The Frame panel around the template: the one that is on marked, Clear only
-// then, its sections in 8.6's order, no inspector for nothing selected, and the "⋯" of a
-// template or a logo of mine, and a camera logo's delete, always there.
+// instance's. What of them is changed: a dot on its row and on its instance's, open or not,
+// and a count under the templates; restored one at a time from its inspector or the deleted
+// ones' menu, or all at once, each one step; detached, a layer of the user's own that the
+// template never brings back. The Frame panel around the template: the one that is on
+// marked, Clear only then, its sections in 8.6's order, no inspector for nothing selected,
+// and the "⋯" of a template or a logo of mine, and a camera logo's delete, always there.
 
 const { test, expect } = require("@playwright/test");
 const fs = require("node:fs");
@@ -38,6 +41,21 @@ const sectionsShown = () => framePanel().locator("[data-editor-section]").evalua
 const templatesOfMine = () => window().evaluate(() => window.mediaWorkspace.listFrameTemplates());
 const logosOfMine = () => window().evaluate(() => window.mediaWorkspace.listPersonalLogos()).then((res) => res.logos);
 const menuItem = (name) => window().getByRole("menuitem", { name, exact: true });
+const rowOf = (id) => panel().locator(`[data-layer-row="${id}"]`);
+const dots = () => panel().getByTestId("instance-override");
+const changedCount = () => framePanel().getByTestId("instance-changed");
+const removedMenu = () => framePanel().getByTestId("instance-removed");
+const restoreAll = () => framePanel().getByTestId("instance-restore-all");
+const inspectorOf = (id) => framePanel().locator(`[data-layer-inspector="${id}"]`);
+const layerOf = (s, id) => s.layers.find((layer) => layer.id === id);
+const boardNow = async () => (await call("getDocument")).artboards[0];
+const frameNow = async () => (await boardNow()).children.find(({ type }) => type === "instance");
+// What the user put on the artboard: neither the photo nor the template's instance.
+const ownNow = async () => {
+  const board = await boardNow();
+  return board.children.filter(({ type, id }) => type !== "instance" && id !== board.driver);
+};
+const focusedIn = (selector) => window().evaluate((sel) => !!document.activeElement?.closest(sel), selector);
 // The confirmation a delete asks for, answered.
 const confirmDelete = () => window().getByRole("button", { name: "Delete", exact: true }).last().click();
 
@@ -82,6 +100,35 @@ async function elementRows() {
   return panel().locator(`[data-layer-kind="element"][data-layer-parent="${instance}"]`).evaluateAll((rows) => rows.map((row) => row.dataset.layerId));
 }
 
+// The photo in the Frame tool with `template` on, its elements' rows shown.
+async function withTemplate(template = "bar-id") {
+  await open();
+  await openTool(window(), "frame");
+  await step(() => templateCell(template).click());
+  await expect.poll(async () => (await state()).artboardLayers.some(({ kind }) => kind === "element")).toBe(true);
+  await elementRows();
+  return rendered();
+}
+
+// `id` selected, the keys the canvas's: no control has them.
+async function select(id) {
+  await call("selectLayers", [id]);
+  await expect.poll(async () => (await state()).selectedIds).toEqual([id]);
+  await window().evaluate(() => document.activeElement?.blur());
+}
+
+// An element's words made larger in its inspector, a step once it has landed.
+async function enlarge(id) {
+  await select(id);
+  const size = framePanel().locator('[data-editor-section="Font"] input[type="number"]').first();
+  const before = layerOf(await state(), id).fontSize;
+  await step(async () => {
+    await size.fill(String(Math.round(Number(await size.inputValue()) * 1.5)));
+    await size.press("Enter");
+  });
+  expect(layerOf(await state(), id).fontSize).toBeGreaterThan(before);
+}
+
 test.beforeAll(async () => {
   ctx = await launchApp({ testName: "instance-overrides", layersPanel: "open" });
   await expect(galleryCards(window()).first()).toBeVisible({ timeout: 15_000 });
@@ -108,6 +155,176 @@ test("reference: with bar-id on, its elements are rows under its instance's", as
   // Those the panel's tree has under it, in its order.
   const instance = await instanceRow().getAttribute("data-layer-id");
   expect(rows).toEqual((await call("getLayerTree")).filter(({ kind, parentId }) => kind === "element" && parentId === instance).map(({ id }) => id));
+});
+
+test("an element changed has a dot on its row, its instance one open or not, and the templates say how many", async () => {
+  await withTemplate();
+  await expect(dots()).toHaveCount(0);
+  await expect(instanceRow().getByTestId("instance-overridden")).toHaveCount(0);
+  await expect(changedCount()).toHaveCount(0);
+
+  await enlarge("frame/model");
+  await expect(rowOf("frame/model").getByTestId("instance-override")).toBeVisible();
+  await expect(dots()).toHaveCount(1);
+  await expect(instanceRow().getByTestId("instance-overridden")).toBeVisible();
+  await expect(changedCount()).toHaveText("Changed 1");
+  await instanceRow().getByRole("button", { name: "Collapse", exact: true }).click();
+  await expect(instanceRow()).toHaveAttribute("aria-expanded", "false");
+  await expect(instanceRow().getByTestId("instance-overridden")).toBeVisible();
+});
+
+test("Restore puts an element back as its template has it, one step; undo brings the change back", async () => {
+  await withTemplate();
+  const template = layerOf(await state(), "frame/model").fontSize;
+  await enlarge("frame/model");
+  const restore = inspectorOf("frame/model").getByTestId("instance-restore");
+  await expect(restore).toBeEnabled();
+
+  await step(() => restore.click());
+  expect(layerOf(await state(), "frame/model").fontSize).toBe(template);
+  await expect(dots()).toHaveCount(0);
+  await expect(changedCount()).toHaveCount(0);
+  await expect(restore, "nothing more to restore").toBeDisabled();
+
+  await step(() => call("undo"), -1);
+  await expect(rowOf("frame/model").getByTestId("instance-override")).toBeVisible();
+  expect(layerOf(await state(), "frame/model").fontSize).toBeGreaterThan(template);
+});
+
+test("an element moved is changed, its eye turned off is not; Restore all leaves the eye off", async () => {
+  await withTemplate();
+  // Moved where the text tool moves it: an arrow, a step once it is let go of.
+  expect(await openTool(window(), "text")).toEqual({ tool: "text", panel: "text" });
+  await select("frame/lens");
+  const at = layerOf(await state(), "frame/lens").x;
+  await step(() => window().keyboard.press("ArrowRight"));
+  expect(layerOf(await state(), "frame/lens").x).toBeGreaterThan(at);
+  await expect(rowOf("frame/lens").getByTestId("instance-override")).toBeVisible();
+
+  await step(() => rowOf("frame/model").getByTestId("layer-visibility").click());
+  await expect(rowOf("frame/model").getByTestId("layer-visibility")).toHaveAttribute("aria-pressed", "true");
+  await expect(rowOf("frame/model").getByTestId("instance-override")).toHaveCount(0);
+  await expect(dots()).toHaveCount(1);
+
+  await openTool(window(), "frame");
+  await expect(changedCount()).toHaveText("Changed 1");
+  await step(() => restoreAll().click());
+  await expect(dots()).toHaveCount(0);
+  await expect(instanceRow().getByTestId("instance-overridden")).toHaveCount(0);
+  expect(layerOf(await state(), "frame/lens").x).toBe(at);
+  expect((await frameNow()).overrides).toEqual({ model: { visible: false } });
+  await expect(rowOf("frame/model").getByTestId("layer-visibility")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("an element deleted is under Removed, and put back from there, one step", async () => {
+  await withTemplate();
+  await select("frame/lens");
+  await step(() => window().keyboard.press("Delete"));
+  await expect(rowOf("frame/lens")).toHaveCount(0);
+  await expect(removedMenu()).toHaveText("Removed 1");
+  await expect(instanceRow().getByTestId("instance-overridden")).toBeVisible();
+  await expect(changedCount(), "deleted is not changed").toHaveCount(0);
+
+  await removedMenu().click();
+  await step(() => window().locator('[data-instance-removed="lens"]').click());
+  await expect(rowOf("frame/lens")).toHaveCount(1);
+  expect(await elementRows()).toContain("frame/lens");
+  await expect(removedMenu()).toHaveCount(0);
+  await expect(instanceRow().getByTestId("instance-overridden")).toHaveCount(0);
+});
+
+test("Restore all puts back what was changed and deleted, one step", async () => {
+  await withTemplate();
+  await enlarge("frame/model");
+  await enlarge("frame/lens");
+  await select("frame/logo");
+  await step(() => window().keyboard.press("Delete"));
+  await expect(changedCount()).toHaveText("Changed 2");
+  await expect(removedMenu()).toHaveText("Removed 1");
+
+  await step(() => restoreAll().click());
+  await expect(dots()).toHaveCount(0);
+  await expect(instanceRow().getByTestId("instance-overridden")).toHaveCount(0);
+  await expect(changedCount()).toHaveCount(0);
+  await expect(removedMenu()).toHaveCount(0);
+  await expect(restoreAll()).toHaveCount(0);
+  expect(await elementRows()).toEqual(expect.arrayContaining(["frame/model", "frame/lens", "frame/logo"]));
+});
+
+test("Detach makes an element a layer of the user's own, one step, that the template never brings back", async () => {
+  await withTemplate();
+  const { historyIndex: start } = await rendered();
+  const before = await call("getDocument");
+  const artboard = await panel().getByTestId("artboard-row").getAttribute("data-layer-id");
+  await select("frame/model");
+
+  await step(() => inspectorOf("frame/model").getByTestId("instance-detach").click());
+  await expect.poll(async () => (await state()).selectedIds).toEqual(["detached-model"]);
+  await expect(rowOf("detached-model")).toHaveAttribute("data-layer-parent", artboard);
+  await expect(rowOf("detached-model")).toHaveAttribute("aria-selected", "true");
+  await expect(rowOf("frame/model")).toHaveCount(0);
+  expect(await elementRows()).not.toContain("frame/model");
+  // Its inspector is a text's, with no template's row on it.
+  await expect(inspectorOf("detached-model").locator('[data-editor-section="Content"] textarea')).toHaveValue("Canon EOS R6 Mark II");
+  await expect(framePanel().getByTestId("instance-detach")).toHaveCount(0);
+  const node = (await ownNow()).find(({ id }) => id === "detached-model");
+  expect(node).toMatchObject({ type: "text", place: expect.any(Object) });
+
+  // Restore all, with something else to restore: not that one.
+  await enlarge("frame/lens");
+  await step(() => restoreAll().click());
+  await expect(rowOf("frame/model")).toHaveCount(0);
+  expect((await frameNow()).detached).toEqual(["model"]);
+
+  // The same template again, after another change: not a second one.
+  await enlarge("frame/lens");
+  await step(() => templateCell("bar-id").click());
+  expect((await state()).artboardLayers.filter(({ element }) => element === "model")).toEqual([]);
+  expect((await ownNow()).map(({ id }) => id)).toEqual(["detached-model"]);
+
+  // Another template: the node as it was, and that template's own camera name.
+  await step(() => templateCell("bar-full").click());
+  expect((await ownNow()).find(({ id }) => id === "detached-model")).toMatchObject({ text: node.text, place: node.place });
+  await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model")).toBe(true);
+
+  // And back, a step at a time, to before it was detached.
+  while ((await state()).historyIndex > start) await step(() => call("undo"), -1);
+  expect(await call("getDocument")).toEqual(before);
+});
+
+test("on overlay-exif the scrim and the logo on the photo can't be detached, and say why; its words on the photo can", async () => {
+  await withTemplate("overlay-exif");
+  await select("frame/scrim");
+  const scrim = inspectorOf("frame/scrim").getByTestId("instance-detach");
+  await expect(scrim).toBeDisabled();
+  await expect(scrim).toHaveAttribute("title", "A scrim can’t be detached");
+  await select("frame/logo");
+  const logo = inspectorOf("frame/logo").getByTestId("instance-detach");
+  await expect(logo).toBeDisabled();
+  await expect(logo).toHaveAttribute("title", "A logo on the photo can’t be detached");
+
+  const [board] = (await call("getDocument")).artboards;
+  await select("frame/exif");
+  await step(() => inspectorOf("frame/exif").getByTestId("instance-detach").click());
+  await expect.poll(async () => (await state()).selectedIds).toEqual(["detached-exif"]);
+  await expect(rowOf("detached-exif")).toHaveAttribute("data-layer-parent", board.driver);
+  expect((await state()).attachedLayers).toContain("detached-exif");
+  await expect(rowOf("frame/exif")).toHaveCount(0);
+});
+
+test("from the keys, Restore all and Detach hand the focus on, not to the page", async () => {
+  await withTemplate();
+  await enlarge("frame/model");
+  await restoreAll().focus();
+  await step(() => window().keyboard.press("Enter"));
+  await expect(restoreAll()).toHaveCount(0);
+  expect(await focusedIn("[data-frame-template]"), "the first template").toBe(true);
+
+  await select("frame/model");
+  await inspectorOf("frame/model").getByTestId("instance-detach").focus();
+  await step(() => window().keyboard.press("Enter"));
+  await expect.poll(async () => (await state()).selectedIds).toEqual(["detached-model"]);
+  expect(await focusedIn('[data-layer-inspector="detached-model"]'), "its inspector").toBe(true);
 });
 
 test("the template that is on is marked, and no other; Clear is there only while one is on", async () => {

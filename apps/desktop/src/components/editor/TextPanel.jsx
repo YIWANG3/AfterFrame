@@ -62,6 +62,11 @@ export default function TextPanel({
   onResetDepthModel,
   // What the sizes on this panel are shown against (imageMath.styleBasisOf).
   styleBasis = "",
+  // A template's element in the inspector: whether it can be restored and detached, and
+  // those (LayerInspector).
+  elementOf,
+  onRestoreElement,
+  onDetachElement,
 }) {
   const { t } = useTranslation("editor");
   // What the Text tool adds to is what is on the photo. Its top text is what the
@@ -338,6 +343,9 @@ export default function TextPanel({
           layer={inspected}
           onPatchCoalesced={onPatchCoalesced}
           hasSceneDepth={hasSceneDepth && !!inspected && isAttached(inspected.id)}
+          elementOf={elementOf}
+          onRestoreElement={onRestoreElement}
+          onDetachElement={onDetachElement}
         />
       </div>
       {pickerSource && (

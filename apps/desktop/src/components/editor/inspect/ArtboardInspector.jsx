@@ -44,6 +44,17 @@ export default function ArtboardInspector({
   onRenameTemplate,
   onDuplicateTemplate,
   onDeleteTemplate,
+  // What of the one that is on is changed and deleted (TemplateSection's changed, removed),
+  // and putting it back: all of it, or one deleted, by its key.
+  changedElements = 0,
+  removedElements = [],
+  onRestoreAll,
+  onRestoreRemoved,
+  // A template's element in the inspector: whether it can be restored and detached, and
+  // those, by its id (LayerInspector).
+  elementOf,
+  onRestoreElement,
+  onDetachElement,
   // Add to the frame; the editor picks the spot and the colour.
   onAddFrameInfo,
   onAddFrameText,
@@ -110,6 +121,10 @@ export default function ArtboardInspector({
               onRenameTemplate={onRenameTemplate}
               onDuplicateTemplate={onDuplicateTemplate}
               onDeleteTemplate={onDeleteTemplate}
+              changed={changedElements}
+              removed={removedElements}
+              onRestoreAll={onRestoreAll}
+              onRestoreRemoved={onRestoreRemoved}
             />
           </Section>
           <Section label={t("frame.canvas")}>
@@ -142,6 +157,9 @@ export default function ArtboardInspector({
             layer={inspected}
             onPatchCoalesced={onPatchCoalesced}
             hasSceneDepth={hasSceneDepth && !!inspected && isAttached(inspected.id)}
+            elementOf={elementOf}
+            onRestoreElement={onRestoreElement}
+            onDetachElement={onDetachElement}
           />
         </div>
       </div>

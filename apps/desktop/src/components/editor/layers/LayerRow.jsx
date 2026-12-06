@@ -149,6 +149,15 @@ export default function LayerRow({
           {row.label}
         </span>
       )}
+      {/* Changed of its template: a dot, no words, as Edited is a mark of its own. */}
+      {row.marks.changed && (
+        <span
+          data-testid={row.kind === "instance" ? "instance-overridden" : "instance-override"}
+          className="h-[5px] w-[5px] flex-none rounded-full bg-warn"
+          title={t("layers.marks.changed")}
+          aria-label={t("layers.marks.changed")}
+        />
+      )}
       {size && <span className="flex-none text-[10px] tabular-nums text-muted2">{size}</span>}
       {row.marks.lut && (
         <span className="flex-none rounded bg-[var(--fill)] px-[5px] py-px text-[10px] text-muted" title={t("layers.marks.lut")}>

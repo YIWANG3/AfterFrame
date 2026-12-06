@@ -346,6 +346,16 @@
     "exportCustom": "Custom",
     "exportLarger": "Larger than the photo"
   },
+  "instance": {
+    "changed": "Changed {{count}}",
+    "removed": "Removed {{count}}",
+    "restoreAll": "Restore all",
+    "restore": "Restore",
+    "detach": "Detach",
+    "detachScrim": "A scrim can’t be detached",
+    "detachLogo": "A logo on the photo can’t be detached",
+    "detachNotReady": "Not laid out yet"
+  },
   "layers": {
     "title": "Layers",
     "artboard": "Artboard",
@@ -369,7 +379,8 @@
     "marks": {
       "depth": "Depth",
       "lut": "LUT",
-      "z": "Depth position {{value}}%"
+      "z": "Depth position {{value}}%",
+      "changed": "Changed"
     },
     "menu": {
       "rename": "Rename",

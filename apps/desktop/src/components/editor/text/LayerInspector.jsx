@@ -1,9 +1,13 @@
 // The inspector of one layer: a text's, a sticker's or a wash's controls. The Text and the
-// Frame panels show it for the layer they edit.
+// Frame panels show it for the layer they edit. Over a template's element, a row to restore
+// it as its template has it and to detach it, a node of the user's own (docs/edit-document.md
+// 3.9, U2).
 
-import { useCallback, useEffect, useEffectEvent, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { RotateCcw, Unlink } from "lucide-react";
 import { TextArea, Toggle, SliderRow } from "../../../ui";
+import { keyboardFocused } from "../../../ui/layers";
 import { isTextLayer, isStickerLayer, isOverlayLayer } from "../layerStack";
 import { getBgPadding } from "../textState";
 import { Section, FieldCell, SegGroup, PairedFields } from "./controls";
@@ -27,6 +31,15 @@ export function useLayerUpdate(onPatchCoalesced) {
   }, [onPatchCoalesced]);
 }
 
+// Why an element can't be detached (frameCommands.detachableOf), as its button's title says.
+const CANT_DETACH = { scrim: "instance.detachScrim", "logo-on-photo": "instance.detachLogo", "not-laid-out": "instance.detachNotReady" };
+
+const ROW_BUTTON = "inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] transition-colors";
+const rowButton = (disabled) => `${ROW_BUTTON} ${disabled ? "cursor-default text-muted2/50" : "text-muted hover:bg-hover hover:text-text"}`;
+
+// What the keyboard can be on, enabled, in the inspector's order.
+const FOCUSABLE = ":is(textarea, input, select, button):not(:disabled)";
+
 /**
  * @param {object} props
  *   layer: the layer shown, in the numbers the panel shows (layersToDisplay), or null: none
@@ -34,10 +47,28 @@ export function useLayerUpdate(onPatchCoalesced) {
  *     the same signature
  *   hasSceneDepth: whether a sticker can be set in the photo's depth (one on the photo, with
  *     a depth map)
+ *   elementOf(id): of a template's element, { restorable, detach: { ok, reason } }; null of
+ *     any other layer
+ *   onRestoreElement(id), onDetachElement(id): each one step; the latter says whether it was
+ *     detached, the node it is now then selected
  */
-export default function LayerInspector({ layer, onPatchCoalesced, hasSceneDepth = false }) {
+export default function LayerInspector({
+  layer, onPatchCoalesced, hasSceneDepth = false, elementOf = () => null, onRestoreElement, onDetachElement,
+}) {
   const { t } = useTranslation("editor");
   const update = useLayerUpdate(onPatchCoalesced);
+
+  // Restore or Detach pressed from the keys: once what it did is drawn, a button gone or
+  // greyed with it has let go of the focus, which goes on to what is first in the inspector
+  // now (the node detached is selected), not to the page (docs/focus-design.md, rule 1).
+  const rootRef = useRef(null);
+  const handOnRef = useRef(false);
+  useLayoutEffect(() => {
+    if (!handOnRef.current) return;
+    handOnRef.current = false;
+    const root = rootRef.current;
+    if (root && !root.contains(document.activeElement)) root.querySelector(FOCUSABLE)?.focus();
+  });
 
   const [vPadLinked, setVPadLinked] = useState(true);
   const [hPadLinked, setHPadLinked] = useState(true);
@@ -52,11 +83,10 @@ export default function LayerInspector({ layer, onPatchCoalesced, hasSceneDepth 
   const layerId = layer?.id;
   useEffect(() => { syncPadLinks(); }, [layerId]);
 
-  if (isStickerLayer(layer)) return <StickerLayerInspector layer={layer} update={update} hasSceneDepth={hasSceneDepth} />;
-  if (isOverlayLayer(layer)) return <OverlayLayerInspector layer={layer} update={update} />;
-  if (!isTextLayer(layer)) return null;
-  const current = layer;
-  return (
+  if (!isStickerLayer(layer) && !isOverlayLayer(layer) && !isTextLayer(layer)) return null;
+  const element = elementOf(layer.id);
+  // A text's sections.
+  const textSections = (current) => (
     <>
       {/* Content */}
       <Section label={t("text.content")}>
@@ -197,5 +227,45 @@ export default function LayerInspector({ layer, onPatchCoalesced, hasSceneDepth 
 
       <GlowSection layer={current} update={update} />
     </>
+  );
+
+  return (
+    <div ref={rootRef} data-layer-inspector={layer.id}>
+      {element && (
+        <div className="flex items-center gap-1 border-b border-border/60 px-4 py-2">
+          <button
+            type="button"
+            data-testid="instance-restore"
+            disabled={!element.restorable}
+            onClick={(event) => {
+              handOnRef.current = keyboardFocused(event.currentTarget);
+              onRestoreElement?.(layer.id);
+            }}
+            className={rowButton(!element.restorable)}
+          >
+            <RotateCcw className="h-3 w-3" />
+            {t("instance.restore")}
+          </button>
+          {/* Greyed with its reason in its title, which a greyed button still shows. */}
+          <button
+            type="button"
+            data-testid="instance-detach"
+            disabled={!element.detach.ok}
+            title={element.detach.ok ? undefined : t(CANT_DETACH[element.detach.reason])}
+            onClick={(event) => {
+              const keys = keyboardFocused(event.currentTarget);
+              handOnRef.current = !!onDetachElement?.(layer.id) && keys;
+            }}
+            className={rowButton(!element.detach.ok)}
+          >
+            <Unlink className="h-3 w-3" />
+            {t("instance.detach")}
+          </button>
+        </div>
+      )}
+      {isStickerLayer(layer) ? <StickerLayerInspector layer={layer} update={update} hasSceneDepth={hasSceneDepth} />
+        : isOverlayLayer(layer) ? <OverlayLayerInspector layer={layer} update={update} />
+          : textSections(layer)}
+    </div>
   );
 }

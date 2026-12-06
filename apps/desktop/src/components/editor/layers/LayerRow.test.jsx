@@ -133,6 +133,20 @@ describe("a row", () => {
     expect(z.props.children).toEqual([40, "%"]);
   });
 
+  // Changed of its template: a dot with its name in its title, and no words a row's label
+  // would be read with (150's labelOf reads the span that truncates).
+  it("marks an element changed, and its instance, with a dot that says so and has no words", () => {
+    const dot = (tree) => elementsOf(tree).find((el) => el.props.title === "layers.marks.changed");
+    const marked = { ...NO_MARKS, changed: true };
+    for (const [r, testId] of [[ELEMENT, "instance-override"], [INSTANCE, "instance-overridden"]]) {
+      const shownDot = dot(shown({ row: { ...r, marks: marked } }));
+      expect(shownDot.props).toMatchObject({ "data-testid": testId, "aria-label": "layers.marks.changed" });
+      expect(shownDot.props.children).toBeUndefined();
+      expect(shownDot.props.className).not.toContain("truncate");
+      expect(dot(shown({ row: r }))).toBeUndefined();
+    }
+  });
+
   it("is named in place: a double click begins it, the field says the name it has and, empty, the one it would have", () => {
     const onBeginRename = vi.fn();
     shown({ row: row(), onBeginRename }).props.onDoubleClick();

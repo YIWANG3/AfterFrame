@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createInstance, deepFreeze } from "../../../../shared/editDocument.mjs";
 import { applyTemplate, frameOf, patchOverride, restoreElement, setHidden, setOverride } from "./frameCommands";
-import { changedKeysOf, isChanged } from "./overrides";
+import { changedKeysOf, changesOf, isChanged } from "./overrides";
 import { builtin, openBoard } from "./testing/boardEdit";
 import { EXIF, stubbedDocument } from "./testing/todaysFrame";
 
@@ -41,5 +41,25 @@ describe("which of a template's elements are changed", () => {
     expect(changedKeysOf(frameOf(back))).toEqual(["model"]);
     expect(changedKeysOf(frameOf(restoreElement(patchOverride(back, "model", { locked: true }), "model")))).toEqual([]);
     expect(changedKeysOf(frameOf(setHidden(doc, "model", true)))).toEqual([]);
+  });
+});
+
+describe("what of a template is changed and deleted", () => {
+  const KEYS = ["scrim", "model", "lens", "exif", "logo"];
+
+  it("is nothing of an instance as it is put on", () => {
+    expect(changesOf(instance(), KEYS)).toEqual({ changed: [], deleted: [] });
+  });
+
+  it("is in the template's order, a deleted one not among the changed, nor a key the template has not", () => {
+    const node = instance({
+      overrides: { logo: { scale: 2 }, model: { fontSize: 90 }, exif: { text: "Mine" }, gone: { fontSize: 1 }, lens: { visible: false } },
+      hidden: ["exif", "scrim", "never"],
+    });
+    expect(changesOf(node, KEYS)).toEqual({ changed: ["model", "logo"], deleted: ["scrim", "exif"] });
+  });
+
+  it("is not one detached", () => {
+    expect(changesOf(instance({ overrides: { model: { fontSize: 90 } }, detached: ["model"] }), KEYS)).toEqual({ changed: [], deleted: [] });
   });
 });

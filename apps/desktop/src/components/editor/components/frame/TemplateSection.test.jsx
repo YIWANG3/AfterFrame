@@ -1,14 +1,16 @@
 // The Frame panel's templates: which one is marked as on, what the "⋯" of one of mine
-// offers, and when Clear is there.
+// offers, when Clear is there, and the row of what of the one that is on was changed.
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../../../testing/hookHost";
 import { FRAME_TEMPLATES } from "../../frameTemplates";
 import MoreMenu from "./MoreMenu";
 import TemplateSection from "./TemplateSection";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../../testing/hookHost")).hooks }));
-vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key, options) => (options?.name ? `${key} ${options.name}` : key) }) }));
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({ t: (key, options) => (options?.name ? `${key} ${options.name}` : options?.count !== undefined ? `${key} ${options.count}` : key) }),
+}));
 const confirmed = vi.hoisted(() => ({ answer: true, asked: [] }));
 vi.mock("../../../confirm", () => ({ confirm: async (options) => { confirmed.asked.push(options.title); return confirmed.answer; } }));
 
@@ -23,6 +25,7 @@ function section(props = {}) {
     templates: TEMPLATES, thumbs: new Map(), cellAspect: 1,
     onApplyPreset: record("apply"), onClearPreset: record("clear"), onSaveTemplate: record("save"),
     onRenameTemplate: record("rename"), onDuplicateTemplate: record("duplicate"), onDeleteTemplate: record("delete"),
+    onRestoreAll: record("restoreAll"), onRestoreRemoved: record("restoreRemoved"),
     ...props,
   });
   const elements = () => elementsOf(host.tree);
@@ -70,5 +73,41 @@ describe("the templates", () => {
     const { calls, elements } = section({ current: BAR });
     clearButton(elements()).props.onClick();
     expect(calls).toEqual([["clear"]]);
+  });
+});
+
+describe("what of the template that is on was changed", () => {
+  // keyboardFocused asks whether a button has the keyboard's focus: these are clicked.
+  beforeEach(() => { vi.stubGlobal("Element", class {}); });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  const byTestId = (elements, testId) => elements.find((el) => el.props?.["data-testid"] === testId) ?? null;
+  const removedMenu = (elements) => elements.find((el) => el.type === MoreMenu && el.props.data["data-testid"] === "instance-removed") ?? null;
+  const REMOVED = [{ key: "model", label: "EOS R5" }, { key: "exif", label: "50mm f/1.8" }];
+
+  it("is not there while nothing is", () => {
+    const elements = section({ current: BAR }).elements();
+    expect([byTestId(elements, "instance-changed"), byTestId(elements, "instance-restore-all"), removedMenu(elements)]).toEqual([null, null, null]);
+  });
+
+  it("says how many are changed, and restores all of them", () => {
+    const { calls, elements } = section({ current: BAR, changed: 2 });
+    expect(byTestId(elements(), "instance-changed").props.children).toBe("instance.changed 2");
+    expect(removedMenu(elements())).toBeNull();
+    byTestId(elements(), "instance-restore-all").props.onClick({ currentTarget: {} });
+    expect(calls).toEqual([["restoreAll"]]);
+  });
+
+  it("lists those deleted to put back one by one, and has Restore all for them too", () => {
+    const { calls, elements } = section({ current: BAR, removed: REMOVED });
+    expect(byTestId(elements(), "instance-changed")).toBeNull();
+    expect(byTestId(elements(), "instance-restore-all")).not.toBeNull();
+    const menu = removedMenu(elements());
+    expect(menu.props.title).toBe("instance.removed 2");
+    expect(menu.props.items.map(({ key, label, data }) => [key, label, data])).toEqual([
+      ["model", "EOS R5", { "data-instance-removed": "model" }], ["exif", "50mm f/1.8", { "data-instance-removed": "exif" }],
+    ]);
+    menu.props.items[1].onSelect({ currentTarget: {} });
+    expect(calls).toEqual([["restoreRemoved", "exif"]]);
   });
 });

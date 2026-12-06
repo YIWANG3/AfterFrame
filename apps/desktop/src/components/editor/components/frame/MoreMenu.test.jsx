@@ -45,9 +45,9 @@ describe("the ⋯ menu", () => {
     button().props.onClick(press);
     host.render();
     expect(button().props["aria-expanded"]).toBe(true);
-    expect(items().map((el) => [el.props["data-menu-item"], el.props.children[1]])).toEqual([["rename", "Rename"], ["delete", "Delete"]]);
+    expect(items().map((el) => [el.props["data-menu-item"], el.props.children[1].props.children])).toEqual([["rename", "Rename"], ["delete", "Delete"]]);
     expect(dismissed.enabled.at(-1)).toBe(true);
-    items()[1].props.onClick();
+    items()[1].props.onClick({});
     host.render();
     expect([chosen, items(), dismissed.enabled.at(-1)]).toEqual([["delete"], [], false]);
   });
@@ -59,5 +59,28 @@ describe("the ⋯ menu", () => {
     button().props.onClick(press);
     host.render();
     expect([items(), chosen]).toEqual([[], []]);
+  });
+
+  // The template's deleted elements: another button, items of no icon with attributes of
+  // their own, each given the click it was chosen with.
+  it("is another button where it is given one, its items' own attributes on them", () => {
+    const chosen = [];
+    const host = hookHost(MoreMenu, {
+      title: "Removed",
+      className: "removed",
+      children: "Removed 2",
+      items: [{ key: "model", label: "EOS R5", data: { "data-instance-removed": "model" }, onSelect: (event) => chosen.push(event) }],
+    });
+    const elements = () => elementsOf(host.tree);
+    const button = elements().find((el) => el.type === "button" && el.props["aria-haspopup"]);
+    expect(button.props).toMatchObject({ className: "removed", children: "Removed 2" });
+    button.props.onClick(press);
+    host.render();
+    const [item] = elements().filter((el) => el.props?.role === "menuitem");
+    expect(item.props).toMatchObject({ "data-menu-item": "model", "data-instance-removed": "model" });
+    expect(item.props.children[0]).toBeFalsy();
+    const event = { currentTarget: item };
+    item.props.onClick(event);
+    expect(chosen).toEqual([event]);
   });
 });

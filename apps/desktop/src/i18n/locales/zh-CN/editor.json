@@ -346,6 +346,16 @@
     "exportCustom": "自定义",
     "exportLarger": "比照片大"
   },
+  "instance": {
+    "changed": "改过 {{count}} 项",
+    "removed": "已删掉 {{count}} 项",
+    "restoreAll": "全部恢复",
+    "restore": "恢复",
+    "detach": "分离",
+    "detachScrim": "蒙层不能分离",
+    "detachLogo": "照片上的 logo 不能分离",
+    "detachNotReady": "还没排好"
+  },
   "layers": {
     "title": "图层",
     "artboard": "画板",
@@ -369,7 +379,8 @@
     "marks": {
       "depth": "深度",
       "lut": "LUT",
-      "z": "深度位置 {{value}}%"
+      "z": "深度位置 {{value}}%",
+      "changed": "改过"
     },
     "menu": {
       "rename": "改名",

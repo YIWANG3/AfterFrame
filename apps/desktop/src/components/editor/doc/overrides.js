@@ -20,3 +20,16 @@ export function isChanged(instance, key) {
   const overrides = instance.overrides ?? {};
   return Object.hasOwn(overrides, key) && isChangedOverride(overrides[key]) && !(instance.detached ?? []).includes(key);
 }
+
+/**
+ * What of its template the user changed and deleted, in the template's order: { changed,
+ * deleted }, keys of `keys` (resolveInstance.elementKeys of its template). One deleted is
+ * not among the changed: it is not there to be seen, and putting it back restores it.
+ */
+export function changesOf(instance, keys) {
+  const hidden = instance.hidden ?? [];
+  return {
+    changed: keys.filter((key) => !hidden.includes(key) && isChanged(instance, key)),
+    deleted: keys.filter((key) => hidden.includes(key)),
+  };
+}
