@@ -9,6 +9,7 @@ import useAssetMutations from "./useAssetMutations";
 import useImportPipeline from "./useImportPipeline";
 import { usePref } from "./usePref";
 import { askDetailSource, createSourcePresence, detailWithSeenSource } from "./sourcePresence";
+import { createRefreshGate } from "./refreshGate";
 import { adoptLegacyPref, bool, intIn, oneOf, readPref, writePref } from "../utils/prefs";
 import { isEmptyValue,
   DEFAULT_SCOPE, LIBRARY_SORTS, appendPage, folderBase, chooseSelectionAfterReload, detailIsStale, editScopeFromRules, filterItemsByQuery, facetScopeOf, hasRefinement, isNarrowedScope, rulesDirty,
@@ -410,6 +411,9 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
       // answer, for the place left, lands last and wins. A refresh of the
       // same place keeps the mark, which reveals rely on.
       if (scopeKeyOf(target) !== loadedScopeRef.current) loadedScopeRef.current = null;
+      // Opening a view of missing originals, or a full refresh of one: check
+      // the disk, in the background (requestMissingSweep below).
+      if (!preserveView && scopeShowsMissingOnly(target)) requestMissingSweep();
     }
     try {
       const nextOffset = append ? browserOffset : 0;
@@ -499,6 +503,38 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
   // Re-browse what the grid shows, keeping scroll and selection. Background
   // callers (jobs, catalog-changed, addToCollection) use this.
   const refreshBrowse = () => loadBrowser({ scope: scopeRef.current, preserveView: true });
+
+  // A view of missing originals: its photos are the ones the catalog flags
+  // missing, and only a sweep of the whole library brings the flags up to
+  // date, tens of seconds on a network share. That sweep ran inside the
+  // view's first page, and every click waited behind it
+  // (docs/review/2026-12-05-前后台资源争用梳理.md, B8). Now the page comes from
+  // the flags at once; opening or refreshing the view sweeps in the
+  // background (verify-assets, the sidecar's background lane), one sweep at
+  // a time, and the view is browsed again when the sweep changed anything:
+  // a file put back leaves it, one deleted since comes in. `missingChecking`
+  // shows on its bar meanwhile.
+  const [missingChecking, setMissingChecking] = useState(false);
+  const sweepMissingRef = useRef(null);
+  sweepMissingRef.current = async () => {
+    setMissingChecking(true);
+    try {
+      const result = await Promise.resolve(api.verifyAssets({})).catch(() => null);
+      const changed = (result?.newly_missing || 0) + (result?.recovered || 0) + (result?.folded || 0) > 0;
+      if (!changed) return;
+      bumpCatalogRevision();
+      void api.getSummary().then((next) => next && setSummary(next)).catch(() => {});
+      loadFacetValues();
+      if (scopeShowsMissingOnly(scopeRef.current)) await loadBrowser({ scope: scopeRef.current, preserveView: true });
+    } finally {
+      setMissingChecking(false);
+    }
+  };
+  const missingSweepRef = useRef(null);
+  if (!missingSweepRef.current) missingSweepRef.current = createRefreshGate({ run: () => sweepMissingRef.current(), intervalMs: 0 });
+  const requestMissingSweep = () => {
+    if (api.has("verifyAssets")) missingSweepRef.current.request();
+  };
 
   // The grid asks whether the originals of the cards in view are there
   // (Gallery, as it scrolls). One request at a time, the latest cards next;
@@ -1117,6 +1153,8 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
     facetScope: facetScopeOf(scope),
     // Only photos whose original is missing: the relink / remove bar's views.
     showsMissingOnly: scopeShowsMissingOnly(scope),
+    // Such a view's check of the disk is running (requestMissingSweep).
+    missingChecking,
     activeSmartCollectionId: scope.smartCollectionId,
     // Filter bar: "Save as smart collection" when there is something to save,
     // "Update" when an open smart collection's conditions were changed.

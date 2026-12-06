@@ -2,7 +2,7 @@
 // Shape and ctx: see tools/index.js.
 
 const fs = require("node:fs");
-const { ANY_OF_ARG, EXCLUDE_ARG, ONE_OR_MANY, compactAsset, facetFiltersFrom, nearToBounds, withLiveSources } = require("./shared");
+const { ANY_OF_ARG, EXCLUDE_ARG, ONE_OR_MANY, compactAsset, facetFiltersFrom, nearToBounds, sweepIfAskingForMissing, withLiveSources } = require("./shared");
 
 const VIEW_MAX_ASSETS = 8;
 const VIEW_EDGE_PX = 384;
@@ -127,6 +127,7 @@ module.exports = (ctx) => {
           if (args.geo.min_precision) geo.min_precision = args.geo.min_precision;
           filters.geo = geo;
         }
+        await sweepIfAskingForMissing(commands, { status: args.status, filters });
         const rows = await withLiveSources(commands, await commands.browseImages({
           status: args.status || "all",
           limit: args.limit || 24,

@@ -41,3 +41,24 @@ test("the catalog's word stands when the check fails, or there is nothing to che
   const empty = [];
   assert.equal(await withLiveSources({ checkSources: async () => assert.fail("asked about nothing") }, empty), empty);
 });
+
+test("a search for missing originals sweeps the library first; any other search doesn't", async () => {
+  const { asksForMissing, sweepIfAskingForMissing } = require("./tools/shared");
+  assert.equal(asksForMissing({ status: "missing" }), true);
+  assert.equal(asksForMissing({ status: "all", filters: { missing: true } }), true);
+  assert.equal(asksForMissing({ status: "all", filters: { missing: false } }), true, "present ones: the same flag");
+  assert.equal(asksForMissing({ status: "all", filters: { any_of: [{ rating_min: 4 }, { missing: true }] } }), true);
+  assert.equal(asksForMissing({ status: "all", filters: { rating_min: 4 }, base: { status: "all", filters: { missing: "true" } } }), true);
+  assert.equal(asksForMissing({ status: "all", filters: { rating_min: 4 } }), false);
+  assert.equal(asksForMissing({ status: "all" }), false);
+  assert.equal(asksForMissing(undefined), false);
+
+  const swept = [];
+  const commands = { verifyAssets: async (options) => { swept.push(options); return { checked: 3 }; } };
+  await sweepIfAskingForMissing(commands, { status: "all", filters: { missing: true } });
+  await sweepIfAskingForMissing(commands, { status: "all", filters: { rating_min: 4 } });
+  assert.deepEqual(swept, [{}]);
+  // A sweep that fails leaves the stored flags to answer.
+  await sweepIfAskingForMissing({ verifyAssets: async () => { throw new Error("timed out"); } }, { status: "missing" });
+  await sweepIfAskingForMissing({}, { status: "missing" });
+});

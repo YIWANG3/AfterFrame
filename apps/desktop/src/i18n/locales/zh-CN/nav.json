@@ -12,6 +12,7 @@
     "similar": "相似照片"
   },
   "missingView": {
+    "checking": "正在检查磁盘上的文件…",
     "relinkAll": "全部从文件夹重新连接…",
     "relinkSome_other": "从文件夹重新连接 {{count}} 张…",
     "removeAll": "全部从图库移除…",

@@ -12,6 +12,7 @@
     "similar": "Similar Photos"
   },
   "missingView": {
+    "checking": "Checking files on disk…",
     "relinkAll": "Relink All from Folder…",
     "relinkSome_one": "Relink {{count}} from Folder…",
     "relinkSome_other": "Relink {{count}} from Folder…",
