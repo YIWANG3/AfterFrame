@@ -1,6 +1,7 @@
 // What the plan draws over the photo (drawables.js), projected straight from the document,
 // is where the save before it put each layer (saveImage.js's mapLayer, of the editor's v1
-// layers): over the save's whole corpus, to the last digits a sum of floats can differ in.
+// layers): by the plan's whole pixels of that save ("today"), over the save's whole corpus,
+// to the last digits a sum of floats can differ in; by its own, within a pixel.
 // doc/projectLayers.test.js proves the same of one attached layer and its numbers alone.
 
 import { describe, expect, it } from "vitest";
@@ -39,12 +40,13 @@ function mapLayerOf(plan) {
   };
 }
 
-function drawnBoth(entry) {
+function drawnBoth(entry, rule = "today") {
   const transition = transitionOf(entry);
   const layout = transition.layoutOf(entry.doc);
   const sources = { [photoOf(entry.doc).source.sid]: { ...entry.s1, downsampled: false } };
-  const plan = planDocument(entry.doc, layout, { kind: "export" }, { sources });
+  const plan = planDocument(entry.doc, layout, { kind: "export" }, { sources, rule });
   return {
+    plan,
     planned: drawablesOf(plan, { layout, blobs: entry.blobs }).map(({ layer }) => layer),
     today: transition.layers(entry.doc).map(mapLayerOf(plan)),
   };
@@ -58,6 +60,26 @@ describe("what the plan draws over the photo", () => {
         return differences(planned, today, { at: entry.name });
       });
       expect(wrong).toEqual([]);
+    });
+  }
+
+  // The plan's photo is on whole pixels, cut where the main process cuts (renderPlan.js,
+  // latticeOf), and a layer goes with the photo's own pixels: within a pixel of where
+  // mapLayer puts it on the same file, which knows only the cut's corner and one scale.
+  for (const [group, make] of Object.entries(GROUPS)) {
+    it(`is, by the plan's own whole pixels, within a pixel of where mapLayer puts it on that file: ${group}`, () => {
+      const far = make().flatMap((entry) => {
+        const { plan, planned, today } = drawnBoth(entry, "plan");
+        const { w, h } = plan.size;
+        return planned.flatMap((layer, i) => {
+          const was = today[i];
+          const off = layer.type === "overlay"
+            ? Math.max(...["x", "y", "width", "height"].map((key) => Math.abs(layer.overlayRect[key] - was.overlayRect[key]) * (key === "x" || key === "width" ? w : h)))
+            : Math.hypot((layer.x - was.x) * w, (layer.y - was.y) * h);
+          return off <= 1 ? [] : [`${entry.name} #${i}: ${off.toFixed(3)} px`];
+        });
+      });
+      expect(far).toEqual([]);
     });
   }
 

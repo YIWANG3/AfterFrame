@@ -1,76 +1,91 @@
-// The artboard row's size: the one the layout gives with the photo's pixels, also where the
-// layout was made without them (nothing but the photo on the artboard).
+// The artboard row's size: the file's, the render plan's whole pixels (render/renderPlan.js,
+// latticeOf) of the photo's pixels; without them, the artboard in R times the export's px
+// to the R, as the layout gives it.
 
 import { describe, expect, it } from "vitest";
 import { geometryFromLegacy } from "../../../../shared/editGeometry.mjs";
-import { boardOf } from "../doc/commands";
-import { exportPxPerR, exportScaleOf, photoScale, resolveArtboard } from "../doc/layout";
+import { exportScaleOf, resolveArtboard } from "../doc/layout";
 import { photoDoc } from "../doc/photoDoc";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
+import { exportPixelsOf, imageOf, planDocument } from "../render/renderPlan";
 import { exportSizeOf } from "./exportSize";
 
 const S1 = { w: 6000, h: 4000 };
 const env = envOf(EXIF["Canon R5"]);
-const plain = (state = {}, size = {}, scale = null) => {
-  const doc = photoDoc({ s1: S1, photo: { geometry: geometryFromLegacy(state) }, size });
+const plain = (state = {}, size = {}, scale = null, s1 = S1) => {
+  const doc = photoDoc({ s1, photo: { geometry: geometryFromLegacy(state) }, size });
   if (scale) doc.artboards[0].export = { scale };
   return doc;
 };
-// With the photo's pixels, as the layout env gives them, and without.
-const sizes = (doc) => [
-  exportSizeOf(doc, resolveArtboard(doc, { ...env, renditions: { s1: S1 } }), null),
-  exportSizeOf(doc, resolveArtboard(doc, env), S1),
+const withPixels = (doc, s1 = S1) => resolveArtboard(doc, { ...env, renditions: { s1 } });
+// The size of the file a plan of it saves.
+const savedOf = (doc, s1 = S1) => {
+  const { size } = planDocument(doc, withPixels(doc, s1), { kind: "export" }, { sources: { s1: { ...s1, downsampled: false } } });
+  return `${size.w} × ${size.h}`;
+};
+const rounded = (doc, layout, s1) => {
+  const pxPerR = exportScaleOf(doc, layout, s1);
+  return pxPerR ? `${Math.round(layout.size.w * pxPerR)} × ${Math.round(layout.size.h * pxPerR)}` : null;
+};
+
+const CROP = { freeAngle: 4, quarterTurns: 1, normalizedCrop: { x: 0.2, y: 0.2, width: 0.5501, height: 0.5501 } };
+const TURNED = { freeAngle: -7, quarterTurns: 3, flipX: true, normalizedCrop: { x: 0.1, y: 0.25, width: 0.6203, height: 0.4111 } };
+const CASES = [
+  [{}, {}, null],
+  [CROP, {}, null],
+  [{}, { pad: { top: 0.1, right: 0.2, bottom: 0.3, left: 0.4 } }, null],
+  [CROP, {}, { mode: "factor", k: 0.5 }],
+  [{}, {}, { mode: "width", px: 2100 }],
+  [CROP, { pad: { top: 0.1, right: 0, bottom: 0.1, left: 0 } }, { mode: "long-edge", px: 1800 }],
+  [{}, {}, { mode: "native" }],
+  [TURNED, { pad: { top: 0.05, right: 0.1, bottom: 0.2, left: 0 } }, { mode: "factor", k: 0.25 }],
+  [{}, { aspect: "4:5" }, { mode: "width", px: 1080 }],
+  [TURNED, {}, { mode: "long-edge", px: 2048 }],
 ];
 
 describe("the export's size", () => {
-  it("is the layout's, worked out the same way where the layout has no pixels", () => {
-    const crop = { freeAngle: 4, quarterTurns: 1, normalizedCrop: { x: 0.2, y: 0.2, width: 0.5501, height: 0.5501 } };
-    for (const [state, size, scale] of [
-      [{}, {}, null],
-      [crop, {}, null],
-      [{}, { pad: { top: 0.1, right: 0.2, bottom: 0.3, left: 0.4 } }, null],
-      [crop, {}, { mode: "factor", k: 0.5 }],
-      [{}, {}, { mode: "width", px: 2100 }],
-      [crop, { pad: { top: 0.1, right: 0, bottom: 0.1, left: 0 } }, { mode: "long-edge", px: 1800 }],
-      [{}, {}, { mode: "native" }],
-    ]) {
-      const [known, worked] = sizes(plain(state, size, scale));
-      expect(known).toMatch(/^\d+ × \d+$/);
-      expect(worked).toBe(known);
+  it("is the file's: the plan's whole pixels, where the layout has the photo's pixels or not", () => {
+    for (const [state, size, scale] of CASES) {
+      const doc = plain(state, size, scale);
+      const saved = savedOf(doc);
+      expect(saved).toMatch(/^\d+ × \d+$/);
+      expect(exportSizeOf(doc, withPixels(doc), S1)).toBe(saved);
+      expect(exportSizeOf(doc, resolveArtboard(doc, env), S1)).toBe(saved);
+      expect(exportPixelsOf(doc, resolveArtboard(doc, env), S1)).toEqual(planDocument(doc, withPixels(doc), { kind: "export" }, { sources: { s1: S1 } }).size);
     }
-    expect(sizes(plain())[0]).toBe("6000 × 4000");
+    expect(exportSizeOf(plain(), withPixels(plain()), S1)).toBe("6000 × 4000");
   });
 
-  // exportSizeOf as it was before its px to the R moved to doc/layout.js (exportScaleOf).
-  function before(doc, layout, s1) {
-    if (!layout?.size) return null;
-    let pxPerR = layout.pxPerR ?? null;
-    if (!pxPerR && s1?.w > 0 && s1?.h > 0) {
-      const board = boardOf(doc);
-      const driver = board.children.find(({ id }) => id === board.driver);
-      if (driver?.geometry) pxPerR = exportPxPerR(board.export.scale, layout.size, photoScale(driver.geometry, s1).pxPerR);
-    }
-    if (!pxPerR) return null;
-    return `${Math.round(layout.size.w * pxPerR)} × ${Math.round(layout.size.h * pxPerR)}`;
-  }
+  // R2's plan, section 8: a fractional crop is saved 3136 wide; the size the row gave before
+  // the plan, rounding the artboard's R, was 3135.
+  it("is the file's where rounding the artboard is a pixel off", () => {
+    const s1 = { w: 4032, h: 3024 };
+    const doc = plain({ normalizedCrop: { x: 0.1013, y: 0.0721, width: 0.7777, height: 0.8123 } }, {}, null, s1);
+    const layout = withPixels(doc, s1);
+    expect(exportSizeOf(doc, layout, s1)).toBe("3136 × 2456");
+    expect(savedOf(doc, s1)).toBe("3136 × 2456");
+    expect(rounded(doc, layout, s1)).toBe("3135 × 2456");
+  });
 
-  it("is the artboard times the export's px to the R, as it was before that moved to the layout", () => {
-    const crop = { freeAngle: -7, quarterTurns: 3, flipX: true, normalizedCrop: { x: 0.1, y: 0.25, width: 0.6203, height: 0.4111 } };
-    for (const [state, size, scale] of [
-      [{}, {}, null],
-      [crop, {}, null],
-      [crop, { pad: { top: 0.05, right: 0.1, bottom: 0.2, left: 0 } }, { mode: "factor", k: 0.25 }],
-      [{}, { aspect: "4:5" }, { mode: "width", px: 1080 }],
-      [crop, {}, { mode: "long-edge", px: 2048 }],
-    ]) {
+  it("is the artboard times the export's px to the R without the photo's pixels", () => {
+    for (const [state, size, scale] of CASES) {
       const doc = plain(state, size, scale);
-      for (const [layout, s1] of [[resolveArtboard(doc, { ...env, renditions: { s1: S1 } }), null], [resolveArtboard(doc, env), S1], [resolveArtboard(doc, env), null]]) {
-        expect(exportSizeOf(doc, layout, s1)).toBe(before(doc, layout, s1));
-        const pxPerR = exportScaleOf(doc, layout, s1);
-        if (pxPerR) expect(exportSizeOf(doc, layout, s1)).toBe(`${Math.round(layout.size.w * pxPerR)} × ${Math.round(layout.size.h * pxPerR)}`);
-        else expect(exportSizeOf(doc, layout, s1)).toBeNull();
-      }
+      for (const layout of [withPixels(doc), resolveArtboard(doc, env)]) expect(exportSizeOf(doc, layout, null)).toBe(rounded(doc, layout, null));
     }
+  });
+
+  // R2's plan, section 8, the first of two exceptions: a photo the editor can only decode
+  // smaller (state/useEditorImage.js) is labelled by the picture it decoded, though a save of
+  // its geometry alone is the main process's, of the whole file. Electron 43 decodes every
+  // size the app opens, so it is not met; the row says what it would give.
+  it("is of the picture decoded, where that is smaller than the file", () => {
+    const doc = plain(CROP);
+    const small = { w: 1500, h: 1000 };
+    const label = exportSizeOf(doc, resolveArtboard(doc, env), small);
+    expect(label).toBe(savedOf(doc, small));
+    expect(label).not.toBe(savedOf(doc));
+    const plan = planDocument(doc, resolveArtboard(doc, env), { kind: "export" }, { sources: { s1: { ...small, downsampled: true } } });
+    expect(imageOf(plan).source.lattice).toEqual({ expected: null });
   });
 
   it("is not known without the photo's pixels or a layout", () => {

@@ -74,6 +74,10 @@ const { cameraOf } = await import("../doc/layout");
 const { applyTextCase, isStickerLayer } = await import("../textState");
 const { isTextLayer } = await import("../layerStack");
 const { runEdit, newReport } = await import("../doc/testing/editOperations");
+const { imageOf, planDocument } = await import("./renderPlan");
+const { contentRect } = await import("./renderContent");
+const { boardOf } = await import("../doc/commands");
+const { geometryFromLegacy, makeFrames, sharpLattice } = await import("../../../../shared/editGeometry.mjs");
 
 const CALLS = new URL("./testing/saveCorpus.calls.json", import.meta.url);
 const UPDATE = env.R2_PARITY_UPDATE === "1";
@@ -231,45 +235,186 @@ function encodedSize({ log }) {
   return { width: last("width"), height: last("height") };
 }
 
+
+// ── What saveDocument is meant to do otherwise ───────────────────────────────
+
 /**
- * How the document's save differs from the frozen one, [] for not at all: its calls (to
- * 1e-6, the first that differs), the quality it encoded at, its route, what it gave back
- * and how big a file it says it wrote, and the error it ended in.
+ * Each way the document's save differs from the frozen one, [] for none: a `delta` each,
+ * { kind, text, … }, for KNOWN's rows to explain one by one. Where both make the same calls
+ * of the same canvases with the same words, a number of a call ("number") or a canvas's
+ * size ("size") is a delta of its own, `d` the document's less the frozen one's; the main
+ * process given the plan's whole pixels besides ("lattice"); anything else ("other") no
+ * row explains.
  */
-function differencesOf(planned, frozen) {
-  const wrong = [];
-  const length = Math.max(planned.log.length, frozen.log.length);
-  for (let i = 0; i < length && !wrong.length; i += 1) {
-    const found = differences(planned.log[i], frozen.log[i], { eps: 1e-6, at: `call ${i}` });
-    if (found.length) wrong.push(`${found[0]}: ${JSON.stringify(planned.log[i])} for ${JSON.stringify(frozen.log[i])}`);
+function deltasOf(planned, frozen) {
+  const deltas = [];
+  const other = (text) => deltas.push({ kind: "other", text });
+  if (planned.log.length !== frozen.log.length) other(`${planned.log.length} calls for ${frozen.log.length}`);
+  else {
+    for (const [i, call] of planned.log.entries()) {
+      const was = frozen.log[i];
+      const text = `call ${i}: ${JSON.stringify(call)} for ${JSON.stringify(was)}`;
+      if (call[0] !== was[0] || call[1] !== was[1] || call.length !== was.length) {
+        other(text);
+        continue;
+      }
+      const [args, given] = call[1] === "processAndSave" ? [call[2], was[2]] : [call[3]?.transform, was[3]?.transform];
+      if (call[0] === "api" && (call[1] === "processAndSave" || call[1] === "overwriteOriginal") && args) {
+        const { lattice, ...rest } = args;
+        const restCall = call[1] === "processAndSave" ? [...call.slice(0, 2), rest] : [...call.slice(0, 3), { ...call[3], transform: rest }];
+        if (differences(restCall, was, { eps: 1e-6 }).length) other(text);
+        else if (lattice && !given?.lattice) deltas.push({ kind: "lattice", lattice, transform: rest, text });
+        continue;
+      }
+      for (let k = 2; k < call.length; k += 1) {
+        if (typeof call[k] === "number" && typeof was[k] === "number") {
+          if (!differences(call[k], was[k], { eps: 1e-6 }).length) continue;
+          const size = (call[1] === "width" || call[1] === "height") && k === 2;
+          deltas.push({ kind: size ? "size" : "number", call: call[1], d: call[k] - was[k], text });
+        } else if (differences(call[k], was[k], { eps: 1e-6 }).length) other(text);
+      }
+    }
   }
-  wrong.push(...differences(planned.qualities, frozen.qualities, { at: "quality" }));
-  if (planned.error !== frozen.error) wrong.push(`error: ${planned.error} for ${frozen.error}`);
+  for (const text of differences(planned.qualities, frozen.qualities, { at: "quality" })) other(text);
+  if (planned.error !== frozen.error) other(`error: ${planned.error} for ${frozen.error}`);
   if (frozen.saved) {
     const { route, width, height, ...saved } = planned.saved ?? {};
     const given = Object.fromEntries(Object.keys(frozen.saved).map((key) => [key, saved[key]]));
-    wrong.push(...differences(given, frozen.saved, { at: "saved" }));
-    if (route !== routeOf(frozen)) wrong.push(`route: ${route} for ${routeOf(frozen)}`);
+    for (const text of differences(given, frozen.saved, { at: "saved" })) other(text);
+    if (route !== routeOf(frozen)) other(`route: ${route} for ${routeOf(frozen)}`);
     const size = route === "canvas" ? encodedSize(frozen) : { width: null, height: null };
-    wrong.push(...differences({ width, height }, size, { at: "size" }));
+    for (const side of ["width", "height"]) {
+      const was = size[side];
+      const is = side === "width" ? width : height;
+      if (is === was) continue;
+      if (typeof is === "number" && typeof was === "number") deltas.push({ kind: "size", call: `saved ${side}`, d: is - was, saved: { w: width, h: height }, text: `size.${side}: ${is} ≠ ${was}` });
+      else other(`size.${side}: ${is} ≠ ${was}`);
+    }
   }
-  return wrong;
+  return deltas;
 }
 
-// What saveDocument is meant to do otherwise than the save before it, a row a commit adds
-// (R2's plan, 17.2): { id, commit, witness, applies(entry), allowed(wrong, entry), why }.
-// `witness`: the name of a document of the fixed corpus it is seen on. A difference no row
-// allows fails, and so does a row its witness shows no difference for. C1 to C3 have none.
-const KNOWN = [];
+const ratioOf = (aspect) => {
+  if (!aspect) return null;
+  const [a, b] = typeof aspect === "object" ? [aspect.w, aspect.h] : String(aspect).split(":").map(Number);
+  return { a, b };
+};
 
-/** The differences of an entry no row of `known` allows; the rows that allowed theirs on
- *  their witness go into `seen`. */
-function unknownOf(entry, wrong, { known = KNOWN, seen = witnessed } = {}) {
-  if (!wrong.length) return [];
-  const row = known.find((one) => one.applies(entry) && one.allowed(wrong, entry));
-  if (!row) return [`${entry.name}: ${wrong.slice(0, 3).join("; ")}`];
-  if (row.witness === entry.name) seen.add(row.id);
-  return [];
+/** What the rows ask of an entry's edit: its plan's photo and output, and the save before
+ *  it's cut of the photo. */
+function featuresOf(entry, transition) {
+  const layout = transition.layoutOf(entry.doc);
+  const { sid } = photoNodeOf(entry.doc).source;
+  const downsampled = entry.source === "downsampled";
+  const sources = { [sid]: { ...entry.s1, downsampled } };
+  const plan = planDocument(entry.doc, layout, { kind: "export" }, { sources });
+  const before = planDocument(entry.doc, layout, { kind: "export" }, { sources, rule: "today" }).size;
+  const image = imageOf(plan);
+  const { quarterTurns, normalizedCrop } = image.source.edit;
+  const [fullW, fullH] = quarterTurns % 2 ? [entry.s1.h, entry.s1.w] : [entry.s1.w, entry.s1.h];
+  const was = contentRect(normalizedCrop, fullW, fullH);
+  const { cut } = image.source;
+  const angle = makeFrames(image.geometry, { s1: entry.s1 }).angle !== 0;
+  return {
+    s1: entry.s1,
+    downsampled,
+    angle,
+    camera: plan.ops.some(({ op }) => op === "camera"),
+    margins: Object.values(layout.pad).some((side) => side > 0),
+    ratio: ratioOf(boardOf(entry.doc).size.aspect),
+    // How much the output grew or shrank, on the side it did most.
+    grown: plan.size && before ? Math.max(Math.abs(plan.size.w - before.w), Math.abs(plan.size.h - before.h)) : 0,
+    // How far the cut was moved back inside the photo, where it was cut past its edge.
+    movedBack: !angle && cut && cut.width === was.width && cut.height === was.height ? Math.max(Math.abs(cut.x - was.x), Math.abs(cut.y - was.y)) : 0,
+  };
+}
+
+// The whole pixels the main process cuts of the photo's file, of the size the editor has
+// it (electron/ipc/saveFile.js, latticeOfFile); none for a smaller picture of it.
+const fileLatticeOf = ({ quarterTurns, freeAngle, flipX, flipY, crop }, { s1, downsampled }) => {
+  if (downsampled) return null;
+  const { extract, bounds } = sharpLattice(makeFrames(geometryFromLegacy({ quarterTurns, flipX, flipY, freeAngle, normalizedCrop: crop }), { s1 }));
+  return { extract, bounds };
+};
+const within = (delta, px) => Math.abs(delta.d) <= px + 1e-6;
+const exactRatio = ({ w, h }, { a, b }) => w === Math.round((h * a) / b) || h === Math.round((w * b) / a);
+
+// What saveDocument is meant to do otherwise than the save before it, a row a commit adds
+// (R2's plan, 17.2): { id, commit, witness, applies(features), explains(delta, features),
+// shift?(features), why }. Each delta of an entry has to be explained by a row that
+// applies to it, or be a row's `shift` (whole pixels, up to that many) and what another
+// row explains of the rest.
+// `witness`: the name of a document of the fixed corpus it is seen on. A delta no row
+// explains fails, and so does a row that explains none on its witness.
+const KNOWN = [
+  {
+    id: "K-lattice", commit: "C4", witness: "edge/4032x3024/crop",
+    applies: () => true,
+    explains: (delta, features) => delta.kind === "lattice" && !differences(delta.lattice, { expected: fileLatticeOf(delta.transform, features) }).length,
+    why: "The main process is given the plan's whole pixels to hold the file's to (lattice.expected): the file's own, or none for a smaller picture of it.",
+  },
+  {
+    // A long random edit also makes a box further out than rounding does (the crop not
+    // held inside the photo): it is moved back as far, as the preview shows it.
+    id: "K2", commit: "C4", witness: "edge/odd-right/text",
+    applies: ({ movedBack }) => movedBack > 0,
+    explains: (delta, { movedBack }) => delta.kind === "number" && Math.abs(delta.d - Math.round(delta.d)) < 1e-6 && within(delta, movedBack),
+    // Whole pixels the photo is moved by, which another row's difference may come on top of.
+    shift: ({ movedBack }) => movedBack,
+    why: "A box on a half pixel against the right or bottom edge is cut a pixel back inside, whole, where the canvas left its last column empty.",
+  },
+  {
+    id: "K3", commit: "C4", witness: "edge/4032x3024/pad",
+    applies: ({ margins, camera }) => margins && !camera,
+    explains: (delta) => delta.kind === "number" && within(delta, 0.5),
+    why: "The photo is on whole pixels in its margins: up to half a pixel from where it was.",
+  },
+  {
+    // R2's plan says up to a pixel; it is up to 1.15 in the corpus (layers/text-straight):
+    // the save before turned about the centre of its rounded box, a pixel off the point
+    // libvips turns the file about where both of their roundings go the same way.
+    id: "K1", commit: "C4", witness: "edge/5472x3648/straight-7-text",
+    applies: ({ angle }) => angle,
+    explains: (delta) => delta.kind === "number" && within(delta, 1.5),
+    why: "A straightened photo is turned about the point sharp samples the same pixels about (sharpLattice's centreS2).",
+  },
+  {
+    id: "K4", commit: "C4", witness: "edge/3000x4500/camera-screen-stack",
+    applies: ({ camera }) => camera,
+    explains: (delta) => (delta.kind === "number" || delta.kind === "size") && within(delta, 2),
+    why: "Around a camera the file is latticeOf's: up to 2 px each way from the save before, the photo moved with it.",
+  },
+  {
+    id: "K-ratio", commit: "C4", witness: "edge/4032x3024/1x1",
+    applies: ({ ratio }) => !!ratio,
+    explains: (delta, { ratio, grown }) => (delta.kind === "size"
+      ? (!delta.saved || exactRatio(delta.saved, ratio)) && within(delta, grown)
+      : delta.kind === "number" && within(delta, grown + 1)),
+    why: "A ratio's canvas is exactly the ratio, of the photo's whole pixels: the side it pads a few pixels from the save before (10 for a panorama at 9:16), the ground filled as much bigger or smaller, the photo moved by about half that.",
+  },
+];
+
+/** The deltas of an entry no row of `known` explains, as words; the rows that explained
+ *  one on their witness go into `seen`. */
+function unknownOf(entry, deltas, features, { known = KNOWN, seen = witnessed } = {}) {
+  const rows = known.filter((row) => row.applies(features));
+  const explaining = (delta) => {
+    const row = rows.find((one) => one.explains(delta, features));
+    if (row || delta.kind !== "number") return row ? [row] : [];
+    for (const shifting of rows.filter((one) => one.shift)) {
+      const most = shifting.shift(features);
+      const by = Math.max(-most, Math.min(most, Math.round(delta.d)));
+      const rest = by && rows.find((one) => one !== shifting && one.explains({ ...delta, d: delta.d - by }, features));
+      if (rest) return [shifting, rest];
+    }
+    return [];
+  };
+  const left = deltas.filter((delta) => {
+    const found = explaining(delta);
+    for (const row of found) if (row.witness === entry.name) seen.add(row.id);
+    return !found.length;
+  });
+  return left.length ? [`${entry.name}: ${left.slice(0, 3).map(({ text }) => text).join("; ")}`] : [];
 }
 const witnessed = new Set();
 
@@ -287,7 +432,7 @@ async function holdEditor(entry) {
   expect(live.log).toEqual(frozen.log);
   expect(live.saved).toEqual(frozen.saved);
   expect(live.error).toEqual(frozen.error);
-  return { route: routeOf(frozen), hash: hashOf(frozen), unknown: unknownOf(entry, differencesOf(planned, frozen)), planned };
+  return { route: routeOf(frozen), hash: hashOf(frozen), unknown: unknownOf(entry, deltasOf(planned, frozen), featuresOf(entry, transition)), planned };
 }
 
 function checkKept(name, hash) {
@@ -385,17 +530,28 @@ describe("the frozen save, the live one and the document's, over the corpus", ()
     expect(small.planned.saved).toMatchObject({ route: "canvas", width: 462, height: 352 });
   });
 
-  it("let through what a known row allows, on its witness, and nothing else", () => {
-    const row = { id: "k", commit: "C0", witness: "a", applies: (entry) => entry.name !== "c", allowed: (wrong) => wrong.every((one) => one.startsWith("size")), why: "" };
+  it("let through what a known row explains, on its witness, and nothing else", () => {
+    const row = { id: "k", commit: "C0", witness: "a", applies: ({ name }) => name !== "c", explains: (delta) => delta.kind === "size", why: "" };
     const seen = new Set();
-    const of = (name, wrong) => unknownOf({ name }, wrong, { known: [row], seen });
-    expect(of("b", ["size: 1 for 2"])).toEqual([]);
+    const size = { kind: "size", d: 1, text: "size: 2 for 1" };
+    const call = { kind: "other", text: "call 3: 1 for 2" };
+    const of = (name, deltas) => unknownOf({ name }, deltas, { name }, { known: [row], seen });
+    expect(of("b", [size])).toEqual([]);
     expect(seen.has("k")).toBe(false);
-    expect(of("a", ["size: 1 for 2"])).toEqual([]);
+    expect(of("a", [size])).toEqual([]);
     expect(seen.has("k")).toBe(true);
-    expect(of("a", ["call 3: 1 for 2"])).toEqual(["a: call 3: 1 for 2"]);
-    expect(of("c", ["size: 1 for 2"])).toEqual(["c: size: 1 for 2"]);
+    expect(of("a", [size, call])).toEqual(["a: call 3: 1 for 2"]);
+    expect(of("c", [size])).toEqual(["c: size: 2 for 1"]);
     expect(of("c", [])).toEqual([]);
+    // A row's whole pixels, and another's difference on top of them.
+    const moved = { id: "m", witness: "d", applies: () => true, explains: (delta) => delta.d === 3, shift: () => 3 };
+    const near = { id: "n", witness: "x", applies: () => true, explains: (delta) => Math.abs(delta.d) <= 0.5 };
+    const by = (d) => unknownOf({ name: "d" }, [{ kind: "number", d, text: `${d}` }], {}, { known: [moved, near], seen });
+    expect(by(3.4)).toEqual([]);
+    expect(seen.has("m")).toBe(true);
+    expect(by(-2.6)).toEqual([]);
+    expect(by(3.6)).toEqual(["d: 3.6"]);
+    expect(by(4)).toEqual(["d: 4"]);
   });
 
   it("show a difference on the witness of every known row", () => {
@@ -438,7 +594,8 @@ describe("the frozen save, the live one and the document's, over long random edi
         const planned = await recorded(entry, documentSave(entry, transition, history.blobs));
         expectDrawn(frozen, { layers, mockup: cameraOf(transition.layoutOf(doc)) });
         expect(live.log).toEqual(frozen.log);
-        expect(differencesOf(planned, frozen), entry.name).toEqual([]);
+        // What a known row explains, but on no witness: what a random edit shows is not seen.
+        expect(unknownOf(entry, deltasOf(planned, frozen), featuresOf(entry, transition), { seen: new Set() })).toEqual([]);
       }
     });
   }

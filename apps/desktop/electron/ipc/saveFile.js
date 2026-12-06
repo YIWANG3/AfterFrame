@@ -7,15 +7,38 @@ const fs = require("fs");
 const sharp = require("../sharp");
 // Same boundaries the renderer previews with — one copy for both processes.
 const { panelBoundaries } = require("../../shared/splitGeometry.mjs");
-// The orientation algebra and the rotated bounding box, likewise one copy.
+// The orientation algebra, the rotated bounding box and the pixels a crop cuts,
+// likewise one copy.
 const {
-  d4Compose, d4FromExif, d4FromLegacy, d4SwapsAxes, d4ToSharp, rotatedBounds,
+  D4_ID, d4Compose, d4Dims, d4FromExif, d4FromLegacy, d4Invert, d4SwapsAxes, d4ToSharp, geometryFromLegacy,
+  makeFrames, rotatedBounds, sharpLattice,
 } = require("../../shared/editGeometry.mjs");
 const { exportFormatForTarget } = require("../../shared/formats.mjs");
 const { writeWhole } = require("../atomicReplace");
+// The orientation the editor sees a photo in (none for a WebP's tag).
+const { orientationOf } = require("./renditionInfo");
 
 // An ICC profile's own word for the colours it describes: "RGB ", "GRAY", "CMYK".
 const iccColorSpace = (icc) => icc.toString("latin1", 16, 20);
+
+const sameLattice = (a, b) =>
+  ["left", "top", "width", "height"].every((key) => a.extract?.[key] === b.extract[key]) &&
+  ["width", "height"].every((key) => a.bounds?.[key] === b.bounds[key]);
+
+// The pixels to cut out of the turned photo (shared/editGeometry.mjs, sharpLattice),
+// worked out of the file's own size `s1` (upright): { extract, bounds }. The editor's
+// save gives the ones its plan has (`expected`, render/renderPlan.js), worked out of
+// the picture it decoded; they are only checked against these, and where they differ
+// it is said and these are cut.
+function latticeOfFile({ quarterTurns, freeAngle, flipX, flipY, crop }, s1, expected, sourcePath) {
+  const geometry = geometryFromLegacy({ quarterTurns, flipX, flipY, freeAngle, normalizedCrop: crop ?? null });
+  const { extract, bounds } = sharpLattice(makeFrames(geometry, { s1 }));
+  const lattice = { extract, bounds };
+  if (expected && !sameLattice(expected, lattice)) {
+    console.warn(`[process-and-save] lattice mismatch: the plan's ${JSON.stringify(expected)}, the file's ${JSON.stringify(lattice)} → cutting the file's (${sourcePath})`);
+  }
+  return lattice;
+}
 
 // dialogs: ipc/dialogs.js createDialogs() — the open / save helpers that
 // make a dialog modal to the asking window where the platform wants that.
@@ -79,6 +102,10 @@ function register({
       flipX = false,
       flipY = false,
       crop,
+      // The editor's save (render/sharpRoute.js): { expected } cuts whole pixels
+      // the way its plan does (latticeOfFile). Without it, the crop is rounded
+      // as it was before the plan (crop_assets, the split export).
+      lattice = null,
       keepSource = false, // see encodeRegion
     } = options || {};
 
@@ -88,17 +115,23 @@ function register({
     // Order matters and is dictated by the canvas preview
     // (canvasHelpers.buildTransformedCanvas): the browser applies the flips
     // FIRST and the quarter turns last, on top of an <img> it already
-    // EXIF-oriented.
+    // EXIF-oriented (a WebP's tag it ignores: orientationOf).
     const byHand = d4FromLegacy({ quarterTurns, flipX, flipY });
-    const turn = d4Compose(byHand, d4FromExif(meta.orientation));
-    const orient = d4ToSharp(keepSource ? byHand : turn);
+    const fromExif = d4FromExif(orientationOf(meta));
+    const turn = d4Compose(byHand, fromExif);
+    // keepSource lets sharp turn by the tag (autoOrient): only then does sharp
+    // take the tag off, short of the colour conversion that comes with setting
+    // one. It turns a WebP by its tag too, which is turned back here.
+    const byTag = keepSource ? d4FromExif(meta.orientation) : D4_ID;
+    const orient = d4ToSharp(d4Compose(turn, d4Invert(byTag)));
+    const cut = lattice
+      ? latticeOfFile(options, d4Dims(fromExif, meta.width, meta.height), lattice.expected, sourcePath)
+      : null;
 
     // Stage 1 — orientation + user quarter turns + flips, merged into ONE
     // rotate + at most one flop. This is the basis the editor's crop rect and
     // free angle are expressed in (transformedPreview).
     // 0° still needs an explicit rotate(0) to suppress sharp's EXIF auto-orient.
-    // keepSource lets it have the EXIF's part: only then does sharp take the tag
-    // off, short of the colour conversion that comes with setting one.
     let pipeline = sharp(sourcePath, { limitInputPixels: false, sequentialRead: true, autoOrient: keepSource });
     pipeline = pipeline.rotate(orient.angle);
     if (orient.flop) pipeline = pipeline.flop();
@@ -128,6 +161,11 @@ function register({
       pipeline = sharp(data, { ...stage1, limitInputPixels: false })
         .rotate(freeAngle, { background: { r: 0, g: 0, b: 0, alpha: 0 } });
       const { width: bw, height: bh } = rotatedBounds(w0, h0, freeAngle);
+      if (cut && cut.bounds.width === bw && cut.bounds.height === bh) {
+        pipeline = pipeline.extract(cut.extract);
+        return { pipeline, meta, width: cut.extract.width, height: cut.extract.height };
+      }
+      if (cut) console.warn(`[process-and-save] lattice mismatch: the file turns to ${bw}×${bh}, not ${cut.bounds.width}×${cut.bounds.height} → rounding as before (${sourcePath})`);
       // Crop box in the stage-1 basis (default: the whole photo, corners cut).
       const box = crop
         ? { x: crop.x * w0, y: crop.y * h0, width: crop.width * w0, height: crop.height * h0 }
@@ -143,6 +181,16 @@ function register({
       const width = Math.min(cw, bw - left);
       const height = Math.min(ch, bh - top);
       pipeline = pipeline.extract({ left, top, width, height });
+      return { pipeline, meta, width, height };
+    }
+    if (cut && (cut.bounds.width !== w || cut.bounds.height !== h)) {
+      console.warn(`[process-and-save] lattice mismatch: the file is ${w}×${h}, not ${cut.bounds.width}×${cut.bounds.height} → rounding as before (${sourcePath})`);
+    } else if (cut) {
+      const { left, top, width, height } = cut.extract;
+      if (left === 0 && top === 0 && width === w && height === h) return { pipeline, meta, width, height };
+      // As below: a mirror on its own comes after the extract.
+      const extractLeft = orient.angle === 0 && orient.flop ? w - left - width : left;
+      pipeline = pipeline.extract({ left: extractLeft, top, width, height });
       return { pipeline, meta, width, height };
     }
     if (crop) {

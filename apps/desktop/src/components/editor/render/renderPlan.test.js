@@ -1,17 +1,25 @@
 // The render plan (renderPlan.js) of the documents of the save's corpus (testing/saveCorpus.js):
-// the numbers of the save before it, and what it draws in the order that save drew it.
+// by the rule of the save before it ("today"), that save's numbers; and what it draws in the
+// order that save drew it. Its whole pixels by its own rule (latticeOf): the photo on whole
+// pixels inside the file, the file the size its label says.
 
 import { describe, expect, it } from "vitest";
 import { createGroup, createTextLayer, validateDoc } from "../../../../shared/editDocument.mjs";
-import { geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
-import { boardOf, featherOf, patchPhoto, photoOf, setBoardChildren } from "../doc/commands";
+import { constrainCrop, d4Dims, geometryFromLegacy, makeFrames, rasterize } from "../../../../shared/editGeometry.mjs";
+import { componentFromBuiltin } from "../doc/components";
+import { boardOf, featherOf, patchBoard, patchPhoto, photoOf, setBoardChildren } from "../doc/commands";
+import { applyTemplate } from "../doc/frameCommands";
+import { resolveArtboard } from "../doc/layout";
+import { photoDoc } from "../doc/photoDoc";
 import { newReport, runEdit } from "../doc/testing/editOperations";
+import { EXIF, envOf } from "../doc/testing/todaysFrame";
 import { createTransition } from "../doc/transition";
 import { canvasActive, canvasMockupAsset, getOutputDimensions, resolveCanvasPad } from "../imageMath";
+import { exportSizeOf } from "../layers/exportSize";
 import { depthMatrixForOutput } from "./depthProjection";
 import { mockupOutputScale } from "./mockupLayout";
 import { contentRect } from "./renderContent";
-import { drawOrder, imageOf, latticeOf, planDocument } from "./renderPlan";
+import { drawOrder, exportPixelsOf, imageOf, latticeOf, planDocument } from "./renderPlan";
 import { legacySavedEdit } from "./testing/legacySave";
 import { corpusEnv, corpusGroups } from "./testing/saveCorpus";
 
@@ -27,8 +35,8 @@ const transitionOf = (entry) => createTransition({ s1: entry.s1, blobs: entry.bl
 const sourcesOf = (entry, picture = entry.s1) => ({
   [photoOf(entry.doc).source.sid]: { ...picture, downsampled: entry.source === "downsampled" },
 });
-const planOf = (entry, { transition = transitionOf(entry), doc = entry.doc, sources = sourcesOf(entry) } = {}) => (
-  planDocument(doc, transition.layoutOf(doc), EXPORT, { sources })
+const planOf = (entry, { transition = transitionOf(entry), doc = entry.doc, sources = sourcesOf(entry), rule } = {}) => (
+  planDocument(doc, transition.layoutOf(doc), EXPORT, { sources, rule })
 );
 
 /** Today's save (saveImage.js, the canvas path) of an entry, from what the editor gives it
@@ -66,10 +74,10 @@ function todays(entry, transition) {
 
 describe("a document's render plan", () => {
   for (const [group, make] of Object.entries(GROUPS)) {
-    it(`is today's save of it, in its numbers and in what it draws: ${group}`, () => {
+    it(`is, by today's rule, today's save of it, in its numbers and in what it draws: ${group}`, () => {
       for (const entry of make()) {
         const transition = transitionOf(entry);
-        const plan = planOf(entry, { transition });
+        const plan = planOf(entry, { transition, rule: "today" });
         const image = imageOf(plan);
         const today = todays(entry, transition);
         const at = entry.name;
@@ -190,12 +198,170 @@ describe("a document's render plan", () => {
   });
 });
 
-describe("the plan's whole pixels, by today's rule", () => {
-  it("are those of no other rule yet", () => {
+// ── The whole pixels (latticeOf) ────────────────────────────────────────────────
+
+const ratioOf = (aspect) => {
+  if (!aspect) return null;
+  if (typeof aspect === "object") return { a: aspect.w, b: aspect.h };
+  const [a, b] = String(aspect).split(":").map(Number);
+  return { a, b };
+};
+const sidesOf = ({ size, place }) => ({ left: place.x, top: place.y, right: size.w - place.x - place.w, bottom: size.h - place.y - place.h });
+
+describe("the plan's whole pixels", () => {
+  for (const [group, make] of Object.entries(GROUPS)) {
+    it(`put the photo on whole pixels inside the file, the size the label says, today's but where it was wrong: ${group}`, () => {
+      for (const entry of make()) {
+        const transition = transitionOf(entry);
+        const layout = transition.layoutOf(entry.doc);
+        const plan = planOf(entry, { transition });
+        const image = imageOf(plan);
+        const today = todays(entry, transition);
+        const at = entry.name;
+        const { place, size } = { place: image.place, size: plan.size };
+        const sides = sidesOf({ size, place });
+        expect(Object.values(place).every(Number.isInteger), at).toBe(true);
+        expect(Math.min(...Object.values(sides)), at).toBeGreaterThanOrEqual(0);
+        expect({ w: place.w, h: place.h }, at).toEqual(rasterize(makeFrames(image.geometry, { s1: entry.s1 }), image.k).size);
+        expect(exportPixelsOf(entry.doc, layout, entry.s1), at).toEqual(size);
+        expect(exportSizeOf(entry.doc, layout, entry.s1), at).toBe(`${size.w} × ${size.h}`);
+        // No side the layout leaves bare has a line of the ground.
+        for (const side of ["top", "right", "bottom", "left"]) if (layout.pad[side] < 1e-12) expect(sides[side], `${at} ${side}`).toBe(0);
+        const camera = plan.ops.some(({ op }) => op === "camera");
+        const ratio = ratioOf(boardOf(entry.doc).size.aspect);
+        const near = camera ? 2 : 0;
+        if (ratio) {
+          // Exactly the ratio, or not padded where the photo's edges are the file's.
+          const exact = size.w === Math.round((size.h * ratio.a) / ratio.b) || size.h === Math.round((size.w * ratio.b) / ratio.a);
+          const kept = size.w === today.size.w && size.h === today.size.h && (sides.left + sides.right === 0 || sides.top + sides.bottom === 0);
+          expect(exact || kept, at).toBe(true);
+          expect(Math.min(Math.abs(size.w - today.size.w), Math.abs(size.h - today.size.h)), at).toBeLessThanOrEqual(near);
+        } else {
+          expect(Math.abs(size.w - today.size.w), at).toBeLessThanOrEqual(near);
+          expect(Math.abs(size.h - today.size.h), at).toBeLessThanOrEqual(near);
+          if (!camera) {
+            expect(Math.abs(place.x - today.place.x), at).toBeLessThanOrEqual(0.5);
+            expect(Math.abs(place.y - today.place.y), at).toBeLessThanOrEqual(0.5);
+          }
+        }
+      }
+    });
+  }
+
+  // The numbers of R2's plan (section 8), each a case it names.
+  const u = (v) => ({ top: v, right: v, bottom: v, left: v });
+  const FRAC = { x: 0.1013, y: 0.0721, width: 0.7777, height: 0.8123 };
+  const UNEVEN = { top: 0.0333, right: 0.08, bottom: 0.0717, left: 0.05 };
+  const PANO = { x: 0.02, y: 0.41, width: 0.96, height: 0.1234 };
+  function caseOf({ s1, crop = null, q = 0, angle = 0, pad = null, aspect = null, tpl = null, scale = null, cropPx = null }) {
+    const box = cropPx ? { x: 0.05, y: 0, width: cropPx[0] / s1.w, height: cropPx[1] / s1.h } : crop;
+    const legacy = geometryFromLegacy({ quarterTurns: q, freeAngle: angle, normalizedCrop: box });
+    // As the crop tool leaves it.
+    const geometry = constrainCrop(legacy, d4Dims(legacy.orient, s1.w, s1.h));
+    let doc = photoDoc({ s1, photo: { geometry } });
+    if (tpl) doc = applyTemplate(doc, componentFromBuiltin({ id: tpl }), { exif: EXIF["Canon R5"] });
+    if (pad || aspect) {
+      const sized = { ...boardOf(doc).size, ...(pad ? { pad: { ...boardOf(doc).size.pad, ...pad } } : null), ...(aspect ? { aspect } : null) };
+      doc = patchBoard(doc, { size: sized, ...(tpl ? null : { fill: { kind: "solid", color: "#ffffff" } }) });
+    }
+    if (scale) doc = patchBoard(doc, { export: { ...boardOf(doc).export, scale } });
+    const layout = resolveArtboard(doc, { ...envOf(EXIF["Canon R5"]), renditions: { [photoOf(doc).source.sid]: s1 }, version: 1 });
+    const plan = planDocument(doc, layout, EXPORT, { sources: { [photoOf(doc).source.sid]: { ...s1, downsampled: false } } });
+    const { place } = imageOf(plan);
+    return { plan, layout, doc, at: `${plan.size.w}x${plan.size.h} photo ${place.w}x${place.h}@${place.x},${place.y}`, sides: sidesOf({ size: plan.size, place }), label: exportSizeOf(doc, layout, s1) };
+  }
+  const CASES = [
+    // Which axis a ratio pads is chosen on the integers (rule-3).
+    ["bar-id 1:1 a pixel off the ratio", { s1: { w: 4032, h: 3024 }, crop: { x: 0.1380414993, y: 0.09204167617, width: 0.7239170015, height: 0.8159166477 }, tpl: "bar-id", aspect: "1:1" }, "2919x2919 photo 2919x2467@0,0", { right: 0, bottom: 452 }],
+    ["vbar-right 1:1 a pixel off the ratio", { s1: { w: 6000, h: 4000 }, crop: { x: 0.2724841118, y: 0.09729788875, width: 0.4550317764, height: 0.8054042225 }, tpl: "vbar-right", aspect: "1:1" }, "3222x3222 photo 2730x3222@0,0", { right: 492, bottom: 0 }],
+    ["a bottom margin, 1:1", { s1: { w: 6000, h: 4000 }, crop: { x: 0.2, y: 0.2, width: 0.44975, height: 0.6013 }, pad: { bottom: 0.122 }, aspect: "1:1" }, "2699x2699 photo 2699x2405@0,0", { bottom: 294 }],
+    // Margins not alike (rule-5).
+    ["uneven margins, 4:5", { s1: { w: 4032, h: 3024 }, aspect: "4:5", pad: UNEVEN }, "4425x5531 photo 4032x3024@151,1195", { right: 242, bottom: 1312 }],
+    // No margin, an odd number over: the odd pixel to the far side (rule-5).
+    ["no margin, 1:1, three over", { s1: { w: 8192, h: 5464 }, cropPx: [5471, 5464], aspect: "1:1" }, "5471x5471 photo 5471x5464@0,3", { bottom: 4 }],
+    // Not padded: the photo's edges are the file's, within the layout's tolerance (rule-4).
+    ["not padded: 4001 x 4000, 1:1", { s1: { w: 6000, h: 4000 }, cropPx: [4001, 4000], aspect: "1:1" }, "4001x4000 photo 4001x4000@0,0", {}],
+    ["not padded: 5469 x 5464, 1:1", { s1: { w: 8192, h: 5464 }, cropPx: [5469, 5464], aspect: "1:1" }, "5469x5464 photo 5469x5464@0,0", {}],
+    ["not padded: 2001 x 2000, 1:1", { s1: { w: 3000, h: 2000 }, cropPx: [2001, 2000], aspect: "1:1" }, "2001x2000 photo 2001x2000@0,0", {}],
+    // Cameras under their limit (rule-1): no line of the ground, no column of the photo cut.
+    ["stacked plain camera, straightened 7°", { s1: { w: 3000, h: 4500 }, angle: 7, tpl: "camera-screen-stack-plain" }, "2050x5632 photo 2050x3075@0,2557", { right: 0, bottom: 0 }],
+    ["stacked plain camera, turned and cropped", { s1: { w: 4032, h: 3024 }, q: 1, crop: { x: 0.05, y: 0.1, width: 0.6, height: 0.7 }, tpl: "camera-screen-stack-plain" }, "1814x5086 photo 1814x2822@0,2264", { right: 0, bottom: 0 }],
+    ["stacked plain camera, a small crop", { s1: { w: 4032, h: 3024 }, crop: { x: 0.4692, y: 0.0568, width: 0.3461, height: 0.3173 }, tpl: "camera-screen-stack-plain" }, "1395x1944 photo 1395x960@0,984", { right: 0, bottom: 0 }],
+    ["stacked camera", { s1: { w: 3000, h: 4500 }, tpl: "camera-screen-stack" }, "2479x6123 photo 2049x3074@215,2588", {}],
+    ["screen camera", { s1: { w: 3000, h: 4500 }, tpl: "camera-screen" }, "1935x2766 photo 731x1096@882,1006", {}],
+    // An export in pixels: its edge exactly that (rule-6).
+    ["long edge 2048, turned, straightened, uneven margins", { s1: { w: 4032, h: 3024 }, q: 1, angle: 0.5, pad: UNEVEN, scale: { mode: "long-edge", px: 2048 } }, "1609x2048 photo 1424x1898@71,47", {}],
+    ["long edge 2048, 4:5, uneven margins: pinned on the margins", { s1: { w: 4032, h: 3024 }, aspect: "4:5", pad: UNEVEN, scale: { mode: "long-edge", px: 2048 } }, "1638x2048 photo 1493x1120@56,442", {}],
+    ["long edge 2048 of a small panorama", { s1: { w: 120, h: 80 }, crop: PANO, scale: { mode: "long-edge", px: 2048 } }, "2048x176 photo 2048x176@0,0", {}],
+    ["width 1600", { s1: { w: 4032, h: 3024 }, crop: FRAC, pad: u(0.05), scale: { mode: "width", px: 1600 } }, "1600x1278 photo 1484x1162@58,58", { right: 58, bottom: 58 }],
+    ["half the size", { s1: { w: 4032, h: 3024 }, crop: FRAC, pad: u(0.0333), scale: { mode: "factor", k: 0.5 } }, "1650x1310 photo 1568x1228@41,41", {}],
+    // A crop only, a margin, a ratio, the half pixel at the edge.
+    ["a crop only", { s1: { w: 4032, h: 3024 }, crop: FRAC }, "3136x2456 photo 3136x2456@0,0", {}],
+    ["a margin of 0.0333", { s1: { w: 4032, h: 3024 }, crop: FRAC, pad: u(0.0333) }, "3300x2620 photo 3136x2456@82,82", { right: 82, bottom: 82 }],
+    ["a crop, 1:1", { s1: { w: 4032, h: 3024 }, crop: FRAC, aspect: "1:1" }, "3136x3136 photo 3136x2456@0,340", { bottom: 340 }],
+    ["a crop, 4:5", { s1: { w: 4032, h: 3024 }, crop: FRAC, aspect: "4:5" }, "3136x3920 photo 3136x2456@0,732", { bottom: 732 }],
+    ["a crop, 4:5, margins", { s1: { w: 4032, h: 3024 }, crop: FRAC, aspect: "4:5", pad: u(0.05) }, "3382x4228 photo 3136x2456@123,886", { bottom: 886 }],
+    ["a crop, bar-id", { s1: { w: 4032, h: 3024 }, crop: FRAC, tpl: "bar-id" }, "3136x2905 photo 3136x2456@0,0", { bottom: 449 }],
+    ["a panorama, 9:16, margins", { s1: { w: 6000, h: 4000 }, crop: PANO, aspect: "9:16", pad: u(0.05) }, "5809x10327 photo 5760x494@25,4917", {}],
+    ["the right half of an odd width", { s1: { w: 4001, h: 3001 }, crop: { x: 0.5, y: 0, width: 0.5, height: 1 } }, "2001x3001 photo 2001x3001@0,0", {}],
+  ];
+  for (const [name, given, at, sides] of CASES) {
+    it(`are R2's numbers: ${name}`, () => {
+      const got = caseOf(given);
+      expect(got.at).toBe(at);
+      expect(got.sides).toMatchObject(sides);
+      expect(Math.min(...Object.values(got.sides))).toBeGreaterThanOrEqual(0);
+      expect(got.label).toBe(`${got.plan.size.w} × ${got.plan.size.h}`);
+      const ratio = ratioOf(given.aspect);
+      if (ratio && !name.startsWith("not padded")) {
+        const { w, h } = got.plan.size;
+        expect(w === Math.round((h * ratio.a) / ratio.b) || h === Math.round((w * ratio.b) / ratio.a)).toBe(true);
+      }
+      if (given.scale?.px) expect(given.scale.mode === "width" ? got.plan.size.w : Math.max(got.plan.size.w, got.plan.size.h)).toBe(given.scale.px);
+    });
+  }
+
+  it("keep a box out past the photo (an agent's) as it is: its size, not moved, not cut short", () => {
+    const s1 = { w: 1200, h: 800 };
+    const geometry = { ...geometryFromLegacy({ normalizedCrop: { x: -0.1, y: 0.2, width: 0.7, height: 0.9 } }), overflow: true };
+    const doc = photoDoc({ s1, photo: { geometry } });
+    const sid = photoOf(doc).source.sid;
+    const layout = resolveArtboard(doc, { ...envOf(EXIF["Canon R5"]), renditions: { [sid]: s1 }, version: 1 });
+    const plan = planDocument(doc, layout, EXPORT, { sources: { [sid]: { ...s1, downsampled: false } } });
+    const image = imageOf(plan);
+    expect(plan.size).toEqual({ w: 840, h: 720 });
+    expect(image.place).toEqual({ x: 0, y: 0, w: 840, h: 720 });
+    expect(image.source.cut).toEqual({ x: -120, y: 160, width: 840, height: 720 });
+    // The main process is not told integers it would move back inside.
+    expect(image.source.lattice).toBeNull();
+  });
+
+  it("are given to the main process as the integers it cuts, but of a picture smaller than the file", () => {
+    const inside = imageOf(planOf(named("source/changed-text")));
+    expect(inside.source.lattice.expected).toEqual({ extract: expect.any(Object), bounds: expect.any(Object) });
+    expect(imageOf(planOf(named("source/downsampled-text"))).source.lattice).toEqual({ expected: null });
+    // A photo straightened and not cropped (an agent's): the size of the photo all the same.
+    const s1 = { w: 1200, h: 800 };
+    const doc = photoDoc({ s1, photo: { geometry: geometryFromLegacy({ freeAngle: 4 }) } });
+    const sid = photoOf(doc).source.sid;
+    const layout = resolveArtboard(doc, { ...envOf(EXIF["Canon R5"]), renditions: { [sid]: s1 }, version: 1 });
+    const straight = imageOf(planDocument(doc, layout, EXPORT, { sources: { [sid]: { ...s1, downsampled: false } } }));
+    expect(straight.source.lattice.expected.extract).toMatchObject({ width: straight.place.w, height: straight.place.h });
+  });
+
+  it("are by the rule asked for: the plan's, today's (until R2's C10), no other", () => {
     const frames = makeFrames(geometryFromLegacy({}), { s1: { w: 30, h: 20 } });
-    expect(() => latticeOf(frames, { pad: null }, { rule: "plan", normalizedCrop: null, canvas: {} })).toThrow(/rule/);
-    expect(latticeOf(frames, { pad: null }, { rule: "today", normalizedCrop: null, canvas: {} })).toEqual({
+    expect(() => latticeOf(frames, { pad: null }, { rule: "tomorrow" })).toThrow(/rule/);
+    expect(latticeOf(frames, { pad: null }, { rule: "today", normalizedCrop: null, canvas: {} })).toMatchObject({
       size: { w: 30, h: 20 }, photo: { x: 0, y: 0, w: 30, h: 20 }, k: 1, cut: { x: 0, y: 0, width: 30, height: 20 }, short: 20,
     });
+    const none = { top: 0, right: 0, bottom: 0, left: 0 };
+    const board = { size: { pad: none, aspect: null }, export: { scale: { mode: "native" } } };
+    expect(latticeOf(frames, { pad: none, bands: none }, { rule: "plan", board, pxPerR: 20 })).toMatchObject({
+      size: { w: 30, h: 20 }, photo: { x: 0, y: 0, w: 30, h: 20 }, k: 1, cut: { x: 0, y: 0, width: 30, height: 20 }, short: 20,
+    });
+    // A side less than nothing is never saved.
+    const inward = { ...none, left: -1 };
+    expect(() => latticeOf(frames, { pad: inward, bands: none }, { rule: "plan", board: { ...board, size: { pad: none } }, pxPerR: 20 })).toThrow(/not inside/);
   });
 });

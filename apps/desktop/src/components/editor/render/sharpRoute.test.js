@@ -1,12 +1,15 @@
 // Which plans the main process saves (sharpRoute.js), and with what: those today's save gave
-// it (saveImage.js), with the same numbers, and none whose export is not at the photo's
-// own pixels.
+// it (saveImage.js), with the same numbers and the whole pixels the main process works out
+// of the file itself (electron/ipc/saveFile.js), and none whose export is not at the
+// photo's own pixels.
 
 import { describe, expect, it } from "vitest";
+import { geometryFromLegacy, makeFrames, sharpLattice } from "../../../../shared/editGeometry.mjs";
 import { photoOf } from "../doc/commands";
+import { photoDoc } from "../doc/photoDoc";
 import { createTransition } from "../doc/transition";
 import { canvasActive } from "../imageMath";
-import { planDocument } from "./renderPlan";
+import { imageOf, planDocument } from "./renderPlan";
 import { sharpArgsOf } from "./sharpRoute";
 import { legacySavedEdit } from "./testing/legacySave";
 import { corpusEnv, corpusGroups } from "./testing/saveCorpus";
@@ -16,16 +19,21 @@ let entries = null;
 const ENTRIES = () => (entries ??= Object.values(corpusGroups()).flatMap((make) => make()));
 const named = (name) => ENTRIES().find((entry) => entry.name === name);
 
-function planOf(entry, doc = entry.doc) {
+function planOf(entry, doc = entry.doc, picture = entry.s1) {
   const transition = createTransition({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) });
-  const plan = planDocument(doc, transition.layoutOf(doc), { kind: "export" }, { sources: { [photoOf(doc).source.sid]: entry.s1 } });
+  const plan = planDocument(doc, transition.layoutOf(doc), { kind: "export" }, { sources: { [photoOf(doc).source.sid]: picture } });
   return { plan, transition };
 }
+// What the main process cuts of a file the photo's size (saveFile.js, latticeOfFile).
+const fileLattice = ({ quarterTurns, freeAngle, flipX, flipY, crop }, s1) => {
+  const { extract, bounds } = sharpLattice(makeFrames(geometryFromLegacy({ quarterTurns, flipX, flipY, freeAngle, normalizedCrop: crop }), { s1 }));
+  return { extract, bounds };
+};
 const argsOf = (entry, env = {}) => sharpArgsOf(planOf(entry).plan, { api: API, pixelPath: "/photos/photo.jpg", ...env });
 const withScale = (doc, scale) => ({ ...doc, artboards: [{ ...doc.artboards[0], export: { scale } }] });
 
 describe("the main process's save of a plan", () => {
-  it("is today's: of the same documents, with the same geometry and quality", () => {
+  it("is today's: of the same documents, with the same geometry and quality, and the file's whole pixels", () => {
     let saved = 0;
     for (const entry of ENTRIES()) {
       const { plan, transition } = planOf(entry);
@@ -34,10 +42,46 @@ describe("the main process's save of a plan", () => {
       // saveImage.js: no layer, no margins, ratio or camera, no LUT (the corpus grades every one).
       const today = layers.length === 0 && !canvasActive({ pad, aspect, mockup }) && !lut;
       const args = sharpArgsOf(plan, { api: API, pixelPath: "/photos/photo.jpg", grade: lut && (() => {}) });
-      expect(args, entry.name).toEqual(today ? { transform: { quarterTurns, freeAngle, flipX, flipY, crop: normalizedCrop }, quality: 92 } : null);
-      if (today) saved += 1;
+      const transform = { quarterTurns, freeAngle, flipX, flipY, crop: normalizedCrop };
+      // The integers the plan gives are those the main process works out of the file.
+      expect(args, entry.name).toEqual(today ? { transform: { ...transform, lattice: { expected: fileLattice(transform, entry.s1) } }, quality: 92 } : null);
+      if (!today) continue;
+      saved += 1;
+      // At the photo's own pixels, the size of what it cuts.
+      const image = imageOf(plan);
+      expect(image.k, entry.name).toBe(1);
+      expect(plan.size, entry.name).toEqual({ w: args.transform.lattice.expected.extract.width, h: args.transform.lattice.expected.extract.height });
     }
     expect(saved).toBeGreaterThan(50);
+  });
+
+  // The plan's integers are of the picture it was given: of a smaller one, not the file's.
+  it("holds the main process to no integers of a picture smaller than the file", () => {
+    const entry = named("source/changed-bare");
+    const small = { w: Math.round(entry.s1.w / 4), h: Math.round(entry.s1.h / 4), downsampled: true };
+    const args = sharpArgsOf(planOf(entry, entry.doc, small).plan, { api: API, pixelPath: "/p.jpg" });
+    expect(args.transform.lattice).toEqual({ expected: null });
+  });
+
+  // A photo only straightened (an agent's, its corners empty) is cut the photo's size.
+  it("is of a photo straightened and not cropped, as it was", () => {
+    const s1 = { w: 1200, h: 800 };
+    const doc = photoDoc({ s1, photo: { geometry: geometryFromLegacy({ freeAngle: 4 }) } });
+    const entry = { s1, doc, blobs: {}, exif: null };
+    const args = sharpArgsOf(planOf(entry).plan, { api: API, pixelPath: "/p.jpg" });
+    const whole = { x: 0, y: 0, width: 1, height: 1 };
+    expect(args.transform).toMatchObject({ freeAngle: 4, crop: whole, lattice: { expected: fileLattice({ freeAngle: 4, crop: whole }, s1) } });
+    expect(args.transform.lattice.expected.extract).toMatchObject({ width: 1200, height: 800 });
+  });
+
+  // A box out past the photo (an agent's): the main process would move it inside, so it is
+  // given no integers and cuts it as it did before the plan.
+  it("leaves a box out past the photo to be cut as before", () => {
+    const s1 = { w: 1200, h: 800 };
+    const geometry = { ...geometryFromLegacy({ normalizedCrop: { x: -0.1, y: 0.2, width: 0.7, height: 0.9 } }), overflow: true };
+    const entry = { s1, doc: photoDoc({ s1, photo: { geometry } }), blobs: {}, exif: null };
+    const args = sharpArgsOf(planOf(entry).plan, { api: API, pixelPath: "/p.jpg" });
+    expect(args.transform).not.toHaveProperty("lattice");
   });
 
   it("is not where anything is drawn over the photo, even a wash no one can see, nor around or on it", () => {

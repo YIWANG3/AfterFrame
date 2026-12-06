@@ -81,9 +81,9 @@ function register({
       return encodeImageWithSourceMetadata(held.target, Buffer.from(bytes), held.copy, { quality: QUALITY });
     }
     if (!transform) throw new Error("Nothing to write");
-    const { quarterTurns, freeAngle, flipX, flipY, crop } = transform;
+    const { quarterTurns, freeAngle, flipX, flipY, crop, lattice } = transform;
     const pipeline = await services.saveFile.encodeRegion(
-      { sourcePath: held.copy, quarterTurns, freeAngle, flipX, flipY, crop, quality: QUALITY, keepSource: true },
+      { sourcePath: held.copy, quarterTurns, freeAngle, flipX, flipY, crop, lattice, quality: QUALITY, keepSource: true },
       held.format,
     );
     return pipeline.toBuffer();

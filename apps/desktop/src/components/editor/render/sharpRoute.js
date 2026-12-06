@@ -24,14 +24,18 @@ const isNative = ({ mode, k }) => mode === "native" || (mode === "factor" && k =
  *     given only where it is another file (a RAW's rendition saves the RAW's EXIF)
  *   grade: the LUT's step, or null; quality: 1..100, the plan's where not given
  * @returns {null | { transform, quality, metadataPath? }} transform: the normalized
- *   geometry { quarterTurns, freeAngle, flipX, flipY, crop } the main process takes
+ *   geometry { quarterTurns, freeAngle, flipX, flipY, crop } the main process takes, and
+ *   `lattice: { expected }`, the pixels the plan has it cut (renderPlan.fileLattice), which
+ *   it works out of the file and holds to these where they are given. Without `lattice`
+ *   (a crop out past the photo, an agent's) it cuts as it did before the plan.
  */
 export function sharpArgsOf(plan, { api, pixelPath, metadataPath = pixelPath, grade = null, quality = plan.encode.quality }) {
   if (!api.has("processAndSave") || !pixelPath) return null;
   if (drawOrder(plan).length || plan.fill.drawn || grade) return null;
   if (!isNative(plan.exportScale) || plan.ops.some(({ op }) => op === "camera")) return null;
+  const { sharp, lattice } = imageOf(plan).source;
   return {
-    transform: { ...imageOf(plan).source.sharp },
+    transform: { ...sharp, ...(lattice ? { lattice: { expected: lattice.expected } } : null) },
     quality,
     ...(metadataPath && metadataPath !== pixelPath ? { metadataPath } : null),
   };

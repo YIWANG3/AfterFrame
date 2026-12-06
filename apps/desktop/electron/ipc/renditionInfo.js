@@ -78,6 +78,14 @@ function bmpHeader(start) {
   return width > 0 && height > 0 ? { width, height, orientation: 1 } : null;
 }
 
+// The EXIF orientation Chromium turns a picture by, of sharp's metadata(): the
+// tag, but none for a WebP, whose tag Chromium ignores (the photo is already
+// upright for it). sharp leaves out a tag that is missing or not 1–8. The main
+// process's saves turn by it too (./saveFile.js), so they cut what the editor shows.
+function orientationOf(meta) {
+  return (meta.format !== "webp" && meta.orientation) || 1;
+}
+
 // The stored raster's size and the orientation Chromium turns it by, or null
 // for a file that is no picture.
 async function imageHeader(file) {
@@ -89,10 +97,7 @@ async function imageHeader(file) {
     // replaced (and on Windows nothing can replace or delete it).
     const input = isWebp(start) ? await fs.promises.readFile(file) : file;
     const meta = await sharp(input, { limitInputPixels: false }).metadata();
-    // Chromium ignores a WebP's tag, so the photo is already upright for it.
-    // sharp leaves out a tag that is missing or not 1–8.
-    const orientation = (meta.format !== "webp" && meta.orientation) || 1;
-    return { width: meta.width, height: meta.height, orientation };
+    return { width: meta.width, height: meta.height, orientation: orientationOf(meta) };
   } catch {
     return bmpHeader(start);
   }
@@ -168,5 +173,5 @@ function register({ ipcMain, media, transcodeToJpeg, getUserDataPath, heldOrigin
 }
 
 module.exports = {
-  register, createRenditionInfo, fileIdentity, renditionKey, imageHeader, TRANSCODER_VERSION, RAW_RENDER_VERSION,
+  register, createRenditionInfo, fileIdentity, renditionKey, imageHeader, orientationOf, TRANSCODER_VERSION, RAW_RENDER_VERSION,
 };

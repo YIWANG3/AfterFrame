@@ -18,6 +18,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 
 const { register, rotatedBounds } = require("./saveFile");
+const { affine, geometryFromLegacy, makeFrames, rasterize, sharpLattice } = require("../../shared/editGeometry.mjs");
 
 // register() only needs ipcMain.handle to exist; we call the returned functions
 // directly rather than going through IPC, and a panel export through its
@@ -404,6 +405,187 @@ test("a straightened save cuts the whole of a box longer than the photo", async 
       }
     }
   }
+});
+
+// The editor's save gives `lattice: { expected }`, the whole pixels its plan
+// cuts (render/renderPlan.js): the main process works them out of the file
+// (sharpLattice) and only checks the plan's against them. A box on an exact
+// half pixel against the right edge is cut whole (one column more than without
+// it); a save without `lattice` (crop_assets, the split) cuts as before.
+test("with lattice, the right half of an odd-width photo is cut whole; without, as before", async (t) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-lattice-half-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+  const warn = t.mock.method(console, "warn", () => {});
+  const sourcePath = path.join(dir, "odd.png");
+  await sharp(CROP_PIXELS.data, { raw: { width: 7, height: 5, channels: 1 } }).png().toFile(sourcePath);
+  const crop = { x: 0.5, y: 0, width: 0.5, height: 1 };
+  const plan = latticeOf({ crop }, { w: 7, h: 5 });
+  assert.deepEqual(plan.extract, { left: 3, top: 0, width: 4, height: 5 });
+
+  const whole = await processAndSave({ sourcePath, savePath: path.join(dir, "whole.png"), crop, lattice: { expected: plan } });
+  const before = await processAndSave({ sourcePath, savePath: path.join(dir, "before.png"), crop });
+  const source = await grayGrid(sourcePath);
+  assert.deepEqual([whole.width, whole.height], [4, 5]);
+  assert.deepEqual((await grayGrid(path.join(dir, "whole.png"))).rows, source.rows.map((row) => row.slice(3)));
+  assert.deepEqual([before.width, before.height], [3, 5]);
+  assert.deepEqual(await grayGrid(path.join(dir, "before.png")), cropGrid(source, crop));
+  assert.equal(warn.mock.callCount(), 0);
+});
+
+// The upright size of a stored w × h with this tag, and the plan's integers
+// for a transform of it (what render/renderPlan.js gives as `expected`).
+function latticeOf({ quarterTurns = 0, flipX = false, flipY = false, freeAngle = 0, crop = null }, s1) {
+  const frames = makeFrames(geometryFromLegacy({ quarterTurns, flipX, flipY, freeAngle, normalizedCrop: crop }), { s1 });
+  const { extract, bounds } = sharpLattice(frames);
+  return { extract, bounds, frames, saved: rasterize(frames, 1) };
+}
+
+// Grey, with dark 3 × 3 marks every 12 px: where each lands in the saved file is
+// where the plan's matrix (the canvas's: centreS2) puts it.
+const GRID_W = 119;
+const GRID_H = 79;
+const MARKS = [];
+for (let y = 7; y < GRID_H - 4; y += 12) for (let x = 7; x < GRID_W - 4; x += 12) MARKS.push([x + 0.5, y + 0.5]);
+function markedPixels() {
+  const pixels = Buffer.alloc(GRID_W * GRID_H, 160);
+  for (const [cx, cy] of MARKS) {
+    for (let y = cy - 1.5; y < cy + 1.5; y++) for (let x = cx - 1.5; x < cx + 1.5; x++) pixels[y * GRID_W + x] = 20;
+  }
+  return pixels;
+}
+
+// The box of `size` (px of the turned photo, odd margins: its corner on a half
+// pixel) in the middle, and slid right to the last place it still fits the
+// photo at (sharp only cuts a box inside it).
+function gridBoxes(s2, angle, turns) {
+  const fits = (crop) => latticeOf({ ...turns, freeAngle: angle, crop }, { w: GRID_W, h: GRID_H }).saved.sharp;
+  const odd = (n, of) => ((of - n) % 2 ? n : n - 1);
+  const w = odd(Math.round(s2.w * 0.45), s2.w);
+  const h = odd(Math.round(s2.h * 0.45), s2.h);
+  const centred = { x: (s2.w - w) / 2 / s2.w, y: (s2.h - h) / 2 / s2.h, width: w / s2.w, height: h / s2.h };
+  const boxes = [["centred", centred]];
+  if (!angle) {
+    boxes.push(["right half", { x: 0.5, y: 0, width: 0.5, height: 1 }], ["bottom half", { x: 0, y: 0.5, width: 1, height: 0.5 }]);
+  } else {
+    let [lo, hi] = [centred.x, 1 - centred.width];
+    for (let i = 0; i < 30; i++) {
+      const mid = (lo + hi) / 2;
+      if (fits({ ...centred, x: mid })) lo = mid;
+      else hi = mid;
+    }
+    boxes.push(["at the edge", { ...centred, x: lo }]);
+  }
+  return boxes;
+}
+
+for (const freeAngle of [0, 0.5, 7, -13]) {
+  for (const turns of [{}, { quarterTurns: 1 }, { flipX: true }, { quarterTurns: 3, flipY: true }]) {
+    test(`with lattice, ${freeAngle}° ${JSON.stringify(turns)}: the file is the plan's size and its marks where the plan has them`, async (t) => {
+      const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-lattice-grid-"));
+      t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+      const warn = t.mock.method(console, "warn", () => {});
+      const sourcePath = path.join(dir, "marks.png");
+      await sharp(markedPixels(), { raw: { width: GRID_W, height: GRID_H, channels: 1 } }).png().toFile(sourcePath);
+      const s1 = { w: GRID_W, h: GRID_H };
+      const { frames: whole } = latticeOf({ ...turns, freeAngle }, s1);
+      for (const [name, crop] of gridBoxes(whole.s2, freeAngle, turns)) {
+        const transform = { ...turns, freeAngle, crop };
+        const plan = latticeOf(transform, s1);
+        assert.ok(plan.saved.sharp, `${name}: a box the editor can make`);
+        const savePath = path.join(dir, `${name}.png`);
+        const result = await processAndSave({ sourcePath, savePath, ...transform, lattice: { expected: { extract: plan.extract, bounds: plan.bounds } } });
+        assert.deepEqual([result.width, result.height], [plan.saved.size.w, plan.saved.size.h], name);
+
+        const { data, info } = await sharp(savePath).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+        // A box at the edge of the turned photo may be out past it by less than a
+        // pixel once it is on whole pixels: its outermost pixels part empty, no more.
+        let empty = 0;
+        for (let y = 1; y < info.height - 1; y++) for (let x = 1; x < info.width - 1; x++) if (data[(y * info.width + x) * 4 + 3] < 255) empty++;
+        for (let i = 3; i < data.length; i += 4) if (data[i] === 0) empty++;
+        assert.equal(empty, 0, `${name}: ${empty} empty pixels`);
+        // S1 → the file: S2, then the canvas's turn about centreS2.
+        const { centreS2 } = sharpLattice(plan.frames);
+        const toFile = affine.mul(
+          affine.translate(info.width / 2, info.height / 2),
+          affine.rotateDeg(freeAngle),
+          affine.translate(-centreS2.x, -centreS2.y),
+          plan.frames.M("S1", "S2"),
+        );
+        let seen = 0;
+        for (const mark of MARKS) {
+          const [ex, ey] = affine.apply(toFile, mark);
+          if (ex < 5 || ey < 5 || ex > info.width - 5 || ey > info.height - 5) continue;
+          let sx = 0, sy = 0, n = 0;
+          for (let y = Math.floor(ey) - 4; y <= Math.floor(ey) + 4; y++) {
+            for (let x = Math.floor(ex) - 4; x <= Math.floor(ex) + 4; x++) {
+              const dark = Math.max(0, 160 - data[(y * info.width + x) * 4]);
+              sx += dark * (x + 0.5); sy += dark * (y + 0.5); n += dark;
+            }
+          }
+          const label = `${name}: the mark at (${mark}) is at (${(sx / n).toFixed(2)}, ${(sy / n).toFixed(2)}), the plan's (${ex.toFixed(2)}, ${ey.toFixed(2)})`;
+          assert.ok(n > 0 && Math.hypot(sx / n - ex, sy / n - ey) <= 0.25, label);
+          seen++;
+        }
+        assert.ok(seen >= 2, `${name}: ${seen} marks inside`);
+      }
+      assert.equal(warn.mock.callCount(), 0);
+    });
+  }
+}
+
+test("a plan's integers that are not the file's are said, and the file's are cut", async (t) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-lattice-mismatch-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+  const warn = t.mock.method(console, "warn", () => {});
+  const sourcePath = path.join(dir, "odd.png");
+  await sharp(CROP_PIXELS.data, { raw: { width: 7, height: 5, channels: 1 } }).png().toFile(sourcePath);
+  const crop = { x: 0.5, y: 0, width: 0.5, height: 1 };
+  const { extract, bounds } = latticeOf({ crop }, { w: 7, h: 5 });
+  const cases = [
+    // A picture decoded at another size: its integers are not the file's.
+    [{ extract: { left: 2, top: 0, width: 2, height: 3 }, bounds: { width: 4, height: 3 } }, 1],
+    [{ extract: { ...extract, left: 4 }, bounds }, 1],
+    // A picture decoded smaller: no integers to hold the file's to.
+    [null, 0],
+  ];
+  for (const [i, [expected, warned]] of cases.entries()) {
+    warn.mock.resetCalls();
+    const savePath = path.join(dir, `cut${i}.png`);
+    const result = await processAndSave({ sourcePath, savePath, crop, lattice: { expected } });
+    assert.deepEqual([result.width, result.height], [4, 5], `case ${i}`);
+    assert.deepEqual((await grayGrid(savePath)).rows, (await grayGrid(sourcePath)).rows.map((row) => row.slice(3)), `case ${i}`);
+    assert.equal(warn.mock.callCount(), warned, `case ${i}`);
+    if (warned) assert.match(warn.mock.calls[0].arguments[0], /^\[process-and-save\] lattice mismatch/);
+  }
+});
+
+// Chromium ignores a WebP's orientation tag (./renditionInfo.js orientationOf),
+// so the editor shows its stored raster as it is: every save cuts that, and
+// Overwrite (keepSource) as well, though sharp's autoOrient turns it by the tag.
+test("a WebP's orientation tag is not turned by: a save and Overwrite cut the picture the editor shows", async (t) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-webp-tag-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+  const raw = () => sharp(CROP_PIXELS.data, { raw: { width: 7, height: 5, channels: 1 } });
+  const webp = path.join(dir, "tagged.webp");
+  const png = path.join(dir, "untagged.png");
+  await raw().withMetadata({ orientation: 6 }).webp({ lossless: true }).toFile(webp);
+  await raw().png().toFile(png);
+  assert.equal((await sharp(webp).metadata()).orientation, 6);
+  for (const transform of [{}, { quarterTurns: 1, crop: OFF_CENTRE_CROPS[1] }, { flipX: true, crop: OFF_CENTRE_CROPS[2] }, { freeAngle: 5, crop: OFF_CENTRE_CROPS[1] }]) {
+    const label = JSON.stringify(transform);
+    const lattice = { expected: null };
+    const [shown, saved, kept] = await Promise.all([
+      encodeRegion({ sourcePath: png, ...transform, lattice }, "png"),
+      encodeRegion({ sourcePath: webp, ...transform, lattice }, "png"),
+      encodeRegion({ sourcePath: webp, ...transform, lattice, keepSource: true }, "png"),
+    ].map(async (pipeline) => (await pipeline).toBuffer()));
+    assert.deepEqual(await grayGrid(saved), await grayGrid(shown), `${label}: a save`);
+    assert.deepEqual(await grayGrid(kept), await grayGrid(shown), `${label}: Overwrite`);
+    assert.equal((await sharp(kept).metadata()).orientation ?? 1, 1, label);
+  }
+  // Without lattice too (crop_assets).
+  const cut = await processAndSave({ sourcePath: webp, savePath: path.join(dir, "cut.png"), quarterTurns: 1 });
+  assert.deepEqual([cut.width, cut.height], [5, 7]);
 });
 
 // The save and folder dialogs speak the app's language: a caller may name its

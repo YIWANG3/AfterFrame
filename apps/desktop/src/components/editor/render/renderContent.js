@@ -55,12 +55,15 @@ export function previewContentRect(crop, W, H, freeAngle = 0) {
  * @param {boolean} o.flipY
  * @param {number} o.freeAngle
  * @param {object|null} o.normalizedCrop  fractions of the turned photo
+ * @param {object} [o.cut]  what to cut instead, px of the turned photo (a render plan's,
+ *   renderPlan.latticeOf): turned by the angle about its centre; contentRect of the crop
+ *   where it is not given
  * @param {Function|null} [o.gradeContent]  the LUT: async (canvas) => graded canvas
  * @param {Function} [o.trace]  called with the name of each step done
  * @returns {Promise<{canvas, rect, fullW, fullH}>} the content, its rect in
  *   the turned photo, and the turned photo's size
  */
-export async function renderContent({ sourceImage, quarterTurns, flipX, flipY, freeAngle, normalizedCrop, gradeContent = null, trace }) {
+export async function renderContent({ sourceImage, quarterTurns, flipX, flipY, freeAngle, normalizedCrop, cut = null, gradeContent = null, trace }) {
   const { width: sourceWidth, height: sourceHeight } = getSourceDimensions(sourceImage);
   // Quarter turns + flips only: that is the basis the preview, the crop rect and
   // the layers are expressed in. The free angle is applied when the crop is cut
@@ -79,7 +82,7 @@ export async function renderContent({ sourceImage, quarterTurns, flipX, flipY, f
   const fullW = transformedFull ? transformedFull.width : sourceWidth;
   const fullH = transformedFull ? transformedFull.height : sourceHeight;
 
-  const rect = contentRect(normalizedCrop, fullW, fullH);
+  const rect = cut ?? contentRect(normalizedCrop, fullW, fullH);
   let canvas = cutRotatedCrop(basis, rect, freeAngle);
   // The turned copy was only there to cut from.
   releaseCanvasImage(transformedFull);

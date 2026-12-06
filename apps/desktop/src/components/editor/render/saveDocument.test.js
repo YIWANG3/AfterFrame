@@ -67,6 +67,8 @@ function envOf(entry, { picture = r.picture("photo", entry.s1.w, entry.s1.h), ve
 const AS = { savePath: "/out/photo_edited.png" };
 // `bare`'s crop by its corner, as the document's centred box gives it back.
 const CROP = { x: expect.closeTo(0.1, 12), y: expect.closeTo(0.05, 12), width: expect.closeTo(0.7, 12), height: expect.closeTo(0.8, 12) };
+// The whole pixels the plan cuts of its 1200 × 800, which the main process holds the file's to.
+const LATTICE = { expected: { extract: { left: 120, top: 40, width: 840, height: 640 }, bounds: { width: 1200, height: 800 } } };
 const OVER = { savePath: "/photos/photo.jpg", overwrite: { id: "1", restore: false, tooLargeLabel: "too large" } };
 
 describe("a document that is the photo turned and cut", () => {
@@ -78,7 +80,7 @@ describe("a document that is the photo turned and cut", () => {
     });
     expect(api.processAndSave.mock.calls).toEqual([[{
       sourcePath: "/photos/photo.jpg", savePath: AS.savePath,
-      quarterTurns: 0, freeAngle: 0, flipX: false, flipY: false, crop: CROP, quality: 92,
+      quarterTurns: 0, freeAngle: 0, flipX: false, flipY: false, crop: CROP, lattice: LATTICE, quality: 92,
     }]]);
     expect(api.quickRegister.mock.calls).toEqual([[AS.savePath, "/photos/photo.cr3"]]);
     expect(encodeCanvas).not.toHaveBeenCalled();
@@ -127,7 +129,7 @@ describe("a document that is the photo turned and cut", () => {
 
   it("over the photo is cut by the main process, which does not fall back to a canvas", async () => {
     expect(await saveDocument(bare.doc, envOf(bare), OVER)).toMatchObject({ assetId: "photo", catalog: { asset_id: "photo" }, route: "sharp" });
-    expect(api.overwriteOriginal.mock.calls).toEqual([["1", { transform: { quarterTurns: 0, freeAngle: 0, flipX: false, flipY: false, crop: CROP } }]]);
+    expect(api.overwriteOriginal.mock.calls).toEqual([["1", { transform: { quarterTurns: 0, freeAngle: 0, flipX: false, flipY: false, crop: CROP, lattice: LATTICE } }]]);
     api.overwriteOriginal.mockRejectedValueOnce(new Error("sharp"));
     await expect(saveDocument(bare.doc, envOf(bare), OVER)).rejects.toThrow("sharp");
     api.overwriteOriginal.mockResolvedValueOnce({ refused: "changed" });

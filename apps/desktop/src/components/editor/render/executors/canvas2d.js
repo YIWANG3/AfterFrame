@@ -69,15 +69,16 @@ export async function run(plan, res, sink) {
   trace?.("decoded");
   const { quarterTurns, flipX, flipY, freeAngle, normalizedCrop } = image.source.edit;
   const { canvas: content } = await renderContent({
-    sourceImage: picture, quarterTurns, flipX, flipY, freeAngle, normalizedCrop, gradeContent: grade, trace,
+    sourceImage: picture, quarterTurns, flipX, flipY, freeAngle, normalizedCrop, cut: image.source.cut, gradeContent: grade, trace,
   });
 
   // The photo in a larger output (margins, a ratio, a camera); the cut itself, its
-  // context still turned as it was cut; or, graded, a copy of it on a canvas as an ungraded
-  // one would be, on which the layers come out the same.
+  // context still turned as it was cut; or, graded or of another size, a copy of it on a
+  // canvas as an ungraded one would be, on which the layers come out the same.
   const { size } = plan;
   const { place } = image;
   const contentRect = { x: place.x, y: place.y, width: place.w, height: place.h };
+  const asCut = content.width === size.w && content.height === size.h;
   let output, ctx;
   if (plan.fill.drawn) {
     output = canvasOf(size);
@@ -89,7 +90,7 @@ export async function run(plan, res, sink) {
       mockup: camera ? { asset: camera.asset, spec: camera.spec, image: cameraImage } : null,
     });
     releaseCanvasImage(content);
-  } else if (!grade) {
+  } else if (!grade && asCut) {
     output = content;
     ctx = output.getContext("2d");
     ctx.setTransform(1, 0, 0, 1, 0, 0);
