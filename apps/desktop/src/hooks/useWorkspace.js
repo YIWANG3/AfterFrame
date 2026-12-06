@@ -15,9 +15,16 @@ import { isEmptyValue,
   DEFAULT_SCOPE, LIBRARY_SORTS, appendPage, folderBase, chooseSelectionAfterReload, detailIsStale, editScopeFromRules, filterItemsByQuery, facetScopeOf, hasRefinement, isNarrowedScope, rulesDirty,
   rulesFromScope, scopeFromRules, scopeKeyOf, rejectedFilters, sortOutsideFolder,
   scopeShowsMissingOnly, shouldResetScopeForReveal, stillInCatalog,
+  liveRefreshWindow, mergeLiveRows, unseenIds,
 } from "./workspaceLogic";
 
 const PAGE_SIZE = 180;
+// The grid's refresh while an import runs (loadBrowser, live): whole rows for
+// the cards on screen and this many either side; the photos it hasn't seen
+// yet asked for whole this many at a time (they go on a command line in the
+// sidecar's one-shot fallback).
+const LIVE_WINDOW_MARGIN = 90;
+const LIVE_FILL_CHUNK = 200;
 // How long the sidebar counts wait after a rating for the next one.
 const SUMMARY_REFRESH_DELAY_MS = 250;
 
@@ -211,7 +218,7 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
   importBridgeRef.current = {
     t, pushToast, info, summary, rawDirs, imageDirs, setRoots, pokeJobs, importRunning,
     refreshAll: (opts) => refreshAll(opts),
-    refreshBrowse: () => refreshBrowse(),
+    refreshDuringImport: () => loadBrowser({ scope: scopeRef.current, preserveView: true, live: true }),
     setSummary,
     // Imported photos went into a folder: its count, and its grid if it is open.
     filed: async () => {
@@ -392,11 +399,19 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
     }
   }
 
+  // The cards the grid has on screen (Gallery's onShownChange): where the
+  // refresh during an import asks for whole rows.
+  const shownIdsRef = useRef([]);
+  const noteShown = useCallback((ids) => { shownIdsRef.current = ids || []; }, []);
+
   // `scope` is always explicit: the caller says what to browse, this function
   // never fills it in from a closure. append continues the current page set;
   // preserveView re-fetches everything already paged through so a background
-  // refresh keeps the scroll position and selection.
-  async function loadBrowser({ scope: target, append = false, preserveView = false }) {
+  // refresh keeps the scroll position and selection. live (with preserveView,
+  // the refresh while an import runs): still every photo's place down to there,
+  // but whole rows only around the cards on screen and for the photos the grid
+  // hasn't got; the others stay as the grid has them (liveRefreshWindow).
+  async function loadBrowser({ scope: target, append = false, preserveView = false, live = false }) {
     if (append && (browserLoadingMore || browserLoading || !browserHasMore)) return;
     const requestId = browserRequestIdRef.current + 1;
     browserRequestIdRef.current = requestId;
@@ -423,20 +438,20 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
       if (activeFilters?.person_group) {
         console.log("[browse] person filter request", JSON.stringify({ status: target.status, collectionId: target.collectionId, filters: activeFilters }));
       }
-      let payload;
-      if (target.collectionId) {
+      // `extra`: the live refresh's window, or the photos it asks for whole.
+      const browse = (extra = {}) => (target.collectionId
         // Same search and filters as the library view: the filter bar is on
         // screen in a folder too, so it has to mean something there.
-        payload = await api.browseCollection(target.collectionId, {
+        ? api.browseCollection(target.collectionId, {
           limit: pageLimit,
           offset: nextOffset,
           search,
           filters: activeFilters,
           sort: target.sort || undefined,
           includeDescendants: target.includeDescendants !== false,
-        });
-      } else {
-        payload = await api.browseImages({
+          ...extra,
+        })
+        : api.browseImages({
           status: target.status,
           limit: pageLimit,
           offset: nextOffset,
@@ -446,19 +461,38 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
           // The smart collection being viewed: the set the filters refine.
           base: target.base || undefined,
           similarTo: target.similarTo || undefined,
-        });
-      }
+          ...extra,
+        }));
+      const fullWindow = live && preserveView && !append
+        ? liveRefreshWindow(itemsRef.current, shownIdsRef.current, pageLimit, { margin: LIVE_WINDOW_MARGIN, fallback: PAGE_SIZE })
+        : null;
+      let payload = await browse(fullWindow ? { fullWindow } : {});
       if (activeFilters?.person_group) {
         console.log("[browse] person filter result", payload?.length, "items; request", requestId,
           browserRequestIdRef.current === requestId ? "(current)" : "(SUPERSEDED — discarded)");
       }
       if (browserRequestIdRef.current !== requestId) return;
+      // How far down the sidecar answered: the next page starts there, even
+      // when a photo is left out below.
+      const served = payload.length;
+      if (fullWindow) {
+        const known = new Map(itemsRef.current.map((item) => [item.asset_id, item]));
+        const unseen = unseenIds(payload, known);
+        const filled = new Map();
+        for (let at = 0; at < unseen.length; at += LIVE_FILL_CHUNK) {
+          const ids = unseen.slice(at, at + LIVE_FILL_CHUNK);
+          const rows = await Promise.resolve(browse({ ids, limit: ids.length, offset: 0 })).catch(() => []);
+          if (browserRequestIdRef.current !== requestId) return;
+          for (const row of rows || []) filled.set(row.asset_id, row);
+        }
+        payload = mergeLiveRows(payload, known, filled);
+      }
       payload = sourcePresenceRef.current.overlay(payload);
       loadedScopeRef.current = scopeKeyOf(target);
       seedAnnotations(payload);
       seedTags(payload);
-      setBrowserOffset(nextOffset + payload.length);
-      setBrowserHasMore(payload.length === (append ? PAGE_SIZE : pageLimit));
+      setBrowserOffset(nextOffset + served);
+      setBrowserHasMore(served === (append ? PAGE_SIZE : pageLimit));
       if (append) {
         setItems((current) => appendPage(current, payload));
       } else {
@@ -1124,6 +1158,7 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
     reloadDetail: () => loadDetail(selectedAssetId),
     refreshShownDetail,
     checkSources,
+    noteShown,
     selectedAssetId,
     setSelectedAssetId,
     revealAsset,

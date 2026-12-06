@@ -10,8 +10,13 @@ import { ensureTagRows } from "./tags";
 
 let sampleLoad = null;
 
-async function browseImages({ status = "all", limit = 180, offset = 0, search, sort, filters, base } = {}) {
-  let list = assets;
+// `ids`: only those photos of the view (the grid's refresh during an import
+// asks so for the ones it hasn't got). `fullWindow` is not needed here: every
+// row comes whole, which the grid takes as it is.
+const onlyIds = (list, ids) => (Array.isArray(ids) ? list.filter((a) => ids.includes(a.asset_id)) : list);
+
+async function browseImages({ status = "all", limit = 180, offset = 0, search, sort, filters, base, ids } = {}) {
+  let list = onlyIds(assets, ids);
   // A smart collection's rules are the base set and carry their own status.
   if (base) list = list.filter((a) => matchesRules(a, base));
   else if (status === "rated") list = list.filter((a) => a.app_rating > 0);
@@ -23,11 +28,11 @@ async function browseImages({ status = "all", limit = 180, offset = 0, search, s
 }
 
 // `includeDescendants`: the folders under it too, each photo once.
-async function browseCollection(collectionId, { limit = 180, offset = 0, search, filters, sort, includeDescendants = false } = {}) {
+async function browseCollection(collectionId, { limit = 180, offset = 0, search, filters, sort, includeDescendants = false, ids } = {}) {
   const row = collections.find((c) => c.collection_id === collectionId);
   if (!row) return [];
   const byId = new Map(assets.map((a) => [a.asset_id, a]));
-  let list = folderAssetIds(collectionId, includeDescendants).map((id) => byId.get(id)).filter(Boolean);
+  let list = onlyIds(folderAssetIds(collectionId, includeDescendants).map((id) => byId.get(id)).filter(Boolean), ids);
   if (search) list = list.filter((a) => matchesSearch(a, search));
   if (filters) list = list.filter((a) => matchesFacetFilters(a, filters));
   // asset_ids is in the order photos were added; the sidecar's default is

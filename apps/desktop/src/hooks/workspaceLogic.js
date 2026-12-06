@@ -326,6 +326,56 @@ export function appendPage(items, page) {
   return added.length ? [...items, ...added] : items;
 }
 
+// The grid's refresh while an import runs (useWorkspace.js, loadBrowser with
+// live) asks for every photo's place down to `depth`, where the grid is
+// scrolled, but whole rows only from `start`, for `count` rows: the cards on
+// screen (`shownIds`, found in `items`) and `margin` rows either side, which
+// covers photos coming in above them between two refreshes. Building and
+// sending every row was most of a refresh's cost far down the grid, and a
+// click waited behind it (docs/review/2026-12-05-前后台资源争用梳理.md, B10).
+// Nothing on screen that the grid has: the first `fallback` rows. null: the
+// whole answer is asked for as it always was, when it is no more than
+// `fallback` rows (one page) or the window is all of it.
+export function liveRefreshWindow(items, shownIds, depth, { margin, fallback }) {
+  if (depth <= fallback) return null;
+  const index = new Map(items.map((item, position) => [item.asset_id, position]));
+  let first = Infinity;
+  let last = -1;
+  for (const id of shownIds || []) {
+    const position = index.get(id);
+    if (position === undefined) continue;
+    first = Math.min(first, position);
+    last = Math.max(last, position);
+  }
+  const start = last < 0 ? 0 : Math.max(0, first - margin);
+  const end = Math.min(depth, last < 0 ? fallback : last + 1 + margin);
+  if (start === 0 && end >= depth) return null;
+  return { start, count: end - start };
+}
+
+// The photos of a live refresh's answer that came by id alone (id_only) and
+// that the grid hasn't got (`known`: asset_id → row): it asks for them whole.
+export function unseenIds(page, known) {
+  return page.filter((row) => row?.id_only && !known.has(row.asset_id)).map((row) => row.asset_id);
+}
+
+// A live refresh's answer made whole, in its order: a row it sent whole as it
+// came; one sent by id alone as the grid already had it (`known`), or as
+// asked for after (`filled`). One that is in neither had left the view by
+// then, or couldn't be asked for: left out, until the next refresh.
+export function mergeLiveRows(page, known, filled = new Map()) {
+  const rows = [];
+  for (const row of page) {
+    if (!row?.id_only) {
+      rows.push(row);
+      continue;
+    }
+    const whole = filled.get(row.asset_id) || known.get(row.asset_id);
+    if (whole) rows.push(whole);
+  }
+  return rows;
+}
+
 // After a fresh (non-append) browse page lands, which asset should be selected?
 //   relatedPinned  — a version picked from the inspector stays selected even
 //                    when it's outside this filtered page; the next ordinary
