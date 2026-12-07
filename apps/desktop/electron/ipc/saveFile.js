@@ -5,12 +5,12 @@
 const path = require("path");
 const fs = require("fs");
 const sharp = require("../sharp");
-// Same boundaries the renderer previews with — one copy for both processes.
-const { panelBoundaries } = require("../../shared/splitGeometry.mjs");
+// Same boundaries and panels the renderer reads out and cuts — one copy for both processes.
+const { panelBoundaries, windowsOf, windowsTile } = require("../../shared/splitGeometry.mjs");
 // The orientation algebra, the rotated bounding box and the pixels a crop cuts,
 // likewise one copy.
 const {
-  D4_ID, d4Compose, d4Dims, d4FromExif, d4FromLegacy, d4Invert, d4SwapsAxes, d4ToSharp, geometryFromLegacy,
+  D4_ID, boxToPx, d4Compose, d4Dims, d4FromExif, d4FromLegacy, d4Invert, d4SwapsAxes, d4ToSharp, geometryFromLegacy,
   makeFrames, rotatedBounds, sharpLattice,
 } = require("../../shared/editGeometry.mjs");
 const { exportFormatForTarget } = require("../../shared/formats.mjs");
@@ -30,13 +30,13 @@ const sameLattice = (a, b) =>
 // worked out of the file's own size `s1` (upright): { extract, bounds }. The editor's
 // save gives the ones its plan has (`expected`, render/renderPlan.js), worked out of
 // the picture it decoded; they are only checked against these, and where they differ
-// it is said and these are cut.
-function latticeOfFile({ quarterTurns, freeAngle, flipX, flipY, crop }, s1, expected, sourcePath) {
+// `mismatch` says so (buildRegionPipeline) and these are cut.
+function latticeOfFile({ quarterTurns, freeAngle, flipX, flipY, crop }, s1, expected, mismatch) {
   const geometry = geometryFromLegacy({ quarterTurns, flipX, flipY, freeAngle, normalizedCrop: crop ?? null });
   const { extract, bounds } = sharpLattice(makeFrames(geometry, { s1 }));
   const lattice = { extract, bounds };
   if (expected && !sameLattice(expected, lattice)) {
-    console.warn(`[process-and-save] lattice mismatch: the plan's ${JSON.stringify(expected)}, the file's ${JSON.stringify(lattice)} → cutting the file's (${sourcePath})`);
+    mismatch(`the plan's ${JSON.stringify(expected)}, the file's ${JSON.stringify(lattice)}`, "cutting the file's");
   }
   return lattice;
 }
@@ -56,12 +56,14 @@ function qualityOf(options) {
 // t: returns a translator for the app's language (../i18n). A caller names
 // its own title or button (the collage's "Save Collage"); the rest are these
 // defaults, in that language. commands: the sidecar's (readImageMetadata, for
-// processAndSave's metadataPath).
+// processAndSave's metadataPath). readSourceParts (../imageMetadata.js): a
+// source's metadata, read once for the many panels of a split.
 function register({
   ipcMain,
   dialogs,
   rootDir,
   writeImageWithSourceMetadata,
+  readSourceParts = null,
   media: { addAllowedMediaDir },
   t,
   commands = null,
@@ -111,7 +113,10 @@ function register({
   // the requested region (the whole photo when `crop` is absent). Shared by the
   // single-image fast path and the split-panel export so both cut pixels from
   // exactly the same basis. Returns the pipeline plus the region's pixel size.
-  async function buildRegionPipeline(options) {
+  // `strict` (the editor's slices): the file not cut on the plan's whole pixels is
+  // an error ("lattice-mismatch"), not said and cut otherwise: the panels would not
+  // be where the editor read them out.
+  async function buildRegionPipeline(options, { strict = false } = {}) {
     const {
       sourcePath,
       quarterTurns = 0,
@@ -125,6 +130,11 @@ function register({
       lattice = null,
       keepSource = false, // see encodeRegion
     } = options || {};
+
+    const mismatch = (what, instead) => {
+      if (strict) throw new Error(`lattice-mismatch: ${what} (${sourcePath})`);
+      console.warn(`[process-and-save] lattice mismatch: ${what} → ${instead} (${sourcePath})`);
+    };
 
     // Read metadata (fast — no pixel decode)
     const meta = await sharp(sourcePath, { limitInputPixels: false }).metadata();
@@ -142,7 +152,7 @@ function register({
     const byTag = keepSource ? d4FromExif(meta.orientation) : D4_ID;
     const orient = d4ToSharp(d4Compose(turn, d4Invert(byTag)));
     const cut = lattice
-      ? latticeOfFile(options, d4Dims(fromExif, meta.width, meta.height), lattice.expected, sourcePath)
+      ? latticeOfFile(options, d4Dims(fromExif, meta.width, meta.height), lattice.expected, mismatch)
       : null;
 
     // Stage 1 — orientation + user quarter turns + flips, merged into ONE
@@ -182,7 +192,7 @@ function register({
         pipeline = pipeline.extract(cut.extract);
         return { pipeline, meta, width: cut.extract.width, height: cut.extract.height };
       }
-      if (cut) console.warn(`[process-and-save] lattice mismatch: the file turns to ${bw}×${bh}, not ${cut.bounds.width}×${cut.bounds.height} → rounding as before (${sourcePath})`);
+      if (cut) mismatch(`the file turns to ${bw}×${bh}, not ${cut.bounds.width}×${cut.bounds.height}`, "rounding as before");
       // Crop box in the stage-1 basis (default: the whole photo, corners cut).
       const box = crop
         ? { x: crop.x * w0, y: crop.y * h0, width: crop.width * w0, height: crop.height * h0 }
@@ -201,7 +211,7 @@ function register({
       return { pipeline, meta, width, height };
     }
     if (cut && (cut.bounds.width !== w || cut.bounds.height !== h)) {
-      console.warn(`[process-and-save] lattice mismatch: the file is ${w}×${h}, not ${cut.bounds.width}×${cut.bounds.height} → rounding as before (${sourcePath})`);
+      mismatch(`the file is ${w}×${h}, not ${cut.bounds.width}×${cut.bounds.height}`, "rounding as before");
     } else if (cut) {
       const { left, top, width, height } = cut.extract;
       if (left === 0 && top === 0 && width === w && height === h) return { pipeline, meta, width, height };
@@ -297,24 +307,26 @@ function register({
   // photo ONCE, then slice that single raster into savePaths.length vertical
   // panels. Decoding once and slicing one buffer is what keeps the panels
   // seamless even with a free angle — per-panel crops would each rotate about
-  // their own centre and drift apart.
+  // their own centre and drift apart. Given a `count`, the slices of the editor's
+  // artboard (cutSlices) instead.
   async function processAndSavePanels(options) {
-    const { sourcePath, savePaths, region, quality = 92 } = options || {};
+    const { sourcePath, savePaths, region, count, quality = 92 } = options || {};
     if (!sourcePath) throw new Error("Missing source path");
     if (!Array.isArray(savePaths) || savePaths.length < 1) throw new Error("Missing panel save paths");
     if (!region) throw new Error("Missing split region");
+    if (count != null) return await cutSlices(options);
 
     const t0 = Date.now();
-    const count = savePaths.length;
+    const panelCount = savePaths.length;
     const { pipeline } = await buildRegionPipeline({ ...options, crop: region });
     const { data, info } = await pipeline.raw().toBuffer({ resolveWithObject: true });
     const W = info.width;
     const H = info.height;
-    if (W < count) throw new Error(`Region is only ${W}px wide; cannot split into ${count} panels`);
-    const bounds = panelBoundaries(W, count);
+    if (W < panelCount) throw new Error(`Region is only ${W}px wide; cannot split into ${panelCount} panels`);
+    const bounds = panelBoundaries(W, panelCount);
 
     const results = [];
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < panelCount; i++) {
       const left = bounds[i];
       const width = bounds[i + 1] - left;
       const savePath = savePaths[i];
@@ -327,8 +339,50 @@ function register({
       results.push({ path: savePath, width, height: H, index: i });
     }
 
-    console.log(`[process-and-save-panels] ${count} × ~${Math.round(W / count)}×${H} from ${W}×${H} in ${Date.now() - t0}ms`);
+    console.log(`[process-and-save-panels] ${panelCount} × ~${Math.round(W / panelCount)}×${H} from ${W}×${H} in ${Date.now() - t0}ms`);
     return results;
+  }
+
+  // The slices of the editor's artboard (R3; docs/edit-document.md 6.5), where the artboard
+  // is the photo turned and cut and nothing else (render/sharpRoute.js): the photo cut once
+  // as a Save As cuts it, read out once, and cut into `count` panels of `region` (normalized
+  // to that cut) by the windows the editor cuts and reads out by too (windowsOf), worked out
+  // here on the cut itself. With the plan's whole pixels (`lattice.expected`) comes `size`,
+  // the artboard's in the plan: a cut on other whole pixels of the file, or of another size,
+  // is not the artboard whose panels the editor read out, and is refused, "lattice-mismatch"
+  // (the editor cuts them on a canvas then). Without them, a picture of the photo smaller
+  // than the file, the file's own are cut. The source's metadata is read once for all the
+  // panels (review 2026-11-28, B6); `metadataPath` is whose EXIF it is (a RAW's), as
+  // save-image's exifPath. Resolves to { size, panels }: the cut's { w, h }, and each
+  // panel's { path, width, height, index, window }.
+  async function cutSlices(options) {
+    const { sourcePath, savePaths, region, count, size = null, quality = 92, metadataPath = null } = options;
+    if (savePaths.length !== count) throw new Error(`${savePaths.length} save paths for ${count} panels`);
+    const t0 = Date.now();
+    const { pipeline } = await buildRegionPipeline(options, { strict: !!options.lattice?.expected });
+    const { data, info } = await pipeline.raw().toBuffer({ resolveWithObject: true });
+    const cut = { w: info.width, h: info.height };
+    if (size && (size.w !== cut.w || size.h !== cut.h)) {
+      throw new Error(`lattice-mismatch: the plan's artboard is ${size.w}×${size.h}, the file's cut ${cut.w}×${cut.h} (${sourcePath})`);
+    }
+    const windows = windowsOf(boxToPx(region, cut.w, cut.h), count);
+    if (!windows || !windowsTile(windows, cut)) {
+      throw new Error(`${JSON.stringify(region)} of ${cut.w}×${cut.h} is not ${count} panels a pixel wide or more`);
+    }
+    const parts = readSourceParts ? await readSourceParts(sourcePath, { exifPath: metadataPath }) : null;
+    const raw = { width: cut.w, height: cut.h, channels: info.channels };
+    const panels = [];
+    for (const [index, window] of windows.entries()) {
+      const savePath = savePaths[index];
+      // Lossless to the writer, which encodes it to the panel's format (as save-image).
+      const png = await sharp(data, { raw, limitInputPixels: false }).extract(window).png().toBuffer();
+      addAllowedMediaDir?.(path.dirname(savePath));
+      await writeImageWithSourceMetadata(savePath, png, sourcePath, { quality, ...(parts ? { parts } : { exifPath: metadataPath }) });
+      panels.push({ path: savePath, width: window.width, height: window.height, index, window });
+    }
+    const widths = [...new Set(windows.map(({ width }) => width))].sort((a, b) => a - b).join("–");
+    console.log(`[process-and-save-panels] ${count} × ${widths}×${windows[0].height} from ${cut.w}×${cut.h} in ${Date.now() - t0}ms → ${path.dirname(savePaths[0])}`);
+    return { size: cut, panels };
   }
 
   ipcMain.handle("workspace:process-and-save", (_event, options) => processAndSave(options));

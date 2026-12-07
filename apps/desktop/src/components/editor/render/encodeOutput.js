@@ -11,6 +11,9 @@
 // process encodes that again. A JPEG it writes as the page encoded it, its metadata spliced
 // in (electron/imageMetadata.js), so the page encodes that one. The web build's download is
 // the page's bytes as they are: there the page encodes the WebP.
+//
+// A block of the target (`rect`, R3's slices) is a file of its own: the WebP's limit is
+// of the block's pixels, which is what is copied.
 
 import { EXPORT_FORMATS } from "../../../../shared/formats.mjs";
 import { encodeCanvas } from "./encodeCanvas";
@@ -25,12 +28,16 @@ export const MAIN_ENCODES_MAX_PIXELS = 24e6;
  *   quality: 1..100, of JPEG and WebP
  *   mainEncodes: whether the main process encodes what it is handed to the file's format
  *     (the desktop): a WebP of up to MAIN_ENCODES_MAX_PIXELS is handed to it as a PNG then
+ *   rect: { left, top, width, height }, the block of the canvas the file is of (whole
+ *     pixels inside it); the whole canvas where it is not given
  * @returns {Promise<ArrayBuffer>}
  */
-export function encodeOutput(canvas, { format, quality = 92, mainEncodes = false }) {
+export function encodeOutput(canvas, { format, quality = 92, mainEncodes = false, rect = null }) {
   const { mime } = EXPORT_FORMATS[format];
-  if (mainEncodes && format === "webp" && canvas.width * canvas.height <= MAIN_ENCODES_MAX_PIXELS) {
-    return encodeCanvas(canvas, EXPORT_FORMATS.png.mime, undefined);
+  const block = rect ? [rect] : [];
+  const pixels = rect ? rect.width * rect.height : canvas.width * canvas.height;
+  if (mainEncodes && format === "webp" && pixels <= MAIN_ENCODES_MAX_PIXELS) {
+    return encodeCanvas(canvas, EXPORT_FORMATS.png.mime, undefined, ...block);
   }
-  return encodeCanvas(canvas, mime, mime === "image/png" ? undefined : quality / 100);
+  return encodeCanvas(canvas, mime, mime === "image/png" ? undefined : quality / 100, ...block);
 }

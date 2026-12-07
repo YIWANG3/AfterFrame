@@ -162,6 +162,51 @@ describe("encodeCanvas", () => {
     }
   });
 
+  // R3's slices: one drawn target, a file of each block of it.
+  it("encodes a snapshot of a block of the canvas where it is given one", async () => {
+    const { encodeCanvas, lastEncode } = await load();
+    const workers = stubWorker();
+    const canvas = fakeCanvas();
+    const rect = { left: 1, top: 0, width: 2, height: 3 };
+    await expect(encodeCanvas(canvas, "image/jpeg", 0.8, rect)).resolves.toBe("worker-bytes");
+    expect(createImageBitmap).toHaveBeenCalledWith(canvas, 1, 0, 2, 3);
+    expect(workers[0].posted[0].message).toMatchObject({ type: "image/jpeg", quality: 0.8 });
+    await encodeCanvas(canvas, "image/png", undefined, rect);
+    expect(workers[1].posted[0].message.quality).toBeUndefined();
+    await encodeCanvas(canvas, "image/jpeg");
+    expect(createImageBitmap.mock.calls[2]).toEqual([canvas]);
+    expect(canvas.toBlob).not.toHaveBeenCalled();
+    expect(lastEncode()).toEqual({ count: 3, path: "worker", format: "jpeg" });
+  });
+
+  // On the main thread the block is copied onto a canvas its size, kept where the drawn
+  // one is (in memory or not), which is encoded and let go.
+  for (const inMemory of [false, true]) {
+    it(`encodes a block on the main thread on a canvas of its own${inMemory ? ", in memory where the canvas is" : ""}`, async () => {
+      const { encodeCanvas, lastEncode } = await load();
+      vi.stubGlobal("Worker", undefined);
+      const drawn = [];
+      const block = {
+        contexts: [],
+        getContext(kind, attrs) {
+          this.contexts.push([kind, attrs]);
+          return { drawImage: (...args) => drawn.push(args), set imageSmoothingEnabled(on) { drawn.push(["smoothing", on]); } };
+        },
+        toBlob: vi.fn((callback, type, quality) => callback({ type, quality, arrayBuffer: async () => "block-bytes" })),
+      };
+      vi.stubGlobal("document", { createElement: vi.fn(() => block) });
+      const canvas = fakeCanvas();
+      if (inMemory) canvas.getContext = () => ({ getContextAttributes: () => ({ willReadFrequently: true }) });
+      await expect(encodeCanvas(canvas, "image/webp", 0.7, { left: 1, top: 1, width: 3, height: 2 })).resolves.toBe("block-bytes");
+      expect(canvas.toBlob).not.toHaveBeenCalled();
+      expect(block.toBlob).toHaveBeenCalledWith(expect.any(Function), "image/webp", 0.7);
+      expect(drawn).toEqual([["smoothing", false], [canvas, 1, 1, 3, 2, 0, 0, 3, 2]]);
+      expect(block.contexts[0]).toEqual(["2d", inMemory ? { willReadFrequently: true } : undefined]);
+      expect({ width: block.width, height: block.height }).toEqual({ width: 0, height: 0 });
+      expect(lastEncode()).toEqual({ count: 1, path: "main", format: "webp" });
+    });
+  }
+
   for (const missing of ["Worker", "OffscreenCanvas", "createImageBitmap"]) {
     it(`encodes on the main thread where there is no ${missing}`, async () => {
       const { encodeCanvas, lastEncode } = await load();

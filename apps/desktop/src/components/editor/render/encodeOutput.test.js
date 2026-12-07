@@ -52,6 +52,26 @@ describe("an output encoded", () => {
     expect(encodeCanvas.mock.calls).toEqual([[at, "image/png", undefined], [past, "image/webp", 0.7]]);
   });
 
+  // R3's slices: a file of a block of the target. The WebP's limit is of the block, what
+  // is copied to the main process.
+  it("is of a block of the target where it is given one, a WebP's limit of the block's pixels", async () => {
+    const canvas = { width: 24_000_001, height: 3 };
+    const rect = { left: 8_000_000, top: 0, width: 8_000_000, height: 3 };
+    const past = { left: 0, top: 0, width: 8_000_001, height: 3 };
+    await encodeOutput(canvas, { format: "webp", quality: 70, mainEncodes: true, rect });
+    await encodeOutput(canvas, { format: "webp", quality: 70, mainEncodes: true, rect: past });
+    await encodeOutput(canvas, { format: "jpeg", quality: 70, mainEncodes: true, rect });
+    await encodeOutput(canvas, { format: "png", rect });
+    await encodeOutput(canvas, { format: "webp", quality: 70, rect });
+    expect(encodeCanvas.mock.calls).toEqual([
+      [canvas, "image/png", undefined, rect],
+      [canvas, "image/webp", 0.7, past],
+      [canvas, "image/jpeg", 0.7, rect],
+      [canvas, "image/png", undefined, rect],
+      [canvas, "image/webp", 0.7, rect],
+    ]);
+  });
+
   it("is at the editor's quality where it is 92, to the bit, and where none is given", async () => {
     for (const [format, mime] of [["jpeg", "image/jpeg"], ["webp", "image/webp"], ["png", "image/png"]]) {
       await encodeOutput({}, { format, quality: 92 });

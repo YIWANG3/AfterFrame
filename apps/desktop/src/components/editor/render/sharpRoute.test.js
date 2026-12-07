@@ -127,6 +127,18 @@ describe("the main process's save of a plan", () => {
     expect(argsOf(entry, { pixelPath: null })).toBeNull();
   });
 
+  // The slices' save (saveDocument, R3) is another of the main process's, which an older
+  // main process (a dev window not restarted) or the web build does not have.
+  it("is of the main process's save it is asked for, where it has that one", () => {
+    const entry = named("source/changed-bare");
+    const method = "processAndSavePanels";
+    expect(argsOf(entry, { method })).toBeNull();
+    const both = { has: (name) => name === "processAndSave" || name === method };
+    expect(argsOf(entry, { api: both, method })).toEqual(argsOf(entry));
+    expect(argsOf(entry, { api: { has: (name) => name === method }, method })).toEqual(argsOf(entry));
+    expect(argsOf(entry, { api: { has: (name) => name === method } })).toBeNull();
+  });
+
   // The main process saves at the file's own pixels; an export of another size would come
   // out the photo's size, not the one its row says.
   it("is only of an export at the photo's own pixels, without a camera", () => {

@@ -218,7 +218,7 @@ const sidecarCommands = createSidecarCommands(sidecarTransport.callJsonAsync, si
 // Image write-back with the original's EXIF/XMP, and the background-task
 // starters — see ./imageMetadata.js and ./tasks.js. Both reach the ipc/mcp
 // modules through the host built below.
-const { writeImageWithSourceMetadata, encodeImageWithSourceMetadata } = createImageMetadataWriter({
+const { writeImageWithSourceMetadata, encodeImageWithSourceMetadata, readSourceParts } = createImageMetadataWriter({
   readSourceMetadata: (sourcePath) => sidecarCommands.readImageMetadata(sourcePath),
 });
 // The files the editor is overwriting, as they were — see ./heldOriginals.js.
@@ -348,7 +348,7 @@ const host = createHost({
   catalog, commands: sidecarCommands, launchSidecarJob, registerRoots,
   tasks, tokens, media, mediaHttp, transcodeToJpeg,
   getMainWindow, appShell, locale, agentBridge,
-  dialogs, writeImageWithSourceMetadata, encodeImageWithSourceMetadata, heldOriginals,
+  dialogs, writeImageWithSourceMetadata, encodeImageWithSourceMetadata, readSourceParts, heldOriginals,
   services,
 });
 

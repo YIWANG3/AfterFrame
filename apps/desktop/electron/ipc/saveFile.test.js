@@ -830,3 +830,208 @@ test("a save that can't be encoded leaves the file it would replace", async (t) 
   assert.equal(fs.readFileSync(savePath, "utf8"), "an earlier save");
   assert.deepEqual(fs.readdirSync(dir).sort(), ["kept.png", "photo.png"]);
 });
+
+// ── The editor's slices (R3) ─────────────────────────────────────────────────
+// process-and-save-panels given a `count`: the artboard (the photo turned and cut) cut
+// once as a Save As cuts it, then into panels by shared/splitGeometry.mjs's windowsOf on
+// that cut. Each panel is the block of the Save As's file its window says, pixel for
+// pixel (R3's M1).
+
+const { boxToPx } = require("../../shared/editGeometry.mjs");
+const { windowsOf } = require("../../shared/splitGeometry.mjs");
+const { createImageMetadataWriter: metadataWriter } = require("../imageMetadata");
+
+// Register with the real writer, the sidecar's read `read`, and readSourceParts counted
+// (`reads`); `parts: false` registers without it, as before B6.
+function slicer({ read = async () => null, parts = true } = {}) {
+  const writer = metadataWriter({ readSourceMetadata: read });
+  const reads = [];
+  const channels = new Map();
+  const { processAndSave: save } = register({
+    ipcMain: { handle: (channel, fn) => channels.set(channel, fn) },
+    dialogs: {},
+    rootDir: os.tmpdir(),
+    writeImageWithSourceMetadata: writer.writeImageWithSourceMetadata,
+    ...(parts ? { readSourceParts: async (...args) => { reads.push(args); return writer.readSourceParts(...args); } } : null),
+    media: { addAllowedMediaDir: () => {} },
+  });
+  return { save, cut: (options) => channels.get("workspace:process-and-save-panels")({}, options), reads };
+}
+
+// Noise, so that a pixel out of place shows; odd sides, so that edges round.
+function noise(width, height, seed = 1) {
+  const pixels = Buffer.alloc(width * height * 3);
+  for (let i = 0, x = seed; i < pixels.length; i += 1) {
+    x = (Math.imul(x, 1103515245) + 12345) >>> 0;
+    pixels[i] = x >>> 16;
+  }
+  return sharp(pixels, { raw: { width, height, channels: 3 } });
+}
+
+const rgba = async (input) => sharp(input).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+const blockOf = (whole, { left, top, width, height }) => sharp(whole.data, { raw: whole.info }).extract({ left, top, width, height })
+  .raw().toBuffer({ resolveWithObject: true });
+const sameRaster = (a, b) => a.info.width === b.info.width && a.info.height === b.info.height && a.data.equals(b.data);
+
+// A Save As of `transform` and the slices of `region` × `count`, both on the plan's whole
+// pixels (latticeOf, of the upright size `s1`): each panel is its window of the Save As.
+async function slicesAgainstSave(t, { sourcePath, s1, transform, region, count, dir, label }) {
+  const plan = latticeOf(transform, s1);
+  assert.ok(plan.saved.sharp, `${label}: a cut the editor can make`);
+  const expected = { extract: plan.extract, bounds: plan.bounds };
+  const { save, cut } = slicer();
+  const wholePath = path.join(dir, `${label}-whole.png`);
+  await save({ sourcePath, savePath: wholePath, ...transform, lattice: { expected } });
+  const whole = await rgba(wholePath);
+  const size = { w: plan.extract.width, h: plan.extract.height };
+  assert.deepEqual([whole.info.width, whole.info.height], [size.w, size.h], label);
+  const savePaths = Array.from({ length: count }, (_, i) => path.join(dir, `${label}-${i + 1}.png`));
+  const result = await cut({ sourcePath, savePaths, ...transform, lattice: { expected }, region, count, size, quality: 92 });
+  const windows = windowsOf(boxToPx(region, size.w, size.h), count);
+  assert.deepEqual(result.size, size, label);
+  assert.deepEqual(result.panels, windows.map((window, index) => ({ path: savePaths[index], width: window.width, height: window.height, index, window })), label);
+  for (const [i, window] of windows.entries()) {
+    assert.ok(sameRaster(await rgba(savePaths[i]), await blockOf(whole, window)), `${label}: panel ${i + 1} is not its block of the Save As`);
+  }
+}
+
+test("the slices are the Save As's blocks, pixel for pixel: as is, turned, mirrored and turned, straightened and cropped", async (t) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-slices-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+  const sourcePath = path.join(dir, "noise.png");
+  await noise(61, 43).png().toFile(sourcePath);
+  const s1 = { w: 61, h: 43 };
+  const cases = [
+    ["as-is", {}, { x: 0, y: 0, w: 1, h: 1 }, 2],
+    ["turned", { quarterTurns: 1 }, { x: 0.1, y: 0.05, w: 0.8, h: 0.6 }, 3],
+    ["mirrored-turned", { quarterTurns: 1, flipX: true, crop: { x: 0.2, y: 0.1, width: 0.7, height: 0.8 } }, { x: 0.05, y: 0.2, w: 0.9, h: 0.5 }, 3],
+    ["straightened", { freeAngle: 7, crop: { x: 0.2, y: 0.22, width: 0.55, height: 0.5 } }, { x: 0, y: 0.1, w: 1, h: 0.8 }, 2],
+  ];
+  for (const [label, transform, region, count] of cases) {
+    await slicesAgainstSave(t, { sourcePath, s1, transform: { quarterTurns: 0, freeAngle: 0, flipX: false, flipY: false, crop: null, ...transform }, region, count, dir, label });
+  }
+});
+
+// The six of "the panels of a mirrored, cropped split" (above), as the editor's slices.
+test("the slices are the Save As's blocks for each EXIF orientation with a mirror and a turn", async (t) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-slices-exif-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+  const crop = { x: 0.1, y: 0.2, width: 0.55, height: 0.6 };
+  const cases = [
+    { orientation: 1, flipX: true },
+    { orientation: 2, flipX: false },
+    { orientation: 4, flipX: false, quarterTurns: 2 },
+    { orientation: 6, flipX: true, quarterTurns: 1 },
+    { orientation: 2, flipX: true },
+    { orientation: 6, flipX: true },
+  ];
+  // Each source written once: on Windows sharp still holds a file it has read.
+  const sources = new Map();
+  for (const orientation of new Set(cases.map((c) => c.orientation))) {
+    const file = path.join(dir, `o${orientation}.jpg`);
+    await noise(47, 31, orientation).withMetadata({ orientation }).jpeg({ quality: 100 }).toFile(file);
+    sources.set(orientation, file);
+  }
+  for (const { orientation, quarterTurns = 0, flipX } of cases) {
+    const s1 = orientation >= 5 ? { w: 31, h: 47 } : { w: 47, h: 31 };
+    await slicesAgainstSave(t, {
+      sourcePath: sources.get(orientation), s1, dir, label: `o${orientation}_q${quarterTurns}_x${flipX ? 1 : 0}`,
+      transform: { quarterTurns, freeAngle: 0, flipX, flipY: false, crop }, region: { x: 0.05, y: 0.1, w: 0.85, h: 0.8 }, count: 2,
+    });
+  }
+});
+
+test("slices on other whole pixels than the file's are refused, where a Save As says so and cuts the file's", async (t) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-slices-lattice-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+  const warn = t.mock.method(console, "warn", () => {});
+  const sourcePath = path.join(dir, "odd.png");
+  await noise(61, 43).png().toFile(sourcePath);
+  const transform = { quarterTurns: 1, freeAngle: 0, flipX: false, flipY: false, crop: { x: 0.25, y: 0.1, width: 0.5, height: 0.7 } };
+  const { extract, bounds } = latticeOf(transform, { w: 61, h: 43 });
+  const size = { w: extract.width, h: extract.height };
+  const { save, cut } = slicer();
+  const savePaths = [1, 2].map((n) => path.join(dir, `panel-${n}.png`));
+  const slices = (more) => cut({ sourcePath, savePaths, ...transform, region: { x: 0, y: 0, w: 1, h: 1 }, count: 2, ...more });
+  // A plan of another size; the plan's cut a pixel over, of the same size.
+  await assert.rejects(slices({ lattice: { expected: { extract, bounds } }, size: { w: size.w + 1, h: size.h } }), /^Error: lattice-mismatch: the plan's artboard is/);
+  const moved = { extract: { ...extract, left: extract.left + 1 }, bounds };
+  await assert.rejects(slices({ lattice: { expected: moved }, size }), /^Error: lattice-mismatch: the plan's/);
+  assert.deepEqual(fs.readdirSync(dir), ["odd.png"]);
+  assert.equal(warn.mock.callCount(), 0);
+  // The Save As of the same says so, and cuts the file's.
+  const saved = await save({ sourcePath, savePath: path.join(dir, "whole.png"), ...transform, lattice: { expected: moved } });
+  assert.deepEqual([saved.width, saved.height], [size.w, size.h]);
+  assert.equal(warn.mock.callCount(), 1);
+  assert.match(warn.mock.calls[0].arguments[0], /^\[process-and-save\] lattice mismatch: the plan's .* → cutting the file's/);
+});
+
+// The editor's picture of the photo is smaller than the file (its decode failed): the plan
+// has no whole pixels of the file to hold the main process to, and the panels are the
+// file's, as large as it is.
+test("slices without the plan's whole pixels are cut of the file at its own size", async (t) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-slices-file-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+  const sourcePath = path.join(dir, "photo.png");
+  await noise(61, 43).png().toFile(sourcePath);
+  const { cut } = slicer();
+  const savePaths = [1, 2, 3].map((n) => path.join(dir, `panel-${n}.png`));
+  const result = await cut({ sourcePath, savePaths, quarterTurns: 1, region: { x: 0, y: 0.1, w: 1, h: 0.5 }, count: 3, lattice: { expected: null } });
+  assert.deepEqual(result.size, { w: 43, h: 61 });
+  assert.deepEqual(result.panels.map(({ window }) => window), windowsOf(boxToPx({ x: 0, y: 0.1, w: 1, h: 0.5 }, 43, 61), 3));
+  assert.deepEqual(result.panels.map(({ width, height }) => [width, height]), [[14, 31], [15, 31], [14, 31]]);
+  for (const [i, file] of savePaths.entries()) {
+    const { width, height } = await sharp(file).metadata();
+    assert.deepEqual([width, height], [result.panels[i].width, result.panels[i].height]);
+  }
+});
+
+test("slices narrower than a pixel a panel, or as many paths as there are not panels, are refused", async (t) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-slices-narrow-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+  const sourcePath = path.join(dir, "photo.png");
+  await noise(61, 43).png().toFile(sourcePath);
+  const { cut } = slicer();
+  const savePaths = [1, 2].map((n) => path.join(dir, `panel-${n}.png`));
+  await assert.rejects(cut({ sourcePath, savePaths, region: { x: 0.5, y: 0, w: 0.01, h: 1 }, count: 2 }), /is not 2 panels a pixel wide or more/);
+  await assert.rejects(cut({ sourcePath, savePaths, region: { x: 0, y: 0, w: 1, h: 1 }, count: 3 }), /2 save paths for 3 panels/);
+  assert.deepEqual(fs.readdirSync(dir), ["photo.png"]);
+});
+
+// B6: the source's EXIF (here a RAW's, `metadataPath`) and XMP read once for every panel,
+// not once a panel.
+test("the slices' metadata is read once for all of them, a RAW's EXIF where it is given", async (t) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-slices-metadata-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+  const sourcePath = path.join(dir, "render.png");
+  await noise(61, 43).png().toFile(sourcePath);
+  const asked = [];
+  const read = async (file) => { asked.push(file); return { camera_make: "Synthetic", camera_model: "Synthetic DNG" }; };
+  const savePaths = [1, 2, 3].map((n) => path.join(dir, `panel-${n}.jpg`));
+  const options = { sourcePath, savePaths, region: { x: 0, y: 0, w: 1, h: 1 }, count: 3, metadataPath: path.join(dir, "IMG_1.dng") };
+  const once = slicer({ read });
+  await once.cut(options);
+  assert.deepEqual(once.reads, [[sourcePath, { exifPath: options.metadataPath }]]);
+  assert.deepEqual(asked, [options.metadataPath]);
+  for (const file of savePaths) assert.ok((await sharp(file).metadata()).exif.toString("latin1").includes("Synthetic DNG"), file);
+  // Without readSourceParts (before B6), once a panel.
+  asked.length = 0;
+  await slicer({ read, parts: false }).cut({ ...options, savePaths: savePaths.map((file) => file.replace(".jpg", "-b.jpg")) });
+  assert.deepEqual(asked, savePaths.map(() => options.metadataPath));
+});
+
+// The cut and the Save As keep a Display P3 photo's colours alike (both in sRGB, by its
+// profile): a panel is the colour of its block of the Save As.
+test("the slices of a Display P3 photo are the colours of its Save As", async (t) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-slices-p3-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+  for (const format of ["png", "jpeg"]) {
+    const sourcePath = path.join(dir, `p3.${format}`);
+    await sharp({ create: { width: 60, height: 40, channels: 3, background: { r: 30, g: 200, b: 90 } } })
+      .withIccProfile("p3")[format]({ quality: 100 }).toFile(sourcePath);
+    await slicesAgainstSave(t, {
+      sourcePath, s1: { w: 60, h: 40 }, dir, label: `p3-${format}`,
+      transform: { quarterTurns: 0, freeAngle: 0, flipX: false, flipY: false, crop: null }, region: { x: 0, y: 0, w: 1, h: 1 }, count: 2,
+    });
+  }
+});
