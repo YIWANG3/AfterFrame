@@ -139,9 +139,10 @@ the user's own picks in the layers panel do (click, ⇧ or ⌘ click, the row me
 the arrows in the tree). In `e2e/helpers/app.js`, `openTool(window, key)` and
 `panelOf(window)` wrap the first two.
 
-`openEditor(path)` gives the frame layout no EXIF, so a template's texts and
-logo come out empty: a spec that checks them opens the photo by its catalog
-row (`getAssetDetail`), as 159 does. To compare saved files, use
+`openEditor(path)` gives the frame layout no EXIF, so a template has no
+camera and its texts and logo come out empty (`bar-id`'s bar is blank on the
+stage and in the file): a spec that needs them opens the photo by its catalog
+row (`getAssetDetail`), as 140, 159 and 164 do. To compare saved files, use
 `e2e/helpers/pixels.js` (`readRaw`, `pixelAt`, `difference`, `bestOffset`,
 `meanOf`, `crop`, `markCentroid`, `columnAlpha`, `rowAlpha`): every file reads
 as RGBA, one with no alpha as opaque.
@@ -183,9 +184,12 @@ keep it off a running app's server and off your agent configs.
 At `AFTERFRAME_E2E_WINDOW=1024x684` a few specs CI skips cannot pass locally:
 `17-watched-dirs` counts the cards of the virtualised gallery, which draws
 fewer of them in that window, and `23-map` and `60-map-cluster-covers` click
-the map button, which is hidden while the toolbar is under 640 px wide.
+the map button, which is hidden while the toolbar is under 640 px wide. Run
+them in the default window (`npm run e2e:ci-skipped`).
 `90-edit-survives-window-blur` fails while the Mac's screen is locked: the
-window's blur never reaches the page.
+window's blur never reaches the page. It also failed in a local run of the
+whole suite at 1024×684 (2026-12-07), on `main` too: `document.hasFocus()`
+stayed true after the blur.
 
 `launchApp` drops `VITE_DEV_SERVER_URL`, so the specs always run against
 `dist/`. To run one against the Vite dev server (React StrictMode runs every
