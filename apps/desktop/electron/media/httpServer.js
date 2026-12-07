@@ -8,6 +8,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const http = require("node:http");
 const { videoMime } = require("../../shared/formats.mjs");
+const originals = require("./originalFiles");
 
 // Starts listening on an ephemeral port right away; port() is 0 until then.
 function createMediaHttpServer({ allowlist }) {
@@ -18,8 +19,9 @@ function createMediaHttpServer({ allowlist }) {
       if (u.pathname !== "/media") { res.writeHead(404).end(); return; }
       const filePath = path.resolve(u.searchParams.get("path") || "");
       if (!(await allowlist.isAllowedMediaPathLoaded(filePath))) { res.writeHead(403).end(); return; }
-      if (!fs.existsSync(filePath)) { res.writeHead(404).end(); return; }
-      const stat = fs.statSync(filePath);
+      // An original, often on a network share: not looked at in step.
+      const stat = await originals.statOrNull(filePath);
+      if (!stat) { res.writeHead(404).end(); return; }
       const mime = videoMime(filePath);
       const range = req.headers.range;
       if (range) {

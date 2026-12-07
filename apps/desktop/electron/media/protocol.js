@@ -10,17 +10,20 @@
 // (../mcp/saveGeometry.js), so it keeps what the original had: JPEG 95, the
 // ICC profile, the EXIF (sips; Pillow's keeps only the orientation). Video
 // goes through ./httpServer.js instead (see there). Extracted from main.js
-// (review 2026-09-16 §2).
+// (review 2026-09-16 §2). Originals, often on a network share, are looked at
+// and rendered off the main thread (./originalFiles.js): in step, a busy
+// share or a slow render stopped every request of the renderer's.
 
 const path = require("node:path");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
-const { spawnSync } = require("node:child_process");
+const { execFile } = require("node:child_process");
 const { pathToFileURL } = require("node:url");
 
 // The originals media:// renders to a JPEG first, from the format registry.
 const { TRANSCODE_RE } = require("../../shared/formats.mjs");
 const { pruneToBudget, touch } = require("./cacheBudget");
+const originals = require("./originalFiles");
 
 // Near-lossless, as the render stands in for the original in the editor too;
 // about a quarter bigger than sips' default.
@@ -30,11 +33,13 @@ const TRANSCODE_JPEG_QUALITY = 95;
 const CACHE_BUDGET_BYTES = 1024 ** 3;
 
 // macOS: Image I/O through sips, which carries the ICC profile and the EXIF over.
-async function sipsToJpeg(srcPath, outPath, { quality = TRANSCODE_JPEG_QUALITY } = {}) {
-  const result = spawnSync("sips", ["-s", "format", "jpeg", "-s", "formatOptions", String(quality), srcPath, "--out", outPath], {
-    timeout: 30000,
+function sipsToJpeg(srcPath, outPath, { quality = TRANSCODE_JPEG_QUALITY } = {}) {
+  return new Promise((resolve, reject) => {
+    execFile("sips", ["-s", "format", "jpeg", "-s", "formatOptions", String(quality), srcPath, "--out", outPath], { timeout: 30000 }, (error, _stdout, stderr) => {
+      if (error) reject(new Error(`sips failed: ${stderr?.toString() || error.message}`));
+      else resolve();
+    });
   });
-  if (result.status !== 0) throw new Error(`sips failed: ${result.stderr?.toString() || result.error?.message}`);
 }
 
 // Deletes the least recently used renders until the rest fit the budget.
@@ -50,7 +55,7 @@ function createTranscoder({ cacheDir, convert = sipsToJpeg, quality = TRANSCODE_
   const converting = new Map();
   return async function transcodeToJpeg(srcPath) {
     try {
-      const stat = fs.statSync(srcPath);
+      const stat = await originals.stat(srcPath);
       const key = crypto
         .createHash("md5")
         .update(`${srcPath}:${stat.mtimeMs}:${stat.size}`)
@@ -98,8 +103,7 @@ function registerMediaProtocol({ protocol, net, allowlist, transcodeToJpeg }) {
       console.warn("[media] blocked path outside allowlist:", resolved);
       return new Response("forbidden", { status: 403 });
     }
-    const existsOnDisk = fs.existsSync(resolved);
-    if (existsOnDisk && TRANSCODE_RE.test(resolved)) {
+    if (TRANSCODE_RE.test(resolved) && await originals.statOrNull(resolved)) {
       const jpeg = await transcodeToJpeg(resolved);
       if (jpeg) return net.fetch(pathToFileURL(jpeg).toString());
       // Fall through to original on failure (will surface the load error).

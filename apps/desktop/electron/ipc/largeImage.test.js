@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
+const fs = require("node:fs");
 const { register, textureInfo } = require("./largeImage");
 
 const IMAGE = { surface: Buffer.alloc(8), width: 6000, height: 4000, orientation: 6, layout: 1, profile: 0, codedWidth: 6000, codedHeight: 4000 };
@@ -24,6 +25,9 @@ function setup({ allow = async () => true, platform = "darwin", arch = "arm64", 
   const { available } = register({
     ipcMain: { handle: (name, fn) => handlers.set(name, fn) }, media: { isAllowedMediaPathLoaded: allow }, sharedTexture,
     addonPath, platform, arch, loadAddon: loadAddon || (() => addon),
+    // The app's looks off the main thread; here at once, so that one turn of
+    // the loop (settled) brings the open to its decode.
+    statFile: async (file) => fs.statSync(file),
   });
   const event = { sender, senderFrame: sender.mainFrame };
   return {

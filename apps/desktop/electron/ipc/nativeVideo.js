@@ -1,8 +1,8 @@
 // macOS draws AVPlayerLayer inside the BrowserWindow; the renderer retains
 // the transport UI. Session tokens prevent a late open/close from a previous
 // clip taking over the current one. Paths have the same allowlist as media://.
-const fs = require("node:fs");
 const path = require("node:path");
+const originals = require("../media/originalFiles");
 
 function register({
   ipcMain, BrowserWindow, app, media: allowlist, nativeBin, appShell,
@@ -59,7 +59,8 @@ function register({
     watch(owner, event.sender, window);
     try {
       const original = path.resolve(request.path);
-      if (!(await allowlist.isAllowedMediaPathLoaded(original)) || !fs.statSync(original).isFile()) throw new Error("Video is not allowed");
+      // The clip is often on a network share: looked at off the main thread.
+      if (!(await allowlist.isAllowedMediaPathLoaded(original)) || !(await originals.stat(original)).isFile()) throw new Error("Video is not allowed");
       if (sessions.get(owner) !== session || window.isDestroyed()) return null;
       addon ||= loadAddon(addonPath);
       session.id = addon.open({ handle: window.getNativeWindowHandle(), path: original, bounds: bounds(window, request.bounds) });
