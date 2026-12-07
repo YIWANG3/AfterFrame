@@ -4,11 +4,11 @@
 // The panels are the artboard's slices, written by saveDocument as Save As writes
 // the edit (useEditorSave's writeSlices): at the photo's own size, by the main
 // process where it can, else drawn once on a canvas and cut there (D9). Here only
-// where they go, the progress, the folder they join and what is said.
-// Text/sticker/border layers are not supported yet: the caller says why in
-// getBlockedReason, and canExportSplit keeps every way in (the button, Enter, the
-// e2e backdoor) to the same conditions. `original` is useHeldOriginal's: after an
-// overwrite the photo's pixels are the copy, which has to outlive the export.
+// where they go, the progress, the folder they join and what is said. Layers,
+// margins and a template are drawn into them as Save As draws them.
+// canExportSplit keeps every way in (the button, Enter, the e2e backdoor) to the
+// same conditions. `original` is useHeldOriginal's: after an overwrite the photo's
+// pixels are the copy, which has to outlive the export.
 
 import { useRef, useState } from "react";
 import api from "../../../api";
@@ -19,10 +19,10 @@ import { parentDir, pathParts } from "../pathParts";
 import { pad2 } from "../../../utils/math";
 import { exportExtension } from "../../../../shared/formats.mjs";
 
-// Whether the split can be exported now: nothing blocks it, there are at least two
-// panels a pixel wide or more (doc/slices.sliceWindows), and no export is running.
-export function canExportSplit({ blockedReason, windows, exporting }) {
-  return !blockedReason && !exporting && !!windows && windows.length >= MIN_SPLIT_COUNT;
+// Whether the split can be exported now: there are at least two panels a pixel wide
+// or more (doc/slices.sliceWindows), and no export is running.
+export function canExportSplit({ windows, exporting }) {
+  return !exporting && !!windows && windows.length >= MIN_SPLIT_COUNT;
 }
 
 // The panels take the original's format where the browser can encode it,
@@ -53,11 +53,10 @@ export function splitPanelPaths(saveBasePath, outputDir, subfolder, count) {
  *   saveBasePath: the photo's file; original: useHeldOriginal's
  *   ready(on, message), writeSlices(save, slices): useEditorSave's
  *   buildSave(): the document as it is and what it is drawn with (EditorOverlay's)
- *   getWindows(), getBlockedReason(): the panels there are now, and why none may be
- *     exported (null: none)
+ *   getWindows(): the panels there are now
  */
 export function useSplitExport({
-  saveBasePath, original, ready, writeSlices, buildSave, getWindows, getBlockedReason, pushToast, t, onSaveComplete, joinFolder,
+  saveBasePath, original, ready, writeSlices, buildSave, getWindows, pushToast, t, onSaveComplete, joinFolder,
 }) {
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState(null);
@@ -69,7 +68,7 @@ export function useSplitExport({
   // Resolves to the saved panel descriptors, or null when nothing was exported.
   async function runExport({ outputDir, subfolder = true } = {}) {
     if (!saveBasePath || exportingRef.current) return null;
-    if (!canExportSplit({ blockedReason: getBlockedReason(), windows: getWindows(), exporting: false })) return null;
+    if (!canExportSplit({ windows: getWindows(), exporting: false })) return null;
     // Exporting first, so that a second press while this one waits is none; then the
     // edit as it was pressed on, for an editor closed meanwhile.
     exportingRef.current = true;

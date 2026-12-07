@@ -52,7 +52,7 @@ function mount(patch = {}) {
           edits.push(edit);
           return edit;
         },
-        getWindows: () => WINDOWS, getBlockedReason: () => null, t,
+        getWindows: () => WINDOWS, t,
         pushToast: (toast) => toasts.push(toast), joinFolder: async (ids) => { joined.push(ids); },
         ...patch,
       }),
@@ -128,7 +128,7 @@ describe("a split export", () => {
   });
 
   it("is not where it may not be", async () => {
-    for (const patch of [{ getWindows: () => null }, { getBlockedReason: () => "layers" }, { saveBasePath: null }]) {
+    for (const patch of [{ getWindows: () => null }, { getWindows: () => WINDOWS.slice(0, 1) }, { saveBasePath: null }]) {
       expect(await mount(patch).result.exportSplit({ outputDir: "/out" })).toBe(null);
     }
     expect(ready).not.toHaveBeenCalled();

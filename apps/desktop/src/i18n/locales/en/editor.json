@@ -68,7 +68,6 @@
     "output": "Output",
     "chooseFolder": "Choose folder…",
     "useOriginalFolder": "Back to the original's folder",
-    "layersBlocked": "Splitting cuts the photo only: remove text, sticker and border layers first, or save and split the saved file.",
     "exportN": "Export {{count}} panels",
     "exporting": "Exporting {{done}} / {{total}}…",
     "done": "Exported {{count}} panels",
@@ -387,6 +386,7 @@
     "hide": "Hide {{name}}",
     "lock": "Lock {{name}}",
     "unlock": "Unlock {{name}}",
+    "lockedInSplit": "Layers are locked while splitting",
     "marks": {
       "depth": "Depth",
       "lut": "LUT",

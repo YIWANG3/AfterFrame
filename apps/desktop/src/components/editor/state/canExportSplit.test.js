@@ -5,7 +5,7 @@ const { canExportSplit } = await import("./useSplitExport");
 
 describe("whether the split can be exported", () => {
   const panel = (left) => ({ left, top: 0, width: 100, height: 300 });
-  const ready = { blockedReason: null, windows: [panel(0), panel(100)], exporting: false };
+  const ready = { windows: [panel(0), panel(100)], exporting: false };
 
   it("needs at least two panels a pixel wide", () => {
     expect(canExportSplit(ready)).toBe(true);
@@ -15,8 +15,7 @@ describe("whether the split can be exported", () => {
     expect(canExportSplit({ ...ready, windows: undefined })).toBe(false);
   });
 
-  it("is held back by a reason or by an export already running", () => {
-    expect(canExportSplit({ ...ready, blockedReason: "Remove the layers first." })).toBe(false);
+  it("is held back by an export already running", () => {
     expect(canExportSplit({ ...ready, exporting: true })).toBe(false);
   });
 });

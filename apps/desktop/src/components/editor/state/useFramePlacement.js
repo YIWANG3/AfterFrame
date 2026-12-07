@@ -66,7 +66,7 @@ export function occupiedOn(geom, { doc, layout, layers, measure }) {
 // document's (useEditDocument).
 export function useFramePlacement({
   transformedPreview, normalizedCrop, freeAngle, plain, whenGraded, editorStateRef, editRef, layersRef, layoutRef, measure,
-  blobs, stickerImageCache, frameToolRef, command, setSelectedIds, setTool, pushToast, t, inTurn,
+  blobs, stickerImageCache, frameToolRef, command, setSelectedIds, setTool, pushToast, t, inTurn, locked = false,
 }) {
   const { layoutPlain, palette } = plain; // by the latest render, as the geometry is
   const geometryRef = useRef(null);
@@ -219,9 +219,11 @@ export function useFramePlacement({
     return true;
   });
 
-  // An SVG or PNG dragged in from Finder becomes one of my logos, placed at once.
+  // An SVG or PNG dragged in from Finder becomes one of my logos, placed at once. Not
+  // while the layers are `locked` (Split, D3): the drag is not taken, so App's own handler
+  // has the pointer say nothing can be dropped, and the tool stays.
   const [logoDropActive, setLogoDropActive] = useState(false);
-  const canImportLogo = api.has("importPersonalLogo");
+  const canImportLogo = api.has("importPersonalLogo") && !locked;
   async function handleLogoDrop(event) {
     setLogoDropActive(false);
     const files = [...(event.dataTransfer?.files || [])].filter((file) => /\.(svg|png)$/i.test(file.name));

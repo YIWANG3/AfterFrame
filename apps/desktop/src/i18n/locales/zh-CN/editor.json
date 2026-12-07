@@ -68,7 +68,6 @@
     "output": "输出",
     "chooseFolder": "选择文件夹…",
     "useOriginalFolder": "改回原图所在文件夹",
-    "layersBlocked": "切图只切照片，请先删除文字、贴纸和边框图层，或者保存后再切保存的那张。",
     "exportN": "导出 {{count}} 张",
     "exporting": "正在导出 {{done}} / {{total}}…",
     "done": "已导出 {{count}} 张",
@@ -387,6 +386,7 @@
     "hide": "隐藏{{name}}",
     "lock": "锁定{{name}}",
     "unlock": "解锁{{name}}",
+    "lockedInSplit": "切图时图层锁定",
     "marks": {
       "depth": "深度",
       "lut": "LUT",

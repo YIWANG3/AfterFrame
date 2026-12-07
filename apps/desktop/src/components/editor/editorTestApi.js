@@ -387,7 +387,9 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     },
     getLayerCount: () => h.layers.length,
     getTool: () => h.tool,
-    // The tool, and nothing else a click on the rail does (EditorOverlay's selectTool).
+    // The tool, and nothing else a click on the rail does (EditorOverlay's selectTool): a
+    // run of layer edits still waiting is not made a step on the way into Split. openTool
+    // goes as the rail does.
     setTool: (t) => h.setTool(t),
     // The tool `key` (editorTools.js), as a click on the rail opens it, once its panel is
     // there: { tool, panel }; "image", "artboard": Properties with the photo, the artboard
@@ -403,6 +405,8 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
       const roleOf = doc ? rolesIn(doc) : () => ({ fromPreset: false, presetId: null, presetKey: null });
       return {
         tool: h.tool,
+        // Whether the layers are locked in this tool (editorTools.locksLayers: Split).
+        layersLocked: !!h.layersLocked,
         // What the right card shows (its data-editor-panel): the tool's own panel; in
         // Properties the one of what is selected ("artboard", "image", "instance", "layer",
         // "multi").

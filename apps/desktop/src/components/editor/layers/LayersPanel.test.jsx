@@ -173,6 +173,19 @@ describe("the panel", () => {
     expect(rowsOf(panel()).some(({ locked }) => locked)).toBe(false);
   });
 
+  // D2: what is selected still changes there, and the right card follows (onPick).
+  it("in the Split tool still picks a row clicked, ⇧ clicked or walked to with ↓", () => {
+    const onPick = vi.fn();
+    const host = panel({ frozen: true, selectedIds: new Set(["a"]), onPick });
+    rowProps(host, "s").onSelect({});
+    expect(onPick).toHaveBeenLastCalledWith(new Set(["s"]));
+    rowProps(host, "frame").onSelect({ shiftKey: true });
+    expect(onPick.mock.lastCall[0](new Set(["a"]))).toEqual(new Set(["a", "frame"]));
+    const event = pressOnRow(host, "s", "ArrowDown");
+    expect(onPick).toHaveBeenLastCalledWith(new Set(["a"]));
+    expect([onPick.mock.calls.length, event.preventDefault.mock.calls.length]).toEqual([3, 1]);
+  });
+
   it("shows what is in a template that is locked locked too", () => {
     const host = panel({ ...edited((doc) => setLocked(doc, ["frame"], true)), selectedIds: new Set(["frame/model"]) });
     host.render();

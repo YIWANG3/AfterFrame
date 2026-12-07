@@ -316,42 +316,40 @@ test.describe("Seamless split", () => {
     await expect(window.getByTestId("split-output-dir")).toHaveAttribute("data-path", outDir);
   });
 
-  // The split cuts the plain photo, so a layer blocks it (the panel says so and
-  // its button is off). Enter used to go past that: it wrote panels without the
-  // text, registered them and reported success.
-  test("Enter exports nothing while a text layer blocks the split, and the panels once it is gone", async () => {
+  // The layers are cut with the artboard (R3, C4): with a text on the photo nothing holds
+  // the export back, Enter exports the panels, and the text is in them. Undone at the end:
+  // the tests after cut the bare photo.
+  test("Enter exports the panels with a text layer in them", async () => {
     const panels = () => fs.readdirSync(tmp).filter((name) => name.startsWith("pano-fixture_split_0")).sort();
     // Into the photo's own folder, where the tests above wrote no panel.
     await window.getByTestId("split-subfolder").uncheck();
     await expect(window.getByTestId("split-output-dir")).toHaveAttribute("data-path", tmp);
     expect(panels()).toEqual([]);
 
-    await window.evaluate(() => window.__afterframeTest.addTextLayer("Not in the panels"));
-    await expect(window.getByTestId("split-blocked")).toHaveText(
-      "Splitting cuts the photo only: remove text, sticker and border layers first, or save and split the saved file.",
-    );
-    await expect(window.getByTestId("split-export")).toBeDisabled();
-    // Off the checkbox, which keeps Enter to itself as any field does.
-    await window.getByTestId("tool-split").click();
-    await window.keyboard.press("Enter");
-    // An export that had started would still be running, or be done and have
-    // written its panels: look in that order.
-    expect((await splitState(window)).exporting).toBe(false);
-    expect(panels()).toEqual([]);
-    await expect(window.getByTestId("split-blocked")).toBeVisible();
-    // The export itself refuses too, whoever calls it.
-    const blockedDir = path.join(tmp, "blocked");
-    expect(await window.evaluate((dir) => window.__afterframeTest.exportSplit(dir), blockedDir)).toBeNull();
-    expect(fs.existsSync(blockedDir)).toBe(false);
-
-    await window.evaluate(() => window.__afterframeTest.undo());
+    await window.evaluate(() => window.__afterframeTest.addTextLayer("In the panels"));
+    await expect.poll(() => window.evaluate(() => window.__afterframeTest.getLayerCount())).toBe(1);
     await expect(window.getByTestId("split-blocked")).toHaveCount(0);
     await expect(window.getByTestId("split-export")).toBeEnabled();
+    // Off the checkbox, which keeps Enter to itself as any field does.
+    await window.getByTestId("tool-split").click();
     await window.keyboard.press("Enter");
     await expect.poll(panels, { timeout: 30_000 }).toEqual([
       "pano-fixture_split_01.jpg", "pano-fixture_split_02.jpg", "pano-fixture_split_03.jpg",
     ]);
     await expect.poll(async () => (await splitState(window)).exporting, { timeout: 30_000 }).toBe(false);
+    const last = await window.evaluate(() => window.__afterframeTest.lastSplitExport());
+    expect(last.route).toBe("canvas");
+    // The text is white, in the middle, where the photo is half way to red and to green:
+    // white in the panels where the photo is not.
+    const [cut, photo] = await Promise.all([stitch(last.paths), windowOf(fixturePath, spanOf(last.windows))]);
+    let white = 0;
+    for (let i = 0; i < cut.data.length; i += 4) {
+      if (cut.data[i] > 230 && cut.data[i + 1] > 230 && cut.data[i + 2] > 230 && photo.data[i + 1] < 200) white += 1;
+    }
+    expect(white, "the text's pixels").toBeGreaterThan(1000);
+
+    await window.evaluate(() => window.__afterframeTest.undo());
+    await expect.poll(() => window.evaluate(() => window.__afterframeTest.getLayerCount())).toBe(0);
     await window.getByTestId("split-subfolder").check();
   });
 
@@ -446,8 +444,9 @@ test.describe("Seamless split", () => {
   // Last: it swaps the shared editor's photo. sharp in the main process cannot
   // decode HEVC, so the native export of a HEIC failed and no panel was
   // written. It falls back to the canvas path, like the single-image save,
-  // which draws the photo from the JPEG the app renders a HEIC to.
-  test("a HEIC splits too", async () => {
+  // which draws the photo from the JPEG the app renders a HEIC to. A line of
+  // text on it is in the panel it is over (R3, C4).
+  test("a HEIC splits too, with a line of text", async () => {
     const heic = path.join(tmp, "IMG_4021.HEIC");
     fs.copyFileSync(HEIC_FIXTURE, heic);
     await window.evaluate((p) => window.mediaWorkspace.quickRegister(p, null), heic);
@@ -466,6 +465,15 @@ test.describe("Seamless split", () => {
     await window.getByRole("button", { name: "9:16" }).click();
     await expect.poll(async () => (await splitState(window)).rect.x).toBeGreaterThan(0.1);
     const s = await splitState(window);
+    expect(s.count).toBe(2);
+    // In the middle of the second panel.
+    await window.evaluate((layer) => window.__afterframeTest.setTestLayers([layer]), {
+      id: "words", type: "text", text: "HH", fontFamily: "Inter", fontSize: 160, fontWeight: 800, bold: true, align: "center",
+      fillMode: "solid", fillColor: "#ff00ff", fillOpacity: 100, bgMode: "none", strokeEnabled: false, strokeWidth: 0,
+      opacity: 100, rotation: 0, zPosition: 1, glow: false, shadow: false, x: s.rect.x + s.rect.width * 0.75, y: 0.5,
+    });
+    await expect.poll(() => window.evaluate(() => window.__afterframeTest.getLayerCount())).toBe(1);
+    await window.evaluate(() => window.__afterframeTest.waitForRender());
     const heicOut = path.join(tmp, "IMG_4021_split");
     await expect(window.getByTestId("split-output-dir")).toHaveAttribute("data-path", heicOut);
 
@@ -487,9 +495,11 @@ test.describe("Seamless split", () => {
       width += m.width;
     }
     expect(Math.abs(width - Math.round(s.rect.width * 800))).toBeLessThanOrEqual(1);
+    expect((await window.evaluate(() => window.__afterframeTest.lastSplitExport())).route).toBe("canvas");
 
     // And they are the photo: each panel matches its slice of the JPEG the
-    // app rendered the HEIC to (sips on macOS, Pillow elsewhere).
+    // app rendered the HEIC to (sips on macOS, Pillow elsewhere), the second
+    // above the text; the text is in the second only.
     const cache = path.join(userDataDir, "transcode-cache");
     const renders = fs.readdirSync(cache).filter((f) => f.endsWith(".jpg") && !f.startsWith("."));
     expect(renders).toHaveLength(1); // the spec's other photo is a JPEG, never rendered
@@ -497,12 +507,20 @@ test.describe("Seamless split", () => {
     expect((await sharp(reference).metadata()).width).toBe(800);
     let left = Math.round(s.rect.x * 800);
     const top = Math.round(s.rect.y * 533);
-    for (const file of files) {
+    const magenta = [];
+    for (const [i, file] of files.entries()) {
       const m = await sharp(path.join(heicOut, file)).metadata();
-      const panel = await sharp(path.join(heicOut, file)).removeAlpha().raw().toBuffer();
-      const slice = await sharp(reference).removeAlpha().extract({ left, top, width: m.width, height: m.height }).raw().toBuffer();
-      expect(await meanAbsDiff(panel, slice)).toBeLessThan(6);
+      const rows = i === 1 ? Math.round(m.height * 0.3) : m.height;
+      const panel = await sharp(path.join(heicOut, file)).removeAlpha().extract({ left: 0, top: 0, width: m.width, height: rows }).raw().toBuffer();
+      const slice = await sharp(reference).removeAlpha().extract({ left, top, width: m.width, height: rows }).raw().toBuffer();
+      expect(await meanAbsDiff(panel, slice), `panel ${i + 1}`).toBeLessThan(6);
+      const whole = await sharp(path.join(heicOut, file)).removeAlpha().raw().toBuffer();
+      let n = 0;
+      for (let p = 0; p < whole.length; p += 3) if (whole[p] > 200 && whole[p + 1] < 60 && whole[p + 2] > 200) n += 1;
+      magenta.push(n);
       left += m.width;
     }
+    expect(magenta[0], "no text in the first panel").toBeLessThan(20);
+    expect(magenta[1], "the text in the second").toBeGreaterThan(200);
   });
 });

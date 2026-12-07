@@ -55,8 +55,9 @@ function RowButton({ testId, on, label, title, disabled, onClick, children }) {
  *     on its row only
  *   focusable: the tree's one Tab stop
  *   locked: as it is shown (every row is in the Split tool, an element of a locked
- *     template is); frozen: its buttons can't be pressed, nor is it dragged or named (the
- *     Split tool). An element of a locked template has no lock of its own to press.
+ *     template is); frozen: its buttons can't be pressed, nor is it dragged or named, and
+ *     they say why (the Split tool). An element of a locked template has no lock of its
+ *     own to press.
  *   renaming: its name is being typed; dropLine: "above" or "below", where a row dragged
  *     over it goes
  *   onSelect(event), onToggleOpen(), onShow(), onLock(), onHover(entered)
@@ -194,7 +195,7 @@ export default function LayerRow({
             on={!row.visible}
             disabled={frozen}
             label={t("layers.hide", { name: row.label })}
-            title={t(row.visible ? "layers.hide" : "layers.show", { name: row.label })}
+            title={frozen ? t("layers.lockedInSplit") : t(row.visible ? "layers.hide" : "layers.show", { name: row.label })}
             onClick={onShow}
           >
             {row.visible ? <Eye className="h-[13px] w-[13px]" strokeWidth={1.75} /> : <EyeOff className="h-[13px] w-[13px]" strokeWidth={1.75} />}
@@ -204,7 +205,7 @@ export default function LayerRow({
             on={locked}
             disabled={frozen || !!row.lockedBy}
             label={t("layers.lock", { name: row.label })}
-            title={t(locked ? "layers.unlock" : "layers.lock", { name: row.label })}
+            title={frozen ? t("layers.lockedInSplit") : t(locked ? "layers.unlock" : "layers.lock", { name: row.label })}
             onClick={onLock}
           >
             {locked ? <Lock className="h-[13px] w-[13px]" strokeWidth={1.75} /> : <LockOpen className="h-[13px] w-[13px]" strokeWidth={1.75} />}

@@ -15,7 +15,7 @@ const {
 } = require("./helpers/app");
 const { readRaw, difference } = require("./helpers/pixels");
 const { writeSyntheticDng } = require("./helpers/images");
-const { stitch, sameRaster, windowOf, spanOf, writeWaves, registerPhoto } = require("./helpers/slices");
+const { stitch, sameRaster, meanDiff, windowOf, spanOf, writeStriped, writeWaves, registerPhoto } = require("./helpers/slices");
 
 let ctx;
 let tmp;
@@ -34,6 +34,16 @@ const MARKS = [
   { at: [1450, 950], rgb: [255, 255, 255] }, { at: [1700, 950], rgb: [255, 255, 0] },
 ];
 
+// Colours the waves never come near (their red, green and blue stay within 38 to 218, 48
+// to 208 and 60 to 180), as ranges [r, g, b] of what counts as each.
+const RED = { min: [200, 0, 0], max: [255, 40, 40] };
+const GREEN = { min: [0, 200, 0], max: [40, 255, 40] };
+const MAGENTA = { min: [200, 0, 200], max: [255, 60, 255] };
+const NOT_WHITE = { min: [0, 0, 0], max: [255, 255, 199] };
+const BLUE = [40, 70, 220];
+const CANON = { IFD0: { Make: "Canon", Model: "Canon EOS R6m2" }, IFD2: { FNumber: "28/10", ExposureTime: "1/250", ISOSpeedRatings: "400" } };
+const isIn = ({ min, max }, r, g, b) => r >= min[0] && r <= max[0] && g >= min[1] && g <= max[1] && b >= min[2] && b <= max[2];
+
 // A PNG of flat colours: `colourAt(x, y)` an [r, g, b].
 async function writeFlat(file, { width, height }, colourAt) {
   const buf = Buffer.alloc(width * height * 3);
@@ -43,7 +53,14 @@ async function writeFlat(file, { width, height }, colourAt) {
   await sharp(buf, { raw: { width, height, channels: 3 } }).png().toFile(file);
 }
 
+// A camera's JPEG: grey, with a Canon's EXIF, which the frame's logo is of.
+async function writeCamera(file) {
+  await sharp({ create: { width: 1500, height: 1000, channels: 3, background: { r: 128, g: 128, b: 128 } } })
+    .toColourspace("srgb").withExif(CANON).jpeg({ quality: 95 }).toFile(file);
+}
+
 test.beforeAll(async () => {
+  test.setTimeout(120_000);
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-split-artboard-"));
   ctx = await launchApp({ testName: "split-artboard" });
   const made = {
@@ -56,12 +73,19 @@ test.beforeAll(async () => {
     halves: ["halves.png", (file) => writeFlat(file, { width: 3000, height: 1000 }, (x) => (x < 1500 ? [230, 40, 40] : [40, 70, 220]))],
     // Past the 2200 px of the preview along its long edge.
     tall: ["tall.png", (file) => writeWaves(file, { width: 3300, height: 2200 })],
+    // 2 by 1: two 3:4 panels, 0.75 of its width in the middle, room either side.
+    lock: ["lock.png", (file) => writeWaves(file, { width: 2000, height: 1000 })],
+    blue: ["blue.png", (file) => writeFlat(file, { width: 3000, height: 1000 }, () => BLUE)],
+    stripes: ["stripes.jpg", (file) => writeStriped(file, { width: 1600, height: 1000, format: "jpeg" })],
+    camera: ["camera.jpg", writeCamera],
   };
   for (const [key, [name, write]] of Object.entries(made)) {
     photos[key] = path.join(tmp, name);
     await write(photos[key]);
     await registerPhoto(ctx.window, photos[key]);
   }
+  // The frame reads the camera from the catalog's record.
+  await expect.poll(async () => (await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photos.camera))?.image_metadata?.camera_model ?? null, { timeout: 20_000 }).toBeTruthy();
 });
 
 test.afterAll(async () => {
@@ -187,6 +211,76 @@ function expectTiled(windows, board) {
   expect(last.left + last.width).toBeLessThanOrEqual(board.w);
   expect(windows[0].top + windows[0].height).toBeLessThanOrEqual(board.h);
 }
+
+// A text layer as the specs write them (159's).
+const text = (id, rest) => ({
+  opacity: 100, rotation: 0, zPosition: 1, glow: false, shadow: false,
+  id, type: "text", text: "HHHH", fontFamily: "Inter", fontSize: 160, fontWeight: 800, bold: true, align: "center",
+  fillMode: "solid", fillOpacity: 100, bgMode: "none", strokeEnabled: false, strokeWidth: 0, ...rest,
+});
+
+// These layers, and those there are: a step.
+async function addLayers(...layers) {
+  const { layers: there } = await state();
+  await backdoor("setTestLayers", [...there, ...layers]);
+  await expect.poll(async () => (await state()).layers.length).toBe(there.length + layers.length);
+}
+
+// The template's instance on the artboard (the templates load with the frame tool), laid
+// out with what it needs where `settle`.
+async function applyTemplate(id, { settle = true } = {}) {
+  await expect.poll(async () => {
+    await backdoor("applyFramePreset", id);
+    return (await backdoor("getDocument")).artboards[0].children.some((node) => node.id === "frame");
+  }, { timeout: 30_000 }).toBe(true);
+  if (settle) await backdoor("waitForRender");
+}
+
+// The layers panel opened for `run`, and as it was after.
+async function withLayersPanel(run) {
+  const was = (await state()).layersPanel.open;
+  await backdoor("setLayersPanel", true);
+  try {
+    await expect.poll(async () => (await state()).layersPanel.shown).toBe(true);
+    return await run();
+  } finally {
+    await backdoor("setLayersPanel", was);
+  }
+}
+const rowOf = (id) => ctx.window.locator(`[data-testid="layers-panel"] [data-layer-row="${id}"]`);
+const selected = async () => [...(await state()).selectedIds].sort();
+const focusedRow = () => ctx.window.evaluate(() => document.activeElement?.getAttribute("data-layer-id") ?? null);
+
+// How many pixels of a picture (RGBA) are of `colour` (a range), in a block of it in px.
+function countIn(raw, colour, { left = 0, top = 0, width = raw.width - left, height = raw.height - top } = {}) {
+  let n = 0;
+  for (let y = top; y < top + height; y++) {
+    for (let x = left; x < left + width; x++) {
+      const i = (y * raw.width + x) * 4;
+      if (isIn(colour, raw.data[i], raw.data[i + 1], raw.data[i + 2])) n += 1;
+    }
+  }
+  return n;
+}
+
+// A block of a picture { w, h } px, in fractions of it: [x0, y0, x1, y1].
+const blockOf = ({ width, height }, [x0, y0, x1, y1]) => ({
+  left: Math.round(x0 * width), top: Math.round(y0 * height),
+  width: Math.round((x1 - x0) * width), height: Math.round((y1 - y0) * height),
+});
+
+// How many pixels of each canvas of `selector` are of `colour`, read in the test (never
+// by the app).
+const onCanvases = (selector, colour) => ctx.window.locator(selector).evaluateAll((canvases, { min, max }) => canvases.map((canvas) => {
+  if (!canvas.width || !canvas.height) return 0;
+  const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+  let n = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if ([0, 1, 2].every((c) => data[i + c] >= min[c] && data[i + c] <= max[c])) n += 1;
+  }
+  return n;
+}), colour);
+const onPicture = async (colour) => (await onCanvases("[data-split-picture]", colour))[0];
 
 // The split tool's picture of the artboard, drawn after `since` (a generation).
 async function pictureDrawn(since = 0) {
@@ -321,6 +415,39 @@ test("with the export's long edge at 2048 the panels are cut at the photo's own 
   const whole = path.join(tmp, "large-whole.png");
   await saveAs(whole);
   expect(await sharp(whole).metadata()).toMatchObject({ width: 2048, height: 1365 });
+  await clearToasts();
+});
+
+// With a template too (C4): drawn on the canvas, the panels are cut of the artboard at the
+// photo's own size, not at the export's 2048 (D5), and are what the panel reads; the header
+// says Original, and the artboard's row in the layers panel the export's size.
+test("a template and the export's long edge at 2048: on the canvas the panels are cut at the photo's own size", async () => {
+  await openSplit(photos.large);
+  await openTool(ctx.window, "frame");
+  await applyTemplate("bar-id");
+  const { historyIndex } = await state();
+  await ctx.window.locator('[data-export-size="2048"]').click();
+  await expect.poll(async () => (await state()).historyIndex).toBe(historyIndex + 1);
+  await openTool(ctx.window, "split");
+  await expect.poll(async () => (await split()).windows, { timeout: 10_000 }).toBeTruthy();
+  const s = await split();
+  // The bar is below the photo, as wide: the artboard is 3000 px wide, the shape the layout has.
+  const { size } = await backdoor("getLayout");
+  expect(s.board.w).toBe(3000);
+  expect(Math.abs(s.board.h - (3000 * size.h) / size.w)).toBeLessThanOrEqual(1);
+  expectTiled(s.windows, s.board);
+  const widths = [...new Set(s.windows.map(({ width }) => width))].sort((a, b) => a - b).join("–");
+  await expect(ctx.window.getByTestId("split-panel-size")).toHaveText(`${widths} × ${s.windows[0].height}`);
+  await expect(ctx.window.getByText(`· Original ${s.board.w} × ${s.board.h} · Split ${s.count} × ${widths} × ${s.windows[0].height}`, { exact: true })).toBeVisible();
+  await withLayersPanel(() => expect(ctx.window.getByTestId("artboard-row")).toContainText("2048 × "));
+
+  const { files, last } = await exportTo("large-framed");
+  expect(last.route).toBe("canvas");
+  expect([last.board, last.windows, last.smaller]).toEqual([s.board, s.windows, null]);
+  for (const [i, file] of files.entries()) {
+    const m = await sharp(file.path).metadata();
+    expect([m.width, m.height], `panel ${i + 1}`).toEqual([s.windows[i].width, s.windows[i].height]);
+  }
   await clearToasts();
 });
 
@@ -499,4 +626,514 @@ test("a region dragged on a RAW stays as the LUT tool renders it anew", async ()
   expectTiled(s.windows, s.board);
   const { size } = await backdoor("getLayout");
   expect(Math.abs((s.rect.width * size.w) / (s.rect.height * size.h) / (0.75 * s.count) - 1)).toBeLessThan(1e-6);
+});
+
+// ── C4: the layers are cut with the artboard, and locked while it is ──────────────────
+
+// 8.9, D1, D2: in Split the layers are locked wherever the user would change one: none is
+// on the stage, the keys that change them do nothing, the rows' buttons can't be pressed
+// and say why, and no row is named. Rows are still picked (the panel stays Split's), and
+// Undo is the one history. Going into it makes what was still being typed a step first.
+test("in Split the layers are locked: the stage, the keys and the rows change nothing; rows are picked, and Undo undoes", async () => {
+  test.setTimeout(90_000);
+  if (await backdoor("getEditorOpen")) await closeEditor(ctx.window);
+  await ctx.window.evaluate(() => localStorage.removeItem("afterframe.pref.split.aspect"));
+  await openEditorOn(ctx.window, photos.lock);
+  await withLayersPanel(async () => {
+    await openTool(ctx.window, "inspect");
+    const start = (await state()).historyIndex;
+    // Off the region (two 3:4 panels, 0.75 of the width in the middle), and in it.
+    await addLayers(text("green", { text: "I", fillColor: "#00ff00", x: 0.06, y: 0.5 }));
+    await addLayers(text("red", { fillColor: "#ff0000", x: 0.5, y: 0.5 }));
+    await expect.poll(async () => (await state()).historyIndex).toBe(start + 2);
+    // Copied, for ⌘V in Split.
+    await rowOf("green").click();
+    await expect.poll(selected).toEqual(["green"]);
+    await ctx.window.keyboard.press("ControlOrMeta+c");
+
+    await openTool(ctx.window, "split");
+    await expect.poll(async () => (await split()).windows, { timeout: 10_000 }).toBeTruthy();
+    expect((await state()).layersLocked).toBe(true);
+    expect((await state()).historyIndex).toBe(start + 2);
+    await pictureDrawn();
+    await expect(ctx.window.locator("[data-editor-layer-wrapper]")).toHaveCount(0);
+    expect(await onPicture(RED)).toBeGreaterThan(20);
+    expect(await onPicture(GREEN)).toBeGreaterThan(20);
+    const doc = await backdoor("getDocument");
+    const unchanged = async () => {
+      await backdoor("waitForRender");
+      expect(await backdoor("getDocument")).toEqual(doc);
+      expect((await state()).historyIndex).toBe(start + 2);
+      expect((await state()).tool).toBe("split");
+    };
+
+    // A click and a drag on the green text, off the region.
+    const board = await ctx.window.locator("[data-split-picture]").boundingBox();
+    const onGreen = { x: board.x + 0.06 * board.width, y: board.y + 0.5 * board.height };
+    await ctx.window.mouse.click(onGreen.x, onGreen.y);
+    await drag(onGreen, { x: onGreen.x + 30, y: onGreen.y + 20 });
+    await unchanged();
+
+    // The keys, on a row picked: nothing deleted, nothing pasted.
+    await rowOf("red").click();
+    await expect.poll(selected).toEqual(["red"]);
+    for (const key of ["Delete", "Backspace", "ControlOrMeta+v"]) await ctx.window.keyboard.press(key);
+    await unchanged();
+
+    // Rows are picked by a click, a ⇧ click and ↓ in the tree; the panel stays Split's.
+    await rowOf("green").click({ modifiers: ["Shift"] });
+    await expect.poll(selected).toEqual(["green", "red"]);
+    await ctx.window.getByTestId("layers-panel").getByTestId("layers-panel-collapse").focus();
+    await ctx.window.keyboard.press("Tab");
+    const rows = await ctx.window.locator('[data-testid="layers-panel"] [data-layer-row]').evaluateAll((all) => all.map((row) => row.getAttribute("data-layer-row")));
+    const from = await focusedRow();
+    expect(["green", "red"]).toContain(from);
+    const to = from === "red" ? "green" : "red";
+    await ctx.window.keyboard.press(rows.indexOf(to) > rows.indexOf(from) ? "ArrowDown" : "ArrowUp");
+    await expect.poll(selected).toEqual([to]);
+    expect(await focusedRow()).toBe(to);
+    await unchanged();
+
+    // The rows' buttons can't be pressed, and say why; no row is named.
+    for (const id of ["green", "red"]) {
+      for (const testId of ["layer-visibility", "layer-lock"]) {
+        await expect(rowOf(id).getByTestId(testId)).toHaveAttribute("aria-disabled", "true");
+        await expect(rowOf(id).getByTestId(testId)).toHaveAttribute("title", "Layers are locked while splitting");
+      }
+    }
+    // (Playwright clicks no control that says it is disabled: past that check.)
+    await rowOf("red").getByTestId("layer-visibility").click({ force: true });
+    await rowOf("red").getByTestId("layer-lock").click({ force: true });
+    await rowOf("red").dblclick();
+    await expect(rowOf("red").locator("input")).toHaveCount(0);
+    await unchanged();
+
+    // ⌘Z takes back the red text, still in Split (D1), and the stage's picture is without it.
+    const { generation } = (await split()).picture;
+    await ctx.window.keyboard.press("ControlOrMeta+z");
+    await expect.poll(async () => (await state()).historyIndex).toBe(start + 1);
+    expect((await state()).layers.map(({ id }) => id)).toEqual(["green"]);
+    expect((await state()).tool).toBe("split");
+    await pictureDrawn(generation);
+    expect(await onPicture(RED)).toBe(0);
+    expect(await onPicture(GREEN)).toBeGreaterThan(20);
+
+    // In Properties the same keys paste what was copied, and delete.
+    await openTool(ctx.window, "inspect");
+    await rowOf("green").click();
+    await expect.poll(selected).toEqual(["green"]);
+    await ctx.window.keyboard.press("ControlOrMeta+v");
+    await expect.poll(async () => (await state()).layers.length).toBe(2);
+    await ctx.window.keyboard.press("Delete");
+    await expect.poll(async () => (await state()).layers.map(({ id }) => id)).toEqual(["green"]);
+    expect((await state()).historyIndex).toBe(start + 3);
+
+    // The text being typed is a step of its own as Split opens (丙 21), the one ⌘Z takes back.
+    await rowOf("green").click();
+    const words = ctx.window.locator('[data-editor-panel="layer"] textarea');
+    await expect(words).toHaveValue("I");
+    const index = (await state()).historyIndex;
+    const opened = await words.evaluate(async (field) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(field, "II");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      const api = window.__afterframeTest;
+      const opening = api.openTool("split");
+      const at = api.getState().historyIndex;
+      await opening;
+      return at;
+    });
+    expect(opened).toBe(index + 1);
+    expect((await state()).layers[0].text).toBe("II");
+    await ctx.window.keyboard.press("ControlOrMeta+z");
+    await expect.poll(async () => (await state()).historyIndex).toBe(index);
+    expect((await state()).layers[0].text).toBe("I");
+    expect((await state()).tool).toBe("split");
+  });
+});
+
+// C4: a template and a text are cut with the artboard: nothing holds the export back, the
+// region is the largest of its panels in the artboard's middle, Enter exports, and side by
+// side the panels are the block Save As writes (both drawn on the canvas, both PNG).
+test("with a template and a text the panels are the artboard's: Enter exports them, the block Save As writes", async () => {
+  test.setTimeout(90_000);
+  await openSplit(photos.large);
+  await openTool(ctx.window, "frame");
+  await applyTemplate("bar-id");
+  await addLayers(text("red", { fillColor: "#ff0000", x: 0.5, y: 0.5 }));
+  await openTool(ctx.window, "split");
+  await expect.poll(async () => (await split()).windows, { timeout: 10_000 }).toBeTruthy();
+  await expect(ctx.window.getByTestId("split-blocked")).toHaveCount(0);
+  await expect(ctx.window.getByTestId("split-export")).toBeEnabled();
+  const s = await split();
+  expect(s.isAutoCount).toBe(true);
+  // doc/slices.js's defaultRegion: the largest region of the panels' shape, in the middle.
+  const { size } = await backdoor("getLayout");
+  const aspect = size.w / size.h;
+  const ratio = 0.75 * s.count;
+  const want = ratio >= aspect
+    ? { x: 0, y: (1 - aspect / ratio) / 2, width: 1, height: aspect / ratio }
+    : { x: (1 - ratio / aspect) / 2, y: 0, width: ratio / aspect, height: 1 };
+  for (const side of ["x", "y", "width", "height"]) expect(s.rect[side], side).toBeCloseTo(want[side], 6);
+
+  const dir = s.resolvedOutputDir;
+  expect(fs.existsSync(dir) ? fs.readdirSync(dir) : []).toEqual([]);
+  await clearToasts();
+  // Off any field, which would keep Enter to itself.
+  await ctx.window.getByTestId("tool-split").click();
+  await ctx.window.keyboard.press("Enter");
+  await expect(toasts().filter({ hasText: `Exported ${s.count} panels` })).toHaveCount(1, { timeout: 30_000 });
+  await expect.poll(async () => (await split()).exporting).toBe(false);
+  const last = await backdoor("lastSplitExport");
+  expect(last.route).toBe("canvas");
+  expect([last.board, last.windows, last.smaller]).toEqual([s.board, s.windows, null]);
+  expect(fs.readdirSync(dir).sort()).toEqual(last.paths.map((file) => path.basename(file)).sort());
+
+  const whole = path.join(tmp, "framed-whole.png");
+  await saveAs(whole);
+  expect(await sharp(whole).metadata()).toMatchObject({ width: s.board.w, height: s.board.h });
+  const [panels, block] = await Promise.all([stitch(last.paths), windowOf(whole, spanOf(last.windows))]);
+  const diff = meanDiff(panels, block);
+  test.info().annotations.push({ type: "mean difference", description: String(diff) });
+  expect(diff).toBeLessThanOrEqual(1);
+  expect(countIn(panels, RED), "the red text").toBeGreaterThan(1000);
+  await clearToasts();
+});
+
+// D3: a file dragged in from Finder is not taken in Split: the editor does not claim the
+// drag, so App's own handler (on the window, after it) has the pointer say nothing can be
+// dropped, and no hint shows. In Properties the same drag is a logo's. Who claimed it is
+// read on the document, between the two: a made-up DataTransfer keeps the dropEffect
+// "none" whatever is set. (A made-up File has no path, so a drop imports nothing either
+// way: useFramePlacement.test.jsx has the drop.)
+test("in Split a file dragged in is not taken: no hint, and nothing can be dropped", async () => {
+  await openSplit(photos.wide);
+  const editor = ctx.window.locator('[data-layer="editor"]');
+  const dragged = (type) => editor.evaluate((root, kind) => {
+    const data = new DataTransfer();
+    data.items.add(new File(["x"], "logo.png", { type: "image/png" }));
+    const event = new DragEvent(kind, { dataTransfer: data, bubbles: true, cancelable: true, relatedTarget: null });
+    let claimed = null;
+    const read = (seen) => { claimed = seen.defaultPrevented; };
+    document.addEventListener(kind, read, { once: true });
+    try {
+      root.dispatchEvent(event);
+    } finally {
+      document.removeEventListener(kind, read);
+    }
+    return { claimed, prevented: event.defaultPrevented };
+  }, type);
+  const hint = ctx.window.locator("[data-logo-drop-hint]");
+
+  await openTool(ctx.window, "inspect");
+  expect(await dragged("dragover")).toEqual({ claimed: true, prevented: true });
+  await expect(hint).toHaveCount(1);
+  await dragged("dragleave");
+  await expect(hint).toHaveCount(0);
+
+  await openTool(ctx.window, "split");
+  expect(await dragged("dragover")).toEqual({ claimed: false, prevented: true });
+  await expect(hint).toHaveCount(0);
+  await dragged("drop");
+  await expect(hint).toHaveCount(0);
+  expect((await state()).tool).toBe("split");
+});
+
+// The LUT grades the photo and nothing on it; a text behind the subject shows the photo
+// where it is behind; the panels' thumbnails have what the panels have (N13). The photo is
+// flat blue, 3000 × 1000: four 3:4 panels cover it.
+test("a LUT, a text in front and one behind, a sticker and a wash: in the panels and their thumbnails as Save As draws them", async () => {
+  test.setTimeout(120_000);
+  if (await backdoor("getEditorOpen")) await closeEditor(ctx.window);
+  await ctx.window.evaluate(() => localStorage.removeItem("afterframe.pref.split.aspect"));
+  await openEditorOn(ctx.window, photos.blue);
+  const graded = !lacks("lut");
+  if (graded) {
+    // Red and blue swapped (137's).
+    const pack = path.join(ctx.userDataDir, "Split Pack");
+    fs.mkdirSync(pack);
+    const cube = ["LUT_3D_SIZE 2", ...[0, 1].flatMap((b) => [0, 1].flatMap((g) => [0, 1].map((r) => `${b} ${g} ${r}`)))].join("\n");
+    fs.writeFileSync(path.join(pack, "Swap RB.cube"), cube);
+    const { imported } = await ctx.window.evaluate((folder) => window.mediaWorkspace.importLuts([folder]), pack);
+    expect(imported).toHaveLength(1);
+    await ctx.window.getByTestId("tool-lut").click();
+    await backdoor("refreshLuts");
+    const cell = ctx.window.locator("[data-lut-cell][data-lut-group-key*='|'][data-lut-name='Swap RB']");
+    await expect(cell).toHaveCount(1, { timeout: 10_000 });
+    await cell.click();
+    await expect.poll(async () => (await backdoor("getLutState")).gradedReady, { timeout: 15_000 }).toBe(true);
+    await ctx.window.getByTestId("lut-strength").fill("100");
+  }
+  await openTool(ctx.window, "inspect");
+  // Far on the left half, near on the right one.
+  const depth = await sharp({ create: { width: 64, height: 64, channels: 3, background: "#000000" } })
+    .composite([{ input: await sharp({ create: { width: 32, height: 64, channels: 3, background: "#ffffff" } }).png().toBuffer(), left: 32, top: 0 }])
+    .png().toBuffer();
+  await backdoor("loadTestDepth", `data:image/png;base64,${depth.toString("base64")}`);
+  const orange = `data:image/png;base64,${(await sharp({ create: { width: 64, height: 64, channels: 4, background: { r: 255, g: 140, b: 0, alpha: 1 } } }).png().toBuffer()).toString("base64")}`;
+  await addLayers(
+    text("front", { text: "HH", fontSize: 200, fillColor: "#ff0080", x: 0.125, y: 0.3 }),
+    text("behind", { text: "HH", fontSize: 200, fillColor: "#80ff00", x: 0.75, y: 0.3, zPosition: 0.5 }),
+    {
+      opacity: 100, rotation: 0, zPosition: 1, glow: false, shadow: false, id: "orange", type: "sticker", stickerPath: orange,
+      naturalWidth: 64, naturalHeight: 64, scale: 0.08, outlineWidth: 0, x: 0.375, y: 0.3,
+    },
+    { id: "wash", type: "overlay", mode: "solid", color: "#ffff00", opacity: 100, edge: "bottom", coverage: 0.2 },
+  );
+  await expect.poll(() => backdoor("getLayerMask", "behind"), { timeout: 10_000 }).not.toBeNull();
+  await backdoor("waitForRender");
+
+  await openTool(ctx.window, "split");
+  await expect.poll(async () => (await split()).windows, { timeout: 10_000 }).toBeTruthy();
+  const s = await split();
+  expect(s.windows).toEqual([0, 750, 1500, 2250].map((left) => ({ left, top: 0, width: 750, height: 1000 })));
+  await pictureDrawn();
+  // Their colours, as nothing grades them; the photo's, graded where there is a LUT.
+  const FRONT = { min: [200, 0, 90], max: [255, 60, 170] };
+  const BEHIND = { min: [90, 200, 0], max: [170, 255, 60] };
+  const ORANGE = { min: [200, 100, 0], max: [255, 180, 60] };
+  const YELLOW = { min: [200, 200, 0], max: [255, 255, 60] };
+  const PHOTO = graded ? { min: [180, 40, 0], max: [255, 100, 80] } : { min: [0, 40, 180], max: [80, 100, 255] };
+  const thumbs = "[data-testid='split-preview-strip'] canvas";
+  await expect(ctx.window.locator(thumbs)).toHaveCount(4);
+  await expect.poll(async () => (await onCanvases(thumbs, FRONT))[0], { timeout: 10_000 }).toBeGreaterThan(10);
+  expect((await onCanvases(thumbs, ORANGE))[1]).toBeGreaterThan(10);
+  expect((await onCanvases(thumbs, YELLOW)).every((n) => n > 10)).toBe(true);
+
+  const { last } = await exportTo("everything");
+  expect(last.route).toBe("canvas");
+  const panels = await stitch(last.paths);
+  expect([panels.width, panels.height]).toEqual([3000, 1000]);
+  const area = (block) => blockOf(panels, block);
+  const all = (block) => { const at = area(block); return at.width * at.height; };
+  expect(countIn(panels, FRONT, area([0, 0.1, 0.25, 0.5])), "the text in front").toBeGreaterThan(10_000);
+  expect(countIn(panels, ORANGE, area([0.33, 0.18, 0.42, 0.42])), "the sticker").toBeGreaterThan(30_000);
+  expect(countIn(panels, YELLOW, area([0.55, 0.85, 0.65, 0.98]))).toBe(all([0.55, 0.85, 0.65, 0.98]));
+  expect(countIn(panels, PHOTO, area([0.55, 0.55, 0.6, 0.75]))).toBe(all([0.55, 0.55, 0.6, 0.75]));
+  // Behind the subject the text is not drawn: there is the photo.
+  expect(countIn(panels, BEHIND, area([0.6, 0.1, 0.9, 0.5])), "the text behind").toBe(0);
+  expect(countIn(panels, PHOTO, area([0.6, 0.1, 0.9, 0.5]))).toBe(all([0.6, 0.1, 0.9, 0.5]));
+  await clearToasts();
+});
+
+// ⌘S and ⇧⌘S are the editor's in Split too: Save As asks where the picture goes, not the
+// panels, and Overwrite asks first. Neither exports, and the tool stays.
+test("in Split ⇧⌘S asks where to save the picture and ⌘S asks to overwrite it; no panel is written", async () => {
+  await openSplit(photos.stripes);
+  await addLayers(text("words", { fillColor: "#ff00ff", x: 0.5, y: 0.5 }));
+  await backdoor("waitForRender");
+  const before = fs.readdirSync(tmp).sort();
+  const was = fs.readFileSync(photos.stripes);
+  // The system's save panel, answered in the main process: a cancel, and what it was asked.
+  await ctx.app.evaluate(({ dialog }) => {
+    globalThis.__savePanelCalls = [];
+    globalThis.__showSaveDialog ??= dialog.showSaveDialog;
+    dialog.showSaveDialog = async (...args) => {
+      const options = args.find((arg) => arg && typeof arg === "object" && "filters" in arg) || args.at(-1);
+      globalThis.__savePanelCalls.push(options.defaultPath);
+      return { canceled: true, filePath: "" };
+    };
+  });
+  const asked = () => ctx.app.evaluate(() => globalThis.__savePanelCalls);
+  try {
+    await ctx.window.getByTestId("tool-split").click();
+    await ctx.window.keyboard.press("ControlOrMeta+Shift+s");
+    await expect.poll(async () => (await asked()).length).toBe(1);
+    const [proposed] = await asked();
+    expect(path.basename(proposed)).toBe("stripes_edited.jpg");
+    expect(fs.realpathSync(path.dirname(proposed))).toBe(fs.realpathSync(tmp));
+
+    await ctx.window.keyboard.press("ControlOrMeta+s");
+    const question = ctx.window.locator("[data-layer='confirm']");
+    await expect(question).toContainText("Overwrite stripes.jpg?");
+    await question.getByRole("button", { name: "Cancel" }).click();
+    await expect(question).toHaveCount(0);
+  } finally {
+    await ctx.app.evaluate(({ dialog }) => { dialog.showSaveDialog = globalThis.__showSaveDialog; });
+  }
+  expect((await state()).tool).toBe("split");
+  expect((await split()).exporting).toBe(false);
+  expect(fs.readdirSync(tmp).sort()).toEqual(before);
+  expect(fs.readFileSync(photos.stripes).equals(was)).toBe(true);
+});
+
+// A photo the editor could not decode whole, with a text: cut on the canvas from the
+// picture the editor has (2200 px along its long edge), which the panel reads, and the
+// toast says how large they are.
+test("a photo not decoded whole, with a text: cut on the canvas at the picture's size, and the toast says so", async () => {
+  if (await backdoor("getEditorOpen")) await closeEditor(ctx.window);
+  await ctx.window.evaluate(() => localStorage.removeItem("afterframe.pref.split.aspect"));
+  await backdoor("failNextDecode");
+  await openEditorOn(ctx.window, photos.tall);
+  await addLayers(text("words", { fillColor: "#ff00ff", x: 0.5, y: 0.5 }));
+  await openTool(ctx.window, "split");
+  await expect.poll(async () => (await split()).windows, { timeout: 10_000 }).toBeTruthy();
+  const s = await split();
+  expect(s.board).toEqual({ w: 2200, h: 1467 });
+  await clearToasts();
+  const { files, last } = await exportTo("tall-text");
+  expect(last.route).toBe("canvas");
+  expect([last.board, last.windows]).toEqual([s.board, s.windows]);
+  expect(last.smaller).toMatchObject({ w: 2200, h: 1467 });
+  for (const [i, file] of files.entries()) {
+    const m = await sharp(file.path).metadata();
+    expect([m.width, m.height], `panel ${i + 1}`).toEqual([s.windows[i].width, s.windows[i].height]);
+  }
+  await expect(toasts().filter({ hasText: `Exported ${s.count} panels at` })).toHaveCount(1);
+  await clearToasts();
+});
+
+// As Save As does, the export waits for what the frame is drawn with, and the panels are
+// drawn with it once it has come: side by side they are the block Save As writes then.
+// Held back here: a logo of mine chosen for the camera's brand after the template is on
+// (140's). What a template is applied with is waited for before it is on (useLayoutEnv's
+// settle), so a hold set before it would hold the template, not the export.
+test("the export waits for a logo on its way, and the panels have it", async () => {
+  test.setTimeout(90_000);
+  if (await backdoor("getEditorOpen")) await closeEditor(ctx.window);
+  await ctx.window.evaluate(() => localStorage.removeItem("afterframe.pref.split.aspect"));
+  const svg = path.join(tmp, "round.svg");
+  fs.writeFileSync(svg, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="45" fill="#1d4ed8"/></svg>');
+  const { logo } = await ctx.window.evaluate((o) => window.mediaWorkspace.importPersonalLogo(o), { filePath: svg, kind: "camera", brand: "canon" });
+  // By its catalog row, which the frame reads the camera of (140's).
+  await openEditorOn(ctx.window, await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photos.camera));
+  await openTool(ctx.window, "frame");
+  await applyTemplate("bar-id");
+  const brandRow = ctx.window.locator('[data-camera-logos] [data-camera-level="brand"]');
+  let s;
+  await backdoor("holdResource", "logos", 6000);
+  try {
+    await brandRow.locator('[data-change-camera-logo="brand"]').click();
+    const picker = ctx.window.locator("[data-camera-logos] [data-logo-picker]");
+    await picker.locator(`[data-pick-logo="${logo.id}"]`).click();
+    await expect(brandRow).toHaveAttribute("data-camera-logo-choice", logo.id);
+    await openTool(ctx.window, "split");
+    await expect.poll(async () => (await split()).windows, { timeout: 10_000 }).toBeTruthy();
+    // 2:3, two panels: the whole width of the board and the bar's logo in them.
+    await button("2:3").click();
+    await expect.poll(async () => (await split()).aspectKey).toBe("2:3");
+    s = await split();
+    expect(s.count).toBe(2);
+    const dir = s.resolvedOutputDir;
+    const written = () => (fs.existsSync(dir) ? fs.readdirSync(dir) : []);
+    expect(written()).toEqual([]);
+    await clearToasts();
+    await ctx.window.getByTestId("split-export").click();
+    await ctx.window.waitForTimeout(1000);
+    expect(written(), "nothing before the logo has come").toEqual([]);
+    expect((await split()).exporting).toBe(true);
+    await expect(toasts().filter({ hasText: `Exported ${s.count} panels` })).toHaveCount(1, { timeout: 20_000 });
+    expect(written()).toHaveLength(s.count);
+  } finally {
+    await backdoor("holdResource", "logos", null);
+  }
+  const last = await backdoor("lastSplitExport");
+  expect(last.route).toBe("canvas");
+  const panels = await stitch(last.paths);
+  // The round one is laid out now, not Canon's (wide): dark on the white bar, a circle that
+  // fills its box once its transparent margin is trimmed, π/4 of it less its soft edge (140's).
+  const st = await state();
+  const drawn = st.artboardLayers.find(({ element }) => element === "logo");
+  const layer = st.layers.find((l) => l.type === "sticker" && l.logoRef && l.logoRef.source !== "personal");
+  expect(layer.naturalWidth / layer.naturalHeight).toBeCloseTo(1, 1);
+  const span = spanOf(last.windows);
+  const box = {
+    left: Math.round(drawn.box.x * last.board.w) - span.left, top: Math.round(drawn.box.y * last.board.h) - span.top,
+    width: Math.round(drawn.box.w * last.board.w), height: Math.round(drawn.box.h * last.board.h),
+  };
+  expect(box.left >= 0 && box.top >= 0 && box.left + box.width <= panels.width && box.top + box.height <= panels.height, JSON.stringify(box)).toBe(true);
+  const dark = countIn(panels, { min: [0, 0, 0], max: [79, 79, 79] }, box) / (box.width * box.height);
+  test.info().annotations.push({ type: "the logo's dark share", description: String(dark) });
+  expect(dark, "the round logo in the panels").toBeGreaterThan(0.68);
+  expect(dark, "the round logo in the panels").toBeLessThan(0.82);
+  const whole = path.join(tmp, "camera-whole.png");
+  await saveAs(whole);
+  const block = await windowOf(whole, span);
+  const diff = meanDiff(panels, block);
+  test.info().annotations.push({ type: "mean difference", description: String(diff) });
+  expect(diff).toBeLessThanOrEqual(1);
+  await clearToasts();
+  // The ratio is remembered: back to 3:4 for what follows.
+  await button("3:4").click();
+  await expect.poll(async () => (await split()).aspectKey).toBe("3:4");
+});
+
+// Nothing in Split is read back from the GPU on the main thread (125's watch) while the
+// region is dragged, the count and the ratio changed: a frame of the photo's colours, a
+// text and a depth field on the artboard. The test's own reads come after the watch.
+test("in Split nothing is read back on the main thread as the region, the count and the ratio change", async () => {
+  test.setTimeout(90_000);
+  await openSplit(photos.pano);
+  await openTool(ctx.window, "frame");
+  await applyTemplate("bar-id");
+  await ctx.window.locator('[data-bg-mode="palette"]').click();
+  await expect(ctx.window.locator('[data-bg-mode="palette"]')).toHaveAttribute("aria-pressed", "true");
+  await addLayers(text("words", { fillColor: "#ff00ff", x: 0.5, y: 0.5 }));
+  const depth = await sharp({ create: { width: 64, height: 64, channels: 3, background: "#000000" } })
+    .composite([{ input: await sharp({ create: { width: 32, height: 64, channels: 3, background: "#ffffff" } }).png().toBuffer(), left: 32, top: 0 }])
+    .png().toBuffer();
+  await backdoor("loadTestDepth", `data:image/png;base64,${depth.toString("base64")}`);
+  await openTool(ctx.window, "split");
+  await expect.poll(async () => (await split()).windows, { timeout: 10_000 }).toBeTruthy();
+  await pictureDrawn();
+  const strip = ctx.window.getByTestId("split-preview-strip").locator("canvas");
+  await expect(strip).toHaveCount((await split()).count);
+  await backdoor("waitForRender");
+
+  await ctx.window.evaluate(() => {
+    const log = { reads: [], copies: [] };
+    const inMemory = (canvas) => !!canvas.getContext("2d")?.getContextAttributes().willReadFrequently;
+    const sizeOf = (c) => `${c.width}x${c.height}`;
+    const real = {
+      toDataURL: HTMLCanvasElement.prototype.toDataURL,
+      getImageData: CanvasRenderingContext2D.prototype.getImageData,
+      drawImage: CanvasRenderingContext2D.prototype.drawImage,
+    };
+    HTMLCanvasElement.prototype.toDataURL = function (type, ...rest) {
+      if (!inMemory(this)) log.reads.push(`toDataURL ${type} ${sizeOf(this)}`);
+      return real.toDataURL.call(this, type, ...rest);
+    };
+    CanvasRenderingContext2D.prototype.getImageData = function (...args) {
+      if (!inMemory(this.canvas)) log.reads.push(`getImageData ${sizeOf(this.canvas)}`);
+      return real.getImageData.apply(this, args);
+    };
+    // A canvas on the GPU drawn on one in memory is a read, too.
+    CanvasRenderingContext2D.prototype.drawImage = function (source, ...rest) {
+      if (source instanceof HTMLCanvasElement && inMemory(this.canvas) && !inMemory(source)) {
+        log.copies.push({ source: sizeOf(source), onto: sizeOf(this.canvas) });
+      }
+      return real.drawImage.call(this, source, ...rest);
+    };
+    window.__splitReads = { log, real };
+  });
+  let log;
+  try {
+    const s = await split();
+    const at = await ctx.window.locator("[data-editor-viewport='true']").boundingBox();
+    const from = { x: at.x + s.rectPx.x + s.rectPx.width / 2, y: at.y + s.rectPx.y + s.rectPx.height / 2 };
+    await drag(from, { x: from.x + 40, y: from.y });
+    await expect.poll(async () => (await split()).rect.x).toBeGreaterThan(s.rect.x + 0.005);
+    await button("Fewer panels").click();
+    await expect.poll(async () => (await split()).count).toBe(s.count - 1);
+    await expect(strip).toHaveCount(s.count - 1);
+    await button("1:1").click();
+    await expect.poll(async () => (await split()).aspectKey).toBe("1:1");
+    await expect(strip).toHaveCount((await split()).count);
+    await backdoor("waitForRender");
+    await ctx.window.evaluate(() => new Promise((resolve) => { setTimeout(resolve, 300); }));
+  } finally {
+    log = await ctx.window.evaluate(() => {
+      const { log: seen, real } = window.__splitReads;
+      HTMLCanvasElement.prototype.toDataURL = real.toDataURL;
+      CanvasRenderingContext2D.prototype.getImageData = real.getImageData;
+      CanvasRenderingContext2D.prototype.drawImage = real.drawImage;
+      delete window.__splitReads;
+      return seen;
+    });
+  }
+  expect(log.reads).toEqual([]);
+  expect(log.copies).toEqual([]);
+  // The thumbnails were drawn all the same: the text is in one.
+  expect((await onCanvases("[data-testid='split-preview-strip'] canvas", MAGENTA)).some((n) => n > 5)).toBe(true);
+  await button("3:4").click();
+  await expect.poll(async () => (await split()).aspectKey).toBe("3:4");
 });

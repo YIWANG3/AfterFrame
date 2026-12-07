@@ -47,6 +47,7 @@ import { lockedIds as lockedIdsOf } from "./editor/layers/layerTree";
 import EditorHeader from "./editor/components/EditorHeader";
 import EditorLoading from "./editor/components/EditorLoading";
 import ToolRail from "./editor/components/ToolRail";
+import { editsLayers, locksLayers } from "./editor/editorTools";
 import PanelChrome from "./editor/components/PanelChrome";
 import CropPanel from "./editor/components/CropPanel";
 import CropOverlay from "./editor/components/CropOverlay";
@@ -104,7 +105,6 @@ import { geometryFromLegacy, makeFrames, mirrorGeometry, turnGeometry } from "..
 import { enterAction, shouldIgnoreKey } from "./editor/keys";
 import {
   PANEL_WIDTH,
-  canvasActive,
   canvasMockupAsset,
   canvasShapeEquals,
   getContentDims,
@@ -208,9 +208,11 @@ export default function EditorOverlay({
   const [spacePressed, setSpacePressed] = useState(false);
   const [viewPanning, setViewPanning] = useState(false); // for the cursor, and what waits for its end
   const [tool, setTool] = useState("crop");
-  // The tools that edit layers on the composed canvas: Properties (whatever is selected),
-  // Text (what is written on the photo) and Frame (the frame around it).
-  const layerTool = tool === "inspect" || tool === "text" || tool === "frame";
+  // The tools that edit layers on the composed canvas, and the one they are locked in
+  // (editorTools.js): what is mounted on the stage, and what the keys, the layers panel and
+  // a file dropped in do.
+  const layerTool = editsLayers(tool);
+  const layersLocked = locksLayers(tool);
   // Properties and Frame have what a frame is made with at hand (the EXIF, the logos, the
   // user's templates): loaded once for the photo, not again each time something else is
   // selected.
@@ -372,10 +374,6 @@ export default function EditorOverlay({
     dropFrameChanges();
     resetPhotoLayers({ keepFeather: !!depthField });
     setSelectedIds(new Set());
-  }
-
-  function currentLayerHead() {
-    return layersRef.current || [];
   }
 
   function getFitTransformForState(state) {
@@ -943,25 +941,16 @@ export default function EditorOverlay({
     settle: (options) => layoutSettleRef.current(options),
   });
 
-  // P1 split works on the plain photo: layers and canvas margins need the
-  // composited path (docs/split-carousel-plan.md, P2).
-  const splitBlockedBy = (currentLayers, canvas) => (
-    currentLayers.length > 0 || canvasActive(canvas) || canvas?.scrim ? t("split.layersBlocked") : null
-  );
-  const splitBlockedReason = splitBlockedBy(layers, outputCanvasOf(editorState.canvas, editLayout));
   const splitExport = useSplitExport({
     saveBasePath, original, ready: saveReady, writeSlices, buildSave,
     getWindows: () => splitToolRef.current.windows,
-    getBlockedReason: () => splitBlockedBy(currentLayerHead(), outputCanvasOf(editorStateRef.current.canvas, layoutRef.current)),
     pushToast, t,
     // No path: App refreshes the gallery; the split hook raises its own toast.
     onSaveComplete: () => onSaveComplete?.(),
     joinFolder: folderJoin.joinFolder,
   });
   // The panel's button and Enter go by the same value.
-  const splitCanExport = canExportSplit({
-    blockedReason: splitBlockedReason, windows: splitTool.windows, exporting: splitExport.exporting,
-  });
+  const splitCanExport = canExportSplit({ windows: splitTool.windows, exporting: splitExport.exporting });
   // The artboard drawn for the split tool's stage and its panels' thumbnails, by the plan
   // the panels are cut by (useSplitPicture). What it is drawn with is buildSave's.
   const splitPictures = useMemo(() => layerDrawer(stickerImageCache), [stickerImageCache]);
@@ -1206,13 +1195,13 @@ export default function EditorOverlay({
   } = useFramePlacement({
     transformedPreview, normalizedCrop, freeAngle, plain, whenGraded: lutTool.whenGraded,
     editorStateRef, editRef, layersRef, layoutRef, measure: layoutEnv.measure, blobs, stickerImageCache, frameToolRef,
-    command: documentCommand, setSelectedIds, setTool, pushToast, t, inTurn: frameTurns.take,
+    command: documentCommand, setSelectedIds, setTool, pushToast, t, inTurn: frameTurns.take, locked: layersLocked,
   });
 
   // e2e backdoor (editorTestApi.js): the handles are passed fresh each render.
   useEditorTestApi(open, {
     executeSaveRef, previewSource, resetItemRef, itemKey, baseSnapshotRef, sourceImageRef,
-    addTextLayer, commitLayers, adoptDepthField, layers, tool, setTool, panel, t,
+    addTextLayer, commitLayers, adoptDepthField, layers, tool, setTool, panel, t, layersLocked,
     // As the rail switches tools (declared further down, called later).
     selectTool: (key) => selectTool(key),
     edit, editRef, layoutRef, getDocumentProblems, command: documentCommand,
@@ -1241,6 +1230,9 @@ export default function EditorOverlay({
   const selectTool = (next) => {
     const framesBoth = (tool === "inspect" || tool === "frame") && (next === "inspect" || next === "frame");
     if (next !== tool && !framesBoth) dropFrameChanges();
+    // Into Split, a run of layer edits still waiting (LAYER_COMMIT_MS) is a step first: the
+    // stage's picture is of the document as it is then, and Undo counts from that step.
+    if (locksLayers(next) && !locksLayers(tool)) flushLayerCommit();
     setTool(next);
     setHoverId(null);
     if (next !== "inspect") setDepthMapVisible(false);
@@ -1397,9 +1389,9 @@ export default function EditorOverlay({
       void (shortcut === "editor.save" ? handleSave : handleSaveAs)();
       return;
     }
-    // What is selected, in the layers panel or on the canvas, in every tool but Split
-    // (docs/edit-document.md 8.11).
-    const onLayers = tool !== "split";
+    // What is selected, in the layers panel or on the canvas, in every tool the layers are
+    // not locked in (editorTools.js, docs/edit-document.md 8.11).
+    const onLayers = !layersLocked;
     if (LAYER_SHORTCUTS[shortcut]) {
       // Not the page's either (⌘[ is Back in a browser).
       event.preventDefault();
@@ -1898,7 +1890,7 @@ export default function EditorOverlay({
           depth={!!depthField}
           size={exportSize}
           photoThumb={photoThumb}
-          frozen={tool === "split"}
+          frozen={layersLocked}
           onHover={hoverLayer}
           onShow={(id) => toggleRows(toggleShown, [id])}
           onLock={(id) => toggleRows(toggleLocked, [id])}
@@ -2050,7 +2042,6 @@ export default function EditorOverlay({
                   folder={fileSaveFolder}
                   addToFolder={folderJoin.addToFolder}
                   onAddToFolderChange={folderJoin.setAddToFolder}
-                  blockedReason={splitBlockedReason}
                   canExport={splitCanExport}
                   exporting={splitExport.exporting}
                   progress={splitExport.progress}

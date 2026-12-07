@@ -119,7 +119,7 @@ export default function SplitPanel({
   onResetRegion,
   outputDir, subfolder, onSubfolderChange, onChooseFolder, onUseOriginalFolder = null,
   folder, addToFolder, onAddToFolderChange,
-  blockedReason, canExport,
+  canExport,
   exporting, progress, onExport,
   onUndo, canUndo, onRedo, canRedo,
 }) {
@@ -268,9 +268,6 @@ export default function SplitPanel({
               {t("split.webDownloads", { count })}
             </div>
           )}
-          {blockedReason ? (
-            <div className="mt-3 rounded-md bg-app px-2.5 py-2 text-[11px] leading-snug text-muted" data-testid="split-blocked">{blockedReason}</div>
-          ) : null}
         </div>
       </div>
 
