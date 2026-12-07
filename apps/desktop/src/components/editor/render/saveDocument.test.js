@@ -29,6 +29,7 @@ const { layerDrawer } = await import("./drawLayers");
 const { corpusEnv, geometryGroups, layerGroups, sourceGroups } = await import("./testing/saveCorpus");
 const { createEditHistory } = await import("../doc/editHistory");
 const { resolveArtboard } = await import("../doc/layout");
+const { setExportScale } = await import("../doc/artboardCommands");
 const { photoDoc } = await import("../doc/photoDoc");
 const { EXIF, envOf: frameEnvOf } = await import("../doc/testing/todaysFrame");
 const { turnEdit } = await import("../state/cropGestures");
@@ -339,6 +340,55 @@ describe("a document with more on it than the photo", () => {
 });
 
 // The e2e backdoor's Save As logs each step of the save it makes: one that hangs says where.
+// U2: the artboard's export scale. A width or a long edge past the photo's own size is that
+// size (layout.js effectiveScale); one short of it is not written over the photo.
+describe("a document saved at a size in px", () => {
+  const withScale = (entry, scale) => ({ ...entry, doc: { ...entry.doc, artboards: [{ ...entry.doc.artboards[0], export: { scale } }] } });
+
+  it("smaller than the photo's own is not written over it, by the main process nor on a canvas", async () => {
+    for (const entry of [bare, text]) {
+      const small = withScale(entry, { mode: "long-edge", px: 400 });
+      const refused = await saveDocument(small.doc, envOf(small), OVER).catch((err) => err);
+      expect(refused).toBeInstanceOf(OverwriteRefused);
+      expect(refused.reason).toBe("size");
+    }
+    expect(api.overwriteOriginal).not.toHaveBeenCalled();
+    expect(api.processAndSave).not.toHaveBeenCalled();
+    expect(api.saveImage).not.toHaveBeenCalled();
+    // Saved as a new file, it is that size, and nothing is said of it.
+    const small = withScale(text, { mode: "long-edge", px: 400 });
+    const saved = await saveDocument(small.doc, envOf(small), AS);
+    expect(saved).toMatchObject({ route: "canvas", smaller: null });
+    expect(Math.max(saved.width, saved.height)).toBe(400);
+  });
+
+  it("at or past the photo's own size is written over it as the photo's own, by the main process", async () => {
+    for (const px of [840, 100000]) {
+      const large = withScale(bare, { mode: "long-edge", px });
+      expect(await saveDocument(large.doc, envOf(large), OVER)).toMatchObject({ route: "sharp" });
+    }
+    const transform = { quarterTurns: 0, freeAngle: 0, flipX: false, flipY: false, crop: CROP, lattice: LATTICE };
+    expect(api.overwriteOriginal.mock.calls).toEqual([["1", { transform, quality: 92 }], ["1", { transform, quality: 92 }]]);
+  });
+
+  // The review's truth-1: a smaller picture of the photo (where the whole of it could not be
+  // decoded) is planned at its own pixels. At the photo's own size the file is smaller than
+  // the photo, and says so; at a size in px short of the photo's, it is that size.
+  it("of a smaller picture of the photo says it is smaller only where it is", async () => {
+    const s1 = { w: 3000, h: 2000 };
+    const picture = Object.assign(r.picture("photo", 2200, 1467), { downsampled: true });
+    const at = (scale) => {
+      const { doc, layout } = edited(s1, { layers: [createDefaultLayer({ id: "t", text: "t" })], scale });
+      const sources = { [photoOf(doc).source.sid]: { picture, pixelPath: "/photos/photo.jpg", version: "as loaded" } };
+      return saveDocument(doc, { layout, sources, pictures: layerDrawer(new Map()), grade: () => null }, AS);
+    };
+    expect(await at({ mode: "long-edge", px: 2048 })).toMatchObject({ route: "canvas", width: 2048, height: 1365, smaller: null });
+    for (const scale of [null, { mode: "long-edge", px: 4096 }]) {
+      expect(await at(scale)).toMatchObject({ route: "canvas", width: 2200, height: 1467, smaller: { w: 2200, h: 1467 } });
+    }
+  });
+});
+
 describe("the steps of a save", () => {
   it("are said of the next save, the cut among them, and of no other", async () => {
     const steps = [];
@@ -376,12 +426,13 @@ describe("the catalog's record of the file", () => {
 
 // A photo's edit as the editor makes it (doc/editHistory.js): its document and the layout
 // the preview has of it. `state` as editorStateModel has it, `layers` v1.
-function edited(s1, { state = {}, layers = [], feather = null } = {}) {
+function edited(s1, { state = {}, layers = [], feather = null, scale = null } = {}) {
   const history = createEditHistory({ get: () => ({ zoom: 1 }), set: () => {} });
   history.setPhoto({ s1, source: null });
   history.record({ ...BASE_STATE, ...state, canvas: { ...BASE_STATE.canvas, ...state.canvas } });
   if (layers.length) history.commitLayers(layers);
   if (feather != null) history.setFeather(feather);
+  if (scale) history.command((doc) => setExportScale(doc, scale));
   return { doc: history.live.doc, layout: history.layoutOf(history.live.doc) };
 }
 // The state's crop of a crop by its corner (imageMath.getNormalizedCrop), of all of the

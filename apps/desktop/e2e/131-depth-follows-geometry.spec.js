@@ -528,10 +528,13 @@ test.describe("with the depth section (macOS)", () => {
   const ready = () => window.getByRole("button", { name: /Depth ready/i });
   const inferring = () => window.getByText(/Inferring depth/i);
   const layerMask = () => hook("getLayerMask", LAYER);
+  // The depth section is the photo's, in Properties' panel of it.
+  const toDepth = () => hook("openTool", "image");
 
   test("the soft edge is as wide on a turned photo, and goes the photo's way", async () => {
     await fresh({ depth: ramp });
     for (const [soft, turns] of [[8, 0], [30, 0], [30, 1]]) {
+      await toDepth();
       const slider = window.getByRole("slider", { name: "Soft", exact: true });
       await slider.evaluate((el, value) => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, String(value));
@@ -562,7 +565,12 @@ test.describe("with the depth section (macOS)", () => {
       await flipH();
       await straighten(12);
     });
+    await toDepth();
     await window.getByText(/Show depth map/i).click();
+    await expect(window.locator("[data-depth-map]")).toBeVisible();
+    // Another panel of Properties keeps it: the photo let go of, the artboard's.
+    await hook("selectLayers", []);
+    await expect.poll(async () => (await state()).panel).toBe("artboard");
     await expect(window.locator("[data-depth-map]")).toBeVisible();
     const s = await state();
     const points = gridOf(showsIn(s.outputContentRect, s));
@@ -572,6 +580,7 @@ test.describe("with the depth section (macOS)", () => {
       const shown = await captureComposed(app, window);
       return wrongAt(points, (fx, fy) => shown(fx, fy)[0] < 128);
     }, { timeout: 15_000 }).toEqual([]);
+    await toDepth();
     await window.getByText(/Show depth map/i).click();
     await expect(window.locator("[data-depth-map]")).toHaveCount(0);
   });
@@ -579,6 +588,7 @@ test.describe("with the depth section (macOS)", () => {
   // Needs no model: what is on screen is found to be another file first.
   test("a photo replaced on disk while it is open gets no depth, and the panel says to open it again", async () => {
     await fresh({ depth: null });
+    await toDepth();
     await expect(generate()).toBeEnabled();
     // The same grey, another file.
     await sharp({ create: { width: W, height: H, channels: 3, background: "#808080" } }).jpeg({ quality: 60 }).toFile(FIX);
@@ -591,6 +601,7 @@ test.describe("with the depth section (macOS)", () => {
 
     // Opened again it is a picture like any other.
     await fresh({ depth: null });
+    await toDepth();
     await expect(generate()).toBeEnabled();
     await expect(changed).toHaveCount(0);
   });
@@ -626,6 +637,7 @@ test.describe("with the depth section (macOS)", () => {
   test("an inference still running when the next photo opens is the first photo's", async () => {
     await answerDepth({ [FIX]: { url: field, hold: true }, [FIX_B]: { url: ramp } });
     await fresh({ depth: null });
+    await toDepth();
     await generate().click();
     await expect(inferring()).toBeVisible();
     await expect.poll(() => app.evaluate(() => globalThis.__depthGate.inferring)).toBe(1);
@@ -633,6 +645,7 @@ test.describe("with the depth section (macOS)", () => {
     await closeEditor(window);
     await openEditorOn(window, FIX_B, "text");
     await show(sticker());
+    await toDepth();
     await expect(generate()).toBeVisible();
     await expect(inferring()).toHaveCount(0);
     await app.evaluate(() => globalThis.__depthGate.open());
@@ -646,7 +659,10 @@ test.describe("with the depth section (macOS)", () => {
     await closeEditor(window);
     await openEditorOn(window, FIX, "text");
     await show(sticker());
+    await toDepth();
     await expect(ready()).toBeVisible();
+    // Nothing selected over the photo on screen.
+    await hook("selectLayers", []);
     await check("the first photo again");
   });
 
@@ -676,6 +692,7 @@ test.describe("with the depth section (macOS)", () => {
       await closeEditor(window);
       await openEditorOn(window, FIX_B, "text");
       await show(sticker());
+      await toDepth();
       await expect(generate()).toBeVisible();
     } finally {
       await window.evaluate(() => window.__releaseFields());

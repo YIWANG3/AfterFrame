@@ -13,7 +13,7 @@ import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../t
 import { docFromAgentRecipe } from "./agentRecipe";
 import { componentFromBuiltin, componentFromUserTemplate, componentId } from "./components";
 import { withColors } from "./frameColors";
-import { cameraOf, layoutKey, needsResources, resolveArtboard, resolveInstance } from "./layout";
+import { cameraOf, effectiveScale, layoutKey, needsResources, resolveArtboard, resolveInstance, savedScaleOf } from "./layout";
 import { docFromLegacy } from "./legacy";
 import { legacyFromAttached } from "./legacyLayers";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
@@ -452,6 +452,82 @@ describe("the export's scale", () => {
     expect(resolveArtboard(doc, { ...env, renditions: { s1: { w: 600, h: 400 } } }).pxPerR).toBe(400);
     doc.artboards[0].children[1].visible = false;
     expect(resolveArtboard(doc, { ...env, ...rendition }).pxPerR).toBe(4000);
+  });
+
+  // U2: a width or a long edge does not make the photo larger than its own pixels.
+  describe("never past the photo's own size", () => {
+    const NATIVE = { mode: "native" };
+    const size = { w: 3, h: 2 };
+
+    it("is what is asked short of it, else the photo's own", () => {
+      expect(effectiveScale({ mode: "long-edge", px: 2048 }, size, 1000)).toEqual({ mode: "long-edge", px: 2048 });
+      expect(effectiveScale({ mode: "long-edge", px: 3000 }, size, 1000)).toEqual(NATIVE);
+      expect(effectiveScale({ mode: "long-edge", px: 8000 }, size, 1000)).toEqual(NATIVE);
+      expect(effectiveScale({ mode: "width", px: 2999 }, size, 1000)).toEqual({ mode: "width", px: 2999 });
+      expect(effectiveScale({ mode: "width", px: 3000 }, size, 1000)).toEqual(NATIVE);
+      expect(effectiveScale({ mode: "long-edge", px: 1999 }, { w: 2, h: 3 }, 1000)).toEqual({ mode: "long-edge", px: 1999 });
+      expect(effectiveScale({ mode: "long-edge", px: 3000 }, { w: 2, h: 3 }, 1000)).toEqual(NATIVE);
+      expect(effectiveScale(undefined, size, 1000)).toEqual(NATIVE);
+      expect(effectiveScale(NATIVE, size, 1000)).toEqual(NATIVE);
+    });
+
+    it("is what is asked where the photo's own pixels are not known, and a factor, which only an agent writes", () => {
+      expect(effectiveScale({ mode: "long-edge", px: 8000 }, size, null)).toEqual({ mode: "long-edge", px: 8000 });
+      expect(effectiveScale({ mode: "factor", k: 3 }, size, 1000)).toEqual({ mode: "factor", k: 3 });
+    });
+
+    it("is the layout's px to the R: the photo's own past it", () => {
+      // 2.1 × 1.4 R at 4000 px to the R: 8400 × 5600.
+      expect(scaled({ mode: "long-edge", px: 8399 }).pxPerR).toBeCloseTo(8399 / 2.1, 9);
+      expect(scaled({ mode: "long-edge", px: 8400 }).pxPerR).toBe(4000);
+      expect(scaled({ mode: "long-edge", px: 20000 }).pxPerR).toBe(4000);
+      expect(scaled({ mode: "width", px: 9000 }).pxPerR).toBe(4000);
+      expect(scaled({ mode: "factor", k: 2 }).pxPerR).toBe(8000);
+    });
+
+    // truth-10: the very size typed in is a little short of it in R.
+    it("is the photo's own at its own long edge typed in: a margin of 0.1 on 3000 × 2000 is 3400", () => {
+      const doc = plain({ pad: { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 } });
+      doc.artboards[0].export = { scale: { mode: "long-edge", px: 3400 } };
+      const s1 = { w: 3000, h: 2000 };
+      const layout = resolveArtboard(doc, { ...env, renditions: { s1 } });
+      expect(layout.pxPerR).toBe(2000);
+      expect(savedScaleOf(doc, layout, s1)).toEqual(NATIVE);
+      expect(savedScaleOf(doc, resolveArtboard(doc, env), s1)).toEqual(NATIVE);
+    });
+
+    it("is saved as the layout has it, else as of the pixels given, else as asked", () => {
+      const asked = (scale, options) => {
+        const doc = plain({ pad: PAD, ...options });
+        doc.artboards[0].export = { scale };
+        return doc;
+      };
+      const of = (doc, s1 = S1) => [savedScaleOf(doc, resolveArtboard(doc, { ...env, ...rendition }), s1), savedScaleOf(doc, resolveArtboard(doc, env), s1)];
+      expect(of(asked({ mode: "long-edge", px: 2048 }))).toEqual([{ mode: "long-edge", px: 2048 }, { mode: "long-edge", px: 2048 }]);
+      expect(of(asked({ mode: "long-edge", px: 9000 }))).toEqual([NATIVE, NATIVE]);
+      expect(of(asked({ mode: "width", px: 8400 }))).toEqual([NATIVE, NATIVE]);
+      expect(of(asked({ mode: "factor", k: 2 }))).toEqual([{ mode: "factor", k: 2 }, { mode: "factor", k: 2 }]);
+      expect(of(asked(NATIVE))).toEqual([NATIVE, NATIVE]);
+      // Of a smaller picture of the photo, the photo's own pixels as the layout has them.
+      expect(of(asked({ mode: "long-edge", px: 5000 }), { w: 2400, h: 1600 })).toEqual([{ mode: "long-edge", px: 5000 }, NATIVE]);
+      const doc = asked({ mode: "long-edge", px: 9000 });
+      expect(savedScaleOf(doc, resolveArtboard(doc, env), null)).toEqual({ mode: "long-edge", px: 9000 });
+    });
+
+    it("is under a camera's limit: past it, the photo's own (camera-screen, long edge 4096)", () => {
+      const tpl = template("camera-screen");
+      const doc = framed({ s1: S1, component: componentFromBuiltin(tpl), canvas: { pad: PAD, mockup: tpl.canvas.mockup } });
+      const own = resolveArtboard(doc, { ...env, ...rendition });
+      const longEdge = Math.max(own.size.w, own.size.h) * own.pxPerR;
+      expect(longEdge).toBeLessThan(4096);
+      for (const [px, saved] of [[4096, NATIVE], [Math.floor(longEdge) - 1, { mode: "long-edge", px: Math.floor(longEdge) - 1 }]]) {
+        doc.artboards[0].export = { scale: { mode: "long-edge", px } };
+        const layout = resolveArtboard(doc, { ...env, ...rendition });
+        expect(savedScaleOf(doc, layout, S1)).toEqual(saved);
+        expect(savedScaleOf(doc, resolveArtboard(doc, env), S1)).toEqual(saved);
+        expect(layout.pxPerR).toBeLessThanOrEqual(own.pxPerR);
+      }
+    });
   });
 });
 

@@ -59,7 +59,8 @@ export function FieldCell({ label, value, min, max, onChange }) {
 
 // Segmented control — one bordered container, equal-width cells with inner
 // dividers. Keeps rows of related toggles reading as a single unit instead of
-// scattered pills.
+// scattered pills. A label stays on one line: in a narrow cell it runs over the
+// cell's padding, not onto a second line (a two-character 原图 did).
 export function SegGroup({ options, className }) {
   return (
     <div className={["flex h-6 overflow-hidden rounded-md border border-border/60", className || ""].join(" ")}>
@@ -70,7 +71,7 @@ export function SegGroup({ options, className }) {
           title={o.title}
           aria-pressed={!!o.active}
           className={[
-            "flex h-full min-w-[30px] flex-1 items-center justify-center px-2 text-[11px] font-semibold transition-colors",
+            "flex h-full min-w-[30px] flex-1 items-center justify-center whitespace-nowrap px-2 text-[11px] font-semibold transition-colors",
             i > 0 ? "border-l border-border/60" : "",
             o.active
               ? "bg-[rgb(var(--accent-color)/0.12)] text-[rgb(var(--accent-color))]"

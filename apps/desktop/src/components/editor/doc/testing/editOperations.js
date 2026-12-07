@@ -12,12 +12,15 @@ import { BASE_STATE, cloneState, withGeometryOf } from "../../state/editorStateM
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../../textState";
 import { blobKeysOf } from "../blobStore";
 import { quadOfLayer } from "../boardLayers";
-import { boardOf, photoOf } from "../commands";
+import { rotateArtboard, setExportScale } from "../artboardCommands";
+import { boardOf, isTaken, photoOf, setOcclusion } from "../commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "../components";
 import { createEditHistory } from "../editHistory";
 import { deleteNodes, kindOf, orderSiblings, renameNode, setLocked, setShown, stepSiblings } from "../layerCommands";
-import { componentOf, frameOf, placedOf, unitOf } from "../frameCommands";
+import { componentOf, detachableOf, detachElement, frameOf, placedOf, restoreAll, restoreElement, unitOf } from "../frameCommands";
+import { resolveArtboard } from "../layout";
 import { legacyFromDoc } from "../legacy";
+import { elementKeys } from "../resolveInstance";
 import { boardOf as boardBox, centreOnBoard } from "../legacyLayers";
 import { createTransition, layOutColoured } from "../transition";
 import { EXIF, envOf, logoOfNeed, measure, savedTemplate } from "./todaysFrame";
@@ -684,6 +687,35 @@ function operations(chance, sides) {
       }
     },
     // The panel's Copy: hidden ones too.
+    // U2's inspectors: an element as its template has it, a deleted one back too; all of them.
+    restoredElement() {
+      const { doc } = history.live;
+      const frame = frameOf(doc);
+      const keys = frame ? elementKeys(componentOf(doc)).filter((key) => !(frame.detached ?? []).includes(key)) : [];
+      if (!keys.length) return;
+      const key = pick(keys);
+      history.command((now) => restoreElement(now, key));
+      const after = frameOf(history.live.doc);
+      const flags = Object.keys(after.overrides[key] ?? {}).filter((field) => !["visible", "locked"].includes(field));
+      if (after.hidden.includes(key) || flags.length) throw new Error(`${key} is not restored: ${flags}`);
+    },
+    restoredAll() {
+      if (!frameOf(history.live.doc)) return;
+      history.command(restoreAll);
+      const after = frameOf(history.live.doc);
+      if (after.hidden.length) throw new Error(`${after.hidden} are still deleted`);
+    },
+    // The layer inspector's place in front of the subject or behind it.
+    occluded() {
+      const nodes = photoOf(history.live.doc).children;
+      if (!nodes.length) return;
+      const { id } = pick(nodes);
+      const z = pick([1, 1, 0, 0.2, 0.5, 0.8]);
+      sides.touched = new Set([id]);
+      history.command((doc) => setOcclusion(doc, id, z));
+      const node = photoOf(history.live.doc).children.find((one) => one.id === id);
+      if ((node.occlusion?.z ?? 1) !== z) throw new Error(`${id} is at ${node.occlusion?.z}, not ${z}`);
+    },
     copiedNodes() {
       const ids = someOf(rowIds());
       const { doc } = history.live;
@@ -854,12 +886,46 @@ function operations(chance, sides) {
       else record(next, { zoom: 1 });
     },
     unsaid: () => record(states.unsaid(history.state)),
+    // The artboard section's export size: whatever is asked is kept (it is capped as it is saved).
+    exportScaled() {
+      const scale = pick([{ mode: "native" }, { mode: "long-edge", px: 2048 }, { mode: "long-edge", px: 4096 }, { mode: "long-edge", px: 1 + Math.floor(random() * 9000) }]);
+      history.command((doc) => setExportScale(doc, scale));
+      if (!valueEquals(boardOf(history.live.doc).export.scale, scale)) throw new Error(`the export's scale is not ${JSON.stringify(scale)}`);
+    },
     splitMade: () => apply(states.splitMade(history.state)),
     splitDragged: () => record(states.splitDragged(history.state)),
   };
 
   const rare = {
     carried: () => carryTo(),
+    // The artboard section's landscape and portrait, of an artboard that hugs its photo.
+    turnedArtboard() {
+      const { doc } = history.live;
+      if (boardOf(doc).size.mode !== "hug" || !resolveArtboard(doc, env).photo) return;
+      history.command((now) => rotateArtboard(now, resolveArtboard(now, env)));
+    },
+    // An element made one's own, where it is (detachElement); one of no picture or a wash is not.
+    detached() {
+      const { doc } = history.live;
+      const frame = frameOf(doc);
+      if (!frame) return;
+      const layout = resolveArtboard(doc, env);
+      // Not a text on the photo bound to its data: the tools read one attached to the photo
+      // with the words it has stored, the layout with the EXIF there is now, which a late
+      // EXIF makes others. Today's, as of photo info added on the photo; for its own fix.
+      const isBoundOnPhoto = (part) => !part.place && part.type === "text" && !!part.bind;
+      const keys = (layout.resolved[frame.id] ?? []).filter((part) => !isBoundOnPhoto(part) && detachableOf(doc, layout, part.element).ok).map(({ element }) => element);
+      if (!keys.length) return;
+      const key = pick(keys);
+      let id;
+      do {
+        id = `detached-${(sides.detachedIds += 1)}`;
+      } while (isTaken(doc, id));
+      sides.touched = new Set([`${frame.id}/${key}`]);
+      history.command((now) => detachElement(now, key, { layout: resolveArtboard(now, env), id, blobs: history.blobs }));
+      const { doc: after } = history.live;
+      if (!frameOf(after).detached.includes(key) || !isTaken(after, id)) throw new Error(`${key} is not detached as ${id}`);
+    },
     rendition() {
       const s1 = pick(RENDITIONS);
       if (random() < 0.7) carryTo(s1);
@@ -887,7 +953,10 @@ function operations(chance, sides) {
 
 // What leaves what is attached to the photo alone, whichever way up it is, and what leaves
 // the tools the same array of layers, and the same state.
-const SAME_NODES = new Set(["geometry", "turnedByCommand", "ruler", "rulerBack", "pan", "cropDrag", "cropDragBack", "zoomingDrag", "reset", "staleState", "burst"]);
+const SAME_NODES = new Set([
+  "geometry", "turnedByCommand", "ruler", "rulerBack", "pan", "cropDrag", "cropDragBack", "zoomingDrag", "reset", "staleState", "burst",
+  "restoredElement", "restoredAll", "exportScaled", "turnedArtboard",
+]);
 const SAME_LAYERS = new Set(["state", "liveState", "wheel", "commit", "unsaid", "splitMade", "splitDragged", "softened", "softenedAndBack", "copied", "copiedNodes"]);
 const SAME_STATE = new Set([
   "softened", "softenedAndBack", "photoLayersReset", "drag", "dragBack", "waited", "layers", "coalesced", "twoRuns", "staleLayers", "staleLive",
@@ -896,11 +965,11 @@ const SAME_STATE = new Set([
 // What leaves one's own on the artboard alone, and what is changed of the template.
 const SAME_OWN = new Set([
   "template", "noTemplate", "camera", "surroundings", "geometry", "turnedByCommand", "ruler", "rulerBack", "pan", "cropDrag", "cropDragBack", "zoomingDrag",
-  "reset", "burst", "state", "liveState", "softened",
+  "reset", "burst", "state", "liveState", "softened", "restoredElement", "restoredAll", "occluded", "exportScaled", "turnedArtboard",
 ]);
 const SAME_CHANGES = new Set([
   "camera", "surroundings", "geometry", "turnedByCommand", "ruler", "rulerBack", "pan", "cropDrag", "cropDragBack", "zoomingDrag", "reset", "burst",
-  "state", "liveState", "softened",
+  "state", "liveState", "softened", "occluded", "exportScaled", "turnedArtboard",
 ]);
 // What changes the photo's geometry and nothing else: a frame around a camera has as many
 // of its units of margin after it (9.2 #2). And what carries the crop over to another
@@ -917,18 +986,19 @@ const NO_STEP = new Set([
 // crop, a turn or other margins are not a move.
 const NEVER_MOVES = new Set([
   ...SAME_NODES, ...SAME_LAYERS, "template", "noTemplate", "camera", "surroundings", "carried", "rendition", "waited",
-  "shown", "locked", "renamed", "orderedNodes", "stepped", "deletedNodes",
+  "shown", "locked", "renamed", "orderedNodes", "stepped", "deletedNodes", "occluded", "detached",
 ]);
 // What a hidden node, of the photo's or on the artboard, is there after (it is not drawn, and
 // no write of the layers sees it): all but going back and forth in the steps, the text
 // panel's Reset, a photo opened, and what the panel does to those it names (`touched`).
 // What it is: all but those, and a crop carried over to another rendition.
 const LOSES_HIDDEN = new Set(["undo", "redo", "undoRedo", "dragUndone", "ratioUndone", "zoomedPanUndone", "zoomedOnTheWay", "photoLayersReset", "open"]);
-const TOUCHES = new Set(["shown", "locked", "renamed", "deletedNodes"]);
+const TOUCHES = new Set(["shown", "locked", "renamed", "deletedNodes", "occluded", "detached"]);
 // What puts another template on, takes it away or changes its camera: the template's and
 // its elements' hidden ones go with it.
 const CHANGES_FRAME = new Set(["template", "noTemplate", "camera"]);
-const ALTERS_HIDDEN = new Set([...LOSES_HIDDEN, "carried", "rendition", "softenedInARun", "carriedInARun"]);
+// Restored, an element hidden by its own eye stays hidden, with nothing else changed of it.
+const ALTERS_HIDDEN = new Set([...LOSES_HIDDEN, "carried", "rendition", "softenedInARun", "carriedInARun", "restoredElement", "restoredAll"]);
 
 // ── What holds of a history, whatever was done to it ─────────────────────────
 
@@ -1156,7 +1226,8 @@ export function runEdit(seed, report) {
   // `stale`: how often one was hidden after a tool read the layers that wrote them then.
   const moved = { fromPhoto: new Set(), dragged: 0, away: 0, depths: 0, edges: 0, beyond: 0, stale: 0 };
   // `touched`: the ids the layers panel's last operation named.
-  const sides = { history, view, photo: { s1: S1 }, clip: { layers: [], nodes: null, keys: new Set() }, env, moved, touched: new Set() };
+  // `detachedIds`: how many ids detached elements have been given.
+  const sides = { history, view, photo: { s1: S1 }, clip: { layers: [], nodes: null, keys: new Set() }, env, moved, touched: new Set(), detachedIds: 0 };
   const { usual, unusual, rare } = operations(chance, sides);
   const ops = { ...usual, ...unusual, ...rare };
   const often = [...Object.keys(usual), ...Array(3).fill("layers"), ...Array(3).fill("coalesced"), "undo", ...Object.keys(unusual)];

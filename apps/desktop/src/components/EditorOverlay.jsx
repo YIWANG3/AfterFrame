@@ -9,9 +9,16 @@ import useRawEditSource from "../hooks/useRawEditSource";
 import { Panel as AiRepaintPanel } from "../../features/repaint/renderer/index.js";
 import BeforeAfterCompare from "./editor/BeforeAfterCompare";
 import TextPanel from "./editor/TextPanel";
+import ArtboardInspector from "./editor/inspect/ArtboardInspector";
+import InspectPanel from "./editor/inspect/InspectPanel";
+import { inspectedOf } from "./editor/inspect/inspected";
+import { panelOf } from "./editor/inspect/panelOf";
+import { usePanelFollow } from "./editor/inspect/usePanelFollow";
+import { writeHiddenNode } from "./editor/doc/hiddenLayers";
 import TextCanvas from "./editor/TextCanvas";
 import { useFrameTool } from "./editor/state/useFrameTool";
 import { useFramePlacement } from "./editor/state/useFramePlacement";
+import { keyOfElement, useInstanceEdits } from "./editor/state/useInstanceEdits";
 import { useEditorTestApi } from "./editor/editorTestApi";
 import { getSourceDimensions, buildTransformedCanvas } from "./editor/render/canvasHelpers";
 import { savedEdit } from "./editor/render/saveArgs";
@@ -22,16 +29,19 @@ import { paintRoi, roiRectInS2n } from "./editor/render/roiRaster";
 import ArtboardCanvas from "./editor/components/ArtboardCanvas";
 import { mockupHidesPhoto, mockupRotation } from "./editor/render/mockupLayout";
 import { isUserTemplate } from "./editor/frameUserTemplates";
-import { boardOf, photoOf } from "./editor/doc/commands";
+import { templateName } from "./editor/layers/layerLabels";
+import { orientationOf, rotateArtboard, setExportScale } from "./editor/doc/artboardCommands";
+import { boardOf, photoOf, setOcclusion } from "./editor/doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./editor/doc/components";
-import { applyTemplate as withTemplate, frameOf, photoBgPatch, placedOf, setMockup as withMockup } from "./editor/doc/frameCommands";
+import { applyTemplate as withTemplate, componentOf, frameOf, photoBgPatch, placedOf, setMockup as withMockup } from "./editor/doc/frameCommands";
 import {
   deletable, deleteNodes, kindOf, orderSiblings, renameNode, setLocked, setShown, stepSiblings, toggleLocked, toggleShown,
 } from "./editor/doc/layerCommands";
-import { cameraOf } from "./editor/doc/layout";
+import { cameraOf, isNativeScale } from "./editor/doc/layout";
 import { FRAME_ID } from "./editor/doc/legacy";
 import { addLayers, moveLayers, patchLayers } from "./editor/layerEdits";
-import { exportSizeOf } from "./editor/layers/exportSize";
+import { exportLimitOf, exportSizeOf } from "./editor/layers/exportSize";
+import { exportPixelsOf, savedScaleOf } from "./editor/render/renderPlan";
 import LayersPanel from "./editor/layers/LayersPanel";
 import { lockedIds as lockedIdsOf } from "./editor/layers/layerTree";
 import EditorHeader from "./editor/components/EditorHeader";
@@ -84,7 +94,7 @@ import { useAddToFolder } from "../hooks/useAddToFolder";
 import { usePref } from "../hooks/usePref";
 import { Z } from "../ui";
 import { POINTER_FOCUS_ATTR } from "../ui/buttonLike";
-import { LayerScope, keyPressesControl, ownsKeys, useLayer } from "../ui/layers";
+import { LayerScope, keyPressesControl, keyboardFocused, ownsKeys, useLayer } from "../ui/layers";
 import { bool, oneOf, readPref, text, writePref } from "../utils/prefs";
 import { matchShortcut } from "../shortcuts/store";
 import { geometryFromLegacy, makeFrames, mirrorGeometry, turnGeometry } from "../../shared/editGeometry.mjs";
@@ -132,6 +142,12 @@ async function dirExists(dir) {
 // The canvas as it is laid out (doc/layout.js): the margins with the camera's body and
 // the ratio's in them, and the camera as settled. What says whether there is an artboard.
 const outputCanvasOf = (canvas, layout) => ({ ...canvas, pad: layout.pad, mockup: cameraOf(layout) });
+
+// A picture's own pixels, { w, h }, or null before there is one.
+function sizeOfSource(source) {
+  const { width, height } = getSourceDimensions(source);
+  return width > 0 && height > 0 ? { w: width, h: height } : null;
+}
 
 // What a photo is opened with: all of it, and nothing on it. An edit that differs from
 // it is Edited, and the crop panel's Reset goes back to its geometry.
@@ -183,15 +199,19 @@ export default function EditorOverlay({
     copyNodes, canCopy, getCopiedLayers, getCopiedOnBoard,
     mapHistory, apply: applyState, applyLayers, record: recordState, recordGeometry, commitCurrent,
     commitLayers, commitLayersCoalesced, resetPhotoLayers, flushLayerCommit, nudgeLayers, endNudge,
-    applyTemplate, removeFrame, setMockup, command: documentCommand,
+    applyTemplate, removeFrame, setMockup, command: documentCommand, commandCoalesced,
     undo: rawHandleUndo, redo: rawHandleRedo,
   } = useEditDocument(editorView, { envRef: layoutEnvRef, measureRef: layoutMeasureRef, fontsRef: layoutFontsRef });
   const [spacePressed, setSpacePressed] = useState(false);
   const [viewPanning, setViewPanning] = useState(false); // for the cursor, and what waits for its end
   const [tool, setTool] = useState("crop");
-  // The two tools that edit layers on the composed canvas: Text (what is
-  // written on the photo) and Frame (the frame around it).
-  const layerTool = tool === "text" || tool === "frame";
+  // The tools that edit layers on the composed canvas: Properties (whatever is selected),
+  // Text (what is written on the photo) and Frame (the frame around it).
+  const layerTool = tool === "inspect" || tool === "text" || tool === "frame";
+  // Properties and Frame have what a frame is made with at hand (the EXIF, the logos, the
+  // user's templates): loaded once for the photo, not again each time something else is
+  // selected.
+  const frameAtHand = tool === "frame" || tool === "inspect";
   // Split export destination: target folder (null = the original's folder)
   // and whether to create a <stem>_split subfolder inside it. Not part of the
   // undo history — a destination, not an edit. Both are remembered for the
@@ -207,6 +227,9 @@ export default function EditorOverlay({
   const displayBasisRef = useRef(null);
   // What is selected, of the whole document, whichever tool or panel picks it.
   const { selectedIds, setSelectedIds, selectLayers } = useLayerSelection({ doc: edit.doc, layout: editLayout });
+  // The panel the right card shows (its data-editor-panel, the backdoor's getState().panel):
+  // in Properties the one of what is selected (inspect/panelOf.js), else each tool's own.
+  const panel = tool === "inspect" ? panelOf(edit.doc, selectedIds) : tool;
   // Text tool — new texts, the clipboard and the order of the layers (commits into the
   // shared history via commitLayers).
   const {
@@ -607,8 +630,38 @@ export default function EditorOverlay({
   );
   const patchLayersLive = patching(applyLayers);
   const commitPatch = patching(commitLayers);
-  const coalescePatch = patching(commitLayersCoalesced);
+  // The inspector's writes, a step with what follows of the same signature. Of a layer the
+  // user hid, which today's tools do not read, as it would be written shown, and hidden
+  // still (doc/hiddenLayers.js; 8.11): what is no node by then is left alone.
+  const coalescePatch = (patches, signature) => {
+    const ids = Object.keys(patches);
+    if (ids.every((id) => layersRef.current.some((layer) => layer.id === id))) {
+      commitLayersCoalesced((now, head) => patchLayers(now, patches, displayBasisRef.current, head), signature);
+      return;
+    }
+    const { transition } = editRef.current;
+    commandCoalesced(signature, (doc, head) => ids.reduce((out, id) => (
+      inspectedOf(out, id, transition) ? writeHiddenNode(out, id, patches[id], { view: displayBasisRef.current, head, transition }) : out
+    ), doc));
+  };
   const addShownLayers = (shown) => commitLayers((now) => addLayers(now, shown, displayBasisRef.current));
+
+  // The layer the inspector is of, by its id: read of the document, hidden or not
+  // (inspect/inspected.js), in the numbers the panels show. Null for what is no layer. Read
+  // anew when what the edit is laid out with comes (EXIF, a font, a logo: another layout of
+  // the same document, and other layers of it), as the layers drawn are.
+  const shownLayerOf = useMemo(() => {
+    const read = new Map();
+    return (id) => {
+      if (!read.has(id)) {
+        const layer = inspectedOf(edit.doc, id, edit.transition);
+        read.set(id, layer && layersToDisplay([layer], transformedPreview, normalizedCrop, layoutPad)[0]);
+      }
+      return read.get(id);
+    };
+    // The layout and the layers are of edit.doc, and are other objects where it reads otherwise.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [edit, editLayout, layers, transformedPreview, normalizedCrop, layoutPad]);
 
   const baseView = baseViewFor(view, outputView);
 
@@ -718,7 +771,19 @@ export default function EditorOverlay({
     crop: normalizedCrop, freeAngle, roi, gradedRoi: lutTool.gradedRoi, frames,
   });
   // Its colours, for the Frame panel's swatch of them.
-  const bgPalette = useSettledPalette(tool === "frame", plain);
+  const bgPalette = useSettledPalette(frameAtHand, plain);
+  // The photo's row's picture in the layers panel (layers/PhotoThumb.jsx), made from it as
+  // the Frame tool's thumbnails are, again for another layoutKey; and how many were drawn
+  // (the test backdoor's getLayerThumbsMade).
+  const layerThumbsMadeRef = useRef(0);
+  const photoThumb = {
+    key: plain.layoutKey,
+    ready: plain.ready,
+    make: () => plain.layoutPlain(transformedPreview, normalizedCrop, freeAngle),
+    onDrawn: () => {
+      layerThumbsMadeRef.current += 1;
+    },
+  };
   // The size a template is laid out on.
   const contentDims = useMemo(
     () => (transformedPreview ? getContentDims(transformedPreview, normalizedCrop) : null),
@@ -842,20 +907,26 @@ export default function EditorOverlay({
       photo: { sid, picture: sourceImage, pixelPath },
     };
   };
+  // The size it is saved at as it is saved (renderPlan.savedScaleOf), of the picture of the
+  // photo the save draws: one asked as large as the photo's own size, or larger, is that size.
+  const savedScaleNow = () => savedScaleOf(editRef.current.doc, layoutRef.current, sizeOfSource(sourceImageRef.current));
+  const savedScale = savedScaleOf(edit.doc, editLayout, sizeOfSource(sourceImage));
   const savedEditNow = () => ({
     ...savedEdit({
       state: editorStateRef.current, layers: layersRef.current, depthFeather: depthFeatherRef.current, layout: layoutRef.current, offBoard: offBoardRef.current,
+      exportScale: savedScaleNow(),
     }),
     depthField,
   });
   const {
-    saving, executeSaveRef, offersOverwrite, canOverwrite, hasChanges, handleSaveAs, handleOverwrite, handleSave,
+    saving, executeSaveRef, offersOverwrite, canOverwrite, overwriteReason, hasChanges, handleSaveAs, handleOverwrite, handleSave,
   } = useEditorSave({
     item,
     saveBasePath,
     sourceVersion,
     original,
-    shownEdit: { ...savedEdit({ state: editorState, layers, depthFeather, layout: editLayout, offBoard }), depthField },
+    shownEdit: { ...savedEdit({ state: editorState, layers, depthFeather, layout: editLayout, offBoard, exportScale: savedScale }), depthField },
+    exportNative: isNativeScale(savedScale),
     buildSave,
     savedEdit: savedEditNow,
     canSave: () => loadState === "ready" && !!normalizedCrop,
@@ -906,7 +977,7 @@ export default function EditorOverlay({
   // edit out with it (layoutEnvRef, set as soon as it is known), once: that layout is the
   // one waited for and read pixels for.
   const layoutEnv = useLayoutEnv({
-    open, item, itemKey, active: tool === "frame", doc: edit.doc, sourceImage, blobs,
+    open, item, itemKey, active: frameAtHand, doc: edit.doc, sourceImage, blobs,
     plain, whenGraded: lutTool.whenGraded, transformedPreview, normalizedCrop, freeAngle,
     envRef: layoutEnvRef, layoutOf: edit.transition.layoutOf,
   });
@@ -914,9 +985,11 @@ export default function EditorOverlay({
   layoutMeasureRef.current = layoutEnv.measure;
   layoutFontsRef.current = layoutEnv.fonts;
 
-  // The Frame tool's templates, their thumbnails on this photo and the camera's logos.
+  // The Frame tool's templates, their thumbnails on this photo and the camera's logos. The
+  // thumbnails are made while there are templates to show: in Frame, and in Properties'
+  // panels of the artboard and the instance.
   const frameTool = useFrameTool({
-    active: tool === "frame",
+    active: tool === "frame" || (tool === "inspect" && (panel === "artboard" || panel === "instance")),
     transformedPreview,
     normalizedCrop,
     freeAngle,
@@ -940,9 +1013,18 @@ export default function EditorOverlay({
     });
   }
 
+  // A template put on or taken away turns the Frame tool on, from Text say, and leaves
+  // Properties as it is: it was put on there (丙 10). The pointer's outline goes with the
+  // panel it was over.
+  function toFrameTool() {
+    setTool((now) => (now === "inspect" ? now : "frame"));
+    setHoverId(null);
+  }
+
   // A command of the frame's, as one step: the view fitted again where the output has
   // another shape. `put`: a template put on or taken away, which fits the view whatever
-  // its shape, lets go of the elements that were selected and turns the Frame tool on.
+  // its shape, lets go of the elements that were selected and turns the Frame tool on
+  // (toFrameTool).
   function changeFrame(command, { put = false } = {}) {
     const before = editorStateRef.current;
     command();
@@ -950,8 +1032,40 @@ export default function EditorOverlay({
     if (put || !canvasShapeEquals(before.canvas, after.canvas)) resetViewToFit(after);
     if (!put) return;
     letGoOfFrameElements();
-    setTool("frame");
+    toFrameTool();
   }
+
+  // The artboard turned the other way round (artboardCommands.rotateArtboard), one step: in
+  // turn with the frame's changes that wait, which would otherwise land on it, and the view
+  // fitted to its new shape.
+  function rotateBoard() {
+    return frameTurns.take(() => changeFrame(() => documentCommand((doc) => rotateArtboard(doc, editRef.current.transition.layoutOf(doc)))));
+  }
+
+  // The size the artboard is exported at, as asked (artboardCommands.setExportScale): one step.
+  function chooseExportScale(scale) {
+    documentCommand((doc) => setExportScale(doc, scale));
+  }
+
+  // What of the template's elements is changed and deleted, put back one by one or all at
+  // once, and one made a node of the user's own: each one step.
+  const instanceEdits = useInstanceEdits({
+    doc: edit.doc, layout: editLayout, editRef, envRef: layoutEnvRef, blobs,
+    command: documentCommand, changeFrame, setSelectedIds, t,
+  });
+  const elementEdits = {
+    elementOf: instanceEdits.elementOf,
+    onRestoreElement: (id) => instanceEdits.restore(keyOfElement(id)),
+    onDetachElement: (id) => instanceEdits.detach(keyOfElement(id)),
+  };
+  // Where a layer on the photo is in its depth, from its inspector (doc/commands.setOcclusion):
+  // a drag of the slider is one step, which its release ends.
+  const depthPosition = {
+    onDepthPosition: (id, z) => commandCoalesced(`${id}|zPosition`, (doc) => (
+      photoOf(doc).children.some((child) => child.id === id) ? setOcclusion(doc, id, z) : doc
+    )),
+    onDepthCommit: flushLayerCommit,
+  };
 
   // Whether these rows have the template's instance among them.
   const namesFrame = (ids) => ids.some((id) => kindOf(editRef.current.doc, id) === "instance");
@@ -1086,12 +1200,14 @@ export default function EditorOverlay({
   // e2e backdoor (editorTestApi.js): the handles are passed fresh each render.
   useEditorTestApi(open, {
     executeSaveRef, previewSource, resetItemRef, itemKey, baseSnapshotRef, sourceImageRef,
-    addTextLayer, commitLayers, adoptDepthField, layers, tool, setTool, t,
+    addTextLayer, commitLayers, adoptDepthField, layers, tool, setTool, panel, t,
+    // As the rail switches tools (declared further down, called later).
+    selectTool: (key) => selectTool(key),
     edit, editRef, layoutRef, getDocumentProblems, command: documentCommand,
     editorState, editorStateRef, layersRef, cropView, cropViewRef, setCropView, artboardView,
     cropRect, displayLayers, selectedIds, historyIndexRef, historyRef,
     imageRect, screenOutputRect, screenOutputView, viewTransform: shownTransform, placement, viewportSize,
-    commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef, layoutEnv, blobs, transformedPreview, normalizedCrop,
+    commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef, layerThumbsMadeRef, layoutEnv, blobs, transformedPreview, normalizedCrop,
     deleteLayer: (id) => deleteRows([id]), deleteLayers: deleteRows,
     moveLayer: handleMoveLayer, selectLayers, undo: handleUndo, redo: handleRedo, setLayerFields,
     orderLayers: (parentId, ids) => layersCommand((doc) => orderSiblings(doc, parentId, ids)),
@@ -1105,15 +1221,48 @@ export default function EditorOverlay({
     },
   });
 
-  // Switching tools resets the depth-map debug overlay for every tool except
-  // text (which owns the depth toggle). What is selected stays: either tool edits
-  // any layer, on the photo or on the artboard.
+  // Another tool drops the frame's changes still waiting, but for one between Properties and
+  // Frame, which both put templates on (丙 10). The depth map's overlay goes for every tool
+  // but Properties, which has its toggle (in the photo's panel; another panel there keeps
+  // it). What is selected stays: each tool edits any layer, on the photo or on the artboard.
   const selectTool = (next) => {
-    if (next !== tool) dropFrameChanges();
+    const framesBoth = (tool === "inspect" || tool === "frame") && (next === "inspect" || next === "frame");
+    if (next !== tool && !framesBoth) dropFrameChanges();
     setTool(next);
     setHoverId(null);
-    if (next !== "text") setDepthMapVisible(false);
+    if (next !== "inspect") setDepthMapVisible(false);
   };
+
+  // What the user picks in the layers panel, which the right card follows: Properties where
+  // the tool open can't edit it (inspect/usePanelFollow.js, U2's question 1). What a panel
+  // still has waiting is a step before (review N35). Not another tool picked on the rail:
+  // the frame's changes still waiting land, as they do between Frame and Properties (丙 10);
+  // the pointer's outline goes (N42). A control of the right card the keyboard was on goes
+  // with its panel, and the focus on to Properties' button; one in the tree stays.
+  const pickLayers = usePanelFollow({
+    doc: edit.doc, selectedIds, setSelectedIds, tool, flush: flushLayerCommit,
+    switchTool: (next) => {
+      const focused = document.activeElement;
+      if (panelRef.current?.contains(focused) && !focused.hasAttribute(POINTER_FOCUS_ATTR)) focusToolRef.current = next;
+      setTool(next);
+      setHoverId(null);
+      if (next !== "inspect") setDepthMapVisible(false);
+    },
+  });
+
+  // The Text tool's row to the scene depth: the photo selected, and Properties, its panel.
+  function openDepthFrom(button) {
+    setSelectedIds(new Set([photoOf(editRef.current.doc).id]));
+    openToolFrom("inspect", button);
+  }
+
+  // A tool opened from a row of a panel (Properties' Crop and LUT, the artboard's Split): from
+  // the keys, the focus goes on to that tool's button on the rail, as it does from the crop's
+  // Done, not to the page.
+  function openToolFrom(key, button) {
+    if (keyboardFocused(button)) focusToolRef.current = key;
+    selectTool(key);
+  }
 
   // The crop tool's Done: back to the tool from before it, Text on a photo none
   // was used on yet. The crop stays the edit it is, to be undone from there. What
@@ -1131,6 +1280,63 @@ export default function EditorOverlay({
     if (panelRef.current?.contains(focused) && !focused.hasAttribute(POINTER_FOCUS_ATTR)) focusToolRef.current = next;
     selectTool(next);
   }
+  // The keys' focus in the right card, on a control that went with what it did (Clear,
+  // Reset, Change template) or with the panel another selection put there (Undo, Escape): on
+  // to the panel there is now, to the template that is on if there is one, else to its first
+  // template, else to its first control; not to the page (docs/focus-design.md, rule 1).
+  // After the panels' own hand-offs (TemplateSection, TemplateHeader, LayerInspector), which
+  // run first, and before the tool's (below), which comes after. A focus the pointer gave, or
+  // one taken out of the card, is the user's where they put it; and so is one a control still
+  // there gave up on purpose (a field's Enter: rule 3), which is the page's.
+  const keysInCardRef = useRef(false);
+  const cardFocusRef = useRef(null);
+  useEffect(() => {
+    const card = panelRef.current;
+    if (!open || !card) return undefined;
+    const into = (event) => {
+      keysInCardRef.current = !event.target.hasAttribute(POINTER_FOCUS_ATTR);
+      cardFocusRef.current = event.target;
+    };
+    const out = (event) => {
+      if (event.relatedTarget) {
+        if (!card.contains(event.relatedTarget)) keysInCardRef.current = false;
+        return;
+      }
+      // Chromium blurs a control it removes while it is still connected: whether it went is
+      // known once what removed it is done. One still there gave the focus up, and the page
+      // has it, though nothing is drawn again before a later key takes a panel away.
+      const { target } = event;
+      queueMicrotask(() => {
+        if (target.isConnected && cardFocusRef.current === target) keysInCardRef.current = false;
+      });
+    };
+    const pressed = () => { keysInCardRef.current = false; };
+    card.addEventListener("focusin", into);
+    card.addEventListener("focusout", out);
+    document.addEventListener("pointerdown", pressed, true);
+    return () => {
+      // Nor is it where the user is once the editor is closed, or opened again.
+      keysInCardRef.current = false;
+      cardFocusRef.current = null;
+      card.removeEventListener("focusin", into);
+      card.removeEventListener("focusout", out);
+      document.removeEventListener("pointerdown", pressed, true);
+    };
+  }, [open]);
+  useLayoutEffect(() => {
+    if (!keysInCardRef.current) return;
+    const focused = document.activeElement;
+    if (focused && focused !== document.body) return;
+    keysInCardRef.current = false;
+    // Only where the control the keys were on has gone: one still there gave the focus up, and
+    // a render can come before the focusout's check says so.
+    if (cardFocusRef.current?.isConnected) return;
+    const shown = panelRef.current?.querySelector("[data-editor-panel]");
+    (shown?.querySelector('[data-frame-template] > button[aria-current="true"]')
+      ?? shown?.querySelector("[data-frame-template] > button")
+      ?? shown?.querySelector("button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)"))?.focus();
+  });
+
   // The focus the keyboard had in the crop's panel goes with it: on to the button
   // of the tool that is next, not to the page. One the pointer left there is not
   // where the user is (docs/focus-design.md).
@@ -1269,6 +1475,11 @@ export default function EditorOverlay({
   const editBegun = resetItemRef.current === itemKey;
   const sourceSize = getSourceDimensions(sourceImage);
   const exportSize = exportSizeOf(edit.doc, editLayout, { w: sourceSize.width, h: sourceSize.height });
+  const exportPixels = exportPixelsOf(edit.doc, editLayout, sizeOfSource(sourceImage));
+  const exportLimit = exportLimitOf(edit.doc, editLayout, sizeOfSource(sourceImage));
+  // Which ratio cell the artboard is, the other way round or not; none where it does not
+  // hug the photo, and has no ratio to turn.
+  const orientation = boardOf(edit.doc).size.mode === "hug" && editLayout?.photo ? orientationOf(edit.doc, editLayout) : null;
   // The photo and the artboard have no box of their own on the canvas: selected, or with
   // the pointer on their row, they are outlined there (8.4), in Text and Frame.
   const stageOutlines = [
@@ -1294,11 +1505,101 @@ export default function EditorOverlay({
       const panelH = Math.round(splitTool.rect.height * splitSourceDims.height);
       return `· ${dims} · ${t("overlay.tools.split")} ${splitTool.count} × ${panelW} × ${panelH}`;
     }
+    // Crop and Split are of the photo; the other tools of what is saved: the artboard's
+    // row says the same (8.1).
+    if (tool !== "split" && !showCropUi) return `· ${exportSize ?? dims}`;
     if (!showCropUi || !cropRect) return `· ${dims}`;
     const cropW = Math.round(cropRect.width * scale);
     const cropH = Math.round(cropRect.height * scale);
     return `· ${dims} · ${t("overlay.tools.crop")} ${cropW} × ${cropH}`;
   })();
+
+  // The artboard's panel, the Frame tool's and Properties' with nothing selected.
+  const artboardProps = {
+    layers: displayLayers,
+    selectedIds,
+    layerOf: shownLayerOf,
+    onPatchCoalesced: coalescePatch,
+    isAttached: (id) => attachedIds.has(id),
+    hasSceneDepth: !!depthField,
+    styleBasis: styleBasisOf(edit.transition.sizeBasis(edit.doc), transformedPreview, normalizedCrop, layoutPad),
+    onReset: clearFramePreset,
+    onUndo: handleUndo,
+    onRedo: handleRedo,
+    canUndo: historyIndex > 0,
+    canRedo: historyIndex >= 0 && historyIndex < history.length - 1,
+    framePresets: frameTool.templates,
+    frameThumbs: frameTool.thumbs,
+    frameCellAspect: frameTool.cellAspect,
+    currentTemplate: componentOf(edit.doc)?.id ?? null,
+    onApplyPreset: applyFramePreset,
+    onClearPreset: clearFramePreset,
+    onSaveTemplate: saveFrameTemplate,
+    onRenameTemplate: (id, name) => frameTool.renameTemplate(id, name),
+    onDuplicateTemplate: (id, name) => frameTool.duplicateTemplate(id, name),
+    onDeleteTemplate: (id) => frameTool.deleteTemplate(id),
+    changedElements: instanceEdits.changed,
+    removedElements: instanceEdits.removed,
+    onRestoreAll: instanceEdits.restoreAll,
+    onRestoreRemoved: instanceEdits.restore,
+    ...elementEdits,
+    ...depthPosition,
+    onAddFrameInfo: (key, tokenSource) => addFrameText({
+      text: frameTool.resolveSource(tokenSource), tokenSource, secondary: key === "lens_model" || key === "exif",
+    }),
+    onAddFrameText: () => addFrameText({ text: t("frame.newText") }),
+    onPlaceLogo: (logo) => placePersonalLogo(logo),
+    cameraLogo: frameTool.cameraLogo,
+    onPlaceCameraLogo: (mark) => placeCameraLogo(mark),
+    onChooseCameraLogo: (logo, scope) => chooseCameraLogo(logo, scope),
+    canvasPad: editorState.canvas?.pad,
+    canvasBg: editorState.canvas?.bg,
+    canvasAspect: editorState.canvas?.aspect ?? null,
+    canvasPhoto: editorState.canvas?.photo ?? null,
+    bgPalette,
+    bgPaletteNow: plain.palette,
+    onCanvasPad: (patch) => {
+      // Live (no history) while dragging the slider — keeps it smooth.
+      const s = editorStateRef.current;
+      applyCanvasPad({ ...s.canvas.pad, ...patch });
+    },
+    onCanvasPadCommit: () => recordState(editorStateRef.current),
+    onCanvasBg: (nextBg, { live = false } = {}) => {
+      // A slider mid-drag: show it, record on release.
+      if (live) {
+        const s = editorStateRef.current;
+        bgLiveRef.current = true;
+        applyState({ ...s, canvas: { ...s.canvas, bg: nextBg } });
+        return;
+      }
+      // A margin, corners and a shadow come with a background made
+      // from the photo, as apply_frame gives them (photoBgPatch).
+      recordCanvasInTurn((canvas) => photoBgPatch(canvas, nextBg));
+    },
+    onCanvasAspect: (aspect) => recordCanvasInTurn(() => ({ aspect })),
+    canvasOrientation: orientation,
+    canvasLandscape: editLayout.size.w > editLayout.size.h,
+    onCanvasRotate: orientation ? rotateBoard : undefined,
+    // A camera's picture is turned by how it is held (MockupControls).
+    canvasRotateLocked: !!camera,
+    exportScale: boardOf(edit.doc).export?.scale ?? null,
+    exportSize,
+    exportEdge: exportPixels ? Math.max(exportPixels.w, exportPixels.h) : null,
+    exportLimit,
+    onExportScale: chooseExportScale,
+    onSplit: (button) => openToolFrom("split", button),
+    onCanvasPhoto: applyCanvasPhoto,
+    onCanvasPhotoCommit: () => recordState(editorStateRef.current),
+    canvasMockup: mockupAsset ? camera : null,
+    mockupRotation: mockupAsset && contentDims
+      ? mockupRotation(mockupAsset, camera, contentDims.width, contentDims.height)
+      : 0,
+    onCanvasMockup: changeMockup,
+    mockupMissing: frameTool.mockupMissing,
+  };
+  // The layer of Properties' layer panel: the one selected, hidden or not, in the numbers the
+  // panel shows.
+  const inspectedLayer = panel === "layer" ? [...selectedIds].map(shownLayerOf).find(Boolean) ?? null : null;
 
   return (
     <LayerScope layer={editorLayer}>
@@ -1327,6 +1628,7 @@ export default function EditorOverlay({
         ready={loadState === "ready"}
         offersOverwrite={offersOverwrite}
         canOverwrite={canOverwrite}
+        overwriteReason={overwriteReason}
         hasChanges={hasChanges}
         onSaveAs={handleSaveAs}
         onOverwrite={handleOverwrite}
@@ -1571,9 +1873,11 @@ export default function EditorOverlay({
           layout={editLayout}
           selectedIds={selectedIds}
           onSelectionChange={setSelectedIds}
+          onPick={pickLayers}
           t={t}
           depth={!!depthField}
           size={exportSize}
+          photoThumb={photoThumb}
           frozen={tool === "split"}
           onHover={hoverLayer}
           onShow={(id) => toggleRows(toggleShown, [id])}
@@ -1589,162 +1893,170 @@ export default function EditorOverlay({
 
         <div className="pointer-events-none absolute right-3 top-1/2 z-20 flex -translate-y-1/2 items-center gap-3">
           <PanelChrome ref={panelRef} width={PANEL_WIDTH}>
+            {/* Each panel's root says which it is (data-editor-panel): a plain block,
+                no part of the panel's layout. */}
             {tool === "crop" ? (
-              <CropPanel
-                t={t}
-                aspectKey={aspectKey}
-                onCommitAspect={commitAspect}
-                onTurn={(dir) => turnPhoto((geometry) => turnGeometry(geometry, dir))}
-                onMirror={(axis) => turnPhoto((geometry) => mirrorGeometry(geometry, axis))}
-                imageZoom={cropView.zoom}
-                minZoom={placement ? minZoomOf(editOf(editorState, cropView), transformedPreview) : 0}
-                // Live while the slider drags, one undo step when it is let
-                // go (or a key press ends): recording every step filled the
-                // 80-step history in one drag.
-                onZoomChange={(value) => {
-                  if (!placement) return;
-                  if (!zoomSliderFromRef.current) {
-                    flushWheelCommit?.(); // a pending wheel pan is its own step (F8)
-                    zoomSliderFromRef.current = editOf(editorStateRef.current, cropViewRef.current);
-                  }
-                  updateZoom(value, zoomSliderFromRef.current);
-                }}
-                onZoomCommit={flushZoomSlider}
-                onReset={handleReset}
-                canReset={loadState === "ready"}
-                onUndo={handleUndo}
-                canUndo={historyIndex > 0}
-                onRedo={handleRedo}
-                canRedo={historyIndex >= 0 && historyIndex < history.length - 1}
-                onDone={finishCrop}
-                canDone={loadState === "ready"}
-              />
-            ) : layerTool ? (
-              <TextPanel
-                layers={displayLayers}
-                selectedIds={selectedIds}
-                onPatch={commitPatch}
-                onPatchCoalesced={coalescePatch}
-                onAddText={addText}
-                onAdd={addShownLayers}
-                onSelectionChange={setSelectedIds}
-                onReset={tool === "frame" ? clearFramePreset : resetText}
-                onUndo={handleUndo}
-                onRedo={handleRedo}
-                canUndo={historyIndex > 0}
-                canRedo={historyIndex >= 0 && historyIndex < history.length - 1}
-                hasSceneDepth={!!depthField}
-                isAttached={(id) => attachedIds.has(id)}
-                depthGenerating={depthGenerating}
-                depthError={depthError}
-                onComputeDepth={rendition ? handleComputeDepth : null}
-                onClearDepth={handleClearDepth}
-                depthFeather={depthFeather}
-                onDepthFeatherChange={setDepthFeather}
-                onDepthFeatherCommit={flushLayerCommit}
-                depthMapVisible={depthMapVisible}
-                onToggleDepthMap={setDepthMapVisible}
-                depthModel={depthModel}
-                onPickDepthModel={handlePickDepthModel}
-                onResetDepthModel={handleResetDepthModel}
-                framePresets={frameTool.templates}
-                frameThumbs={frameTool.thumbs}
-                frameCellAspect={frameTool.cellAspect}
-                onApplyPreset={applyFramePreset}
-                onClearPreset={clearFramePreset}
-                onSaveTemplate={saveFrameTemplate}
-                onRenameTemplate={(id, name) => frameTool.renameTemplate(id, name)}
-                onDuplicateTemplate={(id, name) => frameTool.duplicateTemplate(id, name)}
-                onDeleteTemplate={(id) => frameTool.deleteTemplate(id)}
-                mode={tool}
-                onAddFrameInfo={(key, tokenSource) => addFrameText({
-                  text: frameTool.resolveSource(tokenSource), tokenSource, secondary: key === "lens_model" || key === "exif",
-                })}
-                onAddFrameText={() => addFrameText({ text: t("frame.newText") })}
-                onPlaceLogo={(logo) => placePersonalLogo(logo)}
-                cameraLogo={frameTool.cameraLogo}
-                onPlaceCameraLogo={(mark) => placeCameraLogo(mark)}
-                onChooseCameraLogo={(logo, scope) => chooseCameraLogo(logo, scope)}
-                canvasPad={editorState.canvas?.pad}
-                canvasBg={editorState.canvas?.bg}
-                canvasAspect={editorState.canvas?.aspect ?? null}
-                canvasPhoto={editorState.canvas?.photo ?? null}
-                bgPalette={bgPalette}
-                bgPaletteNow={plain.palette}
-                onCanvasPad={(patch) => {
-                  // Live (no history) while dragging the slider — keeps it smooth.
-                  const s = editorStateRef.current;
-                  applyCanvasPad({ ...s.canvas.pad, ...patch });
-                }}
-                onCanvasPadCommit={() => recordState(editorStateRef.current)}
-                onCanvasBg={(nextBg, { live = false } = {}) => {
-                  // A slider mid-drag: show it, record on release.
-                  if (live) {
-                    const s = editorStateRef.current;
-                    bgLiveRef.current = true;
-                    applyState({ ...s, canvas: { ...s.canvas, bg: nextBg } });
-                    return;
-                  }
-                  // A margin, corners and a shadow come with a background made
-                  // from the photo, as apply_frame gives them (photoBgPatch).
-                  recordCanvasInTurn((canvas) => photoBgPatch(canvas, nextBg));
-                }}
-                onCanvasAspect={(aspect) => recordCanvasInTurn(() => ({ aspect }))}
-                onCanvasPhoto={applyCanvasPhoto}
-                onCanvasPhotoCommit={() => recordState(editorStateRef.current)}
-                canvasMockup={mockupAsset ? camera : null}
-                mockupRotation={mockupAsset && contentDims
-                  ? mockupRotation(mockupAsset, camera, contentDims.width, contentDims.height)
-                  : 0}
-                onCanvasMockup={changeMockup}
-                mockupMissing={frameTool.mockupMissing}
-                styleBasis={styleBasisOf(edit.transition.sizeBasis(edit.doc), transformedPreview, normalizedCrop, layoutPad)}
-              />
+              <div data-editor-panel={panel}>
+                <CropPanel
+                  t={t}
+                  aspectKey={aspectKey}
+                  onCommitAspect={commitAspect}
+                  onTurn={(dir) => turnPhoto((geometry) => turnGeometry(geometry, dir))}
+                  onMirror={(axis) => turnPhoto((geometry) => mirrorGeometry(geometry, axis))}
+                  imageZoom={cropView.zoom}
+                  minZoom={placement ? minZoomOf(editOf(editorState, cropView), transformedPreview) : 0}
+                  // Live while the slider drags, one undo step when it is let
+                  // go (or a key press ends): recording every step filled the
+                  // 80-step history in one drag.
+                  onZoomChange={(value) => {
+                    if (!placement) return;
+                    if (!zoomSliderFromRef.current) {
+                      flushWheelCommit?.(); // a pending wheel pan is its own step (F8)
+                      zoomSliderFromRef.current = editOf(editorStateRef.current, cropViewRef.current);
+                    }
+                    updateZoom(value, zoomSliderFromRef.current);
+                  }}
+                  onZoomCommit={flushZoomSlider}
+                  onReset={handleReset}
+                  canReset={loadState === "ready"}
+                  onUndo={handleUndo}
+                  canUndo={historyIndex > 0}
+                  onRedo={handleRedo}
+                  canRedo={historyIndex >= 0 && historyIndex < history.length - 1}
+                  onDone={finishCrop}
+                  canDone={loadState === "ready"}
+                />
+              </div>
+            ) : tool === "frame" ? (
+              <div data-editor-panel={panel}>
+                <ArtboardInspector {...artboardProps} />
+              </div>
+            ) : tool === "inspect" ? (
+              <div data-editor-panel={panel}>
+                <InspectPanel
+                  panel={panel}
+                  artboard={artboardProps}
+                  image={{
+                    lut: editorState.lut,
+                    hasLut: lutAvailable,
+                    onCrop: (button) => openToolFrom("crop", button),
+                    onLut: (button) => openToolFrom("lut", button),
+                    depth: {
+                      hasSceneDepth: !!depthField,
+                      depthGenerating,
+                      depthError,
+                      onComputeDepth: rendition ? handleComputeDepth : null,
+                      onClearDepth: handleClearDepth,
+                      depthFeather,
+                      onDepthFeatherChange: setDepthFeather,
+                      onDepthFeatherCommit: flushLayerCommit,
+                      depthMapVisible,
+                      onToggleDepthMap: setDepthMapVisible,
+                      depthModel,
+                      onPickDepthModel: handlePickDepthModel,
+                      onResetDepthModel: handleResetDepthModel,
+                    },
+                  }}
+                  layer={inspectedLayer}
+                  inspector={{
+                    onPatchCoalesced: coalescePatch,
+                    hasSceneDepth: !!depthField && !!inspectedLayer && attachedIds.has(inspectedLayer.id),
+                    ...depthPosition,
+                    ...elementEdits,
+                  }}
+                  template={inspectedLayer && elementEdits.elementOf(inspectedLayer.id) ? {
+                    name: templateName(componentOf(edit.doc), t),
+                    changed: instanceEdits.changed > 0 || instanceEdits.removed.length > 0,
+                    onSwitch: () => setSelectedIds(new Set([frameOf(edit.doc).id])),
+                    onRestoreAll: instanceEdits.restoreAll,
+                  } : null}
+                  isAttached={(id) => attachedIds.has(id)}
+                  styleBasis={artboardProps.styleBasis}
+                  selected={displayLayers.filter((layer) => selectedIds.has(layer.id))}
+                  onAlign={commitPatch}
+                  onReset={clearFramePreset}
+                  onUndo={handleUndo}
+                  onRedo={handleRedo}
+                  canUndo={historyIndex > 0}
+                  canRedo={historyIndex >= 0 && historyIndex < history.length - 1}
+                />
+              </div>
+            ) : tool === "text" ? (
+              <div data-editor-panel={panel}>
+                <TextPanel
+                  layers={displayLayers}
+                  selectedIds={selectedIds}
+                  layerOf={shownLayerOf}
+                  onPatch={commitPatch}
+                  onPatchCoalesced={coalescePatch}
+                  onAddText={addText}
+                  onAdd={addShownLayers}
+                  onSelectionChange={setSelectedIds}
+                  onReset={resetText}
+                  onUndo={handleUndo}
+                  onRedo={handleRedo}
+                  canUndo={historyIndex > 0}
+                  canRedo={historyIndex >= 0 && historyIndex < history.length - 1}
+                  hasSceneDepth={!!depthField}
+                  depthGenerating={depthGenerating}
+                  depthError={depthError}
+                  onDepthSignpost={openDepthFrom}
+                  isAttached={(id) => attachedIds.has(id)}
+                  {...depthPosition}
+                  styleBasis={styleBasisOf(edit.transition.sizeBasis(edit.doc), transformedPreview, normalizedCrop, layoutPad)}
+                  {...elementEdits}
+                />
+              </div>
             ) : tool === "split" ? (
-              <SplitPanel
-                t={t}
-                aspectKey={splitTool.aspectKey}
-                customAspect={splitTool.custom}
-                onCommitAspect={splitTool.commitAspect}
-                count={splitTool.count}
-                isAutoCount={splitTool.isAutoCount}
-                onCommitCount={splitTool.commitCount}
-                rect={splitTool.rect}
-                previewSource={transformedPreview}
-                sourceDims={splitSourceDims}
-                onResetRegion={splitTool.resetRegion}
-                outputDir={resolveSplitOutputDir(saveBasePath, splitOutputDir, splitSubfolder)}
-                subfolder={splitSubfolder}
-                onSubfolderChange={setSplitSubfolder}
-                onChooseFolder={chooseSplitFolder}
-                onUseOriginalFolder={splitOutputDir ? forgetSplitDir : null}
-                folder={fileSaveFolder}
-                addToFolder={folderJoin.addToFolder}
-                onAddToFolderChange={folderJoin.setAddToFolder}
-                blockedReason={splitBlockedReason}
-                canExport={splitCanExport}
-                exporting={splitExport.exporting}
-                progress={splitExport.progress}
-                onExport={() => splitExportRef.current?.()}
-                onUndo={handleUndo}
-                canUndo={historyIndex > 0}
-                onRedo={handleRedo}
-                canRedo={historyIndex >= 0 && historyIndex < history.length - 1}
-              />
-            ) : tool === "lut" ? (
-              <Suspense fallback={null}>
-                <LutPanel
-                  tool={lutTool}
-                  lut={editorState.lut}
-                  base={lutTool.base}
+              <div data-editor-panel={panel}>
+                <SplitPanel
+                  t={t}
+                  aspectKey={splitTool.aspectKey}
+                  customAspect={splitTool.custom}
+                  onCommitAspect={splitTool.commitAspect}
+                  count={splitTool.count}
+                  isAutoCount={splitTool.isAutoCount}
+                  onCommitCount={splitTool.commitCount}
+                  rect={splitTool.rect}
+                  previewSource={transformedPreview}
+                  sourceDims={splitSourceDims}
+                  onResetRegion={splitTool.resetRegion}
+                  outputDir={resolveSplitOutputDir(saveBasePath, splitOutputDir, splitSubfolder)}
+                  subfolder={splitSubfolder}
+                  onSubfolderChange={setSplitSubfolder}
+                  onChooseFolder={chooseSplitFolder}
+                  onUseOriginalFolder={splitOutputDir ? forgetSplitDir : null}
+                  folder={fileSaveFolder}
+                  addToFolder={folderJoin.addToFolder}
+                  onAddToFolderChange={folderJoin.setAddToFolder}
+                  blockedReason={splitBlockedReason}
+                  canExport={splitCanExport}
+                  exporting={splitExport.exporting}
+                  progress={splitExport.progress}
+                  onExport={() => splitExportRef.current?.()}
                   onUndo={handleUndo}
                   canUndo={historyIndex > 0}
                   onRedo={handleRedo}
                   canRedo={historyIndex >= 0 && historyIndex < history.length - 1}
                 />
+              </div>
+            ) : tool === "lut" ? (
+              <Suspense fallback={null}>
+                {/* Inside the Suspense: there once the panel's chunk is. */}
+                <div data-editor-panel={panel}>
+                  <LutPanel
+                    tool={lutTool}
+                    lut={editorState.lut}
+                    base={lutTool.base}
+                    onUndo={handleUndo}
+                    canUndo={historyIndex > 0}
+                    onRedo={handleRedo}
+                    canRedo={historyIndex >= 0 && historyIndex < history.length - 1}
+                  />
+                </div>
               </Suspense>
             ) : tool === "sticker" ? (
-              <div className="flex max-h-[calc(100vh-10rem)] flex-col overflow-hidden">
+              <div className="flex max-h-[calc(100vh-10rem)] flex-col overflow-hidden" data-editor-panel={panel}>
                 <Suspense fallback={null}>
                   <StickerPanel
                     sourcePath={sourcePath}
@@ -1759,8 +2071,9 @@ export default function EditorOverlay({
                 </Suspense>
               </div>
             ) : null}
-            {/* Always mounted so data loads when editor opens, hidden when not active */}
-            <div className={tool === "ai" ? "flex max-h-[calc(100vh-10rem)] flex-col" : "hidden"}>
+            {/* Always mounted so data loads when editor opens, hidden when not active;
+                named the panel shown (data-editor-panel) only while active */}
+            <div className={tool === "ai" ? "flex max-h-[calc(100vh-10rem)] flex-col" : "hidden"} data-editor-panel={tool === "ai" ? panel : undefined}>
               <AiRepaintPanel
                 sourcePath={sourcePath}
                 inputPath={pixelPath}

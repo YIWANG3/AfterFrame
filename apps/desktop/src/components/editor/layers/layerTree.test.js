@@ -191,8 +191,8 @@ describe("layerTreeOf", () => {
     const h = opened();
     const [doc, layout] = laidOut(h);
     const rows = layerTreeOf(doc, layout);
-    expect(rowOf(rows, "photo").marks).toEqual({ lut: false, depth: true, z: null });
-    expect(rowOf(rows, "a").marks).toEqual({ lut: false, depth: false, z: photoOf(doc).children.find(({ id }) => id === "a").occlusion.z });
+    expect(rowOf(rows, "photo").marks).toEqual({ lut: false, depth: true, z: null, changed: false });
+    expect(rowOf(rows, "a").marks).toEqual({ lut: false, depth: false, changed: false, z: photoOf(doc).children.find(({ id }) => id === "a").occlusion.z });
     expect(rowOf(rows, "b").marks.z).toBe(null);
     expect(rowOf(layerTreeOf(doc, layout, { depth: false }), "photo").marks.depth).toBe(false);
 

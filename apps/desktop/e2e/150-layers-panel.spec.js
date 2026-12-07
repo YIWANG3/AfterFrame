@@ -6,15 +6,16 @@
 // the user put there is drawn over the template's lines; a row dragged turns each round.
 // Then the panel: its rows; hiding, locking, naming, ordering, deleting, copying and
 // pasting a row, and which of those is something to overwrite; the outlines on the stage;
-// Escape; beside the stage in CI's window, collapsed and remembered, the wheel, ⌘ click,
-// the keys and where their focus goes.
+// which tool a row picked leaves open (U2's question 1: Properties where the tool can't
+// edit it); Escape; beside the stage in CI's window, collapsed and remembered, the wheel,
+// ⌘ click, the keys and where their focus goes.
 
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, atCiWindow, closeApp, openEditorOn, closeEditor, expectSoundDocument, lacks } = require("./helpers/app");
+const { launchApp, atCiWindow, closeApp, openEditorOn, closeEditor, expectSoundDocument, lacks, panelOf } = require("./helpers/app");
 const { stageBox } = require("./helpers/stage");
 
 // libvips keeps the files it read open; Windows can't replace an open file.
@@ -169,7 +170,7 @@ async function save() {
     }
     return out;
   };
-  return { at, inBox, width: info.width, height: info.height };
+  return { at, inBox, width: info.width, height: info.height, data };
 }
 
 // Which of the colours a pixel is, or what it is.
@@ -421,6 +422,9 @@ test("Tab comes into the tree on the selected row; the arrows go through it with
   await window().keyboard.press("ArrowUp");
   await expect.poll(focusedRow).toBe("photo");
   await expect.poll(selected).toEqual(["photo"]);
+  // The Text tool can't edit the photo: Properties opens for it, the keys still in the tree.
+  await expect.poll(async () => (await state()).tool).toBe("inspect");
+  expect(await focusedRow()).toBe("photo");
   await window().keyboard.press("ArrowUp");
   await expect.poll(focusedRow).toBe(instanceId);
   await window().keyboard.press("ArrowRight");
@@ -529,15 +533,27 @@ test("hidden by its eye or ⇧⌘H: not drawn, nor saved, a step each, undone; w
   expect(s.attachedLayers).toHaveLength(4);
   expect(await nodeNow("red-square")).toEqual(hidden);
 
-  // A text selected and hidden: no inspector of it, and what is typed changes nothing.
+  // A text selected and hidden: its inspector stays (8.11). What is put in it is one step
+  // of the text, which is hidden still: not drawn, nor saved. ⇧⌘H on its row shows it
+  // again, and it says it.
   await rowOf(text).click();
   await expect(content()).toHaveCount(1);
   await step(() => press("ControlOrMeta+Shift+KeyH"));
-  await expect(content()).toHaveCount(0);
-  await noStep(() => window().keyboard.type("xyz"));
-  await step(() => press("ControlOrMeta+Shift+KeyH"));
   await expect(content()).toHaveCount(1);
+  const unwritten = await save();
+  const words = content().locator("textarea");
+  await step(() => words.fill("Hidden words"));
+  await noStep(async () => {});
+  await expect(words).toHaveValue("Hidden words");
+  expect((await nodeNow(text)).visible).toBe(false);
+  await expect(wrapperOf(text)).toHaveCount(0);
+  expect((await save()).data.equals(unwritten.data), "the hidden text not saved").toBe(true);
+  await rowOf(text).click();
+  await step(() => press("ControlOrMeta+Shift+KeyH"));
   expect((await nodeNow(text)).visible).toBe(true);
+  await expect(wrapperOf(text)).toHaveCount(1);
+  expect((await rendered()).layers.find(({ id }) => id === text).text).toBe("Hidden words");
+  await expect(content()).toHaveCount(1);
 
   // A template's element: hidden by its instance's say, its row dimmed, not drawn.
   await step(() => call("applyFramePreset", "bar-id"));
@@ -598,7 +614,9 @@ test("named or locked, nothing is there to overwrite the photo with; hidden, the
 });
 
 // 8.4: the photo and the artboard have no layer of their own on the stage; selected, their
-// row outlines them in Text and Frame. A row the pointer is over outlines its layer.
+// row outlines them in Text, Frame and Properties. A row the pointer is over outlines its
+// layer. Selected from outside the panel here: in Text a click on their row opens
+// Properties (U2's question 1), where they are outlined as well.
 test("a row selected outlines the photo or the artboard on the stage in Text; one the pointer is over, its layer", async () => {
   await open();
   await step(() => call("setTestLayers", [square("red-square", "red", { x: 0.3 }), square("blue-square", "blue", { x: 0.7 })]));
@@ -611,14 +629,17 @@ test("a row selected outlines the photo or the artboard on the stage in Text; on
   const near = (box, rect) => [box.x - (at.x + rect.x), box.y - (at.y + rect.y), box.width - rect.width, box.height - rect.height]
     .every((d) => Math.abs(d) <= 2);
 
-  await rowOf("photo").click();
+  await call("selectLayers", ["photo"]);
+  await expect(rowOf("photo")).toHaveAttribute("aria-selected", "true");
   await expect(stageOutline("photo")).toHaveCount(1);
   await expect(stageOutline()).toHaveCount(1);
-  const { outputContentRect, outputRect } = await rendered();
+  const { outputContentRect, outputRect, tool } = await rendered();
+  expect(tool).toBe("text");
   expect(outputRect.height - outputContentRect.height, "the bar").toBeGreaterThan(10);
   expect(near(await stageOutline("photo").boundingBox(), outputContentRect), "round the photo").toBe(true);
 
-  await rowOf("artboard").click();
+  await call("selectLayers", ["artboard"]);
+  await expect(rowOf("artboard")).toHaveAttribute("aria-selected", "true");
   await expect(stageOutline("artboard")).toHaveCount(1);
   await expect(stageOutline()).toHaveCount(1);
   expect(near(await stageOutline("artboard").boundingBox(), (await rendered()).outputRect), "round the artboard").toBe(true);
@@ -633,12 +654,23 @@ test("a row selected outlines the photo or the artboard on the stage in Text; on
   // The pointer over a row: its layer outlined, faintly; away from it, not.
   const hoverOutlined = (id) => wrapperOf(id).evaluate((wrapper) => [wrapper, ...wrapper.querySelectorAll("*")]
     .some((el) => getComputedStyle(el).outlineStyle === "solid" && getComputedStyle(el).outlineColor === "rgba(210, 160, 90, 0.5)"));
-  expect(await hoverOutlined("blue-square")).toBe(false);
+  // Nothing has moved the pointer since the test before: off the rows first.
+  await window().getByTestId("layers-panel").locator("h2").hover();
+  await expect.poll(() => hoverOutlined("blue-square")).toBe(false);
   await rowOf("blue-square").hover();
   await expect.poll(() => hoverOutlined("blue-square")).toBe(true);
   expect(await hoverOutlined("red-square")).toBe(false);
   await window().getByTestId("layers-panel").locator("h2").hover();
   await expect.poll(() => hoverOutlined("blue-square")).toBe(false);
+
+  // The photo's row clicked in Text: Properties, the photo's panel, and the photo outlined.
+  await rowOf("photo").click();
+  await expect(rowOf("photo")).toHaveAttribute("aria-selected", "true");
+  await expect.poll(async () => (await state()).tool).toBe("inspect");
+  await expect.poll(() => panelOf(window())).toBe("image");
+  await expect(stageOutline("photo")).toHaveCount(1);
+  await expect(stageOutline()).toHaveCount(1);
+  expect(near(await stageOutline("photo").boundingBox(), (await rendered()).outputContentRect), "round the photo").toBe(true);
 });
 
 test("the camera's template hidden: saved without its camera, as its row says; shown, with it again", async () => {
@@ -812,9 +844,11 @@ test("Delete, and Delete in a row's menu, take away a text, a sticker, an elemen
   await expect(menu()).toHaveCount(0);
   expect(s.attachedLayers).toEqual([]);
 
+  // Clicked in Text, their rows open Properties (U2's question 1), where Delete is nothing too.
   for (const id of ["photo", "artboard"]) {
     await rowOf(id).click();
     await expect.poll(selected).toEqual([id]);
+    await expect.poll(async () => (await state()).tool).toBe("inspect");
     expect((await noStep(() => press("Delete"))).selectedIds, `${id} stays selected`).toEqual([id]);
   }
 
@@ -941,7 +975,7 @@ test("copied and pasted by kind; a copy goes where what it is a copy of was, wha
   expect(colourOf(file.at(0.32, 0.32)), "the copy's picture").toBe("red");
 });
 
-test("across tools what is selected stays; a row clicked in the crop tool is selected and the tool stays, and ⇧⌘H hides it", async () => {
+test("across tools what is selected stays; a row clicked in the crop tool is selected and the tool stays, and ⇧⌘H hides it; in the LUT tool a sticker's row opens Properties", async () => {
   await open();
   await step(() => call("setTestLayers", [square("sq", "red")]));
   await rowOf("sq").click();
@@ -961,12 +995,17 @@ test("across tools what is selected stays; a row clicked in the crop tool is sel
   await rowOf("artboard").click();
   await expect.poll(selected).toEqual(["artboard"]);
   expect((await state()).tool).toBe("crop");
+  // U1 kept the LUT tool open here; U2 (question 1) opens Properties for what the LUT tool
+  // can't edit, with the sticker's inspector, hidden as it is.
   if (!lacks("lut")) {
     await call("setTool", "lut");
     await expect.poll(async () => (await state()).tool).toBe("lut");
     await rowOf("sq").click();
     await expect.poll(selected).toEqual(["sq"]);
-    expect((await state()).tool).toBe("lut");
+    await expect.poll(async () => (await state()).tool).toBe("inspect");
+    expect(await panelOf(window())).toBe("layer");
+    await expect(window().locator('[data-editor-panel="layer"] [data-layer-inspector="sq"]')).toBeVisible();
+    expect((await nodeNow("sq")).visible).toBe(false);
   }
 });
 

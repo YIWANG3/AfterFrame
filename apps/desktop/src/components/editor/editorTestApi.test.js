@@ -239,6 +239,78 @@ describe("the crop", () => {
   });
 });
 
+describe("a tool opened as the rail opens it", () => {
+  // The editor in the crop tool, on a page that shows a tool's panel a task after the
+  // tool is switched to (selectTool, as the rail's click does), or never. Properties' panel
+  // is the photo's with the photo selected, the artboard's with anything else (panelOf).
+  function editor({ capabilities = {}, shows = true } = {}) {
+    vi.stubGlobal("window", { mediaWorkspace: { capabilities } });
+    let onPage = "crop";
+    vi.stubGlobal("document", { querySelector: (selector) => (selector === `[data-editor-panel="${onPage}"]` ? {} : null) });
+    const edit = openBoard();
+    const handles = {
+      lutTool: { testApi: {} }, stickerTool: { testApi: {} }, tool: "crop", panel: "crop", switched: [], selected: [],
+      editorStateRef: ref(BASE_STATE), cropViewRef: ref({ zoom: 1 }), baseSnapshotRef: ref(), viewportSize: { width: 0, height: 0 },
+      layers: [], displayLayers: [], selectedIds: [], historyIndexRef: ref(0), historyRef: ref([{}]), layersPanel: {},
+      editRef: ref({ doc: edit.doc }),
+    };
+    const panelOf = (key) => (key !== "inspect" ? key : handles.selectedIds.includes(photoOf(edit.doc).id) ? "image" : "artboard");
+    handles.selectLayers = (ids) => {
+      handles.selected.push(ids);
+      handles.selectedIds = ids;
+    };
+    handles.selectTool = (key) => {
+      handles.switched.push(key);
+      Object.assign(handles, { tool: key, panel: panelOf(key) });
+      if (shows) setTimeout(() => { onPage = handles.panel; }, 0);
+    };
+    return { api: buildEditorTestApi(handles, () => handles), handles, doc: edit.doc };
+  }
+
+  it("is opened by its key, the way the rail switches, and is there once its panel is on the page", async () => {
+    const { api, handles } = editor();
+    expect(api.getState().panel).toBe("crop");
+    await expect(api.openTool("text")).resolves.toEqual({ tool: "text", panel: "text" });
+    expect(handles.switched).toEqual(["text"]);
+    expect(api.getState()).toMatchObject({ tool: "text", panel: "text" });
+  });
+
+  it("is not opened by its label, nor by a key no tool has", async () => {
+    const { api, handles } = editor();
+    for (const key of ["Text", "tool-text", "properties", undefined]) {
+      await expect(api.openTool(key)).rejects.toThrow(/openTool: there is no tool .*inspect, crop, lut, split, text, frame, sticker, ai, image, artboard/);
+    }
+    expect(handles.switched).toEqual([]);
+  });
+
+  it("opens Properties on the photo's and the artboard's panels, selecting that first", async () => {
+    const { api, handles, doc } = editor();
+    await expect(api.openTool("image")).resolves.toEqual({ tool: "inspect", panel: "image" });
+    await expect(api.openTool("artboard")).resolves.toEqual({ tool: "inspect", panel: "artboard" });
+    await expect(api.openTool("inspect")).resolves.toEqual({ tool: "inspect", panel: "artboard" });
+    expect(handles.selected).toEqual([[photoOf(doc).id], [boardOf(doc).id]]);
+    expect(handles.switched).toEqual(["inspect", "inspect", "inspect"]);
+  });
+
+  it("is not opened when this version lacks it, as the rail hides or locks it", async () => {
+    const { api, handles } = editor({ capabilities: { lut: false, aiRepaint: false } });
+    await expect(api.openTool("lut")).rejects.toThrow("openTool: this version has no lut tool (it needs lut)");
+    await expect(api.openTool("ai")).rejects.toThrow("openTool: this version has no ai tool (it needs aiRepaint)");
+    expect(handles.switched).toEqual([]);
+    await expect(api.openTool("sticker")).resolves.toEqual({ tool: "sticker", panel: "sticker" });
+  });
+
+  it("says which tool and which panel there were when its panel does not come", async () => {
+    const { api } = editor({ shows: false });
+    const now = vi.spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValue(6000);
+    try {
+      await expect(api.openTool("frame")).rejects.toThrow("openTool: the frame tool's panel was not there after 5000 ms (the tool is frame, its panel frame)");
+    } finally {
+      now.mockRestore();
+    }
+  });
+});
+
 describe("the edit", () => {
   const FRAME_ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
   const FULL = { width: 6048, height: 4024 };
@@ -280,6 +352,27 @@ describe("the edit", () => {
     expect(rows.slice(-2).map(({ label }) => label)).toEqual(["<layers.photo>", "a"]);
     rows.length = 0;
     expect(api.getLayerTree()).toHaveLength(elements.length + 4);
+  });
+
+  it("is laid out as the layout has it: the artboard, its margins and bands, the photo, and every node's bounds", () => {
+    let view = { zoom: 1 };
+    const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => FRAME_ENV });
+    edits.setPhoto({ s1: { w: FULL.width, h: FULL.height }, source: { assetId: 7, path: "/a.jpg" } });
+    edits.setBaseline(BASE_STATE);
+    edits.record(BASE_STATE);
+    edits.applyTemplate(componentFromBuiltin({ id: "bar-id" }), { exif: EXIF["Canon R5"] });
+    const layoutRef = { get current() { return edits.layoutOf(edits.live.doc); } };
+    const api = buildEditorTestApi({ lutTool: { testApi: {} }, stickerTool: { testApi: {} }, layoutRef });
+    const layout = layoutRef.current;
+    const got = api.getLayout();
+    expect(got).toMatchObject({ size: layout.size, pad: layout.pad, bands: layout.bands, photo: layout.photo.box });
+    expect(got.bands.bottom).toBeGreaterThan(0);
+    const elements = layout.resolved.frame.map(({ id }) => id);
+    expect(elements.length).toBeGreaterThan(1);
+    for (const id of ["photo", "frame", ...elements]) expect(Object.keys(got.boxes[id] ?? {}), id).toEqual(["x", "y", "w", "h"]);
+    expect(got.boxes.photo).toEqual(expect.objectContaining({ x: expect.closeTo(layout.photo.box.x, 9), w: expect.closeTo(layout.photo.box.w, 9) }));
+    got.size.w = 0;
+    expect(api.getLayout().size).toEqual(layout.size);
   });
 
   it("is the document as it is now, a copy of it", () => {
@@ -594,5 +687,15 @@ describe("what the specs read and write of the layers", () => {
     }
     // A deleted element is none of them.
     expect(said(setHidden(edit.doc, "lens", true)).map(([id]) => id)).toEqual(["frame/model", "frame/logo", "mine"]);
+  });
+});
+
+describe("the thumbnails made", () => {
+  it("are the Frame tool's sets and the photo's row's pictures drawn so far, none before either is there", () => {
+    const tools = { lutTool: { testApi: {} }, stickerTool: { testApi: {} } };
+    const made = buildEditorTestApi({ ...tools, frameToolRef: ref({ thumbsMade: () => 2 }), layerThumbsMadeRef: ref(3) });
+    expect([made.getFrameThumbsMade(), made.getLayerThumbsMade()]).toEqual([2, 3]);
+    const none = buildEditorTestApi({ ...tools, frameToolRef: ref() });
+    expect([none.getFrameThumbsMade(), none.getLayerThumbsMade()]).toEqual([0, 0]);
   });
 });

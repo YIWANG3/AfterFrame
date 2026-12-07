@@ -151,13 +151,20 @@ const CHIP_VARIANTS = {
   },
 };
 
-export function Chip({ on, onClick, variant = "pill", children }) {
+// One that can't be chosen is dimmed and does not light up under the pointer, but still
+// takes it: its `title` says why.
+const dimmed = (off) => [...off.split(" ").filter((name) => !name.startsWith("hover:")), "cursor-default opacity-40"].join(" ");
+
+export function Chip({ on, onClick, variant = "pill", disabled = false, title, children, ...rest }) {
   const v = CHIP_VARIANTS[variant];
   return (
     <button
       type="button"
       onClick={onClick}
-      className={[v.base, on ? v.on : v.off].join(" ")}
+      disabled={disabled}
+      title={title}
+      className={[v.base, on ? v.on : disabled ? dimmed(v.off) : v.off].join(" ")}
+      {...rest}
     >
       {children}
     </button>

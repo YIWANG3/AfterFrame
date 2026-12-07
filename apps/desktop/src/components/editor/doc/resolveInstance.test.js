@@ -19,12 +19,12 @@ const CANON = EXIF["Canon R5"];
 const NOTHING = EXIF.none;
 
 /** A 3:2 photo in a template, with what the user changed of it. */
-function framed(component, { overrides = {}, pad, geometry, exif = CANON } = {}) {
+function framed(component, { overrides = {}, pad, geometry, exif = CANON, instance } = {}) {
   const cid = componentId(component.def);
   const doc = photoDoc({
     s1: S1,
     photo: { geometry },
-    artboard: { children: [createInstance({ id: "frame", component: cid, slots: { photo: PHOTO_ID }, overrides })] },
+    artboard: { children: [createInstance({ id: "frame", component: cid, slots: { photo: PHOTO_ID }, overrides, ...instance })] },
     size: { pad: pad ?? component.def.canvas.pad },
     components: { [cid]: component },
   });
@@ -80,6 +80,29 @@ describe("a template's text the user emptied", () => {
     const { model, exif } = Object.fromEntries(textsOf(framed(builtin("text-margin"))));
     expect(new Set(wordsAsked({}))).toEqual(new Set([model, exif]));
     expect(new Set(wordsAsked({ model: { text: "" } }))).toEqual(new Set([exif]));
+  });
+});
+
+// Made a node of the user's own (frameCommands.detachElement): the template draws it no more,
+// and the others are where they were, as with one deleted.
+describe("a template's elements that were detached", () => {
+  it.each([["a built-in one", builtin("bar-full"), ["model", "exif"]], ["one of the user's", componentFromUserTemplate(savedTemplate()), ["l1", "l4"]]])(
+    "are not drawn, and the others are as they were: %s", (_what, component, keys) => {
+      const all = framed(component);
+      for (const instance of [{ detached: keys }, { hidden: keys.slice(0, 1), detached: keys.slice(1) }]) {
+        const { doc, nodes, layout } = framed(component, { instance });
+        expect(validateDoc(doc)).toEqual([]);
+        expect([...nodes.keys()]).toEqual([...all.nodes.keys()].filter((key) => !keys.includes(key)));
+        for (const [key, node] of nodes) {
+          expect(node, key).toEqual(all.nodes.get(key));
+          expect(layout.boxes[node.id], key).toEqual(all.layout.boxes[node.id]);
+        }
+      }
+    },
+  );
+
+  it("are nothing where the template has no such element", () => {
+    expect(framed(builtin("bar-full"), { instance: { detached: ["never"] } }).nodes).toEqual(framed(builtin("bar-full")).nodes);
   });
 });
 

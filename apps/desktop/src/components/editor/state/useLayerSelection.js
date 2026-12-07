@@ -36,13 +36,14 @@ export function useLayerSelection({ doc, layout }) {
 export const togglesSelection = (event) => !!(event.shiftKey || event.metaKey || event.ctrlKey);
 
 /** Whether a selected id can stay: it is a row of the document (layerTree.selectableIds),
- *  or an element of a template whose instance has nothing laid out yet and that was not
- *  deleted. */
+ *  or an element of a template whose instance has nothing laid out yet and that was neither
+ *  deleted nor detached. */
 export function keepable(doc, layout) {
   const there = selectableIds(doc, layout);
   const waiting = boardOf(doc).children.filter((node) => node.type === "instance" && !layout.resolved?.[node.id]?.length);
+  const isGone = (node, key) => node.hidden.includes(key) || (node.detached ?? []).includes(key);
   const waits = (id) => waiting.some((node) => id.startsWith(`${node.id}/`)
-    && !node.hidden.includes(id.slice(node.id.length + 1)) && kindOf(doc, id) === "element");
+    && !isGone(node, id.slice(node.id.length + 1)) && kindOf(doc, id) === "element");
   return (id) => there.has(id) || waits(id);
 }
 

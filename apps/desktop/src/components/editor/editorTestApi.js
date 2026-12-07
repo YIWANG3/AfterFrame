@@ -9,6 +9,7 @@
 // handles bag is therefore read fresh on every call, never captured.
 
 import { useEffect, useRef } from "react";
+import api from "../../api";
 import { nextTask } from "../../utils/nextTask";
 import { stickerSrc } from "../../utils/format";
 import { affine, d4Dims, d4FromLegacy, makeFrames } from "../../../shared/editGeometry.mjs";
@@ -20,6 +21,7 @@ import { componentFromBuiltin, componentFromUserTemplate } from "./doc/component
 import { applyTemplate, componentOf, frameOf, placedOf } from "./doc/frameCommands";
 import { FRAME_ID, fillFromLegacy, legacyFromDoc } from "./doc/legacy";
 import { photoDoc } from "./doc/photoDoc";
+import { EDITOR_TOOLS } from "./editorTools";
 import { isUserTemplate } from "./frameUserTemplates";
 import { getSourceDimensions } from "./render/canvasHelpers";
 import { previewContentRect } from "./render/renderContent";
@@ -265,6 +267,42 @@ async function until(latest, isThere, caller, timeoutMs = 5000) {
   }
 }
 
+// Properties on a panel of its own, as a click on that row of the layers panel and on the
+// rail's Properties open it: what is selected for it, by the document.
+const PANEL_INTENTS = {
+  image: (doc) => photoOf(doc).id,
+  artboard: (doc) => boardOf(doc).id,
+};
+
+// A tool opened as the rail opens it (`key`: editorTools.js's, which is not its label),
+// once the panel it shows is on the page: { tool, panel }. One this version lacks (the
+// rail hides or locks it, ToolRail.jsx) is not opened: no user gets to it. `image` and
+// `artboard` are Properties with the photo, the artboard selected (PANEL_INTENTS).
+async function openTool(h, latest, key, timeoutMs = 5000) {
+  const intent = PANEL_INTENTS[key];
+  const toolKey = intent ? "inspect" : key;
+  const row = EDITOR_TOOLS.find((tool) => tool.key === toolKey);
+  if (!row) {
+    const keys = [...EDITOR_TOOLS.map((tool) => tool.key), ...Object.keys(PANEL_INTENTS)];
+    throw new Error(`openTool: there is no tool ${JSON.stringify(key)}: a tool is opened by its key (${keys.join(", ")}), not its label`);
+  }
+  if (row.cap && !api.can(row.cap)) throw new Error(`openTool: this version has no ${key} tool (it needs ${row.cap})`);
+  if (intent) h.selectLayers([intent(h.editRef.current.doc)]);
+  h.selectTool(toolKey);
+  const shown = (now) => now.tool === toolKey && (!intent || now.panel === key)
+    && !!document.querySelector(`[data-editor-panel="${now.panel}"]`);
+  const deadline = performance.now() + timeoutMs;
+  while (!shown(latest())) {
+    if (performance.now() > deadline) {
+      const { tool, panel } = latest();
+      throw new Error(`openTool: the ${key} tool's panel was not there after ${timeoutMs} ms (the tool is ${tool}, its panel ${panel})`);
+    }
+    await nextTask();
+  }
+  const { tool, panel } = latest();
+  return { tool, panel };
+}
+
 // `latest()` is the handles bag of the latest render, for a method that
 // awaits: its own `h` is the one of the render it was called in. `given`: what getState
 // gave last, kept over renders ({ itemKey, ids }).
@@ -349,7 +387,12 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     },
     getLayerCount: () => h.layers.length,
     getTool: () => h.tool,
+    // The tool, and nothing else a click on the rail does (EditorOverlay's selectTool).
     setTool: (t) => h.setTool(t),
+    // The tool `key` (editorTools.js), as a click on the rail opens it, once its panel is
+    // there: { tool, panel }; "image", "artboard": Properties with the photo, the artboard
+    // selected. A key that is no tool's, a label, and a tool this version lacks throw.
+    openTool: (key) => openTool(h, latest, key),
     // Characterization backdoor for the refactor safety-net (Phase 0).
     getState: () => {
       const s = h.editorStateRef.current;
@@ -360,6 +403,10 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
       const roleOf = doc ? rolesIn(doc) : () => ({ fromPreset: false, presetId: null, presetKey: null });
       return {
         tool: h.tool,
+        // What the right card shows (its data-editor-panel): the tool's own panel; in
+        // Properties the one of what is selected ("artboard", "image", "instance", "layer",
+        // "multi").
+        panel: h.panel,
         aspectKey: s.aspectKey,
         quarterTurns: s.quarterTurns,
         freeAngle: s.freeAngle,
@@ -501,6 +548,9 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // How many sets of the Frame panel's thumbnails were made: one more each time they
     // are all made again and shown in the panel (useFrameTool).
     getFrameThumbsMade: () => h.frameToolRef.current?.thumbsMade?.() ?? 0,
+    // How many pictures the photo's row in the layers panel was drawn with (PhotoThumb):
+    // one more each time the photo as it is seen changed and settled, the panel open.
+    getLayerThumbsMade: () => h.layerThumbsMadeRef?.current ?? 0,
     applyFramePreset: (templateId) => {
       const tpl = h.frameToolRef.current?.templates?.find((x) => x.id === templateId);
       return tpl ? h.applyFramePreset(tpl) : undefined;
@@ -619,6 +669,17 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
         key: h.roi?.key ?? null,
         box: h.roi?.box ?? null,
         scale: h.roi?.scale ?? null,
+      };
+    },
+    // The artboard as it is laid out (doc/layout.js), in R: its size, its margins and of them
+    // the template's bands, the photo's box, and each node's bounds by id ({ x, y, w, h }
+    // around the corners of its box), a template's elements by theirs.
+    getLayout: () => {
+      const layout = h.layoutRef.current;
+      return {
+        size: { ...layout.size }, pad: { ...layout.pad }, bands: { ...layout.bands },
+        photo: layout.photo ? { ...layout.photo.box } : null,
+        boxes: Object.fromEntries(Object.entries(layout.boxes).map(([id, { quad }]) => [id, affine.bbox(quad)])),
       };
     },
     // The artboard, as it is drawn (ArtboardCanvas): { key, tier, lutId, width,

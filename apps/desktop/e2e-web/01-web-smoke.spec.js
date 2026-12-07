@@ -96,8 +96,15 @@ test("editor opens, applies a text preset, saves as a browser download", async (
   await expect(page.getByRole("button", { name: /Sticker · This feature/ })).toBeVisible();
   await expect(page.getByTestId("tool-ai-repaint")).toBeVisible();
   await page.getByTestId("tool-text").click();
-  // Scene depth is a desktop-only hint block.
-  await expect(page.getByText("Scene Depth", { exact: false })).toBeVisible();
+  // Scene depth is the photo's, in its panel in Properties, where it is a desktop-only
+  // hint block; the Text tool's row to it says it is not to be had here.
+  const signpost = page.getByTestId("text-depth-signpost");
+  await expect(signpost).toContainText("Scene Depth");
+  await expect(signpost).toContainText("Unavailable");
+  await signpost.click();
+  await expect(page.locator("[data-editor-panel='image']")).toBeVisible();
+  await expect(page.locator('[data-editor-section="Scene Depth"]')).toContainText("This feature is available in the AfterFrame desktop app");
+  await page.getByTestId("tool-text").click();
   await page.getByRole("button", { name: /Dune/ }).click();
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Save", exact: true }).click();

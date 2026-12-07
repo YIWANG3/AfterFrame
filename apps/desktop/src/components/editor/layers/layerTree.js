@@ -13,7 +13,8 @@
 //   name: the node's own, null without one; label: what the row says; auto: what it
 //     says without a name of its own (what a name cleared goes back to)
 //   marks: { lut, depth } of the photo, { z } of what is attached to it and goes behind
-//     its subject (null where it does not)
+//     its subject (null where it does not), { changed } of a template's element the user
+//     changed and of its instance where one is changed or deleted (doc/overrides.js)
 //   lockedBy: of an element, its instance's id where that is locked, and the element with
 //     it (lockedIds); else null
 
@@ -21,9 +22,11 @@ import { walkNodes } from "../../../../shared/editDocument.mjs";
 import { boardOf } from "../doc/commands";
 import { componentOf } from "../doc/frameCommands";
 import { lutToLegacy } from "../doc/legacy";
+import { changesOf, isChanged } from "../doc/overrides";
+import { elementKeys } from "../doc/resolveInstance";
 import { artboardLabel, englishLabels, instanceLabel, isLogo, nodeLabel, photoLabel, templateName } from "./layerLabels";
 
-const NO_MARKS = Object.freeze({ lut: false, depth: false, z: null });
+const NO_MARKS = Object.freeze({ lut: false, depth: false, z: null, changed: false });
 const NONE = Object.freeze(new Set());
 
 // What a node shows, for its row's icon. An element's has no source: a picture in a
@@ -75,11 +78,14 @@ export function layerTreeOf(doc, layout, { expanded = NONE, t = englishLabels, d
     } else if (node.type === "instance") {
       const parts = layout?.resolved?.[node.id] ?? [];
       const open = expanded.has(node.id);
-      const template = templateName(componentOf(doc, node), t);
+      const component = componentOf(doc, node);
+      const template = templateName(component, t);
       const camera = layout?.mockups?.[node.id]?.spec?.id ?? null;
+      const { changed, deleted } = changesOf(node, elementKeys(component));
       row({
         ...own, label: instanceLabel(node, { template, camera }, t), auto: instanceLabel(unnamed(node), { template, camera }, t),
         draggable: true, hasChildren: parts.length > 0, expanded: open,
+        marks: changed.length || deleted.length ? { ...NO_MARKS, changed: true } : NO_MARKS,
       });
       if (!open) continue;
       // In the template's order: they are not to be put in another.
@@ -88,6 +94,7 @@ export function layerTreeOf(doc, layout, { expanded = NONE, t = englishLabels, d
           id: part.id, kind: "element", type: part.type, icon: iconOf({ type: part.type }), parentId: node.id, depth: 2, name: null,
           label: nodeLabel({ ...part, name: null }, t, layout.texts?.[part.id] ?? part.text),
           visible: part.visible !== false, locked: part.locked === true, lockedBy: node.locked === true ? node.id : null,
+          marks: isChanged(node, part.element) ? { ...NO_MARKS, changed: true } : NO_MARKS,
         });
       }
     } else {

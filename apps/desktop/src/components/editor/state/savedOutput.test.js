@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { geometryFromLegacy } from "../../../../shared/editGeometry.mjs";
+import { setExportScale } from "../doc/artboardCommands";
 import { setHidden } from "../doc/frameCommands";
+import { savedScaleOf } from "../render/renderPlan";
 import { framed, openBoard, ownText } from "../doc/testing/boardEdit";
 import { EXIF, envOf, logoOfNeed, stubbedDocument } from "../doc/testing/todaysFrame";
 import { createTransition } from "../doc/transition";
@@ -138,6 +141,53 @@ describe("what a save of a document puts in the file", () => {
     const margins = outputOfDoc(edit);
     expect(sameOutput(outputOfDoc(edit.add(ownText({ y: 3 }))), margins)).toBe(true);
     expect(sameOutput(outputOfDoc(edit.change("mine", { y: 1.3 })), margins)).toBe(false);
+  });
+
+  // U2: the size it is saved at, as it is saved (renderPlan.savedScaleOf), which EditorOverlay
+  // gives savedEdit: Overwrite tells a change of size alone.
+  const scaledOutputOf = (edit) => {
+    const { doc } = edit;
+    const transition = createTransition({ s1, blobs: edit.blobs, env: () => env });
+    const layout = transition.layoutOf(doc);
+    const exportScale = savedScaleOf(doc, layout, s1);
+    return outputOf(savedEdit({ state: transition.state(doc), layers: transition.layers(doc), depthFeather: 0.3, layout, exportScale }));
+  };
+  const LONG = (px) => ({ mode: "long-edge", px });
+
+  it("is another at a size of its own, and the photo's own past the photo's size", () => {
+    const edit = openBoard();
+    expect(sameOutput(scaledOutputOf(edit), UNEDITED)).toBe(true);
+    edit.run((doc) => setExportScale(doc, LONG(2048)));
+    expect(scaledOutputOf(edit).scale).toEqual(LONG(2048));
+    expect(sameOutput(scaledOutputOf(edit), UNEDITED)).toBe(false);
+    edit.run((doc) => setExportScale(doc, LONG(4096)));
+    expect(sameOutput(scaledOutputOf(edit), UNEDITED)).toBe(false);
+    for (const px of [6000, 8192]) {
+      edit.run((doc) => setExportScale(doc, LONG(px)));
+      expect(sameOutput(scaledOutputOf(edit), UNEDITED)).toBe(true);
+    }
+    edit.run((doc) => setExportScale(doc, { mode: "native" }));
+    expect(sameOutput(scaledOutputOf(edit), UNEDITED)).toBe(true);
+  });
+
+  it("is the photo's own but for the crop at a long edge of 2048 cropped below 2048", () => {
+    const crop = geometryFromLegacy({ normalizedCrop: { x: 0.1, y: 0.2, width: 0.3, height: 0.5 } }); // 1800 × 2000
+    const scaled = openBoard();
+    scaled.run((doc) => setExportScale(doc, LONG(2048)));
+    expect(sameOutput(scaledOutputOf(scaled), UNEDITED)).toBe(false);
+    scaled.geometry(crop);
+    const cropped = openBoard().geometry(crop);
+    expect(sameOutput(scaledOutputOf(scaled), scaledOutputOf(cropped))).toBe(true);
+    expect(sameOutput({ ...scaledOutputOf(scaled), crop: UNEDITED.crop }, UNEDITED)).toBe(true);
+    expect(sameOutput(scaledOutputOf(scaled), UNEDITED)).toBe(false);
+  });
+
+  it("is another at a size of its own given as savedEdit's, whatever is stored", () => {
+    expect(sameOutput(outputOf({ ...opened, exportScale: LONG(2048) }), UNEDITED)).toBe(false);
+    expect(sameOutput(outputOf({ ...opened, exportScale: { mode: "width", px: 1000 } }), UNEDITED)).toBe(false);
+    for (const exportScale of [null, { mode: "native" }, { mode: "factor", k: 1 }]) {
+      expect(sameOutput(outputOf({ ...opened, exportScale }), UNEDITED)).toBe(true);
+    }
   });
 
   it("is another when the camera's logo is another, which the document is not", () => {

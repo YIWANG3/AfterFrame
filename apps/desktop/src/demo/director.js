@@ -594,13 +594,20 @@ const sliderOf = (label) => () => {
   return null;
 };
 
+// The title on the canvas, the one layer there is before the frame (its wrapper is as
+// large as the photo).
+const titleOnCanvas = () => document.querySelector("[data-editor-layer-wrapper] > div");
+
+// The depth is the photo's, made in its panel; where the title is in it, the title's.
 const behindSubject = {
   title: t("放到主体后面", "Behind the subject"),
   async run() {
+    await click(byTestId("text-depth-signpost"));
     await click(byText("button", i18n.t("editor:text.depth.generate")));
     await waitFor(byText("button", i18n.t("editor:text.depth.ready")));
     await sleep(700);
-    await slide(sliderOf(i18n.t("editor:text.position")), 1);
+    await click(titleOnCanvas);
+    await slide(sliderOf(i18n.t("editor:text.depthPosition")), 1);
     await sleep(2200);
   },
 };
@@ -791,7 +798,7 @@ const LENGTHS = {
   tags: [10900, 11260],
   "find-by-list": [12360, 14280],
   collage: [19080, 19080],
-  tools: [23162, 23162],
+  tools: [25642, 25642],
   ai: [11320, 11320],
   people: [19740, 21540],
   handwriting: [13990, 15250],

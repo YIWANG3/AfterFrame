@@ -82,7 +82,12 @@ function halfOf(event) {
  *   shown: open, or collapsed to its button
  *   doc, layout: the edit's; selectedIds, onSelectionChange(next | (prev) => next): the
  *     editor's one selection (useLayerSelection)
+ *   onPick(next | (prev) => next): what the user picks here (a row clicked, ⇧ or ⌘ clicked,
+ *     its menu opened, the arrows in the tree), which the right card follows
+ *     (inspect/usePanelFollow.js); onSelectionChange where there is none. What the panel
+ *     selects of itself, the next row after a Delete, is onSelectionChange's
  *   depth: whether the photo has a depth field; size: the artboard's export size
+ *   photoThumb: the photo's row's picture (PhotoThumb's source, and onDrawn), or none
  *   frozen: every row locked, its buttons not to be pressed, nothing named, dragged or
  *     with a menu (the Split tool)
  *   onHover(id, entered): a row the pointer is over, outlined on the canvas
@@ -94,7 +99,7 @@ function halfOf(event) {
  *     something of these
  */
 export default function LayersPanel({
-  shown, doc, layout, selectedIds, onSelectionChange, t, depth = false, size = null, frozen = false,
+  shown, doc, layout, selectedIds, onSelectionChange, onPick = onSelectionChange, t, depth = false, size = null, photoThumb = null, frozen = false,
   onHover, onShow, onLock, onOpen, onCollapse, onRename, onOrder, onAction, canPaste, canCopy,
 }) {
   const listRef = useRef(null);
@@ -138,7 +143,8 @@ export default function LayersPanel({
 
   // A row the keyboard was on, deleted by a key: its element taken away let go of the
   // focus, which goes on to the next row (or back to the row itself, should drawing it in
-  // another place have let go of it).
+  // another place have let go of it). That row selected is no pick of the user's: the
+  // right card stays where it is.
   useLayoutEffect(() => {
     const keys = keysRowRef.current;
     if (!keys) return;
@@ -215,10 +221,10 @@ export default function LayersPanel({
   };
   const select = (id, event) => {
     if (!togglesSelection(event)) {
-      onSelectionChange(new Set([id]));
+      onPick(new Set([id]));
       return;
     }
-    onSelectionChange((prev) => {
+    onPick((prev) => {
       const next = new Set(prev);
       if (!next.delete(id)) next.add(id);
       return next;
@@ -234,7 +240,7 @@ export default function LayersPanel({
     else if (move.close) tree.close(move.close);
     else if (move.rename) beginRename(rows.find(({ id }) => id === move.rename), true);
     else if (move.focus) {
-      onSelectionChange(new Set([move.focus]));
+      onPick(new Set([move.focus]));
       rowOf(listRef.current, move.focus)?.focus();
     }
   };
@@ -248,7 +254,7 @@ export default function LayersPanel({
   const openMenu = (row, event) => {
     if (frozen || !onAction) return;
     const ids = selectedIds.has(row.id) ? rows.filter(({ id }) => selectedIds.has(id)).map(({ id }) => id) : [row.id];
-    if (!selectedIds.has(row.id)) onSelectionChange(new Set([row.id]));
+    if (!selectedIds.has(row.id)) onPick(new Set([row.id]));
     // From the keys (the menu key, ⇧F10) there is no pointer: by the row.
     let { clientX: x, clientY: y } = event;
     if (!x && !y) {
@@ -356,6 +362,7 @@ export default function LayersPanel({
             selected={selectedIds.has(row.id)}
             dimmed={dimmed.has(row.id)}
             size={row.kind === "artboard" ? size : null}
+            thumb={row.icon === "photo" ? photoThumb : null}
             focusable={row.id === tabStop}
             locked={frozen || row.locked || !!row.lockedBy}
             frozen={frozen}

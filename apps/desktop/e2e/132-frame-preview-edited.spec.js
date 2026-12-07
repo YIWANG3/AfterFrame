@@ -12,7 +12,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, closeEditor, openEditorOn, expectSoundDocument, lacks } = require("./helpers/app");
+const { launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument, lacks } = require("./helpers/app");
 const { captureComposed } = require("./helpers/screenshot");
 
 const W = 1600;
@@ -894,7 +894,8 @@ test("the depth map lies over the photo in a frame too, straightened with it", a
     .png().toBuffer();
   await ctx.window.evaluate((url) => window.__afterframeTest.loadTestDepth(url), `data:image/png;base64,${depth.toString("base64")}`);
   await straighten();
-  await pickTool("text");
+  // Its toggle is in the photo's panel in Properties.
+  await openTool(ctx.window, "image");
   await ctx.window.evaluate(() => window.__afterframeTest.setPad({ top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 }));
   await expect.poll(async () => (await state()).canvasPad?.bottom).toBeCloseTo(0.1, 5);
   await settled();
@@ -933,7 +934,7 @@ test("the depth map lies over the photo in a frame too, straightened with it", a
 
   // On a camera's display there is no photo for it to lie over.
   await frameWith("camera-screen");
-  await pickTool("text");
+  await openTool(ctx.window, "image");
   await ctx.window.getByLabel(/Show depth map/i).check();
   await expect(ctx.window.locator("[data-depth-map]")).toBeAttached();
   await settled();

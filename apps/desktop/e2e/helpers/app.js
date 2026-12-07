@@ -567,6 +567,16 @@ async function openEditorOn(window, item, tool) {
   await waitForEditor(window, { preview: true });
   if (tool) await window.evaluate((t) => window.__afterframeTest.setTool(t), tool);
 }
+// The editor's tool `key` (src/components/editor/editorTools.js: crop, lut, split, text,
+// frame, sticker, ai), opened as a click on the tool rail opens it, once its panel is
+// there: { tool, panel }. A tool this build lacks, or a label, throws.
+async function openTool(window, key) {
+  return window.evaluate((k) => window.__afterframeTest.openTool(k), key);
+}
+// What the editor's right card shows: the panel's data-editor-panel.
+async function panelOf(window) {
+  return (await window.evaluate(() => window.__afterframeTest.getState())).panel;
+}
 async function closeEditor(window) {
   await window.evaluate(() => window.__afterframeTest.closeEditor());
   await expect(window.getByRole("button", { name: /^Save As…$/ })).toHaveCount(0);
@@ -594,6 +604,6 @@ async function showFacet(window, id) {
 
 module.exports = {
   showFacet,
-  launchApp, atCiWindow, closeApp, collectCoverage, waitForEditor, openEditorOn, closeEditor, expectSoundDocument, mcpCall, callTool, callToolOk, importAndWait, waitForMcp, lacks, onMacOS14,
+  launchApp, atCiWindow, closeApp, collectCoverage, waitForEditor, openEditorOn, openTool, panelOf, closeEditor, expectSoundDocument, mcpCall, callTool, callToolOk, importAndWait, waitForMcp, lacks, onMacOS14,
   byImagePath, galleryCards, importThroughToolbar, restoreSeededMtimes,
 };

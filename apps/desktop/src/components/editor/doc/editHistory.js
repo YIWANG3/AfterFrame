@@ -354,6 +354,14 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     endNudge() {
       if (pending?.startsWith(NUDGE)) flushLayerCommit();
     },
+    /** What a command makes of the document, in a run of those of one `signature` that is
+     *  one step, as commitLayersCoalesced's: the inspector's writes of a node its eye hides
+     *  (hiddenLayers.writeHiddenNode). `make(doc, head)`: `head` the current step's
+     *  document, which the run began from, or null. */
+    commandCoalesced: (signature, make) => coalesce(signature, () => {
+      stashView();
+      setLive(make(live.doc, head()?.doc ?? null));
+    }),
     /** How softly what is behind the subject goes behind it. */
     setFeather: (feather) => coalesce("feather", () => {
       stashView();

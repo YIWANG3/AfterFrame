@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../../testing/hookHost";
 import InlineEdit from "../../InlineEdit";
 import LayerRow from "./LayerRow";
+import PhotoThumb from "./PhotoThumb";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/hookHost")).hooks }));
 
@@ -131,6 +132,37 @@ describe("a row", () => {
     expect(words(shown({ row: { ...PHOTO, marks: { lut: true, depth: true, z: null } } }))).toEqual(expect.arrayContaining(["layers.marks.lut", "layers.marks.depth"]));
     const z = elementsOf(shown({ row: row({ marks: { ...NO_MARKS, z: 0.4 } }) })).find((el) => el.props.title === "layers.marks.z");
     expect(z.props.children).toEqual([40, "%"]);
+  });
+
+  // 8.2: the photo's row has a picture of it. Each row keeps 20 px for what it is, so the
+  // names line up.
+  it("has 20 px for what it is: the photo's picture where it is given, its icon until then; an icon in the middle elsewhere", () => {
+    const slot = (tree) => elementsOf(tree).find((el) => el.type === "span" && /(^| )w-5( |$)/.test(el.props.className ?? ""));
+    const icon = (el) => expect(el.props.className).toMatch(/^h-3\.5 w-3\.5 flex-none /);
+    const thumb = { key: "k", ready: true, make: () => null, onDrawn: vi.fn() };
+    const picture = slot(shown({ row: PHOTO, thumb, dimmed: true })).props.children;
+    expect(picture.type).toBe(PhotoThumb);
+    expect(picture.props).toMatchObject({ source: thumb, onDrawn: thumb.onDrawn, dimmed: true });
+    icon(picture.props.fallback);
+    for (const [r, given] of [[PHOTO, null], [row(), thumb], [ARTBOARD, null], [ELEMENT, null]]) {
+      const shownIcon = slot(shown({ row: r, thumb: given })).props.children;
+      expect(shownIcon.type).not.toBe(PhotoThumb);
+      icon(shownIcon);
+    }
+  });
+
+  // Changed of its template: a dot with its name in its title, and no words a row's label
+  // would be read with (150's labelOf reads the span that truncates).
+  it("marks an element changed, and its instance, with a dot that says so and has no words", () => {
+    const dot = (tree) => elementsOf(tree).find((el) => el.props.title === "layers.marks.changed");
+    const marked = { ...NO_MARKS, changed: true };
+    for (const [r, testId] of [[ELEMENT, "instance-override"], [INSTANCE, "instance-overridden"]]) {
+      const shownDot = dot(shown({ row: { ...r, marks: marked } }));
+      expect(shownDot.props).toMatchObject({ "data-testid": testId, "aria-label": "layers.marks.changed" });
+      expect(shownDot.props.children).toBeUndefined();
+      expect(shownDot.props.className).not.toContain("truncate");
+      expect(dot(shown({ row: r }))).toBeUndefined();
+    }
   });
 
   it("is named in place: a double click begins it, the field says the name it has and, empty, the one it would have", () => {

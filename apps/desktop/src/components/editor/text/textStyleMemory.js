@@ -1,0 +1,40 @@
+// "+ Text" starts from the look of the text the user last styled: in the Text or the Frame
+// panel, on the canvas or with a preset, on this photo or an earlier one, rather than the
+// built-in default (utils/prefs.js).
+
+import { useEffect, useRef } from "react";
+import { isTextLayer } from "../layerStack";
+import { pickTextStyle } from "../textState";
+import { fontFamilyAvailable } from "../fontFamilies";
+import { readPref, writePref } from "../../../utils/prefs";
+
+export const TEXT_STYLE_PREF = "text.style";
+
+// The look for a new text layer; a font no longer installed (another Mac, the
+// web build) falls back to the default one, the rest of the look stays.
+export function rememberedTextStyle() {
+  const style = readPref(TEXT_STYLE_PREF, {}, pickTextStyle);
+  if (style.fontFamily && !fontFamilyAvailable(style.fontFamily)) delete style.fontFamily;
+  return style;
+}
+
+/**
+ * Keeps the look of `current`, the one layer selected, as it is given another. Selecting a
+ * layer alone changes nothing, and a text on the artboard, with a look of its own, is left
+ * out: only what is on the photo counts. Undo and redo of a style count: what is on screen
+ * is what was chosen. Another crop or margin, or a turn, does not: the same look, in other
+ * numbers (`styleBasis`, imageMath.styleBasisOf).
+ */
+export function useRememberTextStyle(current, isAttached, styleBasis) {
+  const styleSource = isTextLayer(current) && isAttached(current.id) ? current : null;
+  const styleSourceId = styleSource?.id ?? null;
+  const styleJson = styleSource ? JSON.stringify(pickTextStyle(styleSource)) : null;
+  const lastStyleRef = useRef(null);
+  useEffect(() => {
+    const prev = lastStyleRef.current;
+    lastStyleRef.current = styleSourceId ? { id: styleSourceId, json: styleJson, basis: styleBasis } : null;
+    if (styleSourceId && prev?.id === styleSourceId && prev.basis === styleBasis && prev.json !== styleJson) {
+      writePref(TEXT_STYLE_PREF, JSON.parse(styleJson));
+    }
+  }, [styleSourceId, styleJson, styleBasis]);
+}

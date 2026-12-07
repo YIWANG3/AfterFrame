@@ -5,20 +5,25 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../testing/hookHost";
 import { photoOf } from "./doc/commands";
 import { createEditHistory } from "./doc/editHistory";
-import { deleteNodes } from "./doc/layerCommands";
+import { deleteNodes, setShown } from "./doc/layerCommands";
 import { layersFromDisplay, layersToDisplay } from "./imageMath";
 import { addLayers, patchLayers } from "./layerEdits";
 import { BASE_STATE } from "./state/editorStateModel";
 import { createDefaultLayer, createStickerLayer, PRESETS } from "./textState";
 import { layerSources } from "../../../features/index.js";
 import HandwritingModal from "./handwriting/HandwritingModal";
+import { inspectedOf } from "./inspect/inspected";
+import ArtboardInspector from "./inspect/ArtboardInspector";
 import { AlignBar, Section } from "./text/controls";
+import DepthPositionSection from "./text/DepthPositionSection";
+import ToolRow from "./inspect/ToolRow";
+import LayerInspector from "./text/LayerInspector";
 import { PaintRow } from "./text/PaintRow";
 import StickerLayerInspector from "./text/StickerLayerInspector";
 import StickerPickerModal from "./text/StickerPickerModal";
 import TextPanel from "./TextPanel";
 import api from "../../api";
-import { SliderRow, TextArea } from "../../ui";
+import { SliderRow } from "../../ui";
 
 // Effects run on every render while `effects.run` is so, as if what they depend on changed.
 const effects = vi.hoisted(() => ({ run: false }));
@@ -71,6 +76,11 @@ function panel(selected, props = panelWrites()) {
   const host = hookHost(TextPanel, { layers: view.toDisplay(edits.layers), selectedIds: new Set(selected), onSelectionChange() {}, ...props });
   return (type) => elementsOf(host.tree).find((el) => el.type === type).props;
 }
+// The inspector the panel shows, rendered in its turn: what is in it, by type.
+function inspector(selected, props = panelWrites()) {
+  const host = hookHost(LayerInspector, panel(selected, props)(LayerInspector));
+  return (type) => elementsOf(host.tree).find((el) => el.type === type).props;
+}
 const layer = (id) => edits.layers.find((l) => l.id === id);
 const at = () => [edits.index, edits.steps.length];
 
@@ -84,18 +94,10 @@ beforeEach(() => {
 });
 
 describe("a field of the panel", () => {
-  it("is of one layer, and one step with what follows of the same fields", () => {
+  it("is of the layer the inspector shows, written as the panel's own are", () => {
     const onPatchCoalesced = vi.fn();
-    const { update } = panel(["h"], { onPatchCoalesced })(StickerLayerInspector);
-    update("h", { scale: 0.5 });
-    update("h", { shadowY: 1, shadowX: 2 });
-    const fill = () => ({});
-    update("h", fill, ["stickerPath", "handwriting"]);
-    expect(onPatchCoalesced.mock.calls).toEqual([
-      [{ h: { scale: 0.5 } }, "h|scale"],
-      [{ h: { shadowY: 1, shadowX: 2 } }, "h|shadowX,shadowY"],
-      [{ h: fill }, "h|handwriting,stickerPath"],
-    ]);
+    const { layer: shown, onPatchCoalesced: writes } = panel(["h"], { onPatchCoalesced })(LayerInspector);
+    expect([shown, writes]).toEqual([view.toDisplay([HANDWRITING])[0], onPatchCoalesced]);
   });
 });
 
@@ -150,9 +152,9 @@ describe("what it adds", () => {
 
 describe("the colour of a handwriting, whose picture has to be read first", () => {
   const pick = (patch, writes = panelWrites()) => {
-    const { layer: shown, update } = panel(["h"], writes)(StickerLayerInspector);
-    const inspector = hookHost(StickerLayerInspector, { layer: shown, update, hasSceneDepth: false });
-    elementsOf(inspector.tree).find((el) => el.type === PaintRow).props.onUpdate(patch);
+    const { layer: shown, update } = inspector(["h"], writes)(StickerLayerInspector);
+    const sticker = hookHost(StickerLayerInspector, { layer: shown, update, hasSceneDepth: false });
+    elementsOf(sticker.tree).find((el) => el.type === PaintRow).props.onUpdate(patch);
   };
   const read = async () => {
     matte.waiting.splice(0).forEach((resolve) => resolve({}));
@@ -226,13 +228,14 @@ describe("the colour of a handwriting, whose picture has to be read first", () =
   });
 });
 
-// The family remembered for a next text when the selected one (`id`) is given another, in a tool.
-function remembered(mode, isAttached, id = "a") {
+// The family remembered for a next text when the selected one (`id`) is given another, in a
+// tool's panel (the Text tool's, or the Frame tool's: the artboard's).
+function remembered(Panel, isAttached, id = "a") {
   const stored = new Map();
   vi.stubGlobal("localStorage", { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value), removeItem() {} });
   effects.run = true;
   try {
-    const host = hookHost(TextPanel, { ...panelWrites(), layers: view.toDisplay(edits.layers), selectedIds: new Set([id]), onSelectionChange() {}, mode, isAttached });
+    const host = hookHost(Panel, { ...panelWrites(), layers: view.toDisplay(edits.layers), selectedIds: new Set([id]), onSelectionChange() {}, isAttached });
     host.render({ layers: view.toDisplay(edits.layers.map((l) => (l.id === id ? { ...l, fontFamily: "Space Mono" } : l))) });
     return [...stored].filter(([key]) => key.endsWith("text.style")).map(([, value]) => JSON.parse(value).fontFamily);
   } finally {
@@ -245,32 +248,64 @@ function remembered(mode, isAttached, id = "a") {
 describe("the look a next text starts with", () => {
 
   it("is of a text on the photo, in either tool, and not of one on the artboard", () => {
-    expect(remembered("text", () => true)).toEqual(["Space Mono"]);
-    expect(remembered("frame", () => true)).toEqual(["Space Mono"]);
-    expect(remembered("text", () => false)).toEqual([]);
-    expect(remembered("frame", () => false)).toEqual([]);
+    expect(remembered(TextPanel, () => true)).toEqual(["Space Mono"]);
+    expect(remembered(ArtboardInspector, () => true)).toEqual(["Space Mono"]);
+    expect(remembered(TextPanel, () => false)).toEqual([]);
+    expect(remembered(ArtboardInspector, () => false)).toEqual([]);
   });
 });
 
 describe("where a layer is in the photo's depth", () => {
   const depth = { ...panelWrites(), hasSceneDepth: true };
   const onTheArtboard = (...ids) => (id) => !ids.includes(id);
+  // Its own inspector's, rendered: the slider's props, or none.
+  const slider = (props) => {
+    const elements = elementsOf(hookHost(LayerInspector, panel(["a"], props)(LayerInspector)).tree);
+    const section = elements.find((el) => el.type === DepthPositionSection);
+    return section && { at: elements.filter((el) => el.type === Section || el.type === DepthPositionSection).indexOf(section), ...section.props };
+  };
 
   it("is set for a sticker on the photo, and not for one on the artboard around it", () => {
-    expect(panel(["h"], depth)(StickerLayerInspector).hasSceneDepth).toBe(true);
-    expect(panel(["h"], { ...depth, isAttached: onTheArtboard("h") })(StickerLayerInspector).hasSceneDepth).toBe(false);
+    expect(inspector(["h"], depth)(StickerLayerInspector).hasSceneDepth).toBe(true);
+    expect(inspector(["h"], { ...depth, isAttached: onTheArtboard("h") })(StickerLayerInspector).hasSceneDepth).toBe(false);
   });
 
-  it("is set for a text on the photo, and not for one on the artboard around it", () => {
+  it("is set for a text on the photo, after its words, whatever this version can make", () => {
+    // No depth engine here (api.can("depth") is false): a depth loaded is set all the same.
+    const [onDepthPosition, onDepthCommit] = [() => {}, () => {}];
+    expect(slider({ ...depth, onDepthPosition, onDepthCommit })).toMatchObject({ at: 1, onDepthPosition, onDepthCommit });
+    expect(slider({ ...depth, isAttached: onTheArtboard("a") })).toBeUndefined();
+    expect(slider({ ...depth, hasSceneDepth: false })).toBeUndefined();
+  });
+});
+
+// The photo's depth is in Properties' panel of the photo: the Text tool has a row that says
+// how it is and takes the user there.
+describe("the Text tool's row to the scene depth", () => {
+  const row = (props) => elementsOf(hookHost(TextPanel, { ...panelWrites(), layers: view.toDisplay(edits.layers), onSelectionChange() {}, ...props }).tree)
+    .find((el) => el.type === ToolRow && el.props.testId === "text-depth-signpost").props;
+  const word = (props) => row(props).value;
+
+  it("is the depth's title, and opens it with the button pressed; its controls are not here", () => {
+    const onDepthSignpost = () => {};
+    expect(row({ onDepthSignpost })).toMatchObject({ label: "text.depth.title", onOpen: onDepthSignpost });
     Object.assign(api, { has: () => true, can: () => true });
     try {
-      const sliders = (props) => {
-        const find = hookHost(TextPanel, { layers: view.toDisplay(edits.layers), selectedIds: new Set(["a"]), onSelectionChange() {}, ...props });
-        return elementsOf(find.tree).filter((el) => el.type === SliderRow).map((el) => el.props.label);
-      };
-      expect(sliders(depth)).toContain("text.position");
-      expect(sliders({ ...depth, isAttached: onTheArtboard("a") })).not.toContain("text.position");
-      expect(sliders({ ...depth, isAttached: onTheArtboard("a") })).toContain("text.soft");
+      const elements = elementsOf(hookHost(TextPanel, { ...panelWrites(), layers: [], onSelectionChange() {}, hasSceneDepth: true }).tree);
+      expect(elements.some((el) => el.type === SliderRow || (el.type === Section && el.props.label === "text.depth.title"))).toBe(false);
+    } finally {
+      Object.assign(api, { has: () => false, can: () => false });
+    }
+  });
+
+  it("says the depth is being made, failed, made, can't be made here, or isn't made yet", () => {
+    expect(word({ depthGenerating: true, hasSceneDepth: true, depthError: "x" })).toBe("text.depth.stateGenerating");
+    expect(word({ depthError: "x", hasSceneDepth: true })).toBe("text.depth.stateError");
+    expect(word({ hasSceneDepth: true })).toBe("text.depth.stateReady");
+    expect(word({})).toBe("text.depth.stateLocked");
+    Object.assign(api, { has: () => true, can: () => true });
+    try {
+      expect(word({})).toBe("text.depth.stateNone");
     } finally {
       Object.assign(api, { has: () => false, can: () => false });
     }
@@ -294,19 +329,33 @@ describe("the align bar", () => {
 // The layers panel selects what is no layer of the Text tool (the photo, the artboard, the
 // frame's instance, a hidden text): no other text stands in for it to be typed into.
 describe("the text the inspector is of", () => {
-  const sections = (selected) => {
-    const host = hookHost(TextPanel, { ...panelWrites(), layers: view.toDisplay(edits.layers), selectedIds: new Set(selected), onSelectionChange() {} });
-    return elementsOf(host.tree).filter((el) => el.type === Section).map((el) => el.props.label);
-  };
+  const inspected = (selected) => panel(selected)(LayerInspector).layer?.id ?? null;
 
   it("with nothing selected, or a text, is a text", () => {
-    expect(sections([])).toContain("text.content");
-    expect(sections(["a"])).toContain("text.content");
-    expect(sections(["a", "photo"])).toContain("text.content");
+    expect(inspected([])).toBe("b");
+    expect(inspected(["a"])).toBe("a");
+    expect(inspected(["a", "photo"])).toBe("a");
   });
 
   it("is none for a row that is no layer here", () => {
-    for (const id of ["photo", "artboard", "frame", "hidden"]) expect(sections([id])).not.toContain("text.content");
+    for (const id of ["photo", "artboard", "frame", "nothing"]) expect(inspected([id])).toBeNull();
+  });
+
+  // The editor gives it the layer of an id as the document has it (inspectedOf), hidden
+  // or not: a text the user hid is still one to edit, in the numbers the panel shows.
+  it("is a hidden text, read of the document, with nothing else standing in for it", () => {
+    const shown = view.toDisplay(edits.layers).find((l) => l.id === "a");
+    edits.command((doc) => setShown(doc, ["a"], false));
+    expect(edits.layers.map((l) => l.id)).not.toContain("a");
+    const layerOf = (id) => {
+      const it = inspectedOf(edits.live.doc, id, edits.live.transition);
+      return it && view.toDisplay([it])[0];
+    };
+    const of = (selected) => panel(selected, { ...panelWrites(), layerOf })(LayerInspector).layer;
+    expect(of(["a"])).toEqual(layerOf("a"));
+    expect(of(["a"])).toEqual(shown);
+    expect(of(["a", "b"])).toBeNull();
+    expect(of(["a", "photo"])?.id).toBe("a");
   });
 });
 
@@ -314,38 +363,37 @@ describe("the text the inspector is of", () => {
 // the artboard around the photo goes by isAttached, which the editor gives it.
 describe("a text on the artboard around the photo", () => {
   const isAttached = (id) => photoOf(edits.live.doc).children.some((node) => node.id === id);
-  const opened = (selected, mode = "text") => elementsOf(hookHost(TextPanel, {
+  const opened = (selected, Panel = TextPanel) => elementsOf(hookHost(Panel, {
     ...panelWrites(), layers: view.toDisplay(edits.layers), selectedIds: new Set(selected), onSelectionChange() {},
-    mode, isAttached, hasSceneDepth: true, onCanvasPad() {},
+    isAttached, hasSceneDepth: true, onCanvasPad() {},
   }).tree);
-  const typedInto = (elements) => elements.find((el) => el.type === TextArea)?.props.value ?? null;
+  const typedInto = (elements) => elements.find((el) => el.type === LayerInspector)?.props.layer?.text ?? null;
   beforeEach(() => {
     edits.commitLayers([...edits.layers, text("own")], { onBoard: ["own"] });
   });
 
   it("has no place in the depth, is not the look of a next text, and stands in for no selection in the Text tool", () => {
-    Object.assign(api, { has: () => true, can: () => true });
-    try {
-      const sliders = (elements) => elements.filter((el) => el.type === SliderRow).map((el) => el.props.label);
-      expect(sliders(opened(["own"]))).not.toContain("text.position");
-      expect(sliders(opened(["b"]))).toContain("text.position");
-    } finally {
-      Object.assign(api, { has: () => false, can: () => false });
-    }
-    expect(remembered("text", isAttached, "own")).toEqual([]);
-    expect(remembered("text", isAttached, "b")).toEqual(["Space Mono"]);
-    // With nothing selected the inspector is of the top text of the tool's own.
+    // Its inspector, rendered: whether it has the depth's slider.
+    const inDepth = (elements) => elementsOf(hookHost(LayerInspector, elements.find((el) => el.type === LayerInspector).props).tree)
+      .some((el) => el.type === DepthPositionSection);
+    expect(inDepth(opened(["own"]))).toBe(false);
+    expect(inDepth(opened(["b"]))).toBe(true);
+    expect(remembered(TextPanel, isAttached, "own")).toEqual([]);
+    expect(remembered(TextPanel, isAttached, "b")).toEqual(["Space Mono"]);
+    // With nothing selected the Text tool's inspector is of the top text on the photo; the
+    // Frame tool's is of nothing (it shows the artboard's panel alone).
     expect(typedInto(opened([]))).toBe("b");
-    expect(typedInto(opened([], "frame"))).toBe("own");
+    expect(typedInto(opened([], ArtboardInspector))).toBeNull();
+    expect(typedInto(opened(["own"], ArtboardInspector))).toBe("own");
   });
 
   it("is listed in neither tool: the layers panel lists it", () => {
-    for (const mode of ["text", "frame"]) {
-      const elements = opened([], mode);
-      expect(elements.some((el) => el.props?.["data-layer-row"]), mode).toBe(false);
+    for (const Panel of [TextPanel, ArtboardInspector]) {
+      const elements = opened([], Panel);
+      expect(elements.some((el) => el.props?.["data-layer-row"]), Panel.name).toBe(false);
     }
-    const labels = (mode) => opened([], mode).filter((el) => el.type === Section).map((el) => el.props.label);
-    expect(labels("text")).toContain("text.add");
-    expect([...labels("text"), ...labels("frame")]).not.toContain("frame.layers");
+    const labels = (Panel) => opened([], Panel).filter((el) => el.type === Section).map((el) => el.props.label);
+    expect(labels(TextPanel)).toContain("text.add");
+    expect([...labels(TextPanel), ...labels(ArtboardInspector)]).not.toContain("frame.layers");
   });
 });

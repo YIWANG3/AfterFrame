@@ -70,6 +70,7 @@ export const SOURCE_KINDS = /* @__PURE__ */ Object.freeze([
 export const BUILTIN_FRAME_FORMAT = "frame-builtin@1";
 export const USER_FRAME_FORMAT = "frame-user@1";
 const COLLAGE_FORMAT = "collage@1";
+const FRAME_FORMATS = [BUILTIN_FRAME_FORMAT, USER_FRAME_FORMAT];
 // The list a template's `def` is made of, by its format.
 const TEMPLATE_PARTS = /* @__PURE__ */ Object.freeze({ [BUILTIN_FRAME_FORMAT]: "elements", [USER_FRAME_FORMAT]: "layers", [COLLAGE_FORMAT]: "cells" });
 export const COMPONENT_FORMATS = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.keys(TEMPLATE_PARTS));
@@ -217,6 +218,9 @@ export function createGroup(patch = {}) {
   return { ...layerCommon(patch), type: "group", kind: patch.kind ?? "group", children: patch.children ?? [] };
 }
 
+// A frame's instance may have `detached`, the keys of its elements the user made nodes of
+// their own (frameCommands.detachElement): only where it is given, so one without is as it
+// always was.
 export function createInstance(patch = {}) {
   return {
     ...layerCommon(patch),
@@ -844,6 +848,7 @@ function checkInstance(node, path, { doc, images, taken, add }) {
     if (override?.place != null && !isSoundPart(override.place)) add(`${at}.place`, "place");
   }
   checkNumbers(own(node.params, "mockup"), ["exposure", "radius"], `${path}.params.mockup`, add);
+  if (node.detached !== undefined && FRAME_FORMATS.includes(own(doc.components, node.component)?.format)) checkDetached(node, path, add);
   const { cells } = isPlain(node.slots) ? node.slots : {};
   if (cells != null && !isPlain(cells)) add(`${path}.slots.cells`, "not-an-object");
   for (const [slot, id] of slotsOf(node)) {
@@ -853,6 +858,19 @@ function checkInstance(node, path, { doc, images, taken, add }) {
     else if (slot !== "slots.photo" && image.fit !== "fill") add(`${path}.${slot}`, "cell-fit");
     taken.add(id);
   }
+}
+
+// The keys of the elements made nodes of their own: each once, and none of them deleted,
+// which is another thing (restoring brings a deleted one back, never a detached one). A
+// key the template does not have is kept, as `hidden` keeps one.
+function checkDetached({ detached, hidden }, path, add) {
+  const at = `${path}.detached`;
+  if (!Array.isArray(detached) || detached.some((key) => typeof key !== "string")) {
+    add(at, "detached-key");
+    return;
+  }
+  if (new Set(detached).size !== detached.length) add(at, "detached-duplicate");
+  if (Array.isArray(hidden) && detached.some((key) => hidden.includes(key))) add(at, "detached-hidden");
 }
 
 function checkAttached(node, parent, path, { add }) {

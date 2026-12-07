@@ -335,9 +335,9 @@ test("after a restart the template is still there, and renaming keeps its id", a
   expect((await templates()).map((t) => t.id)).toEqual([before.id]);
 
   await openFrameToolOn(PORTRAIT);
-  const cell = window.locator(`[data-frame-template="${before.id}"]`).first();
-  await cell.hover();
-  await cell.getByTitle("Rename").click();
+  // Rename is in the template's "⋯" menu, always shown under it.
+  await window.locator(`[data-frame-template-more="${before.id}"]`).first().click();
+  await window.getByRole("menuitem", { name: "Rename", exact: true }).click();
   const name = window.locator("[data-frame-template-name] input");
   await name.fill("Bar, renamed");
   await name.press("Enter");

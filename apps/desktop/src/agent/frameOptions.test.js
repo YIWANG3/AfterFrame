@@ -34,7 +34,7 @@ function panel(doc, ...steps) {
     return transition.writeState(at, { ...state, canvas: { ...state.canvas, ...step(state.canvas) } });
   }, doc);
 }
-// BorderControls' buttons and sliders, and onCanvasBg's photoBgPatch.
+// The artboard section's buttons and sliders (ArtboardSection), and onCanvasBg's photoBgPatch.
 const swatch = (color) => (canvas) => photoBgPatch(canvas, { mode: "solid", color });
 const photoMode = (mode) => (canvas) => photoBgPatch(canvas, canvas.bg?.mode === mode ? canvas.bg
   : { mode, ...(mode === "palette" ? {} : { blur: canvas.bg?.blur ?? DEFAULT_BG_BLUR }) });

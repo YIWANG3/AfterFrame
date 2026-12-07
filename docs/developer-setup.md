@@ -108,7 +108,8 @@ has it.
 
 A few of the editor's test backdoors (`window.__afterframeTest`) exist for the
 specs that hold a save to what it must be (`159-save-document` and the frame
-specs):
+specs), and for the specs of the right card (`161-instance-overrides`,
+`162-artboard-inspector`):
 
 | Backdoor | What it does |
 | --- | --- |
@@ -118,6 +119,15 @@ specs):
 | `setCanvasAreaLimit(n)` | The canvas area the next save goes by, once, in place of 16384 × 16384, so a spec need not make a photo of 268 million pixels to see Save As drawn smaller and Overwrite refused. |
 | `loadTestDepth(url)` | A depth field of the spec's own, in place of the depth engine's. It also stands in for the engine: a build that declares no depth (Windows, the macOS 12 builds) then saves the depth it was given, where a document with a depth mask is otherwise not drawn (`mask-unavailable`, as `normalizeDoc` has it). |
 | `getFrameThumbsMade()` | How many sets of the Frame panel's thumbnails were made and shown: one more each time they are all drawn again. |
+| `openTool(key)` | Opens a tool the way a click on the rail does (`selectTool`), by its key (`inspect`, `crop`, `lut`, `split`, `text`, `frame`, `sticker`, `ai`), or one of two intents: `image` selects the photo and opens Properties, `artboard` selects the artboard and opens Properties. It resolves `{ tool, panel }` once `[data-editor-panel]` of that panel is on the page. It throws on a label (the rail's names follow the language), on a key it does not know, on a tool this build lacks (LUT, Sticker, AI, by the rail's own rule), and after 5 s, naming the tool and panel there are then. `setTool` stays the bare switch, with no wait. |
+| `getState().panel` | The right card's panel now: the tool's key outside Properties, and in Properties `artboard`, `image`, `instance`, `layer` or `multi`. |
+| `getLayout()` | The layout of the edit (in R): `size`, `pad`, `bands`, the photo's box and every node's box. |
+| `getLayerThumbsMade()` | How many pictures the photo's row in the layers panel has drawn: one more each time the photo's look changes and settles (200 ms). |
+
+A selection made through `selectLayers` never makes the right card follow: only
+the user's own picks in the layers panel do (click, ⇧ or ⌘ click, the row menu,
+the arrows in the tree). In `e2e/helpers/app.js`, `openTool(window, key)` and
+`panelOf(window)` wrap the first two.
 
 `openEditor(path)` gives the frame layout no EXIF, so a template's texts and
 logo come out empty: a spec that checks them opens the photo by its catalog

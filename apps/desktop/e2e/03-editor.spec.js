@@ -46,12 +46,14 @@ test.describe("Editor functional", () => {
 
   test("no tool has an Apply: the crop tool has Done, which goes back to the tool from before", async () => {
     const apply = window.getByRole("button", { name: /^Apply$/ });
-    // Every tool this build has, with Frame right before Crop: Done goes back to it.
+    // Every tool this build has, with Frame right before Crop: Done goes back to it. A
+    // tool's button is named by its label, which is not always its key.
     const tools = [
-      "text", ...(lacks("lut") ? [] : ["lut"]), "split", ...(lacks("stickerExtract") ? [] : ["sticker"]), "ai", "frame", "crop",
+      "inspect", "text", ...(lacks("lut") ? [] : ["lut"]), "split", ...(lacks("stickerExtract") ? [] : ["sticker"]), "ai", "frame", "crop",
     ];
+    const testIds = { inspect: "tool-properties", ai: "tool-ai-repaint" };
     for (const tool of tools) {
-      await window.getByTestId(`tool-${tool === "ai" ? "ai-repaint" : tool}`).click();
+      await window.getByTestId(testIds[tool] ?? `tool-${tool}`).click();
       await expect.poll(() => window.evaluate(() => window.__afterframeTest.getState().tool)).toBe(tool);
       await expect(window.getByTestId("crop-done")).toHaveCount(tool === "crop" ? 1 : 0);
       await expect(apply).toHaveCount(0);

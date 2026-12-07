@@ -15,6 +15,7 @@ import { valueEquals } from "../../../../shared/editDocument.mjs";
 import { geometryFromLegacy, legacyFromGeometry, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { scaledSizes } from "../layerSizeFields";
 import { bgEquals, cloneState, cropEquals, lutEquals, padEquals, photoStyleEquals } from "../state/editorStateModel";
+import { followTurn } from "./artboardCommands";
 import { createBoardLayers, near } from "./boardTransition";
 import {
   addAttached, boardOf, featherOf, patchBoard, patchFeather, patchPhoto, photoOf, putBack, removeNode, reorderChildren,
@@ -249,8 +250,11 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
   // The margins of a frame around a camera, on the photo's geometry in `out`.
   const cameraPadOf = (out, doc, head) => withCameraPad(out, doc, { head, exif: exifOf(doc) });
 
+  // The photo's own ratio turned, of the photo as it is written (artboardCommands.followTurn).
+  const turned = (out, doc, head) => (out === doc ? out : followTurn(out, [doc, head], board.layoutOf));
+
   /** The photo on another geometry, as a command makes it (turnGeometry …). */
-  const writeGeometry = (doc, geometry, head = null) => cameraPadOf(setGeometry(doc, geometry), doc, head);
+  const writeGeometry = (doc, geometry, head = null) => turned(cameraPadOf(setGeometry(doc, geometry), doc, head), doc, head);
 
   /** The v1 state is `given`. Its camera and old scrim are not written: the template's
    *  commands change those. `carried`: the crop carried over to another rendition of the
@@ -258,7 +262,7 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
    *  as they are. The document still has the old rendition's shape, so a unit worked out
    *  now would be neither's. */
   function writeState(doc, given, head = null, { carried = false } = {}) {
-    const cameraPad = carried ? (out) => out : cameraPadOf;
+    const cameraPad = carried ? (out) => turned(out, doc, head) : (out) => turned(cameraPadOf(out, doc, head), doc, head);
     const out = setGeometry(doc, geometryOf(given, photoOf(doc), head));
     const was = slotsOf(doc);
     if (given.canvas === was.canvas && given.split === was.split && given.lut === was.lut) return cameraPad(out, doc, head);
@@ -278,7 +282,7 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
     // The margins as they are, or as they were at the current step (a drag of the crop
     // gives the state it began with again and again), are none the user gave.
     const isOwnPad = known.some(([slots]) => padEquals(now.canvas.pad, slots.canvas.pad));
-    return isOwnPad ? cameraPad(written, doc, head) : written;
+    return isOwnPad ? cameraPad(written, doc, head) : turned(written, doc, head);
   }
 
   // The fields of a layer's node that `now` has otherwise than `was`; the others are

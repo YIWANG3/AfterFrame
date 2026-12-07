@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import InlineEdit from "../../InlineEdit";
 import { PhotoFrame } from "../photoFrameIcon";
+import PhotoThumb from "./PhotoThumb";
 
 const ICONS = {
   artboard: RectangleHorizontal, photo: Image, logo: Image, text: Type, sticker: Cannabis, overlay: Blend, frame: PhotoFrame, group: Layers,
@@ -50,6 +51,8 @@ function RowButton({ testId, on, label, title, disabled, onClick, children }) {
  * @param {object} props
  *   row: layerTree's; selected; dimmed: hidden, or in what is hidden; size: the
  *     artboard's export size ("3000 × 2000"), on its row
+ *   thumb: the photo's picture in place of its icon (PhotoThumb's source and onDrawn),
+ *     on its row only
  *   focusable: the tree's one Tab stop
  *   locked: as it is shown (every row is in the Split tool, an element of a locked
  *     template is); frozen: its buttons can't be pressed, nor is it dragged or named (the
@@ -61,7 +64,7 @@ function RowButton({ testId, on, label, title, disabled, onClick, children }) {
  *   onDragStart(event), onDragOver(event), onDragLeave(event), onDrop(event), onDragEnd()
  */
 export default function LayerRow({
-  row, selected = false, dimmed = false, size = null, focusable = false, locked = row.locked, frozen = false, t,
+  row, selected = false, dimmed = false, size = null, thumb = null, focusable = false, locked = row.locked, frozen = false, t,
   renaming = false, dropLine = null,
   onSelect, onToggleOpen, onShow, onLock, onHover, onBeginRename, onRename, onCancelRename, onMenu,
   onDragStart, onDragOver, onDragLeave, onDrop, onDragEnd,
@@ -70,6 +73,7 @@ export default function LayerRow({
   const fixed = row.icon === "artboard" || row.icon === "photo";
   const opens = row.kind === "instance" && row.hasChildren;
   const z = row.marks.z;
+  const glyph = <Icon className={`h-3.5 w-3.5 flex-none ${selected ? "text-text" : "text-muted"}${dimmed ? " opacity-40" : ""}`} strokeWidth={1.75} />;
   return (
     <div
       role="treeitem"
@@ -133,7 +137,13 @@ export default function LayerRow({
           <ChevronDown className={`h-3 w-3 transition-transform ${row.expanded ? "" : "-rotate-90"}`} strokeWidth={2} />
         </button>
       ) : <span className="w-3 flex-none" />}
-      <Icon className={`h-3.5 w-3.5 flex-none ${selected ? "text-text" : "text-muted"}${dimmed ? " opacity-40" : ""}`} strokeWidth={1.75} />
+      {/* One width for what a row is, so the names line up: the photo's picture is
+          20 px, an icon 14 px in the middle of it. */}
+      <span className="flex w-5 flex-none items-center justify-center">
+        {thumb && row.icon === "photo" ? (
+          <PhotoThumb source={thumb} onDrawn={thumb.onDrawn} fallback={glyph} dimmed={dimmed} />
+        ) : glyph}
+      </span>
       {renaming ? (
         // A click in the field is the field's: it neither selects nor opens the menu.
         <span
@@ -148,6 +158,15 @@ export default function LayerRow({
         <span className={`min-w-0 flex-1 truncate text-[12px] ${selected ? "text-text" : "text-muted"}${dimmed ? " opacity-40" : ""}`}>
           {row.label}
         </span>
+      )}
+      {/* Changed of its template: a dot, no words, as Edited is a mark of its own. */}
+      {row.marks.changed && (
+        <span
+          data-testid={row.kind === "instance" ? "instance-overridden" : "instance-override"}
+          className="h-[5px] w-[5px] flex-none rounded-full bg-warn"
+          title={t("layers.marks.changed")}
+          aria-label={t("layers.marks.changed")}
+        />
       )}
       {size && <span className="flex-none text-[10px] tabular-nums text-muted2">{size}</span>}
       {row.marks.lut && (

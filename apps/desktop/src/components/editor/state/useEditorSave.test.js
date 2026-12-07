@@ -42,7 +42,7 @@ beforeEach(() => {
 // that nothing has rendered yet. The document a save is given stands for them, and so
 // does what goes into the file of it.
 function mount(patch = {}, strict = false) {
-  return effectHost(({ item, layers, edit = { layers }, ready, sourcePath, settle }) => {
+  return effectHost(({ item, layers, edit = { layers }, ready, sourcePath, settle, exportNative }) => {
     const original = useHeldOriginal(item?.asset_id ?? null);
     const saveBasePath = item?.image_path ?? null;
     return {
@@ -58,6 +58,7 @@ function mount(patch = {}, strict = false) {
         canSave: () => ready,
         t: (key, values) => (values?.name ? `${key} ${values.name}` : values?.w ? `${key} ${values.w} × ${values.h}` : key),
         settle,
+        exportNative,
       }),
     };
   }, { item: photo, layers: [], ready: true, ...patch }, { strict });
@@ -392,6 +393,32 @@ describe("Save As", () => {
     expect(api.pickSavePath.mock.calls[0][0].defaultPath).toBe("/photos/a_edited.jpg");
     expect(saveOf(0).savePath).toBe("/out/copy.jpg");
     expect(confirm).not.toHaveBeenCalled();
+  });
+
+  // U2: an edit saved smaller than the photo (an export size) would make the photo smaller.
+  it("is what the Save key does where the edit is saved smaller than the photo", async () => {
+    const host = mount({ layers: [layer("one")], exportNative: false });
+    expect([host.result.canOverwrite, host.result.overwriteReason]).toEqual([false, "size"]);
+    await host.result.handleOverwrite();
+    expect(saveDocument).not.toHaveBeenCalled();
+    await host.result.handleSave();
+    expect(saveOf(0).savePath).toBe("/out/copy.jpg");
+    expect(confirm).not.toHaveBeenCalled();
+    expect(host.render({ exportNative: true })).toMatchObject({ canOverwrite: true, overwriteReason: null });
+  });
+
+  it("over the photo itself is refused where the edit is saved smaller than it, and says why", async () => {
+    const host = mount({ layers: [layer("one")], exportNative: false });
+    api.pickSavePath.mockResolvedValueOnce(photo.image_path);
+    await host.result.handleSaveAs();
+    expect(pushToast.mock.calls.map(([toast]) => [toast.title, toast.message])).toEqual([["overlay.saveFailed", "overlay.overwriteRefused.size"]]);
+    expect(saveDocument).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("of a photo that can't be overwritten says so first, whatever size it is saved at", () => {
+    const host = mount({ item: { ...photo, image_path: "/photos/a.heic" }, layers: [layer("one")], exportNative: false });
+    expect([host.result.canOverwrite, host.result.overwriteReason]).toEqual([false, null]);
   });
 
   it("cancelled saves nothing", async () => {

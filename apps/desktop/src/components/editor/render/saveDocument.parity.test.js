@@ -77,7 +77,8 @@ const { runEdit, newReport } = await import("../doc/testing/editOperations");
 const { imageOf, planDocument } = await import("./renderPlan");
 const { contentRect } = await import("./renderContent");
 const { MAIN_ENCODES_MAX_PIXELS } = await import("./encodeOutput");
-const { boardOf } = await import("../doc/commands");
+const { boardOf, patchBoard } = await import("../doc/commands");
+const { isNativeScale } = await import("../doc/layout");
 const { geometryFromLegacy, makeFrames, rasterize, sharpLattice } = await import("../../../../shared/editGeometry.mjs");
 const { recipeDocument, saveRecipe } = await import("../../../agent/editRecipe");
 
@@ -728,7 +729,10 @@ describe("the frozen save and the document's, over long random edits", () => {
   for (let run = 1; run <= RUNS; run += 1) {
     it(`make the same calls: edit ${run}`, async () => {
       const { history, env: given, photo } = runEdit(run, newReport());
-      const docs = history.steps.filter((_, i, all) => i % 16 === 15 || i === all.length - 1).map(({ doc }) => doc);
+      // The frozen save has no export size, which U2's artboard section sets: each is compared at
+      // the photo's own size, all else as it is. renderPlan.test.js and saveDocument.test.js have the size.
+      const ownSize = (doc) => (isNativeScale(boardOf(doc).export.scale) ? doc : patchBoard(doc, { export: { ...boardOf(doc).export, scale: { mode: "native" } } }));
+      const docs = history.steps.filter((_, i, all) => i % 16 === 15 || i === all.length - 1).map(({ doc }) => ownSize(doc));
       expect(docs.length).toBeGreaterThan(0);
       for (const [i, doc] of docs.entries()) {
         const entry = { name: `random/${run}/${i}`, doc, s1: photo.s1, source: "file", format: "png", overwrite: null };

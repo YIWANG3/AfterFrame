@@ -11,7 +11,7 @@ import { affine, geometryFromLegacy, legacyFromGeometry, makeFrames, rasterize, 
 import { isLayer, isOffBoard, offBoardIds } from "../doc/boardLayers";
 import { featherOf, photoOf } from "../doc/commands";
 import { fillToLegacy } from "../doc/legacy";
-import { exportScaleOf, nativeScale } from "../doc/layout";
+import { exportPxPerR, exportScaleOf, nativePxPerROf, nativeScale, savedScaleOf as savedInR } from "../doc/layout";
 import { canvasActive, canvasMockupAsset, getNormalizedCrop } from "../imageMath";
 import { depthMatrixForOutput } from "./depthProjection";
 
@@ -63,17 +63,18 @@ const nearShare = (extra, near, far) => (extra % 2 && far <= 0 && near > 0 ? Mat
  * @param {object} frames  makeFrames() of the photo, of the pixels it is drawn from
  * @param {object} layout  doc/layout.js's
  * @param {object} options
- *   board, the artboard; pxPerR, the export's px to the R (exportScaleOf); shrink, where it
- *   is drawn smaller than that (saveDocument's, under the canvas's limit), by how much: an
- *   export of a factor then, its width or long edge not held to the px asked
+ *   board, the artboard; pxPerR, the export's px to the R (exportOf); scale, the export's
+ *   scale as it is saved (savedScaleOf: a width or a long edge as large as the photo's own
+ *   size or larger is that size), by default the photo's own; shrink, where it is drawn
+ *   smaller than that (saveDocument's, under the canvas's limit), by how much: an export of
+ *   a factor then, its width or long edge not held to the px asked
  * @returns {{ size, photo, k, cut, short, toTarget }} the target { w, h } and the photo's
  *   box on it { x, y, w, h }, both in its px; k, the photo's px on the target per px of
  *   it; cut, what is cut of the turned photo, in its px { x, y, width, height }, turned
  *   by the photo's angle about its centre (canvasHelpers.cutRotatedCrop); short, the
  *   photo's short edge on the target; toTarget, M(S3 → target px)
  */
-export function latticeOf(frames, layout, { board, pxPerR: asked, overflow = false, shrink = 1 }) {
-  const scale = board.export?.scale ?? { mode: "native" };
+export function latticeOf(frames, layout, { board, pxPerR: asked, scale = NATIVE, overflow = false, shrink = 1 }) {
   const saved = rasterize(frames, 1);
   const native = Math.min(saved.size.w, saved.size.h);
   const R3 = Math.min(frames.s3.w, frames.s3.h);
@@ -232,8 +233,9 @@ function boardNodesOf(board, photo, layout) {
  *   encode { format, quality }: the document's, quality 92 where it says none
  *   layout: the one given, whose words, logos, colours and boxes the nodes are drawn with
  *     (drawables.js)
- *   exportScale: the artboard's export scale ({ mode, … }); shrink: env's, 1 where it is
- *     not given; need: what an executor needs
+ *   exportScale: the artboard's export scale ({ mode, … }) as it is saved: the photo's own
+ *     where a width or a long edge would make it as large or larger (savedScaleOf); shrink:
+ *     env's, 1 where it is not given; need: what an executor needs
  */
 export function planDocument(doc, layout, target, env = {}) {
   if (target?.kind !== "export" && target?.kind !== "thumbnail") {
@@ -259,12 +261,14 @@ export function planDocument(doc, layout, target, env = {}) {
   const picture = env.sources?.[photo.source.sid] ?? null;
   const s1 = picture?.w > 0 && picture?.h > 0 ? { w: picture.w, h: picture.h } : null;
   const frames = s1 && makeFrames(photo.geometry, { s1 });
+  // Never larger than the photo's own size: the header, the artboard's row and the file go by this.
+  const { scale: saved, pxPerR } = exportOf(doc, layout, s1);
   let shrink = env.shrink ?? 1;
   let lattice;
   if (thumbnail) {
     ({ lattice, shrink } = thumbnailLattice(frames, layout, { board, s1, photo, maxEdge: target.maxEdge }));
   } else {
-    lattice = frames && latticeOf(frames, layout, { board, pxPerR: exportScaleOf(doc, layout, s1), overflow: !!photo.geometry.overflow, shrink });
+    lattice = frames && latticeOf(frames, layout, { board, pxPerR, scale: saved, overflow: !!photo.geometry.overflow, shrink });
   }
 
   const { onPhoto, order } = boardNodesOf(board, photo, layout);
@@ -284,7 +288,7 @@ export function planDocument(doc, layout, target, env = {}) {
     ops: [...(asset ? [{ op: "camera", spec: canvas.mockup, asset }] : []), ...order.map((item) => (item === PHOTO ? image : item))],
     encode: thumbnail ? { format: "jpeg", quality: 82 } : { format: doc.encode?.format ?? null, quality: doc.encode?.quality ?? 92 },
     layout,
-    exportScale: thumbnail ? NATIVE : board.export?.scale ?? { mode: "native" },
+    exportScale: thumbnail ? NATIVE : saved,
     shrink,
     need: {
       process: photo.process ?? PROCESS_VERSION,
@@ -302,7 +306,7 @@ function thumbnailLattice(frames, layout, { board, s1, photo, maxEdge = Infinity
   if (!frames) return { lattice: null, shrink: 1 };
   const native = { ...board, export: { ...board.export, scale: NATIVE } };
   const pxPerR = nativeScale(photo.geometry, s1, layout.camera ?? null).pxPerR;
-  const at = (shrink) => latticeOf(frames, layout, { board: native, pxPerR, shrink });
+  const at = (shrink) => latticeOf(frames, layout, { board: native, pxPerR, scale: NATIVE, shrink });
   const whole = at(1);
   const long = Math.max(whole.size.w, whole.size.h);
   if (!(long > maxEdge)) return { lattice: whole, shrink: 1 };
@@ -391,22 +395,58 @@ function depthOnTarget({ s1, place, source: { edit } }, drawn) {
 }
 
 /** The size a document is exported at, { w, h } px, of its photo's pixels `s1` (the
- *  rendition edited): latticeOf's. Null where it is not known (no pixels, an artboard that
- *  does not hug a photo). */
-export function exportPixelsOf(doc, layout, s1) {
-  if (!(s1?.w > 0 && s1?.h > 0) || !layout?.photo) return null;
-  const [board] = doc.artboards;
+ *  rendition edited): latticeOf's. `native`: at the photo's own size, whatever the export's
+ *  scale asks, which is as large as it is ever saved (the artboard's export sizes go no
+ *  further). Null where it is not known (no pixels, an artboard that does not hug a photo). */
+export function exportPixelsOf(doc, layout, s1, { native = false } = {}) {
+  return (native ? ownLattice(doc, layout, s1) : latticeAt(doc, layout, s1, exportOf(doc, layout, s1)))?.size ?? null;
+}
+
+// latticeOf's of the document at `pxPerR` and `scale`, of the photo's pixels `s1`; null where
+// it is not known (no pixels, an artboard that does not hug a photo), and for a photo that is
+// not inside the size (latticeOf's own check), which is the save's to refuse, not a reason to
+// stop drawing what asks for its size.
+function latticeAt(doc, layout, s1, { pxPerR, scale }) {
+  if (!(s1?.w > 0 && s1?.h > 0) || !layout?.photo || !pxPerR) return null;
   const photo = photoOf(doc);
-  const pxPerR = exportScaleOf(doc, layout, s1);
-  if (!photo?.geometry || !pxPerR) return null;
+  if (!photo?.geometry) return null;
   try {
-    return latticeOf(makeFrames(photo.geometry, { s1 }), layout, { board, pxPerR }).size;
+    return latticeOf(makeFrames(photo.geometry, { s1 }), layout, { board: doc.artboards[0], pxPerR, scale });
   } catch {
-    // A photo that is not inside the size (latticeOf's own check) is the save's to refuse,
-    // not a reason to stop drawing what asks for its size.
     return null;
   }
 }
+
+// At the photo's own size, under the camera's limit.
+const ownLattice = (doc, layout, s1) => latticeAt(doc, layout, s1, { pxPerR: s1 && layout?.size ? nativePxPerROf(doc, layout, s1) : null, scale: NATIVE });
+
+/**
+ * The export's scale as it is saved, and its px to the R, of the photo's pixels `s1` (the
+ * rendition edited, or the picture saved from): { scale, pxPerR }. A width or a long edge in
+ * px is the photo's own size, and drawn as that is, to the pixel, where it is not short of the
+ * artboard's there (ownLattice), in whole pixels as the artboard's export sizes are held to it
+ * (layers/exportSize); and where, a few pixels short, it would still put the photo in a box
+ * larger than its own on the file, or the file larger on a side (R and whole pixels round
+ * apart). In whole pixels too: a scale a hair over its own that draws the photo in the same
+ * box is not larger. Else it is that many px. Where the pixels are not known, layout.js's, in
+ * R (savedScaleOf, exportScaleOf).
+ */
+function exportOf(doc, layout, s1) {
+  const asked = doc.artboards[0].export?.scale ?? NATIVE;
+  const byPx = asked.mode === "width" || asked.mode === "long-edge";
+  const own = byPx ? ownLattice(doc, layout, s1) : null;
+  if (!own) return { scale: savedInR(doc, layout, s1), pxPerR: exportScaleOf(doc, layout, s1) };
+  const native = { scale: NATIVE, pxPerR: nativePxPerROf(doc, layout, s1) };
+  const { w, h } = own.size;
+  if (asked.px >= (asked.mode === "width" ? w : Math.max(w, h))) return native;
+  const sized = { scale: asked, pxPerR: exportPxPerR(asked, layout.size, null) };
+  const drawn = latticeAt(doc, layout, s1, sized);
+  return drawn && (drawn.photo.w > own.photo.w || drawn.photo.h > own.photo.h || drawn.size.w > w || drawn.size.h > h) ? native : sized;
+}
+
+/** The export's scale as it is saved (exportOf): the photo's own where a width or a long edge
+ *  would make it as large or larger. What the header, Overwrite and Edited go by. */
+export const savedScaleOf = (doc, layout, s1) => exportOf(doc, layout, s1).scale;
 
 /** The image op of a plan. */
 export const imageOf = (plan) => plan.ops.find(({ op }) => op === "image");

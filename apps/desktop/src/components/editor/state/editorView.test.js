@@ -46,8 +46,8 @@ describe("what each tool shows", () => {
     expect(["crop", "split", "sticker", "ai"].map(viewKind)).toEqual(["workspace", "split", "browse", "browse"]);
   });
 
-  it("text, frame and LUT show the output", () => {
-    for (const tool of ["text", "frame", "lut"]) expect(viewKind(tool)).toBe("artboard");
+  it("properties, text, frame and LUT show the output", () => {
+    for (const tool of ["inspect", "text", "frame", "lut"]) expect(viewKind(tool)).toBe("artboard");
   });
 
   it("the output is shown through a window", () => {
@@ -55,8 +55,8 @@ describe("what each tool shows", () => {
   });
 
   it("the view is moved by hand in every tool but Crop, which moves the photo, and Split", () => {
-    const moved = ["crop", "split", "text", "frame", "lut", "sticker", "ai"].filter((tool) => movesView(viewKind(tool)));
-    expect(moved).toEqual(["text", "frame", "lut", "sticker", "ai"]);
+    const moved = ["inspect", "crop", "split", "text", "frame", "lut", "sticker", "ai"].filter((tool) => movesView(viewKind(tool)));
+    expect(moved).toEqual(["inspect", "text", "frame", "lut", "sticker", "ai"]);
   });
 
   it("the frame is drawn around the output only, and only when there is one", () => {
@@ -66,7 +66,7 @@ describe("what each tool shows", () => {
       FRAMED, { ...PLAIN, aspect: "1:1" }, camera("stack"), camera("screen"), camera(undefined), { ...FRAMED, ...styled, pad: FRAMED.pad },
     ];
     for (const canvas of FRAMES) {
-      for (const tool of ["text", "frame", "lut"]) expect(showsFrame(viewKind(tool), canvas)).toBe(true);
+      for (const tool of ["inspect", "text", "frame", "lut"]) expect(showsFrame(viewKind(tool), canvas)).toBe(true);
       for (const kind of ["workspace", "split", "browse"]) expect(showsFrame(kind, canvas)).toBe(false);
     }
     // A background and a photo style left from when there were margins are not

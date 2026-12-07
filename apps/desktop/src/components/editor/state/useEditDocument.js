@@ -124,6 +124,14 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
       clearTimeout(session.layerCommitTimer);
       session.layerCommitTimer = setTimeout(rendering(edits.flushLayerCommit), LAYER_COMMIT_MS);
     }),
+    /** A command in a run of those of one signature (editHistory.commandCoalesced), which is
+     *  one step once nothing more has come for a while, as commitLayersCoalesced's: typing in
+     *  a hidden node's inspector is no step until it pauses, nor waits for something else. */
+    commandCoalesced: rendering((signature, make) => {
+      edits.commandCoalesced(signature, make);
+      clearTimeout(session.layerCommitTimer);
+      session.layerCommitTimer = setTimeout(rendering(edits.flushLayerCommit), LAYER_COMMIT_MS);
+    }),
     resetPhotoLayers: rendering(edits.resetPhotoLayers),
     /** What a command of the document's makes of it (doc/commands.js, doc/frameCommands.js),
      *  as a step of its own. */

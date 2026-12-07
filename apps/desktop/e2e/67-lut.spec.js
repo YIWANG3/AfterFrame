@@ -82,7 +82,7 @@ test.describe("LUT tool (macOS)", () => {
     await openEditorOnFirstAsset(ctx.window);
     // The untouched save, for the graded one to be checked against.
     await ctx.window.evaluate((p) => window.__afterframeTest.saveAs(p), path.join(work, "plain.jpg"));
-    // Second in the rail, right after Crop; its icon is the word LUT in a
+    // Third in the rail, after Properties and Crop; its icon is the word LUT in a
     // rounded frame (a badge, not a pictogram), and it's named on hover.
     const tab = ctx.window.getByTestId("tool-lut");
     await expect(tab).toHaveText("LUT");
@@ -90,7 +90,7 @@ test.describe("LUT tool (macOS)", () => {
     const rail = await ctx.window.locator("[data-editor-wheel-scope='toolbar'] [data-testid^='tool-']").evaluateAll(
       (els) => els.map((el) => el.dataset.testid),
     );
-    expect(rail.slice(0, 2)).toEqual(["tool-crop", "tool-lut"]);
+    expect(rail.slice(0, 3)).toEqual(["tool-properties", "tool-crop", "tool-lut"]);
     const badge = await tab.locator("span").first().evaluate((el) => {
       const s = getComputedStyle(el);
       return { border: parseFloat(s.borderTopWidth), radius: parseFloat(s.borderTopLeftRadius), height: el.getBoundingClientRect().height };

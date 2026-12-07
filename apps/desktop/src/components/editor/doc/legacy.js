@@ -236,7 +236,7 @@ export function depthMaskFromLegacy(depth) {
 }
 
 // The background. What a kind does not use stays on it: going back to a gradient
-// finds the one the user had (BorderControls). { color } alone is the solid
+// finds the one the user had (ArtboardSection). { color } alone is the solid
 // colour a template gave; it comes back written out.
 export function fillFromLegacy(bg) {
   if (!bg) return null;

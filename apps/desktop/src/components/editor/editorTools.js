@@ -14,13 +14,15 @@
 // Capability names stay string literals: src/api/capabilities.test.js reads
 // this file as text and holds every cap in it to the shared list.
 
-import { Crop, Type, Columns3 } from "lucide-react";
+import { Crop, Type, Columns3, SlidersHorizontal } from "lucide-react";
 import { editorToolFeatures } from "../../../features/index.js";
 import { PhotoFrame } from "./photoFrameIcon";
 
 // The tools still in the editor core; LUT, AI Repaint and the Sticker tool
-// are feature modules.
+// are feature modules. Properties (`inspect`) edits whatever is selected: its panel is the
+// one of that (inspect/panelOf.js), the artboard's while nothing is.
 const CORE_TOOLS = [
+  { key: "inspect", icon: SlidersHorizontal, labelKey: "overlay.tools.properties", cap: null, unavailable: null },
   { key: "crop", icon: Crop, labelKey: "overlay.tools.crop", cap: null, unavailable: null },
   { key: "split", icon: Columns3, labelKey: "overlay.tools.split", cap: null, unavailable: null },
   { key: "text", icon: Type, labelKey: "overlay.tools.text", cap: null, unavailable: null },
@@ -29,7 +31,7 @@ const CORE_TOOLS = [
 
 // Top to bottom. Every tool, core or feature, has its place here: a new
 // feature adds its key, or the editor refuses to start.
-const RAIL_ORDER = ["crop", "lut", "split", "text", "frame", "sticker", "ai"];
+const RAIL_ORDER = ["inspect", "crop", "lut", "split", "text", "frame", "sticker", "ai"];
 
 const byKey = new Map([...CORE_TOOLS, ...editorToolFeatures].map((row) => [row.key, row]));
 const unplaced = [...byKey.keys()].filter((key) => !RAIL_ORDER.includes(key));

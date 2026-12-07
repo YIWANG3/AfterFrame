@@ -18,3 +18,13 @@ export function exportSizeOf(doc, layout, s1) {
   if (!pxPerR) return null;
   return `${Math.round(layout.size.w * pxPerR)} × ${Math.round(layout.size.h * pxPerR)}`;
 }
+
+/**
+ * The long edge, in px, the edit is never saved larger than: the artboard's at the photo's
+ * own size, its margins, ratio and camera with it (exportPixelsOf, native). What the
+ * artboard's export sizes are held to. Null where it is not known.
+ */
+export function exportLimitOf(doc, layout, s1) {
+  const native = layout?.size ? exportPixelsOf(doc, layout, s1, { native: true }) : null;
+  return native ? Math.max(native.w, native.h) : null;
+}

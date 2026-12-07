@@ -19,7 +19,8 @@
       "format": "这个文件的实际格式和扩展名不一致。请用另存为。",
       "animated": "这是一张动图，覆盖后只会剩下一帧。请用另存为。",
       "depth": "这是一张 16 位的图片，覆盖后会变成 8 位。请用另存为。",
-      "cmyk": "这是一张 CMYK 图片，覆盖后颜色会转成 RGB。请用另存为。"
+      "cmyk": "这是一张 CMYK 图片，覆盖后颜色会转成 RGB。请用另存为。",
+      "size": "这次导出比原图小，覆盖会把照片变小。请用另存为。"
     },
     "overwriteNotInLibrary": "照片已覆盖",
     "overwriteNotInLibraryMsg": "图库暂时没能更新，可能还会显示原来的样子。",
@@ -47,7 +48,8 @@
       "transform": "变换",
       "text": "文字",
       "split": "切图",
-      "frame": "边框"
+      "frame": "边框",
+      "properties": "属性"
     },
     "rawPreviewOnlyTitle": "正在编辑 RAW 的预览图",
     "rawPreviewOnly": "这张 RAW 在这台电脑上无法按全尺寸解码，编辑和保存会使用 {{width}}×{{height}} 的预览图，而不是 {{rawWidth}}×{{rawHeight}}。",
@@ -117,7 +119,6 @@
     "stroke": "描边",
     "size": "大小",
     "transform": "变换",
-    "position": "位置",
     "depthPosition": "深度位置",
     "reset": "重置",
     "clear": "清除",
@@ -149,11 +150,14 @@
       "photoChanged": "照片文件在磁盘上变了，请关闭编辑器重新打开再生成深度。",
       "showMap": "显示深度图",
       "model": "模型",
-      "useBundled": "使用内置模型",
       "selectModel": "选择 CoreML 深度模型",
-      "default": "默认",
-      "custom": "自定义",
-      "bundled": "内置"
+      "modelBundled": "内置",
+      "modelCustom": "自定义文件…",
+      "stateNone": "未生成",
+      "stateGenerating": "正在推断",
+      "stateError": "出错",
+      "stateReady": "就绪",
+      "stateLocked": "不可用"
     },
     "underline": "下划线",
     "strikethrough": "删除线",
@@ -211,6 +215,7 @@
     "rename": "改名",
     "duplicate": "复制",
     "delete": "删除",
+    "more": "更多",
     "copyName": "{{name}} 副本",
     "deleteTitle": "删除模板「{{name}}」？",
     "deleteMessage": "已经用它加过边框的照片不受影响。",
@@ -315,7 +320,7 @@
   },
   "frame": {
     "templates": "模板",
-    "canvas": "画布",
+    "canvas": "画板",
     "add": "加到边框里",
     "info": "照片信息",
     "freeText": "文字",
@@ -334,6 +339,31 @@
     "uploadCustomHint": "上传签名、工作室标志等 SVG 或 PNG，可以一次选多张，所有照片都能用",
     "uploadCamera": "上传",
     "uploadCameraHint": "上传 SVG 或 PNG，作为这台相机的 logo"
+  },
+  "artboard": {
+    "rotate": "转横竖",
+    "rotateCamera": "机模用「方向」转",
+    "export": "导出尺寸",
+    "exportNative": "原尺寸",
+    "exportLongEdge": "长边 {{px}}",
+    "exportCustom": "自定义",
+    "exportLarger": "比照片大"
+  },
+  "image": {
+    "lut": "LUT",
+    "lutNone": "无"
+  },
+  "instance": {
+    "changed": "改过 {{count}} 项",
+    "removed": "已删掉 {{count}} 项",
+    "restoreAll": "全部恢复",
+    "restore": "恢复",
+    "restoreNone": "没改过",
+    "detach": "分离",
+    "detachScrim": "蒙层不能分离",
+    "detachLogo": "照片上的 logo 不能分离",
+    "detachNotReady": "还没排好",
+    "switch": "换模板"
   },
   "layers": {
     "title": "图层",
@@ -358,7 +388,8 @@
     "marks": {
       "depth": "深度",
       "lut": "LUT",
-      "z": "深度位置 {{value}}%"
+      "z": "深度位置 {{value}}%",
+      "changed": "改过"
     },
     "menu": {
       "rename": "改名",
