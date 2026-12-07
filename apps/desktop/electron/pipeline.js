@@ -5,8 +5,10 @@
 // while the app quit, left its photos without them; and background analysis
 // ran on top of imports, every job for itself.
 //
-// A sweep, run when a job's runner exits, when a catalog opens and every
-// half minute (an import a previous run of the app started ends unseen):
+// A sweep, run when a job's runner exits, when a catalog opens, and every
+// half minute while any job or follow-up is active (an import a previous run
+// of the app started can end unseen; once idle the timer disarms until work
+// arrives again, docs/review/2026-12-05-前后台资源争用梳理.md C3):
 //   1. starts the next import queued here, when none runs. The window keeps
 //      its own queue (useImportPipeline's pendingImport, which also files
 //      what arrives into folders); this one is for the agent's
@@ -61,6 +63,19 @@ function createImportPipeline({
   let again = false;
   let soon = null;
   let timer = null;
+  let running = false;
+
+  function armTimer() {
+    if (!running || timer) return;
+    timer = setInterval(sweepSoon, sweepEveryMs);
+    timer.unref?.();
+  }
+
+  function disarmTimer() {
+    if (!timer) return;
+    clearInterval(timer);
+    timer = null;
+  }
 
   const startDeferred = {
     colors: (options) => tasks.startColorsTask(options),
@@ -77,6 +92,7 @@ function createImportPipeline({
     const status = await tasks.startImportTask(options);
     if (!status?.busy) return status;
     queue.push({ ...options });
+    armTimer();
     return { ...status, queued: true, queuedImports: queue.length };
   }
 
@@ -85,7 +101,10 @@ function createImportPipeline({
   }
 
   function deferUntilImportsEnd(type, options) {
-    if (startDeferred[type]) deferred.set(type, { ...(options || {}) });
+    if (startDeferred[type]) {
+      deferred.set(type, { ...(options || {}) });
+      armTimer();
+    }
   }
 
   function jobResumed(jobId) {
@@ -125,7 +144,10 @@ function createImportPipeline({
   }
 
   async function sweepOnce() {
-    if (!getCatalogPath()) return;
+    if (!getCatalogPath()) {
+      disarmTimer();
+      return;
+    }
     let active = await commands.listActiveJobs();
     let importing = active.some(isActiveImport);
 
@@ -147,21 +169,26 @@ function createImportPipeline({
       }
     } else {
       resumedByUser.clear();
+      let startedAny = false;
       for (const job of active) {
         if (job.job_type === PEOPLE && job.status === "paused" && job.paused_for_import && !job.cancel_requested) {
           const resumed = await people.resumePeopleIndexJob(job.job_id);
           announce(resumed?.jobId || job.job_id, PEOPLE);
+          startedAny = true;
         }
       }
       for (const [type, options] of [...deferred]) {
         deferred.delete(type);
         const status = await startDeferred[type](options);
         if (status?.jobId && status.running) announce(status.jobId, type);
+        startedAny = true;
       }
-      active = await commands.listActiveJobs();
+      if (startedAny) active = await commands.listActiveJobs();
     }
 
-    await followUp(active, importing);
+    const pendingLeft = await followUp(active, importing);
+    if (active.length > 0 || pendingLeft || queue.length > 0 || deferred.size > 0) armTimer();
+    else disarmTimer();
   }
 
   // The ended imports' people scan and annotation. One scan covers them all
@@ -171,7 +198,7 @@ function createImportPipeline({
   // start yet is left unrecorded and tried on the next sweep.
   async function followUp(active, importing) {
     const pending = await commands.pendingImportFollowups();
-    if (!pending.length) return;
+    if (!pending.length) return false;
     const settings = readAppSettings() || {};
     const marks = new Map(pending.map((item) => [item.job_id, {}]));
     const withPhotos = pending.filter((item) => item.new_assets > 0);
@@ -224,28 +251,28 @@ function createImportPipeline({
       if (state) for (const item of forAnnotation) marks.get(item.job_id).annotation = state;
     }
 
+    let pendingLeft = false;
     for (const item of pending) {
       const mark = marks.get(item.job_id);
-      if (!Object.keys(mark).length) continue;
       const done = Boolean((mark.people || item.followups.people) && (mark.annotation || item.followups.annotation));
+      if (!done) pendingLeft = true;
+      if (!Object.keys(mark).length) continue;
       await commands.markImportFollowups(item.job_id, { ...mark, done });
     }
+    return pendingLeft;
   }
 
   // ── life cycle ───────────────────────────────────────────────────────────
 
   function start() {
-    if (!timer) {
-      timer = setInterval(sweepSoon, sweepEveryMs);
-      timer.unref?.();
-    }
+    running = true;
     sweepSoon();
   }
 
   function stop() {
-    if (timer) clearInterval(timer);
+    running = false;
+    disarmTimer();
     if (soon) clearTimeout(soon);
-    timer = null;
     soon = null;
   }
 
