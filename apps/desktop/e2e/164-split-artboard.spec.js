@@ -8,6 +8,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const zlib = require("node:zlib");
 const { test, expect } = require("@playwright/test");
 const sharp = require("sharp");
 const {
@@ -40,7 +41,9 @@ const RED = { min: [200, 0, 0], max: [255, 40, 40] };
 const GREEN = { min: [0, 200, 0], max: [40, 255, 40] };
 const MAGENTA = { min: [200, 0, 200], max: [255, 60, 255] };
 const NOT_WHITE = { min: [0, 0, 0], max: [255, 255, 199] };
+const WHITE = { min: [230, 230, 230], max: [255, 255, 255] };
 const BLUE = [40, 70, 220];
+const NEAR_BLUE = { min: BLUE.map((v) => v - 30), max: BLUE.map((v) => v + 30) };
 const CANON = { IFD0: { Make: "Canon", Model: "Canon EOS R6m2" }, IFD2: { FNumber: "28/10", ExposureTime: "1/250", ISOSpeedRatings: "400" } };
 const isIn = ({ min, max }, r, g, b) => r >= min[0] && r <= max[0] && g >= min[1] && g <= max[1] && b >= min[2] && b <= max[2];
 
@@ -291,6 +294,51 @@ async function pictureDrawn(since = 0) {
   await expect(ctx.window.locator('[data-split-picture="ready"]')).toHaveCount(1);
 }
 
+// document.fonts.load held back `ms` (a font slow to come), or as it was with 0.
+const slowFonts = (ms) => ctx.window.evaluate((delay) => {
+  const fonts = document.fonts;
+  fonts.loadAsItWas ??= fonts.load.bind(fonts);
+  fonts.load = delay ? (...args) => new Promise((resolve) => { setTimeout(() => resolve(fonts.loadAsItWas(...args)), delay); }) : fonts.loadAsItWas;
+}, ms);
+
+// A block of the window as it is seen, { x, y, width, height } in px: RGB.
+async function onScreen(clip) {
+  const { data, info } = await sharp(await ctx.window.screenshot({ clip })).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  return { data, n: info.width * info.height };
+}
+// What share of it is of `colour` (a range).
+async function shareOnScreen(clip, colour) {
+  const { data, n } = await onScreen(clip);
+  let k = 0;
+  for (let i = 0; i < data.length; i += 3) if (isIn(colour, data[i], data[i + 1], data[i + 2])) k += 1;
+  return k / n;
+}
+// The least, of its pixels, of their brightest channel: under 255 where anything is not white.
+async function brightestLeast(clip) {
+  const { data } = await onScreen(clip);
+  let least = 255;
+  for (let i = 0; i < data.length; i += 3) least = Math.min(least, Math.max(data[i], data[i + 1], data[i + 2]));
+  return least;
+}
+
+// A 16-bit PNG of `px` (RGB, 8 bits), each value v as v × 257; with an iCCP chunk of sRGB's
+// profile after its header (IHDR ends at byte 33) where `profile` is asked for.
+async function writeDeep(file, px, { width, height, profile }) {
+  const png = await sharp(px, { raw: { width, height, channels: 3 } }).toColourspace("rgb16").png().toBuffer();
+  if (!profile) {
+    fs.writeFileSync(file, png);
+    return;
+  }
+  const { icc } = await sharp(await sharp({ create: { width: 1, height: 1, channels: 3, background: "#000" } }).withIccProfile("srgb").png().toBuffer()).metadata();
+  const data = Buffer.concat([Buffer.from("icc\0\0", "latin1"), zlib.deflateSync(icc)]);
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(data.length);
+  head.write("iCCP", 4, "latin1");
+  const sum = Buffer.alloc(4);
+  sum.writeUInt32BE(zlib.crc32(Buffer.concat([head.subarray(4), data])));
+  fs.writeFileSync(file, Buffer.concat([png.subarray(0, 33), head, data, sum, png.subarray(33)]));
+}
+
 // The anchor of the others: the artboard's whole pixels are Save As's. A bare photo, not
 // cropped or turned, goes to the main process, which cuts the very raster Save As writes.
 test("a bare photo's panels, side by side, are the block of it Save As writes", async () => {
@@ -319,6 +367,7 @@ test("a bare photo's panels, side by side, are the block of it Save As writes", 
     const [panel, own] = await Promise.all([readRaw(last.paths[i]), windowOf(whole, at)]);
     expect(sameRaster(panel, own), `panel ${i + 1}`).toBe(true);
   }
+  await clearToasts();
 });
 
 // Turned, mirrored, straightened and cropped by the crop tool's controls: the main process
@@ -587,17 +636,19 @@ test("a photo not decoded whole: the main process cuts it at its own size, turne
   await clearToasts();
 });
 
-// N5: the LUT tool shows a RAW rendered anew (Apple's engine), a picture of the same shape.
-// The slices are the document's, not the picture's: they stay as they were dragged.
-test("a region dragged on a RAW stays as the LUT tool renders it anew", async () => {
+// N5: the LUT tool shows a RAW rendered anew (Apple's engine), a picture of the same shape
+// and another size. The slices are the document's, not the picture's: they stay as they
+// were dragged. 11.2-8: the panels carry the RAW's EXIF, not the rendition's.
+test("a region dragged on a RAW stays as the LUT tool renders it anew, and its panels carry the RAW's EXIF", async () => {
   test.skip(lacks("lut"), "The LUT tool's rendering of a RAW is Apple's engine (macOS)");
   test.setTimeout(180_000);
   if (await backdoor("getEditorOpen")) await closeEditor(ctx.window);
   await ctx.window.evaluate(() => localStorage.removeItem("afterframe.pref.split.aspect"));
   const dir = path.join(tmp, "raw");
   fs.mkdirSync(dir);
-  // The embedded preview is the RAW's full size, so the editor opens on it.
-  await writeSyntheticDng(path.join(dir, "slices.dng"), { previewWidth: 2048, previewHeight: 1152 });
+  // The embedded preview is larger than the RAW, so the editor opens on it, and the RAW's
+  // own render is another size of the same shape.
+  await writeSyntheticDng(path.join(dir, "slices.dng"), { width: 2000, height: 1125, previewWidth: 2048, previewHeight: 1152 });
   await waitForMcp(ctx.mcpPort);
   expect(await importAndWait(ctx.mcpPort, { image_dirs: [dir] })).toMatchObject({ status: "succeeded" });
   const rows = await ctx.window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 200 }));
@@ -614,6 +665,7 @@ test("a region dragged on a RAW stays as the LUT tool renders it anew", async ()
   await dragCorner();
   const dragged = await slicesOf();
   expect(dragged.auto).toBe(false);
+  const boardBefore = (await split()).board;
 
   await ctx.window.getByTestId("tool-lut").click();
   await expect.poll(async () => (await lutState()).sourcePath, { timeout: 60_000 }).toMatch(/raw-edit-cache/);
@@ -622,10 +674,24 @@ test("a region dragged on a RAW stays as the LUT tool renders it anew", async ()
   await backdoor("waitForRender");
   expect(await slicesOf()).toEqual(dragged);
   const s = await split();
+  // Another rendition indeed: of another size.
+  expect(s.board).not.toEqual(boardBefore);
   expect(s.auto).toBe(false);
   expectTiled(s.windows, s.board);
   const { size } = await backdoor("getLayout");
   expect(Math.abs((s.rect.width * size.w) / (s.rect.height * size.h) / (0.75 * s.count) - 1)).toBeLessThan(1e-6);
+
+  // The render given another camera's EXIF, as e2e 35 does: the panels' is the RAW's.
+  const render = (await lutState()).sourcePath;
+  fs.writeFileSync(render, await sharp(render).withExif({ IFD0: { Make: "Rendition", Model: "Not the RAW" } }).jpeg({ quality: 95 }).toBuffer());
+  const { files } = await exportTo("raw-panels");
+  expect(files.length).toBe(s.count);
+  for (const file of files) {
+    const exif = (await sharp(file.path).metadata()).exif?.toString("latin1") ?? "";
+    expect(exif, `${path.basename(file.path)}: the RAW's camera`).toContain("Synthetic DNG");
+    expect(exif).not.toContain("Not the RAW");
+  }
+  await clearToasts();
 });
 
 // ── C4: the layers are cut with the artboard, and locked while it is ──────────────────
@@ -797,6 +863,91 @@ test("with a template and a text the panels are the artboard's: Enter exports th
   expect(diff).toBeLessThanOrEqual(1);
   expect(countIn(panels, RED), "the red text").toBeGreaterThan(1000);
   await clearToasts();
+});
+
+// 乙6, 丙14: until the picture of the artboard is drawn (here a font on its way) the stage
+// shows a placeholder: the photo where the layout puts it, on the artboard's background,
+// not an empty box. Read off the screen, as it is seen. Once the picture is there the
+// region's handles show on the template's white bar too, by their dark hairline.
+test("while the artboard's picture is drawn the stage shows the photo where it goes, on the artboard's white; the handles show on it", async () => {
+  test.setTimeout(90_000);
+  await openSplit(photos.blue);
+  await openTool(ctx.window, "frame");
+  await applyTemplate("bar-id");
+  await addLayers(text("slow", { fillColor: "#ff0000", x: 0.1, y: 0.15, fontSize: 60 }));
+  const { size, photo } = await backdoor("getLayout");
+  // Where the photo ends and the bar begins, down the artboard.
+  const below = (photo.y + photo.h) / size.h;
+  expect(below, "the bar under the photo").toBeLessThan(0.95);
+  const since = (await split()).picture?.generation ?? 0;
+  await slowFonts(6000);
+  let box;
+  try {
+    await ctx.window.getByTestId("tool-split").click();
+    await expect(ctx.window.locator('[data-split-picture="drawing"]')).toHaveCount(1);
+    await expect(ctx.window.locator("[data-split-placeholder] canvas")).toHaveCount(1);
+    // The artboard's box in the window (boardRect is the stage's): the picture's canvas is on it.
+    box = await ctx.window.locator("[data-split-picture]").boundingBox();
+    // Blocks of the stage about fractions of the artboard, in px on screen.
+    const at = (fx, fy, width, height) => ({ x: box.x + fx * box.width - width / 2, y: box.y + fy * box.height - height / 2, width, height });
+    // The photo, in the third panel halfway down it; the bar's white under it, in its middle.
+    expect(await shareOnScreen(at(0.8, below / 2, 30, 30), NEAR_BLUE), "the photo").toBeGreaterThan(0.9);
+    expect(await shareOnScreen(at(0.5, (below + 1) / 2, 30, 6), WHITE), "the artboard's white").toBeGreaterThan(0.9);
+    expect((await split()).picture.status).toBe("drawing");
+  } finally {
+    await slowFonts(0);
+  }
+  await pictureDrawn(since);
+  await expect(ctx.window.locator("[data-split-placeholder]")).toHaveCount(0);
+
+  // The region reaches into the white bar (D8). Its corners' handles, white, are seen there:
+  // inside the region just above its bottom edge, where the bar is white, something is not.
+  const region = await ctx.window.getByTestId("split-region").boundingBox();
+  const bottom = region.y + region.height;
+  // The blocks read, 8 px up from the region's bottom, are all on the bar (some 18 px high
+  // in a 1024 × 684 window with the layers panel open).
+  expect(bottom - 8, "the blocks read, on the bar").toBeGreaterThan(box.y + below * box.height + 2);
+  for (const x of [region.x + 6, region.x + region.width - 18]) {
+    const least = await brightestLeast({ x, y: bottom - 8, width: 12, height: 7 });
+    expect(least, `by the handle ${Math.round(x - region.x)} px into the region`).toBeLessThan(215);
+  }
+});
+
+// A 16-bit PNG, with sRGB's profile (as a 16-bit export carries one) or with none: Save As
+// and the panels are in the photo's own colours (an 8-bit decode of it, as the editor shows
+// it), and the panels are the block of the Save As.
+test("a 16-bit photo, with a profile or none: Save As and the panels are in its colours", async () => {
+  test.setTimeout(90_000);
+  const width = 2400;
+  const height = 1000;
+  const px = Buffer.alloc(width * height * 3);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 3;
+      px[i] = Math.round((x / width) * 255);
+      px[i + 1] = 255 - Math.round((x / width) * 255);
+      px[i + 2] = Math.round((y / height) * 200);
+    }
+  }
+  const shown = await readRaw(await sharp(px, { raw: { width, height, channels: 3 } }).png().toBuffer());
+  for (const profile of [true, false]) {
+    const label = profile ? "deep" : "deep-bare";
+    const file = path.join(tmp, `${label}.png`);
+    await writeDeep(file, px, { width, height, profile });
+    expect(await sharp(file).metadata()).toMatchObject({ depth: "ushort" });
+    await registerPhoto(ctx.window, file);
+    await openSplit(file);
+    const { last } = await exportTo(label);
+    expect(last.route).toBe("sharp");
+    const whole = path.join(tmp, `${label}-whole.png`);
+    await saveAs(whole);
+    const [panels, block] = await Promise.all([stitch(last.paths), windowOf(whole, spanOf(last.windows))]);
+    expect(sameRaster(panels, block), `${label}: the panels are the Save As's block`).toBe(true);
+    const off = difference(await readRaw(whole), shown);
+    test.info().annotations.push({ type: `${label}: Save As against the photo`, description: JSON.stringify(off) });
+    expect(off.mean, `${label}: the Save As is the photo's colours`).toBeLessThanOrEqual(1);
+    await clearToasts();
+  }
 });
 
 // D3: a file dragged in from Finder is not taken in Split: the editor does not claim the

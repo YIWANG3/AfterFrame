@@ -42,6 +42,8 @@ export default function SplitOverlay({ rect, count, windows = null, board = null
           width: `${rect.width}px`,
           height: `${rect.height}px`,
           border: "1.5px solid rgba(255,255,255,0.9)",
+          // Seen on a white frame too.
+          boxShadow: "0 0 0 1px rgba(0,0,0,0.3)",
         }}
       >
         {/* Move surface: the whole region drags, handles sit above it */}

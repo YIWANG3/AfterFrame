@@ -84,7 +84,7 @@ import { useLayerSelection } from "./editor/state/useLayerSelection";
 import { useLastTool } from "./editor/state/useLastTool";
 import {
   baseViewFor, fitTransformFor, isWindowView, maxScaleFor, movesView, panViewBy, screenViewFor, shownTransformFor,
-  showsFrame, splitBoxOf, viewKind, zoomViewBy,
+  showsFrame, splitBoxOf, splitPhotoRectOf, viewKind, zoomViewBy,
 } from "./editor/state/editorView";
 import { editOf, minZoomOf } from "./editor/state/cropGestures";
 import { useArtboardFit } from "./editor/state/useArtboardFit";
@@ -1862,6 +1862,22 @@ export default function EditorOverlay({
               />
             )}
 
+            {/* Until the picture of the artboard is drawn (a font on its way, a picture of
+                another shape): the photo where the layout puts it, on the artboard's
+                background and camera, as Properties draws them. The picture covers it. */}
+            {tool === "split" && splitBox && !splitPicture.canvas && contentDims && (
+              <div data-split-placeholder="true">
+                <ArtboardCanvas
+                  rect={splitBox}
+                  contentRect={splitPhotoRectOf(editLayout, splitBox)}
+                  contentDims={contentDims}
+                  bg={editorState.canvas?.bg}
+                  photoStyle={editorState.canvas?.photo}
+                  mockup={mockupAsset ? camera : null}
+                  plain={plain}
+                />
+              </div>
+            )}
             {tool === "split" && splitBox && <SplitPicture picture={splitPicture} box={splitBox} />}
             {tool === "split" && splitTool.rectPx && (
               <SplitOverlay

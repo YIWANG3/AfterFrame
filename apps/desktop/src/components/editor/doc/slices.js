@@ -134,6 +134,17 @@ export function resolveSlicesOf(slices, { aspect, cropped }) {
   return { region: trimmed(slices.region, aspect, p * count), count };
 }
 
+/** The slices with a dragged region as it is read (resolveSlicesOf): exactly the shape of
+ *  its panels on the artboard there is. What another rendition of the photo, of another
+ *  shape, keeps of them: that is no step, and takes none of the 0.5% a step may change the
+ *  shape by (keepSlices). The slices themselves where they are that already, within a
+ *  float, or are not dragged. */
+export function slicesAsRead(slices, inputs) {
+  if (!slices || !isDragged(slices)) return slices;
+  const { region } = resolveSlicesOf(slices, inputs);
+  return !region || sameRegion(region, slices.region) ? slices : { ...slices, region };
+}
+
 /** The panels in whole pixels of an artboard { w, h } px, left to right, each { left, top,
  *  width, height }: what is cut, and what is read out. Null where one would be under a
  *  pixel wide, and without a region or a size. */

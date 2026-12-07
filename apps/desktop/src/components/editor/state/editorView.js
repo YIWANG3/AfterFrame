@@ -29,6 +29,20 @@ export function splitBoxOf(board, viewportSize, placement) {
   return { x: placement.centerX - width / 2, y: placement.centerY - height / 2, width, height };
 }
 
+/**
+ * The photo on the split tool's `box` (splitBoxOf), where the layout puts it on the
+ * artboard: what its placeholder is drawn on while the picture of the artboard is drawn.
+ * The whole box where the layout has no photo's.
+ * @param {object} layout  doc/layout.js's: its `size`, and its photo's `box`, in R
+ */
+export function splitPhotoRectOf(layout, box) {
+  const photo = layout?.photo?.box;
+  if (!box || !photo || !(layout.size?.w > 0 && layout.size?.h > 0)) return box;
+  const kx = box.width / layout.size.w;
+  const ky = box.height / layout.size.h;
+  return { x: box.x + photo.x * kx, y: box.y + photo.y * ky, width: photo.w * kx, height: photo.h * ky };
+}
+
 export function viewKind(tool) {
   if (tool === "crop") return "workspace";
   if (tool === "split") return "split";

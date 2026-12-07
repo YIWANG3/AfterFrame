@@ -104,6 +104,27 @@ describe("a split export", () => {
     expect(writeSlices).toHaveBeenCalledTimes(1);
   });
 
+  // The full-size picture is what the wait is for: the render it comes in has another
+  // buildSave, which the export is of, not the one of the render Export was pressed in.
+  it("is of the edit as the render after the wait has it", async () => {
+    let go;
+    ready = vi.fn(() => new Promise((resolve) => { go = resolve; }));
+    const preview = { ...edit, picture: "preview" };
+    const fullSize = { ...edit, picture: "full-size" };
+    const host = effectHost(({ owner, buildSave }) => {
+      const original = useHeldOriginal(owner);
+      return useSplitExport({
+        saveBasePath: PHOTO, original, ready: (...args) => ready(...args), writeSlices: (...args) => writeSlices(...args),
+        buildSave, getWindows: () => WINDOWS, t,
+      });
+    }, { owner: "a", buildSave: () => preview });
+    const exporting = host.result.exportSplit({ outputDir: "/out", subfolder: false });
+    host.render({ buildSave: () => fullSize });
+    go(true);
+    expect(await exporting).toHaveLength(2);
+    expect(writeSlices.mock.calls[0][0].picture).toBe("full-size");
+  });
+
   it("of an editor closed while it waited is of the edit as it was pressed on", async () => {
     let go;
     ready = vi.fn(() => new Promise((resolve) => { go = resolve; }));

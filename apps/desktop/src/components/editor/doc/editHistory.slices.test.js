@@ -63,10 +63,13 @@ describe("what a photo opens with", () => {
     ["of its shape", { w: 3024, h: 2012 }],
     ["of another shape", { w: 1620, h: 1078 }],
     ["on its side", { w: 4024, h: 6048 }],
-  ])("another rendition %s has none to give: the slices stay everywhere", (_what, s1) => {
+  ])("another rendition %s has none to give: the slices stay everywhere, a dragged region as it reads on it", (_what, s1) => {
     const region = dragged();
     h.setPhoto({ s1, source: { assetId: 1, path: "/r.tif" } });
-    expect(slicesNow()).toBe(region);
+    // What is seen of it there: exactly the shape of its panels, and so its own.
+    expect(slicesNow()).toEqual({ ...region, region: resolveSlices(h.live.doc, layoutOf(h.live.doc)).region });
+    expect(boardOf(h.steps.at(-1).doc).slices).toBe(slicesNow());
+    if (s1.w / s1.h === S1.w / S1.h) expect(slicesNow()).toBe(region);
     expect(boardOf(h.baseline.doc).slices).toEqual(OPENED);
     expect(boardOf(h.steps[0].doc).slices).toEqual(OPENED);
     h.undo();
@@ -140,18 +143,35 @@ describe("the 0.5% rule", () => {
     expect(slicesNow()).toEqual(toDefault(region));
   });
 
-  it("is not of a rendition of another shape (the crop carried over): the region stays, read just as many panels", () => {
+  it("is not of a rendition of another shape (the crop carried over): the region stays, as it reads, just as many panels", () => {
     const region = dragged();
     const [was, is] = [{ width: 2200, height: 1464 }, { width: 2200, height: 1238 }];
     const carry = (state) => carryCrop(state, was, is, true);
     h.mapHistory(carry, carriedNodes(was, is, true));
     h.apply(carry(h.state), { stash: false, carried: true });
     h.setPhoto({ s1: { w: 6048, h: 3403 }, source: { assetId: 1, path: "/r.tif" } });
-    expect(slicesNow()).toBe(region);
-    expect(h.steps.map(({ doc }) => boardOf(doc).slices).at(-1)).toBe(region);
     const { region: read, count } = resolveSlices(h.live.doc, layoutOf(h.live.doc));
+    expect(slicesNow()).toEqual({ ...region, region: read });
+    expect(h.steps.map(({ doc }) => boardOf(doc).slices).at(-1)).toBe(slicesNow());
+    expect(read).toEqual(Object.fromEntries(Object.entries(region.region).map(([side, value]) => [side, expect.closeTo(value, 3)])));
     expect(count).toBe(2);
     expect((read.w * aspectOf(h.live.doc)) / read.h).toBeCloseTo(panelAspectOf(region) * 2, 9);
+  });
+
+  // A RAW's own render can be a little another shape than the preview it was opened on,
+  // too little for the crop to be carried over (cropGestures.carryCrop, under 0.5%): the
+  // artboard's shape changes with no step. The steps after it still have all of the 0.5%.
+  it("is not of a rendition a little another shape: the steps after it have all of the 0.5%", () => {
+    const region = dragged();
+    const was = aspectOf(h.live.doc);
+    h.setPhoto({ s1: { w: 6000, h: 4000 }, source: { assetId: 1, path: "/r.tif" } });
+    const is = aspectOf(h.live.doc);
+    expect(1 - is / was).toBeCloseTo(0.002, 3);
+    expect(slicesNow().region.w).toBeCloseTo(region.region.w, 2);
+    croppedBy(0.996);
+    expect(slicesNow()).toMatchObject({ auto: false, region: { x: expect.closeTo(region.region.x, 2) } });
+    croppedBy(0.998);
+    expect(slicesNow()).toEqual(toDefault(region));
   });
 });
 

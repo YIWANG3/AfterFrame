@@ -160,6 +160,10 @@ function register({
     // free angle are expressed in (transformedPreview).
     // 0° still needs an explicit rotate(0) to suppress sharp's EXIF auto-orient.
     let pipeline = sharp(sourcePath, { limitInputPixels: false, sequentialRead: true, autoOrient: keepSource });
+    // A 16-bit RGB or grey photo with no profile is sRGB, as the editor shows it: converted
+    // as one (withMetadata), libvips would take it for another colour space. Only that one:
+    // a profile says what the colours are, and CMYK is converted by its own.
+    if (!meta.icc && (meta.space === "rgb16" || meta.space === "grey16")) pipeline = pipeline.pipelineColourspace("srgb");
     pipeline = pipeline.rotate(orient.angle);
     if (orient.flop) pipeline = pipeline.flop();
 
@@ -330,7 +334,9 @@ function register({
     if (savePaths.length !== count) throw new Error(`${savePaths.length} save paths for ${count} panels`);
     const t0 = Date.now();
     const { pipeline } = await buildRegionPipeline(options, { strict: !!options.lattice?.expected });
-    const { data, info } = await pipeline.raw().toBuffer({ resolveWithObject: true });
+    // In the colours Save As encodes (encodeRegion): read out bare, a 16-bit photo with a
+    // profile comes out in other colours than its Save As.
+    const { data, info } = await pipeline.keepMetadata().withMetadata({ orientation: 1 }).raw().toBuffer({ resolveWithObject: true });
     const cut = { w: info.width, h: info.height };
     if (size && (size.w !== cut.w || size.h !== cut.h)) {
       throw new Error(`lattice-mismatch: the plan's artboard is ${size.w}×${size.h}, the file's cut ${cut.w}×${cut.h} (${sourcePath})`);

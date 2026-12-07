@@ -15,7 +15,7 @@ import { applyTemplate } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import {
   KEEP_WITHIN, defaultRegion, initialSlices, keepSlices, panelAspectOf, reshapeRegion, resetSliceRegion, resolveSlices,
-  resolveSlicesOf, setSliceAspect, setSliceCount, setSliceRegion, sliceInputsOf, sliceWindows, slicesOf,
+  resolveSlicesOf, setSliceAspect, setSliceCount, setSliceRegion, sliceInputsOf, sliceWindows, slicesAsRead, slicesOf,
 } from "./slices";
 import { builtin, openBoard } from "./testing/boardEdit";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
@@ -235,6 +235,16 @@ describe("a dragged region, as it is read", () => {
 
   it("is nowhere without an artboard to be on", () => {
     expect(resolveSlicesOf(slices, { aspect: null, cropped: false })).toEqual({ region: null, count: 2 });
+  });
+
+  // What another rendition of another shape keeps of them (editHistory.setPhoto).
+  it("is what slicesAsRead stores: the same slices where that is what they hold, or are not dragged", () => {
+    const aspect = 1.5 * 1.003;
+    expect(slicesAsRead(slices, { aspect, cropped: false })).toEqual({ ...slices, region: resolveSlicesOf(slices, { aspect, cropped: false }).region });
+    expect(slicesAsRead(slices, { aspect: 1.5, cropped: false })).toBe(slices);
+    const auto = initialSlices(null);
+    expect(slicesAsRead(auto, { aspect, cropped: false })).toBe(auto);
+    expect(slicesAsRead(slices, { aspect: null, cropped: false })).toBe(slices);
   });
 });
 

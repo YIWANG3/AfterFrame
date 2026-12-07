@@ -22,6 +22,8 @@ export default function CropOverlay({ cropRect, viewportSize, onBeginResize }) {
           width: `${cropRect.width}px`,
           height: `${cropRect.height}px`,
           border: "1.5px solid rgba(255,255,255,0.9)",
+          // Seen on a white frame too.
+          boxShadow: "0 0 0 1px rgba(0,0,0,0.3)",
         }}
       >
         <div className="pointer-events-none absolute inset-y-0" style={{ left: "33.333%", width: "1.5px", backgroundColor: "rgba(255,255,255,0.6)" }} />

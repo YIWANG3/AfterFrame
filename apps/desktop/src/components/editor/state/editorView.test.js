@@ -7,7 +7,7 @@ import { editOf, panCrop, screenCrop, wheelZoom } from "./cropGestures";
 import { BASE_STATE } from "./editorStateModel";
 import {
   baseViewFor, clampViewPan, fitTransformFor, isWindowView, maxScaleFor, movesView, panViewBy, placeEdit, screenViewFor,
-  shownTransformFor, showsFrame, splitBoxOf, viewAfterStep, viewKind, zoomFor, zoomViewBy,
+  shownTransformFor, showsFrame, splitBoxOf, splitPhotoRectOf, viewAfterStep, viewKind, zoomFor, zoomViewBy,
 } from "./editorView";
 
 const NO_PAD = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -461,5 +461,21 @@ describe("the split tool's box", () => {
     expect(splitBoxOf({ w: 0, h: 10 }, viewportSize, placement)).toBeNull();
     expect(splitBoxOf({ w: 10, h: 10 }, null, placement)).toBeNull();
     expect(splitBoxOf({ w: 10, h: 10 }, viewportSize, null)).toBeNull();
+  });
+});
+
+describe("the photo on the split tool's stage (its placeholder's)", () => {
+  const box = { x: 100, y: 50, width: 800, height: 400 };
+
+  it("is where the layout puts it on the artboard, on the artboard's box", () => {
+    // A photo of 1.5 × 0.8 R in margins: an artboard of 2 × 1 R, drawn 800 × 400.
+    const layout = { size: { w: 2, h: 1 }, photo: { box: { x: 0.25, y: 0.1, w: 1.5, h: 0.8 } } };
+    expect(splitPhotoRectOf(layout, box)).toEqual({ x: 200, y: 90, width: 600, height: 320 });
+  });
+
+  it("is the whole box without a photo's in the layout, and none without a box", () => {
+    expect(splitPhotoRectOf({ size: { w: 1, h: 1 }, photo: null }, box)).toBe(box);
+    expect(splitPhotoRectOf(null, box)).toBe(box);
+    expect(splitPhotoRectOf({ size: { w: 1, h: 1 }, photo: { box: { x: 0, y: 0, w: 1, h: 1 } } }, null)).toBeNull();
   });
 });

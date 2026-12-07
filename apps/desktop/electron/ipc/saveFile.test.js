@@ -15,6 +15,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const zlib = require("node:zlib");
 const sharp = require("sharp");
 
 const { register, rotatedBounds } = require("./saveFile");
@@ -1005,5 +1006,49 @@ test("the slices of a Display P3 photo are the colours of its Save As", async (t
       sourcePath, s1: { w: 60, h: 40 }, dir, label: `p3-${format}`,
       transform: { quarterTurns: 0, freeAngle: 0, flipX: false, flipY: false, crop: null }, region: { x: 0, y: 0, w: 1, h: 1 }, count: 2,
     });
+  }
+});
+
+// A 16-bit PNG of `noise(61, 43)` (each 8-bit value v as v × 257), with an iCCP chunk of
+// sRGB's profile after its header (IHDR ends at byte 33) where `profile` is asked for: a
+// 16-bit PNG or TIFF export carries one.
+async function deepNoise(file, { profile }) {
+  const png = await noise(61, 43).toColourspace("rgb16").png().toBuffer();
+  let bytes = png;
+  if (profile) {
+    const { icc } = await sharp(await sharp({ create: { width: 1, height: 1, channels: 3, background: "#000" } }).withIccProfile("srgb").png().toBuffer()).metadata();
+    const data = Buffer.concat([Buffer.from("icc\0\0", "latin1"), zlib.deflateSync(icc)]);
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(data.length);
+    head.write("iCCP", 4, "latin1");
+    const sum = Buffer.alloc(4);
+    sum.writeUInt32BE(zlib.crc32(Buffer.concat([head.subarray(4), data])));
+    bytes = Buffer.concat([png.subarray(0, 33), head, data, sum, png.subarray(33)]);
+  }
+  await fs.promises.writeFile(file, bytes);
+  const { depth, icc } = await sharp(file).metadata();
+  assert.deepEqual([depth, !!icc], ["ushort", profile]);
+}
+
+// The slices are read out in the colours Save As encodes, not in libvips's bare read of
+// the 16 bits; and those are the photo's as the editor shows it (an 8-bit decode of it,
+// here the noise itself): a 16-bit photo with no profile is sRGB too, not another space.
+test("the slices and the Save As of a 16-bit photo, with a profile or none, are the photo's colours", async (t) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-slices-16-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+  const shown = await noise(61, 43).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  for (const profile of [true, false]) {
+    const label = profile ? "deep" : "deep-bare";
+    const sourcePath = path.join(dir, `${label}.png`);
+    await deepNoise(sourcePath, { profile });
+    await slicesAgainstSave(t, {
+      sourcePath, s1: { w: 61, h: 43 }, dir, label,
+      transform: { quarterTurns: 0, freeAngle: 0, flipX: false, flipY: false, crop: null }, region: { x: 0, y: 0, w: 1, h: 1 }, count: 2,
+    });
+    const whole = await rgba(path.join(dir, `${label}-whole.png`));
+    let off = 0;
+    for (let i = 0; i < whole.data.length; i += 1) off = Math.max(off, Math.abs(whole.data[i] - shown.data[i]));
+    // sRGB's profile read in 16 bits and written in 8 is a few levels off at most.
+    assert.ok(off <= (profile ? 8 : 0), `${label}: the Save As is up to ${off} levels off the photo`);
   }
 });

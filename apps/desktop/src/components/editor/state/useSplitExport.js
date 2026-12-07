@@ -61,6 +61,10 @@ export function useSplitExport({
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState(null);
   const exportingRef = useRef(false);
+  // The render's own, after the wait too: what the edit is drawn with may have come meanwhile
+  // (the full-size picture, a depth field), as in useEditorSave.
+  const buildSaveRef = useRef(buildSave);
+  buildSaveRef.current = buildSave;
   // The last export, for the e2e backdoor (lastSplitExport): which way it went, its
   // files, and where each panel is on the artboard it was cut from.
   const lastExportRef = useRef(null);
@@ -80,7 +84,7 @@ export function useSplitExport({
       // Of the edit as it is once what it is drawn with has come; as it was pressed on where
       // the editor was closed meanwhile; none where that took too long, which is said.
       let save = pressed;
-      if (await ready(on, t("split.notReady"))) save = buildSave();
+      if (await ready(on, t("split.notReady"))) save = buildSaveRef.current();
       else if (original.isOpen(on)) return null;
       const { count } = resolveSlices(save.doc, save.env.layout);
       const savePaths = splitPanelPaths(saveBasePath, outputDir, subfolder, count);

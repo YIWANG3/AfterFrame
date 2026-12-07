@@ -270,9 +270,10 @@ test("dragged, the region stays on the artboard; a crop of another shape gives t
   const back = await splitShown();
   for (const side of Object.keys(dragged)) expect(back[side]).toBeCloseTo(dragged[side], 4);
 
-  // The footer's reset: the default region, a step of its own.
+  // The footer's reset (D10), by its name: the default region, a step of its own.
   const before = (await state()).historyIndex;
-  await ctx.window.getByTestId("split-reset").click();
+  await expect(ctx.window.getByTestId("split-reset")).toHaveAttribute("title", "Reset region");
+  await ctx.window.getByRole("button", { name: "Reset region", exact: true }).click();
   await expect.poll(async () => (await split()).auto).toBe(true);
   expect((await state()).historyIndex).toBe(before + 1);
   const reset = await splitShown();
@@ -339,6 +340,10 @@ test("of a straightened crop, the panels are the middle of the artboard Save As 
   expect(width).toBeLessThanOrEqual(crop.width + 1);
   expect(height).toBeLessThanOrEqual(crop.height + 1);
   expect(Math.max(width / crop.width, height / crop.height)).toBeGreaterThan(0.99);
+
+  // In the middle of the artboard: worked out here, not read from the windows.
+  expect(Math.abs(windows[0].left - (crop.width - width) / 2), "in the middle across").toBeLessThanOrEqual(1);
+  expect(Math.abs(windows[0].top - (crop.height - height) / 2), "in the middle down").toBeLessThanOrEqual(1);
 
   // Against the same place of the saved crop, 10 × 10 points of each panel.
   let { left } = windows[0];

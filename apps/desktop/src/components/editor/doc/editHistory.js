@@ -13,7 +13,7 @@ import { blobKeysOf, createBlobStore } from "./blobStore";
 import { boardOf, featherOf, mapAttached, patchBoard, patchFeather, photoOf, removeNode } from "./commands";
 import { applyTemplate, frameOf, removeFrame, setMockup } from "./frameCommands";
 import { docFromLegacy } from "./legacy";
-import { keepSlices } from "./slices";
+import { keepSlices, slicesAsRead, sliceInputsOf } from "./slices";
 import { createTransition } from "./transition";
 
 // Further back than anyone undoes; past it the oldest step falls off.
@@ -282,18 +282,30 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
      * @param {object} photo  s1 and source, as in docFromLegacy; and `slices` (doc/slices.js
      *   initialSlices) where the photo is opened: what it is opened with, and the edit
      *   before its first step, have those. Another rendition has none to give, and the
-     *   slices there are stay
+     *   slices there are stay: of another shape, a dragged region as it reads on it
      */
     setPhoto(photo) {
       const opening = Object.hasOwn(photo, "slices");
       const given = opening ? photo : { ...photo, slices: boardOf(blank).slices };
       // What the layers read as depends on its shape.
-      if (photo.s1.w / photo.s1.h !== aspect) begin(given);
+      const reshaped = photo.s1.w / photo.s1.h !== aspect;
+      if (reshaped) begin(given);
       const { sources, ...opened } = blankOf(given);
+      // A dragged region is kept as it reads on the artboard of the new shape (doc/slices.js
+      // slicesAsRead), which is what is seen: the rendition is no step, and leaves the 0.5%
+      // to the user's steps. Read on the live document first, one for each slices object,
+      // so that the documents that shared one go on sharing it.
+      const asRead = new Map();
+      const readAnew = (doc) => {
+        const { slices } = boardOf(doc);
+        if (!asRead.has(slices)) asRead.set(slices, slicesAsRead(slices, sliceInputsOf(doc, transition.layoutOf(doc))));
+        const next = asRead.get(slices);
+        return next === slices ? doc : patchBoard(doc, { slices: next });
+      };
       const of = (at, slices = boardOf(at.doc).slices) => {
         // Once there is a name it stays, whichever rendition comes.
-        const named = patchBoard(at.doc, { name: boardOf(at.doc).name ?? boardOf(opened).name, slices });
-        return { ...at, doc: { ...named, sources } };
+        const named = { ...patchBoard(at.doc, { name: boardOf(at.doc).name ?? boardOf(opened).name, slices }), sources };
+        return { ...at, doc: reshaped ? readAnew(named) : named };
       };
       blank = of({ doc: blank }, given.slices).doc;
       live = { ...of(live, opening ? photo.slices : undefined), transition };
