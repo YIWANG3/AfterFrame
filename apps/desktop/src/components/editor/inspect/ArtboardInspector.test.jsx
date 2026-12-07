@@ -37,16 +37,17 @@ describe("the artboard's panel", () => {
     expect([current(), current({ currentTemplate: "bar-id" })]).toEqual([null, "bar-id"]);
   });
 
-  it("gives the artboard's section its turn and its export size", () => {
+  it("gives the artboard's section its turn, its export size and Split", () => {
     const onRotate = () => {};
     const onExportScale = () => {};
+    const onSplit = () => {};
     const props = opened({
       canvasOrientation: { cell: "4:5", inverted: true }, canvasLandscape: true, onCanvasRotate: onRotate, canvasRotateLocked: true,
-      exportScale: { mode: "long-edge", px: 2048 }, exportSize: "2048 × 1365", exportEdge: 2048, exportLimit: 6000, onExportScale,
+      exportScale: { mode: "long-edge", px: 2048 }, exportSize: "2048 × 1365", exportEdge: 2048, exportLimit: 6000, onExportScale, onSplit,
     }).find((el) => el.type === ArtboardSection).props;
     expect(props).toMatchObject({
       orientation: { cell: "4:5", inverted: true }, landscape: true, onRotate, rotateLocked: true,
-      exportScale: { mode: "long-edge", px: 2048 }, exportSize: "2048 × 1365", exportEdge: 2048, exportLimit: 6000, onExportScale,
+      exportScale: { mode: "long-edge", px: 2048 }, exportSize: "2048 × 1365", exportEdge: 2048, exportLimit: 6000, onExportScale, onSplit,
     });
   });
 

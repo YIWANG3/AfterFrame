@@ -366,7 +366,8 @@ export default function TextCanvas({
     return url;
   };
 
-  if ((tool !== "text" && tool !== "frame") || !imageRect) return null;
+  // The tools that edit layers on the canvas: Properties, Text and Frame.
+  if ((tool !== "inspect" && tool !== "text" && tool !== "frame") || !imageRect) return null;
 
   const scale = imageRect.width / 1920;
 

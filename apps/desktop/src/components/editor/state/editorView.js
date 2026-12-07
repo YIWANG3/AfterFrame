@@ -12,11 +12,11 @@ import { screenCrop } from "./cropGestures";
 //   split      the whole photo under the split region
 //   browse     the whole photo, to pick from (Sticker, AI)
 //   artboard   the output: the cropped photo in its margins, if it has any
-//              (Text, Frame, LUT)
+//              (Properties, Text, Frame, LUT)
 export function viewKind(tool) {
   if (tool === "crop") return "workspace";
   if (tool === "split") return "split";
-  if (tool === "text" || tool === "frame" || tool === "lut") return "artboard";
+  if (tool === "inspect" || tool === "text" || tool === "frame" || tool === "lut") return "artboard";
   return "browse";
 }
 

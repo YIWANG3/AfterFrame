@@ -10,6 +10,8 @@ import { Panel as AiRepaintPanel } from "../../features/repaint/renderer/index.j
 import BeforeAfterCompare from "./editor/BeforeAfterCompare";
 import TextPanel from "./editor/TextPanel";
 import ArtboardInspector from "./editor/inspect/ArtboardInspector";
+import InspectPanel from "./editor/inspect/InspectPanel";
+import { panelOf } from "./editor/inspect/panelOf";
 import TextCanvas from "./editor/TextCanvas";
 import { useFrameTool } from "./editor/state/useFrameTool";
 import { useFramePlacement } from "./editor/state/useFramePlacement";
@@ -24,6 +26,7 @@ import { paintRoi, roiRectInS2n } from "./editor/render/roiRaster";
 import ArtboardCanvas from "./editor/components/ArtboardCanvas";
 import { mockupHidesPhoto, mockupRotation } from "./editor/render/mockupLayout";
 import { isUserTemplate } from "./editor/frameUserTemplates";
+import { templateName } from "./editor/layers/layerLabels";
 import { orientationOf, rotateArtboard, setExportScale } from "./editor/doc/artboardCommands";
 import { boardOf, photoOf } from "./editor/doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./editor/doc/components";
@@ -88,7 +91,7 @@ import { useAddToFolder } from "../hooks/useAddToFolder";
 import { usePref } from "../hooks/usePref";
 import { Z } from "../ui";
 import { POINTER_FOCUS_ATTR } from "../ui/buttonLike";
-import { LayerScope, keyPressesControl, ownsKeys, useLayer } from "../ui/layers";
+import { LayerScope, keyPressesControl, keyboardFocused, ownsKeys, useLayer } from "../ui/layers";
 import { bool, oneOf, readPref, text, writePref } from "../utils/prefs";
 import { matchShortcut } from "../shortcuts/store";
 import { geometryFromLegacy, makeFrames, mirrorGeometry, turnGeometry } from "../../shared/editGeometry.mjs";
@@ -199,12 +202,13 @@ export default function EditorOverlay({
   const [spacePressed, setSpacePressed] = useState(false);
   const [viewPanning, setViewPanning] = useState(false); // for the cursor, and what waits for its end
   const [tool, setTool] = useState("crop");
-  // The two tools that edit layers on the composed canvas: Text (what is
-  // written on the photo) and Frame (the frame around it).
-  const layerTool = tool === "text" || tool === "frame";
-  // The panel the right card shows (its data-editor-panel, the backdoor's
-  // getState().panel): for now each tool's own.
-  const panel = tool;
+  // The tools that edit layers on the composed canvas: Properties (whatever is selected),
+  // Text (what is written on the photo) and Frame (the frame around it).
+  const layerTool = tool === "inspect" || tool === "text" || tool === "frame";
+  // Properties and Frame have what a frame is made with at hand (the EXIF, the logos, the
+  // user's templates): loaded once for the photo, not again each time something else is
+  // selected.
+  const frameAtHand = tool === "frame" || tool === "inspect";
   // Split export destination: target folder (null = the original's folder)
   // and whether to create a <stem>_split subfolder inside it. Not part of the
   // undo history — a destination, not an edit. Both are remembered for the
@@ -220,6 +224,9 @@ export default function EditorOverlay({
   const displayBasisRef = useRef(null);
   // What is selected, of the whole document, whichever tool or panel picks it.
   const { selectedIds, setSelectedIds, selectLayers } = useLayerSelection({ doc: edit.doc, layout: editLayout });
+  // The panel the right card shows (its data-editor-panel, the backdoor's getState().panel):
+  // in Properties the one of what is selected (inspect/panelOf.js), else each tool's own.
+  const panel = tool === "inspect" ? panelOf(edit.doc, selectedIds) : tool;
   // Text tool — new texts, the clipboard and the order of the layers (commits into the
   // shared history via commitLayers).
   const {
@@ -731,7 +738,7 @@ export default function EditorOverlay({
     crop: normalizedCrop, freeAngle, roi, gradedRoi: lutTool.gradedRoi, frames,
   });
   // Its colours, for the Frame panel's swatch of them.
-  const bgPalette = useSettledPalette(tool === "frame", plain);
+  const bgPalette = useSettledPalette(frameAtHand, plain);
   // The size a template is laid out on.
   const contentDims = useMemo(
     () => (transformedPreview ? getContentDims(transformedPreview, normalizedCrop) : null),
@@ -925,7 +932,7 @@ export default function EditorOverlay({
   // edit out with it (layoutEnvRef, set as soon as it is known), once: that layout is the
   // one waited for and read pixels for.
   const layoutEnv = useLayoutEnv({
-    open, item, itemKey, active: tool === "frame", doc: edit.doc, sourceImage, blobs,
+    open, item, itemKey, active: frameAtHand, doc: edit.doc, sourceImage, blobs,
     plain, whenGraded: lutTool.whenGraded, transformedPreview, normalizedCrop, freeAngle,
     envRef: layoutEnvRef, layoutOf: edit.transition.layoutOf,
   });
@@ -933,9 +940,11 @@ export default function EditorOverlay({
   layoutMeasureRef.current = layoutEnv.measure;
   layoutFontsRef.current = layoutEnv.fonts;
 
-  // The Frame tool's templates, their thumbnails on this photo and the camera's logos.
+  // The Frame tool's templates, their thumbnails on this photo and the camera's logos. The
+  // thumbnails are made while there are templates to show: in Frame, and in Properties'
+  // panels of the artboard and the instance.
   const frameTool = useFrameTool({
-    active: tool === "frame",
+    active: tool === "frame" || (tool === "inspect" && (panel === "artboard" || panel === "instance")),
     transformedPreview,
     normalizedCrop,
     freeAngle,
@@ -959,9 +968,18 @@ export default function EditorOverlay({
     });
   }
 
+  // A template put on or taken away turns the Frame tool on, from Text say, and leaves
+  // Properties as it is: it was put on there (丙 10). The pointer's outline goes with the
+  // panel it was over.
+  function toFrameTool() {
+    setTool((now) => (now === "inspect" ? now : "frame"));
+    setHoverId(null);
+  }
+
   // A command of the frame's, as one step: the view fitted again where the output has
   // another shape. `put`: a template put on or taken away, which fits the view whatever
-  // its shape, lets go of the elements that were selected and turns the Frame tool on.
+  // its shape, lets go of the elements that were selected and turns the Frame tool on
+  // (toFrameTool).
   function changeFrame(command, { put = false } = {}) {
     const before = editorStateRef.current;
     command();
@@ -969,7 +987,7 @@ export default function EditorOverlay({
     if (put || !canvasShapeEquals(before.canvas, after.canvas)) resetViewToFit(after);
     if (!put) return;
     letGoOfFrameElements();
-    setTool("frame");
+    toFrameTool();
   }
 
   // The artboard turned the other way round (artboardCommands.rotateArtboard), one step: in
@@ -1150,15 +1168,25 @@ export default function EditorOverlay({
     },
   });
 
-  // Switching tools resets the depth-map debug overlay for every tool except
-  // text (which owns the depth toggle). What is selected stays: either tool edits
-  // any layer, on the photo or on the artboard.
+  // Another tool drops the frame's changes still waiting, but for one between Properties and
+  // Frame, which both put templates on (丙 10). The depth map's overlay goes for every tool
+  // but Text, which has its toggle, and Properties. What is selected stays: each tool
+  // edits any layer, on the photo or on the artboard.
   const selectTool = (next) => {
-    if (next !== tool) dropFrameChanges();
+    const framesBoth = (tool === "inspect" || tool === "frame") && (next === "inspect" || next === "frame");
+    if (next !== tool && !framesBoth) dropFrameChanges();
     setTool(next);
     setHoverId(null);
-    if (next !== "text") setDepthMapVisible(false);
+    if (next !== "text" && next !== "inspect") setDepthMapVisible(false);
   };
+
+  // A tool opened from a row of a panel (Properties' Crop and LUT, the artboard's Split): from
+  // the keys, the focus goes on to that tool's button on the rail, as it does from the crop's
+  // Done, not to the page.
+  function openToolFrom(key, button) {
+    if (keyboardFocused(button)) focusToolRef.current = key;
+    selectTool(key);
+  }
 
   // The crop tool's Done: back to the tool from before it, Text on a photo none
   // was used on yet. The crop stays the edit it is, to be undone from there. What
@@ -1352,6 +1380,90 @@ export default function EditorOverlay({
     const cropH = Math.round(cropRect.height * scale);
     return `· ${dims} · ${t("overlay.tools.crop")} ${cropW} × ${cropH}`;
   })();
+
+  // The artboard's panel, the Frame tool's and Properties' with nothing selected.
+  const artboardProps = {
+    layers: displayLayers,
+    selectedIds,
+    onPatchCoalesced: coalescePatch,
+    isAttached: (id) => attachedIds.has(id),
+    hasSceneDepth: !!depthField,
+    styleBasis: styleBasisOf(edit.transition.sizeBasis(edit.doc), transformedPreview, normalizedCrop, layoutPad),
+    onReset: clearFramePreset,
+    onUndo: handleUndo,
+    onRedo: handleRedo,
+    canUndo: historyIndex > 0,
+    canRedo: historyIndex >= 0 && historyIndex < history.length - 1,
+    framePresets: frameTool.templates,
+    frameThumbs: frameTool.thumbs,
+    frameCellAspect: frameTool.cellAspect,
+    currentTemplate: componentOf(edit.doc)?.id ?? null,
+    onApplyPreset: applyFramePreset,
+    onClearPreset: clearFramePreset,
+    onSaveTemplate: saveFrameTemplate,
+    onRenameTemplate: (id, name) => frameTool.renameTemplate(id, name),
+    onDuplicateTemplate: (id, name) => frameTool.duplicateTemplate(id, name),
+    onDeleteTemplate: (id) => frameTool.deleteTemplate(id),
+    changedElements: instanceEdits.changed,
+    removedElements: instanceEdits.removed,
+    onRestoreAll: instanceEdits.restoreAll,
+    onRestoreRemoved: instanceEdits.restore,
+    ...elementEdits,
+    onAddFrameInfo: (key, tokenSource) => addFrameText({
+      text: frameTool.resolveSource(tokenSource), tokenSource, secondary: key === "lens_model" || key === "exif",
+    }),
+    onAddFrameText: () => addFrameText({ text: t("frame.newText") }),
+    onPlaceLogo: (logo) => placePersonalLogo(logo),
+    cameraLogo: frameTool.cameraLogo,
+    onPlaceCameraLogo: (mark) => placeCameraLogo(mark),
+    onChooseCameraLogo: (logo, scope) => chooseCameraLogo(logo, scope),
+    canvasPad: editorState.canvas?.pad,
+    canvasBg: editorState.canvas?.bg,
+    canvasAspect: editorState.canvas?.aspect ?? null,
+    canvasPhoto: editorState.canvas?.photo ?? null,
+    bgPalette,
+    bgPaletteNow: plain.palette,
+    onCanvasPad: (patch) => {
+      // Live (no history) while dragging the slider — keeps it smooth.
+      const s = editorStateRef.current;
+      applyCanvasPad({ ...s.canvas.pad, ...patch });
+    },
+    onCanvasPadCommit: () => recordState(editorStateRef.current),
+    onCanvasBg: (nextBg, { live = false } = {}) => {
+      // A slider mid-drag: show it, record on release.
+      if (live) {
+        const s = editorStateRef.current;
+        bgLiveRef.current = true;
+        applyState({ ...s, canvas: { ...s.canvas, bg: nextBg } });
+        return;
+      }
+      // A margin, corners and a shadow come with a background made
+      // from the photo, as apply_frame gives them (photoBgPatch).
+      recordCanvasInTurn((canvas) => photoBgPatch(canvas, nextBg));
+    },
+    onCanvasAspect: (aspect) => recordCanvasInTurn(() => ({ aspect })),
+    canvasOrientation: orientation,
+    canvasLandscape: editLayout.size.w > editLayout.size.h,
+    onCanvasRotate: orientation ? rotateBoard : undefined,
+    // A camera's picture is turned by how it is held (MockupControls).
+    canvasRotateLocked: !!camera,
+    exportScale: boardOf(edit.doc).export?.scale ?? null,
+    exportSize,
+    exportEdge: exportPixels ? Math.max(exportPixels.w, exportPixels.h) : null,
+    exportLimit,
+    onExportScale: chooseExportScale,
+    onSplit: (button) => openToolFrom("split", button),
+    onCanvasPhoto: applyCanvasPhoto,
+    onCanvasPhotoCommit: () => recordState(editorStateRef.current),
+    canvasMockup: mockupAsset ? camera : null,
+    mockupRotation: mockupAsset && contentDims
+      ? mockupRotation(mockupAsset, camera, contentDims.width, contentDims.height)
+      : 0,
+    onCanvasMockup: changeMockup,
+    mockupMissing: frameTool.mockupMissing,
+  };
+  // The layer of Properties' layer panel: the one selected, in the numbers the panel shows.
+  const inspectedLayer = panel === "layer" ? displayLayers.find((layer) => selectedIds.has(layer.id)) ?? null : null;
 
   return (
     <LayerScope layer={editorLayer}>
@@ -1679,84 +1791,40 @@ export default function EditorOverlay({
               </div>
             ) : tool === "frame" ? (
               <div data-editor-panel={panel}>
-                <ArtboardInspector
-                  layers={displayLayers}
-                  selectedIds={selectedIds}
-                  onPatchCoalesced={coalescePatch}
+                <ArtboardInspector {...artboardProps} />
+              </div>
+            ) : tool === "inspect" ? (
+              <div data-editor-panel={panel}>
+                <InspectPanel
+                  panel={panel}
+                  artboard={artboardProps}
+                  image={{
+                    lut: editorState.lut,
+                    hasLut: lutAvailable,
+                    onCrop: (button) => openToolFrom("crop", button),
+                    onLut: (button) => openToolFrom("lut", button),
+                  }}
+                  layer={inspectedLayer}
+                  inspector={{
+                    onPatchCoalesced: coalescePatch,
+                    hasSceneDepth: !!depthField && !!inspectedLayer && attachedIds.has(inspectedLayer.id),
+                    ...elementEdits,
+                  }}
+                  template={inspectedLayer && elementEdits.elementOf(inspectedLayer.id) ? {
+                    name: templateName(componentOf(edit.doc), t),
+                    changed: instanceEdits.changed > 0 || instanceEdits.removed.length > 0,
+                    onSwitch: () => setSelectedIds(new Set([frameOf(edit.doc).id])),
+                    onRestoreAll: instanceEdits.restoreAll,
+                  } : null}
                   isAttached={(id) => attachedIds.has(id)}
-                  hasSceneDepth={!!depthField}
-                  styleBasis={styleBasisOf(edit.transition.sizeBasis(edit.doc), transformedPreview, normalizedCrop, layoutPad)}
+                  styleBasis={artboardProps.styleBasis}
+                  selected={displayLayers.filter((layer) => selectedIds.has(layer.id))}
+                  onAlign={commitPatch}
                   onReset={clearFramePreset}
                   onUndo={handleUndo}
                   onRedo={handleRedo}
                   canUndo={historyIndex > 0}
                   canRedo={historyIndex >= 0 && historyIndex < history.length - 1}
-                  framePresets={frameTool.templates}
-                  frameThumbs={frameTool.thumbs}
-                  frameCellAspect={frameTool.cellAspect}
-                  currentTemplate={componentOf(edit.doc)?.id ?? null}
-                  onApplyPreset={applyFramePreset}
-                  onClearPreset={clearFramePreset}
-                  onSaveTemplate={saveFrameTemplate}
-                  onRenameTemplate={(id, name) => frameTool.renameTemplate(id, name)}
-                  onDuplicateTemplate={(id, name) => frameTool.duplicateTemplate(id, name)}
-                  onDeleteTemplate={(id) => frameTool.deleteTemplate(id)}
-                  changedElements={instanceEdits.changed}
-                  removedElements={instanceEdits.removed}
-                  onRestoreAll={instanceEdits.restoreAll}
-                  onRestoreRemoved={instanceEdits.restore}
-                  {...elementEdits}
-                  onAddFrameInfo={(key, tokenSource) => addFrameText({
-                    text: frameTool.resolveSource(tokenSource), tokenSource, secondary: key === "lens_model" || key === "exif",
-                  })}
-                  onAddFrameText={() => addFrameText({ text: t("frame.newText") })}
-                  onPlaceLogo={(logo) => placePersonalLogo(logo)}
-                  cameraLogo={frameTool.cameraLogo}
-                  onPlaceCameraLogo={(mark) => placeCameraLogo(mark)}
-                  onChooseCameraLogo={(logo, scope) => chooseCameraLogo(logo, scope)}
-                  canvasPad={editorState.canvas?.pad}
-                  canvasBg={editorState.canvas?.bg}
-                  canvasAspect={editorState.canvas?.aspect ?? null}
-                  canvasPhoto={editorState.canvas?.photo ?? null}
-                  bgPalette={bgPalette}
-                  bgPaletteNow={plain.palette}
-                  onCanvasPad={(patch) => {
-                    // Live (no history) while dragging the slider — keeps it smooth.
-                    const s = editorStateRef.current;
-                    applyCanvasPad({ ...s.canvas.pad, ...patch });
-                  }}
-                  onCanvasPadCommit={() => recordState(editorStateRef.current)}
-                  onCanvasBg={(nextBg, { live = false } = {}) => {
-                    // A slider mid-drag: show it, record on release.
-                    if (live) {
-                      const s = editorStateRef.current;
-                      bgLiveRef.current = true;
-                      applyState({ ...s, canvas: { ...s.canvas, bg: nextBg } });
-                      return;
-                    }
-                    // A margin, corners and a shadow come with a background made
-                    // from the photo, as apply_frame gives them (photoBgPatch).
-                    recordCanvasInTurn((canvas) => photoBgPatch(canvas, nextBg));
-                  }}
-                  onCanvasAspect={(aspect) => recordCanvasInTurn(() => ({ aspect }))}
-                  canvasOrientation={orientation}
-                  canvasLandscape={editLayout.size.w > editLayout.size.h}
-                  onCanvasRotate={orientation ? rotateBoard : undefined}
-                  // A camera's picture is turned by how it is held (MockupControls).
-                  canvasRotateLocked={!!camera}
-                  exportScale={boardOf(edit.doc).export?.scale ?? null}
-                  exportSize={exportSize}
-                  exportEdge={exportPixels ? Math.max(exportPixels.w, exportPixels.h) : null}
-                  exportLimit={exportLimit}
-                  onExportScale={chooseExportScale}
-                  onCanvasPhoto={applyCanvasPhoto}
-                  onCanvasPhotoCommit={() => recordState(editorStateRef.current)}
-                  canvasMockup={mockupAsset ? camera : null}
-                  mockupRotation={mockupAsset && contentDims
-                    ? mockupRotation(mockupAsset, camera, contentDims.width, contentDims.height)
-                    : 0}
-                  onCanvasMockup={changeMockup}
-                  mockupMissing={frameTool.mockupMissing}
                 />
               </div>
             ) : tool === "text" ? (

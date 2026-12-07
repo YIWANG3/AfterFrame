@@ -48,7 +48,8 @@
       "transform": "Transform",
       "text": "Text",
       "split": "Split",
-      "frame": "Frame"
+      "frame": "Frame",
+      "properties": "Properties"
     },
     "rawPreviewOnlyTitle": "Editing the RAW's preview",
     "rawPreviewOnly": "This RAW can't be decoded at full size here, so edits and saves use its {{width}}×{{height}} preview instead of {{rawWidth}}×{{rawHeight}}.",
@@ -346,6 +347,10 @@
     "exportCustom": "Custom",
     "exportLarger": "Larger than the photo"
   },
+  "image": {
+    "lut": "LUT",
+    "lutNone": "None"
+  },
   "instance": {
     "changed": "Changed {{count}}",
     "removed": "Removed {{count}}",
@@ -354,7 +359,8 @@
     "detach": "Detach",
     "detachScrim": "A scrim can’t be detached",
     "detachLogo": "A logo on the photo can’t be detached",
-    "detachNotReady": "Not laid out yet"
+    "detachNotReady": "Not laid out yet",
+    "switch": "Change template"
   },
   "layers": {
     "title": "Layers",

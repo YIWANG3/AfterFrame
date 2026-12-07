@@ -267,17 +267,30 @@ async function until(latest, isThere, caller, timeoutMs = 5000) {
   }
 }
 
+// Properties on a panel of its own, as a click on that row of the layers panel and on the
+// rail's Properties open it: what is selected for it, by the document.
+const PANEL_INTENTS = {
+  image: (doc) => photoOf(doc).id,
+  artboard: (doc) => boardOf(doc).id,
+};
+
 // A tool opened as the rail opens it (`key`: editorTools.js's, which is not its label),
 // once the panel it shows is on the page: { tool, panel }. One this version lacks (the
-// rail hides or locks it, ToolRail.jsx) is not opened: no user gets to it.
+// rail hides or locks it, ToolRail.jsx) is not opened: no user gets to it. `image` and
+// `artboard` are Properties with the photo, the artboard selected (PANEL_INTENTS).
 async function openTool(h, latest, key, timeoutMs = 5000) {
-  const row = EDITOR_TOOLS.find((tool) => tool.key === key);
+  const intent = PANEL_INTENTS[key];
+  const toolKey = intent ? "inspect" : key;
+  const row = EDITOR_TOOLS.find((tool) => tool.key === toolKey);
   if (!row) {
-    throw new Error(`openTool: there is no tool ${JSON.stringify(key)}: a tool is opened by its key (${EDITOR_TOOLS.map((tool) => tool.key).join(", ")}), not its label`);
+    const keys = [...EDITOR_TOOLS.map((tool) => tool.key), ...Object.keys(PANEL_INTENTS)];
+    throw new Error(`openTool: there is no tool ${JSON.stringify(key)}: a tool is opened by its key (${keys.join(", ")}), not its label`);
   }
   if (row.cap && !api.can(row.cap)) throw new Error(`openTool: this version has no ${key} tool (it needs ${row.cap})`);
-  h.selectTool(key);
-  const shown = (now) => now.tool === key && !!document.querySelector(`[data-editor-panel="${now.panel}"]`);
+  if (intent) h.selectLayers([intent(h.editRef.current.doc)]);
+  h.selectTool(toolKey);
+  const shown = (now) => now.tool === toolKey && (!intent || now.panel === key)
+    && !!document.querySelector(`[data-editor-panel="${now.panel}"]`);
   const deadline = performance.now() + timeoutMs;
   while (!shown(latest())) {
     if (performance.now() > deadline) {
@@ -377,8 +390,8 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // The tool, and nothing else a click on the rail does (EditorOverlay's selectTool).
     setTool: (t) => h.setTool(t),
     // The tool `key` (editorTools.js), as a click on the rail opens it, once its panel is
-    // there: { tool, panel }. A key that is no tool's, a label, and a tool this version
-    // lacks throw.
+    // there: { tool, panel }; "image", "artboard": Properties with the photo, the artboard
+    // selected. A key that is no tool's, a label, and a tool this version lacks throw.
     openTool: (key) => openTool(h, latest, key),
     // Characterization backdoor for the refactor safety-net (Phase 0).
     getState: () => {
@@ -390,7 +403,9 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
       const roleOf = doc ? rolesIn(doc) : () => ({ fromPreset: false, presetId: null, presetKey: null });
       return {
         tool: h.tool,
-        // What the right card shows (its data-editor-panel): the tool's own panel.
+        // What the right card shows (its data-editor-panel): the tool's own panel; in
+        // Properties the one of what is selected ("artboard", "image", "instance", "layer",
+        // "multi").
         panel: h.panel,
         aspectKey: s.aspectKey,
         quarterTurns: s.quarterTurns,

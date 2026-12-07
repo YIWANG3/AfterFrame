@@ -2,8 +2,8 @@
 // other way round, the margins around the photo (four scrub inputs with a link: linked moves
 // all four together, an asymmetric margin unlinks them), the background (a colour, a
 // gradient, or made from the photo: its colours or a blur of it), the photo's corners and
-// shadow, and the size it is exported at. Margins are fractions of the photo's short edge;
-// a scrub or slider drag is live, and one step when it is let go of.
+// shadow, the size it is exported at, and Split, which opens that tool. Margins are fractions
+// of the photo's short edge; a scrub or slider drag is live, and one step when it is let go of.
 
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -15,6 +15,7 @@ import { bgToCss, gradientToCss } from "../../render/canvasHelpers";
 import { DEFAULT_BG_BLUR, bgUsesPhoto, paletteGradient } from "../../render/frameBackdrop";
 import { CANVAS_ASPECTS } from "../../imageMath";
 import { SegGroup } from "../../text/controls";
+import ToolRow from "../../inspect/ToolRow";
 
 const EDGE_KEYS = ["top", "bottom", "left", "right"];
 const EDGE_ICON = { top: PanelTop, bottom: PanelBottom, left: PanelLeft, right: PanelRight };
@@ -46,6 +47,8 @@ export default function ArtboardSection({
   // × 2000") and that size's long edge, and the long edge it is never larger than
   // (exportLimitOf); null where not known.
   exportScale = null, exportSize = null, exportEdge = null, exportLimit = null, onExportScale,
+  // Split opened from here (丙 15), given the button pressed; none: no row.
+  onSplit,
 }) {
   const { t } = useTranslation("editor");
   const [linked, setLinked] = useState(true);
@@ -309,6 +312,8 @@ export default function ArtboardSection({
           )}
         </div>
       )}
+
+      {onSplit && <ToolRow testId="artboard-split" label={t("overlay.tools.split")} onOpen={onSplit} />}
     </div>
   );
 }

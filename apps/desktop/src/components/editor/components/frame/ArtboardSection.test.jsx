@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../../../testing/hookHost";
 import { Chip, NumberInput } from "../../../../ui";
 import { SegGroup } from "../../text/controls";
+import ToolRow from "../../inspect/ToolRow";
 import ArtboardSection, { exportChoiceOf } from "./ArtboardSection";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../../testing/hookHost")).hooks }));
@@ -148,6 +149,17 @@ describe("the export size", () => {
   it("goes no further than the photo's own size where that is not known", () => {
     const { chips } = section({ exportLimit: null, exportEdge: null, exportSize: null });
     expect(Object.values(chips()).some(({ disabled }) => disabled)).toBe(false);
+  });
+});
+
+describe("Split from the artboard", () => {
+  it("is the section's last row, which opens the tool, and none without it", () => {
+    const onSplit = () => {};
+    const last = (props) => elementsOf(section(props).host.tree).filter((el) => el.type === ToolRow).map((el) => el.props);
+    expect(last({ onSplit })).toEqual([{ testId: "artboard-split", label: "overlay.tools.split", onOpen: onSplit }]);
+    expect(last()).toEqual([]);
+    const children = section({ onSplit }).host.tree.props.children.filter(Boolean);
+    expect(children.at(-1).type).toBe(ToolRow);
   });
 });
 

@@ -241,22 +241,30 @@ describe("the crop", () => {
 
 describe("a tool opened as the rail opens it", () => {
   // The editor in the crop tool, on a page that shows a tool's panel a task after the
-  // tool is switched to (selectTool, as the rail's click does), or never.
+  // tool is switched to (selectTool, as the rail's click does), or never. Properties' panel
+  // is the photo's with the photo selected, the artboard's with anything else (panelOf).
   function editor({ capabilities = {}, shows = true } = {}) {
     vi.stubGlobal("window", { mediaWorkspace: { capabilities } });
     let onPage = "crop";
     vi.stubGlobal("document", { querySelector: (selector) => (selector === `[data-editor-panel="${onPage}"]` ? {} : null) });
+    const edit = openBoard();
     const handles = {
-      lutTool: { testApi: {} }, stickerTool: { testApi: {} }, tool: "crop", panel: "crop", switched: [],
+      lutTool: { testApi: {} }, stickerTool: { testApi: {} }, tool: "crop", panel: "crop", switched: [], selected: [],
       editorStateRef: ref(BASE_STATE), cropViewRef: ref({ zoom: 1 }), baseSnapshotRef: ref(), viewportSize: { width: 0, height: 0 },
       layers: [], displayLayers: [], selectedIds: [], historyIndexRef: ref(0), historyRef: ref([{}]), layersPanel: {},
+      editRef: ref({ doc: edit.doc }),
+    };
+    const panelOf = (key) => (key !== "inspect" ? key : handles.selectedIds.includes(photoOf(edit.doc).id) ? "image" : "artboard");
+    handles.selectLayers = (ids) => {
+      handles.selected.push(ids);
+      handles.selectedIds = ids;
     };
     handles.selectTool = (key) => {
       handles.switched.push(key);
-      Object.assign(handles, { tool: key, panel: key });
-      if (shows) setTimeout(() => { onPage = key; }, 0);
+      Object.assign(handles, { tool: key, panel: panelOf(key) });
+      if (shows) setTimeout(() => { onPage = handles.panel; }, 0);
     };
-    return { api: buildEditorTestApi(handles, () => handles), handles };
+    return { api: buildEditorTestApi(handles, () => handles), handles, doc: edit.doc };
   }
 
   it("is opened by its key, the way the rail switches, and is there once its panel is on the page", async () => {
@@ -270,9 +278,18 @@ describe("a tool opened as the rail opens it", () => {
   it("is not opened by its label, nor by a key no tool has", async () => {
     const { api, handles } = editor();
     for (const key of ["Text", "tool-text", "properties", undefined]) {
-      await expect(api.openTool(key)).rejects.toThrow(/openTool: there is no tool .*crop, lut, split, text, frame, sticker, ai/);
+      await expect(api.openTool(key)).rejects.toThrow(/openTool: there is no tool .*inspect, crop, lut, split, text, frame, sticker, ai, image, artboard/);
     }
     expect(handles.switched).toEqual([]);
+  });
+
+  it("opens Properties on the photo's and the artboard's panels, selecting that first", async () => {
+    const { api, handles, doc } = editor();
+    await expect(api.openTool("image")).resolves.toEqual({ tool: "inspect", panel: "image" });
+    await expect(api.openTool("artboard")).resolves.toEqual({ tool: "inspect", panel: "artboard" });
+    await expect(api.openTool("inspect")).resolves.toEqual({ tool: "inspect", panel: "artboard" });
+    expect(handles.selected).toEqual([[photoOf(doc).id], [boardOf(doc).id]]);
+    expect(handles.switched).toEqual(["inspect", "inspect", "inspect"]);
   });
 
   it("is not opened when this version lacks it, as the rail hides or locks it", async () => {

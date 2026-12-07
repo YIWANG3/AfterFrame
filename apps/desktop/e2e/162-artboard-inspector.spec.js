@@ -9,13 +9,16 @@
 // crop tool stays; the header says the photo's size there. Then the artboard: the header,
 // the artboard's row and the file are one size; the artboard turned the other way round;
 // the size it is exported at, never past the photo's own, and Overwrite only at that size.
+// Properties (迁移期, while the rail has tools): its panel is the one of what is selected,
+// the card one size whichever it is; a template put on there lands though Frame is picked
+// meanwhile; the photo's panel opens Crop.
 
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, openTool, panelOf, closeEditor, expectSoundDocument } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, openTool, panelOf, closeEditor, expectSoundDocument, lacks } = require("./helpers/app");
 
 // libvips keeps the files it read open; Windows can't replace an open file.
 sharp.cache(false);
@@ -41,6 +44,9 @@ const sectionPixels = () => window().locator("[data-export-pixels]");
 const ratioCell = (name) => window().locator("[data-frame-aspect]").getByRole("button", { name, exact: true });
 const overwriteButton = () => window().locator("[data-layer='editor']").getByRole("button", { name: "Overwrite", exact: true });
 const edited = () => header().getByText("Edited", { exact: true });
+const onCanvas = (id) => window().locator(`[data-editor-layer-wrapper="${id}"] > div`).first();
+const cardBox = () => window().locator('[data-editor-wheel-scope="panel"]').boundingBox();
+const focusedTool = () => window().evaluate(() => document.activeElement?.getAttribute("data-tool") ?? null);
 const boardOf = (doc) => doc.artboards[0];
 const photoNode = (doc) => boardOf(doc).children.find(({ id }) => id === "photo");
 const SMALLER = "This edit is saved smaller than the photo, and overwriting it would make the photo smaller. Use Save As instead.";
@@ -332,4 +338,97 @@ test("a long edge past the photo once it is cropped is the photo's own size: sti
   await expect(overwriteButton()).toBeEnabled();
   const saved = await readSaved(await saveTo("cropped-2048.jpg"));
   expect([saved.width, saved.height]).toEqual([1500, 2000]);
+});
+
+test("Properties: the artboard's panel with nothing selected, a text's clicked on the canvas, the arrows move it, and one size of card", async () => {
+  await open();
+  // A text on the photo, added in the Text tool, and let go of.
+  await openTool(window(), "text");
+  await step(() => window().getByTitle("Add text layer", { exact: true }).click());
+  const [text] = (await rendered()).attachedLayers;
+  await call("selectLayers", []);
+  await expect.poll(async () => (await state()).selectedIds).toEqual([]);
+
+  // The rail's own button, clicked.
+  await window().getByTestId("tool-properties").click();
+  await expect.poll(async () => (await state()).tool).toBe("inspect");
+  expect(await panelOf(window())).toBe("artboard");
+  await expect(window().locator('[data-editor-panel="artboard"] [data-frame-templates]')).toBeVisible();
+  const artboardCard = await cardBox();
+
+  await onCanvas(text).click();
+  await expect.poll(async () => (await state()).selectedIds).toEqual([text]);
+  expect(await panelOf(window())).toBe("layer");
+  await expect(window().locator(`[data-editor-panel="layer"] [data-layer-inspector="${text}"]`)).toBeVisible();
+  expect((await cardBox()).height).toBe(artboardCard.height);
+
+  // An arrow nudges it here as in Text: one step, a screen pixel.
+  const at = (s) => s.displayLayers.find((layer) => layer.id === text);
+  const before = await rendered();
+  const after = await step(() => window().keyboard.press("ArrowRight"));
+  expect(at(after).x - at(before).x).toBeCloseTo(1 / before.outputRect.width, 6);
+  expect(at(after).y).toBe(at(before).y);
+
+  // The photo's panel and the artboard's are cards of one height.
+  expect(await openTool(window(), "image")).toEqual({ tool: "inspect", panel: "image" });
+  expect((await cardBox()).height).toBe(artboardCard.height);
+  expect(await openTool(window(), "artboard")).toEqual({ tool: "inspect", panel: "artboard" });
+  expect((await cardBox()).height).toBe(artboardCard.height);
+});
+
+test("a template put on in Properties lands though Frame is picked before it does, and the thumbnails are made once", async () => {
+  test.setTimeout(90_000);
+  await open();
+  await openTool(window(), "frame");
+  // As many sets as there are once nothing more is coming: after the 200 ms they wait and
+  // the profile read as the tool is picked up (as 159 counts them).
+  const thumbsMade = () => call("getFrameThumbsMade");
+  await expect.poll(thumbsMade, { timeout: 30_000 }).toBeGreaterThan(0);
+  let made = -1;
+  for (let now = await thumbsMade(); now !== made; now = await thumbsMade()) {
+    made = now;
+    await window().waitForTimeout(1500);
+  }
+  expect(await openTool(window(), "inspect")).toEqual({ tool: "inspect", panel: "artboard" });
+  await expect(window().locator('[data-frame-template="bar-id"] > button')).toBeVisible();
+
+  // The camera's logo held back, so that the template waits for it.
+  await call("holdResource", "logos", 4000);
+  try {
+    const before = await rendered();
+    await window().locator('[data-frame-template="bar-id"] > button').click();
+    expect((await state()).historyIndex, "not on yet").toBe(before.historyIndex);
+    await window().getByTestId("tool-frame").click();
+    await expect.poll(async () => (await state()).tool).toBe("frame");
+    expect((await state()).historyIndex, "still on its way").toBe(before.historyIndex);
+    await window().waitForTimeout(600);
+    expect(await thumbsMade(), "not made again, for Frame and Properties").toBe(made);
+    await call("holdResource", "logos", null);
+    await expect.poll(async () => (await state()).historyIndex, { timeout: 15_000 }).toBe(before.historyIndex + 1);
+    await window().waitForTimeout(500);
+    expect((await rendered()).historyIndex, "one step").toBe(before.historyIndex + 1);
+    await expect(window().locator('[data-frame-template="bar-id"] > button')).toHaveAttribute("aria-current", "true");
+    expect((await state()).tool).toBe("frame");
+  } finally {
+    await call("holdResource", "logos", null);
+  }
+});
+
+test("the photo's panel: Crop, which Done comes back from, and the LUT's row; from the keys, the focus goes on to the tool", async () => {
+  await open();
+  expect(await openTool(window(), "image")).toEqual({ tool: "inspect", panel: "image" });
+  await expect(window().getByTestId("image-crop")).toBeVisible();
+  if (lacks("lut")) await expect(window().getByTestId("image-lut")).toHaveCount(0);
+  else await expect(window().getByTestId("image-lut")).toContainText("None");
+
+  await window().getByTestId("image-crop").click();
+  await expect.poll(async () => (await state()).tool).toBe("crop");
+  await window().getByTestId("crop-done").click();
+  await expect.poll(async () => (await state()).tool).toBe("inspect");
+  expect(await panelOf(window())).toBe("image");
+
+  await window().getByTestId("image-crop").focus();
+  await window().keyboard.press("Enter");
+  await expect.poll(async () => (await state()).tool).toBe("crop");
+  await expect.poll(focusedTool).toBe("crop");
 });

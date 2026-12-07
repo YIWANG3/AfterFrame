@@ -48,7 +48,8 @@
       "transform": "变换",
       "text": "文字",
       "split": "切图",
-      "frame": "边框"
+      "frame": "边框",
+      "properties": "属性"
     },
     "rawPreviewOnlyTitle": "正在编辑 RAW 的预览图",
     "rawPreviewOnly": "这张 RAW 在这台电脑上无法按全尺寸解码，编辑和保存会使用 {{width}}×{{height}} 的预览图，而不是 {{rawWidth}}×{{rawHeight}}。",
@@ -346,6 +347,10 @@
     "exportCustom": "自定义",
     "exportLarger": "比照片大"
   },
+  "image": {
+    "lut": "LUT",
+    "lutNone": "无"
+  },
   "instance": {
     "changed": "改过 {{count}} 项",
     "removed": "已删掉 {{count}} 项",
@@ -354,7 +359,8 @@
     "detach": "分离",
     "detachScrim": "蒙层不能分离",
     "detachLogo": "照片上的 logo 不能分离",
-    "detachNotReady": "还没排好"
+    "detachNotReady": "还没排好",
+    "switch": "换模板"
   },
   "layers": {
     "title": "图层",

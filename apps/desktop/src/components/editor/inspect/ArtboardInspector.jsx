@@ -1,7 +1,7 @@
-// The artboard's panel, which is the Frame tool's (docs/edit-document.md 8.6 and 13.3): the
-// templates, the artboard (its ratio and turning it, margins, background, the photo's corners
-// and shadow, the export size), the camera when a template plays the photo back on one, and
-// what to add to the frame. Under them the inspector of the layer selected; with none,
+// The artboard's panel, which is the Frame tool's and Properties' with nothing selected
+// (docs/edit-document.md 8.6 and 13.3): the templates, the artboard (its ratio and turning
+// it, margins, background, the photo's corners and shadow, the export size, Split), the
+// camera when a template plays the photo back on one, and what to add to the frame. Under them the inspector of the layer selected; with none,
 // nothing: no other layer stands in.
 
 import { useTranslation } from "react-i18next";
@@ -85,6 +85,8 @@ export default function ArtboardInspector({
   exportEdge = null,
   exportLimit = null,
   onExportScale,
+  // Split opened from the artboard's section, given the button pressed.
+  onSplit,
   canvasPhoto,
   onCanvasPhoto,
   onCanvasPhotoCommit,
@@ -133,6 +135,7 @@ export default function ArtboardInspector({
               aspect={canvasAspect} onAspect={onCanvasAspect}
               orientation={canvasOrientation} landscape={canvasLandscape} onRotate={onCanvasRotate} rotateLocked={canvasRotateLocked}
               exportScale={exportScale} exportSize={exportSize} exportEdge={exportEdge} exportLimit={exportLimit} onExportScale={onExportScale}
+              onSplit={onSplit}
               // On a camera's display the photo has the display's corners.
               photo={canvasPhoto} onPhoto={canvasMockup && mockupHidesPhoto(canvasMockup) ? undefined : onCanvasPhoto} onPhotoCommit={onCanvasPhotoCommit}
               palette={bgPalette} paletteNow={bgPaletteNow}
