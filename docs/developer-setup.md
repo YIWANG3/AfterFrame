@@ -108,8 +108,8 @@ has it.
 
 A few of the editor's test backdoors (`window.__afterframeTest`) exist for the
 specs that hold a save to what it must be (`159-save-document` and the frame
-specs), and for the specs of the right card (`161-instance-overrides`,
-`162-artboard-inspector`):
+specs), for the specs of the right card (`161-instance-overrides`,
+`162-artboard-inspector`), and for the split's (`164-split-artboard`):
 
 | Backdoor | What it does |
 | --- | --- |
@@ -119,10 +119,20 @@ specs), and for the specs of the right card (`161-instance-overrides`,
 | `setCanvasAreaLimit(n)` | The canvas area the next save goes by, once, in place of 16384 × 16384, so a spec need not make a photo of 268 million pixels to see Save As drawn smaller and Overwrite refused. |
 | `loadTestDepth(url)` | A depth field of the spec's own, in place of the depth engine's. It also stands in for the engine: a build that declares no depth (Windows, the macOS 12 builds) then saves the depth it was given, where a document with a depth mask is otherwise not drawn (`mask-unavailable`, as `normalizeDoc` has it). |
 | `getFrameThumbsMade()` | How many sets of the Frame panel's thumbnails were made and shown: one more each time they are all drawn again. |
-| `openTool(key)` | Opens a tool the way a click on the rail does (`selectTool`), by its key (`inspect`, `crop`, `lut`, `split`, `text`, `frame`, `sticker`, `ai`), or one of two intents: `image` selects the photo and opens Properties, `artboard` selects the artboard and opens Properties. It resolves `{ tool, panel }` once `[data-editor-panel]` of that panel is on the page. It throws on a label (the rail's names follow the language), on a key it does not know, on a tool this build lacks (LUT, Sticker, AI, by the rail's own rule), and after 5 s, naming the tool and panel there are then. `setTool` stays the bare switch, with no wait. |
+| `openTool(key)` | Opens a tool the way a click on the rail does (`selectTool`), by its key (`inspect`, `crop`, `lut`, `split`, `text`, `frame`, `sticker`, `ai`), or one of two intents: `image` selects the photo and opens Properties, `artboard` selects the artboard and opens Properties. It resolves `{ tool, panel }` once `[data-editor-panel]` of that panel is on the page. It throws on a label (the rail's names follow the language), on a key it does not know, on a tool this build lacks (LUT, Sticker, AI, by the rail's own rule), and after 5 s, naming the tool and panel there are then. `setTool` stays the bare switch, with no wait, and none of what `selectTool` does on the way: it does not make a run of layer edits still waiting a step before Split (R3). Use `openTool("split")` to go into Split as the rail does. |
 | `getState().panel` | The right card's panel now: the tool's key outside Properties, and in Properties `artboard`, `image`, `instance`, `layer` or `multi`. |
 | `getLayout()` | The layout of the edit (in R): `size`, `pad`, `bands`, the photo's box and every node's box. |
 | `getLayerThumbsMade()` | How many pictures the photo's row in the layers panel has drawn: one more each time the photo's look changes and settles (200 ms). |
+| `getState().layersLocked` | Whether the layers are locked in the tool now (`editorTools.locksLayers`: Split only, R3). |
+| `getSplitState()` | The split tool's slices as it reads them: `aspectKey`, `count`, `isAutoCount`, `auto` (the region is the default one), `rect` (the region normalized to the artboard, `{ x, y, width, height }`, trimmed to exactly its panels' shape as it is read, so it moves a little when a margin does: to check that a region stayed, compare `getDocument().artboards[0].slices` and `auto`, not `rect`), `rectPx`, `boardRect` (the artboard's box on the stage), `board` (the artboard's whole pixels at the photo's own size, which the panels are cut on), `windows` (each panel on it, `{ left, top, width, height }`, as the panel and the header read them; null where a panel is under a pixel), `picture` (the stage picture's `{ status, generation }`), `custom` (`{ width, height }`), and the output folder. |
+| `lastSplitExport()` | The last split export: `{ route: "sharp" \| "canvas", paths, windows, board, smaller }`, where `windows` and `board` are the grid the files were cut on (the main process's on the sharp route); null before one and while one runs. Read the files to check their sizes, not this. |
+
+The split tool's stage is a picture of the artboard drawn after the document
+changes: wait for `[data-split-picture="ready"]` (and a `data-split-picture-gen`
+past the one before) before reading the stage or the thumbnails.
+`e2e/helpers/slices.js` has what the split specs compare files with (`stitch`,
+`sameRaster`, `meanDiff`, `markCentroids`, `windowOf`) and the striped and wave
+photos they make at test time.
 
 A selection made through `selectLayers` never makes the right card follow: only
 the user's own picks in the layers panel do (click, ⇧ or ⌘ click, the row menu,
