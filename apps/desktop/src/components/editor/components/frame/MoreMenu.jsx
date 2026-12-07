@@ -4,10 +4,15 @@
 // The menu is portaled to the body and fixed, as the layers menu is (LayerMenu.jsx): the
 // template strip scrolls sideways and the panel clips what hangs out of it. While it is
 // open it is a layer (useDismiss): the editor's keys stand aside, Escape closes it alone.
+// Opened from the keys, it has the focus: the arrows, Home and End go through its items,
+// Tab closes it, and closed by Escape, by its button or by an item that puts the focus
+// nowhere, the focus is on its button again (docs/focus-design.md, rule 1). The menu is at
+// the end of the page: else the keys could not get to it before the rest of the panel.
 
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { MoreHorizontal } from "lucide-react";
+import { keyboardFocused } from "../../../../ui/layers";
 import useDismiss from "../../../../ui/useDismiss";
 import { Z } from "../../../../ui/zIndex";
 
@@ -28,6 +33,8 @@ export default function MoreMenu({ title, items, data = {}, children = null, cla
   const [anchor, setAnchor] = useState(null);
   const buttonRef = useRef(null);
   const menuRef = useRef(null);
+  // Whether it was opened from the keys.
+  const keysRef = useRef(false);
   const close = () => setAnchor(null);
   useDismiss([menuRef, buttonRef], close, { enabled: !!anchor });
 
@@ -44,6 +51,39 @@ export default function MoreMenu({ title, items, data = {}, children = null, cla
     setAt({ x, y });
   }, [anchor]);
 
+  // Opened from the keys: its first item has the focus once it is shown. Closed, the button
+  // has it again where nothing else took it (an item that renames in place keeps its field).
+  const openRef = useRef(false);
+  useLayoutEffect(() => {
+    if (anchor) {
+      openRef.current = true;
+      if (at && keysRef.current) itemsOf(menuRef.current)[0]?.focus();
+      return;
+    }
+    if (!openRef.current) return;
+    openRef.current = false;
+    const keys = keysRef.current;
+    keysRef.current = false;
+    const focused = document.activeElement;
+    if (keys && (!focused || focused === document.body) && buttonRef.current?.isConnected) buttonRef.current.focus();
+  }, [anchor, at]);
+
+  // The arrows, Home and End through the items, round; Tab out of it to its button.
+  const onMenuKeyDown = (event) => {
+    const items = itemsOf(menuRef.current);
+    const now = items.indexOf(document.activeElement);
+    const to = { ArrowDown: now + 1, ArrowUp: now < 0 ? items.length - 1 : now - 1, Home: 0, End: items.length - 1 }[event.key];
+    if (event.key === "Tab") {
+      event.preventDefault();
+      keysRef.current = true;
+      close();
+      return;
+    }
+    if (to === undefined || !items.length) return;
+    event.preventDefault();
+    items[(to + items.length) % items.length].focus();
+  };
+
   return (
     <>
       <button
@@ -54,6 +94,7 @@ export default function MoreMenu({ title, items, data = {}, children = null, cla
         aria-haspopup="menu"
         aria-expanded={!!anchor}
         onClick={(event) => {
+          keysRef.current = keyboardFocused(event.currentTarget);
           if (anchor) { close(); return; }
           const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
           setAt(null);
@@ -69,6 +110,7 @@ export default function MoreMenu({ title, items, data = {}, children = null, cla
           ref={menuRef}
           role="menu"
           data-frame-more-menu="true"
+          onKeyDown={onMenuKeyDown}
           className="fixed min-w-[140px] max-w-[260px] rounded-md border border-border/60 bg-chrome p-1 shadow-menu"
           style={{ left: at?.x ?? anchor.left, top: at?.y ?? anchor.bottom + 4, zIndex: Z.popover, visibility: at ? "visible" : "hidden" }}
         >
@@ -95,3 +137,5 @@ export default function MoreMenu({ title, items, data = {}, children = null, cla
     </>
   );
 }
+
+const itemsOf = (menu) => (menu ? [...menu.querySelectorAll('[role="menuitem"]')] : []);

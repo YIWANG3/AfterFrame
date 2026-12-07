@@ -51,7 +51,7 @@ export function outputOf({
     lut: lut && lut.strength > 0 ? { id: lut.id, strength: lut.strength } : null,
     layers: drawn,
     depth: behind ? { field: fieldId(depthField), feather: depthFeather } : null,
-    // The size it is saved at, as it is saved (layout.savedScaleOf): none at the photo's own.
+    // The size it is saved at, as it is saved (renderPlan.savedScaleOf): none at the photo's own.
     scale: exportScale && !isNativeScale(exportScale) ? exportScale : null,
   };
 }

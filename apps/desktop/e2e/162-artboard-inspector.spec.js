@@ -17,7 +17,10 @@
 // and opens Properties where it can't (U2's question 1); what else selects is not
 // followed. A text hidden is inspected and edited all the same, and stays hidden. The
 // photo's row has a picture of it, made again once it is turned, none read back on the
-// main thread, none made for words typed.
+// main thread, none made for words typed. In Properties a template put on stays there,
+// Change template opens its panel, two texts are aligned, Split opens from the artboard's
+// panel; from the keys, Undo and Escape that take a panel away hand the focus on in the
+// card. In Chinese the ratio's cells are one line each.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -103,6 +106,12 @@ async function saveTo(name) {
   const file = path.join(tmp, name);
   await call("saveAs", file);
   await expect.poll(() => fs.existsSync(file), { timeout: 30_000 }).toBe(true);
+  // It says so for 20 s, over the panel's buttons in a small window (as 133 dismisses it).
+  const dismiss = window().getByTestId("toast-card").getByRole("button", { name: "Dismiss" });
+  await expect.poll(async () => {
+    await dismiss.first().click({ timeout: 500 }).catch(() => {});
+    return dismiss.count();
+  }).toBe(0);
   return file;
 }
 
@@ -743,5 +752,85 @@ test("the photo's row has a picture of it, made again once it is turned and not 
       delete window.__rowThumbUnhook;
       delete window.__rowThumbLog;
     });
+  }
+});
+
+test("in Properties a template put on stays there, Change template opens its panel, two texts are aligned, Split opens from the artboard's", async () => {
+  await open();
+  await step(() => call("setTestLayers", [textLayer("a", { x: 0.3, y: 0.4 }), textLayer("b", { x: 0.6, y: 0.6 })]));
+  expect(await openTool(window(), "artboard")).toEqual({ tool: "inspect", panel: "artboard" });
+  await step(() => window().locator('[data-frame-template="bar-id"] > button').click());
+  await window().waitForTimeout(300);
+  expect((await state()).tool, "a template put on in Properties stays there").toBe("inspect");
+  await call("selectLayers", ["frame/model"]);
+  await expect.poll(() => panelOf(window())).toBe("layer");
+  await window().getByTestId("instance-switch").click();
+  await expect.poll(async () => (await state()).selectedIds).toHaveLength(1);
+  await expect.poll(() => panelOf(window())).toBe("instance");
+  await expect(window().locator('[data-editor-panel="instance"] [data-frame-template="bar-id"] > button')).toHaveAttribute("aria-current", "true");
+  await call("selectLayers", ["a", "b"]);
+  await expect.poll(() => panelOf(window())).toBe("multi");
+  const before = await rendered();
+  const after = await step(() => window().locator('[data-editor-panel="multi"]').getByTitle("Align left", { exact: true }).click());
+  const xOf = (s) => ["a", "b"].map((id) => s.displayLayers.find((layer) => layer.id === id).x);
+  expect(xOf(after)).not.toEqual(xOf(before));
+  await openTool(window(), "artboard");
+  await window().getByTestId("artboard-split").click();
+  await expect.poll(async () => (await state()).tool).toBe("split");
+  await expectSoundDocument(window());
+});
+
+// A panel taken away by what the keys pressed in it: the focus goes on in the card, not to
+// the page (docs/focus-design.md, rule 1); a click elsewhere then is not followed by it.
+test("from the keys, Undo that takes away the text inspected and Escape on the photo's panel hand the focus on in the card", async () => {
+  await open();
+  expect(await openTool(window(), "inspect")).toEqual({ tool: "inspect", panel: "artboard" });
+  const inCard = () => window().evaluate(() => {
+    const el = document.activeElement;
+    return !!el && el !== document.body && !!el.closest("[data-editor-panel]");
+  });
+  const before = await rendered();
+  await step(() => call("setTestLayers", [textLayer("words")]));
+  await call("selectLayers", ["words"]);
+  await expect.poll(() => panelOf(window())).toBe("layer");
+  // The footer's Undo, the first of its buttons.
+  const undo = window().locator('[data-editor-panel="layer"] > div').last().locator("button").first();
+  await undo.focus();
+  await window().keyboard.press("Enter");
+  await expect.poll(async () => (await state()).historyIndex).toBe(before.historyIndex);
+  await expect.poll(() => panelOf(window())).toBe("artboard");
+  await expect.poll(inCard, "Undo").toBe(true);
+
+  expect(await openTool(window(), "image")).toEqual({ tool: "inspect", panel: "image" });
+  await window().getByTestId("image-crop").focus();
+  await window().keyboard.press("Escape");
+  await expect.poll(() => panelOf(window())).toBe("artboard");
+  expect(await call("getEditorOpen")).toBe(true);
+  await expect.poll(inCard, "Escape").toBe(true);
+
+  // Not after a click: the pointer leaves the focus where it put it (on the page, here).
+  expect(await openTool(window(), "image")).toEqual({ tool: "inspect", panel: "image" });
+  await window().getByTestId("image-crop").focus();
+  await header().click();
+  await call("selectLayers", []);
+  await expect.poll(() => panelOf(window())).toBe("artboard");
+  await window().waitForTimeout(300);
+  expect(await inCard(), "after a click").toBe(false);
+});
+
+test("in Chinese the ratio's cells are one line each, the turn button beside them", async () => {
+  await open();
+  expect(await openTool(window(), "artboard")).toEqual({ tool: "inspect", panel: "artboard" });
+  await window().evaluate(() => window.__afterframeTest.setLocale("zh-CN"));
+  try {
+    await expect(window().locator("[data-frame-aspect]").getByRole("button", { name: "原图", exact: true })).toBeVisible();
+    await expect(rotateButton()).toBeVisible();
+    const cells = await window().locator("[data-frame-aspect] button[aria-pressed]:not([data-testid])").evaluateAll(
+      (all) => all.map((el) => ({ text: el.textContent, tall: el.scrollHeight > el.clientHeight })),
+    );
+    expect(cells.length).toBeGreaterThan(1);
+    expect(cells.filter(({ tall }) => tall), "a cell on two lines").toEqual([]);
+  } finally {
+    await window().evaluate(() => window.__afterframeTest.setLocale("en"));
   }
 });

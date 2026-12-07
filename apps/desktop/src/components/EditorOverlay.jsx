@@ -37,11 +37,11 @@ import { applyTemplate as withTemplate, componentOf, frameOf, photoBgPatch, plac
 import {
   deletable, deleteNodes, kindOf, orderSiblings, renameNode, setLocked, setShown, stepSiblings, toggleLocked, toggleShown,
 } from "./editor/doc/layerCommands";
-import { cameraOf, isNativeScale, savedScaleOf } from "./editor/doc/layout";
+import { cameraOf, isNativeScale } from "./editor/doc/layout";
 import { FRAME_ID } from "./editor/doc/legacy";
 import { addLayers, moveLayers, patchLayers } from "./editor/layerEdits";
 import { exportLimitOf, exportSizeOf } from "./editor/layers/exportSize";
-import { exportPixelsOf } from "./editor/render/renderPlan";
+import { exportPixelsOf, savedScaleOf } from "./editor/render/renderPlan";
 import LayersPanel from "./editor/layers/LayersPanel";
 import { lockedIds as lockedIdsOf } from "./editor/layers/layerTree";
 import EditorHeader from "./editor/components/EditorHeader";
@@ -647,7 +647,9 @@ export default function EditorOverlay({
   const addShownLayers = (shown) => commitLayers((now) => addLayers(now, shown, displayBasisRef.current));
 
   // The layer the inspector is of, by its id: read of the document, hidden or not
-  // (inspect/inspected.js), in the numbers the panels show. Null for what is no layer.
+  // (inspect/inspected.js), in the numbers the panels show. Null for what is no layer. Read
+  // anew when what the edit is laid out with comes (EXIF, a font, a logo: another layout of
+  // the same document, and other layers of it), as the layers drawn are.
   const shownLayerOf = useMemo(() => {
     const read = new Map();
     return (id) => {
@@ -657,7 +659,9 @@ export default function EditorOverlay({
       }
       return read.get(id);
     };
-  }, [edit, transformedPreview, normalizedCrop, layoutPad]);
+    // The layout and the layers are of edit.doc, and are other objects where it reads otherwise.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [edit, editLayout, layers, transformedPreview, normalizedCrop, layoutPad]);
 
   const baseView = baseViewFor(view, outputView);
 
@@ -903,8 +907,8 @@ export default function EditorOverlay({
       photo: { sid, picture: sourceImage, pixelPath },
     };
   };
-  // The size it is saved at as it is saved (layout.savedScaleOf), of the picture of the
-  // photo the save draws: one asked past the photo's own size is that size.
+  // The size it is saved at as it is saved (renderPlan.savedScaleOf), of the picture of the
+  // photo the save draws: one asked as large as the photo's own size, or larger, is that size.
   const savedScaleNow = () => savedScaleOf(editRef.current.doc, layoutRef.current, sizeOfSource(sourceImageRef.current));
   const savedScale = savedScaleOf(edit.doc, editLayout, sizeOfSource(sourceImage));
   const savedEditNow = () => ({
@@ -1276,6 +1280,42 @@ export default function EditorOverlay({
     if (panelRef.current?.contains(focused) && !focused.hasAttribute(POINTER_FOCUS_ATTR)) focusToolRef.current = next;
     selectTool(next);
   }
+  // The keys' focus in the right card, on a control that went with what it did (Clear,
+  // Reset, Change template) or with the panel another selection put there (Undo, Escape): on
+  // to the panel there is now, to the template that is on if there is one, else to its first
+  // template, else to its first control; not to the page (docs/focus-design.md, rule 1).
+  // After the panels' own hand-offs (TemplateSection, TemplateHeader, LayerInspector), which
+  // run first, and before the tool's (below), which comes after. A focus the pointer gave, or
+  // one taken out of the card, is the user's where they put it.
+  const keysInCardRef = useRef(false);
+  useEffect(() => {
+    const card = panelRef.current;
+    if (!open || !card) return undefined;
+    const into = (event) => { keysInCardRef.current = !event.target.hasAttribute(POINTER_FOCUS_ATTR); };
+    const out = (event) => { if (event.relatedTarget && !card.contains(event.relatedTarget)) keysInCardRef.current = false; };
+    const pressed = () => { keysInCardRef.current = false; };
+    card.addEventListener("focusin", into);
+    card.addEventListener("focusout", out);
+    document.addEventListener("pointerdown", pressed, true);
+    return () => {
+      // Nor is it where the user is once the editor is closed, or opened again.
+      keysInCardRef.current = false;
+      card.removeEventListener("focusin", into);
+      card.removeEventListener("focusout", out);
+      document.removeEventListener("pointerdown", pressed, true);
+    };
+  }, [open]);
+  useLayoutEffect(() => {
+    if (!keysInCardRef.current) return;
+    const focused = document.activeElement;
+    if (focused && focused !== document.body) return;
+    keysInCardRef.current = false;
+    const shown = panelRef.current?.querySelector("[data-editor-panel]");
+    (shown?.querySelector('[data-frame-template] > button[aria-current="true"]')
+      ?? shown?.querySelector("[data-frame-template] > button")
+      ?? shown?.querySelector("button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)"))?.focus();
+  });
+
   // The focus the keyboard had in the crop's panel goes with it: on to the button
   // of the tool that is next, not to the page. One the pointer left there is not
   // where the user is (docs/focus-design.md).

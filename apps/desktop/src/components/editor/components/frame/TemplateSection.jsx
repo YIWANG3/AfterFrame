@@ -37,9 +37,9 @@ export default function TemplateSection({
   const [naming, setNaming] = useState(null);
   const [expanded, setExpanded] = useState(false);
 
-  // Restore all, or a deleted one put back, from the keys: the button or the menu is gone
-  // with what it did, and the focus goes on to what is left of the row, else to the first
-  // template, not to the page (docs/focus-design.md, rule 1).
+  // Restore all, a deleted one put back, or Clear, from the keys: the button or the menu is
+  // gone with what it did, and the focus goes on to what is left of the row, else to the
+  // first template, not to the page (docs/focus-design.md, rule 1).
   const rootRef = useRef(null);
   const handOnRef = useRef(false);
   const handOn = (target) => { handOnRef.current = keyboardFocused(target); };
@@ -117,7 +117,10 @@ export default function TemplateSection({
           {current !== null && (
             <button
               type="button"
-              onClick={() => onClearPreset?.()}
+              onClick={(event) => {
+                handOn(event.currentTarget);
+                onClearPreset?.();
+              }}
               className="rounded px-1.5 py-0.5 text-[10px] text-muted2 hover:bg-hover hover:text-text"
             >
               {t("border.clear")}

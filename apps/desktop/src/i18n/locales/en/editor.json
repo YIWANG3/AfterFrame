@@ -358,6 +358,7 @@
     "removed": "Removed {{count}}",
     "restoreAll": "Restore all",
     "restore": "Restore",
+    "restoreNone": "Not changed",
     "detach": "Detach",
     "detachScrim": "A scrim can’t be detached",
     "detachLogo": "A logo on the photo can’t be detached",

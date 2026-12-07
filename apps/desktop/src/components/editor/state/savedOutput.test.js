@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { geometryFromLegacy } from "../../../../shared/editGeometry.mjs";
 import { setExportScale } from "../doc/artboardCommands";
 import { setHidden } from "../doc/frameCommands";
-import { savedScaleOf } from "../doc/layout";
+import { savedScaleOf } from "../render/renderPlan";
 import { framed, openBoard, ownText } from "../doc/testing/boardEdit";
 import { EXIF, envOf, logoOfNeed, stubbedDocument } from "../doc/testing/todaysFrame";
 import { createTransition } from "../doc/transition";
@@ -143,7 +143,7 @@ describe("what a save of a document puts in the file", () => {
     expect(sameOutput(outputOfDoc(edit.change("mine", { y: 1.3 })), margins)).toBe(false);
   });
 
-  // U2: the size it is saved at, as it is saved (layout.savedScaleOf), which EditorOverlay
+  // U2: the size it is saved at, as it is saved (renderPlan.savedScaleOf), which EditorOverlay
   // gives savedEdit: Overwrite tells a change of size alone.
   const scaledOutputOf = (edit) => {
     const { doc } = edit;

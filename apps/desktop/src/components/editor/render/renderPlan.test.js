@@ -11,17 +11,17 @@ import { isOffBoard } from "../doc/boardLayers";
 import { componentFromBuiltin } from "../doc/components";
 import { boardOf, featherOf, mapAttached, patchBoard, patchPhoto, photoOf, setBoardChildren } from "../doc/commands";
 import { applyTemplate } from "../doc/frameCommands";
-import { resolveArtboard } from "../doc/layout";
+import { isNativeScale, resolveArtboard } from "../doc/layout";
 import { photoDoc } from "../doc/photoDoc";
 import { newReport, runEdit } from "../doc/testing/editOperations";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
 import { createTransition } from "../doc/transition";
 import { canvasActive, canvasMockupAsset, getOutputDimensions, resolveCanvasPad } from "../imageMath";
-import { exportSizeOf } from "../layers/exportSize";
+import { exportLimitOf, exportSizeOf } from "../layers/exportSize";
 import { depthMatrixForOutput } from "./depthProjection";
 import { mockupOutputScale } from "./mockupLayout";
 import { contentRect } from "./renderContent";
-import { drawOrder, exportPixelsOf, imageOf, latticeOf, planDocument } from "./renderPlan";
+import { drawOrder, exportPixelsOf, imageOf, latticeOf, planDocument, savedScaleOf } from "./renderPlan";
 import { sharpArgsOf } from "./sharpRoute";
 import { legacySavedEdit } from "./testing/legacySave";
 import { corpusEnv, corpusGroups } from "./testing/saveCorpus";
@@ -477,6 +477,60 @@ describe("the plan's whole pixels", () => {
         const bare = { ...layout, R3: null, pxPerR: null, exportScale: null };
         expect(exportPixelsOf(doc, bare, given.s1, { native: true })).toEqual(own);
       }
+    });
+
+    // In whole pixels, as the export sizes' chips are held to it (exportLimitOf): at the limit
+    // and past it, the photo's own file; short of it, that many px, but where R and whole
+    // pixels round apart and that would draw the photo larger than its own pixels, or the file
+    // larger on a side, which is the photo's own file too. R alone left a long edge at the
+    // limit not the photo's own (a cropped strip then not saved by the main process), and a
+    // pixel past it a pixel larger than the photo's own file (the review of 2026-12-06).
+    it("is decided in whole pixels, against the limit the chips have", () => {
+      for (const given of [
+        { s1: { w: 6000, h: 4000 }, crop: PANO },
+        { s1: { w: 6000, h: 4000 }, crop: PANO, q: 1 },
+        { s1: { w: 6000, h: 4000 }, aspect: "16:9" },
+        { s1: { w: 6000, h: 4000 }, q: 3, angle: 7 },
+        { s1: { w: 6000, h: 4000 }, q: 3, angle: 7, pad: u(0.1), aspect: "4:5" },
+        { s1: { w: 4032, h: 3024 }, crop: FRAC, pad: UNEVEN },
+        { s1: { w: 6000, h: 4000 }, crop: PANO, q: 1, pad: u(0.05), tpl: "camera-screen" },
+        { s1: { w: 1000, h: 667 }, crop: PANO, tpl: "camera-screen-stack-plain" },
+      ]) {
+        const own = caseOf(given);
+        const L = Math.max(own.plan.size.w, own.plan.size.h);
+        expect(exportLimitOf(own.doc, own.layout, given.s1)).toBe(L);
+        for (const px of [L - 1, L, L + 1, 2048]) {
+          const got = caseOf({ ...given, scale: LONG(px) });
+          const at = `${JSON.stringify(given)} at ${px} (limit ${L})`;
+          expect(exportPixelsOf(got.doc, got.layout, given.s1), at).toEqual(got.plan.size);
+          expect(got.label, at).toBe(`${got.plan.size.w} × ${got.plan.size.h}`);
+          expect(savedScaleOf(got.doc, got.layout, given.s1), at).toEqual(got.plan.exportScale);
+          const capped = isNativeScale(got.plan.exportScale);
+          if (px >= L) expect(capped, at).toBe(true);
+          if (capped) {
+            expect(got.plan.size, at).toEqual(own.plan.size);
+            expect(imageOf(got.plan).k, at).toBe(imageOf(own.plan).k);
+          } else {
+            expect(Math.max(got.plan.size.w, got.plan.size.h), at).toBe(px);
+            expect(got.plan.size.w <= own.plan.size.w && got.plan.size.h <= own.plan.size.h, at).toBe(true);
+            expect(imageOf(got.plan).k, at).toBeLessThanOrEqual(imageOf(own.plan).k);
+          }
+        }
+      }
+      // A pixel short of it, that many px where nothing is drawn larger (R alone had it 3840).
+      expect(caseOf({ s1: { w: 6000, h: 4000 }, crop: PANO, q: 1, scale: LONG(3839) }).plan.size).toEqual({ w: 3839, h: 740 });
+      // A crop and nothing else, at the limit: the photo's own, which the main process saves.
+      const strip = caseOf({ s1: { w: 6000, h: 4000 }, crop: PANO, scale: LONG(5760) });
+      expect(strip.plan.exportScale).toEqual(NATIVE);
+      expect(strip.plan.size).toEqual({ w: 5760, h: 494 });
+      expect(sharpArgsOf(strip.plan, { api: { has: () => true }, pixelPath: "/p.jpg" })).not.toBeNull();
+    });
+
+    it("is the photo's own once cropped to a pixel short of what was asked: 4096, then a strip 4093 long", () => {
+      const strip = { x: 0.1, y: 0.41, width: 0.6822, height: 0.1234 };
+      const got = asOwn({ s1: { w: 6000, h: 4000 }, crop: strip, scale: LONG(4096) });
+      expect(got.plan.size).toEqual({ w: 4093, h: 494 });
+      expect(imageOf(got.plan).k).toBe(1);
     });
 
     it("is the photo's own once cropped below what was asked: 3000 wide at 2048, then half of it", () => {

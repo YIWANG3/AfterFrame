@@ -533,24 +533,23 @@ test("hidden by its eye or ⇧⌘H: not drawn, nor saved, a step each, undone; w
   expect(s.attachedLayers).toHaveLength(4);
   expect(await nodeNow("red-square")).toEqual(hidden);
 
-  // A text selected and hidden: its inspector stays (8.11). What is typed in it is one
-  // step of the text, which is hidden still: not drawn, nor saved. Shown, it says it.
+  // A text selected and hidden: its inspector stays (8.11). What is put in it is one step
+  // of the text, which is hidden still: not drawn, nor saved. ⇧⌘H on its row shows it
+  // again, and it says it.
   await rowOf(text).click();
   await expect(content()).toHaveCount(1);
   await step(() => press("ControlOrMeta+Shift+KeyH"));
   await expect(content()).toHaveCount(1);
   const unwritten = await save();
   const words = content().locator("textarea");
-  await step(async () => {
-    await words.selectText();
-    await window().keyboard.type("Hidden words");
-  });
+  await step(() => words.fill("Hidden words"));
   await noStep(async () => {});
   await expect(words).toHaveValue("Hidden words");
   expect((await nodeNow(text)).visible).toBe(false);
   await expect(wrapperOf(text)).toHaveCount(0);
   expect((await save()).data.equals(unwritten.data), "the hidden text not saved").toBe(true);
-  await step(() => rowOf(text).getByTestId("layer-visibility").click());
+  await rowOf(text).click();
+  await step(() => press("ControlOrMeta+Shift+KeyH"));
   expect((await nodeNow(text)).visible).toBe(true);
   await expect(wrapperOf(text)).toHaveCount(1);
   expect((await rendered()).layers.find(({ id }) => id === text).text).toBe("Hidden words");

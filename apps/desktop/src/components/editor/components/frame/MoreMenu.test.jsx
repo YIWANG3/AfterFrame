@@ -9,8 +9,14 @@ vi.mock("react-dom", () => ({ createPortal: (element) => element }));
 const dismissed = vi.hoisted(() => ({ enabled: [] }));
 vi.mock("../../../../ui/useDismiss", () => ({ default: (refs, onClose, { enabled }) => { dismissed.enabled.push(enabled); } }));
 
-// The menu is portaled to the body.
-beforeEach(() => { vi.stubGlobal("document", { body: {} }); });
+// The menu is portaled to the body; what has the focus is an element of the page.
+class Element {
+  focus() { document.activeElement = this; }
+}
+beforeEach(() => {
+  vi.stubGlobal("Element", Element);
+  vi.stubGlobal("document", { body: {}, activeElement: null });
+});
 afterEach(() => { vi.unstubAllGlobals(); });
 
 const BOX = { left: 10, right: 26, top: 40, bottom: 56 };
@@ -82,5 +88,31 @@ describe("the ⋯ menu", () => {
     const event = { currentTarget: item };
     item.props.onClick(event);
     expect(chosen).toEqual([event]);
+  });
+
+  // Opened from the keys, its items are gone through with the arrows, Home and End, round;
+  // Tab closes it (and its button has the focus again, which only the page can show).
+  it("goes through its items with the arrows, Home and End, round, and Tab closes it", () => {
+    const { host, button, items } = menu();
+    button().props.onClick(press);
+    host.render();
+    const shown = [new Element(), new Element()];
+    const panel = () => elementsOf(host.tree).find((el) => el.props?.role === "menu");
+    panel().props.ref.current = { querySelectorAll: (query) => (query === '[role="menuitem"]' ? shown : []) };
+    const key = (name) => {
+      const event = { key: name, prevented: false, preventDefault() { this.prevented = true; } };
+      panel().props.onKeyDown(event);
+      return [shown.indexOf(document.activeElement), event.prevented];
+    };
+    expect(key("ArrowDown")).toEqual([0, true]);
+    expect(key("ArrowDown")).toEqual([1, true]);
+    expect(key("ArrowDown")).toEqual([0, true]);
+    expect(key("ArrowUp")).toEqual([1, true]);
+    expect(key("Home")).toEqual([0, true]);
+    expect(key("End")).toEqual([1, true]);
+    expect(key("a")).toEqual([1, false]);
+    expect(key("Tab")).toEqual([1, true]);
+    host.render();
+    expect([items(), button().props["aria-expanded"]]).toEqual([[], false]);
   });
 });

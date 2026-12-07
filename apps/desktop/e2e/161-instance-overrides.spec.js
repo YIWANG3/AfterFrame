@@ -15,6 +15,8 @@
 // Which panel a row of the template opens (U2's question 1): an element's leaves the Text
 // tool open, Restore and Detach on its inspector; the instance's opens Properties, the
 // template's panel; in Properties an element's inspector is under the template's header.
+// From the keys, the deleted ones' menu has them, and a control that goes with what it did
+// hands the focus on in the card.
 
 const { test, expect } = require("@playwright/test");
 const fs = require("node:fs");
@@ -328,6 +330,96 @@ test("from the keys, Restore all and Detach hand the focus on, not to the page",
   await step(() => window().keyboard.press("Enter"));
   await expect.poll(async () => (await state()).selectedIds).toEqual(["detached-model"]);
   expect(await focusedIn('[data-layer-inspector="detached-model"]'), "its inspector").toBe(true);
+});
+
+// A menu of the card's opened from the keys has them (docs/focus-design.md, rule 1): it is at
+// the end of the page, where Tab would take a long way round to it.
+test("from the keys, the deleted ones' menu has the focus: the arrows, Home and End through it, Escape and Tab back to its button, and what is put back hands it on", async () => {
+  await withTemplate();
+  for (const id of ["frame/lens", "frame/model"]) {
+    await select(id);
+    await step(() => window().keyboard.press("Delete"));
+  }
+  await expect(removedMenu()).toHaveText("Removed 2");
+  const menu = () => window().locator("[data-frame-more-menu]");
+  const focusedItem = () => window().evaluate(() => document.activeElement?.getAttribute("data-instance-removed") ?? null);
+  const onItsButton = () => window().evaluate(() => document.activeElement?.getAttribute("data-testid") === "instance-removed");
+
+  await removedMenu().focus();
+  await window().keyboard.press("Enter");
+  await expect(menu()).toBeVisible();
+  const items = await menu().locator("[data-instance-removed]").evaluateAll((all) => all.map((el) => el.dataset.instanceRemoved));
+  expect(items).toHaveLength(2);
+  await expect.poll(focusedItem, "its first item").toBe(items[0]);
+  for (const [key, at] of [["ArrowDown", 1], ["ArrowDown", 0], ["ArrowUp", 1], ["Home", 0], ["End", 1]]) {
+    await window().keyboard.press(key);
+    await expect.poll(focusedItem, key).toBe(items[at]);
+  }
+  // Escape closes the menu alone.
+  await window().keyboard.press("Escape");
+  await expect(menu()).toHaveCount(0);
+  expect(await call("getEditorOpen")).toBe(true);
+  await expect.poll(onItsButton, "after Escape").toBe(true);
+  await window().keyboard.press("Enter");
+  await expect.poll(focusedItem).toBe(items[0]);
+  await window().keyboard.press("Tab");
+  await expect(menu()).toHaveCount(0);
+  await expect.poll(onItsButton, "after Tab").toBe(true);
+
+  // One put back, one step: the menu's button is still there and has the focus. The last
+  // put back: its button is gone, and a template has it.
+  await window().keyboard.press("Enter");
+  await expect.poll(focusedItem).toBe(items[0]);
+  await step(() => window().keyboard.press("Enter"));
+  await expect(removedMenu()).toHaveText("Removed 1");
+  await expect.poll(onItsButton, "one of two put back").toBe(true);
+  await window().keyboard.press("Enter");
+  await expect.poll(focusedItem).toBe(items[1]);
+  await step(() => window().keyboard.press("Enter"));
+  await expect(removedMenu()).toHaveCount(0);
+  expect(await elementRows()).toEqual(expect.arrayContaining(["frame/lens", "frame/model"]));
+  await expect.poll(() => focusedIn("[data-frame-template]"), "the last put back").toBe(true);
+});
+
+// A control that goes with what it did, pressed from the keys, hands the focus on in the
+// card, not to the page (rule 1): Clear in the Frame panel; in Properties, Change template
+// (the template's panel, the template that is on) and that panel's Reset and Clear (the
+// artboard's panel, its templates).
+test("from the keys, Clear, Change template and the template's panel's Reset and Clear hand the focus on, not to the page", async () => {
+  await withTemplate();
+  const focusedOn = (selector) => window().evaluate((sel) => !!document.activeElement?.matches(sel), selector);
+  const clear = window().locator("[data-frame-templates]").getByRole("button", { name: "Clear", exact: true });
+  await clear.focus();
+  await step(() => window().keyboard.press("Enter"));
+  await expect(clear).toHaveCount(0);
+  expect(await frameNow()).toBeUndefined();
+  await expect.poll(() => focusedOn("[data-frame-template] > button"), "Clear in Frame").toBe(true);
+
+  expect(await openTool(window(), "artboard")).toEqual({ tool: "inspect", panel: "artboard" });
+  const inInstance = (name) => window().locator('[data-editor-panel="instance"]').getByRole("button", { name, exact: true });
+  const artboardTemplate = '[data-editor-panel="artboard"] [data-frame-template] > button';
+  await step(() => templateCell("bar-id").click());
+  await call("selectLayers", ["frame/model"]);
+  await expect.poll(() => panelOf(window())).toBe("layer");
+  await window().getByTestId("instance-switch").focus();
+  await window().keyboard.press("Enter");
+  await expect.poll(() => panelOf(window())).toBe("instance");
+  await expect.poll(() => focusedOn('[data-editor-panel="instance"] [data-frame-template="bar-id"] > button[aria-current="true"]'), "Change template").toBe(true);
+
+  await inInstance("Reset").focus();
+  await step(() => window().keyboard.press("Enter"));
+  await expect.poll(() => panelOf(window())).toBe("artboard");
+  expect(await frameNow()).toBeUndefined();
+  await expect.poll(() => focusedOn(artboardTemplate), "Reset").toBe(true);
+
+  await step(() => templateCell("bar-id").click());
+  await call("selectLayers", [(await frameNow()).id]);
+  await expect.poll(() => panelOf(window())).toBe("instance");
+  await inInstance("Clear").focus();
+  await step(() => window().keyboard.press("Enter"));
+  await expect.poll(() => panelOf(window())).toBe("artboard");
+  expect(await frameNow()).toBeUndefined();
+  await expect.poll(() => focusedOn(artboardTemplate), "Clear in the template's panel").toBe(true);
 });
 
 test("the template that is on is marked, and no other; Clear is there only while one is on", async () => {

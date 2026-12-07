@@ -144,6 +144,25 @@ describe("nodeLayerOf", () => {
     expect(nodeLayerOf(shown, "t", T)).toBe(T.layers(shown).find(({ id }) => id === "t"));
   });
 
+  // What it is laid out with comes after it was read: the words of the photo's EXIF, which the
+  // tools read anew of the same document (transition.layers by env's version).
+  it("reads anew what comes after it was read: the EXIF's words of an element hidden", () => {
+    const full = ENV;
+    let env = { ...full, exif: { s1: {} }, version: 0 };
+    const T = createTransition({ s1: S1, blobs: createBlobStore(), env: () => env });
+    let doc = docFromLegacy({ editorState: BASE_STATE, layers: [] }, { s1: S1, blobs: createBlobStore(), env });
+    doc = applyTemplate(doc, componentFromBuiltin({ id: "bar-full" }), { exif: full.exif.s1 });
+    const shown = deepFreeze(doc);
+    const hidden = deepFreeze(patchOverride(doc, "model", { visible: false }));
+    const model = (layers) => layers.find(({ id }) => id === "frame/model");
+    expect(nodeLayerOf(hidden, "frame/model", T)?.text ?? null).toBe(model(T.layers(shown))?.text ?? null);
+    env = full;
+    const now = model(T.layers(shown));
+    expect(now.text).toBe("Canon EOS R5");
+    expect(nodeLayerOf(hidden, "frame/model", T)).toEqual(now);
+    expect(nodeLayerOf(hidden, "frame/model", T)).toBe(nodeLayerOf(hidden, "frame/model", T));
+  });
+
   it("is none of what is not there, an element deleted, the photo, the artboard or the instance", () => {
     const { T, doc } = open();
     const deleted = deepFreeze(setHidden(doc, "lens", true));

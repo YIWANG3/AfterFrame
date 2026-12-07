@@ -71,7 +71,13 @@ describe("the templates", () => {
   it("offer Clear only while a template is on", () => {
     expect(clearButton(section().elements())).toBeNull();
     const { calls, elements } = section({ current: BAR });
-    clearButton(elements()).props.onClick();
+    // Clicked, not from the keys (keyboardFocused asks of an element of the page).
+    vi.stubGlobal("Element", class {});
+    try {
+      clearButton(elements()).props.onClick({ currentTarget: {} });
+    } finally {
+      vi.unstubAllGlobals();
+    }
     expect(calls).toEqual([["clear"]]);
   });
 });

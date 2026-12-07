@@ -358,6 +358,7 @@
     "removed": "已删掉 {{count}} 项",
     "restoreAll": "全部恢复",
     "restore": "恢复",
+    "restoreNone": "没改过",
     "detach": "分离",
     "detachScrim": "蒙层不能分离",
     "detachLogo": "照片上的 logo 不能分离",

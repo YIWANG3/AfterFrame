@@ -108,9 +108,11 @@ describe("the inspector of a template's element", () => {
     expect(row({ layer: WASH, elementOf: element() }).detach).toBeDefined();
   });
 
-  it("restores only what is changed, and says why what can't be detached can't", () => {
-    expect(row({ layer: TEXT, elementOf: element(undefined, false) }).restore.props.disabled).toBe(true);
-    expect(row({ layer: TEXT, elementOf: element() }).restore.props.disabled).toBe(false);
+  it("restores only what is changed, and says why what can't be restored or detached can't", () => {
+    const unchanged = row({ layer: TEXT, elementOf: element(undefined, false) }).restore.props;
+    expect(unchanged).toMatchObject({ disabled: true, title: "instance.restoreNone" });
+    expect(unchanged.className).not.toContain("pointer-events-none");
+    expect(row({ layer: TEXT, elementOf: element() }).restore.props).toMatchObject({ disabled: false, title: undefined });
     const titled = (reason) => row({ layer: TEXT, elementOf: element({ ok: false, reason }) }).detach.props;
     expect(titled("scrim")).toMatchObject({ disabled: true, title: "instance.detachScrim" });
     expect(titled("logo-on-photo")).toMatchObject({ disabled: true, title: "instance.detachLogo" });

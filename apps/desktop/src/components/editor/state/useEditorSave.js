@@ -14,7 +14,7 @@
 // useEditorImage's. `settle({ limit, isWanted })` (useLayoutEnv's) waits until what
 // the edit is drawn with has come, or failed: a save writes nothing before, nor is it
 // told whether there is anything new to write. `exportNative`: the edit is saved at the
-// photo's own size (layout.savedScaleOf); one saved smaller is not written over the photo,
+// photo's own size (renderPlan.savedScaleOf); one saved smaller is not written over the photo,
 // whose size it would take away, and the Save key is Save As for it.
 
 import api from "../../../api";

@@ -239,10 +239,12 @@ export default function LayerInspector({
     <div ref={rootRef} data-layer-inspector={layer.id}>
       {element && (
         <div className="flex items-center gap-1 border-b border-border/60 px-4 py-2">
+          {/* Greyed, each says why in its title, which a greyed button still shows. */}
           <button
             type="button"
             data-testid="instance-restore"
             disabled={!element.restorable}
+            title={element.restorable ? undefined : t("instance.restoreNone")}
             onClick={(event) => {
               handOnRef.current = keyboardFocused(event.currentTarget);
               onRestoreElement?.(layer.id);
@@ -252,7 +254,6 @@ export default function LayerInspector({
             <RotateCcw className="h-3 w-3" />
             {t("instance.restore")}
           </button>
-          {/* Greyed with its reason in its title, which a greyed button still shows. */}
           <button
             type="button"
             data-testid="instance-detach"

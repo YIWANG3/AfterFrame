@@ -42,24 +42,25 @@ function revealing(doc, id) {
   return { shown, hide };
 }
 
-// Node `id` of `doc` shown, the v1 layer it reads as there and what hides it again:
-// { doc, layer, hide }, the layer null where the tools read none of it (a logo with no
-// picture). Null as revealing says. The same object for as long as `doc` is: the inspector
-// reads it on every render (inspect/inspected.js), a run of edits asks the head for it again
-// and again, and a write starts from what was read.
-const revealed = new WeakMap(); // doc → Map(id → it), of one transition
+// Node `id` of `doc` shown and what hides it again ({ doc, hide }), and the v1 layer it
+// reads as there, null where the tools read none of it (a logo with no picture). Null as
+// revealing says. The shown document is the same object for as long as `doc` is: the
+// inspector reads it on every render (inspect/inspected.js), a run of edits asks the head
+// for it again and again, a write starts from what was read, and transition.layers keeps
+// one array of it for as long as what it is laid out with (env) says the same. The layer is
+// read of it each time: a font, a logo or the photo's EXIF that comes reads otherwise.
+const revealed = new WeakMap(); // doc → Map(id → { shown, hide } | null)
 function revealedOf(doc, id, transition) {
   let byId = revealed.get(doc);
-  if (!byId || byId.transition !== transition) {
-    byId = Object.assign(new Map(), { transition });
+  if (!byId) {
+    byId = new Map();
     revealed.set(doc, byId);
   }
-  if (!byId.has(id)) {
-    const it = revealing(doc, id);
-    const layer = it && transition.layers(it.shown).find((item) => item.id === id);
-    byId.set(id, it && { doc: it.shown, layer: layer ?? null, hide: it.hide });
-  }
-  return byId.get(id);
+  if (!byId.has(id)) byId.set(id, revealing(doc, id));
+  const it = byId.get(id);
+  if (!it) return null;
+  const layer = transition.layers(it.shown).find((item) => item.id === id);
+  return { doc: it.shown, layer: layer ?? null, hide: it.hide };
 }
 
 /**

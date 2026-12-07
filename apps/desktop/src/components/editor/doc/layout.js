@@ -115,7 +115,7 @@ function contentOf(board, context) {
 // The margins, widened on the narrow axis to the artboard's ratio. The rule takes
 // content within a pixel of the ratio as having it, which is said of a photo this
 // big: a document has no pixels of its own.
-const NOMINAL_SHORT_EDGE = 2000;
+export const NOMINAL_SHORT_EDGE = 2000;
 
 function resolvePad({ pad, aspect }, content, mockup) {
   const ratio = aspect && typeof aspect === "object" ? `${aspect.w}:${aspect.h}` : aspect;
@@ -160,7 +160,9 @@ export const isNativeScale = ({ mode, k }) => mode === "native" || (mode === "fa
  * px to the R, under a camera's limit (nativeScale); null where it is not known, and then
  * nothing is capped. Not to the last bit: the very size typed in (a margin of 0.1 on a
  * 3000 px photo is 3400) is a little short of it in R. A factor is not capped: only an
- * agent writes one.
+ * agent writes one. In R, as near as R tells it: where the photo's pixels are known, the
+ * save, the header and the artboard's row go by render/renderPlan.js savedScaleOf, which
+ * tells it in whole pixels, as the artboard's export sizes are held to it.
  */
 export function effectiveScale(scale, size, native) {
   const asked = scale ?? NATIVE;
