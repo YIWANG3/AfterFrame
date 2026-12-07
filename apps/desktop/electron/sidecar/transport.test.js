@@ -274,6 +274,22 @@ test("a click's detail does not wait behind the grid's check of the originals in
   transport.stopResident();
 });
 
+test("the folder list does not wait behind the Missing view's check of the library", async () => {
+  const { transport, children } = laneHarness();
+  const sweep = transport.callAsync(["verify-assets", "--scope", "all"]);
+  const tree = transport.callAsync(["list-folders"]);
+  await tick();
+  assert.equal(children.length, 2, "a background process and a sources one");
+  const [background, sources] = children;
+  assert.deepEqual(background.requests.map((r) => r.argv[0]), ["verify-assets"]);
+  assert.deepEqual(sources.requests.map((r) => r.argv[0]), ["list-folders"]);
+  sources.answer(sources.requests[0].id, "folders");
+  assert.equal(await tree, "folders", "answered while the check still runs");
+  background.answer(background.requests[0].id, "checked");
+  assert.equal(await sweep, "checked");
+  transport.stopResident();
+});
+
 test("a command's time limit counts from when it starts, not from when it was queued", async () => {
   const { transport, children } = laneHarness();
   const first = transport.callAsync(["summary"], 100);
@@ -294,14 +310,14 @@ test("a command's time limit counts from when it starts, not from when it was qu
 test("a command past its limit restarts its lane's process; the requests behind it carry on there", async () => {
   const { transport, children } = laneHarness();
   const stuck = transport.callAsync(["scan-new-media", "--image-dir", "/Volumes/nas"], 50);
-  const next = transport.callAsync(["list-folders"]);
+  const next = transport.callAsync(["changed-media", "--path", "/Volumes/nas/a.jpg"]);
   await assert.rejects(stuck, /timed out after 50ms/);
   assert.equal(children[0].killed, true);
   await tick();
   assert.equal(children.length, 2, "a new process, no one-shot per queued request");
-  assert.deepEqual(children[1].requests.map((r) => r.argv[0]), ["list-folders"]);
-  children[1].answer(children[1].requests[0].id, "folders");
-  assert.equal(await next, "folders");
+  assert.deepEqual(children[1].requests.map((r) => r.argv[0]), ["changed-media"]);
+  children[1].answer(children[1].requests[0].id, "changed");
+  assert.equal(await next, "changed");
   transport.stopResident();
 });
 
@@ -329,13 +345,13 @@ test("the background lane goes away once idle, and comes back when needed", asyn
   const { transport, children } = laneHarness({
     laneConfig: { interactive: { timeoutMs: 1000 }, background: { timeoutMs: 1000, belowNormal: true, idleExitMs: 20 } },
   });
-  const first = transport.callAsync(["list-folders"]);
+  const first = transport.callAsync(["refresh-assets"]);
   await tick();
   children[0].answer(children[0].requests[0].id, "a");
   assert.equal(await first, "a");
   await tick(50);
   assert.equal(children[0].killed, true, "idle for longer than idleExitMs");
-  const second = transport.callAsync(["list-folders"]);
+  const second = transport.callAsync(["refresh-assets"]);
   await tick();
   assert.equal(children.length, 2);
   children[1].answer(children[1].requests[0].id, "b");

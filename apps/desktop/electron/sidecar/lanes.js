@@ -14,7 +14,11 @@
 //                source_presence's 2 s budget: in the interactive lane, a
 //                click waited for it. In the background lane it would wait
 //                for a scan or an export, and a card's Not found or Offline
-//                with it.
+//                with it. The folder list (list-folders) too: the sidebar
+//                shows it, and its folders are asked within the same budget
+//                (db/folders.py). In the background lane it waited for the
+//                Missing view's check of the whole library, 85 s on a share
+//                with a cold cache (B11).
 //   background   everything that can take longer: scanning folders, statting
 //                the whole library, reading originals, AI services. It runs
 //                below normal priority and goes away once it has been idle
@@ -26,6 +30,9 @@
 
 const SOURCES_COMMANDS = new Set([
   "check-sources",
+  // Asked when the library changed, at most every 30 s while an import runs
+  // (useDiskFolders): a card's check waits for it now and then, 2 s at most.
+  "list-folders",
 ]);
 
 const BACKGROUND_COMMANDS = new Set([
@@ -35,9 +42,8 @@ const BACKGROUND_COMMANDS = new Set([
   "changed-media",
   "refresh-assets",
   "refresh-overwritten",
-  // Every original, or every folder, statted: Verify Files, folder Sync, the folder list.
+  // Every original statted: Verify Files, folder Sync, the Missing view's check.
   "verify-assets",
-  "list-folders",
   // Searching folders on disk for moved originals.
   "locate-folder",
   "relink-from-folder",
