@@ -38,3 +38,18 @@ const unplaced = [...byKey.keys()].filter((key) => !RAIL_ORDER.includes(key));
 if (unplaced.length) throw new Error(`editorTools.js: no place on the rail for ${unplaced.join(", ")} — add it to RAIL_ORDER`);
 
 export const EDITOR_TOOLS = RAIL_ORDER.map((key) => byKey.get(key)).filter(Boolean);
+
+// The tools that edit layers on the composed canvas: Properties (whatever is selected),
+// Text (what is written on the photo) and Frame (the frame around it). The canvas shows
+// the layers to drag in these, and the arrow keys move what is selected.
+export function editsLayers(tool) {
+  return tool === "inspect" || tool === "text" || tool === "frame";
+}
+
+// The tool the layers are locked in: Split cuts the artboard as it is (docs/edit-document.md
+// 8.9). Rows are still selected in the layers panel, and Undo is the one history (D1, D2);
+// what would change a layer is not taken: the rows' buttons, names, drags and menu, the
+// layer keys, a file dropped in. One gate at the editor's ways in, none in the history.
+export function locksLayers(tool) {
+  return tool === "split";
+}

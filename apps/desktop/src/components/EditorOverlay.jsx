@@ -47,12 +47,14 @@ import { lockedIds as lockedIdsOf } from "./editor/layers/layerTree";
 import EditorHeader from "./editor/components/EditorHeader";
 import EditorLoading from "./editor/components/EditorLoading";
 import ToolRail from "./editor/components/ToolRail";
+import { editsLayers, locksLayers } from "./editor/editorTools";
 import PanelChrome from "./editor/components/PanelChrome";
 import CropPanel from "./editor/components/CropPanel";
 import CropOverlay from "./editor/components/CropOverlay";
 import AngleRuler from "./editor/components/AngleRuler";
 import SplitPanel from "./editor/components/SplitPanel";
 import SplitOverlay from "./editor/components/SplitOverlay";
+import SplitPicture from "./editor/components/SplitPicture";
 // The LUT tool is a feature module (features/lut): its hooks are called here
 // like the core tools' (rules of hooks), its panel is a lazy chunk.
 import { Panel as LutPanel, useTool as useLutTool, useLutSource } from "../../features/lut/renderer/index.js";
@@ -73,14 +75,16 @@ import { useEditorViewport } from "./editor/state/useEditorViewport";
 import { useEditorSave } from "./editor/state/useEditorSave";
 import { useHeldOriginal } from "./editor/state/useHeldOriginal";
 import { useCropTool } from "./editor/state/useCropTool";
-import { initialSplitState, useSplitTool } from "./editor/state/useSplitTool";
+import { rememberedSlices, useSplitTool } from "./editor/state/useSplitTool";
+import { useSplitPicture } from "./editor/state/useSplitPicture";
+import { panelSizeLabel } from "./editor/splitMath";
 import { canExportSplit, useSplitExport, resolveSplitOutputDir } from "./editor/state/useSplitExport";
 import { useTextTool } from "./editor/state/useTextTool";
 import { useLayerSelection } from "./editor/state/useLayerSelection";
 import { useLastTool } from "./editor/state/useLastTool";
 import {
   baseViewFor, fitTransformFor, isWindowView, maxScaleFor, movesView, panViewBy, screenViewFor, shownTransformFor,
-  showsFrame, viewKind, zoomViewBy,
+  showsFrame, splitBoxOf, splitPhotoRectOf, viewKind, zoomViewBy,
 } from "./editor/state/editorView";
 import { editOf, minZoomOf } from "./editor/state/cropGestures";
 import { useArtboardFit } from "./editor/state/useArtboardFit";
@@ -101,7 +105,6 @@ import { geometryFromLegacy, makeFrames, mirrorGeometry, turnGeometry } from "..
 import { enterAction, shouldIgnoreKey } from "./editor/keys";
 import {
   PANEL_WIDTH,
-  canvasActive,
   canvasMockupAsset,
   canvasShapeEquals,
   getContentDims,
@@ -151,7 +154,7 @@ function sizeOfSource(source) {
 
 // What a photo is opened with: all of it, and nothing on it. An edit that differs from
 // it is Edited, and the crop panel's Reset goes back to its geometry.
-const createInitialSnapshot = () => ({ ...BASE_STATE, split: initialSplitState() });
+const createInitialSnapshot = () => ({ ...BASE_STATE });
 
 export default function EditorOverlay({
   open, item, catalogKey = null, collections, sourceCollectionId, onAddToCollection, onClose, onSaveComplete, pushToast,
@@ -197,7 +200,7 @@ export default function EditorOverlay({
     history, historyIndex, historyRef, historyIndexRef, baseSnapshotRef,
     end: endEdit, seed: seedEdit, setPhoto: setEditedPhoto, getProblems: getDocumentProblems, blobs,
     copyNodes, canCopy, getCopiedLayers, getCopiedOnBoard,
-    mapHistory, apply: applyState, applyLayers, record: recordState, recordGeometry, commitCurrent,
+    mapHistory, apply: applyState, applyDoc: applyDocEdit, applyLayers, record: recordState, recordGeometry, commitCurrent,
     commitLayers, commitLayersCoalesced, resetPhotoLayers, flushLayerCommit, nudgeLayers, endNudge,
     applyTemplate, removeFrame, setMockup, command: documentCommand, commandCoalesced,
     undo: rawHandleUndo, redo: rawHandleRedo,
@@ -205,9 +208,11 @@ export default function EditorOverlay({
   const [spacePressed, setSpacePressed] = useState(false);
   const [viewPanning, setViewPanning] = useState(false); // for the cursor, and what waits for its end
   const [tool, setTool] = useState("crop");
-  // The tools that edit layers on the composed canvas: Properties (whatever is selected),
-  // Text (what is written on the photo) and Frame (the frame around it).
-  const layerTool = tool === "inspect" || tool === "text" || tool === "frame";
+  // The tools that edit layers on the composed canvas, and the one they are locked in
+  // (editorTools.js): what is mounted on the stage, and what the keys, the layers panel and
+  // a file dropped in do.
+  const layerTool = editsLayers(tool);
+  const layersLocked = locksLayers(tool);
   // Properties and Frame have what a frame is made with at hand (the EXIF, the logos, the
   // user's templates): loaded once for the photo, not again each time something else is
   // selected.
@@ -361,12 +366,6 @@ export default function EditorOverlay({
   // is saved, the cropped content in its margins (LUT without the layers); every
   // other view is the plain crop-space photo.
   const view = viewKind(tool);
-  // Full-resolution photo size in the split region's basis (after quarter turns).
-  const splitSourceDims = useMemo(() => {
-    if (!sourceImage) return null;
-    const { width, height } = getSourceDimensions(sourceImage);
-    return quarterTurns % 2 ? { width: height, height: width } : { width, height };
-  }, [sourceImage, quarterTurns]);
 
   // The text panel's Reset: what is on the photo goes, the frame and the depth stay. So
   // does the softness, as long as there is a slider for it. Without a depth there is none,
@@ -375,10 +374,6 @@ export default function EditorOverlay({
     dropFrameChanges();
     resetPhotoLayers({ keepFeather: !!depthField });
     setSelectedIds(new Set());
-  }
-
-  function currentLayerHead() {
-    return layersRef.current || [];
   }
 
   function getFitTransformForState(state) {
@@ -598,7 +593,8 @@ export default function EditorOverlay({
   // the first step of the history and what Edited and Reset go by.
   useEffect(() => {
     if (!transformedPreview || !placement || baseSnapshotRef.current) return;
-    seedEdit(createInitialSnapshot(), editedPhoto());
+    // The slices it opens with: the panels' ratio last picked (useSplitTool).
+    seedEdit(createInitialSnapshot(), { ...editedPhoto(), slices: rememberedSlices() });
     carriedCrop.begin(previewSource);
   }, [placement, transformedPreview]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -698,18 +694,27 @@ export default function EditorOverlay({
     view: { kind: view, pan: panView, zoom: zoomView },
   });
 
-  // Seamless split tool — region interactions + aspect/count commits, recorded
-  // into the same history via editorState.split (docs/split-carousel-plan.md).
+  // Seamless split tool — the artboard's slices (doc/slices.js), written into the
+  // document as the rest of the edit (docs/split-carousel-plan.md). The whole artboard,
+  // still, on the stage: its box, and the panels in whole pixels at the photo's own
+  // size, which the files are cut on (D5).
+  const splitBoard = useMemo(
+    () => (editLayout?.size ? exportPixelsOf(edit.doc, editLayout, sizeOfSource(sourceImage), { native: true }) : null),
+    [edit.doc, editLayout, sourceImage],
+  );
+  const splitBox = useMemo(
+    () => (editLayout?.size ? splitBoxOf(editLayout.size, viewportSize, placement) : null),
+    [editLayout, viewportSize, placement],
+  );
   const splitTool = useSplitTool({
-    active: tool === "split", previewSource, transformedPreview, placement, sourceDims: splitSourceDims, normalizedCrop,
-    editorState, editorStateRef, pointFromClient,
-    apply: applyState, record: recordState, commitCurrent,
+    active: tool === "split", doc: edit.doc, layout: editLayout, board: splitBoard, box: splitBox,
+    history: {
+      command: documentCommand, applyDoc: applyDocEdit, commitCurrent, live: () => editRef.current, index: () => historyIndexRef.current,
+    },
+    pointFromClient,
   });
   const splitToolRef = useRef(splitTool);
   splitToolRef.current = splitTool;
-  const splitCenter = splitTool.rectPx
-    ? { x: splitTool.rectPx.x + splitTool.rectPx.width / 2, y: splitTool.rectPx.y + splitTool.rectPx.height / 2 }
-    : null;
   // The viewport routes pointer events to whichever tool owns the drag.
   const viewportPointerMove = tool === "split" ? splitTool.handlePointerMove : handlePointerMove;
   const viewportPointerEnd = tool === "split" ? splitTool.handlePointerEnd : handlePointerEnd;
@@ -729,7 +734,7 @@ export default function EditorOverlay({
   const shownTransform = shownTransformFor(view, artboardView, baseView, viewportSize);
   const screenOutputView = screenViewFor(view, baseView, shownTransform);
   const screenOutputRect = screenOutputView?.rect ?? null;
-  const screenImageRect = (tool === "split" ? splitTool.splitImageRect : screenOutputView?.photoRect) || imageRect;
+  const screenImageRect = screenOutputView?.photoRect || imageRect;
   // What the photo turns about, the middle of the crop, where that is on screen.
   const screenCropRect = cropRect ? screenOutputView?.contentRect : null;
   const cropCenter = screenCropRect
@@ -879,7 +884,7 @@ export default function EditorOverlay({
     const now = editorStateRef.current;
     const next = withGeometryOf(now, baseSnapshotRef.current);
     // With nothing to reset only the zoom goes back. recordState would compare with the
-    // current step, which can differ in what Reset leaves alone (a region Split made anew).
+    // current step, which can differ in what Reset leaves alone.
     if (next === now) setCropView({ zoom: 1 });
     else recordState(next, { zoom: 1 });
   }
@@ -920,6 +925,7 @@ export default function EditorOverlay({
   });
   const {
     saving, executeSaveRef, offersOverwrite, canOverwrite, overwriteReason, hasChanges, handleSaveAs, handleOverwrite, handleSave,
+    ready: saveReady, writeSlices,
   } = useEditorSave({
     item,
     saveBasePath,
@@ -938,25 +944,23 @@ export default function EditorOverlay({
     settle: (options) => layoutSettleRef.current(options),
   });
 
-  // P1 split works on the plain photo: layers and canvas margins need the
-  // composited path (docs/split-carousel-plan.md, P2).
-  const splitBlockedBy = (currentLayers, canvas) => (
-    currentLayers.length > 0 || canvasActive(canvas) || canvas?.scrim ? t("split.layersBlocked") : null
-  );
-  const splitBlockedReason = splitBlockedBy(layers, outputCanvasOf(editorState.canvas, editLayout));
   const splitExport = useSplitExport({
-    saveBasePath, sourcePath: pixelPath, original, sourceImageRef, editorStateRef,
-    getGrader: lutTool.grader,
-    getPanels: (state) => splitToolRef.current.panelsOf(state),
-    getBlockedReason: () => splitBlockedBy(currentLayerHead(), outputCanvasOf(editorStateRef.current.canvas, layoutRef.current)),
+    saveBasePath, original, ready: saveReady, writeSlices, buildSave,
+    getWindows: () => splitToolRef.current.windows,
     pushToast, t,
     // No path: App refreshes the gallery; the split hook raises its own toast.
     onSaveComplete: () => onSaveComplete?.(),
     joinFolder: folderJoin.joinFolder,
   });
   // The panel's button and Enter go by the same value.
-  const splitCanExport = canExportSplit({
-    blockedReason: splitBlockedReason, region: splitTool.rect, count: splitTool.count, exporting: splitExport.exporting,
+  const splitCanExport = canExportSplit({ windows: splitTool.windows, exporting: splitExport.exporting });
+  // The artboard drawn for the split tool's stage and its panels' thumbnails, by the plan
+  // the panels are cut by (useSplitPicture). What it is drawn with is buildSave's.
+  const splitPictures = useMemo(() => layerDrawer(stickerImageCache), [stickerImageCache]);
+  const splitPicture = useSplitPicture({
+    open, active: tool === "split", doc: edit.doc, layout: editLayout, box: splitBox,
+    dpr: typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1, preview: previewSource, source: sourceImage,
+    env: { depth: depthField, grade: lutTool.grader, pictures: splitPictures, blobs, measure: layoutMeasureRef.current },
   });
   const splitExportRef = useRef(null);
   splitExportRef.current = (outputDir = splitOutputDir, subfolder = splitSubfolder) => splitExport.exportSplit({ outputDir, subfolder });
@@ -1194,13 +1198,13 @@ export default function EditorOverlay({
   } = useFramePlacement({
     transformedPreview, normalizedCrop, freeAngle, plain, whenGraded: lutTool.whenGraded,
     editorStateRef, editRef, layersRef, layoutRef, measure: layoutEnv.measure, blobs, stickerImageCache, frameToolRef,
-    command: documentCommand, setSelectedIds, setTool, pushToast, t, inTurn: frameTurns.take,
+    command: documentCommand, setSelectedIds, setTool, pushToast, t, inTurn: frameTurns.take, locked: layersLocked,
   });
 
   // e2e backdoor (editorTestApi.js): the handles are passed fresh each render.
   useEditorTestApi(open, {
     executeSaveRef, previewSource, resetItemRef, itemKey, baseSnapshotRef, sourceImageRef,
-    addTextLayer, commitLayers, adoptDepthField, layers, tool, setTool, panel, t,
+    addTextLayer, commitLayers, adoptDepthField, layers, tool, setTool, panel, t, layersLocked,
     // As the rail switches tools (declared further down, called later).
     selectTool: (key) => selectTool(key),
     edit, editRef, layoutRef, getDocumentProblems, command: documentCommand,
@@ -1213,7 +1217,8 @@ export default function EditorOverlay({
     orderLayers: (parentId, ids) => layersCommand((doc) => orderSiblings(doc, parentId, ids)),
     stepLayers: stepRows,
     lutTool, stickerTool, sourcePath, imageCanvasRef, roi, roiCanvasRef, roiPaintedRef, frames, artboardRef,
-    splitToolRef, splitDestRef, splitExportingRef, splitExportRef, saveBasePath,
+    splitToolRef, splitDestRef, splitExportingRef, splitExportRef, splitLastExportRef: splitExport.lastExportRef,
+    splitBox, splitPicture, saveBasePath,
     layersPanel: { open: layersPanel === "open", shown: layersShown },
     setLayersPanel: (value) => {
       setLayersForced(false);
@@ -1228,6 +1233,9 @@ export default function EditorOverlay({
   const selectTool = (next) => {
     const framesBoth = (tool === "inspect" || tool === "frame") && (next === "inspect" || next === "frame");
     if (next !== tool && !framesBoth) dropFrameChanges();
+    // Into Split, a run of layer edits still waiting (LAYER_COMMIT_MS) is a step first: the
+    // stage's picture is of the document as it is then, and Undo counts from that step.
+    if (locksLayers(next) && !locksLayers(tool)) flushLayerCommit();
     setTool(next);
     setHoverId(null);
     if (next !== "inspect") setDepthMapVisible(false);
@@ -1384,9 +1392,9 @@ export default function EditorOverlay({
       void (shortcut === "editor.save" ? handleSave : handleSaveAs)();
       return;
     }
-    // What is selected, in the layers panel or on the canvas, in every tool but Split
-    // (docs/edit-document.md 8.11).
-    const onLayers = tool !== "split";
+    // What is selected, in the layers panel or on the canvas, in every tool the layers are
+    // not locked in (editorTools.js, docs/edit-document.md 8.11).
+    const onLayers = !layersLocked;
     if (LAYER_SHORTCUTS[shortcut]) {
       // Not the page's either (⌘[ is Back in a browser).
       event.preventDefault();
@@ -1500,10 +1508,13 @@ export default function EditorOverlay({
     const nativeWidth = sourceWidth * absCos + sourceHeight * absSin;
     const scale = nativeWidth / imageRect.width;
     const dims = `${sourceWidth} × ${sourceHeight}`;
-    if (tool === "split" && splitTool.rect && splitSourceDims) {
-      const panelW = Math.round((splitTool.rect.width * splitSourceDims.width) / splitTool.count);
-      const panelH = Math.round(splitTool.rect.height * splitSourceDims.height);
-      return `· ${dims} · ${t("overlay.tools.split")} ${splitTool.count} × ${panelW} × ${panelH}`;
+    // Split: the artboard at the photo's own size, which the panels are cut at whatever
+    // the export's size (D5), and each panel in its whole pixels.
+    if (tool === "split") {
+      if (!splitBoard) return `· ${dims}`;
+      const board = `${isNativeScale(savedScale) ? "" : `${t("artboard.exportNative")} `}${splitBoard.w} × ${splitBoard.h}`;
+      const panels = panelSizeLabel(splitTool.windows);
+      return panels ? `· ${board} · ${t("overlay.tools.split")} ${splitTool.count} × ${panels}` : `· ${board}`;
     }
     // Crop and Split are of the photo; the other tools of what is saved: the artboard's
     // row says the same (8.1).
@@ -1750,15 +1761,15 @@ export default function EditorOverlay({
                 </div>
               </>
             ) : (
-              /* Rotating image layer — only the image rotates */
+              /* Rotating image layer — only the image rotates. Kept, hidden, in Split, which
+                 shows the artboard drawn (SplitPicture): what draws the photo's canvas is
+                 not run again on the way back to another tool. */
               <div
                 className="absolute inset-0"
-                style={(() => {
-                  // Split: the photo turns about the REGION centre, matching the
-                  // export (region cut as one crop with the free angle, then sliced).
-                  const origin = tool === "split" ? splitCenter : cropCenter;
-                  return origin ? { transform: `rotate(${freeAngle}deg)`, transformOrigin: `${origin.x}px ${origin.y}px` } : undefined;
-                })()}
+                style={{
+                  ...(cropCenter ? { transform: `rotate(${freeAngle}deg)`, transformOrigin: `${cropCenter.x}px ${cropCenter.y}px` } : null),
+                  ...(tool === "split" ? { visibility: "hidden" } : null),
+                }}
               >
                 <canvas
                   ref={imageCanvasRef}
@@ -1777,7 +1788,7 @@ export default function EditorOverlay({
                 {/* Show depth map (debug overlay) — a canvas mirror of the source canvas.
                     Same intrinsic dimensions, same CSS rect, same parent transform → the two
                     share an identical compositor box and stay pixel-aligned at any zoom. */}
-                {depthMapVisible && depthField && (
+                {depthMapVisible && depthField && tool !== "split" && (
                   <canvas
                     ref={depthOverlayCanvasRef}
                     data-depth-map="true"
@@ -1854,10 +1865,30 @@ export default function EditorOverlay({
               />
             )}
 
+            {/* Until the picture of the artboard is drawn (a font on its way, a picture of
+                another shape): the photo where the layout puts it, on the artboard's
+                background and camera, as Properties draws them. The picture covers it. */}
+            {tool === "split" && splitBox && !splitPicture.canvas && contentDims && (
+              <div data-split-placeholder="true">
+                <ArtboardCanvas
+                  rect={splitBox}
+                  contentRect={splitPhotoRectOf(editLayout, splitBox)}
+                  contentDims={contentDims}
+                  bg={editorState.canvas?.bg}
+                  photoStyle={editorState.canvas?.photo}
+                  mockup={mockupAsset ? camera : null}
+                  plain={plain}
+                />
+              </div>
+            )}
+            {tool === "split" && splitBox && <SplitPicture picture={splitPicture} box={splitBox} />}
             {tool === "split" && splitTool.rectPx && (
               <SplitOverlay
                 rect={splitTool.rectPx}
                 count={splitTool.count}
+                windows={splitTool.windows}
+                board={splitTool.board}
+                box={splitBox}
                 viewportSize={viewportSize}
                 onBeginResize={splitTool.beginResize}
                 onBeginMove={splitTool.beginMove}
@@ -1878,7 +1909,7 @@ export default function EditorOverlay({
           depth={!!depthField}
           size={exportSize}
           photoThumb={photoThumb}
-          frozen={tool === "split"}
+          frozen={layersLocked}
           onHover={hoverLayer}
           onShow={(id) => toggleRows(toggleShown, [id])}
           onLock={(id) => toggleRows(toggleLocked, [id])}
@@ -2017,9 +2048,10 @@ export default function EditorOverlay({
                   count={splitTool.count}
                   isAutoCount={splitTool.isAutoCount}
                   onCommitCount={splitTool.commitCount}
-                  rect={splitTool.rect}
-                  previewSource={transformedPreview}
-                  sourceDims={splitSourceDims}
+                  board={splitTool.board}
+                  windows={splitTool.windows}
+                  region={splitTool.region}
+                  picture={splitPicture}
                   onResetRegion={splitTool.resetRegion}
                   outputDir={resolveSplitOutputDir(saveBasePath, splitOutputDir, splitSubfolder)}
                   subfolder={splitSubfolder}
@@ -2029,7 +2061,6 @@ export default function EditorOverlay({
                   folder={fileSaveFolder}
                   addToFolder={folderJoin.addToFolder}
                   onAddToFolderChange={folderJoin.setAddToFolder}
-                  blockedReason={splitBlockedReason}
                   canExport={splitCanExport}
                   exporting={splitExport.exporting}
                   progress={splitExport.progress}

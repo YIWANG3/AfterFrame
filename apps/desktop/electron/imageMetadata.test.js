@@ -142,6 +142,31 @@ test("with an EXIF file of its own: that file's EXIF, the pixels' file's XMP", a
   assert.equal((await sharp(bare).metadata()).xmp, undefined);
 });
 
+// The split's panels (saveFile.js cutSlices): the source's EXIF and XMP read once, and
+// handed to the write of each panel, which then reads nothing.
+test("read once, the source's parts are written to each file without reading the source again", async (t) => {
+  const dir = tempDir(t);
+  const sourcePath = await sourceWithXmp(dir);
+  const dng = path.join(dir, "IMG_0001.dng");
+  const asked = [];
+  const { writeImageWithSourceMetadata, readSourceParts } = createImageMetadataWriter({
+    readSourceMetadata: async (p) => { asked.push(p); return SOURCE_FIELDS; },
+  });
+  const parts = await readSourceParts(sourcePath, { exifPath: dng });
+  assert.deepEqual(asked, [dng]);
+  assert.match(parts.xmp, /xmp:Rating="4"/);
+  fs.rmSync(sourcePath);
+  for (const name of ["a.jpg", "b.png"]) {
+    const target = path.join(dir, name);
+    await writeImageWithSourceMetadata(target, await editedPixels(), sourcePath, { quality: 92, parts });
+    assert.equal((await exifr.parse(target)).Make, "TestMake", name);
+    assert.match((await sharp(target).metadata()).xmp.toString("utf8"), /xmp:Rating="4"/, name);
+  }
+  assert.deepEqual(asked, [dng]);
+  // Of no file: nothing.
+  assert.deepEqual(await readSourceParts(null), { exif: null, xmp: null });
+});
+
 test("no source path: nothing is read, the pixels are still written", async (t) => {
   const dir = tempDir(t);
   let called = false;

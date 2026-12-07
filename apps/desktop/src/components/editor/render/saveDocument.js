@@ -4,6 +4,12 @@
 // overwrite a photo, handed to the main process, which writes it in the photo's place and
 // brings its catalog record up to date. The gate before a save, its dialogs and what it
 // says when it is done are the caller's (useEditorSave).
+//
+// The artboard's slices (R3) are this export, at the photo's own size whatever size the
+// artboard is exported at (D5), cut into panels: by the main process, which cuts its own
+// save of the file where the plan is that (sharpRoute.js) and holds it to the plan's whole
+// pixels, else drawn once on a canvas and each panel's block of it encoded (encodeOutput's
+// `rect`). Where the main process cannot, the canvas does (D9).
 
 import api from "../../../api";
 import { exportFormatForTarget } from "../../../../shared/formats.mjs";
@@ -12,8 +18,10 @@ import { isNativeScale } from "../doc/layout";
 import { lutToLegacy } from "../doc/legacy";
 import { loadMockupImage } from "../mockups";
 import { OverwriteRefused } from "../overwriteRefused";
-import { getSourceDimensions } from "./canvasHelpers";
+import { resolveSlices, sliceWindows } from "../doc/slices";
+import { getSourceDimensions, releaseCanvasImage } from "./canvasHelpers";
 import { fitFactor, fitsCanvas, takeCanvasLimit } from "./canvasLimit";
+import { encodeOutput } from "./encodeOutput";
 import { selectExecutor } from "./executors";
 import { imageOf, planDocument } from "./renderPlan";
 import { sharpArgsOf } from "./sharpRoute";
@@ -86,20 +94,24 @@ async function registered(bridge, savePath, originPath, register) {
  *     itself where `restore`; tooLargeLabel: why a smaller picture of it is not written.
  *     An export of another size than the photo's own (the artboard's export scale, as it
  *     is saved) is not written over it: OverwriteRefused("size")
+ *   slices: null, or { savePaths, onProgress }: the artboard's slices instead of the one
+ *     file (savePath is not read), one path a panel, left to right, the format the first
+ *     one's; onProgress(n) after the nth is written and registered. Not with overwrite
  * @returns {Promise<object>} { assetId, asset, catalog, path, width, height, route, encode,
  *   smaller }: the catalog's record of the file (null where it was not registered), for an
  *   overwrite what came of the photo's record; what was written; route "sharp", "canvas"
  *   or "original"; encode { format, quality }; smaller { w, h }, the file's size where it
  *   is smaller than the photo's own pixels make it (drawn on a canvas, which is not that
  *   large, or at the photo's own size of a smaller picture of it), else null. Throws where
- *   it was not saved
+ *   it was not saved. Of the slices, saveSlices's
  */
 export async function saveDocument(doc, env, target) {
   const {
     layout, sources = {}, depth = {}, blobs = null, pictures, grade: grader = () => null,
     mockupImage = loadMockupImage, api: bridge = api, capabilities = bridge.capabilities ?? null, measure = null,
   } = env;
-  const { savePath, overwrite = null, register = "best-effort" } = target;
+  const { savePath, overwrite = null, register = "best-effort", slices = null } = target;
+  if (slices && overwrite) throw new RangeError("saveDocument: the slices are new files, not an overwrite");
 
   const log = nextSaveTrace;
   nextSaveTrace = null;
@@ -118,7 +130,8 @@ export async function saveDocument(doc, env, target) {
   const { sid } = photoOf(doc).source;
   const { picture = null, pixelPath = null, version = null } = sources[sid] ?? {};
   const known = picture && getSourceDimensions(picture);
-  const planOf = (shrink) => planDocument(doc, layout, { kind: "export" }, {
+  // The slices at the photo's own size, whatever the export's (D5).
+  const planOf = (shrink) => planDocument(doc, layout, { kind: "export", native: !!slices }, {
     sources: known ? { [sid]: { w: known.width, h: known.height, downsampled: !!picture.downsampled } } : {},
     shrink, measure, blobs,
   });
@@ -126,11 +139,17 @@ export async function saveDocument(doc, env, target) {
   // Overwrite is the photo again, at its own size: one made smaller is a Save As (U2).
   if (overwrite && !isNativeScale(plan.exportScale)) throw new OverwriteRefused("size");
   const image = imageOf(plan);
-  const encode = { format: target.format ?? exportFormatForTarget(savePath), quality: target.quality ?? plan.encode.quality };
+  const encode = { format: target.format ?? exportFormatForTarget(slices ? slices.savePaths[0] : savePath), quality: target.quality ?? plan.encode.quality };
   const metadataPath = target.metadataPath ?? pixelPath;
   const originPath = target.originPath ?? pixelPath;
   const lut = lutToLegacy(image.adjust);
   const grade = lut ? grader(lut) : null;
+  if (slices) {
+    return await saveSlices({
+      doc, layout, slices, plan, planOf, picture, pixelPath, version, metadataPath, originPath, encode, grade, register, limit, trace,
+      bridge, capabilities, res: { picture, grade, depth: depth[sid] ?? null, pictures, mockupImage, blobs, trace, limit },
+    });
+  }
 
   // The main process, where it can: the photo's own pixels, colours and metadata. Not where
   // another program wrote the file meanwhile: the edit is of the picture on screen.
@@ -186,6 +205,95 @@ export async function saveDocument(doc, env, target) {
   });
   trace("written");
   return { ...(await registered(bridge, savePath, originPath, register)), catalog: null, path: savePath, ...made };
+}
+
+/**
+ * The slices saved (saveDocument's target.slices): the main process's cut where it can, else
+ * the canvas's.
+ * @returns {Promise<object>} { files, route, windows, board, smaller, encode }: files, each
+ *   panel's { path, width, height, index, assetId, asset } left to right; route "sharp" or
+ *   "canvas"; board { w, h }, the artboard's whole pixels they are cut of, and windows, each
+ *   panel's { left, top, width, height } in it: the main process's own where it cut them
+ *   (of the file's own size, where the editor has a smaller picture of it), else the
+ *   canvas's; smaller, where they are smaller than the photo's own pixels make them (drawn
+ *   smaller on a canvas, or of a smaller picture of the photo): { w, h } the artboard
+ *   drawn, panel { w: [narrowest, widest], h }; else null
+ */
+async function saveSlices(on) {
+  const { doc, layout, slices: { savePaths, onProgress = null }, plan, planOf, picture, pixelPath, version, metadataPath, originPath, encode, grade, register, limit, trace, bridge, capabilities, res } = on;
+  // What the caller greys out first (the Export button); here, so that no file is half a set.
+  if (!picture) throw new Error("Image not loaded");
+  const { region, count } = resolveSlices(doc, layout);
+  const planned = sliceWindows(region, count, plan.size);
+  if (!planned) throw new RangeError("saveDocument: the slices are not panels a pixel wide or more");
+  if (savePaths?.length !== count) throw new RangeError(`saveDocument: ${savePaths?.length} paths for ${count} panels`);
+  const files = [];
+  const written = async (i, path, width, height) => {
+    const record = await registered(bridge, path, originPath, register);
+    files.push({ path, width, height, index: i, ...record });
+    onProgress?.(i + 1);
+  };
+
+  // The main process cuts its own save of the file: the photo's own pixels, colours and
+  // metadata. Where the picture is the file's (lattice.expected), it is held to the plan's
+  // whole pixels, and refuses what is not (lattice-mismatch); where it is a smaller picture
+  // of it, it cuts the file's own size (the one exception to D5's readout being the file).
+  const sharp = sharpArgsOf(plan, { api: bridge, pixelPath, metadataPath, grade, quality: encode.quality, method: "processAndSavePanels" });
+  if (sharp && await isAsLoaded(bridge, pixelPath, version)) {
+    let cut = null;
+    try {
+      cut = await bridge.processAndSavePanels({
+        sourcePath: pixelPath, savePaths, ...sharp.transform, region, count,
+        size: sharp.transform.lattice.expected ? plan.size : null, quality: sharp.quality,
+        ...(sharp.metadataPath ? { metadataPath: sharp.metadataPath } : null),
+      });
+      // A main process from before R3 (a dev window whose main process was not restarted)
+      // takes `region` for the old split's and answers with a list: what it wrote is not the
+      // slices, and the canvas writes them over it.
+      if (!(cut?.size && Array.isArray(cut.panels) && cut.panels.length === count)) {
+        cut = null;
+        throw new Error("the main process's answer is not the slices' (a main process older than the editor?)");
+      }
+    } catch (nativeError) {
+      // D9: as Save As, the canvas, at the size it draws.
+      console.error("[saveSlices] Native sharp cut failed, falling back to canvas:", nativeError);
+    }
+    if (cut) {
+      trace("written");
+      const panels = [...cut.panels].sort((a, b) => a.index - b.index);
+      for (const [i, panel] of panels.entries()) await written(i, panel.path, panel.width, panel.height);
+      return { files, route: "sharp", windows: panels.map(({ window }) => window), board: cut.size, smaller: null, encode };
+    }
+  }
+
+  // On a canvas, drawn once: the panels are blocks of it. Drawn smaller where a canvas is not
+  // that large, the same region and count cut on the smaller artboard.
+  const fits = fitsCanvas(plan.size, limit);
+  const drawn = fits ? plan : fitted(planOf, plan.size, limit);
+  const windows = drawn === plan ? planned : sliceWindows(region, count, drawn.size);
+  if (!windows) throw new Error(TOO_LARGE);
+  const { executor, reason } = selectExecutor(drawn.need, { capabilities });
+  if (!executor) throw new Error(`This edit cannot be drawn by this app (${reason})`);
+  const widths = windows.map(({ width }) => width);
+  const smaller = drawn !== plan || picture.downsampled
+    ? { w: drawn.size.w, h: drawn.size.h, panel: { w: [Math.min(...widths), Math.max(...widths)], h: windows[0].height } }
+    : null;
+  const { canvas } = await executor.run(drawn, res, { kind: "raster" });
+  try {
+    for (const [i, rect] of windows.entries()) {
+      // The main process writes each file, and encodes a WebP itself (encodeOutput); the
+      // EXIF of the file it is a version of, as Save As.
+      const bytes = await encodeOutput(canvas, { ...encode, mainEncodes: bridge.has("processAndSave"), rect });
+      await bridge.saveImage(savePaths[i], bytes, pixelPath, {
+        quality: encode.quality, ...(metadataPath && metadataPath !== pixelPath ? { exifPath: metadataPath } : null),
+      });
+      await written(i, savePaths[i], rect.width, rect.height);
+    }
+  } finally {
+    releaseCanvasImage(canvas);
+  }
+  trace("written");
+  return { files, route: "canvas", windows, board: { w: drawn.size.w, h: drawn.size.h }, smaller, encode };
 }
 
 // The plan drawn as large as a canvas draws it: its export scale times the square root of

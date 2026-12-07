@@ -35,7 +35,7 @@ const withOwn = (doc, ...ids) => deepFreeze(ids.reduce((out, id) => addPlaced(ou
 const idsOf = (nodes) => nodes.map(({ id }) => id);
 const idsOnBoard = (doc) => idsOf(boardOf(doc).children);
 
-const sound = (doc) => expect(validateDoc(doc, { transition: true })).toEqual([]);
+const sound = (doc) => expect(validateDoc(doc)).toEqual([]);
 const aspect = (doc) => boardOf(doc).size.aspect;
 const padOf = (doc) => boardOf(doc).size.pad;
 const styleOf = (doc) => photoOf(doc).style;

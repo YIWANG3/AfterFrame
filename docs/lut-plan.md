@@ -184,7 +184,7 @@
      - 松手后再按新强度生成一次真正的混合结果，供后续的帧缩略图等使用。
   5. 「按住对比原图」按钮，也可以按住某个快捷键（键位待定，不和现有快捷键冲突）。
   6. 底部一行库信息，见 §1.5。
-- **预览接入点**：对 `previewSource` 套 LUT，画照片画布时按强度叠上去。切图视图、合成视图的照片因此带上效果；相框缩略图、相框用照片做的底色和机模屏幕、切图缩略图还没有（[edit-document.md](edit-document.md) 的 R1、R3）。
+- **预览接入点**：对 `previewSource` 套 LUT，画照片画布时按强度叠上去。切图视图、合成视图的照片因此带上效果；相框缩略图、相框用照片做的底色和机模屏幕、切图缩略图原来还没有，R1 补了相框的，R3（2026-12-07）补了切图的：切图的舞台和缩略图是导出计划画的整张画板，LUT 只调照片（[edit-document.md](edit-document.md) 的 R1、R3，8.9）。
 - **LUT 工具里的画面**（2026-12，edit-document 的 PR1b）：显示裁剪结果，有留白时显示画板，不画图层；机模「屏幕」布局下只显示裁剪后的照片。裁得紧时盖在预览上的高清栅格（`render/roiRaster.js`）等预览的调色落地后再单独调一份，没调好之前露出预览，所以不会闪一下没调色的图。
 
 ### 5. 状态与历史
@@ -199,7 +199,7 @@
 - **顺手修一个现有问题**：
   - `electron/ipc/saveFile.js:94` 的 `workspace:save-image` 没把画质传给 `writeImageWithSourceMetadata`，sharp 会按默认的 q80 再压一遍，这样就压了两次（canvas 一次 q0.92，sharp 一次 q80）。
   - 有 LUT 的保存全都会走这条路，所以要把 92 传下去，和快速保存路径一致。
-- **切图导出**：`useSplitExport` 在没有图层时走 `processAndSavePanels`（sharp）。有 LUT 时要改走 canvas 路径（原来也给「应用」之后的图用；「应用」去掉以后，只有 LUT 和 sharp 读不了的原件走它）。
+- **切图导出**：`useSplitExport` 在没有图层时走 `processAndSavePanels`（sharp）。有 LUT 时要改走 canvas 路径（原来也给「应用」之后的图用；「应用」去掉以后，只有 LUT 和 sharp 读不了的原件走它）。R3（2026-12-07）起取代：切片是导出计划的一个出口，经 `render/saveDocument.js`，和另存为同一条路；LUT 只调照片（字、贴纸、边框、蒙层不调），有 LUT 时画布上画一次整张再按窗口切，图比原图小（降采样、超过画布上限）时和另存为一样存小并提示（[edit-document.md](edit-document.md) 6.1、8.9）。
 - **入库**：与现在一样，存成 `<stem>_edited.<ext>`，通过 `quickRegister` 登记为原图的一个版本。P1 不新增 `version_kind`。
 - **色彩空间**：编辑器全程是 8 位 sRGB；P3 照片在解码时就已转成 sRGB（现在就是这样）。这正好符合 Rec709 / sRGB LUT 的设计前提，P1 不做额外的色彩管理。
 
@@ -409,7 +409,7 @@ S-Log3 那一列的时间，大半是原型里粗糙的自动曝光试算（在 
 | `editor/state/editorStateModel.js` | `BASE_STATE.lut` |
 | `EditorOverlay.jsx` | 面板切换、预览接入、拖放导入 |
 | `editor/render/saveImage.js` | 快速保存条件、在 content 上套 LUT |
-| `editor/state/useSplitExport.js` | 有 LUT 时走 canvas 路径 |
+| `editor/state/useSplitExport.js` | 有 LUT 时走 canvas 路径（R3 起切片经 `saveDocument`，这里只管目录、进度和提示） |
 | `electron/ipc/saveFile.js` | `save-image` 传画质 92 |
 | `components/settings/LibrarySettings.jsx` | 「LUT 库」一行和引用文件夹列表 |
 | `i18n/locales/{en,zh-CN}/{editor,settings}.json` | 文案 |

@@ -13,7 +13,7 @@ import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../.
 import { blobKeysOf } from "../blobStore";
 import { quadOfLayer } from "../boardLayers";
 import { rotateArtboard, setExportScale } from "../artboardCommands";
-import { boardOf, isTaken, photoOf, setOcclusion } from "../commands";
+import { boardOf, isTaken, patchBoard, photoOf, setOcclusion } from "../commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "../components";
 import { createEditHistory } from "../editHistory";
 import { deleteNodes, kindOf, orderSiblings, renameNode, setLocked, setShown, stepSiblings } from "../layerCommands";
@@ -21,6 +21,7 @@ import { componentOf, detachableOf, detachElement, frameOf, placedOf, restoreAll
 import { resolveArtboard } from "../layout";
 import { legacyFromDoc } from "../legacy";
 import { elementKeys } from "../resolveInstance";
+import { initialSlices, keepSlices, resetSliceRegion, setSliceAspect, setSliceCount, setSliceRegion } from "../slices";
 import { boardOf as boardBox, centreOnBoard } from "../legacyLayers";
 import { createTransition, layOutColoured } from "../transition";
 import { EXIF, envOf, logoOfNeed, measure, savedTemplate } from "./todaysFrame";
@@ -144,12 +145,10 @@ function layersFrom({ random, pick }, isFrames) {
 
 function statesFrom({ random, pick }) {
   const canvasWith = (state, patch) => ({ ...state, canvas: { ...state.canvas, ...patch } });
-  const splitWith = (state, patch) => ({ ...state, split: { ...state.split, ...patch } });
   const FILLS = [
     null, { mode: "solid", color: "#fff" }, { mode: "blur", blur: 30 }, { mode: "palette", color: "#123456" },
     { mode: "gradient", gradient: { from: "#000", to: "#fff", angle: 45 } },
   ];
-  const region = () => ({ rect: { x: random() * 0.3, y: 0.1, width: 0.4, height: 0.4 }, basis: { width: 100, height: 90 } });
   // One that turns into another preset, one that is no preset on its side, one that is none.
   const ratio = () => pick([
     ...["free", "1:1", "4:5", "2.35:1"].map((aspectKey) => ({ aspectKey, customAspect: null })),
@@ -158,16 +157,11 @@ function statesFrom({ random, pick }) {
   return {
     margins: (state) => canvasWith(state, { pad: { top: random(), right: 0.1, bottom: 0.1, left: 0.1 } }),
     canvasAspect: (state, aspect = pick([null, "4:5", "9:16"])) => canvasWith(state, { aspect, photo: pick([null, { radius: 3, shadow: 4 }]) }),
-    splitMade: (state) => splitWith(state, { ...region(), auto: true }),
-    splitDragged: (state) => splitWith(state, { ...region(), auto: false }),
     slots: [
       (state) => canvasWith(state, { bg: pick(FILLS) }),
       (state) => canvasWith(state, { scrim: pick([null, { mode: "solid", color: "#000", opacity: 50, edge: "top", coverage: 0.2 }]) }),
       (state) => canvasWith(state, { mockup: pick([null, { id: "m", fit: "cover", rotation: 0 }, { id: "m", fit: "cover", rotation: 90, reflection: true }]) }),
       (state) => ({ ...state, lut: pick([null, { id: "a", name: "A", strength: 0.5 }, { id: "a", name: "A", strength: 1 }, { id: "b", name: "B", strength: 0 }]) }),
-      (state) => splitWith(state, { count: pick([null, 2, 3]), aspectKey: pick(["3:4", "1:1"]) }),
-      // Regions of a photo at an angle reach past its edges.
-      (state) => splitWith(state, { rect: { x: -0.07 + random() * 0.2, y: 0, width: 1.1, height: 0.5 }, basis: { width: 10, height: 10 }, auto: random() < 0.5 }),
     ],
     geometry: {
       turned: (state) => ({ ...state, quarterTurns: (state.quarterTurns + 1) % 4, freeAngle: 0, crop: { cx: 1 - state.crop.cy, cy: state.crop.cx, w: state.crop.h, h: state.crop.w } }),
@@ -892,8 +886,22 @@ function operations(chance, sides) {
       history.command((doc) => setExportScale(doc, scale));
       if (!valueEquals(boardOf(history.live.doc).export.scale, scale)) throw new Error(`the export's scale is not ${JSON.stringify(scale)}`);
     },
-    splitMade: () => apply(states.splitMade(history.state)),
-    splitDragged: () => record(states.splitDragged(history.state)),
+    // The split tool's (useSplitTool): a ratio, a count, the default region again, each a
+    // step; and a region dragged, live and then a step as it is let go. The artboard's shape
+    // changed later puts a dragged one back to the default (slices.keepSlices).
+    sliceAspect() {
+      const aspectKey = pick(["3:4", "1:1", "9:16", "custom"]);
+      const custom = aspectKey === "custom" && random() < 0.5 ? { w: 1 + Math.floor(random() * 20), h: 1 + Math.floor(random() * 20) } : null;
+      history.command((doc) => setSliceAspect(doc, aspectKey, custom, history.layoutOf(doc)));
+    },
+    sliceCount: () => history.command((doc) => setSliceCount(doc, pick([null, 2, 3, 5]), history.layoutOf(doc))),
+    sliceReset: () => history.command((doc) => resetSliceRegion(doc)),
+    sliceDragged() {
+      const x = random() * 0.3;
+      const y = random() * 0.3;
+      for (const by of [0.1, 0.2, 0.3]) history.applyDoc((doc) => setSliceRegion(doc, { x, y, w: 0.3 + by * random(), h: 0.4 + by * random() }));
+      commit();
+    },
   };
 
   const rare = {
@@ -935,13 +943,13 @@ function operations(chance, sides) {
       for (let i = 0; i < 8; i += 1) record({ ...history.state, crop: { cx: 0.4 + random() * 0.2, cy: 0.5, w: 0.3, h: 0.3 } });
     },
     open() {
-      const base = { ...BASE_STATE, split: { ...BASE_STATE.split, aspectKey: pick(["3:4", "1:1"]) } };
+      const base = { ...BASE_STATE };
       photo.s1 = S1;
       history.end();
       moved.fromPhoto.clear();
       clip.nodes = null;
       clip.keys = new Set();
-      history.setPhoto(photo);
+      history.setPhoto({ ...photo, slices: initialSlices({ aspectKey: pick(["3:4", "1:1"]) }) });
       history.setBaseline(base);
       history.record(base);
       if (random() < 0.9) commitLayers(layers.first());
@@ -953,23 +961,24 @@ function operations(chance, sides) {
 
 // What leaves what is attached to the photo alone, whichever way up it is, and what leaves
 // the tools the same array of layers, and the same state.
+const SLICE_OPS = ["sliceAspect", "sliceCount", "sliceReset", "sliceDragged"];
 const SAME_NODES = new Set([
   "geometry", "turnedByCommand", "ruler", "rulerBack", "pan", "cropDrag", "cropDragBack", "zoomingDrag", "reset", "staleState", "burst",
-  "restoredElement", "restoredAll", "exportScaled", "turnedArtboard",
+  "restoredElement", "restoredAll", "exportScaled", "turnedArtboard", ...SLICE_OPS,
 ]);
-const SAME_LAYERS = new Set(["state", "liveState", "wheel", "commit", "unsaid", "splitMade", "splitDragged", "softened", "softenedAndBack", "copied", "copiedNodes"]);
+const SAME_LAYERS = new Set(["state", "liveState", "wheel", "commit", "unsaid", ...SLICE_OPS, "softened", "softenedAndBack", "copied", "copiedNodes"]);
 const SAME_STATE = new Set([
   "softened", "softenedAndBack", "photoLayersReset", "drag", "dragBack", "waited", "layers", "coalesced", "twoRuns", "staleLayers", "staleLive",
-  "clearedAndBack", "behindAndBack", "copied", "pasted", "copiedNodes",
+  "clearedAndBack", "behindAndBack", "copied", "pasted", "copiedNodes", ...SLICE_OPS,
 ]);
 // What leaves one's own on the artboard alone, and what is changed of the template.
 const SAME_OWN = new Set([
   "template", "noTemplate", "camera", "surroundings", "geometry", "turnedByCommand", "ruler", "rulerBack", "pan", "cropDrag", "cropDragBack", "zoomingDrag",
-  "reset", "burst", "state", "liveState", "softened", "restoredElement", "restoredAll", "occluded", "exportScaled", "turnedArtboard",
+  "reset", "burst", "state", "liveState", "softened", "restoredElement", "restoredAll", "occluded", "exportScaled", "turnedArtboard", ...SLICE_OPS,
 ]);
 const SAME_CHANGES = new Set([
   "camera", "surroundings", "geometry", "turnedByCommand", "ruler", "rulerBack", "pan", "cropDrag", "cropDragBack", "zoomingDrag", "reset", "burst",
-  "state", "liveState", "softened", "occluded", "exportScaled", "turnedArtboard",
+  "state", "liveState", "softened", "occluded", "exportScaled", "turnedArtboard", ...SLICE_OPS,
 ]);
 // What changes the photo's geometry and nothing else: a frame around a camera has as many
 // of its units of margin after it (9.2 #2). And what carries the crop over to another
@@ -1093,7 +1102,7 @@ function expectSound({ history, photo, clip, env }, report, fail) {
   if (state.flipY) fail("an orientation written in two ways");
 
   // The boxes are at random, so of a photo at an angle some are not all in it.
-  const wrong = validateDoc(live.doc, { transition: true }).filter(({ code }) => code !== "crop-fits");
+  const wrong = validateDoc(live.doc).filter(({ code }) => code !== "crop-fits");
   same("sound", [...wrong, ...history.problems.filter(({ code }) => code !== "crop-fits")], []);
 
   // As the whole conversion has it, the numbers of layers to their last digits.
@@ -1208,7 +1217,37 @@ export const STEPS = 200;
 /** What the edits of a run came to, for a run to see that it did what it is for. */
 export const newReport = () => ({
   steps: 0, atCap: 0, furthest: 0, blobs: 0, done: new Set(), off: 0, on: 0, dragged: 0, away: 0, depths: 0, edges: 0, beyond: 0, hidden: 0, stale: 0,
+  regionsBack: 0,
 });
+
+// What goes back and forth in the steps, sets the slices, or makes the steps anew: the
+// slices after it are none of the rule's.
+const SLICES_FREE = new Set([...LOSES_HIDDEN, ...SLICE_OPS, "carried", "carriedInARun", "rendition"]);
+
+/**
+ * The 0.5% rule worked out beside the history (slices.keepSlices). What sets no slices
+ * leaves the very slices there were, or, in the one step it makes, those the rule gives of
+ * the step before and the document as it was made (with the slices there were).
+ * @param {object} before  doc: the live document before it; head, index, length: the steps'
+ */
+function expectSlices(name, before, { history }, report, fail) {
+  if (SLICES_FREE.has(name)) return;
+  const [was, now] = [before.doc, history.live.doc].map((one) => boardOf(one).slices);
+  const head = history.steps[history.index].doc;
+  if (head === before.head && history.index === before.index && history.steps.length === before.length) {
+    if (now !== was) fail("the slices are others, with no step made");
+    return;
+  }
+  const pushedOnce = (history.index === before.index + 1 && history.steps[before.index].doc === before.head)
+    || (history.index === before.index && history.steps.length === before.length && history.steps[history.index - 1]?.doc === before.head);
+  if (!pushedOnce) return;
+  // Of the step made (what is live may have been changed after it, the slices not).
+  const made = boardOf(head).slices;
+  const expected = boardOf(keepSlices(before.head, patchBoard(head, { slices: was }), history.layoutOf)).slices;
+  if (expected === was ? made !== was : !valueEquals(made, expected)) fail(`the slices ${JSON.stringify(made)}, by the rule ${JSON.stringify(expected)}`);
+  if (now !== made) fail("the slices live are not the step's");
+  if (expected !== was) report.regionsBack += 1;
+}
 
 /**
  * @returns {object} its sides (operations), the names of all operations as `ops`, and `fail`
@@ -1261,11 +1300,13 @@ export function runEdit(seed, report) {
     trail.push(name);
     const { layers, state, index, steps, live: { doc } } = history;
     const settled = docEquals(doc, steps[index].doc);
+    const before = { doc, head: steps[index].doc, index, length: steps.length };
     deepFreeze(doc);
     sides.touched = new Set();
     const hidden = hiddenIn(doc);
     ops[name]();
     expectSound(sides, report, fail);
+    expectSlices(name, before, sides, report, fail);
     if (!LOSES_HIDDEN.has(name)) {
       const exempt = TOUCHES.has(name) ? sides.touched : new Set();
       expectHidden(hidden, history.live.doc, { exempt, same: !ALTERS_HIDDEN.has(name), frames: !CHANGES_FRAME.has(name) }, fail);

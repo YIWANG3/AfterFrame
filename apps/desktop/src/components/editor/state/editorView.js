@@ -9,10 +9,40 @@ import { clamp } from "../../../utils/math";
 import { screenCrop } from "./cropGestures";
 
 //   workspace  the whole photo under the crop box (Crop)
-//   split      the whole photo under the split region
+//   split      the whole artboard, still, under the split region (splitBoxOf)
 //   browse     the whole photo, to pick from (Sticker, AI)
 //   artboard   the output: the cropped photo in its margins, if it has any
 //              (Properties, Text, Frame, LUT)
+/**
+ * Where the split tool shows the artboard: all of it, as the artboard view fits it (the
+ * stage's 94%, about the placement's centre, fitViewTransformToStage), so that one comes
+ * from Text with the view fitted sees it where it was. Null without a size or a stage.
+ * @param {object} board  the artboard's { w, h }, in any unit
+ */
+export function splitBoxOf(board, viewportSize, placement) {
+  if (!(board?.w > 0 && board?.h > 0) || !viewportSize || !placement) return null;
+  const stage = getStageBounds(viewportSize);
+  const scale = Math.min((stage.width * 0.94) / board.w, (stage.height * 0.94) / board.h);
+  if (!(scale > 0)) return null;
+  const width = board.w * scale;
+  const height = board.h * scale;
+  return { x: placement.centerX - width / 2, y: placement.centerY - height / 2, width, height };
+}
+
+/**
+ * The photo on the split tool's `box` (splitBoxOf), where the layout puts it on the
+ * artboard: what its placeholder is drawn on while the picture of the artboard is drawn.
+ * The whole box where the layout has no photo's.
+ * @param {object} layout  doc/layout.js's: its `size`, and its photo's `box`, in R
+ */
+export function splitPhotoRectOf(layout, box) {
+  const photo = layout?.photo?.box;
+  if (!box || !photo || !(layout.size?.w > 0 && layout.size?.h > 0)) return box;
+  const kx = box.width / layout.size.w;
+  const ky = box.height / layout.size.h;
+  return { x: box.x + photo.x * kx, y: box.y + photo.y * ky, width: photo.w * kx, height: photo.h * ky };
+}
+
 export function viewKind(tool) {
   if (tool === "crop") return "workspace";
   if (tool === "split") return "split";

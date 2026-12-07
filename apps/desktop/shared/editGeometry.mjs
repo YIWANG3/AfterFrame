@@ -558,8 +558,8 @@ function clamp(value, min, max) {
 
 // A normalized box { x, y, w, h } (top-left corner) as a pixel rect of a W × H
 // raster: never empty, and always inside it — a box that rounds past the edge
-// is moved back, not cut short. (The saves' own rounding still cuts it short:
-// regionToPixels in splitMath.js and ipc/saveFile.js; they do not use this yet.)
+// is moved back, not cut short. Both processes cut the split's panels on it
+// (doc/slices.js and ipc/saveFile.js), so their windows agree.
 export function boxToPx(box, W, H) {
   return roundBox({ x: box.x * W, y: box.y * H, w: box.w * W, h: box.h * H }, W, H);
 }

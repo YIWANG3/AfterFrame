@@ -11,7 +11,7 @@ import { planDocument } from "../render/renderPlan";
 import { BASE_STATE } from "../state/editorStateModel";
 import { docFromAgentRecipe } from "./agentRecipe";
 import { createBlobStore } from "./blobStore";
-import { boardOf, patchBoard } from "./commands";
+import { boardOf } from "./commands";
 import { componentFromBuiltin } from "./components";
 import { withColors } from "./frameColors";
 import { applyTemplate, frameOf } from "./frameCommands";
@@ -47,9 +47,9 @@ describe("frameDocument", () => {
   it("starts from the photo as the editor opens it", () => {
     for (const s1 of Object.values(SHAPES)) {
       expect(docEquals(recipeBase(s1), photoDoc({ s1, source: SOURCE }))).toBe(true);
-      // But for the split tool's default region, which nothing draws.
-      expect(boardOf(editorBase(s1)).slices).toMatchObject({ legacy: true, auto: true });
-      expect(docEquals(recipeBase(s1), patchBoard(editorBase(s1), { slices: null }))).toBe(true);
+      // The slices are the split tool's to write: the editor's base has none either.
+      expect(boardOf(editorBase(s1)).slices).toBe(null);
+      expect(docEquals(recipeBase(s1), editorBase(s1))).toBe(true);
     }
   });
 

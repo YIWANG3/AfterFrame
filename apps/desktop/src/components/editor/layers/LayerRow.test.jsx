@@ -100,6 +100,13 @@ describe("a row", () => {
     expect(button(tree, "layer-visibility").props["aria-disabled"]).toBe(true);
     button(tree, "layer-visibility").props.onClick(click());
     expect(onShow).not.toHaveBeenCalled();
+    // Each says why, hidden or shown, locked or not.
+    for (const fields of [{}, { visible: false, locked: true }]) {
+      const frozen = shown({ row: row(fields), locked: true, frozen: true });
+      expect(["layer-visibility", "layer-lock"].map((id) => button(frozen, id).props.title)).toEqual(["layers.lockedInSplit", "layers.lockedInSplit"]);
+    }
+    // Out of it, what a click does.
+    expect(["layer-visibility", "layer-lock"].map((id) => button(shown({ row: row() }), id).props.title)).toEqual(["layers.hide Tokyo", "layers.lock Tokyo"]);
   });
 
   it("of an instance has an arrow that opens and closes it, and selects nothing", () => {

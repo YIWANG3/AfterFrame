@@ -33,7 +33,7 @@ describe("a thumbnail's document", () => {
     const { doc } = edited().run((d) => patchPhoto(d, { adjustments: adjustmentsFromLegacy({ id: "lut-1", name: "Film", strength: 0.8 }) }));
     expect(photoOf(doc).adjustments).toHaveLength(1);
     const base = thumbnailBase(doc, SMALL);
-    expect(validateDoc(base, { transition: true })).toEqual([]);
+    expect(validateDoc(base)).toEqual([]);
     const photo = photoOf(base);
     expect(photo.geometry).toEqual(geometryFromLegacy({}));
     expect(photo.adjustments).toEqual([]);

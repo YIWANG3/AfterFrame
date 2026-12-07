@@ -5,8 +5,8 @@
 // In a document of today's edit the frame is a template instance, and what is off
 // the photo is on the artboard. An artboard draws the photo, what the template has
 // on it and what is attached to it, then what is on the artboard: the order of the
-// array is kept in each of these. The split stays today's, a region of the turned
-// photo.
+// array is kept in each of these. The slices are no part of today's edit: the split tool
+// writes them into the document (doc/slices.js).
 
 import { DEFAULT_FEATHER, createInstance, createShapeLayer, isSoundId } from "../../../../shared/editDocument.mjs";
 import { geometryFromLegacy, legacyFromGeometry, makeFrames } from "../../../../shared/editGeometry.mjs";
@@ -22,6 +22,7 @@ import {
   DEPTH_MASK_ID, attachedFromLegacy, boardOf, isBehindSubject, isOfFrame, isOnPhoto, legacyFromNode, placedFromLegacy,
 } from "./legacyLayers";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
+import { isWholeCrop } from "./slices";
 
 /** A template's instance on the artboard. */
 export const FRAME_ID = "frame";
@@ -47,6 +48,8 @@ const SCRIM_ID = "scrim";
  *   layoutShort: the short edge, in px, of the preview the layers were laid out
  *     on: a template's were at whole pixels of it
  *   userTemplates: the user's, as they are now
+ *   slices: the artboard's (doc/slices.js), or null: those a photo opens with when they
+ *     are read
  */
 export function docFromLegacy({ editorState, layers, depth = null }, { normalizedCrop, ...options }) {
   const state = cloneState({ ...BASE_STATE, ...editorState });
@@ -63,7 +66,7 @@ export function docFromLegacy({ editorState, layers, depth = null }, { normalize
       children: attached,
     },
     size: { pad: state.canvas.pad, aspect: state.canvas.aspect, ...size },
-    artboard: { fill: fillFromLegacy(state.canvas.bg), slices: slicesFromLegacy(state.split), ...artboard },
+    artboard: { fill: fillFromLegacy(state.canvas.bg), slices: options.slices ?? null, ...artboard },
     components,
   });
   return docOf(finalParts(layers || [], { ...options, canvas: state.canvas, frames: makeFrames(geometry, { s1 }), docOf }));
@@ -140,10 +143,9 @@ export function legacyFromDoc(doc, { s1, blobs, layout = null }) {
       ...turns,
       crop: { ...photo.geometry.crop },
       canvas: canvasToLegacy(board, photo, { mockup, scrim }),
-      split: slicesToLegacy(board.slices),
       lut: lutToLegacy(photo.adjustments),
     },
-    normalizedCrop: isWhole(photo.geometry.crop) ? null : normalizedCrop,
+    normalizedCrop: isWholeCrop(photo.geometry.crop) ? null : normalizedCrop,
     layers,
     depth: { feather: depthMask ? depthMask.feather : DEFAULT_FEATHER },
   };
@@ -198,8 +200,6 @@ export function withOwnIds(layers, reserved, prefix = null, avoid = []) {
   });
 }
 
-const isWhole = ({ cx, cy, w, h }) => cx === 0.5 && cy === 0.5 && w === 1 && h === 1;
-
 // The file's hash is only worked out for a recipe that is saved.
 export function adjustmentsFromLegacy(lut) {
   if (!lut) return [];
@@ -252,30 +252,3 @@ export function fillToLegacy(fill) {
   return { ...rest, mode: kind === "derived" ? mode : kind };
 }
 
-// The split's region is of the turned photo, made for a preview of `basis`
-// pixels, until slices are cut from the artboard (`legacy` says so).
-export function slicesFromLegacy({ aspectKey, custom, count, rect, basis, auto }) {
-  return {
-    kind: "row",
-    aspectKey,
-    custom: { w: custom.width, h: custom.height },
-    count,
-    region: rect ? { x: rect.x, y: rect.y, w: rect.width, h: rect.height } : null,
-    basis,
-    auto: !!auto,
-    legacy: true,
-  };
-}
-
-export function slicesToLegacy(slices) {
-  if (!slices) return cloneState(BASE_STATE).split;
-  const { aspectKey, custom, count, region, basis, auto } = slices;
-  return {
-    aspectKey,
-    custom: custom ? { width: custom.w, height: custom.h } : { ...BASE_STATE.split.custom },
-    count,
-    rect: region ? { x: region.x, y: region.y, width: region.w, height: region.h } : null,
-    basis,
-    auto,
-  };
-}

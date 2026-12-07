@@ -74,7 +74,7 @@ describe("writeHiddenNode", () => {
       expect(out).not.toBe(doc);
       expect(docEquals(out, viaShown(T, doc, of, patch))).toBe(true);
       expect(T.layers(out).some(({ id }) => id === of.id)).toBe(false);
-      expect(validateDoc(out, { transition: true })).toEqual([]);
+      expect(validateDoc(out)).toEqual([]);
     },
   );
 

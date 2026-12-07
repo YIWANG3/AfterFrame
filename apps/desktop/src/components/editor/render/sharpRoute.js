@@ -25,13 +25,16 @@ import { drawOrder, imageOf } from "./renderPlan";
  *   metadataPath: where its EXIF is read from, the pixels' own file where it is not given;
  *     given only where it is another file (a RAW's rendition saves the RAW's EXIF)
  *   grade: the LUT's step, or null; quality: 1..100, the plan's where not given
+ *   method: the main process's save it is for, which it must have: "processAndSave" (the
+ *     one file), or "processAndSavePanels" (the slices, saveDocument: cut into panels
+ *     after, at the plan's size, which is the photo's own)
  * @returns {null | { transform, quality, metadataPath? }} transform: the normalized
  *   geometry { quarterTurns, freeAngle, flipX, flipY, crop } the main process takes, and
  *   `lattice: { expected }`, the pixels the plan has it cut (renderPlan.fileLattice), which
  *   it works out of the file and holds to these where they are given.
  */
-export function sharpArgsOf(plan, { api, pixelPath, metadataPath = pixelPath, grade = null, quality = plan.encode.quality }) {
-  if (!api.has("processAndSave") || !pixelPath) return null;
+export function sharpArgsOf(plan, { api, pixelPath, metadataPath = pixelPath, grade = null, quality = plan.encode.quality, method = "processAndSave" }) {
+  if (!api.has(method) || !pixelPath) return null;
   if (drawOrder(plan).length || plan.fill.drawn || grade) return null;
   if (!isNativeScale(plan.exportScale) || plan.shrink !== 1 || plan.ops.some(({ op }) => op === "camera")) return null;
   const { sharp, lattice } = imageOf(plan).source;

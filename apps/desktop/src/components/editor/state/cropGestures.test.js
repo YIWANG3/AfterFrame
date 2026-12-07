@@ -706,9 +706,12 @@ describe("the corners of a straightened crop pushed to the photo's edge", () => 
     });
     const sharp = require("../../../../electron/sharp.js");
     const photo = sharp({ create: { ...SMALL, channels: 4, background: "#ffffffff" } }).png().toBuffer();
-    // As one panel: that is handed over, not written to the disk.
-    cut = async (region, freeAngle) => {
-      await handlers["workspace:process-and-save-panels"](null, { sourcePath: await photo, savePaths: ["out.png"], region, freeAngle });
+    // As the one slice of the whole of the crop: that is handed over, not written to the
+    // disk. (The split before R3 cut its region as this crop; the slices cut the crop's
+    // artboard, by the same pipeline.)
+    cut = async (crop, freeAngle) => {
+      const whole = { x: 0, y: 0, w: 1, h: 1 };
+      await handlers["workspace:process-and-save-panels"](null, { sourcePath: await photo, savePaths: ["out.png"], crop, freeAngle, region: whole, count: 1 });
       const { data } = await sharp(written).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
       let least = 255;
       for (let i = 3; i < data.length; i += 4) least = Math.min(least, data[i]);

@@ -77,6 +77,12 @@ export const COMPONENT_FORMATS = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ O
 export const GROUP_KINDS = /* @__PURE__ */ Object.freeze(["group", "clip"]);
 export const SHAPE_KINDS = /* @__PURE__ */ Object.freeze(["wash"]);
 export const SLICE_KINDS = /* @__PURE__ */ Object.freeze(["row"]);
+// The ratios a slice may be given by name (the split tool's presets); "custom" is
+// one of `custom`'s own.
+export const SLICE_ASPECT_KEYS = /* @__PURE__ */ Object.freeze(["1:1", "3:4", "2:3", "9:16", "4:5"]);
+const CUSTOM_SLICE_ASPECT = "custom";
+const SLICE_SIDES = [1, 100]; // of a custom ratio
+const SLICE_COUNTS = [2, 10];
 
 // What a text layer's binding can name (frameRender.resolveTokens, formatExif).
 export const BIND_TOKENS = /* @__PURE__ */ Object.freeze(["camera_model", "lens_model", "date", "author"]);
@@ -450,11 +456,6 @@ function hasUnknownToken(bind) {
 // ── Checking ─────────────────────────────────────────────────────────────────
 
 const REGION_SLACK = 1e-9;
-// How far past the photo today's split region may reach. It is the region turned, by
-// 45° at most, that lies inside (splitMath.normalizeSplitRect), so the upright one
-// reaches (√2 − 1) / 2 of the photo past an edge, 0.21, and little more on one of a
-// few pixels. Half is past that, and far from a region in pixels.
-const LEGACY_REGION_SLACK = 0.5;
 
 // As big as anything the layout reads may be, and as small as what it divides by:
 // past that its own numbers would be infinite, or nothing.
@@ -474,14 +475,11 @@ const isRatio = (value) => isPair(value)
  * What is wrong with a document, as { path, code } (section 3.10); empty when it
  * is sound. Takes any JSON value, an agent's included, and never throws.
  * @param {object} options
- *   transition: allow what is only in memory while the editor moves over to
- *     documents (section 3.13): slices that are still today's split, whose region
- *     may reach some way past the photo.
  *   forWrite: also refuse what this app does not draw, the registered kinds
  *     included (the codes are normalizeDoc's reasons), and numbers JSON has no
  *     word for.
  */
-export function validateDoc(doc, { transition = false, forWrite = false } = {}) {
+export function validateDoc(doc, { forWrite = false } = {}) {
   const problems = [];
   const add = (path, code) => problems.push({ path, code });
   if (!isPlain(doc)) return [{ path: "", code: "not-a-document" }];
@@ -499,7 +497,7 @@ export function validateDoc(doc, { transition = false, forWrite = false } = {}) 
 
   checkIds(doc, add);
   list(doc.artboards).forEach((board, i) => {
-    if (isPlain(board)) checkArtboard(board, `artboards[${i}]`, { doc, transition, add });
+    if (isPlain(board)) checkArtboard(board, `artboards[${i}]`, { doc, add });
     else add(`artboards[${i}]`, "bad-node");
   });
   if (forWrite) {
@@ -658,7 +656,7 @@ function checkFinite(doc, add) {
   }
 }
 
-function checkArtboard(board, path, { doc, transition, add }) {
+function checkArtboard(board, path, { doc, add }) {
   const children = list(board.children).filter(isPlain);
   const images = new Map(children.filter((node) => node.type === "image").map((node) => [node.id, node]));
   const driver = images.get(board.driver) || null;
@@ -689,7 +687,7 @@ function checkArtboard(board, path, { doc, transition, add }) {
   }
   checkObjects(board, ["export"], `${path}.`, add);
   checkScale(board.export?.scale, `${path}.export.scale`, add);
-  checkSlices(board.slices, `${path}.slices`, { transition, add });
+  checkSlices(board.slices, `${path}.slices`, add);
 
   const context = { doc, add, images, slotted, driver, taken: new Set() };
   checkChildren(board, path, context);
@@ -745,19 +743,27 @@ function checkFixed(board, path, { doc, add }) {
   });
 }
 
-function checkSlices(slices, path, { transition, add }) {
+// Slices of the artboard (3.3). A default region is worked out from the artboard
+// when it is read, so there is none: one that is there is a mistake, said once. What the
+// split tool kept before R3 (a region of the turned photo, the preview it was made on) is
+// no part of a document.
+function checkSlices(slices, path, add) {
   if (!isPlain(slices)) return;
-  if (slices.legacy !== undefined && !transition) add(path, "slices-legacy");
-  const { region } = slices;
-  if (region == null) {
-    // The default region is worked out from the artboard.
-    if (!slices.auto && !slices.legacy) add(`${path}.region`, "slices-region");
+  if (slices.legacy !== undefined || slices.basis !== undefined) add(path, "slices-legacy");
+  const { aspectKey, custom, count, region } = slices;
+  const isSide = (side) => isNumber(side) && side >= SLICE_SIDES[0] && side <= SLICE_SIDES[1];
+  if (aspectKey !== CUSTOM_SLICE_ASPECT && !SLICE_ASPECT_KEYS.includes(aspectKey)) add(`${path}.aspectKey`, "slices-aspect");
+  if (custom != null && !(isPlain(custom) && isSide(custom.w) && isSide(custom.h))) add(`${path}.custom`, "slices-aspect");
+  if (count != null && !(Number.isInteger(count) && count >= SLICE_COUNTS[0] && count <= SLICE_COUNTS[1])) add(`${path}.count`, "slices-count");
+  if (slices.auto && region != null) {
+    add(`${path}.region`, "slices-region");
     return;
   }
-  // Whether today's region lies inside once it is turned is not checked: the split
-  // tool fits a region to another angle only when it is next opened.
-  const slack = transition && slices.legacy ? LEGACY_REGION_SLACK : REGION_SLACK;
-  const inside = (start, length) => isNumber(start) && isPositive(length) && start >= -slack && start + length <= 1 + slack;
+  if (region == null) {
+    if (!slices.auto) add(`${path}.region`, "slices-region");
+    return;
+  }
+  const inside = (start, length) => isNumber(start) && isPositive(length) && start >= -REGION_SLACK && start + length <= 1 + REGION_SLACK;
   if (!inside(region.x, region.w) || !inside(region.y, region.h)) add(`${path}.region`, "slices-region");
 }
 
@@ -912,8 +918,8 @@ function checkPlaced(node, parent, path, { images, slotted, driver, add }) {
 
 /** The same edit? Key order and undefined members make no difference, numbers
  *  are exact. `sources` is left out: a RAW's better rendition replaces the one
- *  it opened with outside the history. So is a default split region, which is
- *  not an edit (editorStateModel.js splitEquals). */
+ *  it opened with outside the history. So is the custom ratio the slices keep
+ *  while a preset is chosen: what the field holds is no edit. */
 export function docEquals(a, b) {
   return equal(a, b, (key, x, y) => {
     if (key === "sources") return true;
@@ -927,12 +933,8 @@ function compareArtboardMember(key, x, y) {
 
 function slicesEqual(x, y) {
   if (!isPlain(x) || !isPlain(y)) return equal(x ?? null, y ?? null);
-  const isDefault = (slices) => slices.auto || !slices.region;
-  const bothDefault = isDefault(x) && isDefault(y);
-  return equal(x, y, (key, p, q) => {
-    if (key === "auto" || key === "basis") return true;
-    return key === "region" ? bothDefault || equal(p ?? null, q ?? null) : undefined;
-  });
+  const custom = x.aspectKey === CUSTOM_SLICE_ASPECT || y.aspectKey === CUSTOM_SLICE_ASPECT;
+  return equal(x, y, (key) => (key === "custom" && !custom ? true : undefined));
 }
 
 /** The same JSON value, for a part of a document: what docEquals says of a whole

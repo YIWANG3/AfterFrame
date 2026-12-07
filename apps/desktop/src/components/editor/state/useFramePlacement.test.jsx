@@ -17,6 +17,7 @@ vi.mock("../render/personalLogos", async (original) => ({
   },
 }));
 
+import api from "../../../api";
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { photoOf, setNodeFields } from "../doc/commands";
 import { patchOverride, placedOf, setHidden } from "../doc/frameCommands";
@@ -527,5 +528,55 @@ describe("Save as template", () => {
     const [[, given]] = saveTemplate.mock.calls;
     expect(given.doc).toBe(edit.doc);
     expect(given.layout).toBe(layout());
+  });
+});
+
+// A PNG dragged in from Finder is one of my logos, but not while the layers are locked
+// (Split, D3): the drag is not taken (App's own handler then has nothing dropped), the
+// file not imported, the tool not changed.
+describe("a logo dropped in from Finder", () => {
+  const was = { ...api };
+  let imported;
+  let tools;
+  beforeEach(() => {
+    imported = [];
+    tools = [];
+    Object.assign(api, {
+      has: (name) => name === "importPersonalLogo",
+      getPathForFile: (file) => `/logos/${file.name}`,
+      importPersonalLogo: async (filePath) => {
+        imported.push(filePath);
+        return { error: "unreadable" };
+      },
+    });
+    props.setTool = (tool) => tools.push(tool);
+  });
+  afterEach(() => {
+    for (const key of Object.keys(api)) delete api[key];
+    Object.assign(api, was);
+  });
+  const dragOver = () => ({
+    dataTransfer: { items: [{ kind: "file", type: "image/png" }], dropEffect: "none" }, preventDefault: vi.fn(),
+  });
+  const drop = () => ({ dataTransfer: { files: [{ name: "mine.png" }] }, preventDefault: vi.fn() });
+
+  it("is taken where the layers are not locked", async () => {
+    await show();
+    const over = dragOver();
+    await act(async () => hook.handleLogoDragOver(over));
+    expect([over.preventDefault.mock.calls.length, over.dataTransfer.dropEffect, hook.logoDropActive]).toEqual([1, "copy", true]);
+    const event = drop();
+    await act(() => hook.handleLogoDrop(event));
+    expect([event.preventDefault.mock.calls.length, imported, hook.logoDropActive]).toEqual([1, ["/logos/mine.png"], false]);
+  });
+
+  it("is not while they are locked: nothing is taken, imported or opened", async () => {
+    await show({ locked: true });
+    const over = dragOver();
+    await act(async () => hook.handleLogoDragOver(over));
+    expect([over.preventDefault.mock.calls.length, over.dataTransfer.dropEffect, hook.logoDropActive]).toEqual([0, "none", false]);
+    const event = drop();
+    await act(() => hook.handleLogoDrop(event));
+    expect([event.preventDefault.mock.calls.length, imported, tools]).toEqual([0, [], []]);
   });
 });

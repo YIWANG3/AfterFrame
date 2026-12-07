@@ -120,9 +120,11 @@ async function prepareImage(format, outputBuffer, parts, { quality } = {}) {
   return { pipeline };
 }
 
-// options: { quality, exifPath } (readSourceParts).
+// options: { quality, exifPath } (readSourceParts); `parts`: what readSourceParts gave for
+// this source already, where many files are written from it (the split's panels).
 async function writeImageWithSourceMetadata(readSourceMetadata, targetPath, outputBuffer, sourceMetadataPath, options) {
-  const parts = await readSourceParts(readSourceMetadata, sourceMetadataPath, { exifPath: options?.exifPath ?? null });
+  const parts = options?.parts
+    ?? await readSourceParts(readSourceMetadata, sourceMetadataPath, { exifPath: options?.exifPath ?? null });
   await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
   const { bytes, pipeline } = await prepareImage(exportFormatForTarget(targetPath), outputBuffer, parts, options);
   if (bytes) await fs.promises.writeFile(targetPath, bytes);
@@ -140,13 +142,17 @@ async function encodeImageWithSourceMetadata(readSourceMetadata, targetPath, out
 }
 
 // readSourceMetadata(path) → Promise<structured fields | null>: the sidecar's
-// read-image-metadata (main.js binds it to sidecarCommands).
+// read-image-metadata (main.js binds it to sidecarCommands). readSourceParts: the
+// metadata a write takes, read once for the many files cut from one source (review
+// 2026-11-28, B6), and handed to each as `parts`.
 function createImageMetadataWriter({ readSourceMetadata }) {
   return {
     writeImageWithSourceMetadata: (targetPath, outputBuffer, sourceMetadataPath, options) =>
       writeImageWithSourceMetadata(readSourceMetadata, targetPath, outputBuffer, sourceMetadataPath, options),
     encodeImageWithSourceMetadata: (targetPath, outputBuffer, sourceMetadataPath, options) =>
       encodeImageWithSourceMetadata(readSourceMetadata, targetPath, outputBuffer, sourceMetadataPath, options),
+    readSourceParts: (sourceMetadataPath, { exifPath = null } = {}) =>
+      readSourceParts(readSourceMetadata, sourceMetadataPath, { exifPath }),
   };
 }
 

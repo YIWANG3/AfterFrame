@@ -46,7 +46,7 @@ describe("rotateArtboard", () => {
   it.each(EACH)("%s: turned twice is as it was, and sound", (_name, make) => {
     const doc = make();
     const once = rotate(doc);
-    expect(validateDoc(once, { transition: true })).toEqual([]);
+    expect(validateDoc(once)).toEqual([]);
     expect(docEquals(rotate(once), doc)).toBe(true);
   });
 
@@ -154,7 +154,7 @@ describe("the photo's own ratio turned, through what is written after", () => {
     const { edit, transition } = opened();
     const once = rotate(edit.doc);
     const padded = withMargins(transition, once, 0.05);
-    expect(validateDoc(padded, { transition: true })).toEqual([]);
+    expect(validateDoc(padded)).toEqual([]);
     expect(orientation(padded)).toEqual({ cell: "photo", inverted: true });
     // The photo (1.5 × 1) and its margins (0.1 each way), the other way round.
     expect(ratioOf(padded)).toBeCloseTo(1.1 / 1.6, 9);
@@ -247,7 +247,7 @@ describe("setExportScale", () => {
     const doc = bare();
     const out = deepFreeze(setExportScale(doc, { mode: "long-edge", px: 2048 }));
     expect(boardOf(out).export.scale).toEqual({ mode: "long-edge", px: 2048 });
-    expect(validateDoc(out, { transition: true })).toEqual([]);
+    expect(validateDoc(out)).toEqual([]);
     expect(docEquals(setExportScale(out, { mode: "native" }), doc)).toBe(true);
   });
 

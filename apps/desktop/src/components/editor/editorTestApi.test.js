@@ -382,7 +382,7 @@ describe("the edit", () => {
     const now = structuredClone(edits.live.doc);
     const doc = api.getDocument();
     expect(doc).toEqual(now);
-    expect(validateDoc(doc, { transition: true })).toEqual([]);
+    expect(validateDoc(doc)).toEqual([]);
     const [board] = doc.artboards;
     expect(board.children[0].children.map(({ id }) => id)).toEqual(["a"]);
     board.children.length = 0;
@@ -687,6 +687,39 @@ describe("what the specs read and write of the layers", () => {
     }
     // A deleted element is none of them.
     expect(said(setHidden(edit.doc, "lens", true)).map(([id]) => id)).toEqual(["frame/model", "frame/logo", "mine"]);
+  });
+});
+
+describe("the split", () => {
+  const REGION = { x: 0.25, y: 0, width: 0.5, height: 1 };
+  const WINDOWS = [{ left: 250, top: 0, width: 251, height: 600 }, { left: 501, top: 0, width: 250, height: 600 }];
+  const BOX = { x: 10, y: 20, width: 500, height: 300 };
+  const tool = {
+    aspectKey: "1:1", count: 2, isAutoCount: true, auto: true, rect: REGION, rectPx: null, custom: { width: 4, height: 5 },
+    board: { w: 1001, h: 600 }, windows: WINDOWS,
+  };
+  const split = (patch = {}) => buildEditorTestApi({
+    lutTool: { testApi: {} }, stickerTool: { testApi: {} },
+    splitToolRef: ref(tool), splitDestRef: ref({ outputDir: null, subfolder: true }), splitExportingRef: ref(false), splitLastExportRef: ref(null),
+    splitBox: BOX, splitPicture: { canvas: {}, status: "ready", generation: 3, size: { w: 1, h: 1 } }, saveBasePath: "/photos/a.png", ...patch,
+  }, () => null);
+
+  it("is the tool's: the region as it is read, the ratio of one's own as { width, height }, and the panels it cuts", () => {
+    expect(split().getSplitState()).toEqual({
+      aspectKey: "1:1", count: 2, isAutoCount: true, auto: true, rect: REGION, rectPx: null, boardRect: BOX,
+      board: { w: 1001, h: 600 }, windows: WINDOWS, picture: { status: "ready", generation: 3 }, custom: { width: 4, height: 5 },
+      outputDir: null, subfolder: true, resolvedOutputDir: "/photos/a_split", exporting: false,
+    });
+  });
+
+  it("has no picture or box before there is one", () => {
+    expect(split({ splitBox: null, splitPicture: null }).getSplitState()).toMatchObject({ boardRect: null, picture: null });
+  });
+
+  it("lastSplitExport is what the last export recorded, nothing before one", () => {
+    expect(split().lastSplitExport()).toBe(null);
+    const last = { route: "sharp", paths: ["/a_split_01.png"], windows: [], board: { w: 1, h: 1 }, smaller: null };
+    expect(split({ splitLastExportRef: ref(last) }).lastSplitExport()).toBe(last);
   });
 });
 

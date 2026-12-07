@@ -207,10 +207,11 @@ describe("a document's render plan", () => {
     expect(planOf(entry, { doc: { ...entry.doc, encode: { format: "webp", quality: 80 } } }).encode).toEqual({ format: "webp", quality: 80 });
   });
 
-  it("is of the export or of a thumbnail: a slice, the preview and a layer alone are later steps'", () => {
+  // A slice is no target (R3): the export, cut into panels (saveDocument).
+  it("is of the export or of a thumbnail: the preview and a layer alone are later steps', and there is no slice", () => {
     const entry = named("layers/text-plain");
     const layout = transitionOf(entry).layoutOf(entry.doc);
-    for (const [kind, step] of [["slice", /R3/], ["view", /R4/], ["layer", /R4/], ["print", /no target/]]) {
+    for (const [kind, step] of [["slice", /there is no target "slice"/], ["view", /R4/], ["layer", /R4/], ["print", /no target/]]) {
       expect(() => planDocument(entry.doc, layout, { kind }, { sources: sourcesOf(entry) })).toThrow(step);
     }
   });
@@ -559,6 +560,68 @@ describe("the plan's whole pixels", () => {
       expect(caseOf({ s1: { w: 3000, h: 2000 }, scale: LONG(2048) }).plan.exportScale).toEqual(LONG(2048));
       const got = asOwn({ s1: { w: 3000, h: 2000 }, crop: { x: 0, y: 0, width: 0.5, height: 1 }, scale: LONG(2048) });
       expect(got.plan.size).toEqual({ w: 1500, h: 2000 });
+    });
+  });
+
+  // D5 of R3: the slices are cut at the photo's own size, whatever size the artboard is
+  // exported at. The layout the editor has knows the photo's pixels where anything but the
+  // photo is on the artboard, and has the scale it was laid out at (layout.js scaleOf): the
+  // document's scale made the photo's own would not do, the native target does.
+  describe("of the photo's own size where the target asks for it", () => {
+    const NATIVE = { mode: "native" };
+    const LONG = (px) => ({ mode: "long-edge", px });
+    const nativeOf = ({ doc, layout }, picture) => planDocument(doc, layout, { kind: "export", native: true }, {
+      sources: { [photoOf(doc).source.sid]: { downsampled: false, ...picture } },
+    });
+
+    it("is the export's at the photo's own size, whatever size it is exported at", () => {
+      for (const given of [
+        { s1: { w: 6000, h: 4000 }, scale: LONG(2048) },
+        { s1: { w: 6000, h: 4000 }, tpl: "bar-id", scale: LONG(2048) },
+        { s1: { w: 6000, h: 4000 }, tpl: "camera-screen", scale: LONG(4096) },
+        { s1: { w: 3000, h: 2000 }, pad: u(0.1), aspect: "4:5", scale: { mode: "width", px: 1080 } },
+        { s1: { w: 4032, h: 3024 }, crop: FRAC, q: 1, angle: 3, scale: { mode: "factor", k: 0.5 } },
+        { s1: { w: 4032, h: 3024 }, crop: FRAC },
+      ]) {
+        const label = JSON.stringify(given);
+        const got = caseOf(given);
+        const own = caseOf({ ...given, scale: null }).plan;
+        const plan = nativeOf(got, given.s1);
+        expect(plan.size, label).toEqual(own.size);
+        expect(imageOf(plan).place, label).toEqual(imageOf(own).place);
+        expect(imageOf(plan).k, label).toBe(imageOf(own).k);
+        expect(plan.exportScale, label).toEqual(NATIVE);
+        expect(plan.size, label).toEqual(exportPixelsOf(got.doc, got.layout, given.s1, { native: true }));
+        expect(drawOrder(plan), label).toEqual(drawOrder(got.plan));
+      }
+    });
+
+    // bar-id on 6000 × 4000 at a long edge of 2048, the document's scale then made the photo's
+    // own: the layout still has 2048 in it.
+    it("is not the scale the layout was laid out at", () => {
+      const got = caseOf({ s1: { w: 6000, h: 4000 }, tpl: "bar-id", scale: LONG(2048) });
+      const doc = patchBoard(got.doc, { export: { ...boardOf(got.doc).export, scale: NATIVE } });
+      const sources = { [photoOf(doc).source.sid]: { w: 6000, h: 4000, downsampled: false } };
+      expect(planDocument(doc, got.layout, EXPORT, { sources }).size).toEqual({ w: 2048, h: 1615 });
+      expect(nativeOf({ doc, layout: got.layout }, { w: 6000, h: 4000 }).size).toEqual({ w: 6000, h: 4732 });
+    });
+
+    // Of a smaller picture of the photo (where the whole of it was not decoded): that
+    // picture's own size, which the layout's pixels do not change.
+    it("is of the picture it is drawn from, where that is smaller than the file", () => {
+      const preview = { w: 2200, h: 1467, downsampled: true };
+      for (const given of [{ s1: { w: 6000, h: 4000 } }, { s1: { w: 6000, h: 4000 }, tpl: "bar-id", scale: LONG(2048) }]) {
+        const got = caseOf(given);
+        const plan = nativeOf(got, preview);
+        expect(plan.size, JSON.stringify(given)).toEqual(exportPixelsOf(got.doc, got.layout, preview, { native: true }));
+        expect(imageOf(plan).source).toMatchObject({ tier: "preview", lattice: { expected: null } });
+      }
+      expect(nativeOf(caseOf({ s1: { w: 6000, h: 4000 } }), preview).size).toEqual({ w: 2200, h: 1467 });
+    });
+
+    it("is the size of no picture where the photo's is not known", () => {
+      const got = caseOf({ s1: { w: 6000, h: 4000 }, scale: LONG(2048) });
+      expect(planDocument(got.doc, got.layout, { kind: "export", native: true }, { sources: {} }).size).toBeNull();
     });
   });
 

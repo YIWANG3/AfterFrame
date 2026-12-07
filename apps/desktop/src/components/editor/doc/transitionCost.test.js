@@ -11,6 +11,7 @@ import { photoOf } from "./commands";
 import { componentFromBuiltin } from "./components";
 import { placedOf } from "./frameCommands";
 import { createEditHistory } from "./editHistory";
+import { setSliceRegion } from "./slices";
 import { EXIF, envOf, measure } from "./testing/todaysFrame";
 
 const { calls, counted } = vi.hoisted(() => {
@@ -34,7 +35,7 @@ vi.mock("./layout", async (original) => {
 });
 vi.mock("./legacyLayers", counted.module({ attachedFromLegacy: "written", legacyFromAttached: "read" }));
 vi.mock("./legacy", counted.module({
-  docFromLegacy: "docFromLegacy", legacyFromDoc: "legacyFromDoc", canvasToLegacy: "canvas", slicesToLegacy: "split", lutToLegacy: "lut",
+  docFromLegacy: "docFromLegacy", legacyFromDoc: "legacyFromDoc", canvasToLegacy: "canvas", lutToLegacy: "lut",
 }));
 vi.mock("../../../../shared/editDocument.mjs", counted.module({ docEquals: "docEquals", validateDoc: "validateDoc", stableHash: "stableHash" }));
 vi.mock("./blobStore", async (original) => {
@@ -85,7 +86,6 @@ const cloneLayers = (layers) => layers.map((layer) => ({ ...layer }));
 const moved = (layers, ...ids) => layers.map((layer) => (ids.includes(layer.id) ? { ...layer, x: layer.x + 0.01 } : layer));
 const canvasWith = (patch) => ({ ...h.state, canvas: { ...h.state.canvas, ...patch } });
 const cropWith = (patch) => ({ ...h.state, crop: { ...h.state.crop, ...patch } });
-const splitWith = (patch) => ({ ...h.state, split: { ...h.state.split, ...patch } });
 
 describe("a pointer move", () => {
   // A layer that has changed is converted as it was and as it is, and read once.
@@ -102,7 +102,8 @@ describe("a pointer move", () => {
     ["of the order", () => h.applyLayers([...h.layers.slice(1), h.layers[0]]), {}],
     ["of a margin", () => h.apply(canvasWith({ pad: { top: 0.1, right: 0, bottom: 0, left: 0 } })), { canvas: 1 }],
     ["of a LUT's strength", () => h.apply({ ...h.state, lut: { id: "a", name: "A", strength: 0.4 } }), { lut: 1 }],
-    ["of the split's region", () => h.apply(splitWith({ rect: { x: 0.1, y: 0, width: 0.4, height: 1 }, auto: false })), { split: 1 }],
+    // The split tool writes the slices into the document: nothing is converted.
+    ["of the split's region", () => h.applyDoc((doc) => setSliceRegion(doc, { x: 0.1, y: 0, w: 0.4, h: 1 })), {}],
     ["of the photo under the crop, at an angle", () => h.apply(cropWith({ cx: 0.51 })), { read: ANCHORED }],
     ["of the ruler", () => h.apply({ ...h.state, freeAngle: 6 }), { read: ANCHORED }],
     ["of the crop about its centre", () => h.apply(cropWith({ w: 0.5 })), {}],
@@ -147,7 +148,7 @@ describe("a pointer move", () => {
       h.apply(cropWith({ w: 0.5 + i / 1000 }));
       h.apply(canvasWith({ pad: { top: i / 1000, right: 0, bottom: 0, left: 0 } }));
       h.apply({ ...h.state, lut: { id: "a", name: "A", strength: i / 100 } });
-      h.apply(splitWith({ rect: { x: i / 1000, y: 0, width: 0.4, height: 1 }, auto: false }));
+      h.applyDoc((doc) => setSliceRegion(doc, { x: i / 1000, y: 0, w: 0.4, h: 1 }));
       h.setFeather(i / 200);
       read();
     }
@@ -191,7 +192,7 @@ describe("what is made to every step", () => {
   });
 
   it("of a photo of another shape, reads the layers there are, and none of the steps'", () => {
-    expect(costOf(() => h.setPhoto({ s1: { w: 1620, h: 1078 } }))).toEqual({ docFromLegacy: 2, canvas: 1, split: 1, lut: 1, read: 45 });
+    expect(costOf(() => h.setPhoto({ s1: { w: 1620, h: 1078 } }))).toEqual({ docFromLegacy: 2, canvas: 1, lut: 1, read: 45 });
   });
 
   it("of a rendition of another shape, makes each layer another once, whatever steps it is in", () => {
@@ -204,7 +205,7 @@ describe("what is made to every step", () => {
       h.apply(carry(h.state));
       h.setPhoto({ s1: { w: 6048, h: 3403 } });
     });
-    expect(cost).toEqual({ docFromLegacy: 2, canvas: 1, split: 1, lut: 1, read: 45, keys: 1 + 12 });
+    expect(cost).toEqual({ docFromLegacy: 2, canvas: 1, lut: 1, read: 45, keys: 1 + 12 });
     expect(attached().size).toBe(45 + 10);
   });
 

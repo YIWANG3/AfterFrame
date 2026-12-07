@@ -308,7 +308,7 @@ async function openTool(h, latest, key, timeoutMs = 5000) {
 // gave last, kept over renders ({ itemKey, ids }).
 // A whole document as one step, once rendered (the backdoor's loadDocument).
 async function loadDocument(h, latest, doc) {
-  const problems = validateDoc(doc, { transition: true });
+  const problems = validateDoc(doc);
   if (problems.length) throw new Error(`loadDocument: ${JSON.stringify(problems)}`);
   if (JSON.stringify(doc.sources) !== JSON.stringify(h.editRef.current.doc.sources)) {
     throw new Error("loadDocument: the document is of another photo (its sources are not the open one's)");
@@ -387,7 +387,9 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     },
     getLayerCount: () => h.layers.length,
     getTool: () => h.tool,
-    // The tool, and nothing else a click on the rail does (EditorOverlay's selectTool).
+    // The tool, and nothing else a click on the rail does (EditorOverlay's selectTool): a
+    // run of layer edits still waiting is not made a step on the way into Split. openTool
+    // goes as the rail does.
     setTool: (t) => h.setTool(t),
     // The tool `key` (editorTools.js), as a click on the rail opens it, once its panel is
     // there: { tool, panel }; "image", "artboard": Properties with the photo, the artboard
@@ -403,6 +405,8 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
       const roleOf = doc ? rolesIn(doc) : () => ({ fromPreset: false, presetId: null, presetKey: null });
       return {
         tool: h.tool,
+        // Whether the layers are locked in this tool (editorTools.locksLayers: Split).
+        layersLocked: !!h.layersLocked,
         // What the right card shows (its data-editor-panel): the tool's own panel; in
         // Properties the one of what is selected ("artboard", "image", "instance", "layer",
         // "multi").
@@ -707,13 +711,22 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
       }
       return isSeen(h.imageCanvasRef.current) ? pixelAt(h.imageCanvasRef.current, u, v) : null;
     },
-    // Split tool (read through refs so the values are always current).
+    // Split tool (read through refs so the values are always current). `rect`: the region
+    // as it is read (doc/slices.resolveSlices: the default one where none was dragged),
+    // normalized to the artboard, { x, y, width, height }; the one stored is the
+    // document's (getDocument().artboards[0].slices). `custom`: { width, height }.
+    // `board`: the artboard's whole pixels at the photo's own size, which the panels are
+    // cut on ({ w, h }); `windows`: each panel on it, { left, top, width, height }, as the
+    // panel and the header say. `boardRect`: the artboard's box on the stage; `picture`:
+    // the stage picture's { status, generation } (useSplitPicture).
     getSplitState: () => {
       const st = h.splitToolRef.current;
       const dest = h.splitDestRef.current;
       return {
-        aspectKey: st.aspectKey, count: st.count, isAutoCount: st.isAutoCount,
-        rect: st.rect, rectPx: st.rectPx, splitImageRect: st.splitImageRect,
+        aspectKey: st.aspectKey, count: st.count, isAutoCount: st.isAutoCount, auto: st.auto,
+        rect: st.rect, rectPx: st.rectPx, boardRect: h.splitBox ?? null,
+        board: st.board, windows: st.windows,
+        picture: h.splitPicture ? { status: h.splitPicture.status, generation: h.splitPicture.generation } : null,
         custom: st.custom,
         outputDir: dest.outputDir, subfolder: dest.subfolder,
         resolvedOutputDir: resolveSplitOutputDir(h.saveBasePath, dest.outputDir, dest.subfolder),
@@ -723,6 +736,10 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     exportSplit: (dir, subfolder) => h.splitExportRef.current?.(
       dir ?? h.splitDestRef.current.outputDir, subfolder ?? h.splitDestRef.current.subfolder,
     ),
+    // The last split export: { route: "sharp" | "canvas", paths, windows, board, smaller }
+    // (saveDocument's: the windows on the board the files were cut on), null before one
+    // or while one runs.
+    lastSplitExport: () => h.splitLastExportRef?.current ?? null,
   };
 }
 

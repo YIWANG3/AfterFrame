@@ -13,6 +13,7 @@ import { blobKeysOf, createBlobStore } from "./blobStore";
 import { boardOf, featherOf, mapAttached, patchBoard, patchFeather, photoOf, removeNode } from "./commands";
 import { applyTemplate, frameOf, removeFrame, setMockup } from "./frameCommands";
 import { docFromLegacy } from "./legacy";
+import { keepSlices, slicesAsRead, sliceInputsOf } from "./slices";
 import { createTransition } from "./transition";
 
 // Further back than anyone undoes; past it the oldest step falls off.
@@ -132,18 +133,23 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   }
 
   // What is wrong with a document is a bug of ours. It is an edit all the same, and
-  // undoing is the way out of it: so it is kept for who asks, not thrown. The split is
-  // still today's (`transition`).
+  // undoing is the way out of it: so it is kept for who asks, not thrown.
   function check(doc) {
-    for (const { code, path } of validateDoc(doc, { transition: true })) {
+    for (const { code, path } of validateDoc(doc)) {
       const known = problems.some((problem) => problem.code === code && problem.path === path);
       if (!known && problems.length < MAX_PROBLEMS) problems.push({ code, path });
     }
   }
 
+  // A step. A region of the slices the user dragged is the default one again in the step
+  // that changes the artboard's shape too far from its panels' (3.3, doc/slices.js
+  // keepSlices): one undo takes both back. Not on the way of a drag (apply), nor where an
+  // undo or a redo lands (step), nor for another rendition (mapHistory).
   function push() {
     const at = head();
     if (at && docEquals(at.doc, live.doc)) return;
+    const kept = at ? keepSlices(at.doc, live.doc, transition.layoutOf) : live.doc;
+    if (kept !== live.doc) setLive(kept);
     check(live.doc);
     const { doc } = live;
     const next = [...steps.slice(0, index + 1), { doc, cropView: cropView.get() }].slice(-MAX_STEPS);
@@ -273,21 +279,38 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
      * The photo there is, or another rendition of it: no step, and the documents go on
      * saying what they said. (Of another shape, the crop and the layers are elsewhere on
      * the picture then: that is the caller's to make right, by mapHistory.)
-     * @param {object} photo  s1 and source, as in docFromLegacy
+     * @param {object} photo  s1 and source, as in docFromLegacy; and `slices` (doc/slices.js
+     *   initialSlices) where the photo is opened: what it is opened with, and the edit
+     *   before its first step, have those. Another rendition has none to give, and the
+     *   slices there are stay: of another shape, a dragged region as it reads on it
      */
     setPhoto(photo) {
+      const opening = Object.hasOwn(photo, "slices");
+      const given = opening ? photo : { ...photo, slices: boardOf(blank).slices };
       // What the layers read as depends on its shape.
-      if (photo.s1.w / photo.s1.h !== aspect) begin(photo);
-      const { sources, ...opened } = blankOf(photo);
-      const of = (at) => {
-        // Once there is a name it stays, whichever rendition comes.
-        const named = patchBoard(at.doc, { name: boardOf(at.doc).name ?? boardOf(opened).name });
-        return { ...at, doc: { ...named, sources } };
+      const reshaped = photo.s1.w / photo.s1.h !== aspect;
+      if (reshaped) begin(given);
+      const { sources, ...opened } = blankOf(given);
+      // A dragged region is kept as it reads on the artboard of the new shape (doc/slices.js
+      // slicesAsRead), which is what is seen: the rendition is no step, and leaves the 0.5%
+      // to the user's steps. Read on the live document first, one for each slices object,
+      // so that the documents that shared one go on sharing it.
+      const asRead = new Map();
+      const readAnew = (doc) => {
+        const { slices } = boardOf(doc);
+        if (!asRead.has(slices)) asRead.set(slices, slicesAsRead(slices, sliceInputsOf(doc, transition.layoutOf(doc))));
+        const next = asRead.get(slices);
+        return next === slices ? doc : patchBoard(doc, { slices: next });
       };
-      blank = of({ doc: blank }).doc;
-      live = { ...of(live), transition };
+      const of = (at, slices = boardOf(at.doc).slices) => {
+        // Once there is a name it stays, whichever rendition comes.
+        const named = { ...patchBoard(at.doc, { name: boardOf(at.doc).name ?? boardOf(opened).name, slices }), sources };
+        return { ...at, doc: reshaped ? readAnew(named) : named };
+      };
+      blank = of({ doc: blank }, given.slices).doc;
+      live = { ...of(live, opening ? photo.slices : undefined), transition };
       baseline = baseline && of(baseline);
-      steps = steps.map(of);
+      steps = steps.map((at) => of(at));
     },
 
     setBaseline(state) {
@@ -295,6 +318,12 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     },
 
     apply,
+    /** What a command of the document's makes of it, live: no step (what a drag shows on
+     *  its way, as apply's of a state). Its release is one, by commitCurrent. */
+    applyDoc(make) {
+      stashView();
+      setLive(make(live.doc));
+    },
     applyLayers,
     record(state, view) {
       flushLayerCommit();

@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   has: vi.fn(() => true),
   fileVersion: vi.fn(async () => "as loaded"),
   processAndSave: vi.fn(async ({ savePath }) => ({ path: savePath, width: 840, height: 640 })),
+  processAndSavePanels: vi.fn(),
   quickRegister: vi.fn(async () => ({ asset_id: "saved" })),
   saveImage: vi.fn(async () => {}),
   overwriteOriginal: vi.fn(async () => ({ catalog: { asset_id: "photo" } })),
@@ -35,6 +36,11 @@ const { EXIF, envOf: frameEnvOf } = await import("../doc/testing/todaysFrame");
 const { turnEdit } = await import("../state/cropGestures");
 const { BASE_STATE } = await import("../state/editorStateModel");
 const { createDefaultLayer, createStickerLayer } = await import("../textState");
+const { resolveSlices, setSliceCount, sliceWindows } = await import("../doc/slices");
+const { setShown } = await import("../doc/layerCommands");
+const { boxToPx } = await import("../../../../shared/editGeometry.mjs");
+const { windowsOf } = await import("../../../../shared/splitGeometry.mjs");
+const { edgeGroups } = await import("./testing/saveCorpus");
 
 // A 1200 × 800 photo cropped to 840 × 640, as is (`bare`), with a text, with a LUT.
 const bare = sourceGroups().read().find(({ name }) => name === "source/changed-bare");
@@ -849,5 +855,222 @@ describe("a canvas ratio on a big photo", () => {
     const sources = { [sid]: { picture: { width: S1.w, height: S1.h }, pixelPath: "/photos/photo.jpg", version: null } };
     await saveDocument(doc, { layout, sources, pictures: { drawLayersToCtx: () => {} } }, { savePath: "/out/photo_edited.png" });
     expect(written).toEqual([S1.w, S1.h]);
+  });
+});
+
+// ── The artboard's slices (R3) ───────────────────────────────────────────────
+
+describe("the artboard's slices", () => {
+  const PATHS = (n, ext = "png") => Array.from({ length: n }, (_, i) => `/out/photo_split_${i + 1}.${ext}`);
+  // The main process (saveFile.js cutSlices): its own cut of the file, `size` where it is
+  // held to one, else the file's own (840 × 640, `bare`'s), each panel's window in it.
+  const FILE = { w: 840, h: 640 };
+  const cutByMain = async ({ savePaths, region, count, size }) => {
+    const cut = size ?? FILE;
+    const windows = windowsOf(boxToPx(region, cut.w, cut.h), count);
+    return { size: cut, panels: windows.map((window, index) => ({ path: savePaths[index], width: window.width, height: window.height, index, window })) };
+  };
+  let encodes;
+  beforeEach(() => {
+    api.processAndSavePanels.mockImplementation(cutByMain);
+    encodes = [];
+    encodeCanvas.mockImplementation(async (canvas, mime, quality, rect) => {
+      encodes.push({ canvas, size: [canvas.width, canvas.height], mime, quality, rect });
+      return "bytes";
+    });
+  });
+  afterEach(() => encodeCanvas.mockImplementation(async () => "bytes"));
+
+  // So many panels of a corpus entry's document, and what the editor gives saveDocument of it.
+  const slicedOf = (entry, count, more = {}) => {
+    const env = envOf(entry, more);
+    return { doc: setSliceCount(entry.doc, count, env.layout), env };
+  };
+  const filesOf = (paths, windows) => paths.map((path, index) => ({
+    path, width: windows[index].width, height: windows[index].height, index, assetId: "saved", asset: { asset_id: "saved" },
+  }));
+
+  it("of the photo turned and cut are cut by the main process out of its own file, held to the plan's whole pixels", async () => {
+    const { doc, env } = slicedOf(bare, 3);
+    const { region, count } = resolveSlices(doc, env.layout);
+    const savePaths = PATHS(3);
+    const progress = vi.fn();
+    const saved = await saveDocument(doc, env, { slices: { savePaths, onProgress: progress }, originPath: "/photos/photo.cr3", metadataPath: "/photos/photo.cr3" });
+    expect(count).toBe(3);
+    expect(api.processAndSavePanels.mock.calls).toEqual([[{
+      sourcePath: "/photos/photo.jpg", savePaths, quarterTurns: 0, freeAngle: 0, flipX: false, flipY: false, crop: CROP, lattice: LATTICE,
+      region, count: 3, size: { w: 840, h: 640 }, quality: 92, metadataPath: "/photos/photo.cr3",
+    }]]);
+    const windows = sliceWindows(region, 3, { w: 840, h: 640 });
+    expect(windows.map(({ width }) => width)).toEqual([280, 280, 280]);
+    expect(saved).toEqual({ files: filesOf(savePaths, windows), route: "sharp", windows, board: { w: 840, h: 640 }, smaller: null, encode: { format: "png", quality: 92 } });
+    expect(api.quickRegister.mock.calls).toEqual(savePaths.map((path) => [path, "/photos/photo.cr3"]));
+    expect(progress.mock.calls).toEqual([[1], [2], [3]]);
+    expect(api.processAndSave).not.toHaveBeenCalled();
+    expect(api.saveImage).not.toHaveBeenCalled();
+    expect(encodeCanvas).not.toHaveBeenCalled();
+    // The format the first path's.
+    expect(await saveDocument(doc, env, { slices: { savePaths: PATHS(3, "jpg") } })).toMatchObject({ encode: { format: "jpeg", quality: 92 } });
+    expect(api.processAndSavePanels.mock.calls[1][0]).not.toHaveProperty("metadataPath");
+  });
+
+  // A smaller picture of the photo (useEditorImage's, where the whole of it was not
+  // decoded): the main process cuts the file's own size, which the plan does not know, and
+  // what is handed back is of that, not of the plan's (D5's exception).
+  it("of a smaller picture of the photo are the file's own size, as the main process cuts it", async () => {
+    const picture = Object.assign(r.picture("photo", 600, 400), { downsampled: true });
+    const { doc, env } = slicedOf(bare, 3, { picture });
+    const { region } = resolveSlices(doc, env.layout);
+    const saved = await saveDocument(doc, env, { slices: { savePaths: PATHS(3) } });
+    const [[args]] = api.processAndSavePanels.mock.calls;
+    expect(args).toMatchObject({ lattice: { expected: null }, size: null, region, count: 3 });
+    expect(saved).toMatchObject({ route: "sharp", board: FILE, windows: sliceWindows(region, 3, FILE), smaller: null });
+    expect(saved.files.map(({ width, height }) => [width, height])).toEqual([[280, 373], [280, 373], [280, 373]]);
+  });
+
+  // D5: whatever size the artboard is exported at. The layout the editor has of a photo with
+  // anything but it on the artboard knows the photo's pixels (useLayoutEnv's renditions), and
+  // has the scale it was laid out at: nodes hidden on it are enough. Where they are all that
+  // is drawn, the photo turned and cut, the main process cuts it; where a hidden template
+  // left its margin, a canvas.
+  const laidOutAt = (entry, scale) => {
+    const doc = setExportScale(entry.doc, scale);
+    const layout = resolveArtboard(doc, { ...corpusEnv(entry.exif), renditions: { [photoOf(doc).source.sid]: entry.s1 } });
+    return { doc: setSliceCount(doc, 2, layout), env: { ...envOf(entry), layout } };
+  };
+  it("are of the photo's own size, whatever size the artboard is exported at, cut by the main process where it is the photo alone", async () => {
+    // Its two texts both hidden.
+    const attached = layerGroups().frame().find(({ name }) => name === "layers/hidden-attached");
+    const hidden = { ...attached, doc: setShown(attached.doc, photoOf(attached.doc).children.map(({ id }) => id), false) };
+    const { doc, env } = laidOutAt(hidden, { mode: "long-edge", px: 512 });
+    expect(env.layout.pxPerR).toBeGreaterThan(0);
+    // Saved as one file, it is the size asked for, on a canvas.
+    expect(await saveDocument(doc, env, AS)).toMatchObject({ route: "canvas", width: 512, height: 341 });
+    const saved = await saveDocument(doc, env, { slices: { savePaths: PATHS(2) } });
+    const { region } = resolveSlices(doc, env.layout);
+    expect(api.processAndSavePanels.mock.calls[0][0]).toMatchObject({ size: { w: 1200, h: 800 }, count: 2, lattice: { expected: expect.any(Object) } });
+    expect(saved).toMatchObject({ route: "sharp", board: { w: 1200, h: 800 }, windows: sliceWindows(region, 2, { w: 1200, h: 800 }), smaller: null });
+  });
+
+  it("are of the photo's own size on a canvas where a hidden template left its margin", async () => {
+    const hidden = layerGroups().frame().find(({ name }) => name === "layers/hidden-instance");
+    const { doc, env } = laidOutAt(hidden, { mode: "long-edge", px: 512 });
+    expect(await saveDocument(doc, env, AS)).toMatchObject({ route: "canvas", width: 512, height: 381 });
+    const saved = await saveDocument(doc, env, { slices: { savePaths: PATHS(2) } });
+    expect(saved).toMatchObject({ route: "canvas", board: { w: 1080, h: 804 }, smaller: null });
+    expect(encodes.slice(-2).map(({ size }) => size)).toEqual([[1080, 804], [1080, 804]]);
+    expect(api.processAndSavePanels).not.toHaveBeenCalled();
+  });
+
+  it("are drawn once on a canvas where there is more than the photo, and each panel's block of it encoded and written", async () => {
+    const { doc, env } = slicedOf(text, 3);
+    const { region } = resolveSlices(doc, env.layout);
+    const savePaths = PATHS(3, "webp");
+    const order = [];
+    api.saveImage.mockImplementation(async (path) => { order.push(["write", path]); });
+    api.quickRegister.mockImplementation(async (path) => { order.push(["register", path]); return { asset_id: "saved" }; });
+    const progress = vi.fn((n) => order.push(["progress", n]));
+    const saved = await saveDocument(doc, env, { slices: { savePaths, onProgress: progress }, metadataPath: "/photos/photo.cr3", quality: 80 });
+    const windows = sliceWindows(region, 3, { w: 1080, h: 680 });
+    expect(saved).toEqual({ files: filesOf(savePaths, windows), route: "canvas", windows, board: { w: 1080, h: 680 }, smaller: null, encode: { format: "webp", quality: 80 } });
+    expect(api.processAndSavePanels).not.toHaveBeenCalled();
+    // One canvas, the artboard's size, a block of it a file: a WebP handed to the main
+    // process lossless, its EXIF the RAW's.
+    expect(encodes.map(({ size, mime, quality, rect }) => [size, mime, quality, rect])).toEqual(windows.map((rect) => [[1080, 680], "image/png", undefined, rect]));
+    expect(new Set(encodes.map(({ canvas }) => canvas)).size).toBe(1);
+    expect(api.saveImage.mock.calls).toEqual(savePaths.map((path) => [path, "bytes", "/photos/photo.jpg", { quality: 80, exifPath: "/photos/photo.cr3" }]));
+    expect(order).toEqual(savePaths.flatMap((path, i) => [["write", path], ["register", path], ["progress", i + 1]]));
+    // Given back once every panel is written.
+    expect(encodes[0].canvas.width).toBe(0);
+  });
+
+  it("are drawn on a canvas where there is a LUT, a template or a camera", async () => {
+    const bar = layerGroups().frame().find(({ name }) => name === "layers/bar-id");
+    const camera = edgeGroups().cameras().find(({ name }) => name === "edge/1200x800/camera-screen-stack-plain-7");
+    for (const entry of [graded, bar, camera]) {
+      const pictures = { ...layerDrawer(new Map()), loadLayerPictures: async () => {} };
+      const { doc, env } = slicedOf(entry, 2, { pictures, mockupImage: async () => r.picture("camera", 3000, 2000) });
+      const saved = await saveDocument(doc, env, { slices: { savePaths: PATHS(2) } });
+      expect(saved.route, entry.name).toBe("canvas");
+      expect(saved.files, entry.name).toHaveLength(2);
+    }
+    expect(api.processAndSavePanels).not.toHaveBeenCalled();
+    expect(encodes).toHaveLength(6);
+  });
+
+  // D5 on a canvas: a layout with the photo's pixels, at a long edge of 2048.
+  it("on a canvas are of the photo's own size whatever size the artboard is exported at", async () => {
+    const s1 = { w: 3000, h: 2000 };
+    const made = edited(s1, { layers: [createDefaultLayer({ id: "t", text: "t" })], scale: { mode: "long-edge", px: 2048 } });
+    const doc = setSliceCount(made.doc, 2, made.layout);
+    const sources = { [photoOf(doc).source.sid]: { picture: r.picture("photo", s1.w, s1.h), pixelPath: "/photos/photo.jpg", version: "as loaded" } };
+    const env = { layout: made.layout, sources, pictures: layerDrawer(new Map()), grade: () => null };
+    expect(await saveDocument(doc, env, AS)).toMatchObject({ width: 2048, height: 1365 });
+    const saved = await saveDocument(doc, env, { slices: { savePaths: PATHS(2) } });
+    const { region } = resolveSlices(doc, made.layout);
+    expect(saved).toMatchObject({ route: "canvas", board: s1, windows: sliceWindows(region, 2, s1), smaller: null });
+    expect(encodes.slice(-2).map(({ size }) => size)).toEqual([[3000, 2000], [3000, 2000]]);
+  });
+
+  // Plan 10, D9: no larger than a canvas draws, the same region and count cut on the
+  // smaller artboard; for the one save.
+  it("past what a canvas draws are cut of the artboard drawn as large as one draws, and say so", async () => {
+    const { doc, env } = slicedOf(text, 3);
+    const { region } = resolveSlices(doc, env.layout);
+    setCanvasAreaLimit(200_000);
+    const saved = await saveDocument(doc, env, { slices: { savePaths: PATHS(3) } });
+    const { board } = saved;
+    expect(board.w * board.h).toBeLessThanOrEqual(200_000);
+    expect(board.w * board.h).toBeGreaterThan(199_000);
+    const windows = sliceWindows(region, 3, board);
+    const widths = windows.map(({ width }) => width);
+    expect(saved).toMatchObject({ route: "canvas", windows, smaller: { ...board, panel: { w: [Math.min(...widths), Math.max(...widths)], h: windows[0].height } } });
+    expect(encodes.map(({ size, rect }) => [size, rect])).toEqual(windows.map((rect) => [[board.w, board.h], rect]));
+    expect(saved.files.map(({ width }) => width)).toEqual(widths);
+    // The limit is the one save's: the next is the artboard's own size.
+    expect(await saveDocument(doc, env, { slices: { savePaths: PATHS(3) } })).toMatchObject({ board: { w: 1080, h: 680 }, smaller: null });
+  });
+
+  it("of a smaller picture of the photo drawn on a canvas are its size, and say so", async () => {
+    const picture = Object.assign(r.picture("photo", 660, 440), { downsampled: true });
+    const { doc, env } = slicedOf(text, 2, { picture });
+    const saved = await saveDocument(doc, env, { slices: { savePaths: PATHS(2) } });
+    expect(saved).toMatchObject({ route: "canvas", board: { w: 594, h: 374 }, smaller: { w: 594, h: 374, panel: { h: saved.windows[0].height } } });
+  });
+
+  // D9: as Save As, where the main process cannot (the file gone, its cut not the plan's).
+  it("are drawn on a canvas where the main process cannot cut them, or is one that cannot", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { doc, env } = slicedOf(bare, 3);
+    api.processAndSavePanels.mockRejectedValueOnce(new Error("lattice-mismatch: the plan's artboard is 840×640, the file's cut 841×640"));
+    const saved = await saveDocument(doc, env, { slices: { savePaths: PATHS(3) } });
+    expect(saved).toMatchObject({ route: "canvas", board: { w: 840, h: 640 }, smaller: null });
+    expect(error.mock.calls[0][0]).toBe("[saveSlices] Native sharp cut failed, falling back to canvas:");
+    expect(api.saveImage).toHaveBeenCalledTimes(3);
+    expect(api.quickRegister).toHaveBeenCalledTimes(3);
+    // A main process from before R3's (a dev window not restarted), another program's file.
+    api.has.mockImplementation((name) => name !== "processAndSavePanels");
+    expect(await saveDocument(doc, env, { slices: { savePaths: PATHS(3) } })).toMatchObject({ route: "canvas" });
+    api.has.mockReturnValue(true);
+    api.fileVersion.mockResolvedValueOnce("written since");
+    expect(await saveDocument(doc, env, { slices: { savePaths: PATHS(3) } })).toMatchObject({ route: "canvas" });
+    expect(api.processAndSavePanels).toHaveBeenCalledTimes(1);
+    // One from before R3 has the method, takes `region` for the old split's, and answers
+    // with a list of what it wrote: the canvas writes the slices over it.
+    api.saveImage.mockClear();
+    api.processAndSavePanels.mockResolvedValueOnce([{ path: "/out/photo_split_1.png", width: 280, height: 640, index: 0 }]);
+    expect(await saveDocument(doc, env, { slices: { savePaths: PATHS(3) } })).toMatchObject({ route: "canvas", board: { w: 840, h: 640 } });
+    expect(api.saveImage.mock.calls.map(([path]) => path)).toEqual(PATHS(3));
+    expect(error.mock.calls.at(-1)[1].message).toMatch(/not the slices'/);
+  });
+
+  it("are not written over the photo, nor of fewer paths than panels, nor without the photo's picture", async () => {
+    const { doc, env } = slicedOf(bare, 3);
+    await expect(saveDocument(doc, env, { ...OVER, slices: { savePaths: PATHS(3) } })).rejects.toThrow(RangeError);
+    await expect(saveDocument(doc, env, { slices: { savePaths: PATHS(2) } })).rejects.toThrow(/2 paths for 3 panels/);
+    await expect(saveDocument(doc, envOf(bare, { picture: null }), { slices: { savePaths: PATHS(3) } })).rejects.toThrow("Image not loaded");
+    expect(api.overwriteOriginal).not.toHaveBeenCalled();
+    expect(api.processAndSavePanels).not.toHaveBeenCalled();
+    expect(api.saveImage).not.toHaveBeenCalled();
   });
 });

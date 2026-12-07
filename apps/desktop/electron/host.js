@@ -30,7 +30,7 @@ const HOST_KEYS = [
   "getMainWindow", "appShell", "locale", "agentBridge",
   // Native dialogs (./ipc/dialogs.js createDialogs), image write-back (./imageMetadata.js)
   // and the originals an overwrite keeps meanwhile (./heldOriginals.js)
-  "dialogs", "writeImageWithSourceMetadata", "encodeImageWithSourceMetadata", "heldOriginals",
+  "dialogs", "writeImageWithSourceMetadata", "encodeImageWithSourceMetadata", "readSourceParts", "heldOriginals",
   // What registered modules return for the ones registered after them
   "services",
 ];

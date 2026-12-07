@@ -18,9 +18,9 @@ import { depthMatrixForOutput } from "./depthProjection";
 const NO_PAD = { top: 0, right: 0, bottom: 0, left: 0 };
 const EDGES = ["top", "right", "bottom", "left"];
 
-// What is planned of a target that only a later step of the plan draws.
+// What is planned of a target that only a later step of the plan draws. The slices are no
+// target: an export, cut into panels (saveDocument).
 const LATER = {
-  slice: "slices are planned from R3",
   view: "the preview is planned from R4",
   layer: "a layer alone is planned from R4",
 };
@@ -207,11 +207,13 @@ function boardNodesOf(board, photo, layout) {
  * Plans the drawing of a document.
  * @param {object} doc  as normalizeDoc gives it, and validateDoc has nothing against
  * @param {object} layout  doc/layout.js's of it
- * @param {object} target  { kind: "export" }, or { kind: "thumbnail", maxEdge }: a
+ * @param {object} target  { kind: "export", native }, or { kind: "thumbnail", maxEdge }:
+ *   an export, at the photo's own size where `native` (the slices: D5 of R3, whatever
+ *   size the artboard is exported at, and whatever the layout was laid out at); a
  *   template's thumbnail (useFrameTool), at the photo's own size whatever the artboard's
  *   export scale says, drawn smaller where its long edge would be past `maxEdge` px, with
  *   nothing behind the subject (a thumbnail has no depth), as a JPEG of quality 82.
- *   "slice", "view" and "layer" are a later step's
+ *   "view" and "layer" are a later step's
  * @param {object} env
  *   sources: { [sid]: { w, h, downsampled } } the size of the picture each photo is drawn
  *     from, and whether it is smaller than the file (useEditorImage); a photo without one
@@ -262,7 +264,7 @@ export function planDocument(doc, layout, target, env = {}) {
   const s1 = picture?.w > 0 && picture?.h > 0 ? { w: picture.w, h: picture.h } : null;
   const frames = s1 && makeFrames(photo.geometry, { s1 });
   // Never larger than the photo's own size: the header, the artboard's row and the file go by this.
-  const { scale: saved, pxPerR } = exportOf(doc, layout, s1);
+  const { scale: saved, pxPerR } = exportOf(doc, layout, s1, { atOwn: !thumbnail && !!target.native });
   let shrink = env.shrink ?? 1;
   let lattice;
   if (thumbnail) {
@@ -429,9 +431,12 @@ const ownLattice = (doc, layout, s1) => latticeAt(doc, layout, s1, { pxPerR: s1 
  * larger than its own on the file, or the file larger on a side (R and whole pixels round
  * apart). In whole pixels too: a scale a hair over its own that draws the photo in the same
  * box is not larger. Else it is that many px. Where the pixels are not known, layout.js's, in
- * R (savedScaleOf, exportScaleOf).
+ * R (savedScaleOf, exportScaleOf). `atOwn`: the photo's own, whatever the export asks and
+ * the layout has: a layout that knows the photo's pixels has the scale it was laid out at
+ * (layout.js scaleOf), and the photo's own at that is the one ownLattice has.
  */
-function exportOf(doc, layout, s1) {
+function exportOf(doc, layout, s1, { atOwn = false } = {}) {
+  if (atOwn) return { scale: NATIVE, pxPerR: nativePxPerROf(doc, layout, s1) };
   const asked = doc.artboards[0].export?.scale ?? NATIVE;
   const byPx = asked.mode === "width" || asked.mode === "long-edge";
   const own = byPx ? ownLattice(doc, layout, s1) : null;

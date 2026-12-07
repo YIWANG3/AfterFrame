@@ -598,7 +598,7 @@ describe("a node's box", () => {
     const ofToday = docFromLegacy({ editorState: { canvas: { ...BASE_STATE.canvas, pad: { top: 0, right: 0, bottom: 0.3, left: 0 } } }, layers: [sticker] }, { normalizedCrop: null, s1, env });
     for (const doc of [ofAgent, ofToday]) {
       expect(doc.artboards[0].children[1]).toMatchObject({ id: "layer-0", height: 0 });
-      expect(validateDoc(doc, { transition: true, forWrite: true })).toEqual([]);
+      expect(validateDoc(doc, { forWrite: true })).toEqual([]);
       const { boxes } = resolveArtboard(doc, env);
       expect(boxes["layer-0"].quad.every(([x, y]) => Math.abs(x - 0.75) < 1e-9 && Math.abs(y - 1.1) < 1e-9)).toBe(true);
     }

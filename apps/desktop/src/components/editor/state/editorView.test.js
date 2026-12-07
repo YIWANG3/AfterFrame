@@ -7,7 +7,7 @@ import { editOf, panCrop, screenCrop, wheelZoom } from "./cropGestures";
 import { BASE_STATE } from "./editorStateModel";
 import {
   baseViewFor, clampViewPan, fitTransformFor, isWindowView, maxScaleFor, movesView, panViewBy, placeEdit, screenViewFor,
-  shownTransformFor, showsFrame, viewAfterStep, viewKind, zoomFor, zoomViewBy,
+  shownTransformFor, showsFrame, splitBoxOf, splitPhotoRectOf, viewAfterStep, viewKind, zoomFor, zoomViewBy,
 } from "./editorView";
 
 const NO_PAD = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -423,5 +423,59 @@ describe("zooming the view", () => {
     const { rect: box } = outputOf(state);
     const { scale } = zoomed(IDENTITY_VIEW_TRANSFORM, 1e-6, { rect: box });
     expect(scale).toBeCloseTo(zoom, 12);
+  });
+});
+
+describe("the split tool's box", () => {
+  // Where the artboard view fits the artboard: there and of the same size.
+  const fitted = (state) => {
+    const output = outputOf(state);
+    const fit = fitViewTransformToStage(output.rect, viewportSize, placement);
+    const { rect } = transformOutputView(output, fit);
+    return rect;
+  };
+
+  it.each([
+    ["the photo", BASE_STATE],
+    ["a crop", { ...BASE_STATE, crop: { cx: 0.4, cy: 0.5, w: 0.3, h: 0.8 } }],
+    ["margins", { ...BASE_STATE, canvas: { ...BASE_STATE.canvas, pad: { ...NO_PAD, top: 0.2, bottom: 0.2 } } }],
+  ])("is the whole artboard where the artboard view fits it: %s", (_what, state) => {
+    const rect = fitted(state);
+    const box = splitBoxOf({ w: rect.width * 7, h: rect.height * 7 }, viewportSize, placement);
+    for (const side of ["x", "y", "width", "height"]) expect(box[side]).toBeCloseTo(rect[side], 6);
+  });
+
+  it("is in the stage's 94%, about the placement's centre", () => {
+    const stage = getStageBounds(viewportSize);
+    for (const board of [{ w: 6000, h: 1000 }, { w: 1000, h: 6000 }, { w: 1, h: 1 }]) {
+      const box = splitBoxOf(board, viewportSize, placement);
+      expect(box.width / box.height).toBeCloseTo(board.w / board.h, 9);
+      expect(Math.max(box.width / (stage.width * 0.94), box.height / (stage.height * 0.94))).toBeCloseTo(1, 9);
+      expect(box.x + box.width / 2).toBeCloseTo(placement.centerX, 9);
+      expect(box.y + box.height / 2).toBeCloseTo(placement.centerY, 9);
+    }
+  });
+
+  it("is none without a size or a stage", () => {
+    expect(splitBoxOf(null, viewportSize, placement)).toBeNull();
+    expect(splitBoxOf({ w: 0, h: 10 }, viewportSize, placement)).toBeNull();
+    expect(splitBoxOf({ w: 10, h: 10 }, null, placement)).toBeNull();
+    expect(splitBoxOf({ w: 10, h: 10 }, viewportSize, null)).toBeNull();
+  });
+});
+
+describe("the photo on the split tool's stage (its placeholder's)", () => {
+  const box = { x: 100, y: 50, width: 800, height: 400 };
+
+  it("is where the layout puts it on the artboard, on the artboard's box", () => {
+    // A photo of 1.5 × 0.8 R in margins: an artboard of 2 × 1 R, drawn 800 × 400.
+    const layout = { size: { w: 2, h: 1 }, photo: { box: { x: 0.25, y: 0.1, w: 1.5, h: 0.8 } } };
+    expect(splitPhotoRectOf(layout, box)).toEqual({ x: 200, y: 90, width: 600, height: 320 });
+  });
+
+  it("is the whole box without a photo's in the layout, and none without a box", () => {
+    expect(splitPhotoRectOf({ size: { w: 1, h: 1 }, photo: null }, box)).toBe(box);
+    expect(splitPhotoRectOf(null, box)).toBe(box);
+    expect(splitPhotoRectOf({ size: { w: 1, h: 1 }, photo: { box: { x: 0, y: 0, w: 1, h: 1 } } }, null)).toBeNull();
   });
 });
