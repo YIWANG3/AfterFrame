@@ -41,8 +41,8 @@ const sameRegion = (a, b) => !!a && !!b && ["x", "y", "w", "h"].every((side) => 
  *   board: the artboard's whole pixels at the photo's own size ({ w, h },
  *     exportPixelsOf(…, { native: true })), which the panels are cut on; or null
  *   box: the artboard on screen ({ x, y, width, height }), or null
- *   history: command, applyDoc, commitCurrent (doc/editHistory.js), and live(): the
- *     live { doc, transition }
+ *   history: command, applyDoc, commitCurrent (doc/editHistory.js), live(): the live
+ *     { doc, transition }, and index(): the step it is on
  *   pointFromClient: (clientX, clientY) => the point on the stage
  */
 export function useSplitTool({ active, doc, layout, board, box, history, pointFromClient }) {
@@ -60,14 +60,12 @@ export function useSplitTool({ active, doc, layout, board, box, history, pointFr
   // The end of a drag does not get here once the editor is closed or another tool is
   // picked: the viewport's pointer is the crop tool's then. What was held is let go of,
   // or the next photo's region would be moved by the mouse with no button down; where it
-  // was moved to is a step, as at its release. Not once the document is another (the
-  // editor closed, an undo): there is nothing of the drag's to make one of.
+  // was moved to is a step (commitCutOff).
   useEffect(() => {
     if (active) return;
     const drag = pointerStateRef.current;
-    pointerStateRef.current = null;
-    setActiveInteraction(null);
-    if (drag?.moved && docEquals(history.live().doc, drag.at)) history.commitCurrent();
+    letGo();
+    commitCutOff(drag);
   }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A command on the live document, with its own layout.
@@ -98,7 +96,7 @@ export function useSplitTool({ active, doc, layout, board, box, history, pointFr
     pointerStateRef.current = {
       mode, handle, pointerId: event.pointerId, box, aspect: regionAspect,
       startPoint: pointFromClient(event.clientX, event.clientY),
-      startDoc: history.live().doc, at: history.live().doc, startRect: rectPx, startRegion: region, moved: false,
+      index: history.index(), startDoc: history.live().doc, at: history.live().doc, startRect: rectPx, startRegion: region, moved: false,
     };
     setActiveInteraction(mode);
     event.currentTarget.setPointerCapture?.(event.pointerId);
@@ -111,26 +109,31 @@ export function useSplitTool({ active, doc, layout, board, box, history, pointFr
     setActiveInteraction(null);
   }
 
-  // Whether the document is still the one the drag last showed (`drag.at`): an undo or a
-  // redo while it is held is another, and stands. Equal, not the same object: another
-  // rendition of the same shape makes the same document anew.
-  const stillOwn = (drag) => docEquals(history.live().doc, drag.at);
+  // Whether the history is where the drag left it: on the step it was pressed on, with
+  // the document it last showed (`drag.at`). An undo, a redo or a step of something else
+  // while it is held is another step, even one of the same document, and stands; another
+  // rendition of another shape is another document. Equal, not the same object: one of
+  // the same shape makes the same document anew.
+  const stillOwn = (drag) => history.index() === drag.index && docEquals(history.live().doc, drag.at);
+
+  // A drag cut off before its release: where it moved the region to is a step, as at its
+  // release, while the history is on the step it was pressed on (the document may be
+  // another rendition's by now, the region still the drag's). After an undo, a redo or a
+  // step of something else the document is that step's, which stands; once the history
+  // has ended it is on no step.
+  function commitCutOff(drag) {
+    if (drag?.moved && history.index() === drag.index) history.commitCurrent();
+  }
 
   function handlePointerMove(event) {
     const drag = pointerStateRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    // The artboard is elsewhere on the stage, or of another shape (another rendition of
-    // the photo came, the window was resized): the drag is over, the region as it is, and
-    // a step, as at its release. (After an undo while it was held the document is the
-    // step's, and none is made.)
-    if (!sameBox(drag.box, box)) {
+    // The artboard is elsewhere on the stage or of another shape (another rendition of
+    // the photo came, the window was resized), or the history is not where the drag left
+    // it (an undo or a redo while it is held): the drag is over, the region as it is.
+    if (!sameBox(drag.box, box) || !stillOwn(drag)) {
       letGo();
-      if (drag.moved) history.commitCurrent();
-      return;
-    }
-    // An undo or a redo while it is held: that stands, and the drag is over.
-    if (!stillOwn(drag)) {
-      letGo();
+      commitCutOff(drag);
       return;
     }
     const point = pointFromClient(event.clientX, event.clientY);
@@ -158,8 +161,12 @@ export function useSplitTool({ active, doc, layout, board, box, history, pointFr
     if (!drag || drag.pointerId !== event.pointerId) return;
     letGo();
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-    // An undo or a redo while it was held: that stands, and nothing of the drag's does.
-    if (!stillOwn(drag)) return;
+    // An undo or a redo while it was held, or another rendition of another shape: as a
+    // drag cut off.
+    if (!stillOwn(drag)) {
+      commitCutOff(drag);
+      return;
+    }
     // Nothing to make a step of: the region was pressed and not moved.
     const now = slicesOf(boardOf(history.live().doc));
     if (!drag.moved || now.auto) return;

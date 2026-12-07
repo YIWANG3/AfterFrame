@@ -708,7 +708,10 @@ export default function EditorOverlay({
   );
   const splitTool = useSplitTool({
     active: tool === "split", doc: edit.doc, layout: editLayout, board: splitBoard, box: splitBox,
-    history: { command: documentCommand, applyDoc: applyDocEdit, commitCurrent, live: () => editRef.current }, pointFromClient,
+    history: {
+      command: documentCommand, applyDoc: applyDocEdit, commitCurrent, live: () => editRef.current, index: () => historyIndexRef.current,
+    },
+    pointFromClient,
   });
   const splitToolRef = useRef(splitTool);
   splitToolRef.current = splitTool;

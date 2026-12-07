@@ -93,7 +93,9 @@ function openEditor(photo = PHOTO, viewport = VIEWPORT) {
   let now;
   const Editor = () => {
     const edits = useEditDocument(useEditorView());
-    const { edit, layout, editRef, editorStateRef, apply, mapHistory, baseSnapshotRef, setPhoto, command, applyDoc, commitCurrent } = edits;
+    const {
+      edit, layout, editRef, editorStateRef, apply, mapHistory, baseSnapshotRef, setPhoto, command, applyDoc, commitCurrent, historyIndexRef,
+    } = edits;
     const carried = useCarriedCrop({ previewSource: source, editorStateRef, apply, mapHistory });
     useLayoutEffect(() => {
       if (baseSnapshotRef.current) setPhoto(photoNow());
@@ -102,7 +104,8 @@ function openEditor(photo = PHOTO, viewport = VIEWPORT) {
     const board = layout?.size ? exportPixelsOf(edit.doc, layout, { w: source.width, h: source.height }, { native: true }) : null;
     const split = useSplitTool({
       active: tool === "split", doc: edit.doc, layout, board, box,
-      history: { command, applyDoc, commitCurrent, live: () => editRef.current }, pointFromClient: (x, y) => ({ x, y }),
+      history: { command, applyDoc, commitCurrent, live: () => editRef.current, index: () => historyIndexRef.current },
+      pointFromClient: (x, y) => ({ x, y }),
     });
     return { ...edits, split, carried, box };
   };
@@ -148,6 +151,8 @@ function openEditor(photo = PHOTO, viewport = VIEWPORT) {
       seed();
     },
     record: (patch) => run((e) => e.record({ ...e.editorStateRef.current, ...patch })),
+    // Written live, no step, as useCarriedCrop writes.
+    applyLive: (patch) => run((e) => e.apply({ ...e.editorStateRef.current, ...patch })),
     commitCurrent: () => run((e) => e.commitCurrent()),
     undo: () => run((e) => e.undo()),
     redo: () => run((e) => e.redo()),
@@ -390,6 +395,24 @@ describe("an undo or a redo while the region is held", () => {
     editor.releaseRegion();
     expect([editor.state.lut, editor.step, editor.steps, editor.slices.auto]).toEqual([LUT, 1, 2, true]);
   });
+
+  // Held where the step before has it: the document is that step's, the undo another step
+  // all the same.
+  it("an undo to the step whose region is held stands, back where the region was pressed too", () => {
+    editor.dragRegion(-40);
+    const before = editor.slices;
+    editor.dragRegion(30);
+    const after = editor.slices;
+    editor.pressRegion();
+    editor.moveRegion(-30);
+    expect(editor.slices.region).toEqual(before.region);
+    editor.undo();
+    editor.moveRegion(0);
+    editor.releaseRegion();
+    expect([editor.held, editor.step, editor.steps, editor.slices]).toEqual([null, 1, 3, before]);
+    editor.redo();
+    expect(editor.slices).toEqual(after);
+  });
 });
 
 describe("a drag of the region cut off before its end", () => {
@@ -419,6 +442,35 @@ describe("a drag of the region cut off before its end", () => {
     expect([editor.held, editor.steps, editor.step, editor.slices.auto, editor.region]).toEqual([null, 3, 2, false, region]);
     editor.undo();
     expect([editor.slices.auto, editor.state.lut]).toEqual([true, LUT]);
+  });
+
+  it("by another tool after another rendition of another shape, where it was moved to is a step all the same", () => {
+    editor.selectTool("split");
+    editor.record({ lut: LUT });
+    editor.pressRegion();
+    editor.moveRegion(-40);
+    editor.show({ width: 2601, height: 1000 });
+    const { region } = editor;
+    editor.selectTool("crop");
+    expect([editor.held, editor.steps, editor.step, editor.slices.auto, editor.region]).toEqual([null, 3, 2, false, region]);
+    editor.undo();
+    expect([editor.slices.auto, editor.state.lut]).toEqual([true, LUT]);
+    editor.redo();
+    expect([editor.slices.auto, editor.region]).toEqual([false, region]);
+  });
+
+  // The document is no longer the drag's, the artboard where it was: the drag is over at
+  // the next move, and is a step with what was written, not left out of every step.
+  it("by something else written live while it is held, a step at the next move", () => {
+    editor.selectTool("split");
+    editor.pressRegion();
+    editor.moveRegion(-40);
+    const { region } = editor;
+    editor.applyLive({ lut: LUT });
+    editor.moveRegion(-80);
+    expect([editor.held, editor.steps, editor.step, editor.region, editor.state.lut]).toEqual([null, 2, 1, region, LUT]);
+    editor.undo();
+    expect([editor.slices.auto, editor.state.lut]).toEqual([true, null]);
   });
 
   it("by closing the editor, nothing of it is a step of what is open next", () => {
@@ -460,6 +512,23 @@ describe("another rendition of the photo", () => {
     editor.moveRegion(-40);
     editor.show({ width: 2600, height: 1300 });
     editor.moveRegion(-60);
+    const { region } = editor;
+    expect([editor.held, editor.steps, editor.step, editor.slices.auto]).toEqual([null, 3, 2, false]);
+    editor.undo();
+    expect([editor.step, editor.slices.auto, editor.state.lut]).toEqual([1, true, LUT]);
+    editor.redo();
+    expect([editor.step, editor.slices.auto, editor.region]).toEqual([2, false, region]);
+  });
+
+  it.each([
+    ["far", { width: 2600, height: 1300 }],
+    ["by a few pixels", { width: 2604, height: 1001 }],
+  ])("of another shape (%s) while it is held, let go of with no move after it: where it was is a step all the same", (_what, shape) => {
+    editor.record({ lut: LUT });
+    editor.pressRegion();
+    editor.moveRegion(-40);
+    editor.show(shape);
+    editor.releaseRegion();
     const { region } = editor;
     expect([editor.held, editor.steps, editor.step, editor.slices.auto]).toEqual([null, 3, 2, false]);
     editor.undo();
