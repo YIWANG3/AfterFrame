@@ -425,10 +425,11 @@ const ownLattice = (doc, layout, s1) => latticeAt(doc, layout, s1, { pxPerR: s1 
  * rendition edited, or the picture saved from): { scale, pxPerR }. A width or a long edge in
  * px is the photo's own size, and drawn as that is, to the pixel, where it is not short of the
  * artboard's there (ownLattice), in whole pixels as the artboard's export sizes are held to it
- * (layers/exportSize); and where, a pixel or so short, it would still draw the photo larger
- * than its own pixels or the file larger on a side (R and whole pixels round apart). Else it
- * is that many px. Where the pixels are not known, layout.js's, in R (savedScaleOf,
- * exportScaleOf).
+ * (layers/exportSize); and where, a few pixels short, it would still put the photo in a box
+ * larger than its own on the file, or the file larger on a side (R and whole pixels round
+ * apart). In whole pixels too: a scale a hair over its own that draws the photo in the same
+ * box is not larger. Else it is that many px. Where the pixels are not known, layout.js's, in
+ * R (savedScaleOf, exportScaleOf).
  */
 function exportOf(doc, layout, s1) {
   const asked = doc.artboards[0].export?.scale ?? NATIVE;
@@ -440,7 +441,7 @@ function exportOf(doc, layout, s1) {
   if (asked.px >= (asked.mode === "width" ? w : Math.max(w, h))) return native;
   const sized = { scale: asked, pxPerR: exportPxPerR(asked, layout.size, null) };
   const drawn = latticeAt(doc, layout, s1, sized);
-  return drawn && (drawn.k > own.k * (1 + 1e-12) || drawn.size.w > w || drawn.size.h > h) ? native : sized;
+  return drawn && (drawn.photo.w > own.photo.w || drawn.photo.h > own.photo.h || drawn.size.w > w || drawn.size.h > h) ? native : sized;
 }
 
 /** The export's scale as it is saved (exportOf): the photo's own where a width or a long edge

@@ -11,7 +11,7 @@ import { isOffBoard } from "../doc/boardLayers";
 import { componentFromBuiltin } from "../doc/components";
 import { boardOf, featherOf, mapAttached, patchBoard, patchPhoto, photoOf, setBoardChildren } from "../doc/commands";
 import { applyTemplate } from "../doc/frameCommands";
-import { isNativeScale, resolveArtboard } from "../doc/layout";
+import { exportPxPerR, isNativeScale, resolveArtboard } from "../doc/layout";
 import { photoDoc } from "../doc/photoDoc";
 import { newReport, runEdit } from "../doc/testing/editOperations";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
@@ -481,11 +481,18 @@ describe("the plan's whole pixels", () => {
 
     // In whole pixels, as the export sizes' chips are held to it (exportLimitOf): at the limit
     // and past it, the photo's own file; short of it, that many px, but where R and whole
-    // pixels round apart and that would draw the photo larger than its own pixels, or the file
-    // larger on a side, which is the photo's own file too. R alone left a long edge at the
-    // limit not the photo's own (a cropped strip then not saved by the main process), and a
-    // pixel past it a pixel larger than the photo's own file (the review of 2026-12-06).
+    // pixels round apart and that would put the photo in a box larger than its own on the
+    // file, or the file larger on a side, which is the photo's own file too. R alone left a
+    // long edge at the limit not the photo's own (a cropped strip then not saved by the main
+    // process), and a pixel past it a pixel larger than the photo's own file; the scale held to
+    // its own made sizes a few pixels short of it the photo's own where they drew it in the
+    // same box at a hair over that scale (the reviews of 2026-12-06).
     it("is decided in whole pixels, against the limit the chips have", () => {
+      // What the size asked would draw, held to nothing.
+      const asAsked = ({ doc, layout }, s1) => {
+        const scale = boardOf(doc).export.scale;
+        return latticeOf(makeFrames(photoOf(doc).geometry, { s1 }), layout, { board: boardOf(doc), pxPerR: exportPxPerR(scale, layout.size, null), scale });
+      };
       for (const given of [
         { s1: { w: 6000, h: 4000 }, crop: PANO },
         { s1: { w: 6000, h: 4000 }, crop: PANO, q: 1 },
@@ -495,11 +502,13 @@ describe("the plan's whole pixels", () => {
         { s1: { w: 4032, h: 3024 }, crop: FRAC, pad: UNEVEN },
         { s1: { w: 6000, h: 4000 }, crop: PANO, q: 1, pad: u(0.05), tpl: "camera-screen" },
         { s1: { w: 1000, h: 667 }, crop: PANO, tpl: "camera-screen-stack-plain" },
+        { s1: { w: 3000, h: 2000 }, crop: FRAC, pad: u(0.05), aspect: "16:9" },
       ]) {
         const own = caseOf(given);
+        const ownPlace = imageOf(own.plan).place;
         const L = Math.max(own.plan.size.w, own.plan.size.h);
         expect(exportLimitOf(own.doc, own.layout, given.s1)).toBe(L);
-        for (const px of [L - 1, L, L + 1, 2048]) {
+        for (const px of [L - 4, L - 3, L - 2, L - 1, L, L + 1, 2048]) {
           const got = caseOf({ ...given, scale: LONG(px) });
           const at = `${JSON.stringify(given)} at ${px} (limit ${L})`;
           expect(exportPixelsOf(got.doc, got.layout, given.s1), at).toEqual(got.plan.size);
@@ -510,13 +519,26 @@ describe("the plan's whole pixels", () => {
           if (capped) {
             expect(got.plan.size, at).toEqual(own.plan.size);
             expect(imageOf(got.plan).k, at).toBe(imageOf(own.plan).k);
+            // Short of the limit, only where what was asked would be larger in whole pixels.
+            if (px < L) {
+              const asked = asAsked(got, given.s1);
+              const larger = asked.photo.w > ownPlace.w || asked.photo.h > ownPlace.h || asked.size.w > own.plan.size.w || asked.size.h > own.plan.size.h;
+              expect(larger, at).toBe(true);
+            }
           } else {
+            const place = imageOf(got.plan).place;
             expect(Math.max(got.plan.size.w, got.plan.size.h), at).toBe(px);
             expect(got.plan.size.w <= own.plan.size.w && got.plan.size.h <= own.plan.size.h, at).toBe(true);
-            expect(imageOf(got.plan).k, at).toBeLessThanOrEqual(imageOf(own.plan).k);
+            expect(place.w <= ownPlace.w && place.h <= ownPlace.h, at).toBe(true);
           }
         }
       }
+      // Two pixels short of it, that many px: its photo in the box of the photo's own file, at
+      // a scale a hair over its own (1.0000014), which is not larger.
+      const near = caseOf({ s1: { w: 3000, h: 2000 }, crop: FRAC, pad: u(0.05), aspect: "16:9", scale: LONG(3177) });
+      expect([near.plan.size, near.label, near.plan.exportScale]).toEqual([{ w: 3177, h: 1787 }, "3177 × 1787", LONG(3177)]);
+      expect(imageOf(near.plan).place).toMatchObject({ w: 2333, h: 1625 });
+      expect(caseOf({ s1: { w: 3000, h: 2000 }, crop: FRAC, pad: u(0.05), aspect: "16:9" }).plan.size).toEqual({ w: 3179, h: 1788 });
       // A pixel short of it, that many px where nothing is drawn larger (R alone had it 3840).
       expect(caseOf({ s1: { w: 6000, h: 4000 }, crop: PANO, q: 1, scale: LONG(3839) }).plan.size).toEqual({ w: 3839, h: 740 });
       // A crop and nothing else, at the limit: the photo's own, which the main process saves.
