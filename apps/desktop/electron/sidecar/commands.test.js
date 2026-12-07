@@ -39,3 +39,21 @@ test("the originals of the cards in view are asked about once each, at most 500,
   assert.equal(JSON.parse(asked[1][2]).length, 500);
   assert.equal(asked.length, 2);
 });
+
+test("the grid's refresh during an import asks for whole rows around the view only, then for the photos it has not seen", async () => {
+  const asked = [];
+  const commands = createSidecarCommands(async (argv) => { asked.push(argv); return []; });
+  await commands.browseImages({ status: "all", limit: 900, fullWindow: { start: 600, count: 240 } });
+  await commands.browseImages({ status: "all", limit: 2, ids: ["a", "b"] });
+  await commands.browseCollection("c1", { limit: 900, fullWindow: { start: 0, count: 180 } });
+  await commands.browseCollection("c1", { limit: 1, ids: ["a"] });
+  // Neither when not asked: every other browse is as it was.
+  await commands.browseImages({ status: "all", limit: 180 });
+  assert.deepEqual(asked, [
+    ["browse-images", "--status", "all", "--limit", "900", "--offset", "0", "--full-window", "600", "240"],
+    ["browse-images", "--status", "all", "--limit", "2", "--offset", "0", "--ids", JSON.stringify(["a", "b"])],
+    ["browse-collection", "--collection-id", "c1", "--limit", "900", "--offset", "0", "--full-window", "0", "180"],
+    ["browse-collection", "--collection-id", "c1", "--limit", "1", "--offset", "0", "--ids", JSON.stringify(["a"])],
+    ["browse-images", "--status", "all", "--limit", "180", "--offset", "0"],
+  ]);
+});

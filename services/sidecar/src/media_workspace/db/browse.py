@@ -111,6 +111,25 @@ _BROWSE_SHARED_JOINS = f"""\
             ON anno.asset_id = assets.asset_id"""
 
 
+# What a view's WHERE needs besides `registry` and `assets` (search and facets
+# read the annotation). The ids_only browse joins only this.
+_VIEW_JOINS = """\
+        LEFT JOIN asset_ai_annotations AS anno
+            ON anno.asset_id = assets.asset_id"""
+
+
+def _only_ids_clause(asset_ids: list[str] | None) -> tuple[str, list[object]]:
+    """"AND …" fragment narrowing a browse to these photos (None: no narrowing).
+    The view's own conditions still apply, so a photo that has left the view
+    since is not answered."""
+    if asset_ids is None:
+        return "", []
+    ids: list[object] = [str(asset_id) for asset_id in asset_ids]
+    if not ids:
+        return "AND 0", []
+    return f"AND assets.asset_id IN ({','.join('?' * len(ids))})", ids
+
+
 def _browse_order_clause(sort: str | None) -> str:
     # Stable ties matter when locating a version and then fetching its page.
     return _browse_sort_clause(sort) + ", assets.asset_id"
@@ -242,11 +261,20 @@ def list_image_assets(
     filters: dict | None = None,
     base: dict | None = None,
     similar_to: str | None = None,
+    asset_ids: list[str] | None = None,
+    ids_only: bool = False,
 ) -> list[sqlite3.Row]:
     """`similar_to`: the view "photos like this one" — that photo first, then
     the look-alike index's nearest (db/visual.py), in that order rather than
-    the sort; the status, search and filters still narrow it."""
+    the sort; the status, search and filters still narrow it. `asset_ids`:
+    only these photos of the view (_only_ids_clause). `ids_only`: rows of
+    asset_id alone, without the preview and version-stack joins, as
+    count_image_assets counts them: the same photos in the same order, for a
+    fifth of the cost (the grid's refresh during an import, cli.py)."""
     where, params = _view_where(status, search, filters, base)
+    only_clause, only_params = _only_ids_clause(asset_ids)
+    where += f" {only_clause}"
+    params.extend(only_params)
     order = _browse_order_clause(sort)
     if similar_to:
         from .visual import SIMILAR_VIEW_MAX, find_similar
@@ -258,14 +286,16 @@ def list_image_assets(
         params.extend(ranked)
     params.extend([limit, offset])
 
+    columns = "            assets.asset_id" if ids_only else _BROWSE_SELECT_COLUMNS
+    joins = _VIEW_JOINS if ids_only else _BROWSE_SHARED_JOINS
     return connection.execute(
         f"""
         SELECT
-{_BROWSE_SELECT_COLUMNS}
+{columns}
         FROM image_lookup_registry AS registry
         JOIN assets
             ON assets.asset_id = registry.image_asset_id
-{_BROWSE_SHARED_JOINS}
+{joins}
         WHERE {where}
         ORDER BY {order}
         LIMIT ? OFFSET ?
@@ -880,30 +910,36 @@ def browse_collection(
     filters: dict | None = None,
     sort: str | None = None,
     include_descendants: bool = False,
+    asset_ids: list[str] | None = None,
+    ids_only: bool = False,
 ) -> list[sqlite3.Row]:
     """A folder's photos, narrowed by the same search text and facet filters
     the library view takes, in the toolbar's sort order. No sort (or
     "added-desc") keeps the folder's own order: most recently added first.
-    `include_descendants` reads the folders under it too, each photo once."""
+    `include_descendants` reads the folders under it too, each photo once.
+    `asset_ids`: only these photos of the folder (_only_ids_clause);
+    `ids_only`: asset_id alone, as list_image_assets."""
     members_sql, members_params = members_join(scope_collection_ids(connection, collection_id, include_descendants))
     search_clause, search_params = _search_clause(search)
     facet_clause, facet_params = _facet_clauses(filters)
+    only_clause, only_params = _only_ids_clause(asset_ids)
     return connection.execute(
         f"""
         SELECT
-{_BROWSE_SELECT_COLUMNS}
+{"            assets.asset_id" if ids_only else _BROWSE_SELECT_COLUMNS}
         FROM assets
         {members_sql}
         JOIN image_lookup_registry AS registry
             ON registry.image_asset_id = assets.asset_id
-{_BROWSE_SHARED_JOINS}
+{_VIEW_JOINS if ids_only else _BROWSE_SHARED_JOINS}
         WHERE assets.asset_type IN ('image', 'video', 'raw')
           {search_clause}
           {facet_clause}
+          {only_clause}
         ORDER BY {_collection_order_clause(sort)}
         LIMIT ? OFFSET ?
         """,
-        [*members_params, *search_params, *facet_params, limit, offset],
+        [*members_params, *search_params, *facet_params, *only_params, limit, offset],
     ).fetchall()
 
 

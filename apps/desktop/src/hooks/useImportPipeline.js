@@ -8,7 +8,8 @@
 //   info, summary                  the open catalog; the mode is decided from the summary
 //   rawDirs, imageDirs, setRoots   the registered roots
 //   pokeJobs(seed), importRunning()  useJobs
-//   refreshAll(opts), refreshBrowse(), setSummary(summary)
+//   refreshAll(opts), setSummary(summary)
+//   refreshDuringImport()          the grid again, lighter (useWorkspace, loadBrowser live)
 // `lastFinishedJob` is a hook argument because an effect keys off it.
 
 import { describeSkippedExtensions, describeUnreadableFiles } from "../utils/skippedFiles";
@@ -257,7 +258,9 @@ export default function useImportPipeline(bridgeRef, lastFinishedJob) {
   // only when they say something came in since the last time: an import
   // spends long stretches bringing in nothing (files it already has, its
   // later phases), and the grid answer grows with how far the grid is
-  // scrolled (docs/review/2026-12-05-前后台资源争用梳理.md, B6).
+  // scrolled (docs/review/2026-12-05-前后台资源争用梳理.md, B6). So the grid
+  // asks for whole rows only around the cards on screen and for the photos it
+  // hasn't got, every photo's place by id alone (B10).
   const liveImportRefreshRef = useRef(false);
   const liveImportCountRef = useRef(null);
   const refreshDuringImport = useEffectEvent(async () => {
@@ -271,7 +274,7 @@ export default function useImportPipeline(bridgeRef, lastFinishedJob) {
       const count = summary?.browse_assets ?? null;
       if (count !== null && count === liveImportCountRef.current) return;
       liveImportCountRef.current = count;
-      await bridge.refreshBrowse();
+      await bridge.refreshDuringImport();
     } finally {
       liveImportRefreshRef.current = false;
     }
