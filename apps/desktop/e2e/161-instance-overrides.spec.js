@@ -12,12 +12,15 @@
 // template never brings back. The Frame panel around the template: the one that is on
 // marked, Clear only then, its sections in 8.6's order, no inspector for nothing selected,
 // and the "⋯" of a template or a logo of mine, and a camera logo's delete, always there.
+// Which panel a row of the template opens (U2's question 1): an element's leaves the Text
+// tool open, Restore and Detach on its inspector; the instance's opens Properties, the
+// template's panel; in Properties an element's inspector is under the template's header.
 
 const { test, expect } = require("@playwright/test");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { launchApp, closeApp, openEditorOn, openTool, closeEditor, expectSoundDocument, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, openTool, panelOf, closeEditor, expectSoundDocument, galleryCards } = require("./helpers/app");
 
 const LANDSCAPE = "0Y1A6707-9"; // Canon EOS R6m2 (frame text: "Canon EOS R6 Mark II"), 2400 × 1600
 
@@ -443,4 +446,32 @@ test("a logo of mine is renamed and deleted from its ⋯; a camera logo's delete
   await confirmDelete();
   await expect.poll(async () => (await logosOfMine()).some((logo) => logo.id === camera.id)).toBe(false);
   await expect(remove).toHaveCount(0);
+});
+
+test("a row of the template picked: an element's leaves Text open with Restore and Detach, the instance's opens Properties, an element's there is under the template's header", async () => {
+  await withTemplate();
+  const picked = async (id) => {
+    await rowOf(id).click();
+    await expect(rowOf(id)).toHaveAttribute("aria-selected", "true");
+  };
+  expect(await openTool(window(), "text")).toEqual({ tool: "text", panel: "text" });
+  await picked("frame/model");
+  const inText = window().locator('[data-editor-panel="text"] [data-layer-inspector="frame/model"]');
+  await expect(inText).toBeVisible();
+  await expect(inText.getByTestId("instance-restore")).toHaveCount(1);
+  await expect(inText.getByTestId("instance-detach")).toHaveCount(1);
+  await window().waitForTimeout(300);
+  expect((await state()).tool).toBe("text");
+
+  const instance = await instanceRow().getAttribute("data-layer-id");
+  await picked(instance);
+  await expect.poll(async () => (await state()).tool).toBe("inspect");
+  await expect.poll(() => panelOf(window())).toBe("instance");
+
+  await picked("frame/model");
+  await expect.poll(() => panelOf(window())).toBe("layer");
+  expect((await state()).tool).toBe("inspect");
+  const inProperties = window().locator('[data-editor-panel="layer"]');
+  await expect(inProperties.getByTestId("instance-header")).toBeVisible();
+  await expect(inProperties.locator('[data-layer-inspector="frame/model"]')).toBeVisible();
 });

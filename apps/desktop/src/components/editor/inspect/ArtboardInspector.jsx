@@ -20,6 +20,9 @@ import { useRememberTextStyle } from "../text/textStyleMemory";
 export default function ArtboardInspector({
   layers = [],
   selectedIds = new Set(),
+  // A layer by its id as the inspector shows it, read of the document, hidden too
+  // (inspect/inspected.js); null for what is no layer. By default one of `layers`.
+  layerOf = (id) => layers.find((l) => l.id === id) ?? null,
   // What is changed of the layers, by id, in the numbers they are given in: a step with
   // what follows of the same signature.
   onPatchCoalesced,
@@ -105,7 +108,8 @@ export default function ArtboardInspector({
   onCanvasMockup,
 }) {
   const { t } = useTranslation("editor");
-  const selected = layers.filter((l) => selectedIds.has(l.id));
+  // The one layer selected, if one is: a hidden one too, which the inspector edits hidden.
+  const selected = [...selectedIds].map(layerOf).filter(Boolean);
   const current = selected.length === 1 ? selected[0] : null;
   const inspected = isTextLayer(current) || isStickerLayer(current) || isOverlayLayer(current) ? current : null;
   useRememberTextStyle(current, isAttached, styleBasis);

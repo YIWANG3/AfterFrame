@@ -11,7 +11,10 @@ import BeforeAfterCompare from "./editor/BeforeAfterCompare";
 import TextPanel from "./editor/TextPanel";
 import ArtboardInspector from "./editor/inspect/ArtboardInspector";
 import InspectPanel from "./editor/inspect/InspectPanel";
+import { inspectedOf } from "./editor/inspect/inspected";
 import { panelOf } from "./editor/inspect/panelOf";
+import { usePanelFollow } from "./editor/inspect/usePanelFollow";
+import { writeHiddenNode } from "./editor/doc/hiddenLayers";
 import TextCanvas from "./editor/TextCanvas";
 import { useFrameTool } from "./editor/state/useFrameTool";
 import { useFramePlacement } from "./editor/state/useFramePlacement";
@@ -627,8 +630,34 @@ export default function EditorOverlay({
   );
   const patchLayersLive = patching(applyLayers);
   const commitPatch = patching(commitLayers);
-  const coalescePatch = patching(commitLayersCoalesced);
+  // The inspector's writes, a step with what follows of the same signature. Of a layer the
+  // user hid, which today's tools do not read, as it would be written shown, and hidden
+  // still (doc/hiddenLayers.js; 8.11): what is no node by then is left alone.
+  const coalescePatch = (patches, signature) => {
+    const ids = Object.keys(patches);
+    if (ids.every((id) => layersRef.current.some((layer) => layer.id === id))) {
+      commitLayersCoalesced((now, head) => patchLayers(now, patches, displayBasisRef.current, head), signature);
+      return;
+    }
+    const { transition } = editRef.current;
+    commandCoalesced(signature, (doc, head) => ids.reduce((out, id) => (
+      inspectedOf(out, id, transition) ? writeHiddenNode(out, id, patches[id], { view: displayBasisRef.current, head, transition }) : out
+    ), doc));
+  };
   const addShownLayers = (shown) => commitLayers((now) => addLayers(now, shown, displayBasisRef.current));
+
+  // The layer the inspector is of, by its id: read of the document, hidden or not
+  // (inspect/inspected.js), in the numbers the panels show. Null for what is no layer.
+  const shownLayerOf = useMemo(() => {
+    const read = new Map();
+    return (id) => {
+      if (!read.has(id)) {
+        const layer = inspectedOf(edit.doc, id, edit.transition);
+        read.set(id, layer && layersToDisplay([layer], transformedPreview, normalizedCrop, layoutPad)[0]);
+      }
+      return read.get(id);
+    };
+  }, [edit, transformedPreview, normalizedCrop, layoutPad]);
 
   const baseView = baseViewFor(view, outputView);
 
@@ -1188,6 +1217,23 @@ export default function EditorOverlay({
     if (next !== "inspect") setDepthMapVisible(false);
   };
 
+  // What the user picks in the layers panel, which the right card follows: Properties where
+  // the tool open can't edit it (inspect/usePanelFollow.js, U2's question 1). What a panel
+  // still has waiting is a step before (review N35). Not another tool picked on the rail:
+  // the frame's changes still waiting land, as they do between Frame and Properties (丙 10);
+  // the pointer's outline goes (N42). A control of the right card the keyboard was on goes
+  // with its panel, and the focus on to Properties' button; one in the tree stays.
+  const pickLayers = usePanelFollow({
+    doc: edit.doc, selectedIds, setSelectedIds, tool, flush: flushLayerCommit,
+    switchTool: (next) => {
+      const focused = document.activeElement;
+      if (panelRef.current?.contains(focused) && !focused.hasAttribute(POINTER_FOCUS_ATTR)) focusToolRef.current = next;
+      setTool(next);
+      setHoverId(null);
+      if (next !== "inspect") setDepthMapVisible(false);
+    },
+  });
+
   // The Text tool's row to the scene depth: the photo selected, and Properties, its panel.
   function openDepthFrom(button) {
     setSelectedIds(new Set([photoOf(editRef.current.doc).id]));
@@ -1399,6 +1445,7 @@ export default function EditorOverlay({
   const artboardProps = {
     layers: displayLayers,
     selectedIds,
+    layerOf: shownLayerOf,
     onPatchCoalesced: coalescePatch,
     isAttached: (id) => attachedIds.has(id),
     hasSceneDepth: !!depthField,
@@ -1477,8 +1524,9 @@ export default function EditorOverlay({
     onCanvasMockup: changeMockup,
     mockupMissing: frameTool.mockupMissing,
   };
-  // The layer of Properties' layer panel: the one selected, in the numbers the panel shows.
-  const inspectedLayer = panel === "layer" ? displayLayers.find((layer) => selectedIds.has(layer.id)) ?? null : null;
+  // The layer of Properties' layer panel: the one selected, hidden or not, in the numbers the
+  // panel shows.
+  const inspectedLayer = panel === "layer" ? [...selectedIds].map(shownLayerOf).find(Boolean) ?? null : null;
 
   return (
     <LayerScope layer={editorLayer}>
@@ -1752,6 +1800,7 @@ export default function EditorOverlay({
           layout={editLayout}
           selectedIds={selectedIds}
           onSelectionChange={setSelectedIds}
+          onPick={pickLayers}
           t={t}
           depth={!!depthField}
           size={exportSize}
@@ -1863,6 +1912,7 @@ export default function EditorOverlay({
                 <TextPanel
                   layers={displayLayers}
                   selectedIds={selectedIds}
+                  layerOf={shownLayerOf}
                   onPatch={commitPatch}
                   onPatchCoalesced={coalescePatch}
                   onAddText={addText}

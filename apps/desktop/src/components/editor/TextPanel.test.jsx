@@ -5,13 +5,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../testing/hookHost";
 import { photoOf } from "./doc/commands";
 import { createEditHistory } from "./doc/editHistory";
-import { deleteNodes } from "./doc/layerCommands";
+import { deleteNodes, setShown } from "./doc/layerCommands";
 import { layersFromDisplay, layersToDisplay } from "./imageMath";
 import { addLayers, patchLayers } from "./layerEdits";
 import { BASE_STATE } from "./state/editorStateModel";
 import { createDefaultLayer, createStickerLayer, PRESETS } from "./textState";
 import { layerSources } from "../../../features/index.js";
 import HandwritingModal from "./handwriting/HandwritingModal";
+import { inspectedOf } from "./inspect/inspected";
 import ArtboardInspector from "./inspect/ArtboardInspector";
 import { AlignBar, Section } from "./text/controls";
 import DepthPositionSection from "./text/DepthPositionSection";
@@ -337,7 +338,24 @@ describe("the text the inspector is of", () => {
   });
 
   it("is none for a row that is no layer here", () => {
-    for (const id of ["photo", "artboard", "frame", "hidden"]) expect(inspected([id])).toBeNull();
+    for (const id of ["photo", "artboard", "frame", "nothing"]) expect(inspected([id])).toBeNull();
+  });
+
+  // The editor gives it the layer of an id as the document has it (inspectedOf), hidden
+  // or not: a text the user hid is still one to edit, in the numbers the panel shows.
+  it("is a hidden text, read of the document, with nothing else standing in for it", () => {
+    const shown = view.toDisplay(edits.layers).find((l) => l.id === "a");
+    edits.command((doc) => setShown(doc, ["a"], false));
+    expect(edits.layers.map((l) => l.id)).not.toContain("a");
+    const layerOf = (id) => {
+      const it = inspectedOf(edits.live.doc, id, edits.live.transition);
+      return it && view.toDisplay([it])[0];
+    };
+    const of = (selected) => panel(selected, { ...panelWrites(), layerOf })(LayerInspector).layer;
+    expect(of(["a"])).toEqual(layerOf("a"));
+    expect(of(["a"])).toEqual(shown);
+    expect(of(["a", "b"])).toBeNull();
+    expect(of(["a", "photo"])?.id).toBe("a");
   });
 });
 

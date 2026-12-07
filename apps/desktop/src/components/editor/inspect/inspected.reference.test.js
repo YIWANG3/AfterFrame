@@ -8,15 +8,20 @@
 // Where the panels come to read a layer of the document instead (U2's C7, review F13),
 // they are held to it field by field, and so is R4 when the display conversion goes
 // (docs/edit-document.md, section 11). It is not written again to make a test pass.
+//
+// inspectedOf (inspected.js) is what the inspector reads: of each layer the reference's
+// numbers, and of one the user hid the same, as it would be shown.
 
 import { describe, expect, it } from "vitest";
 import { d4Dims, d4FromLegacy } from "../../../../shared/editGeometry.mjs";
 import { componentFromBuiltin } from "../doc/components";
 import { createEditHistory } from "../doc/editHistory";
+import { setShown } from "../doc/layerCommands";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
 import { getNormalizedCrop, layersToDisplay } from "../imageMath";
 import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createStickerLayer } from "../textState";
+import { inspectedOf } from "./inspected";
 import REFERENCE from "./inspected.reference.json";
 
 const S1 = { w: 6000, h: 4000 };
@@ -65,15 +70,21 @@ const CORPUS = {
   },
 };
 
-/** Today's numbers of every layer of an edit, by id: the v1 layers in the basis the
- *  panels show (the cropped photo with its margins), as EditorOverlay derives them. */
-function shownToday(history) {
+// v1 layers in the basis the panels show (the cropped photo with its margins), as
+// EditorOverlay derives them, by id.
+function shownIn(history, doc, layers) {
   const state = history.state;
   const { w, h } = d4Dims(d4FromLegacy(state), S1.w, S1.h);
-  const { pad } = history.layoutOf(history.live.doc);
-  const shown = layersToDisplay(history.layers, { width: w, height: h }, getNormalizedCrop(state), pad);
+  const { pad } = history.layoutOf(doc);
+  const shown = layersToDisplay(layers, { width: w, height: h }, getNormalizedCrop(state), pad);
   return Object.fromEntries(shown.map((layer) => [layer.id, JSON.parse(JSON.stringify(layer))]));
 }
+
+/** Today's numbers of every layer of an edit, by id. */
+const shownToday = (history) => shownIn(history, history.live.doc, history.layers);
+
+/** What the inspector shows of these layers of `doc`, by id: each read by inspectedOf. */
+const inspected = (history, doc, ids) => shownIn(history, doc, ids.map((id) => inspectedOf(doc, id, history.live.transition)));
 
 // Every way two layers' fields differ, as "path: actual, not expected". A number is the
 // same to nine digits: what one machine's last bit is is not the point.
@@ -96,5 +107,29 @@ describe("what the panels show of a layer, as the display conversion gives it to
 
   it.each(Object.keys(CORPUS))("%s: every field of every layer is the reference's", (name) => {
     expect(differences(shownToday(CORPUS[name]()), REFERENCE[name])).toEqual([]);
+  });
+});
+
+describe("what the inspector shows of a layer, read of the document (inspectedOf)", () => {
+  it.each(Object.keys(CORPUS))("%s: every field of every layer is the reference's", (name) => {
+    const history = CORPUS[name]();
+    expect(differences(inspected(history, history.live.doc, Object.keys(REFERENCE[name])), REFERENCE[name])).toEqual([]);
+  });
+
+  it.each(Object.keys(CORPUS))("%s: of each layer hidden, which today's tools do not read, is the reference's still", (name) => {
+    const history = CORPUS[name]();
+    for (const id of Object.keys(REFERENCE[name])) {
+      const hidden = setShown(history.live.doc, [id], false);
+      expect(history.live.transition.layers(hidden).some((layer) => layer.id === id), id).toBe(false);
+      expect(differences(inspected(history, hidden, [id]), { [id]: REFERENCE[name][id] }), id).toEqual([]);
+    }
+  });
+
+  it("is none of the photo, the artboard, the template's instance or what names nothing", () => {
+    const history = CORPUS["bar-id"]();
+    const { doc, transition } = history.live;
+    const board = doc.artboards[0];
+    const instance = board.children.find(({ type }) => type === "instance").id;
+    for (const id of [board.driver, board.id, instance, "nothing", "frame/nothing"]) expect(inspectedOf(doc, id, transition), id).toBeNull();
   });
 });

@@ -13,6 +13,9 @@
 // the card one size whichever it is; a template put on there lands though Frame is picked
 // meanwhile; the photo's panel opens Crop and has the scene depth, and where a text on the
 // photo is in that depth is in the text's own inspector; the Text tool has a row to it.
+// A row picked in the layers panel leaves the tool open where it can edit what is picked,
+// and opens Properties where it can't (U2's question 1); what else selects is not
+// followed. A text hidden is inspected and edited all the same, and stays hidden.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -51,6 +54,8 @@ const focusedTool = () => window().evaluate(() => document.activeElement?.getAtt
 const depthSection = () => window().locator('[data-editor-section="Scene Depth"]');
 const depthPosition = () => window().getByTestId("depth-position");
 const signpost = () => window().getByTestId("text-depth-signpost");
+const focusedRow = () => window().evaluate(() => document.activeElement?.getAttribute("data-layer-id") ?? null);
+const wrapperOf = (id) => window().locator(`[data-editor-layer-wrapper="${id}"]`);
 const boardOf = (doc) => doc.artboards[0];
 const photoNode = (doc) => boardOf(doc).children.find(({ id }) => id === "photo");
 const SMALLER = "This edit is saved smaller than the photo, and overwriting it would make the photo smaller. Use Save As instead.";
@@ -525,4 +530,122 @@ test("a text on the photo is set in its depth in its own inspector, one step a d
   // Another tool closes it.
   await openTool(window(), "text");
   await expect(window().locator("[data-depth-map]")).toHaveCount(0);
+});
+
+// U2's question 1, a cell of each kind of the table (迁移期): a row clicked, or reached by the
+// arrows in the tree, as the user picks it. The rows are drawn selected before the panel is
+// looked at.
+test("a row picked leaves the tool where it can edit it and opens Properties where it can't; the backdoor and a Delete's next row are not picks", async () => {
+  test.setTimeout(90_000);
+  await open();
+  await step(() => call("setTestLayers", [textLayer("words")]));
+  const pick = async (id) => {
+    await rowOf(id).click();
+    await expect(rowOf(id)).toHaveAttribute("aria-selected", "true");
+    return rendered();
+  };
+  const toolAfter = async (id) => (await pick(id)).tool;
+
+  // Crop keeps its Done to itself: a text's row leaves it open.
+  await openTool(window(), "crop");
+  expect(await toolAfter("words")).toBe("crop");
+  expect(await panelOf(window())).toBe("crop");
+
+  // Text, the photo's row: Properties, the photo's panel; the artboard's, the artboard's.
+  await openTool(window(), "text");
+  await pick("photo");
+  await expect.poll(async () => (await state()).tool).toBe("inspect");
+  await expect.poll(() => panelOf(window())).toBe("image");
+  await openTool(window(), "text");
+  await pick("artboard");
+  await expect.poll(async () => (await state()).tool).toBe("inspect");
+  await expect.poll(() => panelOf(window())).toBe("artboard");
+
+  // Frame edits the artboard, and the photo's corners and shadow are in it.
+  await openTool(window(), "frame");
+  expect(await toolAfter("artboard")).toBe("frame");
+  expect(await toolAfter("photo")).toBe("frame");
+  await window().waitForTimeout(300);
+  expect((await state()).tool).toBe("frame");
+
+  // LUT is of the photo: its row leaves it open. From there ↑ in the tree to the
+  // artboard's: Properties, and the keys still on the row.
+  if (!lacks("lut")) {
+    await openTool(window(), "lut");
+    expect(await toolAfter("photo")).toBe("lut");
+    await expect(rowOf("photo")).toHaveAttribute("tabindex", "0");
+    await window().getByTestId("layers-panel-collapse").focus();
+    await window().keyboard.press("Tab");
+    expect(await focusedRow()).toBe("photo");
+    await window().keyboard.press("ArrowUp");
+    await expect(rowOf("artboard")).toHaveAttribute("aria-selected", "true");
+    await expect.poll(async () => (await state()).tool).toBe("inspect");
+    await expect.poll(() => panelOf(window())).toBe("artboard");
+    expect(await focusedRow()).toBe("artboard");
+  }
+
+  // Not followed: the backdoor's selection, which by the table would open Properties.
+  await openTool(window(), "text");
+  await call("selectLayers", ["photo"]);
+  await expect(rowOf("photo")).toHaveAttribute("aria-selected", "true");
+  await window().waitForTimeout(300);
+  expect((await state()).tool).toBe("text");
+
+  // Nor the photo's row selected after the keys delete its only text there.
+  await call("selectLayers", ["words"]);
+  await expect(rowOf("words")).toHaveAttribute("tabindex", "0");
+  await window().getByTestId("layers-panel-collapse").focus();
+  await window().keyboard.press("Tab");
+  expect(await focusedRow()).toBe("words");
+  const s = await step(() => window().keyboard.press("Delete"));
+  expect(s.attachedLayers).toEqual([]);
+  await expect(rowOf("photo")).toHaveAttribute("aria-selected", "true");
+  await expect.poll(focusedRow).toBe("photo");
+  await window().waitForTimeout(300);
+  expect((await state()).tool).toBe("text");
+});
+
+// 8.11: a hidden layer selected has its inspector, and what is changed there is a step of
+// it, hidden still.
+test("a text hidden and its row clicked: its inspector; a size typed is one step, not drawn or saved; shown, at that size", async () => {
+  test.setTimeout(90_000);
+  await open();
+  await step(() => call("setTestLayers", [textLayer("words")]));
+  await openTool(window(), "text");
+  const stored = (await rendered()).layers.find(({ id }) => id === "words").fontSize;
+  await rowOf("words").click();
+  await expect(rowOf("words")).toHaveAttribute("aria-selected", "true");
+  await step(() => window().keyboard.press("ControlOrMeta+Shift+KeyH"));
+  expect(photoNode(await call("getDocument")).children.find(({ id }) => id === "words").visible).toBe(false);
+  await expect(wrapperOf("words")).toHaveCount(0);
+  const pixels = async (name) => sharp(fs.readFileSync(await saveTo(name))).raw().toBuffer();
+  const unwritten = await pixels("hidden.jpg");
+
+  await call("selectLayers", []);
+  await expect(rowOf("words")).toHaveAttribute("aria-selected", "false");
+  await rowOf("words").click();
+  await expect(rowOf("words")).toHaveAttribute("aria-selected", "true");
+  const inspector = window().locator('[data-editor-panel] [data-layer-inspector="words"]');
+  await expect(inspector).toBeVisible();
+  expect((await state()).tool).toBe("text");
+  const size = inspector.locator('[data-editor-section="Font"] input[type="number"]').first();
+  const shown = Number(await size.inputValue());
+  const larger = Math.round(shown * 1.5);
+  const { historyIndex } = await step(async () => {
+    await size.fill(String(larger));
+    await size.press("Enter");
+  });
+  await window().waitForTimeout(400);
+  expect((await rendered()).historyIndex, "one step").toBe(historyIndex);
+  await expect(size).toHaveValue(String(larger));
+  expect(photoNode(await call("getDocument")).children.find(({ id }) => id === "words").visible).toBe(false);
+  await expect(wrapperOf("words")).toHaveCount(0);
+  expect((await pixels("hidden-larger.jpg")).equals(unwritten), "the hidden text not saved").toBe(true);
+
+  // Shown by its eye: at the size typed, and in the file.
+  await step(() => rowOf("words").getByTestId("layer-visibility").click());
+  await expect(wrapperOf("words")).toHaveCount(1);
+  await expect(size).toHaveValue(String(larger));
+  expect((await rendered()).layers.find(({ id }) => id === "words").fontSize).toBeGreaterThan(stored);
+  expect((await pixels("shown.jpg")).equals(unwritten), "the text shown is saved").toBe(false);
 });

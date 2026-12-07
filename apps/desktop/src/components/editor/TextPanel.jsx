@@ -39,6 +39,9 @@ export function depthStateKey({ hasSceneDepth = false, depthGenerating = false, 
 export default function TextPanel({
   layers = [],
   selectedIds = new Set(),
+  // A layer by its id as the inspector shows it, read of the document, hidden too
+  // (inspect/inspected.js); null for what is no layer. By default one of `layers`.
+  layerOf = (id) => layers.find((l) => l.id === id) ?? null,
   // What is changed of the layers, by id, in the numbers they are given in: onPatch
   // makes a step of it, onPatchCoalesced one with what follows of the same signature.
   onPatch,
@@ -76,15 +79,17 @@ export default function TextPanel({
   // What the Text tool adds to is what is on the photo. Its top text is what the
   // inspector shows when nothing is selected.
   const ownLayers = layers.filter((l) => isAttached(l.id));
-  const selected = layers.filter((l) => selectedIds.has(l.id));
-  const selectedText = selected.filter(isTextLayer);
+  const selectedText = layers.filter((l) => selectedIds.has(l.id) && isTextLayer(l));
+  // The one layer selected, if one is: a hidden one too, which the inspector edits hidden.
+  const selected = [...selectedIds].map(layerOf).filter(Boolean);
   const current = selected.length === 1 ? selected[0] : null;
   const currentIsText = isTextLayer(current);
   const currentIsSticker = isStickerLayer(current);
   const currentIsOverlay = isOverlayLayer(current);
   // Something selected that is no layer of this list (the photo, the artboard, the
-  // frame's instance, a hidden layer, all rows of the layers panel): no other text stands
-  // in for it, which typing here would change instead.
+  // frame's instance, a hidden layer with another, all rows of the layers panel): no other
+  // text stands in for it, which typing here would change instead. One hidden layer alone
+  // is `current`, inspected itself.
   const foreign = [...selectedIds].some((id) => !layers.some((l) => l.id === id));
   // Inspector always shows text controls when applicable. If no text is selected
   // and no sticker is selected, fall back to the topmost text layer so the panel

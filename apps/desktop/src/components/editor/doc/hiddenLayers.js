@@ -42,26 +42,33 @@ function revealing(doc, id) {
   return { shown, hide };
 }
 
-// The history's current step with node `id` shown too, and the v1 layer it reads as there:
-// { doc, layers }. A field back to its number shown there is again the head's own number
-// (patchLayers' head), and the node again the head's (transition.writeLayers' head), as of
-// a layer that is shown. The same head is asked again and again while a run of edits goes on.
-const heads = new WeakMap(); // head → Map(id → { doc, layers }), of one transition
-function headOf(head, id, transition) {
-  if (!head) return { doc: null, layers: null };
-  let byId = heads.get(head);
+// Node `id` of `doc` shown, the v1 layer it reads as there and what hides it again:
+// { doc, layer, hide }, the layer null where the tools read none of it (a logo with no
+// picture). Null as revealing says. The same object for as long as `doc` is: the inspector
+// reads it on every render (inspect/inspected.js), a run of edits asks the head for it again
+// and again, and a write starts from what was read.
+const revealed = new WeakMap(); // doc → Map(id → it), of one transition
+function revealedOf(doc, id, transition) {
+  let byId = revealed.get(doc);
   if (!byId || byId.transition !== transition) {
     byId = Object.assign(new Map(), { transition });
-    heads.set(head, byId);
+    revealed.set(doc, byId);
   }
   if (!byId.has(id)) {
-    const revealed = revealing(head, id);
-    const shown = revealed?.shown ?? head;
-    const layer = revealed && transition.layers(shown).find((item) => item.id === id);
-    byId.set(id, { doc: shown, layers: layer ? [layer] : null });
+    const it = revealing(doc, id);
+    const layer = it && transition.layers(it.shown).find((item) => item.id === id);
+    byId.set(id, it && { doc: it.shown, layer: layer ?? null, hide: it.hide });
   }
   return byId.get(id);
 }
+
+/**
+ * The v1 layer of node `id`, shown or hidden: as today's tools read it, and of a hidden one
+ * as they would were it shown, which is what writeHiddenNode writes it from. Null for what
+ * is no such node (the photo, the artboard, the instance, an element deleted) and for one
+ * the tools read nothing of.
+ */
+export const nodeLayerOf = (doc, id, transition) => revealedOf(doc, id, transition)?.layer ?? null;
 
 /**
  * Writes what a tool changes of one node, hidden or not, as it writes a layer that is shown.
@@ -75,14 +82,16 @@ function headOf(head, id, transition) {
  * @returns {object} the next document; the same one where nothing of it is changed
  */
 export function writeHiddenNode(doc, id, patch, { view, head = null, transition }) {
-  const revealed = revealing(doc, id);
-  if (!revealed) throw new RangeError(`Nothing to write of: ${id}`);
-  const { shown, hide } = revealed;
-  const layers = transition.layers(shown);
-  if (!layers.some((layer) => layer.id === id)) throw new RangeError(`No layer of: ${id}`);
-  const own = headOf(head, id, transition);
-  const patched = patchLayers(layers, { [id]: patch }, view, own.layers);
+  const it = revealedOf(doc, id, transition);
+  if (!it) throw new RangeError(`Nothing to write of: ${id}`);
+  if (!it.layer) throw new RangeError(`No layer of: ${id}`);
+  const layers = transition.layers(it.doc);
+  // A field back to its number shown at the history's current step is again the head's own
+  // number (patchLayers' head), and the node again the head's (transition.writeLayers' head),
+  // as of a layer that is shown.
+  const own = head && revealedOf(head, id, transition);
+  const patched = patchLayers(layers, { [id]: patch }, view, own?.layer ? [own.layer] : null);
   if (patched === layers) return doc;
-  const out = transition.writeLayers(shown, patched, own.doc);
-  return out === shown ? doc : hide(out);
+  const out = transition.writeLayers(it.doc, patched, own ? own.doc : head);
+  return out === it.doc ? doc : it.hide(out);
 }

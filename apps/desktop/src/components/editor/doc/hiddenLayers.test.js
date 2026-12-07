@@ -11,7 +11,7 @@ import { createBlobStore } from "./blobStore";
 import { photoOf, setNodeFields } from "./commands";
 import { componentFromBuiltin } from "./components";
 import { addPlaced, applyTemplate, frameOf, patchOverride, placedOf, setHidden } from "./frameCommands";
-import { writeHiddenNode } from "./hiddenLayers";
+import { nodeLayerOf, writeHiddenNode } from "./hiddenLayers";
 import { docFromLegacy } from "./legacy";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
 import { createTransition } from "./transition";
@@ -124,6 +124,31 @@ describe("writeHiddenNode", () => {
     const deleted = deepFreeze(setHidden(doc, "lens", true));
     for (const [from, id] of [[doc, "nothing"], [doc, "frame/never"], [deleted, "frame/lens"], [doc, "frame"]]) {
       expect(() => writeHiddenNode(from, id, { fontSize: 80 }, { view: VIEW, transition: T })).toThrow(RangeError);
+    }
+  });
+});
+
+describe("nodeLayerOf", () => {
+  it.each(EACH)("%s: is the layer the tools read of it shown, the same one again, and what a write starts from", (_kind, of) => {
+    const { T, doc } = open();
+    const layer = nodeLayerOf(doc, of.id, T);
+    expect(layer).toEqual(T.layers(of.show(doc)).find(({ id }) => id === of.id));
+    expect(nodeLayerOf(doc, of.id, T)).toBe(layer);
+    // Written back as it is read: nothing changed.
+    expect(writeHiddenNode(doc, of.id, { fontSize: shownOf(layer).fontSize }, { view: VIEW, transition: T })).toBe(doc);
+  });
+
+  it("is the very layer the tools read of one that is shown", () => {
+    const { T, doc } = open();
+    const shown = deepFreeze(setNodeFields(doc, "t", { visible: true }));
+    expect(nodeLayerOf(shown, "t", T)).toBe(T.layers(shown).find(({ id }) => id === "t"));
+  });
+
+  it("is none of what is not there, an element deleted, the photo, the artboard or the instance", () => {
+    const { T, doc } = open();
+    const deleted = deepFreeze(setHidden(doc, "lens", true));
+    for (const [from, id] of [[doc, "nothing"], [doc, "frame/never"], [deleted, "frame/lens"], [doc, "frame"], [doc, photoOf(doc).id], [doc, doc.artboards[0].id]]) {
+      expect(nodeLayerOf(from, id, T), id).toBeNull();
     }
   });
 });
