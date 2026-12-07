@@ -10,6 +10,14 @@ const http = require("node:http");
 const { videoMime } = require("../../shared/formats.mjs");
 const originals = require("./originalFiles");
 
+// A read error (the file turned into a folder, a share dropped mid-stream) is an
+// 'error' event on the stream; unhandled it is an uncaught exception in the main
+// process. Cut the response instead.
+function pipeFile(stream, res) {
+  stream.on("error", () => res.destroy());
+  stream.pipe(res);
+}
+
 // Starts listening on an ephemeral port right away; port() is 0 until then.
 function createMediaHttpServer({ allowlist }) {
   let port = 0;
@@ -34,10 +42,10 @@ function createMediaHttpServer({ allowlist }) {
           "Content-Range": `bytes ${start}-${end}/${stat.size}`,
           "Accept-Ranges": "bytes",
         });
-        fs.createReadStream(filePath, { start, end }).pipe(res);
+        pipeFile(fs.createReadStream(filePath, { start, end }), res);
       } else {
         res.writeHead(200, { "Content-Type": mime, "Content-Length": stat.size, "Accept-Ranges": "bytes" });
-        fs.createReadStream(filePath).pipe(res);
+        pipeFile(fs.createReadStream(filePath), res);
       }
     } catch {
       try { res.writeHead(500).end(); } catch { /* ignore */ }
