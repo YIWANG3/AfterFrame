@@ -2,12 +2,13 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const { BACKGROUND_COMMANDS, SOURCES_COMMANDS, LANES, laneOf } = require("./lanes");
 
-test("what browsing waits on is interactive; the cards' check of their originals has a lane of its own; scans, whole-library stats and remote calls are background", () => {
+test("what browsing waits on is interactive; the cards' check of their originals and the folder list have a lane of their own; scans, whole-library stats and remote calls are background", () => {
   for (const command of ["browse-images", "asset-detail", "find-similar", "summary", "facet-values", "list-active-jobs", "set-asset-rating"]) {
     assert.equal(laneOf([command, "--x"]), "interactive", command);
   }
   assert.equal(laneOf(["check-sources", "--asset-ids", "[]"]), "sources");
-  for (const command of ["scan-new-media", "verify-assets", "list-folders", "changed-media", "refresh-assets", "annotate-asset", "annotation-test-connection"]) {
+  assert.equal(laneOf(["list-folders"]), "sources", "not behind the Missing view's check (B11)");
+  for (const command of ["scan-new-media", "verify-assets", "changed-media", "refresh-assets", "annotate-asset", "annotation-test-connection"]) {
     assert.equal(laneOf([command, "--x"]), "background", command);
   }
   assert.equal(laneOf([]), "interactive");

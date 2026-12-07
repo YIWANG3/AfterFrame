@@ -1,6 +1,6 @@
 // A disk image mounted under /Volumes stands in for an external drive or a
 // network share, and ejecting it for the drive going away (macOS only:
-// hdiutil). 147, 148 and 149 use it.
+// hdiutil). 147, 148, 149 and 165 use it.
 //
 // `hdiutil detach -force` now and then failed on CI's macOS runner, and with
 // its output thrown away nobody could say why. detachDiskImage() tries again
@@ -45,9 +45,10 @@ function attachedDevice(image) {
 
 const gone = (image, volume) => !fs.existsSync(volume) && !attachedDevice(image);
 
-// A new, empty HFS+ image of `sizeMb` at `image`, its volume named `volumeName`.
-function createDiskImage(image, { sizeMb, volumeName }) {
-  execFileSync("hdiutil", ["create", "-size", `${sizeMb}m`, "-fs", "HFS+", "-volname", volumeName, image], { stdio: "pipe" });
+// A new, empty image of `sizeMb` at `image`, its volume named `volumeName`:
+// HFS+ unless `fs` names another (APFS keeps mtimes to the nanosecond).
+function createDiskImage(image, { sizeMb, volumeName, fs: format = "HFS+" }) {
+  execFileSync("hdiutil", ["create", "-size", `${sizeMb}m`, "-fs", format, "-volname", volumeName, image], { stdio: "pipe" });
 }
 
 // Mounts the image, without showing it in Finder, and returns where

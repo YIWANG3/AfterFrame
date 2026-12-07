@@ -6,8 +6,9 @@ const { restoreSeededMtimes } = require("./app");
 // Clone one seeded row (asset, registry, preview), 001-red unless `source` names
 // another stem, under new names, each with its own copy of the file so browse
 // sees a present, unchanged source. Paging specs use it to build a catalog
-// several pages of 180 long.
-function cloneAssets(catalogDir, stems, { source = "001-red" } = {}) {
+// several pages of 180 long. The copies go in the catalog's clone-images/
+// unless `dir` names another folder (165: one on a disk image).
+function cloneAssets(catalogDir, stems, { source = "001-red", dir = path.join(catalogDir, "clone-images") } = {}) {
   const db = path.join(catalogDir, "catalog.sqlite3");
   // The SQL goes in on stdin: hundreds of clones make a statement longer than a
   // Windows command line may be (32K).
@@ -15,7 +16,6 @@ function cloneAssets(catalogDir, stems, { source = "001-red" } = {}) {
   const [srcId, srcPath] = sqlite(
     `SELECT asset_id, canonical_path FROM assets WHERE stem = '${source}'`,
   ).split("\t");
-  const dir = path.join(catalogDir, "clone-images");
   fs.mkdirSync(dir, { recursive: true });
   const values = [];
   for (const stem of stems) {
