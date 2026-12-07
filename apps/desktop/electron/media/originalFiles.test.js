@@ -18,7 +18,9 @@ test("a removable or network volume, from the path alone, as the sidecar has it"
 });
 
 test("a stat, a realpath, and no stat for a file that isn't there", async () => {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-originals-")));
+  // The native realpath, as the app's own: on Windows the JS one keeps a
+  // short name (RUNNER~1) that the native one writes out.
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-originals-")));
   try {
     const file = path.join(dir, "a.jpg");
     fs.writeFileSync(file, "four");
@@ -43,7 +45,14 @@ test("the specs' slow share delays a look at a file on another volume, and only 
   let startedAt = Date.now();
   assert.equal(await originals.statOrNull("/Volumes/AFE2E-none/a.jpg"), null);
   assert.ok(Date.now() - startedAt >= 110, "a file on a share");
+  // The temporary folder is on the system disk; the checkout may not be (D: on
+  // the Windows runners).
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-originals-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "a.jpg");
+  fs.writeFileSync(file, "four");
+  assert.equal(originals.onOtherVolume(file), false, file);
   startedAt = Date.now();
-  await originals.stat(__filename);
+  await originals.stat(file);
   assert.ok(Date.now() - startedAt < 100, "a file on the system disk");
 });
