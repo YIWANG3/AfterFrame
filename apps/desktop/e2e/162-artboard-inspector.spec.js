@@ -11,7 +11,8 @@
 // the size it is exported at, never past the photo's own, and Overwrite only at that size.
 // Properties (迁移期, while the rail has tools): its panel is the one of what is selected,
 // the card one size whichever it is; a template put on there lands though Frame is picked
-// meanwhile; the photo's panel opens Crop.
+// meanwhile; the photo's panel opens Crop and has the scene depth, and where a text on the
+// photo is in that depth is in the text's own inspector; the Text tool has a row to it.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -47,6 +48,9 @@ const edited = () => header().getByText("Edited", { exact: true });
 const onCanvas = (id) => window().locator(`[data-editor-layer-wrapper="${id}"] > div`).first();
 const cardBox = () => window().locator('[data-editor-wheel-scope="panel"]').boundingBox();
 const focusedTool = () => window().evaluate(() => document.activeElement?.getAttribute("data-tool") ?? null);
+const depthSection = () => window().locator('[data-editor-section="Scene Depth"]');
+const depthPosition = () => window().getByTestId("depth-position");
+const signpost = () => window().getByTestId("text-depth-signpost");
 const boardOf = (doc) => doc.artboards[0];
 const photoNode = (doc) => boardOf(doc).children.find(({ id }) => id === "photo");
 const SMALLER = "This edit is saved smaller than the photo, and overwriting it would make the photo smaller. Use Save As instead.";
@@ -69,6 +73,23 @@ async function layOut(change) {
   const doc = await call("getDocument");
   change(boardOf(doc), photoNode(doc));
   await call("loadDocument", doc);
+}
+
+// A text of the test's, on the photo unless `fromPreset` puts it on the artboard.
+const textLayer = (id, patch) => ({
+  id, type: "text", text: id, fontFamily: "Inter", fontSize: 90, fontWeight: 400, tracking: 0, lineHeight: 1.2, textCase: "none", align: "center",
+  fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100, opacity: 100, rotation: 0, zPosition: 1, bgMode: "none",
+  strokeEnabled: false, strokeColor: "#000000", strokeWidth: 0,
+  shadow: false, shadowColor: "#000000", shadowX: 0, shadowY: 2, shadowBlur: 8, shadowOpacity: 60,
+  x: 0.3, y: 0.5, ...patch,
+});
+
+// A depth of the test's: far on the left half, near on the right.
+async function halves() {
+  const png = await sharp({ create: { width: 64, height: 64, channels: 3, background: "#000000" } })
+    .composite([{ input: { create: { width: 32, height: 64, channels: 3, background: "#ffffff" } }, left: 32, top: 0 }])
+    .png().toBuffer();
+  return `data:image/png;base64,${png.toString("base64")}`;
 }
 
 async function saveTo(name) {
@@ -420,6 +441,10 @@ test("the photo's panel: Crop, which Done comes back from, and the LUT's row; fr
   await expect(window().getByTestId("image-crop")).toBeVisible();
   if (lacks("lut")) await expect(window().getByTestId("image-lut")).toHaveCount(0);
   else await expect(window().getByTestId("image-lut")).toContainText("None");
+  // The scene depth under them; without a depth engine, where it is to be had.
+  await expect(depthSection()).toBeVisible();
+  if (lacks("depth")) await expect(depthSection().getByRole("button")).toHaveCount(0);
+  else await expect(depthSection().getByRole("button", { name: /Generate scene depth/ })).toBeVisible();
 
   await window().getByTestId("image-crop").click();
   await expect.poll(async () => (await state()).tool).toBe("crop");
@@ -431,4 +456,73 @@ test("the photo's panel: Crop, which Done comes back from, and the LUT's row; fr
   await window().keyboard.press("Enter");
   await expect.poll(async () => (await state()).tool).toBe("crop");
   await expect.poll(focusedTool).toBe("crop");
+});
+
+// Before a depth is loaded on the photo: one stays with it while the app is open.
+test("the Text tool's row to the scene depth says how it is, and opens the photo's panel; from the keys, the focus goes on to Properties", async () => {
+  await open();
+  await openTool(window(), "text");
+  await expect(signpost()).toContainText("Scene Depth");
+  await expect(signpost()).toContainText(lacks("depth") ? "Unavailable" : "Not made");
+  await signpost().click();
+  await expect.poll(async () => (await state()).selectedIds).toEqual(["photo"]);
+  await expect.poll(() => panelOf(window())).toBe("image");
+  expect((await state()).tool).toBe("inspect");
+  await expect(rowOf("photo")).toHaveAttribute("aria-selected", "true");
+  await expect(depthSection()).toBeVisible();
+
+  await call("loadTestDepth", await halves());
+  await openTool(window(), "text");
+  await expect(signpost()).toContainText("Ready");
+  await signpost().focus();
+  await window().keyboard.press("Enter");
+  await expect.poll(() => panelOf(window())).toBe("image");
+  await expect.poll(focusedTool).toBe("inspect");
+});
+
+test("a text on the photo is set in its depth in its own inspector, one step a drag; one on the artboard is not; the depth map stays from panel to panel", async () => {
+  await open();
+  await call("loadTestDepth", await halves());
+  await step(() => call("setTestLayers", [textLayer("on-photo"), textLayer("mine", { fromPreset: true, y: 0.8 })]));
+  expect((await state()).attachedLayers).toEqual(["on-photo"]);
+
+  await call("selectLayers", ["on-photo"]);
+  expect(await openTool(window(), "inspect")).toEqual({ tool: "inspect", panel: "layer" });
+  // After its words, in view without scrolling: in the panel's scrolling body, which is at
+  // its top.
+  await expect(depthPosition()).toBeVisible();
+  const body = window().locator('[data-editor-panel="layer"] .overflow-y-auto').first();
+  expect(await body.evaluate((el) => el.scrollTop)).toBe(0);
+  const [inBody, slider] = [await body.boundingBox(), await depthPosition().boundingBox()];
+  expect(slider.y).toBeGreaterThanOrEqual(inBody.y);
+  expect(slider.y + slider.height).toBeLessThanOrEqual(inBody.y + inBody.height);
+
+  // Let go of at 40%: one step, the text 40% of the way into the depth.
+  await expect(depthPosition()).toHaveValue("100");
+  await step(() => depthPosition().evaluate((el) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, "40");
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+  }));
+  const placed = photoNode(await call("getDocument")).children.find(({ id }) => id === "on-photo");
+  expect(placed.occlusion).toEqual({ mask: "depth", invert: false, z: 0.4 });
+  await expect(depthPosition()).toHaveValue("40");
+
+  // On the artboard it goes behind nothing.
+  await call("selectLayers", ["mine"]);
+  await expect(window().locator('[data-layer-inspector="mine"]')).toBeVisible();
+  await expect(depthPosition()).toHaveCount(0);
+
+  // The map shown in the photo's panel stays as another of Properties' opens.
+  if (lacks("depth")) return;
+  await openTool(window(), "image");
+  await depthSection().getByLabel(/Show depth map/).check();
+  await expect(window().locator("[data-depth-map]")).toBeVisible();
+  await call("selectLayers", ["on-photo"]);
+  await expect.poll(() => panelOf(window())).toBe("layer");
+  await expect(depthPosition()).toBeVisible();
+  await expect(window().locator("[data-depth-map]")).toBeVisible();
+  // Another tool closes it.
+  await openTool(window(), "text");
+  await expect(window().locator("[data-depth-map]")).toHaveCount(0);
 });

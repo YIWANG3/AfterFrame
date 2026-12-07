@@ -1,16 +1,13 @@
-// The Text tool's panel: presets, what can be added to the photo, scene depth, the align
-// bar for two texts or more, and the inspector of the layer selected (with none, of the
-// top text on the photo).
+// The Text tool's panel: presets, a row to the photo's scene depth, what can be added to the
+// photo, the align bar for two texts or more, and the inspector of the layer selected (with
+// none, of the top text on the photo).
 
 import api from "../../api";
 import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 
-import {
-  Type, ChevronDown, Undo2, Redo2, RotateCcw, Layers, Sparkles, FolderOpen, Brush, Blend,
-} from "lucide-react";
+import { Type, ChevronDown, Undo2, Redo2, RotateCcw, Brush, Blend } from "lucide-react";
 import HandwritingModal from "./handwriting/HandwritingModal";
-import { SliderRow } from "../../ui";
 import FooterButton from "./components/FooterButton";
 import { isTextLayer, isStickerLayer, isOverlayLayer } from "./layerStack";
 import {
@@ -25,7 +22,19 @@ import { Section, IconBtn, PresetPreview, AlignBar } from "./text/controls";
 import LayerInspector, { useLayerUpdate } from "./text/LayerInspector";
 import StickerPickerModal from "./text/StickerPickerModal";
 import { TEXT_STYLE_PREF, rememberedTextStyle, useRememberTextStyle } from "./text/textStyleMemory";
+import { canMakeDepth } from "./inspect/DepthSection";
+import ToolRow from "./inspect/ToolRow";
 import { layerSources } from "../../../features/index.js";
+
+/** The word the Text tool's row to the scene depth says of it, as its section in Properties
+ *  has it: being made, failed, made, not to be made in this version, or not made yet. */
+export function depthStateKey({ hasSceneDepth = false, depthGenerating = false, depthError = null }) {
+  if (depthGenerating) return "text.depth.stateGenerating";
+  if (depthError) return "text.depth.stateError";
+  if (hasSceneDepth) return "text.depth.stateReady";
+  if (!canMakeDepth()) return "text.depth.stateLocked";
+  return "text.depth.stateNone";
+}
 
 export default function TextPanel({
   layers = [],
@@ -43,23 +52,18 @@ export default function TextPanel({
   onRedo,
   canUndo = false,
   canRedo = false,
-  // Scene depth (single ML inference per image)
+  // The photo's scene depth, as it is (made, being made, failed), and the row to its section
+  // in Properties: onDepthSignpost(button), given the button pressed.
   hasSceneDepth = false,
+  depthGenerating = false,
+  depthError = null,
+  onDepthSignpost,
   // Whether a layer, by id, is on the photo: one on the artboard around it goes behind
   // nothing, so it has no depth to set.
   isAttached = () => true,
-  depthGenerating = false,
-  depthError = null,
-  onComputeDepth,
-  onClearDepth,
-  depthFeather = 0.08,
-  onDepthFeatherChange,
-  onDepthFeatherCommit,
-  depthMapVisible = false,
-  onToggleDepthMap,
-  depthModel = null,
-  onPickDepthModel,
-  onResetDepthModel,
+  // Where a layer on the photo is in its depth (LayerInspector).
+  onDepthPosition,
+  onDepthCommit,
   // What the sizes on this panel are shown against (imageMath.styleBasisOf).
   styleBasis = "",
   // A template's element in the inspector: whether it can be restored and detached, and
@@ -190,115 +194,11 @@ export default function TextPanel({
           })()}
         </Section>
 
-        {/* Scene depth — image-level metadata. One ML inference per image; results
-            cached and shared by every text layer's z position slider. Without a
-            depth engine (the web build; Windows for now, api.can("depth")) the
-            section says where it is available instead. */}
-        {!(api.has("computeDepth") && api.can("depth")) && (
-          <Section label={t("text.depth.title")}>
-            <div className="w-full rounded-md border border-border/40 bg-app px-3 py-2 text-left text-[11px] leading-snug text-muted2">
-              {t(LOCKED_HINT_KEY, { ns: "common" })}
-            </div>
-          </Section>
-        )}
-        {api.has("computeDepth") && api.can("depth") && <Section label={t("text.depth.title")} action={
-          hasSceneDepth ? (
-            <button
-              type="button"
-              onClick={onClearDepth}
-              className="text-[10px] text-muted2 hover:text-text"
-            >
-              {t("text.clear")}
-            </button>
-          ) : null
-        }>
-          {depthError && (
-            <div className="mb-2 rounded-md bg-[rgb(var(--error-color)/0.08)] px-2 py-1 text-[10px] text-[rgb(var(--error-color))]">
-              {depthError}
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={() => onComputeDepth?.({ force: hasSceneDepth })}
-            disabled={depthGenerating || !onComputeDepth}
-            className={[
-              "flex w-full items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 text-[11px] transition-colors",
-              hasSceneDepth
-                ? "border-[rgb(var(--accent-color)/0.4)] bg-[rgb(var(--accent-color)/0.08)] text-[rgb(var(--accent-color))]"
-                : "border-border/60 bg-app text-text hover:border-border hover:bg-hover",
-              "disabled:opacity-60 disabled:pointer-events-none",
-            ].join(" ")}
-          >
-            {depthGenerating ? (
-              <><Layers className="h-3.5 w-3.5 animate-pulse" /> {t("text.depth.inferring")}</>
-            ) : hasSceneDepth ? (
-              <><Layers className="h-3.5 w-3.5" /> {t("text.depth.ready")}</>
-            ) : (
-              <><Sparkles className="h-3.5 w-3.5" /> {t("text.depth.generate")}</>
-            )}
-          </button>
-          {hasSceneDepth && (
-            <>
-              <SliderRow
-                label={t("text.soft")}
-                min={0}
-                max={30}
-                value={Math.round(depthFeather * 100)}
-                onChange={(v) => onDepthFeatherChange?.(v / 100)}
-                onCommit={onDepthFeatherCommit}
-                suffix="%"
-              />
-              {editTarget && isAttached(editTarget.id) && (
-                <SliderRow
-                  label={t("text.position")}
-                  min={0}
-                  max={100}
-                  value={Math.round(((editTarget.zPosition ?? 1) * 100))}
-                  onChange={(v) => update(editTarget.id, { zPosition: v / 100 })}
-                  suffix="%"
-                />
-              )}
-              <label className="mt-1.5 flex items-center gap-2 text-[10px] text-muted cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={depthMapVisible}
-                  onChange={(e) => onToggleDepthMap?.(e.target.checked)}
-                  className="accent-[rgb(var(--accent-color))]"
-                />
-                {t("text.depth.showMap")}
-              </label>
-            </>
-          )}
-          <div className="mt-2">
-            <div className="mb-1 flex items-center justify-between text-[10px] text-muted2">
-              <span className="uppercase tracking-wide">{t("text.depth.model")}</span>
-              {depthModel?.isCustom && (
-                <button
-                  type="button"
-                  onClick={() => onResetDepthModel?.()}
-                  className="text-[10px] text-muted2 hover:text-text"
-                  title={t("text.depth.useBundled")}
-                >
-                  {t("text.reset")}
-                </button>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() => onPickDepthModel?.()}
-              className="flex h-7 w-full items-center gap-2 rounded-md border border-border/60 bg-app px-2 text-[11px] text-text transition-colors hover:border-border hover:bg-hover"
-              title={depthModel?.path || t("text.depth.selectModel")}
-            >
-              <FolderOpen className="h-3.5 w-3.5 flex-shrink-0 text-muted2" />
-              <span className="truncate flex-1 text-left">
-                {depthModel?.name || t("text.depth.default")}
-              </span>
-              <span className="text-[9px] text-muted2 flex-shrink-0">
-                {depthModel?.isCustom ? t("text.depth.custom") : t("text.depth.bundled")}
-              </span>
-            </button>
-          </div>
-        </Section>}
+        {/* Scene depth is the photo's, in Properties' panel of it: a row that says how it
+            is and takes the user there, the photo selected. */}
+        <div className="border-b border-border/60 px-4 py-3">
+          <ToolRow testId="text-depth-signpost" label={t("text.depth.title")} value={t(depthStateKey({ hasSceneDepth, depthGenerating, depthError }))} onOpen={onDepthSignpost} />
+        </div>
 
         {/* What is written on the photo, added: a wash, handwriting, a sticker, a text. The
             layers panel lists them; the frame's own are added in the Frame tool. */}
@@ -343,6 +243,8 @@ export default function TextPanel({
           layer={inspected}
           onPatchCoalesced={onPatchCoalesced}
           hasSceneDepth={hasSceneDepth && !!inspected && isAttached(inspected.id)}
+          onDepthPosition={onDepthPosition}
+          onDepthCommit={onDepthCommit}
           elementOf={elementOf}
           onRestoreElement={onRestoreElement}
           onDetachElement={onDetachElement}

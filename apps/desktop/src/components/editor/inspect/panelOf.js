@@ -71,7 +71,7 @@ export function sectionsOf(panel, { camera = false, element = false, lut = false
   switch (panel) {
     case "artboard": return ["templates", "artboard", ...(camera ? ["camera"] : []), "add"];
     case "instance": return ["templates", ...(camera ? ["camera"] : [])];
-    case "image": return ["crop", ...(lut ? ["lut"] : [])];
+    case "image": return ["crop", ...(lut ? ["lut"] : []), "depth"];
     case "layer": return [...(element ? ["template", "element"] : []), "inspector"];
     case "multi": return align ? ["align"] : [];
     default: return [];

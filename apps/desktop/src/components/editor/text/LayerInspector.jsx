@@ -1,7 +1,8 @@
 // The inspector of one layer: a text's, a sticker's or a wash's controls. The Text and the
-// Frame panels show it for the layer they edit. Over a template's element, a row to restore
-// it as its template has it and to detach it, a node of the user's own (docs/edit-document.md
-// 3.9, U2).
+// Frame panels, and Properties, show it for the layer they edit. Over a template's element, a
+// row to restore it as its template has it and to detach it, a node of the user's own
+// (docs/edit-document.md 3.9, U2). A text or a sticker on a photo with its depth has where it
+// is in that depth (8.7).
 
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -15,6 +16,7 @@ import FontSelect, { WeightSelect } from "./FontSelect";
 import { PaintRow, StrokeFieldRow, ShadowFieldRow } from "./PaintRow";
 import OverlayLayerInspector from "./OverlayLayerInspector";
 import StickerLayerInspector from "./StickerLayerInspector";
+import DepthPositionSection from "./DepthPositionSection";
 import GlowSection from "./GlowSection";
 import { paintFromFields, paintToFields } from "./textPanelLogic";
 
@@ -45,15 +47,16 @@ const FOCUSABLE = ":is(textarea, input, select, button):not(:disabled)";
  *   layer: the layer shown, in the numbers the panel shows (layersToDisplay), or null: none
  *   onPatchCoalesced(patches, signature): what is changed of it, a step with what follows of
  *     the same signature
- *   hasSceneDepth: whether a sticker can be set in the photo's depth (one on the photo, with
- *     a depth map)
+ *   hasSceneDepth: whether a text or a sticker can be set in the photo's depth (one on the
+ *     photo, with a depth map); onDepthPosition(id, z), onDepthCommit(): DepthPositionSection's
  *   elementOf(id): of a template's element, { restorable, detach: { ok, reason } }; null of
  *     any other layer
  *   onRestoreElement(id), onDetachElement(id): each one step; the latter says whether it was
  *     detached, the node it is now then selected
  */
 export default function LayerInspector({
-  layer, onPatchCoalesced, hasSceneDepth = false, elementOf = () => null, onRestoreElement, onDetachElement,
+  layer, onPatchCoalesced, hasSceneDepth = false, onDepthPosition, onDepthCommit,
+  elementOf = () => null, onRestoreElement, onDetachElement,
 }) {
   const { t } = useTranslation("editor");
   const update = useLayerUpdate(onPatchCoalesced);
@@ -97,6 +100,9 @@ export default function LayerInspector({
           placeholder={t("text.enterText")}
         />
       </Section>
+
+      {/* Depth: after the words, where it is seen without scrolling. */}
+      {hasSceneDepth && <DepthPositionSection layer={current} onDepthPosition={onDepthPosition} onDepthCommit={onDepthCommit} />}
 
       {/* Font */}
       <Section label={t("text.font")}>
@@ -263,7 +269,9 @@ export default function LayerInspector({
           </button>
         </div>
       )}
-      {isStickerLayer(layer) ? <StickerLayerInspector layer={layer} update={update} hasSceneDepth={hasSceneDepth} />
+      {isStickerLayer(layer) ? (
+        <StickerLayerInspector layer={layer} update={update} hasSceneDepth={hasSceneDepth} onDepthPosition={onDepthPosition} onDepthCommit={onDepthCommit} />
+      )
         : isOverlayLayer(layer) ? <OverlayLayerInspector layer={layer} update={update} />
           : textSections(layer)}
     </div>

@@ -23,9 +23,12 @@ export default function ArtboardInspector({
   // What is changed of the layers, by id, in the numbers they are given in: a step with
   // what follows of the same signature.
   onPatchCoalesced,
-  // Whether a layer, by id, is on the photo (a sticker there can be set in its depth).
+  // Whether a layer, by id, is on the photo (one there can be set in its depth, where the
+  // photo has it), and where it is set in it (LayerInspector).
   isAttached = () => true,
   hasSceneDepth = false,
+  onDepthPosition,
+  onDepthCommit,
   // What the sizes on this panel are shown against (imageMath.styleBasisOf).
   styleBasis = "",
   onReset,
@@ -160,6 +163,8 @@ export default function ArtboardInspector({
             layer={inspected}
             onPatchCoalesced={onPatchCoalesced}
             hasSceneDepth={hasSceneDepth && !!inspected && isAttached(inspected.id)}
+            onDepthPosition={onDepthPosition}
+            onDepthCommit={onDepthCommit}
             elementOf={elementOf}
             onRestoreElement={onRestoreElement}
             onDetachElement={onDetachElement}

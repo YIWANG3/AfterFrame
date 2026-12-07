@@ -14,6 +14,8 @@ import { layerSources } from "../../../features/index.js";
 import HandwritingModal from "./handwriting/HandwritingModal";
 import ArtboardInspector from "./inspect/ArtboardInspector";
 import { AlignBar, Section } from "./text/controls";
+import DepthPositionSection from "./text/DepthPositionSection";
+import ToolRow from "./inspect/ToolRow";
 import LayerInspector from "./text/LayerInspector";
 import { PaintRow } from "./text/PaintRow";
 import StickerLayerInspector from "./text/StickerLayerInspector";
@@ -255,22 +257,54 @@ describe("the look a next text starts with", () => {
 describe("where a layer is in the photo's depth", () => {
   const depth = { ...panelWrites(), hasSceneDepth: true };
   const onTheArtboard = (...ids) => (id) => !ids.includes(id);
+  // Its own inspector's, rendered: the slider's props, or none.
+  const slider = (props) => {
+    const elements = elementsOf(hookHost(LayerInspector, panel(["a"], props)(LayerInspector)).tree);
+    const section = elements.find((el) => el.type === DepthPositionSection);
+    return section && { at: elements.filter((el) => el.type === Section || el.type === DepthPositionSection).indexOf(section), ...section.props };
+  };
 
   it("is set for a sticker on the photo, and not for one on the artboard around it", () => {
     expect(inspector(["h"], depth)(StickerLayerInspector).hasSceneDepth).toBe(true);
     expect(inspector(["h"], { ...depth, isAttached: onTheArtboard("h") })(StickerLayerInspector).hasSceneDepth).toBe(false);
   });
 
-  it("is set for a text on the photo, and not for one on the artboard around it", () => {
+  it("is set for a text on the photo, after its words, whatever this version can make", () => {
+    // No depth engine here (api.can("depth") is false): a depth loaded is set all the same.
+    const [onDepthPosition, onDepthCommit] = [() => {}, () => {}];
+    expect(slider({ ...depth, onDepthPosition, onDepthCommit })).toMatchObject({ at: 1, onDepthPosition, onDepthCommit });
+    expect(slider({ ...depth, isAttached: onTheArtboard("a") })).toBeUndefined();
+    expect(slider({ ...depth, hasSceneDepth: false })).toBeUndefined();
+  });
+});
+
+// The photo's depth is in Properties' panel of the photo: the Text tool has a row that says
+// how it is and takes the user there.
+describe("the Text tool's row to the scene depth", () => {
+  const row = (props) => elementsOf(hookHost(TextPanel, { ...panelWrites(), layers: view.toDisplay(edits.layers), onSelectionChange() {}, ...props }).tree)
+    .find((el) => el.type === ToolRow && el.props.testId === "text-depth-signpost").props;
+  const word = (props) => row(props).value;
+
+  it("is the depth's title, and opens it with the button pressed; its controls are not here", () => {
+    const onDepthSignpost = () => {};
+    expect(row({ onDepthSignpost })).toMatchObject({ label: "text.depth.title", onOpen: onDepthSignpost });
     Object.assign(api, { has: () => true, can: () => true });
     try {
-      const sliders = (props) => {
-        const find = hookHost(TextPanel, { layers: view.toDisplay(edits.layers), selectedIds: new Set(["a"]), onSelectionChange() {}, ...props });
-        return elementsOf(find.tree).filter((el) => el.type === SliderRow).map((el) => el.props.label);
-      };
-      expect(sliders(depth)).toContain("text.position");
-      expect(sliders({ ...depth, isAttached: onTheArtboard("a") })).not.toContain("text.position");
-      expect(sliders({ ...depth, isAttached: onTheArtboard("a") })).toContain("text.soft");
+      const elements = elementsOf(hookHost(TextPanel, { ...panelWrites(), layers: [], onSelectionChange() {}, hasSceneDepth: true }).tree);
+      expect(elements.some((el) => el.type === SliderRow || (el.type === Section && el.props.label === "text.depth.title"))).toBe(false);
+    } finally {
+      Object.assign(api, { has: () => false, can: () => false });
+    }
+  });
+
+  it("says the depth is being made, failed, made, can't be made here, or isn't made yet", () => {
+    expect(word({ depthGenerating: true, hasSceneDepth: true, depthError: "x" })).toBe("text.depth.stateGenerating");
+    expect(word({ depthError: "x", hasSceneDepth: true })).toBe("text.depth.stateError");
+    expect(word({ hasSceneDepth: true })).toBe("text.depth.stateReady");
+    expect(word({})).toBe("text.depth.stateLocked");
+    Object.assign(api, { has: () => true, can: () => true });
+    try {
+      expect(word({})).toBe("text.depth.stateNone");
     } finally {
       Object.assign(api, { has: () => false, can: () => false });
     }
@@ -321,14 +355,11 @@ describe("a text on the artboard around the photo", () => {
   });
 
   it("has no place in the depth, is not the look of a next text, and stands in for no selection in the Text tool", () => {
-    Object.assign(api, { has: () => true, can: () => true });
-    try {
-      const sliders = (elements) => elements.filter((el) => el.type === SliderRow).map((el) => el.props.label);
-      expect(sliders(opened(["own"]))).not.toContain("text.position");
-      expect(sliders(opened(["b"]))).toContain("text.position");
-    } finally {
-      Object.assign(api, { has: () => false, can: () => false });
-    }
+    // Its inspector, rendered: whether it has the depth's slider.
+    const inDepth = (elements) => elementsOf(hookHost(LayerInspector, elements.find((el) => el.type === LayerInspector).props).tree)
+      .some((el) => el.type === DepthPositionSection);
+    expect(inDepth(opened(["own"]))).toBe(false);
+    expect(inDepth(opened(["b"]))).toBe(true);
     expect(remembered(TextPanel, isAttached, "own")).toEqual([]);
     expect(remembered(TextPanel, isAttached, "b")).toEqual(["Space Mono"]);
     // With nothing selected the Text tool's inspector is of the top text on the photo; the

@@ -89,8 +89,8 @@ describe("each panel's sections", () => {
     expect(sectionsOf("artboard", { camera: true })).toEqual(["templates", "artboard", "camera", "add"]);
     expect(sectionsOf("instance")).toEqual(["templates"]);
     expect(sectionsOf("instance", { camera: true })).toEqual(["templates", "camera"]);
-    expect(sectionsOf("image")).toEqual(["crop"]);
-    expect(sectionsOf("image", { lut: true })).toEqual(["crop", "lut"]);
+    expect(sectionsOf("image")).toEqual(["crop", "depth"]);
+    expect(sectionsOf("image", { lut: true })).toEqual(["crop", "lut", "depth"]);
     expect(sectionsOf("layer")).toEqual(["inspector"]);
     expect(sectionsOf("layer", { element: true })).toEqual(["template", "element", "inspector"]);
     expect(sectionsOf("multi")).toEqual([]);

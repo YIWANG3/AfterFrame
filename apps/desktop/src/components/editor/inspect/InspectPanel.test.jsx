@@ -15,6 +15,7 @@ import TemplateHeader from "./TemplateHeader";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/hookHost")).hooks }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
+vi.mock("../../../api", () => ({ default: { platform: "darwin", capabilities: {}, has: () => false, can: () => false } }));
 
 const TEXT = createDefaultLayer({ id: "a", text: "a" });
 const OTHER = createDefaultLayer({ id: "b", text: "b" });

@@ -6,6 +6,7 @@ import { SliderRow, Toggle } from "../../../ui";
 import { localFileUrl as mediaUrlFor } from "../../../utils/format";
 import { handwritingAlphaFromUrl, colorizeHandwriting } from "../render/handwritingMatte";
 import { Section } from "./controls";
+import DepthPositionSection from "./DepthPositionSection";
 import { PaintRow, StrokeFieldRow, ShadowFieldRow } from "./PaintRow";
 import GlowSection from "./GlowSection";
 import { mergeHandwritingPatch } from "./textPanelLogic";
@@ -51,7 +52,7 @@ function filledHandwriting(handwriting, alpha, patch) {
   return { stickerPath: colorizeHandwriting(alpha, fill).toDataURL("image/png"), handwriting: { ...handwriting, fill } };
 }
 
-export default function StickerLayerInspector({ layer, update, hasSceneDepth }) {
+export default function StickerLayerInspector({ layer, update, hasSceneDepth, onDepthPosition, onDepthCommit }) {
   const { t } = useTranslation("editor");
   const hasOutline = (layer.outlineWidth || 0) > 0;
   const hwFill = layer.handwriting?.fill;
@@ -90,11 +91,7 @@ export default function StickerLayerInspector({ layer, update, hasSceneDepth }) 
         </Section>
       )}
 
-      {hasSceneDepth && (
-        <Section label={t("text.depthPosition")}>
-          <SliderRow min={0} max={100} value={Math.round((layer.zPosition ?? 1) * 100)} onChange={(v) => update(layer.id, { zPosition: v / 100 })} suffix="%" compact />
-        </Section>
-      )}
+      {hasSceneDepth && <DepthPositionSection layer={layer} onDepthPosition={onDepthPosition} onDepthCommit={onDepthCommit} />}
 
       {/* Outline — same shape as text Stroke (StrokeFieldRow handles both) */}
       <Section label={t("text.outline")} right={

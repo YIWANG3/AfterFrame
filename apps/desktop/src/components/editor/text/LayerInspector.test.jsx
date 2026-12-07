@@ -3,8 +3,10 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../../testing/hookHost";
+import { SliderRow } from "../../../ui";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { Section } from "./controls";
+import DepthPositionSection from "./DepthPositionSection";
 import LayerInspector from "./LayerInspector";
 import OverlayLayerInspector from "./OverlayLayerInspector";
 import StickerLayerInspector from "./StickerLayerInspector";
@@ -35,6 +37,33 @@ describe("the inspector of a layer", () => {
   it("lets a sticker be set in the depth only as it is told", () => {
     const of = (hasSceneDepth) => ofType({ layer: STICKER, hasSceneDepth }, StickerLayerInspector).props.hasSceneDepth;
     expect([of(true), of(false), ofType({ layer: STICKER }, StickerLayerInspector).props.hasSceneDepth]).toEqual([true, false, false]);
+    const [onDepthPosition, onDepthCommit] = [() => {}, () => {}];
+    expect(ofType({ layer: STICKER, hasSceneDepth: true, onDepthPosition, onDepthCommit }, StickerLayerInspector).props)
+      .toMatchObject({ onDepthPosition, onDepthCommit });
+    const sticker = (hasSceneDepth) => elementsOf(hookHost(StickerLayerInspector, { layer: STICKER, update() {}, hasSceneDepth, onDepthPosition }).tree);
+    expect(sticker(true).find((el) => el.type === DepthPositionSection).props).toEqual({ layer: STICKER, onDepthPosition, onDepthCommit: undefined });
+    expect(sticker(false).some((el) => el.type === DepthPositionSection)).toBe(false);
+  });
+
+  // Where the photo has its depth and the text is on it, as whoever shows the inspector says
+  // (hasSceneDepth): not by whether this version can make one, a depth loaded counts.
+  it("has a text's place in the depth after its words, as it is told", () => {
+    const withDepth = opened({ layer: TEXT, hasSceneDepth: true }).filter((el) => el.type === Section || el.type === DepthPositionSection);
+    expect(withDepth.map((el) => (el.type === Section ? el.props.label : "depth"))).toEqual([
+      "text.content", "depth", "text.font", "text.fill", "text.stroke", "text.background", "text.shadow",
+    ]);
+    expect(opened({ layer: TEXT, hasSceneDepth: false }).some((el) => el.type === DepthPositionSection)).toBe(false);
+    expect(opened({ layer: WASH, hasSceneDepth: true }).some((el) => el.type === DepthPositionSection)).toBe(false);
+  });
+
+  it("writes a place in the depth by the layer's id, from 0 to 1, a drag one step its release ends", () => {
+    const [onDepthPosition, onDepthCommit] = [vi.fn(), () => {}];
+    const at = (zPosition) => elementsOf(hookHost(DepthPositionSection, { layer: { ...TEXT, zPosition }, onDepthPosition, onDepthCommit }).tree)
+      .find((el) => el.type === SliderRow).props;
+    expect(at(0.4)).toMatchObject({ min: 0, max: 100, value: 40, suffix: "%", testId: "depth-position", ariaLabel: "text.depthPosition", onCommit: onDepthCommit });
+    expect(at(undefined).value).toBe(100);
+    at(1).onChange(25);
+    expect(onDepthPosition.mock.calls).toEqual([["a", 0.25]]);
   });
 
   it("writes a field of its one layer as one step with what follows of the same fields", () => {

@@ -66,7 +66,7 @@ const myLogo = () => window().locator(`[data-my-logo="${mine.id}"] > button`).fi
 const template = (id) => window().locator(`[data-frame-template="${id}"] > button`);
 const reset = () => window().getByRole("button", { name: "Reset", exact: true });
 const soft = () => window().getByRole("slider", { name: "Soft", exact: true });
-const position = () => window().getByRole("slider", { name: "Position", exact: true });
+const position = () => window().getByRole("slider", { name: "Depth Position", exact: true });
 const editable = () => window().locator('[contenteditable="plaintext-only"]');
 // A text as it is drawn on the stage, or edited there.
 const textBox = (id) => window().locator(`[data-editor-layer-wrapper="${id}"] > div`).first();
@@ -820,14 +820,17 @@ test("the Text tool's Reset leaves the frame and the depth; the Frame tool's tak
   await step(() => call("addTextLayer", "On the photo"));
   if (hasDepth) {
     await call("loadTestDepth", ramp);
+    // The depth's section is in the photo's panel in Properties.
+    await call("openTool", "image");
     await expect(soft()).toBeVisible();
+    await pickTool("text");
     // A text on the artboard around the photo goes behind nothing: it has no place in
-    // the depth. The photo's has.
+    // the depth. The photo's has, in its inspector.
     const { artboardLayers, attachedLayers } = await state();
     for (const [id, count] of [[artboardLayers.find(({ kind }) => kind === "own").id, 0], [attachedLayers[0], 1]]) {
       await call("selectLayers", [id]);
       await expect.poll(async () => (await state()).selectedIds).toEqual([id]);
-      await expect(soft()).toBeVisible();
+      await expect(window().locator(`[data-layer-inspector="${id}"]`)).toBeVisible();
       await expect(position()).toHaveCount(count);
     }
   }
@@ -841,7 +844,10 @@ test("the Text tool's Reset leaves the frame and the depth; the Frame tool's tak
   expect(textReset.components).toEqual(before.components);
   expect(boardIn(textReset).size).toEqual(boardIn(before).size);
   expect(ownIn(textReset)).toEqual(ownIn(before));
-  if (hasDepth) await expect(soft()).toBeVisible();
+  if (hasDepth) {
+    await call("openTool", "image");
+    await expect(soft()).toBeVisible();
+  }
 
   await pickTool("frame");
   const frameReset = await step(() => reset().click());

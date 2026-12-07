@@ -1,10 +1,10 @@
 // Properties' right card (docs/edit-document.md 8.3, U2): the panel of what is selected
 // (panelOf.js). The artboard's, with nothing selected, is the Frame tool's (ArtboardInspector);
-// the photo's has Crop and the LUT; the template's instance its templates and camera; one
-// layer its inspector, a template's element with the template's row over it; two or more the
-// align bar over those that can be aligned. Each is one scroll body of the same height and a
-// footer, so the card keeps its size from one to the next. Reset, of the artboard and the
-// instance, takes the template off (as Clear); the others have Undo and Redo only.
+// the photo's has Crop, the LUT and the scene depth; the template's instance its templates and
+// camera; one layer its inspector, a template's element with the template's row over it; two
+// or more the align bar over those that can be aligned. Each is one scroll body of the same
+// height and a footer, so the card keeps its size from one to the next. Reset, of the artboard
+// and the instance, takes the template off (as Clear); the others have Undo and Redo only.
 
 import { useTranslation } from "react-i18next";
 import { Undo2, Redo2, RotateCcw } from "lucide-react";
@@ -29,7 +29,7 @@ export const alignable = (layers) => layers.filter((layer) => !isOverlayLayer(la
  *   artboard: ArtboardInspector's props, which InstanceInspector's are of
  *   image: ImageInspector's props
  *   layer: the layer inspected (layer panel), in the numbers the panel shows; inspector:
- *     LayerInspector's other props (onPatchCoalesced, hasSceneDepth, elementOf, …)
+ *     LayerInspector's other props (onPatchCoalesced, hasSceneDepth, onDepthPosition, elementOf, …)
  *   template: of a template's element, TemplateHeader's props; null of any other layer
  *   isAttached(id), styleBasis: as the Text panel's, for the look of a text kept for the next
  *   selected: the layers selected (multi), in the numbers the panel shows; onAlign(patches):

@@ -28,7 +28,7 @@ import { mockupHidesPhoto, mockupRotation } from "./editor/render/mockupLayout";
 import { isUserTemplate } from "./editor/frameUserTemplates";
 import { templateName } from "./editor/layers/layerLabels";
 import { orientationOf, rotateArtboard, setExportScale } from "./editor/doc/artboardCommands";
-import { boardOf, photoOf } from "./editor/doc/commands";
+import { boardOf, photoOf, setOcclusion } from "./editor/doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./editor/doc/components";
 import { applyTemplate as withTemplate, componentOf, frameOf, photoBgPatch, placedOf, setMockup as withMockup } from "./editor/doc/frameCommands";
 import {
@@ -196,7 +196,7 @@ export default function EditorOverlay({
     copyNodes, canCopy, getCopiedLayers, getCopiedOnBoard,
     mapHistory, apply: applyState, applyLayers, record: recordState, recordGeometry, commitCurrent,
     commitLayers, commitLayersCoalesced, resetPhotoLayers, flushLayerCommit, nudgeLayers, endNudge,
-    applyTemplate, removeFrame, setMockup, command: documentCommand,
+    applyTemplate, removeFrame, setMockup, command: documentCommand, commandCoalesced,
     undo: rawHandleUndo, redo: rawHandleRedo,
   } = useEditDocument(editorView, { envRef: layoutEnvRef, measureRef: layoutMeasureRef, fontsRef: layoutFontsRef });
   const [spacePressed, setSpacePressed] = useState(false);
@@ -1013,6 +1013,14 @@ export default function EditorOverlay({
     onRestoreElement: (id) => instanceEdits.restore(keyOfElement(id)),
     onDetachElement: (id) => instanceEdits.detach(keyOfElement(id)),
   };
+  // Where a layer on the photo is in its depth, from its inspector (doc/commands.setOcclusion):
+  // a drag of the slider is one step, which its release ends.
+  const depthPosition = {
+    onDepthPosition: (id, z) => commandCoalesced(`${id}|zPosition`, (doc) => (
+      photoOf(doc).children.some((child) => child.id === id) ? setOcclusion(doc, id, z) : doc
+    )),
+    onDepthCommit: flushLayerCommit,
+  };
 
   // Whether these rows have the template's instance among them.
   const namesFrame = (ids) => ids.some((id) => kindOf(editRef.current.doc, id) === "instance");
@@ -1170,15 +1178,21 @@ export default function EditorOverlay({
 
   // Another tool drops the frame's changes still waiting, but for one between Properties and
   // Frame, which both put templates on (丙 10). The depth map's overlay goes for every tool
-  // but Text, which has its toggle, and Properties. What is selected stays: each tool
-  // edits any layer, on the photo or on the artboard.
+  // but Properties, which has its toggle (in the photo's panel; another panel there keeps
+  // it). What is selected stays: each tool edits any layer, on the photo or on the artboard.
   const selectTool = (next) => {
     const framesBoth = (tool === "inspect" || tool === "frame") && (next === "inspect" || next === "frame");
     if (next !== tool && !framesBoth) dropFrameChanges();
     setTool(next);
     setHoverId(null);
-    if (next !== "text" && next !== "inspect") setDepthMapVisible(false);
+    if (next !== "inspect") setDepthMapVisible(false);
   };
+
+  // The Text tool's row to the scene depth: the photo selected, and Properties, its panel.
+  function openDepthFrom(button) {
+    setSelectedIds(new Set([photoOf(editRef.current.doc).id]));
+    openToolFrom("inspect", button);
+  }
 
   // A tool opened from a row of a panel (Properties' Crop and LUT, the artboard's Split): from
   // the keys, the focus goes on to that tool's button on the rail, as it does from the crop's
@@ -1409,6 +1423,7 @@ export default function EditorOverlay({
     onRestoreAll: instanceEdits.restoreAll,
     onRestoreRemoved: instanceEdits.restore,
     ...elementEdits,
+    ...depthPosition,
     onAddFrameInfo: (key, tokenSource) => addFrameText({
       text: frameTool.resolveSource(tokenSource), tokenSource, secondary: key === "lens_model" || key === "exif",
     }),
@@ -1803,11 +1818,27 @@ export default function EditorOverlay({
                     hasLut: lutAvailable,
                     onCrop: (button) => openToolFrom("crop", button),
                     onLut: (button) => openToolFrom("lut", button),
+                    depth: {
+                      hasSceneDepth: !!depthField,
+                      depthGenerating,
+                      depthError,
+                      onComputeDepth: rendition ? handleComputeDepth : null,
+                      onClearDepth: handleClearDepth,
+                      depthFeather,
+                      onDepthFeatherChange: setDepthFeather,
+                      onDepthFeatherCommit: flushLayerCommit,
+                      depthMapVisible,
+                      onToggleDepthMap: setDepthMapVisible,
+                      depthModel,
+                      onPickDepthModel: handlePickDepthModel,
+                      onResetDepthModel: handleResetDepthModel,
+                    },
                   }}
                   layer={inspectedLayer}
                   inspector={{
                     onPatchCoalesced: coalescePatch,
                     hasSceneDepth: !!depthField && !!inspectedLayer && attachedIds.has(inspectedLayer.id),
+                    ...depthPosition,
                     ...elementEdits,
                   }}
                   template={inspectedLayer && elementEdits.elementOf(inspectedLayer.id) ? {
@@ -1843,19 +1874,11 @@ export default function EditorOverlay({
                   canUndo={historyIndex > 0}
                   canRedo={historyIndex >= 0 && historyIndex < history.length - 1}
                   hasSceneDepth={!!depthField}
-                  isAttached={(id) => attachedIds.has(id)}
                   depthGenerating={depthGenerating}
                   depthError={depthError}
-                  onComputeDepth={rendition ? handleComputeDepth : null}
-                  onClearDepth={handleClearDepth}
-                  depthFeather={depthFeather}
-                  onDepthFeatherChange={setDepthFeather}
-                  onDepthFeatherCommit={flushLayerCommit}
-                  depthMapVisible={depthMapVisible}
-                  onToggleDepthMap={setDepthMapVisible}
-                  depthModel={depthModel}
-                  onPickDepthModel={handlePickDepthModel}
-                  onResetDepthModel={handleResetDepthModel}
+                  onDepthSignpost={openDepthFrom}
+                  isAttached={(id) => attachedIds.has(id)}
+                  {...depthPosition}
                   styleBasis={styleBasisOf(edit.transition.sizeBasis(edit.doc), transformedPreview, normalizedCrop, layoutPad)}
                   {...elementEdits}
                 />

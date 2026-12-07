@@ -7,7 +7,8 @@
 // the pixels: the same scene stored turned or mirrored gives the same map. It
 // is kept, so a photo opened again has its depth at once, and one that was cut
 // short (the app quit while writing it) is made again. So has a RAW the LUT tool
-// shows another rendering of.
+// shows another rendering of. The depth is the photo's: its section is in
+// Properties' panel of the photo (openTool("image")).
 
 const { test, expect } = require("@playwright/test");
 const fs = require("node:fs");
@@ -15,7 +16,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const sharp = require("sharp");
-const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor, lacks, callToolOk, importAndWait, waitForMcp } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, openEditorOn, openTool, closeEditor, lacks, callToolOk, importAndWait, waitForMcp } = require("./helpers/app");
 const { turnHeifClockwise, writeSyntheticDng, writeXmpOrientation } = require("./helpers/images");
 const { REAL_IMAGE_PATHS } = require("./fixtures/make-real-images");
 const { isCompletePng, readPngText } = require("../electron/ipc/pngText");
@@ -93,10 +94,10 @@ test.describe("Scene depth", () => {
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), DEPTH_FIXTURE);
     await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window);
-    // Switch to Text tool — that's where the Scene Depth section lives.
+    // To the photo's panel in Properties — that's where the Scene Depth section lives.
     // The backdoor registers in an effect a beat after Save becomes visible.
-    await window.waitForFunction(() => typeof window.__afterframeTest?.setTool === "function", null, { timeout: 10_000 });
-    await window.evaluate(() => window.__afterframeTest.setTool("text"));
+    await window.waitForFunction(() => typeof window.__afterframeTest?.openTool === "function", null, { timeout: 10_000 });
+    await openTool(window, "image");
   });
   test.afterAll(async () => {
     await closeApp(app, userDataDir);
@@ -106,6 +107,11 @@ test.describe("Scene depth", () => {
   const generateButton = () => window.getByRole("button", { name: /Generate scene depth/i });
   const readyButton = () => window.getByRole("button", { name: /Depth ready/i });
   const cachedMaps = () => fs.readdirSync(path.join(userDataDir, "depth-cache")).filter((name) => name.endsWith(".png"));
+  // A photo opened, and the panel of it that has its depth.
+  async function openOn(file) {
+    await openEditorOn(window, file);
+    await openTool(window, "image");
+  }
 
   async function makePhotos() {
     await closeEditor(window);
@@ -122,7 +128,7 @@ test.describe("Scene depth", () => {
   async function generateDepth(name) {
     const file = path.join(photoDir, name);
     const before = cachedMaps();
-    await openEditorOn(window, file, "text");
+    await openOn(file);
     await generateButton().click();
     await expect(readyButton()).toBeVisible({ timeout: 90_000 });
     await closeEditor(window);
@@ -199,14 +205,14 @@ test.describe("Scene depth", () => {
     const maps = cachedMaps();
 
     const photo = path.join(photoDir, "again.jpg");
-    await openEditorOn(window, photo, "text");
+    await openOn(photo);
     await expect(readyButton()).toBeVisible();
     await closeEditor(window);
     expect(cachedMaps()).toEqual(maps);
 
     const whole = fs.readFileSync(map);
     fs.writeFileSync(map, whole.subarray(0, Math.floor(whole.length / 2)));
-    await openEditorOn(window, photo, "text");
+    await openOn(photo);
     await generateButton().click();
     await expect(readyButton()).toBeVisible({ timeout: 90_000 });
     await closeEditor(window);
@@ -234,7 +240,7 @@ test.describe("Scene depth", () => {
     const mask = () => window.evaluate(() => window.__afterframeTest.getLayerMask("behind"));
     const red = `data:image/png;base64,${(await sharp({ create: { width: 64, height: 64, channels: 4, background: "#ff0000" } }).png().toBuffer()).toString("base64")}`;
 
-    // Text, with a layer half way in.
+    // The photo's panel, with a layer half way in.
     async function openRaw() {
       await callToolOk(mcpPort, "show_in_app", { asset_ids: [raw.asset_id] });
       await window.locator(`[data-gallery-item='true'][data-asset-id="${raw.asset_id}"]`).click();
@@ -243,20 +249,19 @@ test.describe("Scene depth", () => {
       await waitForEditor(window, { preview: true, previewTimeout: 90_000 });
       expect((await lutState()).sourcePath).not.toMatch(/raw-edit-cache/);
       await window.evaluate((stickerPath) => {
-        window.__afterframeTest.setTool("text");
         window.__afterframeTest.setTestLayers([{
           id: "behind", type: "sticker", stickerPath, naturalWidth: 64, naturalHeight: 64,
           scale: 1, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 0.5,
         }]);
-        window.__afterframeTest.selectLayers([]);
       }, red);
+      await openTool(window, "image");
     }
     // To the LUT tool until its render is on screen, and back.
     async function throughLut() {
       await window.getByTestId("tool-lut").click();
       await expect.poll(async () => (await lutState()).sourcePath, { timeout: 60_000 }).toMatch(/raw-edit-cache/);
       await waitForEditor(window, { preview: true, previewTimeout: 60_000 });
-      await window.evaluate(() => window.__afterframeTest.setTool("text"));
+      await openTool(window, "image");
       await window.evaluate(() => window.__afterframeTest.waitForRender());
     }
 
