@@ -1286,13 +1286,30 @@ export default function EditorOverlay({
   // template, else to its first control; not to the page (docs/focus-design.md, rule 1).
   // After the panels' own hand-offs (TemplateSection, TemplateHeader, LayerInspector), which
   // run first, and before the tool's (below), which comes after. A focus the pointer gave, or
-  // one taken out of the card, is the user's where they put it.
+  // one taken out of the card, is the user's where they put it; and so is one a control still
+  // there gave up on purpose (a field's Enter: rule 3), which is the page's.
   const keysInCardRef = useRef(false);
+  const cardFocusRef = useRef(null);
   useEffect(() => {
     const card = panelRef.current;
     if (!open || !card) return undefined;
-    const into = (event) => { keysInCardRef.current = !event.target.hasAttribute(POINTER_FOCUS_ATTR); };
-    const out = (event) => { if (event.relatedTarget && !card.contains(event.relatedTarget)) keysInCardRef.current = false; };
+    const into = (event) => {
+      keysInCardRef.current = !event.target.hasAttribute(POINTER_FOCUS_ATTR);
+      cardFocusRef.current = event.target;
+    };
+    const out = (event) => {
+      if (event.relatedTarget) {
+        if (!card.contains(event.relatedTarget)) keysInCardRef.current = false;
+        return;
+      }
+      // Chromium blurs a control it removes while it is still connected: whether it went is
+      // known once what removed it is done. One still there gave the focus up, and the page
+      // has it, though nothing is drawn again before a later key takes a panel away.
+      const { target } = event;
+      queueMicrotask(() => {
+        if (target.isConnected && cardFocusRef.current === target) keysInCardRef.current = false;
+      });
+    };
     const pressed = () => { keysInCardRef.current = false; };
     card.addEventListener("focusin", into);
     card.addEventListener("focusout", out);
@@ -1300,6 +1317,7 @@ export default function EditorOverlay({
     return () => {
       // Nor is it where the user is once the editor is closed, or opened again.
       keysInCardRef.current = false;
+      cardFocusRef.current = null;
       card.removeEventListener("focusin", into);
       card.removeEventListener("focusout", out);
       document.removeEventListener("pointerdown", pressed, true);
@@ -1310,6 +1328,9 @@ export default function EditorOverlay({
     const focused = document.activeElement;
     if (focused && focused !== document.body) return;
     keysInCardRef.current = false;
+    // Only where the control the keys were on has gone: one still there gave the focus up, and
+    // a render can come before the focusout's check says so.
+    if (cardFocusRef.current?.isConnected) return;
     const shown = panelRef.current?.querySelector("[data-editor-panel]");
     (shown?.querySelector('[data-frame-template] > button[aria-current="true"]')
       ?? shown?.querySelector("[data-frame-template] > button")

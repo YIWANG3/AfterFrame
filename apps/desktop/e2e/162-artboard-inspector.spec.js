@@ -20,7 +20,8 @@
 // main thread, none made for words typed. In Properties a template put on stays there,
 // Change template opens its panel, two texts are aligned, Split opens from the artboard's
 // panel; from the keys, Undo and Escape that take a panel away hand the focus on in the
-// card. In Chinese the ratio's cells are one line each.
+// card, and a field's Enter, from the mouse or the keys, gives it to the page, which keeps
+// it. In Chinese the ratio's cells are one line each.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -60,6 +61,7 @@ const depthSection = () => window().locator('[data-editor-section="Scene Depth"]
 const depthPosition = () => window().getByTestId("depth-position");
 const signpost = () => window().getByTestId("text-depth-signpost");
 const focusedRow = () => window().evaluate(() => document.activeElement?.getAttribute("data-layer-id") ?? null);
+const onPage = () => window().evaluate(() => document.activeElement === document.body);
 const wrapperOf = (id) => window().locator(`[data-editor-layer-wrapper="${id}"]`);
 const boardOf = (doc) => doc.artboards[0];
 const photoNode = (doc) => boardOf(doc).children.find(({ id }) => id === "photo");
@@ -816,6 +818,84 @@ test("from the keys, Undo that takes away the text inspected and Escape on the p
   await expect.poll(() => panelOf(window())).toBe("artboard");
   await window().waitForTimeout(300);
   expect(await inCard(), "after a click").toBe(false);
+});
+
+// A field's Enter gives the focus to the page (docs/focus-design.md, rule 3), and nothing in
+// the card takes it back: Space is then the hand's, not a press of a template's button.
+async function spaceIsTheHand() {
+  const { historyIndex } = await rendered();
+  await window().keyboard.down(" ");
+  await window().keyboard.up(" ");
+  await window().waitForTimeout(500);
+  expect((await rendered()).historyIndex, "Space pressed nothing").toBe(historyIndex);
+}
+
+// The Custom size's field and a margin's cell are focused from code after a click (as the
+// chip opens it, and on the cell's mouseup), so not marked as the pointer's.
+test("Enter in the Custom size's field, opened by its chip, gives the focus to the page: Space then puts on no template", async () => {
+  await open();
+  expect(await openTool(window(), "artboard")).toEqual({ tool: "inspect", panel: "artboard" });
+  await sizeChip("custom").click();
+  const custom = window().getByTestId("export-px");
+  await expect(custom).toBeFocused();
+  await custom.selectText();
+  await window().keyboard.type("1500");
+  await step(() => window().keyboard.press("Enter"));
+  expect(boardOf(await call("getDocument")).export.scale).toEqual({ mode: "long-edge", px: 1500 });
+  expect(await onPage(), "after the Custom size's Enter").toBe(true);
+  await spaceIsTheHand();
+  expect(boardOf(await call("getDocument")).children.filter(({ type }) => type === "instance"), "no template").toEqual([]);
+});
+
+test("Enter in a margin's cell, clicked in Frame with a template on, gives the focus to the page: Space then leaves the margins", async () => {
+  await open();
+  expect((await openTool(window(), "frame")).tool).toBe("frame");
+  await step(() => window().locator('[data-frame-template="bar-id"] > button').click());
+  const top = window().locator('[data-editor-panel] [title="Top"] input[type="number"]');
+  await top.click();
+  await expect(top).toBeFocused();
+  await top.selectText();
+  await window().keyboard.type("9");
+  await step(() => window().keyboard.press("Enter"));
+  const { pad } = boardOf(await call("getDocument")).size;
+  expect(pad.top).toBeCloseTo(0.09, 6);
+  expect(await onPage(), "after the margin's Enter").toBe(true);
+  await spaceIsTheHand();
+  expect(boardOf(await call("getDocument")).size.pad, "the template not put on again").toEqual(pad);
+});
+
+// From the keys, with a size typed or nothing changed (nothing is drawn again then): a key
+// that takes the field's panel away after it does not bring the focus back into the card.
+test("Enter in a field from the keys gives the focus to the page: the arrows move the text, and Escape after an Enter that changed nothing leaves it there", async () => {
+  await open();
+  await step(() => call("setTestLayers", [textLayer("words")]));
+  expect(await openTool(window(), "inspect")).toEqual({ tool: "inspect", panel: "artboard" });
+  await call("selectLayers", ["words"]);
+  await expect.poll(() => panelOf(window())).toBe("layer");
+  const size = window().locator('[data-editor-panel="layer"] [data-editor-section="Font"] input[type="number"]').first();
+  await size.focus();
+  await size.selectText();
+  await window().keyboard.type("140");
+  await step(() => window().keyboard.press("Enter"));
+  expect(await onPage(), "after a size typed and Enter").toBe(true);
+
+  // The arrows are the stage's again: the text moves a screen pixel, one step.
+  const at = (s) => s.displayLayers.find((layer) => layer.id === "words");
+  const before = await rendered();
+  const after = await step(() => window().keyboard.press("ArrowRight"));
+  expect(at(after).x - at(before).x).toBeCloseTo(1 / before.outputRect.width, 6);
+  expect(await onPage(), "after the arrow").toBe(true);
+
+  await size.focus();
+  await window().keyboard.press("Enter");
+  await expect.poll(onPage, "after an Enter that changed nothing").toBe(true);
+  await window().keyboard.press("Escape");
+  await expect.poll(() => panelOf(window())).toBe("artboard");
+  expect(await call("getEditorOpen")).toBe(true);
+  await window().waitForTimeout(300);
+  expect(await onPage(), "after Escape").toBe(true);
+  await spaceIsTheHand();
+  expect(boardOf(await call("getDocument")).children.filter(({ type }) => type === "instance"), "no template").toEqual([]);
 });
 
 test("in Chinese the ratio's cells are one line each, the turn button beside them", async () => {
