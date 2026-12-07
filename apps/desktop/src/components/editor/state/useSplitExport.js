@@ -20,7 +20,7 @@ import {
   buildTransformedCanvas, canvasToBlob, cutRotatedCrop, getSourceDimensions,
   inferMimeType, releaseCanvasImage,
 } from "../render/canvasHelpers";
-import { MIN_SPLIT_COUNT, panelBoundaries, regionToPixels } from "../splitMath";
+import { MIN_SPLIT_COUNT, panelBoundaries, regionToPixels, splitRectToPanels } from "../splitMath";
 import { pathSeparator } from "../../../utils/format";
 import { parentDir, pathParts } from "../pathParts";
 import { pad2 } from "../../../utils/math";
@@ -45,6 +45,14 @@ export function canvasFallbackAllowed(sourcePath, sourceImage) {
 // cut into at least two panels, and no export is running.
 export function canExportSplit({ blockedReason, region, count, exporting }) {
   return !blockedReason && !exporting && !!region && count >= MIN_SPLIT_COUNT;
+}
+
+// Where each of `count` panels of `region` is on a picture `board` ({ w, h }) big:
+// { left, top, width, height } in whole pixels, as sharp's extract has it. Null
+// without a region or a picture.
+export function splitWindowsOf(region, count, board) {
+  if (!region || !count || !board?.w || !board?.h) return null;
+  return splitRectToPanels(region, count, board.w, board.h).map(({ x, y, ...size }) => ({ left: x, top: y, ...size }));
 }
 
 // The panels take the original's format where the browser can encode it,
@@ -77,6 +85,9 @@ export function useSplitExport({
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState(null);
   const exportingRef = useRef(false);
+  // The last export, for the e2e backdoor (lastSplitExport): which way it went, its
+  // files, and where each panel is on the picture it was cut from.
+  const lastExportRef = useRef(null);
 
   async function exportCanvasPanels({ state: s, source, region, count, savePaths, grade }) {
     if (!source) throw new Error("Image not loaded");
@@ -126,10 +137,12 @@ export function useSplitExport({
     if (!saveBasePath) return null;
     const savePaths = splitPanelPaths(saveBasePath, outputDir, subfolder, count);
     exportingRef.current = true;
+    lastExportRef.current = null;
     setExporting(true);
     setProgress({ done: 0, total: count });
     try {
       let results = null;
+      let route = "canvas";
       const grade = getGrader?.(s.lut) || null; // sharp has no 3D LUT: canvas path
       if (sourcePath && !grade && api.has("processAndSavePanels")) {
         // sharp cannot read every original the editor opens (a HEIC: no
@@ -146,6 +159,7 @@ export function useSplitExport({
             flipY: s.flipY,
             quality: 92,
           });
+          route = "sharp";
           setProgress({ done: count, total: count });
         } catch (nativeError) {
           if (!canvasFallbackAllowed(sourcePath, source)) throw nativeError;
@@ -153,6 +167,15 @@ export function useSplitExport({
         }
       }
       if (!results) results = await exportCanvasPanels({ state: s, source, region, count, savePaths, grade });
+      // The picture the editor has, turned: the canvas cuts it. The main process cuts
+      // the file, which is that size unless the picture is the preview (useEditorImage
+      // marks it `downsampled`): then where its panels are on the file is not known here.
+      const { width: sw, height: sh } = getSourceDimensions(source);
+      const known = route === "canvas" || !source?.downsampled;
+      const board = known && sw && sh ? (s.quarterTurns % 2 ? { w: sh, h: sw } : { w: sw, h: sh }) : null;
+      lastExportRef.current = {
+        route, paths: results.map((panel) => panel.path), windows: splitWindowsOf(region, count, board), board, smaller: null,
+      };
       // Catalog registration is best-effort, like the single-image save.
       const assetIds = [];
       for (const panel of results) {
@@ -188,5 +211,5 @@ export function useSplitExport({
     }
   }
 
-  return { exporting, progress, exportSplit: (options) => original.using(runExport(options)) };
+  return { exporting, progress, lastExportRef, exportSplit: (options) => original.using(runExport(options)) };
 }

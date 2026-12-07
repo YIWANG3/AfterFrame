@@ -1213,7 +1213,8 @@ export default function EditorOverlay({
     orderLayers: (parentId, ids) => layersCommand((doc) => orderSiblings(doc, parentId, ids)),
     stepLayers: stepRows,
     lutTool, stickerTool, sourcePath, imageCanvasRef, roi, roiCanvasRef, roiPaintedRef, frames, artboardRef,
-    splitToolRef, splitDestRef, splitExportingRef, splitExportRef, saveBasePath,
+    splitToolRef, splitDestRef, splitExportingRef, splitExportRef, splitLastExportRef: splitExport.lastExportRef,
+    splitSourceDims, saveBasePath,
     layersPanel: { open: layersPanel === "open", shown: layersShown },
     setLayersPanel: (value) => {
       setLayersForced(false);

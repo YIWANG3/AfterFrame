@@ -690,6 +690,35 @@ describe("what the specs read and write of the layers", () => {
   });
 });
 
+describe("the split", () => {
+  const REGION = { x: 0.25, y: 0, width: 0.5, height: 1 };
+  const split = (patch = {}) => buildEditorTestApi({
+    lutTool: { testApi: {} }, stickerTool: { testApi: {} },
+    splitToolRef: ref({ aspectKey: "1:1", count: 2, isAutoCount: true, rect: REGION, rectPx: null, splitImageRect: null, custom: { width: 4, height: 5 } }),
+    splitDestRef: ref({ outputDir: null, subfolder: true }), splitExportingRef: ref(false), splitLastExportRef: ref(null),
+    splitSourceDims: { width: 1001, height: 600 }, saveBasePath: "/photos/a.png", ...patch,
+  }, () => null);
+
+  it("has each panel in whole pixels of the picture they are cut from, edge to edge", () => {
+    const { board, windows } = split().getSplitState();
+    expect(board).toEqual({ w: 1001, h: 600 });
+    // 501 px from 250, cut 251 and 250 (panelBoundaries rounds as it goes).
+    expect(windows).toEqual([{ left: 250, top: 0, width: 251, height: 600 }, { left: 501, top: 0, width: 250, height: 600 }]);
+  });
+
+  it("has no panels before there is a region, nor a picture", () => {
+    const toolOf = (rect) => ref({ aspectKey: "1:1", count: 2, isAutoCount: true, rect, rectPx: null, splitImageRect: null, custom: null });
+    expect(split({ splitToolRef: toolOf(null) }).getSplitState()).toMatchObject({ board: { w: 1001, h: 600 }, windows: null });
+    expect(split({ splitSourceDims: null }).getSplitState()).toMatchObject({ board: null, windows: null });
+  });
+
+  it("lastSplitExport is what the last export recorded, nothing before one", () => {
+    expect(split().lastSplitExport()).toBe(null);
+    const last = { route: "sharp", paths: ["/a_split_01.png"], windows: [], board: { w: 1, h: 1 }, smaller: null };
+    expect(split({ splitLastExportRef: ref(last) }).lastSplitExport()).toBe(last);
+  });
+});
+
 describe("the thumbnails made", () => {
   it("are the Frame tool's sets and the photo's row's pictures drawn so far, none before either is there", () => {
     const tools = { lutTool: { testApi: {} }, stickerTool: { testApi: {} } };

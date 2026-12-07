@@ -28,7 +28,7 @@ import { previewContentRect } from "./render/renderContent";
 import { getBasePlacement, getStageBounds } from "./imageMath";
 import { layerTreeOf } from "./layers/layerTree";
 import { editOf, screenCrop } from "./state/cropGestures";
-import { resolveSplitOutputDir } from "./state/useSplitExport";
+import { resolveSplitOutputDir, splitWindowsOf } from "./state/useSplitExport";
 import { lastEncode } from "./render/encodeCanvas";
 import { roiRectInS2n } from "./render/roiRaster";
 import { traceNextSave } from "./render/saveDocument";
@@ -707,13 +707,17 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
       }
       return isSeen(h.imageCanvasRef.current) ? pixelAt(h.imageCanvasRef.current, u, v) : null;
     },
-    // Split tool (read through refs so the values are always current).
+    // Split tool (read through refs so the values are always current). `board`: the
+    // picture the panels are cut from ({ w, h }, the photo turned); `windows`: each
+    // panel on it, { left, top, width, height } in whole pixels, as the panel shows them.
     getSplitState: () => {
       const st = h.splitToolRef.current;
       const dest = h.splitDestRef.current;
+      const board = h.splitSourceDims ? { w: h.splitSourceDims.width, h: h.splitSourceDims.height } : null;
       return {
         aspectKey: st.aspectKey, count: st.count, isAutoCount: st.isAutoCount,
         rect: st.rect, rectPx: st.rectPx, splitImageRect: st.splitImageRect,
+        board, windows: splitWindowsOf(st.rect, st.count, board),
         custom: st.custom,
         outputDir: dest.outputDir, subfolder: dest.subfolder,
         resolvedOutputDir: resolveSplitOutputDir(h.saveBasePath, dest.outputDir, dest.subfolder),
@@ -723,6 +727,11 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     exportSplit: (dir, subfolder) => h.splitExportRef.current?.(
       dir ?? h.splitDestRef.current.outputDir, subfolder ?? h.splitDestRef.current.subfolder,
     ),
+    // The last split export: { route: "sharp" | "canvas", paths, windows, board, smaller }
+    // (windows on board, as in getSplitState), null before one or while one runs. After
+    // the main process cut a photo the editor has at preview size, board and windows are
+    // null: they would be the preview's, the files are the photo's.
+    lastSplitExport: () => h.splitLastExportRef?.current ?? null,
   };
 }
 

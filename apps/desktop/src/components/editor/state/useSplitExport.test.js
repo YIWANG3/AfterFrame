@@ -126,5 +126,73 @@ describe("a split export", () => {
     expect(getGrader.mock.calls).toEqual([[{ id: "L" }]]);
     // Mirrored, both halves whole.
     expect(api.saveImage.mock.calls.map(([, file]) => file)).toEqual([[40, 60, BLUE], [40, 60, RED]]);
+    // Cut on the canvas, from the picture there was.
+    expect(host.result.lastExportRef.current).toMatchObject({
+      route: "canvas", board: { w: 80, h: 60 },
+      windows: [{ left: 0, top: 0, width: 40, height: 60 }, { left: 40, top: 0, width: 40, height: 60 }],
+    });
+  });
+
+  it("is recorded for the e2e backdoor: which way it went, its files, and each panel on the picture turned", async () => {
+    const host = effectHost(() => useSplitExport({
+      saveBasePath: PHOTO, sourcePath: PHOTO, original: useHeldOriginal("a"),
+      sourceImageRef: { current: { width: 80, height: 60 } },
+      editorStateRef: { current: { split: { rect: REGION }, quarterTurns: 1, freeAngle: 0, flipX: false, flipY: false } },
+      getPanels: () => ({ region: REGION, count: 2 }), getBlockedReason: () => null, t: (key) => key,
+    }), {});
+    expect(host.result.lastExportRef.current).toBe(null);
+    await host.result.exportSplit({ outputDir: "/out", subfolder: false });
+    expect(host.result.lastExportRef.current).toEqual({
+      route: "sharp", paths: ["/out/a_split_01.jpg", "/out/a_split_02.jpg"], board: { w: 60, h: 80 },
+      windows: [{ left: 0, top: 0, width: 30, height: 80 }, { left: 30, top: 0, width: 30, height: 80 }], smaller: null,
+    });
+  });
+
+  it("is forgotten as another export begins: one that fails leaves none", async () => {
+    const host = effectHost(() => useSplitExport({
+      saveBasePath: PHOTO, sourcePath: PHOTO, original: useHeldOriginal("a"),
+      sourceImageRef: { current: { width: 80, height: 60 } },
+      editorStateRef: { current: { split: { rect: REGION }, quarterTurns: 0, freeAngle: 0, flipX: false, flipY: false } },
+      getPanels: () => ({ region: REGION, count: 2 }), getBlockedReason: () => null, t: (key) => key,
+    }), {});
+    await host.result.exportSplit({ outputDir: "/out", subfolder: false });
+    expect(host.result.lastExportRef.current).toMatchObject({ route: "sharp" });
+    let fail;
+    api.processAndSavePanels.mockReturnValueOnce(new Promise((resolve, reject) => { fail = reject; }));
+    const exporting = host.result.exportSplit({ outputDir: "/out", subfolder: false });
+    expect(host.result.lastExportRef.current).toBe(null); // while it runs
+    fail(new Error("disk full"));
+    expect(await exporting).toBe(null);
+    expect(host.result.lastExportRef.current).toBe(null);
+  });
+
+  // The main process cuts the file; a picture decoded at preview size is not its size.
+  it("from a photo the editor has at preview size: the main process's panels are not on that picture, the canvas's are", async () => {
+    const small = picture("#ff0000", "#0000ff");
+    small.downsampled = true;
+    const hostOf = (getGrader) => effectHost(() => useSplitExport({
+      saveBasePath: PHOTO, sourcePath: PHOTO, original: useHeldOriginal("a"), sourceImageRef: { current: small },
+      editorStateRef: { current: { split: { rect: REGION }, quarterTurns: 0, freeAngle: 0, flipX: false, flipY: false, lut: { id: "L" } } },
+      getPanels: () => ({ region: REGION, count: 2 }), getGrader, getBlockedReason: () => null, t: (key) => key,
+    }), {});
+    const native = hostOf(() => null);
+    await native.result.exportSplit({ outputDir: "/out", subfolder: false });
+    expect(native.result.lastExportRef.current).toMatchObject({ route: "sharp", board: null, windows: null });
+
+    // A LUT: cut here, from that very picture.
+    vi.stubGlobal("document", {
+      createElement: () => Object.assign(new SoftCanvas(), { toBlob: (done) => done({ arrayBuffer: async () => null }) }),
+    });
+    const copy = async (cut) => {
+      const graded = new SoftCanvas(cut.width, cut.height);
+      graded.getContext("2d").drawImage(cut, 0, 0);
+      return graded;
+    };
+    const canvas = hostOf(() => copy);
+    expect(await canvas.result.exportSplit({ outputDir: "/out", subfolder: false })).toHaveLength(2);
+    expect(canvas.result.lastExportRef.current).toMatchObject({
+      route: "canvas", board: { w: 80, h: 60 },
+      windows: [{ left: 0, top: 0, width: 40, height: 60 }, { left: 40, top: 0, width: 40, height: 60 }],
+    });
   });
 });
