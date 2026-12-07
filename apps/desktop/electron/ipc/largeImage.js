@@ -16,6 +16,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { LARGE_IMAGE_MAX_EDGE } = require("../../shared/largeImages.mjs");
+const originals = require("../media/originalFiles");
 
 // Each one decoding holds the photo twice (its own buffer and the surface), so a
 // photo stepped to waits for the one stepped past: up to a quarter of a second,
@@ -52,6 +53,8 @@ function register({
   // the <img> the lightbox falls back to (e2e/22, launchApp's lightboxGpu).
   addonPath = process.env.AFTERFRAME_LARGE_IMAGE_ADDON || path.join(nativeBin || "", "large-image.node"),
   platform = process.platform, arch = process.arch, loadAddon = require,
+  // The original's stat, off the main thread (tests: at once).
+  statFile = originals.stat,
 }) {
   const supported = platform === "darwin" && arch === "arm64" && Boolean(sharedTexture?.importSharedTexture);
   let addon;
@@ -118,7 +121,8 @@ function register({
     const file = path.resolve(request.path);
     let allowed = false;
     try {
-      allowed = await allowlist.isAllowedMediaPathLoaded(file) && fs.statSync(file).isFile();
+      // An original, often on a network share: looked at off the main thread.
+      allowed = await allowlist.isAllowedMediaPathLoaded(file) && (await statFile(file)).isFile();
     } catch { /* gone */ }
     if (!allowed || !page.wanted.has(request.token)) { page.wanted.delete(request.token); return null; }
     return new Promise((resolve) => {

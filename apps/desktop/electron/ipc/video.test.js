@@ -132,3 +132,26 @@ test("filmstrips past the budget: the least recently hovered folder goes", async
   const [secondFrame] = await ask("app:video-keyframes", clips[1], 12);
   assert.deepEqual(fs.readdirSync(path.join(userData, "video-keyframes")), [path.basename(path.dirname(secondFrame))]);
 });
+
+// docs/review/2026-12-05-前后台资源争用梳理.md, B12: a hover over a video card
+// asks for its filmstrip, and the clip, often on a network share, was statted
+// in step: the main process, and every request of the renderer's, stopped
+// for seconds while the link was busy.
+test("the filmstrip and the proxy look at the clip off the main thread", async (t) => {
+  const { ask, clip } = setup(async (args) => {
+    if (args[0] === "frames") fs.writeFileSync(path.join(args[2], "frame_1.jpg"), "a frame");
+    else fs.writeFileSync(args[2], "an mp4");
+    return {};
+  });
+  const inStep = [];
+  for (const name of ["statSync", "existsSync", "lstatSync", "accessSync"]) {
+    const original = fs[name];
+    fs[name] = (file, ...rest) => { inStep.push(`${name} ${file}`); return original(file, ...rest); };
+    t.after(() => { fs[name] = original; });
+  }
+  assert.equal((await ask("app:video-keyframes", clip, 2)).length, 1);
+  assert.ok(await ask("app:video-proxy", clip));
+  assert.deepEqual(inStep.filter((call) => call.endsWith(` ${path.resolve(clip)}`)), []);
+  assert.deepEqual(await ask("app:video-keyframes", `${clip}.gone`, 2), []);
+  assert.equal(await ask("app:video-proxy", `${clip}.gone`), null);
+});
