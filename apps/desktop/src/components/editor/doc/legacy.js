@@ -22,6 +22,7 @@ import {
   DEPTH_MASK_ID, attachedFromLegacy, boardOf, isBehindSubject, isOfFrame, isOnPhoto, legacyFromNode, placedFromLegacy,
 } from "./legacyLayers";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
+import { isWholeCrop } from "./slices";
 
 /** A template's instance on the artboard. */
 export const FRAME_ID = "frame";
@@ -143,7 +144,7 @@ export function legacyFromDoc(doc, { s1, blobs, layout = null }) {
       split: slicesToLegacy(board.slices),
       lut: lutToLegacy(photo.adjustments),
     },
-    normalizedCrop: isWhole(photo.geometry.crop) ? null : normalizedCrop,
+    normalizedCrop: isWholeCrop(photo.geometry.crop) ? null : normalizedCrop,
     layers,
     depth: { feather: depthMask ? depthMask.feather : DEFAULT_FEATHER },
   };
@@ -197,8 +198,6 @@ export function withOwnIds(layers, reserved, prefix = null, avoid = []) {
     return id === layer.id ? layer : { ...layer, id };
   });
 }
-
-const isWhole = ({ cx, cy, w, h }) => cx === 0.5 && cy === 0.5 && w === 1 && h === 1;
 
 // The file's hash is only worked out for a recipe that is saved.
 export function adjustmentsFromLegacy(lut) {

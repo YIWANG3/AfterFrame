@@ -77,6 +77,12 @@ export const COMPONENT_FORMATS = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ O
 export const GROUP_KINDS = /* @__PURE__ */ Object.freeze(["group", "clip"]);
 export const SHAPE_KINDS = /* @__PURE__ */ Object.freeze(["wash"]);
 export const SLICE_KINDS = /* @__PURE__ */ Object.freeze(["row"]);
+// The ratios a slice may be given by name (the split tool's presets); "custom" is
+// one of `custom`'s own.
+export const SLICE_ASPECT_KEYS = /* @__PURE__ */ Object.freeze(["1:1", "3:4", "2:3", "9:16", "4:5"]);
+const CUSTOM_SLICE_ASPECT = "custom";
+const SLICE_SIDES = [1, 100]; // of a custom ratio
+const SLICE_COUNTS = [2, 10];
 
 // What a text layer's binding can name (frameRender.resolveTokens, formatExif).
 export const BIND_TOKENS = /* @__PURE__ */ Object.freeze(["camera_model", "lens_model", "date", "author"]);
@@ -747,7 +753,11 @@ function checkFixed(board, path, { doc, add }) {
 
 function checkSlices(slices, path, { transition, add }) {
   if (!isPlain(slices)) return;
-  if (slices.legacy !== undefined && !transition) add(path, "slices-legacy");
+  if (slices.legacy === undefined) {
+    checkSliceShape(slices, path, add);
+    return;
+  }
+  if (!transition) add(path, "slices-legacy");
   const { region } = slices;
   if (region == null) {
     // The default region is worked out from the artboard.
@@ -758,6 +768,26 @@ function checkSlices(slices, path, { transition, add }) {
   // tool fits a region to another angle only when it is next opened.
   const slack = transition && slices.legacy ? LEGACY_REGION_SLACK : REGION_SLACK;
   const inside = (start, length) => isNumber(start) && isPositive(length) && start >= -slack && start + length <= 1 + slack;
+  if (!inside(region.x, region.w) || !inside(region.y, region.h)) add(`${path}.region`, "slices-region");
+}
+
+// Slices of the artboard (3.3). A default region is worked out from the artboard
+// when it is read, so there is none: one that is there is a mistake, said once.
+function checkSliceShape(slices, path, add) {
+  const { aspectKey, custom, count, region } = slices;
+  const isSide = (side) => isNumber(side) && side >= SLICE_SIDES[0] && side <= SLICE_SIDES[1];
+  if (aspectKey !== CUSTOM_SLICE_ASPECT && !SLICE_ASPECT_KEYS.includes(aspectKey)) add(`${path}.aspectKey`, "slices-aspect");
+  if (custom != null && !(isPlain(custom) && isSide(custom.w) && isSide(custom.h))) add(`${path}.custom`, "slices-aspect");
+  if (count != null && !(Number.isInteger(count) && count >= SLICE_COUNTS[0] && count <= SLICE_COUNTS[1])) add(`${path}.count`, "slices-count");
+  if (slices.auto && region != null) {
+    add(`${path}.region`, "slices-region");
+    return;
+  }
+  if (region == null) {
+    if (!slices.auto) add(`${path}.region`, "slices-region");
+    return;
+  }
+  const inside = (start, length) => isNumber(start) && isPositive(length) && start >= -REGION_SLACK && start + length <= 1 + REGION_SLACK;
   if (!inside(region.x, region.w) || !inside(region.y, region.h)) add(`${path}.region`, "slices-region");
 }
 

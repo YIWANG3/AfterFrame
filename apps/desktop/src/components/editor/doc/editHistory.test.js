@@ -406,6 +406,41 @@ describe("a run of commands", () => {
   });
 });
 
+// What a drag shows on its way (the split tool's region): live, and a step once it is let
+// go of, which one undo takes back.
+describe("a command shown live", () => {
+  const sized = (fontSize) => (doc) => setNodeFields(doc, "a", { fontSize });
+  const sizeOf = () => nodeOf(h.live.doc, "a").fontSize;
+  beforeEach(() => {
+    h.commitLayers([text("a")]);
+  });
+
+  it("is no step until it is committed, and then one", () => {
+    const was = sizeOf();
+    const made = [];
+    for (const size of [70, 80, 90]) h.applyDoc((doc) => { made.push(doc); return sized(size)(doc); });
+    expect([h.index, h.steps.length, sizeOf()]).toEqual([1, 2, 90]);
+    // Each is given what is live, the one before it.
+    expect(made[0]).toBe(h.steps[1].doc);
+    expect(nodeOf(made[2], "a").fontSize).toBe(80);
+    h.commitCurrent();
+    expect([h.index, h.steps.length]).toEqual([2, 3]);
+    expect(h.steps[2].doc).toBe(h.live.doc);
+    h.undo();
+    expect(sizeOf()).toBe(was);
+    h.redo();
+    expect(sizeOf()).toBe(90);
+  });
+
+  it("back where it began is no step", () => {
+    const was = sizeOf();
+    h.applyDoc(sized(80));
+    h.applyDoc(sized(was));
+    h.commitCurrent();
+    expect([h.index, h.steps.length]).toEqual([1, 2]);
+  });
+});
+
 // Each of U2's commands is a step, which Undo takes back, and Edited goes by (16.8).
 describe("U2's commands", () => {
   beforeAll(() => vi.stubGlobal("document", stubbedDocument()));

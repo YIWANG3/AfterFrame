@@ -295,6 +295,12 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     },
 
     apply,
+    /** What a command of the document's makes of it, live: no step (what a drag shows on
+     *  its way, as apply's of a state). Its release is one, by commitCurrent. */
+    applyDoc(make) {
+      stashView();
+      setLive(make(live.doc));
+    },
     applyLayers,
     record(state, view) {
       flushLayerCommit();

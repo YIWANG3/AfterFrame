@@ -13,7 +13,8 @@ import { cropExtentForAngle } from "./imageMath";
 import { panelBoundaries } from "../../../shared/splitGeometry.mjs";
 import { clamp } from "../../utils/math";
 
-export const SPLIT_ASPECT_KEYS = ["1:1", "3:4", "2:3", "9:16", "4:5"];
+// The presets are the document's (a slice's aspectKey is one of them, or custom).
+export { SLICE_ASPECT_KEYS as SPLIT_ASPECT_KEYS } from "../../../shared/editDocument.mjs";
 const DEFAULT_SPLIT_ASPECT_KEY = "3:4";
 export const MIN_SPLIT_COUNT = 2;
 export const MAX_SPLIT_COUNT = 10;

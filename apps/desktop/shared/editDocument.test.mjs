@@ -102,6 +102,11 @@ const BROKEN = [
   ["an empty slice region", (d) => { board(d).slices = { kind: "row", aspectKey: "3:4", custom: null, count: 3, region: { x: 0, y: 0, w: 0, h: 1 }, auto: true }; }, "artboards[0].slices.region", "slices-region"],
   ["no slice region, though the user dragged one", (d) => { board(d).slices = { kind: "row", aspectKey: "3:4", custom: null, count: 3, auto: false }; }, "artboards[0].slices.region", "slices-region"],
   ["today's split", (d) => { board(d).slices = { kind: "row", aspectKey: "3:4", custom: null, count: 3, region: { x: 0, y: 0, w: 1, h: 1 }, auto: false, legacy: true }; }, "artboards[0].slices", "slices-legacy"],
+  ["more slices than there may be", (d) => { board(d).slices = slicesOver(null, { count: 11, auto: true }); }, "artboards[0].slices.count", "slices-count"],
+  ["a slice count that is a fraction", (d) => { board(d).slices = slicesOver(null, { count: 2.5, auto: true }); }, "artboards[0].slices.count", "slices-count"],
+  ["a ratio of one's own for slices that has no width", (d) => { board(d).slices = slicesOver(null, { aspectKey: "custom", custom: { w: 0, h: 1 }, auto: true }); }, "artboards[0].slices.custom", "slices-aspect"],
+  ["slices of a ratio that is none of them", (d) => { board(d).slices = slicesOver(null, { aspectKey: "16:9", auto: true }); }, "artboards[0].slices.aspectKey", "slices-aspect"],
+  ["a region for slices over the default one", (d) => { board(d).slices = slicesOver({ x: 0, y: 0, w: 1, h: 1 }, { auto: true }); }, "artboards[0].slices.region", "slices-region"],
   ["a margin that is no number, on top", (d) => { board(d).size.pad.top = NaN; }, "artboards[0].size.pad", "pad"],
   ["a margin that is no number, on the right", (d) => { board(d).size.pad.right = "0"; }, "artboards[0].size.pad", "pad"],
   ["a margin that is no number, at the bottom", (d) => { board(d).size.pad.bottom = Infinity; }, "artboards[0].size.pad", "pad"],
@@ -362,6 +367,31 @@ test("an instance has detached elements only where it is given them, and only a 
   assert.deepEqual(normalizeDoc(framed).doc, framed);
   // What a collage's instance has of it is not a frame's: nothing says what it is there.
   assert.deepEqual(validateDoc(changed((d) => { node(d, "grid").detached = "c1"; }, "collage")), []);
+});
+
+// R3's slices (3.3): what is wrong with one is said once, where it is.
+test("slices of the artboard are sound in every way they may be, and each mistake is said once", () => {
+  const problems = (slices) => validateDoc(changed((d) => { board(d).slices = slices; })).map(({ path, code }) => `${path} ${code}`);
+  const at = (side, code) => `artboards[0].slices.${side} ${code}`;
+  const SOUND = [
+    slicesOver(null, { count: null, auto: true }),
+    slicesOver({ x: 0.1, y: 0.2, w: 0.3, h: 0.5 }, { aspectKey: "custom", custom: { w: 7, h: 5 }, count: 10 }),
+    slicesOver({ x: 0, y: 0, w: 1, h: 1 }, { aspectKey: "custom", custom: { w: 1, h: 100 }, count: 2 }),
+    ...["1:1", "3:4", "2:3", "9:16", "4:5"].map((aspectKey) => slicesOver(null, { aspectKey, custom: { w: 3, h: 4 }, auto: true })),
+  ];
+  for (const slices of SOUND) assert.deepEqual(problems(slices), [], JSON.stringify(slices));
+  assert.deepEqual(problems(slicesOver(null, { count: 11, auto: true })), [at("count", "slices-count")]);
+  assert.deepEqual(problems(slicesOver(null, { count: 1, auto: true })), [at("count", "slices-count")]);
+  assert.deepEqual(problems(slicesOver(null, { aspectKey: "custom", custom: { w: 0, h: 1 }, auto: true })), [at("custom", "slices-aspect")]);
+  assert.deepEqual(problems(slicesOver(null, { custom: { w: 3, h: 101 }, auto: true })), [at("custom", "slices-aspect")]);
+  assert.deepEqual(problems(slicesOver(null, { aspectKey: "free", auto: true })), [at("aspectKey", "slices-aspect")]);
+  // A region where the default one is, inside the artboard or not: once.
+  for (const region of [{ x: 0, y: 0, w: 1, h: 1 }, { x: 0.2, y: 0, w: 0.9, h: 1 }]) {
+    assert.deepEqual(problems(slicesOver(region, { auto: true })), [at("region", "slices-region")], JSON.stringify(region));
+  }
+  // Each where it is, all together.
+  assert.deepEqual(problems(slicesOver({ x: 0.2, y: 0, w: 0.9, h: 1 }, { aspectKey: "custom", custom: { w: 0, h: 1 }, count: 11 })),
+    [at("custom", "slices-aspect"), at("count", "slices-count"), at("region", "slices-region")]);
 });
 
 test("the transition allows its one exception and nothing else", () => {
