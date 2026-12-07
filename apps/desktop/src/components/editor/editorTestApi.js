@@ -548,6 +548,9 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // How many sets of the Frame panel's thumbnails were made: one more each time they
     // are all made again and shown in the panel (useFrameTool).
     getFrameThumbsMade: () => h.frameToolRef.current?.thumbsMade?.() ?? 0,
+    // How many pictures the photo's row in the layers panel was drawn with (PhotoThumb):
+    // one more each time the photo as it is seen changed and settled, the panel open.
+    getLayerThumbsMade: () => h.layerThumbsMadeRef?.current ?? 0,
     applyFramePreset: (templateId) => {
       const tpl = h.frameToolRef.current?.templates?.find((x) => x.id === templateId);
       return tpl ? h.applyFramePreset(tpl) : undefined;

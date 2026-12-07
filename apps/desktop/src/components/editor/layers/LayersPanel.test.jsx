@@ -116,6 +116,14 @@ describe("the panel", () => {
     expect(rowsOf(panel()).map(({ size }) => size)).toEqual(["6000 × 4500", null, null, null, null]);
   });
 
+  it("gives the photo's picture to the photo's row only", () => {
+    const photoThumb = { key: "k", ready: true, make: () => null, onDrawn: () => {} };
+    expect(rowsOf(panel({ photoThumb })).map(({ row, thumb }) => [row.id, thumb])).toEqual([
+      ["artboard", null], ["frame", null], ["photo", photoThumb], ["s", null], ["a", null],
+    ]);
+    expect(rowProps(panel(), "photo").thumb).toBeNull();
+  });
+
   it("selects the row clicked; ⇧, ⌘ or Ctrl adds it or takes it away", () => {
     const onSelectionChange = vi.fn();
     const host = panel({ selectedIds: new Set(["a"]), onSelectionChange });

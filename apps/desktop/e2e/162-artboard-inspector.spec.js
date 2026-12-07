@@ -15,7 +15,9 @@
 // photo is in that depth is in the text's own inspector; the Text tool has a row to it.
 // A row picked in the layers panel leaves the tool open where it can edit what is picked,
 // and opens Properties where it can't (U2's question 1); what else selects is not
-// followed. A text hidden is inspected and edited all the same, and stays hidden.
+// followed. A text hidden is inspected and edited all the same, and stays hidden. The
+// photo's row has a picture of it, made again once it is turned, none read back on the
+// main thread, none made for words typed.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -648,4 +650,98 @@ test("a text hidden and its row clicked: its inspector; a size typed is one step
   await expect(size).toHaveValue(String(larger));
   expect((await rendered()).layers.find(({ id }) => id === "words").fontSize).toBeGreaterThan(stored);
   expect((await pixels("shown.jpg")).equals(unwritten), "the text shown is saved").toBe(false);
+});
+
+// 8.2: the photo's row has a picture of the photo as it is seen, made again once that
+// changes and has settled, as the Frame tool's thumbnails are (125): from a copy a worker
+// read, drawn in memory, never read from the GPU on the main thread. Nothing typed makes
+// one. How many is counted; the pixels are not compared (software rendering on CI).
+test("the photo's row has a picture of it, made again once it is turned and not after, nothing read on the main thread; typing makes none", async () => {
+  await open();
+  await openTool(window(), "crop");
+  const thumb = rowOf("photo").getByTestId("layer-thumb");
+  await expect(thumb).toBeVisible({ timeout: 10_000 });
+  const made = () => call("getLayerThumbsMade");
+  // As many as there are, once a second has passed without another.
+  async function settledAt() {
+    let then = await made();
+    await expect.poll(async () => {
+      await window().waitForTimeout(1000);
+      const now = await made();
+      const same = now === then;
+      then = now;
+      return same;
+    }, { timeout: 15_000, intervals: [0] }).toBe(true);
+    return then;
+  }
+  const before = await settledAt();
+  expect(before).toBeGreaterThan(0);
+
+  await window().evaluate(() => {
+    const log = { reads: [], copies: [], workers: [] };
+    window.__rowThumbLog = log;
+    const canvasProto = HTMLCanvasElement.prototype;
+    const contextProto = CanvasRenderingContext2D.prototype;
+    const { toDataURL } = canvasProto;
+    const { getImageData, drawImage } = contextProto;
+    const RealWorker = window.Worker;
+    window.__rowThumbUnhook = () => {
+      Object.assign(canvasProto, { toDataURL });
+      Object.assign(contextProto, { getImageData, drawImage });
+      window.Worker = RealWorker;
+    };
+    const inMemory = (canvas) => !!canvas.getContext("2d")?.getContextAttributes().willReadFrequently;
+    const sizeOf = (c) => `${c.width}x${c.height}`;
+    canvasProto.toDataURL = function (...args) {
+      if (!inMemory(this)) log.reads.push(`toDataURL ${sizeOf(this)}`);
+      return toDataURL.apply(this, args);
+    };
+    contextProto.getImageData = function (...args) {
+      if (!inMemory(this.canvas)) log.reads.push(`getImageData ${sizeOf(this.canvas)}`);
+      return getImageData.apply(this, args);
+    };
+    // A canvas on the GPU drawn onto one in memory is a read, and so is one drawn onto the
+    // row's small canvas, which is not likely on the GPU itself.
+    contextProto.drawImage = function (source, ...rest) {
+      const onto = this.canvas;
+      if (source instanceof HTMLCanvasElement && !inMemory(source)
+        && (inMemory(onto) || onto.getAttribute?.("data-testid") === "layer-thumb")) {
+        log.copies.push({ source: sizeOf(source), onto: sizeOf(onto) });
+      }
+      return drawImage.call(this, source, ...rest);
+    };
+    window.Worker = class extends RealWorker {
+      constructor(url, options) {
+        super(url, options);
+        log.workers.push(String(url));
+      }
+    };
+  });
+  try {
+    await step(() => window().getByRole("button", { name: /90° L/ }).click());
+    await expect.poll(made, { timeout: 15_000 }).toBeGreaterThan(before);
+    const turned = await settledAt();
+    const log = await window().evaluate(() => window.__rowThumbLog);
+    expect(log.reads).toEqual([]);
+    expect(log.copies).toEqual([]);
+    expect(log.workers.filter((url) => /readPixelsWorker/.test(url)).length).toBeGreaterThan(0);
+    await expect(thumb).toBeVisible();
+
+    // A text typed into: the photo as it is seen is the same.
+    await openTool(window(), "text");
+    await step(() => call("setTestLayers", [textLayer("words")]));
+    await call("selectLayers", ["words"]);
+    const words = window().locator('[data-editor-section="Content"] textarea');
+    await expect(words).toBeVisible();
+    await words.click();
+    await window().keyboard.type(" and some more");
+    await expect(words).toHaveValue(/and some more$/);
+    expect(await settledAt(), "nothing made for words typed").toBe(turned);
+  } finally {
+    await window().evaluate(() => {
+      window.__rowThumbUnhook?.();
+      delete window.__rowThumbUnhook;
+      delete window.__rowThumbLog;
+    });
+  }
 });

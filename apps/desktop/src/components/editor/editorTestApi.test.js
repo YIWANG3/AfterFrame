@@ -689,3 +689,13 @@ describe("what the specs read and write of the layers", () => {
     expect(said(setHidden(edit.doc, "lens", true)).map(([id]) => id)).toEqual(["frame/model", "frame/logo", "mine"]);
   });
 });
+
+describe("the thumbnails made", () => {
+  it("are the Frame tool's sets and the photo's row's pictures drawn so far, none before either is there", () => {
+    const tools = { lutTool: { testApi: {} }, stickerTool: { testApi: {} } };
+    const made = buildEditorTestApi({ ...tools, frameToolRef: ref({ thumbsMade: () => 2 }), layerThumbsMadeRef: ref(3) });
+    expect([made.getFrameThumbsMade(), made.getLayerThumbsMade()]).toEqual([2, 3]);
+    const none = buildEditorTestApi({ ...tools, frameToolRef: ref() });
+    expect([none.getFrameThumbsMade(), none.getLayerThumbsMade()]).toEqual([0, 0]);
+  });
+});

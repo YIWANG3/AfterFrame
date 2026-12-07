@@ -768,6 +768,18 @@ export default function EditorOverlay({
   });
   // Its colours, for the Frame panel's swatch of them.
   const bgPalette = useSettledPalette(frameAtHand, plain);
+  // The photo's row's picture in the layers panel (layers/PhotoThumb.jsx), made from it as
+  // the Frame tool's thumbnails are, again for another layoutKey; and how many were drawn
+  // (the test backdoor's getLayerThumbsMade).
+  const layerThumbsMadeRef = useRef(0);
+  const photoThumb = {
+    key: plain.layoutKey,
+    ready: plain.ready,
+    make: () => plain.layoutPlain(transformedPreview, normalizedCrop, freeAngle),
+    onDrawn: () => {
+      layerThumbsMadeRef.current += 1;
+    },
+  };
   // The size a template is laid out on.
   const contentDims = useMemo(
     () => (transformedPreview ? getContentDims(transformedPreview, normalizedCrop) : null),
@@ -1191,7 +1203,7 @@ export default function EditorOverlay({
     editorState, editorStateRef, layersRef, cropView, cropViewRef, setCropView, artboardView,
     cropRect, displayLayers, selectedIds, historyIndexRef, historyRef,
     imageRect, screenOutputRect, screenOutputView, viewTransform: shownTransform, placement, viewportSize,
-    commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef, layoutEnv, blobs, transformedPreview, normalizedCrop,
+    commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef, layerThumbsMadeRef, layoutEnv, blobs, transformedPreview, normalizedCrop,
     deleteLayer: (id) => deleteRows([id]), deleteLayers: deleteRows,
     moveLayer: handleMoveLayer, selectLayers, undo: handleUndo, redo: handleRedo, setLayerFields,
     orderLayers: (parentId, ids) => layersCommand((doc) => orderSiblings(doc, parentId, ids)),
@@ -1804,6 +1816,7 @@ export default function EditorOverlay({
           t={t}
           depth={!!depthField}
           size={exportSize}
+          photoThumb={photoThumb}
           frozen={tool === "split"}
           onHover={hoverLayer}
           onShow={(id) => toggleRows(toggleShown, [id])}

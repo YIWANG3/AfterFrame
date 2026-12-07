@@ -12,6 +12,7 @@ import { collectLogoNeeds } from "../render/frameRender";
 import { USER_TEMPLATE_PREFIX, logoElementOf, resolveSource } from "../frameUserTemplates";
 import { inMemoryCopy } from "../render/inMemoryCopy";
 import { releaseCanvasImage } from "../render/canvasHelpers";
+import { thumbPhoto } from "../render/thumbPhoto";
 import { mockupMatchFor } from "../mockups";
 import { createFrameResources } from "../doc/frameResources";
 import { thumbnailKey } from "../doc/thumbnailDoc";
@@ -20,18 +21,6 @@ import { stableHash } from "../../../../shared/editGeometry.mjs";
 import { frameLoaders } from "./frameLoaders";
 import { drawThumbnails } from "./frameThumbnails";
 import { cameraLabel, ensureFrameFontsLoaded } from "./useFrameResources";
-
-// The thumbnails' photo: the content, a few times smaller than it is.
-const THUMB_WIDTH = 260;
-function thumbPhoto(content) {
-  const canvas = document.createElement("canvas");
-  canvas.width = THUMB_WIDTH;
-  canvas.height = Math.max(1, Math.round((content.height * THUMB_WIDTH) / content.width));
-  const ctx = canvas.getContext("2d");
-  ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(content, 0, 0, canvas.width, canvas.height);
-  return canvas;
-}
 
 // `plain` is the content as it is seen (usePlainPreview): what a thumbnail frames.
 // `resources` is useFrameResources's. `doc`: the edit's document, whose all a thumbnail
