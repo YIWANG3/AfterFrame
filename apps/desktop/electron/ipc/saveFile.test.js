@@ -195,38 +195,10 @@ for (const orientation of [1, 2, 3, 4, 5, 6, 7, 8]) {
   });
 }
 
-test("the panels of a mirrored, cropped split are the preview's, left to right", async (t) => {
-  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-savefile-panels-"));
-  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
-
-  const region = { x: 0.1, y: 0.2, width: 0.55, height: 0.6 };
-  const cases = [
-    // These come to a mirror and nothing else.
-    { orientation: 1, flipX: true },
-    { orientation: 2, flipX: false },
-    { orientation: 4, flipX: false, quarterTurns: 2 },
-    { orientation: 6, flipX: true, quarterTurns: 1 },
-    // A mirror the file's own undoes, and one with a turn.
-    { orientation: 2, flipX: true },
-    { orientation: 6, flipX: true },
-  ];
-  // Each source is written once: on Windows sharp still holds a file it has
-  // read, and it cannot be written over.
-  const sources = new Map();
-  for (const orientation of new Set(cases.map((c) => c.orientation))) {
-    sources.set(orientation, await writeOriented(dir, orientation, CROP_PIXELS));
-  }
-  for (const { orientation, quarterTurns = 0, flipX } of cases) {
-    const label = `o${orientation}_q${quarterTurns}_x${flipX ? 1 : 0}`;
-    const sourcePath = sources.get(orientation);
-    const savePaths = [1, 2].map((n) => path.join(dir, `${label}_${n}.png`));
-    const results = await processAndSavePanels({ sourcePath, savePaths, region, quarterTurns, flipX });
-    const panels = await Promise.all(savePaths.map((file) => grayGrid(writtenPanels.get(file))));
-    const joined = panels[0].rows.map((row, y) => [...row, ...panels[1].rows[y]]);
-    const expected = cropGrid(await previewReference(sourcePath, { quarterTurns, flipX, flipY: false }), region);
-    assert.deepEqual(joined, expected.rows, `${label}: the panels are not the region the preview shows`);
-    assert.deepEqual(results.map((r) => [r.width, r.height]), panels.map((p) => [p.width, p.height]), label);
-  }
+test("a split from before R3, without a count or a region, is refused", async () => {
+  const old = { sourcePath: "/photos/a.jpg", savePaths: ["/out/a_1.jpg", "/out/a_2.jpg"], region: { x: 0, y: 0, width: 1, height: 1 } };
+  await assert.rejects(processAndSavePanels(old), /before R3/);
+  await assert.rejects(processAndSavePanels({ ...old, region: null, count: 2 }), /before R3/);
 });
 
 test("the saved file is upright for viewers too: no leftover orientation tag", async (t) => {

@@ -28,7 +28,7 @@ import { previewContentRect } from "./render/renderContent";
 import { getBasePlacement, getStageBounds } from "./imageMath";
 import { layerTreeOf } from "./layers/layerTree";
 import { editOf, screenCrop } from "./state/cropGestures";
-import { resolveSplitOutputDir, splitWindowsOf } from "./state/useSplitExport";
+import { resolveSplitOutputDir } from "./state/useSplitExport";
 import { lastEncode } from "./render/encodeCanvas";
 import { roiRectInS2n } from "./render/roiRaster";
 import { traceNextSave } from "./render/saveDocument";
@@ -308,7 +308,7 @@ async function openTool(h, latest, key, timeoutMs = 5000) {
 // gave last, kept over renders ({ itemKey, ids }).
 // A whole document as one step, once rendered (the backdoor's loadDocument).
 async function loadDocument(h, latest, doc) {
-  const problems = validateDoc(doc, { transition: true });
+  const problems = validateDoc(doc);
   if (problems.length) throw new Error(`loadDocument: ${JSON.stringify(problems)}`);
   if (JSON.stringify(doc.sources) !== JSON.stringify(h.editRef.current.doc.sources)) {
     throw new Error("loadDocument: the document is of another photo (its sources are not the open one's)");
@@ -707,17 +707,22 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
       }
       return isSeen(h.imageCanvasRef.current) ? pixelAt(h.imageCanvasRef.current, u, v) : null;
     },
-    // Split tool (read through refs so the values are always current). `board`: the
-    // picture the panels are cut from ({ w, h }, the photo turned); `windows`: each
-    // panel on it, { left, top, width, height } in whole pixels, as the panel shows them.
+    // Split tool (read through refs so the values are always current). `rect`: the region
+    // as it is read (doc/slices.resolveSlices: the default one where none was dragged),
+    // normalized to the artboard, { x, y, width, height }; the one stored is the
+    // document's (getDocument().artboards[0].slices). `custom`: { width, height }.
+    // `board`: the artboard's whole pixels at the photo's own size, which the panels are
+    // cut on ({ w, h }); `windows`: each panel on it, { left, top, width, height }, as the
+    // panel and the header say. `boardRect`: the artboard's box on the stage; `picture`:
+    // the stage picture's { status, generation } (useSplitPicture).
     getSplitState: () => {
       const st = h.splitToolRef.current;
       const dest = h.splitDestRef.current;
-      const board = h.splitSourceDims ? { w: h.splitSourceDims.width, h: h.splitSourceDims.height } : null;
       return {
-        aspectKey: st.aspectKey, count: st.count, isAutoCount: st.isAutoCount,
-        rect: st.rect, rectPx: st.rectPx, splitImageRect: st.splitImageRect,
-        board, windows: splitWindowsOf(st.rect, st.count, board),
+        aspectKey: st.aspectKey, count: st.count, isAutoCount: st.isAutoCount, auto: st.auto,
+        rect: st.rect, rectPx: st.rectPx, boardRect: h.splitBox ?? null,
+        board: st.board, windows: st.windows,
+        picture: h.splitPicture ? { status: h.splitPicture.status, generation: h.splitPicture.generation } : null,
         custom: st.custom,
         outputDir: dest.outputDir, subfolder: dest.subfolder,
         resolvedOutputDir: resolveSplitOutputDir(h.saveBasePath, dest.outputDir, dest.subfolder),
@@ -728,9 +733,8 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
       dir ?? h.splitDestRef.current.outputDir, subfolder ?? h.splitDestRef.current.subfolder,
     ),
     // The last split export: { route: "sharp" | "canvas", paths, windows, board, smaller }
-    // (windows on board, as in getSplitState), null before one or while one runs. After
-    // the main process cut a photo the editor has at preview size, board and windows are
-    // null: they would be the preview's, the files are the photo's.
+    // (saveDocument's: the windows on the board the files were cut on), null before one
+    // or while one runs.
     lastSplitExport: () => h.splitLastExportRef?.current ?? null,
   };
 }

@@ -614,3 +614,57 @@ describe("a save waits for what the edit is drawn with", () => {
     expect(savesOf().map(({ layers }) => layers)).toEqual([[layer("without its logo")]]);
   });
 });
+
+// The split tool's export (useSplitExport) waits and writes through the same two.
+describe("the split tool's", () => {
+  const SLICES = { savePaths: ["/out/a_01.jpg", "/out/a_02.jpg"], onProgress: () => {} };
+
+  it("slices are written as Save As writes the edit: the same pixels, version and EXIF", async () => {
+    const raw = mount({ item: { ...photo, asset_type: "raw", image_path: "/photos/a.cr3" }, layers: [layer("one")], sourcePath: "/renders/a.jpg" });
+    await raw.result.handleSaveAs();
+    const save = { doc: { layers: [layer("one")] }, env: { layout: "laid out" }, photo: { sid: SID, picture: "picture", pixelPath: "/renders/a.jpg" } };
+    await raw.result.writeSlices(save, SLICES);
+    const [asSaved, sliced] = [saveOf(0), saveOf(1)];
+    expect(sliced).toEqual({ ...asSaved, savePath: null });
+    expect(saveDocument.mock.calls[1][2].slices).toBe(SLICES);
+    const host = mount({ layers: [layer("one")] });
+    await host.result.handleSaveAs();
+    await host.result.writeSlices({ ...save, photo: { ...save.photo, pixelPath: photo.image_path } }, SLICES);
+    expect(saveOf(3)).toEqual({ ...saveOf(2), savePath: null });
+    expect(saveOf(3)).toMatchObject({ pixelPath: photo.image_path, version: "as loaded", metadataPath: undefined });
+  });
+
+  describe("wait", () => {
+    let waits;
+    const settle = vi.fn(({ isWanted }) => new Promise((resolve) => {
+      waits.push((done = true) => resolve(done && isWanted()));
+    }));
+    beforeEach(() => {
+      waits = [];
+    });
+
+    it("says what its caller says where it takes too long", async () => {
+      const host = mount({ settle });
+      const waiting = host.result.ready(undefined, "split.notReady");
+      await settled();
+      waits.shift()(false);
+      expect(await waiting).toBe(false);
+      expect(pushToast.mock.calls.map(([toast]) => toast.title)).toEqual(["split.notReady"]);
+    });
+
+    it("is true once it has come, and false, unsaid, once that photo is not open", async () => {
+      const host = mount({ settle });
+      const waiting = host.result.ready();
+      await settled();
+      waits.shift()();
+      expect(await waiting).toBe(true);
+      const on = host.result.original.stay;
+      const left = host.result.ready(on, "split.notReady");
+      host.render({ item: { ...photo, asset_id: "b", image_path: "/photos/b.jpg" } });
+      await settled();
+      waits.shift()();
+      expect(await left).toBe(false);
+      expect(pushToast).not.toHaveBeenCalled();
+    });
+  });
+});

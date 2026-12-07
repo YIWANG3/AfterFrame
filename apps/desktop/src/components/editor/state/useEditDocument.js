@@ -114,6 +114,9 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
     ...refs,
 
     apply: rendering(edits.apply),
+    /** What a command of the document's makes of it, live: no step (a drag of the split
+     *  tool's region on its way). Its release is one, by commitCurrent. */
+    applyDoc: rendering(edits.applyDoc),
     applyLayers: changing(edits.applyLayers),
     record: rendering(edits.record),
     commitLayers: changing(edits.commitLayers),

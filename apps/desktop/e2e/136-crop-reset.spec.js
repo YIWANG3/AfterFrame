@@ -1,7 +1,9 @@
 // The crop panel's Reset is of what the crop panel sets: the ratio, the angle, the turns
 // and mirrors, and the crop. The margins with their background, the split and the LUT stay
-// as they are: they used to go with it, the LUT apart. It is one step, and none where there
-// is nothing to reset. A scroll or a zoom that is not recorded yet is a step before it.
+// as they are: they used to go with it, the LUT apart. The split's slices stay unless the
+// artboard's shape changes by more than 0.5% (R3): a region dragged on it is then the
+// default one again, in the Reset's step. It is one step, and none where there is nothing
+// to reset. A scroll or a zoom that is not recorded yet is a step before it.
 //
 // The text panel's Reset is of what is on the photo, and the frame panel's of the frame.
 
@@ -36,7 +38,7 @@ async function rendered() {
 // The edit, in what Reset is of and what it is not, and where the history is.
 async function edit() {
   const s = await rendered();
-  const { aspectKey, count, rect } = await split();
+  const { aspectKey, count, rect, auto } = await split();
   const { lut } = await lutState();
   return {
     geometry: {
@@ -44,7 +46,7 @@ async function edit() {
     },
     kept: {
       pad: s.canvasPad, bg: s.canvasBg, aspect: s.canvasAspect, photo: s.canvasPhoto, mockup: s.canvasMockup,
-      split: { aspectKey, count, rect }, lut,
+      split: { aspectKey, count, rect, auto }, lut,
     },
     zoom: s.imageZoom,
     at: [s.historyIndex, s.historyLength],
@@ -168,14 +170,16 @@ test("the crop, the angle, the turns and mirrors go back; the margins, the split
   const opened = await edit();
   expect([opened.geometry, opened.zoom]).toEqual([OPENED, 1]);
 
+  // The margins and the 9:16 canvas first: that holds the artboard's shape through the
+  // turns, mirrors, crop and Reset below, so the region dragged after them stays.
+  await pickTool("frame");
+  await addMargins();
+  await step(() => ctx.window.locator("[data-frame-aspect]").getByRole("button", { name: "9:16" }).click());
+
   await pickTool("split");
   await expect(ctx.window.getByTestId("split-region")).toBeVisible();
   await step(() => button("1:1").click());
   await dragRegion();
-
-  await pickTool("frame");
-  await addMargins();
-  await step(() => ctx.window.locator("[data-frame-aspect]").getByRole("button", { name: "9:16" }).click());
 
   if (!lacks("lut")) {
     await pickTool("lut");
@@ -186,6 +190,7 @@ test("the crop, the angle, the turns and mirrors go back; the margins, the split
 
   const { kept } = await edit();
   expect(kept.split.aspectKey).toBe("1:1");
+  expect(kept.split.auto).toBe(false);
   expect([kept.bg.mode, kept.aspect, kept.lut?.name]).toEqual(["palette", "9:16", lacks("lut") ? undefined : "Invert"]);
   const whole = await save("whole.png");
   expect(whole.size[0] / whole.size[1]).toBeCloseTo(9 / 16, 2);
@@ -208,8 +213,10 @@ test("the crop, the angle, the turns and mirrors go back; the margins, the split
   expect(before.zoom).toBeGreaterThan(1);
 
   await step(() => button("Reset").click());
+  expect(before.kept.split.auto).toBe(false);
   const after = await edit();
   expect(after).toEqual({ geometry: OPENED, kept, zoom: 1, at: [before.at[0] + 1, before.at[1] + 1] });
+  expect(after.kept.split.auto).toBe(false);
   // The margins, the split and the LUT are edits still.
   await expect(edited()).toHaveCount(1);
 
@@ -258,8 +265,9 @@ test("on the geometry the photo was opened with, only the zoom goes back, and wh
   await expect.poll(async () => (await state()).quarterTurns).toBe(1);
 });
 
-// Split makes its region anew for a photo turned since it was dragged, and that is no edit:
-// the step the photo is on still has the dragged one.
+// A turn back gives the artboard its shape again, and the region dragged on the turned
+// one is the default again in that turn's step (R3's 0.5% rule): there is nothing of the
+// split for Reset to make a step of.
 test("a region that Split made anew is no step of Reset's", async () => {
   await step(() => button("90° R").click());
   await pickTool("split");
@@ -275,6 +283,28 @@ test("a region that Split made anew is no step of Reset's", async () => {
   await button("Reset").click();
   await expect.poll(async () => (await state()).imageZoom).toBe(1);
   expect(await edit()).toEqual({ ...before, zoom: 1 });
+});
+
+// Without a ratio canvas the artboard is the crop: Reset gives it the photo's shape again,
+// and a region dragged on the cropped one is the default again, in the Reset's step.
+test("of a cropped photo, Reset makes a dragged region the default one again in its step, and one undo brings both back", async () => {
+  await step(() => dragHandle('[data-crop-handle="se"]', -160, -20));
+  await pickTool("split");
+  await dragRegion();
+  await pickTool("crop");
+  const dragged = await edit();
+  expect(dragged.geometry.crop.w).toBeLessThan(0.9);
+  expect(dragged.kept.split.auto).toBe(false);
+
+  await step(() => button("Reset").click());
+  const after = await edit();
+  expect(after.geometry).toEqual(OPENED);
+  expect(after.kept.split.auto).toBe(true);
+  expect(after.at).toEqual([dragged.at[0] + 1, dragged.at[1] + 1]);
+
+  await ctx.window.keyboard.press("ControlOrMeta+z");
+  await expect.poll(async () => (await state()).historyIndex).toBe(dragged.at[0]);
+  expect(await edit()).toEqual({ ...dragged, at: [dragged.at[0], after.at[1]] });
 });
 
 // In one go, as a scroll is recorded only a moment after it rests.

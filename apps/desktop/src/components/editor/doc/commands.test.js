@@ -101,7 +101,7 @@ function expectChanges(before, after, paths) {
 }
 
 function expectSound(doc) {
-  expect(validateDoc(doc, { transition: true })).toEqual([]);
+  expect(validateDoc(doc)).toEqual([]);
 }
 
 // ── The slots ────────────────────────────────────────────────────────────────

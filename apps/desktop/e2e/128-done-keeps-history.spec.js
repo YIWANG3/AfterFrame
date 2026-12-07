@@ -595,18 +595,21 @@ test("no panel has an Apply; Done takes the keyboard's focus on to the tool it g
   await holdingSpace(async () => {});
 });
 
-// (More of the region and the crop is in 129-split-starts-at-crop.)
+// (More of the region and the crop is in 129-split-starts-at-crop.) The region is the
+// artboard's (R3), which is the crop: past the crop it is on the whole photo, of the
+// same place on the artboard, which is as wide as the photo again.
 test("a split after Done: an undo past the crop has a region on the whole photo, and the crop can be redone", async () => {
   await open(photos.columns);
   const cropped = await cropTo(0.5);
   await clickDone();
   await pickTool("split");
-  // The default region, as wide as the crop is.
+  // The default region, all of the artboard: 1200 × 800 cut to a half is one 3:4 panel,
+  // the whole of it two.
   const exportable = async (width) => {
     await expect.poll(async () => {
-      const { rect } = await ctx.window.evaluate(() => window.__afterframeTest.getSplitState());
-      return rect ? [rect.x, rect.x + rect.width] : [];
-    }).toEqual([expect.closeTo(0, 2), expect.closeTo(width, 2)]);
+      const { rect, board } = await ctx.window.evaluate(() => window.__afterframeTest.getSplitState());
+      return rect && board ? [rect.x, rect.x + rect.width, board.w] : [];
+    }).toEqual([expect.closeTo(0, 2), expect.closeTo(1, 2), expect.closeTo(width * 1200, -1)]);
     await expect(ctx.window.getByTestId("split-overlay")).toBeVisible();
     await expect(ctx.window.getByTestId("split-export")).toBeEnabled();
   };

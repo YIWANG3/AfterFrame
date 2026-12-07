@@ -34,7 +34,7 @@ const idsOf = (items) => items.map(({ id }) => id);
 const attachedIds = (doc) => idsOf(photoOf(doc).children);
 const boardIds = (doc) => idsOf(boardOf(doc).children);
 const nodeIn = (doc, id) => [...photoOf(doc).children, ...boardOf(doc).children].find((node) => node.id === id);
-const sound = (doc) => expect(validateDoc(doc, { transition: true })).toEqual([]);
+const sound = (doc) => expect(validateDoc(doc)).toEqual([]);
 const NONE = ["photo", "artboard", "nothing", "frame/nothing/"];
 
 describe("kindOf", () => {

@@ -394,48 +394,22 @@ test("slices of the artboard are sound in every way they may be, and each mistak
     [at("custom", "slices-aspect"), at("count", "slices-count"), at("region", "slices-region")]);
 });
 
-test("the transition allows its one exception and nothing else", () => {
-  const doc = changed((d) => {
-    board(d).slices = { kind: "row", aspectKey: "3:4", custom: { w: 3, h: 4 }, count: null, region: null, auto: false, legacy: true };
-  });
-  assert.deepEqual(validateDoc(doc, { transition: true }), []);
-  assert.deepEqual(validateDoc(doc).map((p) => p.code), ["slices-legacy"]);
-  for (const [what, change, , code] of [...BROKEN, ...MISTYPED].filter(([, , , c]) => c !== "slices-legacy")) {
-    assert.ok(validateDoc(changed(change), { transition: true }).some((p) => p.code === code), what);
-  }
-});
-
-test("today's split may reach past the photo, in the transition only", () => {
-  const problems = (region, options, patch = { legacy: true }) => {
-    const doc = changed((d) => { board(d).slices = slicesOver(region, patch); });
-    return validateDoc(doc, options).map(({ path, code }) => `${path} ${code}`);
-  };
+// Before R3 the split tool kept a region of the turned photo in memory, made on a preview of
+// `basis` pixels (`legacy`): no part of a document, nor let through any more.
+test("the split from before R3 is no part of a document", () => {
+  const problems = (slices) => validateDoc(changed((d) => { board(d).slices = slices; })).map(({ path, code }) => `${path} ${code}`);
+  const legacy = "artboards[0].slices slices-legacy";
   const off = "artboards[0].slices.region slices-region";
-  const inTransition = { transition: true };
-  // Past both sides, and past each of the four.
-  const PAST = [{ x: -0.07, y: 0, w: 1.14, h: 1 }, { x: -0.07, y: 0.2, w: 0.5, h: 0.3 }, { x: 0.6, y: 0, w: 0.5, h: 1 }, { x: 0, y: -0.07, w: 1, h: 0.5 }, { x: 0, y: 0.6, w: 1, h: 0.5 }];
-  for (const region of PAST) {
-    assert.deepEqual(problems(region, inTransition), [], JSON.stringify(region));
-    assert.deepEqual(problems(region, {}), ["artboards[0].slices slices-legacy", off], JSON.stringify(region));
-    // One of the artboard's may not, in the transition either.
-    for (const patch of [{}, { legacy: false }, { auto: true }]) assert.deepEqual(problems(region, inTransition, patch), [off], JSON.stringify([region, patch]));
+  assert.deepEqual(problems(slicesOver(null, { custom: { w: 3, h: 4 }, count: null, legacy: true, auto: true })), [legacy]);
+  assert.deepEqual(problems(slicesOver(null, { custom: { w: 3, h: 4 }, count: null, basis: { width: 2200, height: 733 }, auto: true })), [legacy]);
+  // Its region may not reach past the artboard either, as one of the photo turned could.
+  for (const region of [{ x: -0.07, y: 0, w: 1.14, h: 1 }, { x: 0.6, y: 0, w: 0.5, h: 1 }, { x: 0, y: -0.2071, w: 1, h: 1.4142 }]) {
+    assert.deepEqual(problems(slicesOver(region, { legacy: true })), [legacy, off], JSON.stringify(region));
   }
-  // As far as a photo straightened by 45 degrees has it, and a margin more.
-  for (const [x, w] of [[-0.2071, 1.4142], [-0.5, 0.2], [1.3, 0.2], [-0.5, 2]]) {
-    for (const region of [{ x, w, y: 0, h: 1 }, { x: 0, w: 1, y: x, h: w }]) assert.deepEqual(problems(region, inTransition), [], JSON.stringify(region));
+  // Each of BROKEN and MISTYPED is said with no option, as it was in the transition.
+  for (const [what, change, , code] of [...BROKEN, ...MISTYPED]) {
+    assert.ok(validateDoc(changed(change)).some((p) => p.code === code), what);
   }
-  // Not as far as one in pixels.
-  const FAR = [{ x: 310, y: 205, w: 1600, h: 900 }, { x: 0, y: 0, w: 40, h: 1 }, { x: 0, y: 0, w: 1, h: 40 }, { x: 5, y: 0, w: 0.5, h: 1 }, { x: 0, y: 5, w: 1, h: 0.5 },
-    { x: -2, y: 0, w: 2, h: 1 }, { x: 0, y: -2, w: 1, h: 2 }, { x: -1e9, y: 0, w: 1e9, h: 1 }, { x: -0.51, y: 0, w: 1, h: 1 }, { x: 0, y: -0.51, w: 1, h: 1 }, { x: 0.6, y: 0, w: 0.91, h: 1 }, { x: 0, y: 0.6, w: 1, h: 0.91 }];
-  for (const region of FAR) assert.deepEqual(problems(region, inTransition), [off], JSON.stringify(region));
-  // It still is four numbers, and has something in it.
-  for (const bad of [0, -1, NaN, Infinity, "1", null, undefined]) {
-    for (const side of ["w", "h"]) assert.deepEqual(problems({ ...PAST[0], [side]: bad }, inTransition), [off], `${side} ${bad}`);
-  }
-  for (const bad of [NaN, -Infinity, 2e9, "0", null, undefined]) {
-    for (const at of ["x", "y"]) assert.deepEqual(problems({ ...PAST[0], [at]: bad }, inTransition), [off], `${at} ${bad}`);
-  }
-  for (const region of [{}, [], "all", 1]) assert.deepEqual(problems(region, inTransition), [off], JSON.stringify(region));
 });
 
 // ── Kinds ────────────────────────────────────────────────────────────────────
@@ -722,7 +696,7 @@ test("layers nested without end are not followed there", () => {
     const doc = nested(101);
     // `changed` copies through JSON, which has a limit of its own.
     if (depth > 101) for (let i = 101; i < depth; i += 1) board(doc).children[3] = createGroup({ id: `h${i}`, children: [board(doc).children[3]] });
-    for (const options of [{}, { transition: true }, { forWrite: true }]) assert.deepEqual(validateDoc(doc, options), [{ path: at, code: "too-deep" }]);
+    for (const options of [{}, { forWrite: true }]) assert.deepEqual(validateDoc(doc, options), [{ path: at, code: "too-deep" }]);
     const read = normalizeDoc(doc);
     assert.deepEqual(read.readOnly, { reason: "too-deep", at });
     assert.equal(findNode(read.doc, "x"), null);
@@ -858,20 +832,23 @@ test("a part of a document is compared whole", () => {
   assert.equal(valueEquals({ artboards: [{ slices }] }, { artboards: [{ slices: { ...slices, auto: false } }] }), false);
 });
 
-test("the default split region is not an edit", () => {
-  const withSlices = (slices) => changed((d) => { board(d).slices = { kind: "row", aspectKey: "3:4", custom: { w: 3, h: 4 }, count: null, legacy: true, ...slices }; });
+// The default region is not stored (auto, no region): looking at it is no edit. What the
+// custom ratio's fields hold while a preset is chosen is none either.
+test("the slices are compared as they are, but for a custom ratio not chosen", () => {
+  const withSlices = (slices) => changed((d) => { board(d).slices = slicesOver(null, { custom: { w: 3, h: 4 }, count: null, auto: true, ...slices }); });
   const region = { x: 0, y: 0.2, w: 1, h: 0.6 };
   const other = { x: 0.1, y: 0.2, w: 0.8, h: 0.5 };
-  const basis = { width: 2200, height: 733 };
-  // Made, and not yet; made for another shape of the photo.
-  assert.ok(docEquals(withSlices({ auto: true, region: null, basis: null }), withSlices({ auto: true, region, basis })));
-  assert.ok(docEquals(withSlices({ auto: true, region }), withSlices({ auto: true, region: other })));
-  assert.ok(docEquals(withSlices({ auto: false, region: null }), withSlices({ auto: true, region })));
-  // A region the user dragged is.
+  assert.ok(docEquals(withSlices({}), withSlices({})));
+  assert.ok(docEquals(withSlices({ custom: { w: 3, h: 4 } }), withSlices({ custom: { w: 16, h: 9 } })));
+  assert.ok(docEquals(withSlices({ custom: null }), withSlices({ custom: { w: 16, h: 9 } })));
+  // Chosen, it is the ratio.
+  assert.equal(docEquals(withSlices({ aspectKey: "custom", custom: { w: 3, h: 4 } }), withSlices({ aspectKey: "custom", custom: { w: 16, h: 9 } })), false);
+  assert.equal(docEquals(withSlices({ aspectKey: "custom" }), withSlices({ aspectKey: "3:4" })), false);
+  // A region the user dragged is an edit, and another one another.
   assert.equal(docEquals(withSlices({ auto: false, region }), withSlices({ auto: false, region: other })), false);
-  assert.equal(docEquals(withSlices({ auto: true, region }), withSlices({ auto: false, region: other })), false);
-  assert.equal(docEquals(withSlices({ auto: true, region: null }), withSlices({ auto: false, region })), false);
-  assert.equal(docEquals(withSlices({ auto: true, count: 3 }), withSlices({ auto: true, count: 4 })), false);
+  assert.equal(docEquals(withSlices({}), withSlices({ auto: false, region })), false);
+  assert.equal(docEquals(withSlices({ count: 3 }), withSlices({ count: 4 })), false);
+  assert.equal(docEquals(withSlices({}), withSlices({ aspectKey: "1:1" })), false);
 });
 
 // ── Keys ─────────────────────────────────────────────────────────────────────

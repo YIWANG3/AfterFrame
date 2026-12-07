@@ -537,7 +537,7 @@ describe("what is not the template's", () => {
     const ids = made.photo.children.map(({ id }) => id);
     expect(ids).toHaveLength(7);
     expect(new Set([...ids, "photo", "frame"]).size).toBe(9);
-    expect(validateDoc(made.doc, { transition: true })).toEqual([]);
+    expect(validateDoc(made.doc)).toEqual([]);
   });
 
   it("has one that a document can have", () => {
@@ -545,7 +545,7 @@ describe("what is not the template's", () => {
     const layers = ids.map((id) => ({ ...plate({ x: 0.5, y: 0.5 }), id }));
     const made = documentOf({ layers }, REAL);
     expect(made.photo.children.map(({ id }) => id)).toEqual(["legacy-0", "legacy-1", "legacy-2", "legacy-3", "legacy-4", "legacy-5", "frames/mine"]);
-    expect(validateDoc(made.doc, { transition: true })).toEqual([]);
+    expect(validateDoc(made.doc)).toEqual([]);
     expect(made.back().layers.map(({ text }) => text)).toEqual(ids.map(() => "Tokyo"));
   });
 
@@ -557,7 +557,7 @@ describe("what is not the template's", () => {
     const behind = documentOf({ canvas: state.canvas, layers: changing("exif", { zPosition: 0.4 })(layers) }, EXACT);
     expect(behind.frame.hidden).toEqual(["exif"]);
     behind.frame.hidden = [];
-    expect(validateDoc(behind.doc, { transition: true })).toEqual([]);
+    expect(validateDoc(behind.doc)).toEqual([]);
     const layout = resolveArtboard(behind.doc, envOf(CANON));
     const own = behind.photo.children.at(-1);
     expect(Object.keys(layout.boxes).sort()).toEqual(["frame", "frame/exif", "frame/scrim", own.id, "photo"].sort());
@@ -618,8 +618,7 @@ describe("the rest of the edit", () => {
     const editorState = { ...state, lut: { id: "l", name: "L", strength: 0.4 } };
     const made = documentOf({ canvas: today.canvas, layers: [...own.slice(0, 3), ...today.layers, ...own.slice(3)], state: editorState, depth: { feather: 0.2 } }, where);
 
-    expect(validateDoc(made.doc, { transition: true })).toEqual([]);
-    expect(validateDoc(made.doc).map(({ code }) => code)).toEqual(["slices-legacy"]);
+    expect(validateDoc(made.doc)).toEqual([]);
     const saved = copy(made.doc);
     expect(normalizeDoc(saved)).toEqual({ doc: saved, readOnly: null });
     expect(changesIn(made)).toEqual({ overrides: {}, hidden: [] });
@@ -648,7 +647,7 @@ describe("the rest of the edit", () => {
     const blobs = blobStore();
     const { state, layers, normalizedCrop } = legacyFromDoc(example, { s1, blobs, layout: resolveArtboard(example, env) });
     expect(layers.map(({ id, presetKey }) => presetKey ?? id)).toEqual(["t1", "k1", "model", "logo", "sig"]);
-    expect(state.split).toEqual(BASE_STATE.split); // it has none
+    expect("split" in state).toBe(false);
     const again = docFromLegacy({ editorState: state, layers, depth: { feather: 0.08 } }, { normalizedCrop, s1, blobs, env });
 
     const [was, now] = [example, again].map(({ artboards: [board], components }) => {
@@ -709,10 +708,9 @@ describe("the rest of the edit", () => {
     expect(made.back().layers.map(({ id }) => id)).toEqual(["z"]);
   });
 
-  it("a list of splits without a ratio of its own, and a LUT of none, read as none", () => {
+  it("a LUT of none reads as none", () => {
     const made = documentOf({}, REAL);
-    made.board.slices.custom = null;
     made.photo.adjustments = [{ id: "lut", kind: "lut", v: 1, enabled: true, mask: null, strength: 1, lut: null }];
-    expect(made.back().state).toMatchObject({ split: BASE_STATE.split, lut: null });
+    expect(made.back().state).toMatchObject({ lut: null });
   });
 });

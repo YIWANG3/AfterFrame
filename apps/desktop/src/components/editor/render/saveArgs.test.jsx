@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { featherOf, photoOf, setNodeFields } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
+import { resetSliceRegion, setSliceCount, setSliceRegion } from "../doc/slices";
 import { frameOf } from "../doc/frameCommands";
 import { BASE_STATE } from "../state/editorStateModel";
 import { UNEDITED, outputOf, sameOutput } from "../state/savedOutput";
@@ -268,7 +269,8 @@ describe("what goes into the file", () => {
   // a photo nothing was written of yet.
   const turned = (...turns) => () => turns.forEach((turn) => editor.record({ ...BASE_STATE, ...turn }));
   const canvasWith = (patch) => () => editor.record({ ...BASE_STATE, canvas: { ...BASE_STATE.canvas, ...patch } });
-  const splitWith = (patch) => () => editor.record({ ...BASE_STATE, split: { ...BASE_STATE.split, ...patch } });
+  // The split tool's (useSplitTool): the slices are the document's, of none of the state.
+  const sliced = (make) => () => editor.command((doc) => make(doc, editor.layoutRef.current));
   const BEHIND = [{ ...LAYERS[0], zPosition: 0.5 }];
   const both = [
     ["a text", () => editor.commitLayers(() => [LAYERS[0]])],
@@ -312,7 +314,7 @@ describe("what goes into the file", () => {
     }],
     ["four quarter turns", turned({ quarterTurns: 1 }, { quarterTurns: 2 }, { quarterTurns: 3 }, { quarterTurns: 0 })],
     ["both mirrors and a half turn", turned({ flipX: true }, { flipX: true, flipY: true }, { flipX: true, flipY: true, quarterTurns: 2 })],
-    ["the split tool's own region", splitWith({ rect: { x: 0, y: 0, width: 0.5, height: 1 }, auto: true })],
+    ["the split tool's default region asked for again", sliced(resetSliceRegion)],
   ];
   const markOnly = [
     ["the softness, with nothing behind the subject", () => editor.setDepthFeather(0.3)],
@@ -325,7 +327,8 @@ describe("what goes into the file", () => {
     ["a LUT of no strength", () => editor.record({ ...BASE_STATE, lut: { ...LUT, strength: 0 } })],
     ["a background without a margin", canvasWith({ bg: { mode: "solid", color: "#ffffff" } })],
     ["the photo's corners without a margin", canvasWith({ photo: { radius: 12, shadow: 0 } })],
-    ["the split tool's panels", splitWith({ count: 2 })],
+    ["the split tool's panels", sliced((doc, layout) => setSliceCount(doc, 2, layout))],
+    ["the split tool's region", sliced((doc) => setSliceRegion(doc, { x: 0, y: 0, w: 0.5, h: 1 }))],
   ];
   it.each([
     ...both.map((row) => ["both on", ...row, [true, true]]),

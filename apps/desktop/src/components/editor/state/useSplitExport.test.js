@@ -1,198 +1,180 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const api = vi.hoisted(() => ({
-  has: vi.fn(() => true), processAndSavePanels: vi.fn(), quickRegister: vi.fn(), saveImage: vi.fn(),
-  holdOriginal: vi.fn(), releaseOriginal: vi.fn(),
-}));
+const api = vi.hoisted(() => ({ has: vi.fn(() => true), revealPath: vi.fn(), holdOriginal: vi.fn(), releaseOriginal: vi.fn() }));
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/effectHost")).hooks }));
 vi.mock("../../../api", () => ({ default: api }));
+// The document's count of panels: what the edit says (doc/slices.test.js has the rest).
+vi.mock("../doc/slices", () => ({ resolveSlices: (doc) => ({ count: doc.count }) }));
 
 import { effectHost } from "../../../testing/effectHost";
-import { SoftCanvas } from "../../../testing/softCanvas";
 import { useHeldOriginal } from "./useHeldOriginal";
 import { useSplitExport } from "./useSplitExport";
 
 const PHOTO = "/photos/a.jpg";
-const REGION = { x: 0, y: 0, width: 1, height: 1 };
+const panel = (left) => ({ left, top: 0, width: 40, height: 60 });
+const WINDOWS = [panel(0), panel(40)];
 const settled = () => new Promise((resolve) => { setTimeout(resolve); });
+const t = (key, values) => (values ? `${key} ${JSON.stringify(values)}` : key);
 
+// What saveDocument gives of the slices: its files, registered, and how they were cut.
+const madeOf = ({ savePaths }, patch = {}) => ({
+  files: savePaths.map((path, index) => ({ path, width: 40, height: 60, index, assetId: `a${index}` })),
+  route: "sharp", windows: savePaths.map((_, i) => panel(i * 40)), board: { w: 40 * savePaths.length, h: 60 }, smaller: null, ...patch,
+});
+
+let edits; // what buildSave gave, in order
+let edit; // what it gives next
+let ready;
+let writeSlices;
+let toasts;
+let joined;
 beforeEach(() => {
   vi.clearAllMocks();
-  api.processAndSavePanels.mockImplementation(async ({ savePaths }) => savePaths.map((path) => ({ path })));
-  api.quickRegister.mockResolvedValue({ asset_id: "panel" });
   api.holdOriginal.mockResolvedValue({ id: "1", path: "/held/1/a.jpg" });
   api.releaseOriginal.mockResolvedValue(undefined);
+  edits = [];
+  edit = { doc: { count: 2 }, env: { layout: {} }, photo: { sid: "s1" } };
+  ready = vi.fn(async () => true);
+  writeSlices = vi.fn(async (save, slices) => madeOf(slices));
+  toasts = [];
+  joined = [];
 });
 
 // The editor around the hook. An owner of null is the editor closed.
-function mount() {
+function mount(patch = {}) {
   return effectHost(({ owner }) => {
     const original = useHeldOriginal(owner);
     return {
       original,
       ...useSplitExport({
-        saveBasePath: PHOTO, sourcePath: original.copyPath || PHOTO, original,
-        sourceImageRef: { current: null },
-        editorStateRef: { current: { split: { rect: REGION }, quarterTurns: 0, freeAngle: 0, flipX: false, flipY: false } },
-        getPanels: () => ({ region: REGION, count: 2 }), getBlockedReason: () => null, t: (key) => key,
+        saveBasePath: PHOTO, original, ready: (...args) => ready(...args), writeSlices: (...args) => writeSlices(...args),
+        buildSave: () => {
+          edits.push(edit);
+          return edit;
+        },
+        getWindows: () => WINDOWS, getBlockedReason: () => null, t,
+        pushToast: (toast) => toasts.push(toast), joinFolder: async (ids) => { joined.push(ids); },
+        ...patch,
       }),
     };
   }, { owner: "a" });
 }
 
-describe("a split export after an overwrite", () => {
-  it("cuts the photo as it was, and keeps that copy while the editor closes", async () => {
-    const host = mount();
-    await host.result.original.overwrite(host.result.original.stay, PHOTO, "as loaded", async () => {});
-    let finish;
-    api.processAndSavePanels.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
-    const exporting = host.result.exportSplit({ outputDir: "/out", subfolder: false });
-    expect(api.processAndSavePanels.mock.calls[0][0]).toMatchObject({
-      sourcePath: "/held/1/a.jpg", savePaths: ["/out/a_split_01.jpg", "/out/a_split_02.jpg"], region: REGION,
-    });
-    host.render({ owner: null });
-    await settled();
-    expect(api.releaseOriginal).not.toHaveBeenCalled();
-    finish([{ path: "/out/a_split_01.jpg" }, { path: "/out/a_split_02.jpg" }]);
-    expect(await exporting).toHaveLength(2);
-    await settled();
-    expect(api.releaseOriginal.mock.calls).toEqual([["1"]]);
-  });
-
-  it("that is not begun keeps nothing", async () => {
-    const host = mount();
-    await host.result.original.overwrite(host.result.original.stay, PHOTO, "as loaded", async () => {});
-    const first = host.result.exportSplit({ outputDir: "/out", subfolder: false });
-    expect(await host.result.exportSplit({ outputDir: "/out", subfolder: false })).toBe(null); // one at a time
-    await first;
-    host.render({ owner: null });
-    await settled();
-    expect(api.processAndSavePanels).toHaveBeenCalledTimes(1);
-    expect(api.releaseOriginal.mock.calls).toEqual([["1"]]);
-  });
-});
-
-// Finding F21: the state was read again once the main process had failed, and the
-// picture only then.
 describe("a split export", () => {
-  afterEach(() => vi.unstubAllGlobals());
-
-  // Two halves of 40 px, each in a colour.
-  function picture(left, right) {
-    const canvas = new SoftCanvas(80, 60);
-    const ctx = canvas.getContext("2d");
-    for (const [i, color] of [left, right].entries()) {
-      ctx.fillStyle = color;
-      ctx.fillRect(i * 40, 0, 40, 60);
-    }
-    return canvas;
-  }
-  const RED = [255, 0, 0, 255];
-  const BLUE = [0, 0, 255, 255];
-
-  it("is all of the edit and the picture there were when it was asked for", async () => {
-    vi.stubGlobal("document", {
-      createElement: () => Object.assign(new SoftCanvas(), {
-        // The "file" of a panel: how big it is, and its middle.
-        toBlob(done) {
-          const file = [this.width, this.height, this.at(this.width / 2, this.height / 2)];
-          done({ arrayBuffer: async () => file });
-        },
-      }),
+  it("writes the slices of the edit as it is once it has come, where the panels go, and joins the folder", async () => {
+    const host = mount();
+    const pressed = edit;
+    // A font came while it waited, and with it another count.
+    ready = vi.fn(async () => {
+      edit = { ...edit, doc: { count: 3 } };
+      return true;
     });
-    // The region of it is of a crop before: what is cut is what the tool says.
-    const state = { split: { rect: { ...REGION, height: 0.5 } }, quarterTurns: 0, freeAngle: 0, flipX: true, flipY: false, lut: { id: "L" } };
-    const editorStateRef = { current: state };
-    const sourceImageRef = { current: picture("#ff0000", "#0000ff") };
-    const getPanels = vi.fn((s) => (s === state ? { region: REGION, count: 2 } : { region: s.split.rect, count: 3 }));
-    const getGrader = vi.fn(() => null);
-    let fail;
-    api.processAndSavePanels.mockReturnValueOnce(new Promise((resolve, reject) => { fail = reject; }));
-    const host = effectHost(() => {
-      const original = useHeldOriginal("a");
-      return useSplitExport({
-        saveBasePath: "/photos/a.heic", sourcePath: "/photos/a.heic", original, sourceImageRef, editorStateRef,
-        getPanels, getGrader, getBlockedReason: () => null, t: (key) => key,
-      });
-    }, {});
-    const exporting = host.result.exportSplit({ outputDir: "/out", subfolder: false });
-    // While the main process finds that it cannot read a HEIC, the edit goes on.
-    editorStateRef.current = { ...state, split: { rect: { x: 0, y: 0, width: 0.5, height: 0.5 } }, flipX: false };
-    sourceImageRef.current = null;
-    fail(new Error("no HEVC"));
-    expect(await exporting).toHaveLength(2);
-    expect(getPanels.mock.calls).toEqual([[state]]);
-    expect(api.processAndSavePanels.mock.calls[0][0].region).toBe(REGION);
-    expect(getGrader.mock.calls).toEqual([[{ id: "L" }]]);
-    // Mirrored, both halves whole.
-    expect(api.saveImage.mock.calls.map(([, file]) => file)).toEqual([[40, 60, BLUE], [40, 60, RED]]);
-    // Cut on the canvas, from the picture there was.
-    expect(host.result.lastExportRef.current).toMatchObject({
-      route: "canvas", board: { w: 80, h: 60 },
-      windows: [{ left: 0, top: 0, width: 40, height: 60 }, { left: 40, top: 0, width: 40, height: 60 }],
-    });
+    const files = await host.result.exportSplit({ outputDir: "/out", subfolder: false });
+    expect(edits).toEqual([pressed, edit]);
+    expect(ready.mock.calls[0][1]).toBe("split.notReady");
+    const [[save, { savePaths }]] = writeSlices.mock.calls;
+    expect(save).toBe(edit);
+    expect(savePaths).toEqual(["/out/a_split_01.jpg", "/out/a_split_02.jpg", "/out/a_split_03.jpg"]);
+    expect(files).toEqual(savePaths.map((path, index) => ({ path, width: 40, height: 60, index })));
+    expect(joined).toEqual([["a0", "a1", "a2"]]);
+    expect(toasts).toEqual([expect.objectContaining({ title: 'split.done {"count":3}', message: "/out" })]);
   });
 
-  it("is recorded for the e2e backdoor: which way it went, its files, and each panel on the picture turned", async () => {
-    const host = effectHost(() => useSplitExport({
-      saveBasePath: PHOTO, sourcePath: PHOTO, original: useHeldOriginal("a"),
-      sourceImageRef: { current: { width: 80, height: 60 } },
-      editorStateRef: { current: { split: { rect: REGION }, quarterTurns: 1, freeAngle: 0, flipX: false, flipY: false } },
-      getPanels: () => ({ region: REGION, count: 2 }), getBlockedReason: () => null, t: (key) => key,
-    }), {});
+  it("says the progress as each panel is written", async () => {
+    const seen = [];
+    writeSlices = vi.fn(async (save, slices) => {
+      slices.onProgress(1);
+      seen.push(host.result.progress);
+      return madeOf(slices);
+    });
+    const host = mount();
+    await host.result.exportSplit({ outputDir: "/out", subfolder: false });
+    expect(seen).toEqual([{ done: 1, total: 2 }]);
+    expect(host.result.progress).toBe(null);
+  });
+
+  it("is one at a time, from the press: another while it waits is none", async () => {
+    let go;
+    ready = vi.fn(() => new Promise((resolve) => { go = resolve; }));
+    const host = mount();
+    const first = host.result.exportSplit({ outputDir: "/out", subfolder: false });
+    expect(await host.result.exportSplit({ outputDir: "/out", subfolder: false })).toBe(null);
+    go(true);
+    expect(await first).toHaveLength(2);
+    expect(writeSlices).toHaveBeenCalledTimes(1);
+  });
+
+  it("of an editor closed while it waited is of the edit as it was pressed on", async () => {
+    let go;
+    ready = vi.fn(() => new Promise((resolve) => { go = resolve; }));
+    const host = mount();
+    const pressed = edit;
+    const exporting = host.result.exportSplit({ outputDir: "/out", subfolder: false });
+    host.render({ owner: null });
+    edit = { ...edit, doc: { count: 5 } };
+    go(false);
+    expect(await exporting).toHaveLength(2);
+    expect(writeSlices.mock.calls[0][0]).toBe(pressed);
+    expect(edits).toEqual([pressed]);
+  });
+
+  it("is not where what the edit is drawn with took too long (ready says so)", async () => {
+    ready = vi.fn(async () => false);
+    const host = mount();
+    expect(await host.result.exportSplit({ outputDir: "/out", subfolder: false })).toBe(null);
+    expect(writeSlices).not.toHaveBeenCalled();
+    expect(toasts).toEqual([]);
+    expect(host.result.exporting).toBe(false);
+  });
+
+  it("is not where it may not be", async () => {
+    for (const patch of [{ getWindows: () => null }, { getBlockedReason: () => "layers" }, { saveBasePath: null }]) {
+      expect(await mount(patch).result.exportSplit({ outputDir: "/out" })).toBe(null);
+    }
+    expect(ready).not.toHaveBeenCalled();
+  });
+
+  it("drawn smaller says each panel's size, and why", async () => {
+    writeSlices = vi.fn(async (save, slices) => madeOf(slices, {
+      route: "canvas", windows: [{ left: 0, top: 0, width: 1080, height: 1440 }, { left: 1080, top: 0, width: 1081, height: 1440 }], smaller: { w: 2161, h: 1440 },
+    }));
+    await mount().result.exportSplit({ outputDir: "/out", subfolder: false });
+    expect(toasts).toEqual([expect.objectContaining({ title: 'split.doneSmaller {"count":2,"size":"1080–1081 × 1440"}', message: "overlay.savedSmallerMsg" })]);
+  });
+
+  it("is recorded for the e2e backdoor, and forgotten as another begins: one that fails leaves none, and says so", async () => {
+    const host = mount();
     expect(host.result.lastExportRef.current).toBe(null);
     await host.result.exportSplit({ outputDir: "/out", subfolder: false });
     expect(host.result.lastExportRef.current).toEqual({
-      route: "sharp", paths: ["/out/a_split_01.jpg", "/out/a_split_02.jpg"], board: { w: 60, h: 80 },
-      windows: [{ left: 0, top: 0, width: 30, height: 80 }, { left: 30, top: 0, width: 30, height: 80 }], smaller: null,
+      route: "sharp", paths: ["/out/a_split_01.jpg", "/out/a_split_02.jpg"], windows: WINDOWS, board: { w: 80, h: 60 }, smaller: null,
     });
-  });
-
-  it("is forgotten as another export begins: one that fails leaves none", async () => {
-    const host = effectHost(() => useSplitExport({
-      saveBasePath: PHOTO, sourcePath: PHOTO, original: useHeldOriginal("a"),
-      sourceImageRef: { current: { width: 80, height: 60 } },
-      editorStateRef: { current: { split: { rect: REGION }, quarterTurns: 0, freeAngle: 0, flipX: false, flipY: false } },
-      getPanels: () => ({ region: REGION, count: 2 }), getBlockedReason: () => null, t: (key) => key,
-    }), {});
-    await host.result.exportSplit({ outputDir: "/out", subfolder: false });
-    expect(host.result.lastExportRef.current).toMatchObject({ route: "sharp" });
     let fail;
-    api.processAndSavePanels.mockReturnValueOnce(new Promise((resolve, reject) => { fail = reject; }));
+    writeSlices = vi.fn(() => new Promise((resolve, reject) => { fail = reject; }));
     const exporting = host.result.exportSplit({ outputDir: "/out", subfolder: false });
     expect(host.result.lastExportRef.current).toBe(null); // while it runs
+    await settled();
     fail(new Error("disk full"));
     expect(await exporting).toBe(null);
     expect(host.result.lastExportRef.current).toBe(null);
+    expect(toasts.at(-1)).toEqual(expect.objectContaining({ title: "split.failed", message: "disk full" }));
   });
+});
 
-  // The main process cuts the file; a picture decoded at preview size is not its size.
-  it("from a photo the editor has at preview size: the main process's panels are not on that picture, the canvas's are", async () => {
-    const small = picture("#ff0000", "#0000ff");
-    small.downsampled = true;
-    const hostOf = (getGrader) => effectHost(() => useSplitExport({
-      saveBasePath: PHOTO, sourcePath: PHOTO, original: useHeldOriginal("a"), sourceImageRef: { current: small },
-      editorStateRef: { current: { split: { rect: REGION }, quarterTurns: 0, freeAngle: 0, flipX: false, flipY: false, lut: { id: "L" } } },
-      getPanels: () => ({ region: REGION, count: 2 }), getGrader, getBlockedReason: () => null, t: (key) => key,
-    }), {});
-    const native = hostOf(() => null);
-    await native.result.exportSplit({ outputDir: "/out", subfolder: false });
-    expect(native.result.lastExportRef.current).toMatchObject({ route: "sharp", board: null, windows: null });
-
-    // A LUT: cut here, from that very picture.
-    vi.stubGlobal("document", {
-      createElement: () => Object.assign(new SoftCanvas(), { toBlob: (done) => done({ arrayBuffer: async () => null }) }),
-    });
-    const copy = async (cut) => {
-      const graded = new SoftCanvas(cut.width, cut.height);
-      graded.getContext("2d").drawImage(cut, 0, 0);
-      return graded;
-    };
-    const canvas = hostOf(() => copy);
-    expect(await canvas.result.exportSplit({ outputDir: "/out", subfolder: false })).toHaveLength(2);
-    expect(canvas.result.lastExportRef.current).toMatchObject({
-      route: "canvas", board: { w: 80, h: 60 },
-      windows: [{ left: 0, top: 0, width: 40, height: 60 }, { left: 40, top: 0, width: 40, height: 60 }],
-    });
+describe("a split export after an overwrite", () => {
+  it("keeps the copy of the photo as it was while the editor closes", async () => {
+    const host = mount();
+    await host.result.original.overwrite(host.result.original.stay, PHOTO, "as loaded", async () => {});
+    let finish;
+    writeSlices = vi.fn((save, slices) => new Promise((resolve) => { finish = () => resolve(madeOf(slices)); }));
+    const exporting = host.result.exportSplit({ outputDir: "/out", subfolder: false });
+    await settled();
+    host.render({ owner: null });
+    await settled();
+    expect(api.releaseOriginal).not.toHaveBeenCalled();
+    finish();
+    expect(await exporting).toHaveLength(2);
+    await settled();
+    expect(api.releaseOriginal.mock.calls).toEqual([["1"]]);
   });
 });

@@ -37,7 +37,7 @@ export function openBoard({ s1 = S1, exif = EXIF["Canon R5"], env: more, layOut 
   });
   // Every document is sound, and frozen through and through: what wrote in one would throw.
   function checked(doc) {
-    const wrong = validateDoc(doc, { transition: true });
+    const wrong = validateDoc(doc);
     if (wrong.length) throw new Error(JSON.stringify(wrong));
     return deepFreeze(doc);
   }

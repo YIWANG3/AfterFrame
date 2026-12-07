@@ -4,7 +4,7 @@ import { d4FromLegacy, geometryFromLegacy, makeFrames } from "../../../../shared
 import { BASE_STATE, cloneState } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { createBlobStore } from "./blobStore";
-import { addAttached, boardOf, patchPhoto, photoOf, removeNode, reorderChildren, setBoardChildren, setGeometry, setNodeFields } from "./commands";
+import { addAttached, boardOf, patchBoard, patchPhoto, photoOf, removeNode, reorderChildren, setBoardChildren, setGeometry, setNodeFields } from "./commands";
 import { frameOf, placedOf, withCameraPad } from "./frameCommands";
 import { docFromLegacy, legacyFromDoc } from "./legacy";
 import { PHOTO_ID } from "./photoDoc";
@@ -51,7 +51,6 @@ const IN_EACH = Object.entries(GEOMETRIES);
 
 const stateWith = (patch) => ({ ...cloneState(BASE_STATE), ...patch });
 const canvasWith = (patch) => ({ ...cloneState(BASE_STATE).canvas, ...patch });
-const splitWith = (patch) => ({ ...cloneState(BASE_STATE).split, ...patch });
 const LUT = { id: "k", name: "K", strength: 0.4 };
 const CANVAS = canvasWith({
   pad: { top: 0.1, right: 0.2, bottom: 0.3, left: 0.4 }, bg: { mode: "blur", blur: 50 }, aspect: "4:5",
@@ -74,7 +73,7 @@ function open({ state = {}, layers = [], attached = [], ...edit } = {}) {
   const raw = createTransition({ s1: S1, blobs, env });
   const checked = (write) => (doc, ...args) => {
     const out = deepFreeze(write(doc, ...args));
-    expect(validateDoc(out, { transition: true })).toEqual([]);
+    expect(validateDoc(out)).toEqual([]);
     return out;
   };
   const T = { ...raw, setGeometry: checked(setGeometry), writeLayers: checked(raw.writeLayers), writeState: checked(raw.writeState) };
@@ -129,7 +128,7 @@ function expectAsConverted(T, doc, blobs) {
 const TURNS = [0, 1, 2, 3].flatMap((quarterTurns) => [false, true].flatMap((flipX) => [false, true].map((flipY) => ({ quarterTurns, flipX, flipY }))));
 
 describe("reading", () => {
-  const everything = { lut: LUT, canvas: CANVAS, split: splitWith({ count: 3, aspectKey: "1:1" }), aspectKey: "2.35:1" };
+  const everything = { lut: LUT, canvas: CANVAS, aspectKey: "2.35:1" };
   const layers = [framed(text("f")), ...ONE_OF_EACH, framed(sticker("g", pixels("sony")))];
 
   it.each(TURNS)("is what the whole conversion reads: $quarterTurns, mirrored $flipX and $flipY", (turn) => {
@@ -868,15 +867,15 @@ describe("what comes to be as the head has it", () => {
   });
 
   it("each part of the state", () => {
-    const state = { canvas: canvasWith({ ...CANVAS, scrim: { mode: "solid", color: "#000000", opacity: 30, edge: "bottom", coverage: 0.5 } }), lut: LUT, split: splitWith({ count: 3 }) };
+    const state = { canvas: canvasWith({ ...CANVAS, scrim: { mode: "solid", color: "#000000", opacity: 30, edge: "bottom", coverage: 0.5 } }), lut: LUT };
     const { T, doc } = open({ state });
-    const away = T.writeState(doc, stateWith({ lut: { ...LUT, strength: 1 }, split: splitWith({ count: 2 }) }), doc);
+    const away = T.writeState(doc, stateWith({ lut: { ...LUT, strength: 1 } }), doc);
     const back = T.writeState(away, stateWith(state), doc);
     expect(changedKeys(boardOf(doc), boardOf(back))).toEqual(["children"]);
     // The template with its camera, and the old scrim on the photo, are the head's.
     expect(frameOf(back)).toBe(frameOf(doc));
     expect(changedKeys(photoOf(doc), photoOf(back))).toEqual([]);
-    for (const slot of ["canvas", "split", "lut"]) expect(T.state(away)[slot]).not.toEqual(T.state(doc)[slot]);
+    for (const slot of ["canvas", "lut"]) expect(T.state(away)[slot]).not.toEqual(T.state(doc)[slot]);
     expect(T.state(back)).toBe(T.state(doc));
   });
 });
@@ -885,7 +884,7 @@ describe("what comes to be as the head has it", () => {
 
 describe("writing the state", () => {
   // Without a camera: around one, the margins go by its units (below).
-  const everything = stateWith({ canvas: { ...CANVAS, mockup: null }, lut: LUT, split: splitWith({ count: 3, rect: { x: 0.1, y: 0, width: 0.5, height: 1 }, basis: { width: 2200, height: 1464 }, auto: false }) });
+  const everything = stateWith({ canvas: { ...CANVAS, mockup: null }, lut: LUT });
   const scrim = { edge: "bottom", from: "rgba(0,0,0,0)", to: "rgba(0,0,0,0.5)", height: 0.3 };
   const layers = [...ONE_OF_EACH, framed(text("f"))];
 
@@ -902,8 +901,6 @@ describe("writing the state", () => {
     ["the photo's corners", (s) => ({ ...s, canvas: { ...s.canvas, photo: { radius: 9, shadow: 4 } } }), ["style"], ["children"]],
     ["the LUT", (s) => ({ ...s, lut: { ...s.lut, strength: 0.41 } }), ["adjustments"], ["children"]],
     ["no LUT", (s) => ({ ...s, lut: null }), ["adjustments"], ["children"]],
-    ["the split", (s) => ({ ...s, split: { ...s.split, aspectKey: "custom", custom: { width: 5, height: 7 } } }), [], ["slices"]],
-    ["the split's region", (s) => ({ ...s, split: { ...s.split, rect: { x: 0.2, y: 0, width: 0.5, height: 1 } } }), [], ["slices"]],
   ];
   it.each(SLOTS)("%s: that, and nothing else", (what, change, ofPhoto, ofBoard) => {
     const { T, doc, blobs } = open({ state: everything, layers });
@@ -917,7 +914,7 @@ describe("writing the state", () => {
     // The parts that are not another one are the same objects, and so are the photo's
     // layers, but on a photo that is turned. What is on the artboard is where its pins put
     // it (expectAsConverted), and an array that reads the same is the one there was.
-    for (const slot of ["canvas", "split", "lut"]) if (given[slot] === before[slot]) expect(T.state(out)[slot]).toBe(before[slot]);
+    for (const slot of ["canvas", "lut"]) if (given[slot] === before[slot]) expect(T.state(out)[slot]).toBe(before[slot]);
     const photosOf = (at) => T.layers(at).filter((layer) => !onBoardIn(at)(layer));
     if (what === "the angle" || what === "a turn") expect(photosOf(out)).not.toEqual(photosOf(doc));
     else photosOf(out).forEach((layer, i) => expect(layer).toBe(photosOf(doc)[i]));
@@ -1000,15 +997,13 @@ describe("writing the state", () => {
 
   it("keeps none of it: what is done to it afterwards is not done to the document", () => {
     const { T, doc } = open();
-    const given = stateWith({ canvas: canvasWith({ bg: { mode: "gradient", gradient: { angle: 45, from: "#ffffff", to: "#000000", stops: [{ pos: 0, color: "#ffffff", opacity: 1 }] } } }), lut: { ...LUT }, crop: { cx: 0.4, cy: 0.5, w: 0.5, h: 0.5 }, split: splitWith({ rect: { x: 0, y: 0, width: 1, height: 1 }, basis: { width: 9, height: 6 } }) });
+    const given = stateWith({ canvas: canvasWith({ bg: { mode: "gradient", gradient: { angle: 45, from: "#ffffff", to: "#000000", stops: [{ pos: 0, color: "#ffffff", opacity: 1 }] } } }), lut: { ...LUT }, crop: { cx: 0.4, cy: 0.5, w: 0.5, h: 0.5 } });
     const out = T.writeState(doc, given);
     const before = structuredClone(T.state(out));
     given.canvas.bg.gradient.stops[0].color = "#000000";
     given.canvas.pad.top = 1;
     given.lut.strength = 0;
     given.crop.cx = 0;
-    given.split.rect.x = 1;
-    given.split.basis.width = 1;
     expect(T.state(out)).toEqual(before);
     expect(Object.isFrozen(BASE_STATE.crop)).toBe(false);
   });
@@ -1034,27 +1029,22 @@ describe("what stays the same object", () => {
   });
 });
 
-// ── The split ────────────────────────────────────────────────────────────────
+// ── The slices ───────────────────────────────────────────────────────────────
 
-describe("the split", () => {
-  it("the default region is read back as the split tool wrote it, and is no edit", () => {
-    const { T, doc } = open({ state: { split: splitWith({ aspectKey: "1:1" }) } });
-    const split = splitWith({ aspectKey: "1:1", rect: { x: 0, y: 0.1234567, width: 1, height: 0.7 }, basis: { width: 2200, height: 1464 }, auto: true });
-    const out = T.writeState(doc, { ...T.state(doc), split });
-    expect(T.state(out).split).toEqual(split);
-    expect(docEquals(out, doc)).toBe(true);
-    const other = { ...split, rect: { ...split.rect, y: 0.2 } };
-    expect(T.state(T.writeState(out, { ...T.state(out), split: other })).split).toEqual(other);
-  });
+// The split tool writes the slices into the document (doc/slices.js): none of the state, and
+// what a tool writes of it passes the ones there are on, the same object.
+describe("the slices", () => {
+  const DRAGGED = { kind: "row", aspectKey: "1:1", custom: { w: 3, h: 4 }, count: 3, auto: false, region: { x: 0.1, y: 0.2, w: 0.5, h: 0.6 } };
 
-  it("a region reaches past a straightened photo, as today's does", () => {
-    const { T, doc } = open({ state: GEOMETRIES.straightened });
-    const split = splitWith({ count: 2, rect: { x: -0.07, y: 0.02, width: 1.14, height: 0.6 }, basis: { width: 1400, height: 931 }, auto: false });
-    const out = T.writeState(doc, { ...T.state(doc), split });
-    expect(T.state(out).split).toEqual(split);
-    expect(boardOf(out).slices).toMatchObject({ legacy: true, region: { x: -0.07, y: 0.02, w: 1.14, h: 0.6 } });
-    expect(validateDoc(out).map(({ code }) => code)).toContain("slices-region");
-    expect(docEquals(out, doc)).toBe(false);
+  it.each(IN_EACH)("are none of the state, and stay what they are whatever it writes: %s", (_what, geometry) => {
+    const { T, doc: made } = open({ state: geometry });
+    const doc = deepFreeze(patchBoard(made, { slices: DRAGGED }));
+    expect("split" in T.state(doc)).toBe(false);
+    const slices = boardOf(doc).slices;
+    for (const patch of [{ quarterTurns: 1 }, { canvas: CANVAS }, { lut: LUT }, { crop: { cx: 0.5, cy: 0.5, w: 0.6, h: 0.5 } }]) {
+      expect(boardOf(T.writeState(doc, { ...T.state(doc), ...patch }, doc)).slices).toBe(slices);
+    }
+    expect(boardOf(T.writeLayers(doc, [text("t")])).slices).toBe(slices);
   });
 });
 

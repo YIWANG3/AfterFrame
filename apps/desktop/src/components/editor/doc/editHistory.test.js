@@ -16,6 +16,7 @@ import { componentOf, detachElement, frameOf, patchOverride, placedOf, restoreAl
 import { resolveArtboard } from "./layout";
 import { createEditHistory, sameView } from "./editHistory";
 import { docFromLegacy, legacyFromDoc } from "./legacy";
+import { setSliceAspect, setSliceCount, setSliceRegion } from "./slices";
 import { createTransition } from "./transition";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
 
@@ -133,7 +134,7 @@ describe("the beginning", () => {
     expect(h.layers).toEqual(early);
     expect(h.steps).toHaveLength(1);
     expect(h.layersOf(h.steps[0])).toEqual(early);
-    expect(validateDoc(h.live.doc, { transition: true })).toEqual([]);
+    expect(validateDoc(h.live.doc)).toEqual([]);
     expect(boardOf(h.live.doc).name).toBe("a.jpg");
   });
 });
@@ -169,7 +170,7 @@ describe("another rendition of the photo", () => {
       h.setPhoto({ s1: OTHER_SHAPE, source: { assetId: 1, path: "/b.jpg" } });
       expect(everyDoc().map(photoOf).every((photo, i) => photo === before[i])).toBe(true);
       for (const doc of everyDoc()) {
-        expect(validateDoc(doc, { transition: true })).toEqual([]);
+        expect(validateDoc(doc)).toEqual([]);
         expect(Object.values(doc.sources).map(({ path, s1Aspect }) => [path, s1Aspect])).toEqual([["/b.jpg", 1.5]]);
       }
       expect(h.layers[0].x).not.toBe(0.6);
@@ -259,7 +260,7 @@ describe("another rendition of the photo", () => {
         h.setPhoto({ s1 });
         expect(h.steps.map(masksOf).every((masks, i) => masks === before[i])).toBe(true);
         expect([masksOf(h.live), masksOf(h.baseline)]).toEqual([[], []]);
-        for (const doc of everyDoc()) expect(validateDoc(doc, { transition: true })).toEqual([]);
+        for (const doc of everyDoc()) expect(validateDoc(doc)).toEqual([]);
         expect(h.index).toBe(7);
       }
       h.flushLayerCommit();
@@ -1124,7 +1125,6 @@ describe("the depth's softness", () => {
 describe("the mark that says the photo is edited", () => {
   const edited = () => h.isEdited(h.live);
   const canvasWith = (patch) => ({ ...BASE_STATE, canvas: { ...BASE_STATE.canvas, ...patch } });
-  const splitWith = (patch) => ({ ...BASE_STATE, split: { ...BASE_STATE.split, ...patch } });
 
   it("is off for a photo nothing was done to, and where none is open", () => {
     expect(edited()).toBe(false);
@@ -1153,9 +1153,9 @@ describe("the mark that says the photo is edited", () => {
     ["a quarter turn", () => h.record({ ...BASE_STATE, quarterTurns: 1 })],
     ["a half turn", () => h.record({ ...BASE_STATE, quarterTurns: 2 })],
     ["a mirror", () => h.record({ ...BASE_STATE, flipY: true })],
-    ["the panels' ratio", () => h.record(splitWith({ aspectKey: "1:1" }))],
-    ["their number", () => h.record(splitWith({ count: 2 }))],
-    ["a region that was dragged", () => h.record(splitWith({ rect: { x: 0, y: 0, width: 0.5, height: 1 }, basis: S1, auto: false }))],
+    ["the panels' ratio", () => h.command((doc) => setSliceAspect(doc, "1:1", null, h.layoutOf(doc)))],
+    ["their number", () => h.command((doc) => setSliceCount(doc, 2, h.layoutOf(doc)))],
+    ["a region that was dragged", () => h.command((doc) => setSliceRegion(doc, { x: 0, y: 0, w: 0.5, h: 1 }))],
   ])("is on for %s, and off once that is undone", (_what, edit) => {
     edit();
     expect(edited()).toBe(true);
@@ -1168,7 +1168,11 @@ describe("the mark that says the photo is edited", () => {
   });
 
   it.each([
-    ["the split tool's own region", () => h.apply(splitWith({ rect: { x: 0, y: 0, width: 0.5, height: 1 }, basis: S1, auto: true }))],
+    ["a region dragged back where it began", () => {
+      const began = h.live.doc;
+      h.applyDoc((doc) => setSliceRegion(doc, { x: 0, y: 0, w: 0.5, h: 1 }));
+      h.applyDoc(() => began);
+    }],
     ["the crop tool's zoom", () => h.apply(BASE_STATE, { zoom: 4 })],
     ["another rendition of the same shape", () => h.setPhoto({ s1: { w: 3024, h: 2012 }, source: { assetId: 1, path: "/b.jpg" } })],
     ["another rendition of another shape", () => h.setPhoto({ s1: OTHER_SHAPE, source: { assetId: 1, path: "/b.jpg" } })],
@@ -1382,14 +1386,17 @@ describe("another geometry as a command", () => {
 
   // The layers are of the photo, and turn with it as they are.
   it("leaves everything else the same objects", () => {
-    h.record({ ...ANGLED, lut: LUT, canvas: { ...BASE_STATE.canvas, aspect: "4:5" }, split: { ...BASE_STATE.split, count: 3 } });
+    h.record({ ...ANGLED, lut: LUT, canvas: { ...BASE_STATE.canvas, aspect: "4:5" } });
+    h.command((doc) => setSliceCount(doc, 3, h.layoutOf(doc)));
     h.commitLayers([text("a"), sticker("s", "/s.png"), wash("w"), text("f")], onBoard("f"));
     const { state } = h;
     const children = childrenOf(h.live);
+    const { slices } = boardOf(h.live.doc);
     turn();
     mirror("h");
     expect(childrenOf(h.live)).toBe(children);
-    for (const slot of ["canvas", "split", "lut"]) expect(h.state[slot], slot).toBe(state[slot]);
+    expect(boardOf(h.live.doc).slices).toBe(slices);
+    for (const slot of ["canvas", "lut"]) expect(h.state[slot], slot).toBe(state[slot]);
     expect(h.problems).toEqual([]);
   });
 
@@ -1446,7 +1453,7 @@ describe("a ratio of its own", () => {
     ["a LUT", () => h.record({ ...h.state, lut: LUT })],
     ["a pan", () => h.record({ ...h.state, crop: { ...h.state.crop, cx: 0.45 } })],
     ["a margin", () => h.record({ ...h.state, canvas: { ...h.state.canvas, pad: { top: 0.1, right: 0, bottom: 0, left: 0 } } })],
-    ["the split's region", () => h.apply({ ...h.state, split: { ...h.state.split, rect: { x: 0, y: 0, width: 0.5, height: 1 }, basis: S1 } })],
+    ["the slices' region", () => h.applyDoc((doc) => setSliceRegion(doc, { x: 0, y: 0, w: 0.5, h: 1 }))],
     ["a layer", () => h.commitLayers([text("a")])],
     ["another rendition of the photo", () => h.setPhoto({ s1: OTHER_SHAPE })],
     ["its crop carried over to that", () => h.mapHistory((state) => ({ ...state, crop: { ...state.crop, h: 0.4 } }))],

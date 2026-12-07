@@ -16,6 +16,8 @@
 // told whether there is anything new to write. `exportNative`: the edit is saved at the
 // photo's own size (renderPlan.savedScaleOf); one saved smaller is not written over the photo,
 // whose size it would take away, and the Save key is Save As for it.
+// The split tool's export (useSplitExport) waits and writes through the same two:
+// `ready(on, message)` and `writeSlices(save, { savePaths, onProgress })`.
 
 import api from "../../../api";
 import { useRef, useState } from "react";
@@ -78,10 +80,11 @@ export function useEditorSave({
   }
 
   // Until what the edit of the photo `on` is drawn with has come, or failed: then true.
-  // False when another photo is open by then, or it took too long, which is said. settle()
+  // False when another photo is open by then, or it took too long, which is said
+  // (`message`, the save's by default). settle()
   // looks at isWanted only when something it waits for comes: another photo ends the wait
   // here at once, or a save on it would be dropped as one at a time with this one.
-  async function ready(on) {
+  async function ready(on, message = t("overlay.saveNotReady")) {
     const wait = settleRef.current;
     let poll;
     const left = new Promise((resolve) => {
@@ -96,7 +99,7 @@ export function useEditorSave({
       clearInterval(poll);
     }
     if (!original.isOpen(on)) return false;
-    if (!settled) say(t("overlay.saveNotReady"));
+    if (!settled) say(message);
     return settled;
   }
 
@@ -106,14 +109,21 @@ export function useEditorSave({
   // A RAW's EXIF is read from the RAW, not from the picture it is edited as: that is
   // the app's own (its HD preview, or a render an agent's batch may have pruned since),
   // and a save that read it lost the camera's make, date and place unsaid.
-  function writeDocument(save, savePath, { pixelPath, version, overwrite = null }) {
+  // `slices` ({ savePaths, onProgress }): the artboard's slices, not one file.
+  function writeDocument(save, savePath, { pixelPath, version, overwrite = null, slices = null }) {
     const { doc, env, photo } = save;
     const sources = { [photo.sid]: { picture: photo.picture, pixelPath, version } };
     const ofTheRaw = !overwrite && item?.asset_type === "raw" && pixelPath !== saveBasePath;
     return saveDocument(doc, { ...env, sources }, {
       savePath, originPath: saveBasePath, register: "best-effort", overwrite, ...(ofTheRaw ? { metadataPath: saveBasePath } : null),
+      ...(slices ? { slices } : null),
     });
   }
+
+  // The file a Save As reads the photo's pixels from, and its version where that is the
+  // photo's own: not the copy, nor the picture a RAW is edited as. Those are the app's
+  // own, and a render of a RAW gets a new time whenever it is used.
+  const readFrom = ({ photo: { pixelPath } }) => ({ pixelPath, version: pixelPath === saveBasePath ? sourceVersion : null });
 
   async function save(kind, write) {
     setSaving(kind);
@@ -141,13 +151,7 @@ export function useEditorSave({
     // Of the edit as it is once that has come, not as it was pressed on.
     if (!(await ready(original.stay))) return;
     const edit = buildSaveRef.current();
-    const { pixelPath } = edit.photo;
-    const saved = await original.using(writeDocument(edit, savePath, {
-      pixelPath,
-      // Not the copy, nor the picture a RAW is edited as: those are the app's
-      // own, and a render of a RAW gets a new time whenever it is used.
-      version: pixelPath === saveBasePath ? sourceVersion : null,
-    }));
+    const saved = await original.using(writeDocument(edit, savePath, readFrom(edit)));
     await joinFolderRef.current?.([saved?.assetId]);
     // Drawn smaller than the photo's own pixels: a canvas is not that large, or the
     // picture the editor has of it is smaller (saveDocument).
@@ -232,6 +236,13 @@ export function useEditorSave({
 
   return {
     saving, executeSaveRef, offersOverwrite, canOverwrite, overwriteReason, hasChanges, handleSaveAs, handleOverwrite,
+    /** Until what the edit of the photo `on` (useHeldOriginal's, the one open by default)
+     *  is drawn with has come: true; false when that photo is not open any more, or it
+     *  took too long, which is said with `message`. */
+    ready: (on = original.stay, message) => ready(on, message),
+    /** The slices of `save` (buildSave's) written as Save As reads the photo
+     *  (saveDocument's target.slices): its result. */
+    writeSlices: (save, slices) => writeDocument(save, null, { ...readFrom(save), slices }),
     // The Save key: where the photo can't be overwritten, Save As.
     handleSave: canOverwrite ? handleOverwrite : handleSaveAs,
   };

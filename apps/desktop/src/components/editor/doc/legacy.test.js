@@ -4,7 +4,7 @@ import { d4FromLegacy, geometryFromLegacy, makeFrames } from "../../../../shared
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { tokenSourceOf } from "../frameUserTemplates";
 import { formatExif, resolveTokens } from "../render/frameRender";
-import { BASE_STATE, stateEquals } from "../state/editorStateModel";
+import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { docFromLegacy, legacyFromDoc } from "./legacy";
 import { attachedFromLegacy, legacyFromAttached } from "./legacyLayers";
@@ -267,8 +267,6 @@ function expectRead(back, layers, doc, at) {
   });
 }
 
-// Equal in the history's eyes: a document holds all of the state.
-const sameState = (back, state) => stateEquals(back, state);
 // Of the photo's and on the artboard, in the order they are read.
 const idsInDoc = (doc) => {
   const [photo, ...onBoard] = doc.artboards[0].children;
@@ -289,7 +287,7 @@ describe("a whole edit as a document, and back", () => {
       expect(back.state.crop, at).toEqual(doc.artboards[0].children[0].geometry.crop);
       expectRead(back.layers, layers, doc, at);
       // A crop the angle leaves room for is sound; one that is not fails on that alone.
-      expect(validateDoc(doc, { transition: true }).filter((p) => p.code !== "crop-fits"), at).toEqual([]);
+      expect(validateDoc(doc).filter((p) => p.code !== "crop-fits"), at).toEqual([]);
     }
   });
 
@@ -300,7 +298,7 @@ describe("a whole edit as a document, and back", () => {
       crop: { x: 0.2, y: 0.2, width: 0.5, height: 0.5 },
     };
     const { doc } = roundTrip(edit);
-    expect(validateDoc(doc, { transition: true })).toEqual([]);
+    expect(validateDoc(doc)).toEqual([]);
     expect(normalizeDoc(doc)).toEqual({ doc, readOnly: null });
     expect(roundTrip(edit).doc).toEqual(doc);
     expect(docEquals(roundTrip(edit).doc, doc)).toBe(true);
@@ -314,10 +312,9 @@ describe("a whole edit as a document, and back", () => {
       if (value && typeof value === "object" && !Object.isFrozen(value)) Object.values(Object.freeze(value)).forEach(freeze);
       return value;
     };
-    const state = freeze(editorState({ canvas: canvas({ bg: { mode: "gradient", gradient: GRADIENT } }), split: { ...BASE_STATE.split }, lut: { id: "k", name: "K", strength: 1 } }));
+    const state = freeze(editorState({ canvas: canvas({ bg: { mode: "gradient", gradient: GRADIENT } }), lut: { id: "k", name: "K", strength: 1 } }));
     const { doc } = roundTrip({ state, layers: freeze([...Object.values(LAYERS)]) });
     expect(doc.artboards[0].fill.gradient).not.toBe(state.canvas.bg.gradient);
-    expect(doc.artboards[0].slices).not.toBe(state.split);
   });
 
   it("the size of the photo does not matter, only its shape", () => {
@@ -419,21 +416,21 @@ describe("the parts of an edit", () => {
     });
   }
 
-  const SPLITS = [
-    ["not looked at yet", { ...BASE_STATE.split }],
-    ["over the default region", { aspectKey: "3:4", custom: { width: 3, height: 4 }, count: null, rect: { x: 0, y: 0.1, width: 1, height: 0.75 }, basis: { width: 2200, height: 733 }, auto: true }],
-    ["over a region the user dragged", { aspectKey: "9:16", custom: { width: 3, height: 4 }, count: 5, rect: { x: 0.123456789, y: 0.1, width: 1 / 3, height: 0.7 }, basis: { width: 2200, height: 733 }, auto: false }],
-    ["in a ratio of one's own", { aspectKey: "custom", custom: { width: 16, height: 9 }, count: 2, rect: { x: 0.1, y: 0, width: 0.9, height: 1 }, basis: { width: 733, height: 2200 }, auto: false }],
-  ];
-  for (const [what, split] of SPLITS) {
-    it(`the split, ${what}`, () => {
-      const { doc, back } = roundTrip({ state: editorState({ split }) });
-      expect(back.state.split).toEqual(split);
-      expect(doc.artboards[0].slices).toMatchObject({ kind: "row", legacy: true, auto: split.auto, aspectKey: split.aspectKey });
-      expect(validateDoc(doc, { transition: true })).toEqual([]);
-      expect(sameState(back.state, editorState({ split }))).toBe(true);
-    });
-  }
+  // The split tool writes the slices into the document; an edit's state has none, and a
+  // split left in a state from before is not read.
+  it("the slices: those it is given, or none", () => {
+    const SLICES = { kind: "row", aspectKey: "9:16", custom: { w: 3, h: 4 }, count: 5, auto: false, region: { x: 0.1, y: 0.1, w: 1 / 3, h: 0.7 } };
+    const given = (state, options = {}) => docFromLegacy({ editorState: state, layers: [] }, { s1: S1, blobs: blobStore(), env: ENV, ...options });
+    expect(given(editorState()).artboards[0].slices).toBe(null);
+    const doc = given(editorState(), { slices: SLICES });
+    expect(doc.artboards[0].slices).toEqual(SLICES);
+    expect(validateDoc(doc)).toEqual([]);
+    const before = { ...editorState(), split: { aspectKey: "3:4", custom: { width: 3, height: 4 }, count: 2, rect: { x: 0, y: 0.1, width: 1, height: 0.75 }, basis: { width: 2200, height: 733 }, auto: false } };
+    const read = given(before);
+    expect(read.artboards[0].slices).toBe(null);
+    expect(docEquals(read, given(editorState()))).toBe(true);
+    expect("split" in legacyFromDoc(doc, { s1: S1, blobs: blobStore(), layout: layoutOf(doc) }).state).toBe(false);
+  });
 
   // A frame's layer behind the subject is the photo's (as it can be); the others are on the
   // artboard over everything of the photo's.
@@ -464,7 +461,7 @@ describe("the parts of an edit", () => {
     const { doc, back } = roundTrip({ layers: bare });
     expect(idsInDoc(doc)).toEqual(["legacy-0", "legacy-2", "legacy-1"]);
     expect(back.layers.map((layer) => [layer.id, layer.type, layer.text])).toEqual([["legacy-0", "text", "a"], ["legacy-2", "overlay", undefined], ["legacy-1", "text", "b"]]);
-    expect(validateDoc(doc, { transition: true })).toEqual([]);
+    expect(validateDoc(doc)).toEqual([]);
   });
 
   it("no layer is lost for having no id, or another's: each gets one of its own", () => {
@@ -479,7 +476,7 @@ describe("the parts of an edit", () => {
       [[layer("a", "photo")], ["legacy-0"]],
     ]) {
       const { doc, back } = roundTrip({ layers });
-      expect(validateDoc(doc, { transition: true })).toEqual([]);
+      expect(validateDoc(doc)).toEqual([]);
       expect(idsInDoc(doc)).toEqual(ids);
       expect(back.layers.map((l) => [l.id, l.text])).toEqual(layers.map((l, i) => [ids[i], l.text]));
       // Named, they keep it.
@@ -503,7 +500,8 @@ describe("the parts of an edit", () => {
 
   it("a state from before a part existed", () => {
     const { back } = roundTrip({ state: { quarterTurns: 1, canvas: { pad: { bottom: 0.1 } } }, layers: null });
-    expect(back.state).toMatchObject({ quarterTurns: 1, flipX: false, freeAngle: 0, lut: null, split: BASE_STATE.split });
+    expect(back.state).toMatchObject({ quarterTurns: 1, flipX: false, freeAngle: 0, lut: null });
+    expect("split" in back.state).toBe(false);
     expect(back.state.canvas).toEqual(canvas({ pad: { top: 0, right: 0, bottom: 0.1, left: 0 }, bg: WHITE }));
     expect(back.layers).toEqual([]);
   });

@@ -135,7 +135,6 @@ function editsFrom({ random, pick }) {
     () => ({ ...now, aspectKey: pick(["free", "1:1", "2.35:1"]), customAspect: null }),
     () => ({ ...now, canvas: { ...now.canvas, aspect: pick([null, "4:5"]), pad: { ...now.canvas.pad, top: pick([0, 0.1]) } } }),
     () => ({ ...now, lut: pick([null, { id: "L", name: "L", strength: 0.5 }]) }),
-    () => ({ ...now, split: { ...now.split, auto: pick([true, false]), rect: { x: pick([0, 0.2]), y: 0, width: 0.5, height: 1 } } }),
   ])();
   // What some of them say the crop tool's zoom is from then on.
   const zoom = () => pick([1, 1.5, 2.2, 8]);
@@ -284,7 +283,7 @@ function operations(chance, plain) {
       if (editor.edit !== edit || editor.history !== history || editor.historyIndex !== historyIndex) throw new Error("another env is an edit");
     },
     open() {
-      const base = { ...BASE_STATE, split: { ...BASE_STATE.split, aspectKey: "1:1" } };
+      const base = BASE_STATE;
       const s1 = pick(RENDITIONS);
       act(() => {
         editor.end();
@@ -529,7 +528,6 @@ describe("the geometry put back to what the photo was opened with", () => {
   const EDITED = {
     ...CORNER, aspectKey: "1:1", freeAngle: 12, quarterTurns: 1, flipX: true,
     canvas: { ...BASE_STATE.canvas, pad, aspect: "9:16" },
-    split: { ...BASE_STATE.split, aspectKey: "1:1", rect: { x: 0, y: 0, width: 0.5, height: 1 }, auto: false },
     lut: { id: "L", name: "L", strength: 0.5 },
   };
 
@@ -542,7 +540,7 @@ describe("the geometry put back to what the photo was opened with", () => {
     const nodes = () => photoOf(editor.edit.doc).children;
     const before = nodes();
     zoomTo(3);
-    const reset = { ...BASE_STATE, canvas: EDITED.canvas, split: EDITED.split, lut: EDITED.lut };
+    const reset = { ...BASE_STATE, canvas: EDITED.canvas, lut: EDITED.lut };
     run((h) => h.record(withGeometryOf(h.editorStateRef.current, BASE_STATE), { zoom: 1 }));
     expect([at(), zoomNow()]).toEqual([[3, 4], 1]);
     expect(editor.editorState).toEqual(reset);

@@ -382,7 +382,7 @@ describe("the edit", () => {
     const now = structuredClone(edits.live.doc);
     const doc = api.getDocument();
     expect(doc).toEqual(now);
-    expect(validateDoc(doc, { transition: true })).toEqual([]);
+    expect(validateDoc(doc)).toEqual([]);
     const [board] = doc.artboards;
     expect(board.children[0].children.map(({ id }) => id)).toEqual(["a"]);
     board.children.length = 0;
@@ -692,24 +692,28 @@ describe("what the specs read and write of the layers", () => {
 
 describe("the split", () => {
   const REGION = { x: 0.25, y: 0, width: 0.5, height: 1 };
+  const WINDOWS = [{ left: 250, top: 0, width: 251, height: 600 }, { left: 501, top: 0, width: 250, height: 600 }];
+  const BOX = { x: 10, y: 20, width: 500, height: 300 };
+  const tool = {
+    aspectKey: "1:1", count: 2, isAutoCount: true, auto: true, rect: REGION, rectPx: null, custom: { width: 4, height: 5 },
+    board: { w: 1001, h: 600 }, windows: WINDOWS,
+  };
   const split = (patch = {}) => buildEditorTestApi({
     lutTool: { testApi: {} }, stickerTool: { testApi: {} },
-    splitToolRef: ref({ aspectKey: "1:1", count: 2, isAutoCount: true, rect: REGION, rectPx: null, splitImageRect: null, custom: { width: 4, height: 5 } }),
-    splitDestRef: ref({ outputDir: null, subfolder: true }), splitExportingRef: ref(false), splitLastExportRef: ref(null),
-    splitSourceDims: { width: 1001, height: 600 }, saveBasePath: "/photos/a.png", ...patch,
+    splitToolRef: ref(tool), splitDestRef: ref({ outputDir: null, subfolder: true }), splitExportingRef: ref(false), splitLastExportRef: ref(null),
+    splitBox: BOX, splitPicture: { canvas: {}, status: "ready", generation: 3, size: { w: 1, h: 1 } }, saveBasePath: "/photos/a.png", ...patch,
   }, () => null);
 
-  it("has each panel in whole pixels of the picture they are cut from, edge to edge", () => {
-    const { board, windows } = split().getSplitState();
-    expect(board).toEqual({ w: 1001, h: 600 });
-    // 501 px from 250, cut 251 and 250 (panelBoundaries rounds as it goes).
-    expect(windows).toEqual([{ left: 250, top: 0, width: 251, height: 600 }, { left: 501, top: 0, width: 250, height: 600 }]);
+  it("is the tool's: the region as it is read, the ratio of one's own as { width, height }, and the panels it cuts", () => {
+    expect(split().getSplitState()).toEqual({
+      aspectKey: "1:1", count: 2, isAutoCount: true, auto: true, rect: REGION, rectPx: null, boardRect: BOX,
+      board: { w: 1001, h: 600 }, windows: WINDOWS, picture: { status: "ready", generation: 3 }, custom: { width: 4, height: 5 },
+      outputDir: null, subfolder: true, resolvedOutputDir: "/photos/a_split", exporting: false,
+    });
   });
 
-  it("has no panels before there is a region, nor a picture", () => {
-    const toolOf = (rect) => ref({ aspectKey: "1:1", count: 2, isAutoCount: true, rect, rectPx: null, splitImageRect: null, custom: null });
-    expect(split({ splitToolRef: toolOf(null) }).getSplitState()).toMatchObject({ board: { w: 1001, h: 600 }, windows: null });
-    expect(split({ splitSourceDims: null }).getSplitState()).toMatchObject({ board: null, windows: null });
+  it("has no picture or box before there is one", () => {
+    expect(split({ splitBox: null, splitPicture: null }).getSplitState()).toMatchObject({ boardRect: null, picture: null });
   });
 
   it("lastSplitExport is what the last export recorded, nothing before one", () => {

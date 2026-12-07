@@ -60,7 +60,8 @@ describe("the history over long edits", () => {
     // artboard on the way, a depth looked at once it is back, one half past a margin's far
     // edge that went, and one all past the artboard's edge that stayed whose it was. And
     // something hidden through what came after, once by a tool that read it before.
-    const counts = ["off", "on", "dragged", "away", "depths", "edges", "beyond", "hidden", "stale"].map((name) => [name, report[name]]);
+    // And a region dragged put back to the default by the 0.5% rule (slices.keepSlices).
+    const counts = ["off", "on", "dragged", "away", "depths", "edges", "beyond", "hidden", "stale", "regionsBack"].map((name) => [name, report[name]]);
     expect(counts.filter(([, count]) => !(count > 0))).toEqual([]);
   });
 });

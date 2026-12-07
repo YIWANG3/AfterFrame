@@ -1,44 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { BASE_STATE, cloneState, stateEquals, withGeometryOf } from "./editorStateModel";
 
-const HALF = { x: 0.25, y: 0, width: 0.5, height: 1 };
-const LEFT = { x: 0, y: 0, width: 0.5, height: 1 };
-const withSplit = (patch) => cloneState({ ...BASE_STATE, split: { ...BASE_STATE.split, ...patch } });
-const BASIS = { width: 1200, height: 800 };
-
-describe("the split region in the editor state", () => {
-  it("starts as the default one, not made yet", () => {
-    expect(BASE_STATE.split.rect).toBeNull();
-    expect(BASE_STATE.split.auto).toBe(true);
-  });
-
-  it("is no edit while it is the default one", () => {
-    const made = withSplit({ auto: true, rect: HALF, basis: BASIS });
-    expect(stateEquals(made, BASE_STATE)).toBe(true);
-    expect(stateEquals(BASE_STATE, made)).toBe(true);
-    expect(stateEquals(made, withSplit({ auto: true, rect: LEFT, basis: BASIS }))).toBe(true);
-  });
-
-  it("is an edit once it was dragged", () => {
-    const dragged = withSplit({ auto: false, rect: LEFT, basis: BASIS });
-    expect(stateEquals(dragged, BASE_STATE)).toBe(false);
-    expect(stateEquals(BASE_STATE, dragged)).toBe(false);
-    expect(stateEquals(dragged, withSplit({ auto: true, rect: HALF, basis: BASIS }))).toBe(false);
-    expect(stateEquals(dragged, withSplit({ auto: false, rect: HALF, basis: BASIS }))).toBe(false);
-    expect(stateEquals(dragged, withSplit({ auto: false, rect: { ...LEFT }, basis: BASIS }))).toBe(true);
-  });
-
-  it("still tells the panel ratio and count apart", () => {
-    const made = withSplit({ auto: true, rect: HALF, basis: BASIS });
-    expect(stateEquals(made, withSplit({ auto: true, rect: HALF, basis: BASIS, count: 3 }))).toBe(false);
-    expect(stateEquals(made, withSplit({ auto: true, rect: HALF, basis: BASIS, aspectKey: "1:1" }))).toBe(false);
-  });
-
-  it("keeps who made the region in a clone", () => {
-    expect(withSplit({ auto: true, rect: HALF }).split.auto).toBe(true);
-    expect(withSplit({ auto: false, rect: HALF }).split.auto).toBe(false);
-    expect(cloneState({ ...BASE_STATE, split: undefined }).split.auto).toBe(true);
-  });
+// The slices are the document's (doc/slices.js): the split tool writes them there, and
+// today's state has none of them.
+it("has no split in it", () => {
+  expect("split" in BASE_STATE).toBe(false);
+  expect("split" in cloneState(BASE_STATE)).toBe(false);
 });
 
 describe("the crop in the editor state", () => {
@@ -47,7 +14,7 @@ describe("the crop in the editor state", () => {
   // The zoom, a box or a pan in pixels: useEditorView's, and worked out.
   it("is all there is of it: nothing of the window it is looked at in", () => {
     expect(Object.keys(BASE_STATE).sort()).toEqual([
-      "aspectKey", "canvas", "crop", "customAspect", "flipX", "flipY", "freeAngle", "lut", "quarterTurns", "split",
+      "aspectKey", "canvas", "crop", "customAspect", "flipX", "flipY", "freeAngle", "lut", "quarterTurns",
     ]);
     expect(Object.keys(cloneState(BASE_STATE)).sort()).toEqual(Object.keys(BASE_STATE).sort());
   });
@@ -96,7 +63,7 @@ describe("a ratio of its own in the editor state", () => {
 });
 
 describe("the geometry of another state", () => {
-  const OPENED = cloneState({ ...BASE_STATE, split: { ...BASE_STATE.split, aspectKey: "4:5" } });
+  const OPENED = cloneState({ ...BASE_STATE, lut: { id: "M", name: "Cool", strength: 1 } });
   // What Reset is not of, all of it other than what the photo was opened with.
   const KEPT = {
     canvas: {
@@ -107,7 +74,6 @@ describe("the geometry of another state", () => {
       photo: { radius: 15, shadow: 45 },
       mockup: { id: "camera", fit: "cover", rotation: 0 },
     },
-    split: { aspectKey: "1:1", custom: { width: 2, height: 1 }, count: 3, rect: LEFT, basis: BASIS, auto: false },
     lut: { id: "L", name: "Warm", strength: 0.5 },
   };
   const GEOMETRY = {

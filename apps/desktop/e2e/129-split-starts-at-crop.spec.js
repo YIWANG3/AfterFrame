@@ -1,8 +1,10 @@
-// What the split tool starts with is the crop, left by Done or straight for Split:
-// its default region is the largest one of the photo that is in the crop box, with
-// as many panels as go into that, and so it stays through another panel ratio or
-// count. It is only where the region starts: it can be dragged out of the crop, and
-// a dragged one no longer goes with the crop. (The split itself is in 33-split.)
+// What the split tool cuts is the artboard (R3), which is the crop, left by Done or
+// straight for Split: its default region is the largest one of the artboard, with as
+// many panels as go into that, and so it stays through another panel ratio or count.
+// A dragged region stays on the artboard (it cannot be dragged off it) and stays where
+// it was dragged until the artboard's shape changes by more than 0.5%: then it is the
+// default one again, in the same step. (The split itself is in 33-split, the slices
+// against the file in 164-split-artboard.)
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -77,7 +79,7 @@ async function clickDone(tool = "text") {
   return rendered();
 }
 
-// In the split tool: its region on the photo, and how many panels.
+// In the split tool: its region on the artboard, and how many panels.
 async function splitShown() {
   await rendered();
   const { rect, count } = await split();
@@ -156,6 +158,7 @@ test("a photo that is not cropped is split whole", async () => {
   await pickTool("split");
   const s = await splitShown();
   expect([s.x, s.y, s.right, s.height, s.count]).toEqual([0, 0, 1, 1, 4].map((v) => expect.closeTo(v, 2)));
+  expect((await split()).board).toEqual({ w: W, h: H });
 });
 
 test("cropped to its left half: the panels are of that, and so are square ones", async () => {
@@ -163,12 +166,17 @@ test("cropped to its left half: the panels are of that, and so are square ones",
   await cropTo(0.48);
   await clickDone();
   await pickTool("split");
-  // About 1152 × 800 px: two 3:4 panels, as wide as that.
+  // An artboard of about 1152 × 800 px: two 3:4 panels, as wide as all of it.
   let s = await splitShown();
   expect(s.count).toBe(2);
   expect(s.x).toBeCloseTo(0, 2);
-  expect(Math.abs(s.width - 0.48)).toBeLessThan(0.012);
+  expect(s.right).toBeCloseTo(1, 2);
   expect(s.y + s.height / 2).toBeCloseTo(0.5, 2);
+  const { board, windows } = await split();
+  expect(board.h).toBe(H);
+  expect(Math.abs(board.w - 0.48 * W)).toBeLessThan(30);
+  expect(windows).toHaveLength(2);
+  expect(windows.reduce((sum, at) => sum + at.width, 0)).toBe(board.w);
 
   // By the button, into <stem>_split.
   await ctx.window.getByTestId("split-export").click();
@@ -177,22 +185,23 @@ test("cropped to its left half: the panels are of that, and so are square ones",
   await expect.poll(async () => (await split()).exporting, { timeout: 30_000 }).toBe(false);
   await clearToasts();
   const width = expectLeftHalf(await Promise.all(files.map(readPixels)), 3 / 4);
-  expect(Math.abs(width - 0.48 * W)).toBeLessThan(30);
+  expect(width).toBe(board.w);
 
   await ctx.window.getByRole("button", { name: "1:1", exact: true }).click();
   await expect.poll(async () => (await split()).aspectKey).toBe("1:1");
   s = await splitShown();
   expect(s.x).toBeCloseTo(0, 2);
-  expect(s.right).toBeLessThan(0.5);
+  expect(s.right).toBeCloseTo(1, 2);
   const square = expectLeftHalf(await exportPanels("square"), 1);
-  expect(Math.abs(square - 0.48 * W)).toBeLessThan(30);
+  expect(square).toBe(board.w);
 
-  // Four panels would be 2400 px wide at the photo's height: they go into the crop.
+  // Four panels would be 2400 px wide at the photo's height: they go into the artboard.
   for (const _ of [3, 4]) await ctx.window.getByRole("button", { name: "More panels" }).click();
   await expect(ctx.window.getByTestId("split-count")).toHaveText("4");
   s = await splitShown();
   expect(s.x).toBeCloseTo(0, 2);
-  expect(s.right).toBeLessThan(0.5);
+  expect(s.right).toBeCloseTo(1, 2);
+  expect(s.height).toBeLessThan(0.4);
 });
 
 test("the region goes with the crop through an undo and a redo of it", async () => {
@@ -200,54 +209,83 @@ test("the region goes with the crop through an undo and a redo of it", async () 
   await cropTo(0.48);
   await pickTool("split");
   const cropped = await splitShown();
-  expect(cropped.right).toBeLessThan(0.5);
+  const { board } = await split();
+  expect(Math.abs(board.w - 0.48 * W)).toBeLessThan(30);
+  expect([cropped.x, cropped.right, cropped.count]).toEqual([0, 1, 2].map((v) => expect.closeTo(v, 2)));
 
   await ctx.window.keyboard.press("ControlOrMeta+z");
   await expect.poll(async () => (await state()).historyIndex).toBe(0);
+  await expect.poll(async () => (await split()).board).toEqual({ w: W, h: H });
   const whole = await splitShown();
   expect([whole.x, whole.right, whole.count]).toEqual([0, 1, 4].map((v) => expect.closeTo(v, 2)));
   await expect(ctx.window.getByTestId("split-export")).toBeEnabled();
 
   await ctx.window.keyboard.press("ControlOrMeta+Shift+z");
   await expect.poll(async () => (await state()).historyIndex).toBe(1);
+  await expect.poll(async () => (await split()).board).toEqual(board);
   const again = await splitShown();
   for (const side of Object.keys(cropped)) expect(again[side]).toBeCloseTo(cropped[side], 4);
 });
 
-test("dragged out of the crop, the region stays there when the crop changes; Reset puts it back", async () => {
+// The default region of two 3:4 panels is all of this artboard's width: of 9:16 it is
+// narrower, and can be moved.
+test("dragged, the region stays on the artboard; a crop of another shape gives the default one back, and one undo both", async () => {
   await open(photos.columns);
   await cropTo(0.48);
   await clickDone();
   await pickTool("split");
+  await ctx.window.getByRole("button", { name: "9:16", exact: true }).click();
+  await expect.poll(async () => (await split()).aspectKey).toBe("9:16");
   const start = await splitShown();
-  const { rectPx, splitImageRect } = await split();
+  expect(start.width).toBeLessThan(0.85);
+  const { rectPx, boardRect } = await split();
   const at = await viewport().boundingBox();
   const middle = { x: at.x + rectPx.x + rectPx.width / 2, y: at.y + rectPx.y + rectPx.height / 2 };
-  await drag(middle, { x: middle.x + splitImageRect.width * 0.4, y: middle.y });
-  await expect.poll(async () => (await split()).rect.x).toBeGreaterThan(start.x + 0.35);
+  // Far past the artboard's right edge: the region stops at it.
+  await drag(middle, { x: middle.x + boardRect.width, y: middle.y });
+  await expect.poll(async () => (await split()).rect.x).toBeGreaterThan(start.x + 0.05);
   const dragged = await splitShown();
-  expect(dragged.right).toBeGreaterThan(0.8);
+  expect(dragged.right).toBeCloseTo(1, 4);
   expect(dragged.width).toBeCloseTo(start.width, 3);
-  const [first] = await exportPanels("dragged");
-  // 0.64 of the photo's width.
-  expect(Math.abs(greyAt(first, 0.95, 0.5) - COLUMNS[2])).toBeLessThan(8);
+  expect((await split()).auto).toBe(false);
+  // Of the artboard only: none of the photo's 170 or 250, which the crop left out.
+  const panels = await exportPanels("dragged");
+  for (const panel of panels) expect(panel.data.reduce((max, value) => Math.max(max, value), 0)).toBeLessThan(130);
+  expect(Math.abs(greyAt(panels[panels.length - 1], 0.95, 0.5) - COLUMNS[1])).toBeLessThan(8);
 
+  // Another shape of crop: the default region again, in the crop's step.
   await pickTool("crop");
+  const steps = (await state()).historyLength;
   await cropTo(0.3);
   await clickDone("split");
-  const kept = await splitShown();
-  for (const side of Object.keys(dragged)) expect(kept[side]).toBeCloseTo(dragged[side], 4);
+  expect((await state()).historyLength).toBe(steps + 1);
+  await expect.poll(async () => (await split()).auto).toBe(true);
+  const fresh = await splitShown();
+  expect([fresh.x + fresh.width / 2, fresh.y + fresh.height / 2]).toEqual([0.5, 0.5].map((v) => expect.closeTo(v, 3)));
 
-  await ctx.window.getByRole("button", { name: "Reset to full height" }).click();
-  await expect.poll(async () => (await split()).rect.x).toBeLessThan(0.01);
+  // One undo: the crop and the dragged region.
+  await ctx.window.keyboard.press("ControlOrMeta+z");
+  await expect.poll(async () => (await split()).auto).toBe(false);
+  expect(Math.abs((await split()).board.w - 0.48 * W)).toBeLessThan(30);
+  const back = await splitShown();
+  for (const side of Object.keys(dragged)) expect(back[side]).toBeCloseTo(dragged[side], 4);
+
+  // The footer's reset: the default region, a step of its own.
+  const before = (await state()).historyIndex;
+  await ctx.window.getByTestId("split-reset").click();
+  await expect.poll(async () => (await split()).auto).toBe(true);
+  expect((await state()).historyIndex).toBe(before + 1);
   const reset = await splitShown();
-  expect(reset.right).toBeLessThan(0.32);
+  expect(reset.x + reset.width / 2).toBeCloseTo(0.5, 3);
 });
 
 test("a drag of the region is over once the editor closes: on the next photo the mouse moves nothing", async () => {
   await open(photos.columns);
   await cropTo(0.48);
   await pickTool("split");
+  // Narrower than the artboard, so that it moves (two 3:4 panels are all of its width).
+  await ctx.window.getByRole("button", { name: "9:16", exact: true }).click();
+  await expect.poll(async () => (await split()).aspectKey).toBe("9:16");
   const start = await splitShown();
   const { rectPx } = await split();
   const at = await viewport().boundingBox();
@@ -274,7 +312,9 @@ test("a drag of the region is over once the editor closes: on the next photo the
   expect(await shown()).toEqual(opened);
 });
 
-test("of a straightened crop, the panels are its middle, turned as it is", async () => {
+// The artboard is the straightened crop, as Save As writes it: the panels are windows of
+// it, not turned themselves.
+test("of a straightened crop, the panels are the middle of the artboard Save As writes", async () => {
   await open(photos.slope);
   await cropTo(0.6);
   // The ruler: 600 px over ±45°, so +80 px is 12°.
@@ -290,7 +330,10 @@ test("of a straightened crop, the panels are its middle, turned as it is", async
 
   await pickTool("split");
   await splitShown();
+  const { board, windows } = await split();
+  expect(board).toEqual({ w: crop.width, h: crop.height });
   const panels = await exportPanels("straight");
+  expect(panels.map(({ width, height }) => ({ width, height }))).toEqual(windows.map(({ width, height }) => ({ width, height })));
   const width = panels.reduce((sum, panel) => sum + panel.width, 0);
   const { height } = panels[0];
   expect(width).toBeLessThanOrEqual(crop.width + 1);
@@ -298,8 +341,8 @@ test("of a straightened crop, the panels are its middle, turned as it is", async
   expect(Math.max(width / crop.width, height / crop.height)).toBeGreaterThan(0.99);
 
   // Against the same place of the saved crop, 10 × 10 points of each panel.
-  let left = (crop.width - width) / 2;
-  const top = (crop.height - height) / 2;
+  let { left } = windows[0];
+  const { top } = windows[0];
   for (const [index, panel] of panels.entries()) {
     let sum = 0;
     for (let j = 0; j < 10; j++) {

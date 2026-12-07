@@ -6,7 +6,7 @@ const path = require("path");
 const fs = require("fs");
 const sharp = require("../sharp");
 // Same boundaries and panels the renderer reads out and cuts — one copy for both processes.
-const { panelBoundaries, windowsOf, windowsTile } = require("../../shared/splitGeometry.mjs");
+const { windowsOf, windowsTile } = require("../../shared/splitGeometry.mjs");
 // The orientation algebra, the rotated bounding box and the pixels a crop cuts,
 // likewise one copy.
 const {
@@ -303,44 +303,14 @@ function register({
     return { path: savePath, width: result.width, height: result.height };
   }
 
-  // Split export: cut `region` (normalized, stage-1 basis) out of the oriented
-  // photo ONCE, then slice that single raster into savePaths.length vertical
-  // panels. Decoding once and slicing one buffer is what keeps the panels
-  // seamless even with a free angle — per-panel crops would each rotate about
-  // their own centre and drift apart. Given a `count`, the slices of the editor's
-  // artboard (cutSlices) instead.
+  // Split export: the slices of the editor's artboard (cutSlices). One without a `count`
+  // and a `region` is of the split before R3, which is no more.
   async function processAndSavePanels(options) {
-    const { sourcePath, savePaths, region, count, quality = 92 } = options || {};
+    const { sourcePath, savePaths, region, count } = options || {};
     if (!sourcePath) throw new Error("Missing source path");
     if (!Array.isArray(savePaths) || savePaths.length < 1) throw new Error("Missing panel save paths");
-    if (!region) throw new Error("Missing split region");
-    if (count != null) return await cutSlices(options);
-
-    const t0 = Date.now();
-    const panelCount = savePaths.length;
-    const { pipeline } = await buildRegionPipeline({ ...options, crop: region });
-    const { data, info } = await pipeline.raw().toBuffer({ resolveWithObject: true });
-    const W = info.width;
-    const H = info.height;
-    if (W < panelCount) throw new Error(`Region is only ${W}px wide; cannot split into ${panelCount} panels`);
-    const bounds = panelBoundaries(W, panelCount);
-
-    const results = [];
-    for (let i = 0; i < panelCount; i++) {
-      const left = bounds[i];
-      const width = bounds[i + 1] - left;
-      const savePath = savePaths[i];
-      const panel = await sharp(data, { raw: { width: W, height: H, channels: info.channels }, limitInputPixels: false })
-        .extract({ left, top: 0, width, height: H })
-        .png()
-        .toBuffer();
-      addAllowedMediaDir?.(path.dirname(savePath));
-      await writeImageWithSourceMetadata(savePath, panel, sourcePath, { quality });
-      results.push({ path: savePath, width, height: H, index: i });
-    }
-
-    console.log(`[process-and-save-panels] ${panelCount} × ~${Math.round(W / panelCount)}×${H} from ${W}×${H} in ${Date.now() - t0}ms`);
-    return results;
+    if (!region || count == null) throw new Error("Missing split region or count (a split from before R3)");
+    return await cutSlices(options);
   }
 
   // The slices of the editor's artboard (R3; docs/edit-document.md 6.5), where the artboard

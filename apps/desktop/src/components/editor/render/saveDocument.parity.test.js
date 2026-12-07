@@ -592,7 +592,7 @@ describe("the frozen save and the document's, over the corpus", () => {
   // (loadDocument), which takes nothing less.
   it("are of documents the editor could have", () => {
     const unsound = Object.values(GROUPS).flatMap((make) => make())
-      .map(({ name, doc }) => [name, validateDoc(doc, { transition: true })])
+      .map(({ name, doc }) => [name, validateDoc(doc)])
       .filter(([, problems]) => problems.length);
     expect(unsound).toEqual([]);
   });

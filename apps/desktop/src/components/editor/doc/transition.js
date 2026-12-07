@@ -25,7 +25,7 @@ import { withColors } from "./frameColors";
 import { frameOf, placedOf, withCameraPad } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import {
-  FRAME_ID, adjustmentsFromLegacy, canvasToLegacy, fillFromLegacy, lutToLegacy, slicesFromLegacy, slicesToLegacy, withOwnIds,
+  FRAME_ID, adjustmentsFromLegacy, canvasToLegacy, fillFromLegacy, lutToLegacy, withOwnIds,
 } from "./legacy";
 import { attachedFromLegacy, legacyFromAttached } from "./legacyLayers";
 
@@ -70,11 +70,12 @@ export const layOutColoured = (doc, env) => withColors(doc, resolveArtboard(doc,
 // ── The parts of a document the state is read from ───────────────────────────
 
 // The camera is the template's, which only its commands change (frameCommands.js); an
-// old scrim is one of its elements by now.
+// old scrim is one of its elements by now. The slices are no part of the state: the split
+// tool writes them into the document itself (doc/slices.js).
 function partsOf(doc) {
-  const { size, fill, slices } = boardOf(doc);
+  const { size, fill } = boardOf(doc);
   const { style, adjustments } = photoOf(doc);
-  return { size, fill, style, mockup: frameOf(doc)?.params.mockup ?? null, slices, adjustments };
+  return { size, fill, style, mockup: frameOf(doc)?.params.mockup ?? null, adjustments };
 }
 
 // Whether a part says the same of two states, as stateEquals has it: a LUT's
@@ -83,9 +84,6 @@ const SAME = {
   size: (a, b) => padEquals(a.canvas.pad, b.canvas.pad) && a.canvas.aspect === b.canvas.aspect,
   fill: (a, b) => bgEquals(a.canvas.bg, b.canvas.bg),
   style: (a, b) => photoStyleEquals(a.canvas.photo, b.canvas.photo),
-  // But the default region, which is no edit to it, has to be read back as it was
-  // written: the split tool makes it, and goes by it.
-  slices: (a, b) => valueEquals(a.split, b.split),
   adjustments: (a, b) => lutEquals(a.lut, b.lut),
 };
 
@@ -94,7 +92,6 @@ const MADE = {
   size: ({ canvas: { pad, aspect } }, { size }) => ({ ...size, pad, aspect }),
   fill: ({ canvas }) => fillFromLegacy(canvas.bg),
   style: ({ canvas }) => canvas.photo,
-  slices: ({ split }) => slicesFromLegacy(split),
   adjustments: ({ lut }) => adjustmentsFromLegacy(lut),
 };
 
@@ -212,13 +209,11 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
   const sizeBasis = (doc) => [s1.w / s1.h, basisOf(photoOf(doc).geometry).k].join();
 
   const canvasFor = memoizedBy();
-  const splitFor = memoizedBy();
   const lutFor = memoizedBy();
   function slotsOf(doc) {
-    const { size, fill, style, mockup, slices, adjustments } = partsOf(doc);
+    const { size, fill, style, mockup, adjustments } = partsOf(doc);
     return {
       canvas: canvasFor([size, fill, style, mockup], () => canvasToLegacy({ size, fill }, { style }, { mockup, scrim: null })),
-      split: splitFor([slices], () => slicesToLegacy(slices)),
       lut: lutFor([adjustments], () => lutToLegacy(adjustments)),
     };
   }
@@ -229,10 +224,10 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
    *  then quarter turns. */
   function state(doc) {
     const { geometry } = photoOf(doc);
-    const { canvas, split, lut } = slotsOf(doc);
-    return statesFor([geometry, canvas, split, lut], () => {
+    const { canvas, lut } = slotsOf(doc);
+    return statesFor([geometry, canvas, lut], () => {
       const { normalizedCrop: _box, ...read } = legacyFromGeometry(geometry);
-      return { ...read, crop: geometry.crop, canvas, split, lut };
+      return { ...read, crop: geometry.crop, canvas, lut };
     });
   }
 
@@ -265,7 +260,7 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
     const cameraPad = carried ? (out) => turned(out, doc, head) : (out) => turned(cameraPadOf(out, doc, head), doc, head);
     const out = setGeometry(doc, geometryOf(given, photoOf(doc), head));
     const was = slotsOf(doc);
-    if (given.canvas === was.canvas && given.split === was.split && given.lut === was.lut) return cameraPad(out, doc, head);
+    if (given.canvas === was.canvas && given.lut === was.lut) return cameraPad(out, doc, head);
 
     const now = cloneState(given);
     const parts = partsOf(doc);
@@ -277,7 +272,6 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
     const written = patchBoard(patchPhoto(out, { style: part("style"), adjustments: part("adjustments") }), {
       size: part("size"),
       fill: part("fill"),
-      slices: part("slices"),
     });
     // The margins as they are, or as they were at the current step (a drag of the crop
     // gives the state it began with again and again), are none the user gave.
