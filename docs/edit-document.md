@@ -208,7 +208,7 @@ Slices = {                     // 拆图的设置（R3 起，doc/slices.js），
 - 可以拖动，区域出不了画板（D4）。换比例或片数时拖过的区域以中心在画板里取新形状最大的框（`reshapeRegion`），片数自动时按画板算。「区域 %」相对整张画板。
 - 0.5% 规则（`keepSlices`）：画板的宽高比变了（裁剪、拉直、转向、转横竖、套或清模板、留白、比例画布、裁剪面板的重置）时，拖过的区域自己的像素比例和它该有的比例（每片比例 × 片数）差了 0.5% 以上，就在改画板的那一步换回默认（`auto: true`，片数、比例不变），和那一步一起撤销。比的是区域自己的形状对 p×k，不是相邻两步，所以几步小改累计超过 0.5% 也会换，画板变宽变窄让自动片数跳到另一个整数也会换。它在 `push` 里、`docEquals` 之后做，只管这一步没动切片本身的（切片还是同一个对象：不动切片的命令按引用带过 `board.slices`，`doc/editHistory.slices.test.js` 钉住），拖的过程中（`apply`、`applyDoc`）不做，松手成步时做；`step`（撤销、重做落到的就是那一步存的）、`mapHistory`（RAW 换渲染件）不过它。裁剪平移、等比缩放（画板形状不变）以后，拖过的区域按画板上的位置留着，不跟着照片内容走。
 - 读的时候按当前画板把拖过的区域绕中心修成正好 p×k（先缩，再夹进画板），差不到 1e-9 时原样给存着的；平常不写回文档。所以累计不到 0.5% 的偏差和 RAW 换渲染件带来的一点比例差，文件照样是准确的比例。
-- 换来另一种形状的渲染件时（RAW 换渲染件），`setPhoto` 把拖过的区域照它在新画板上读到的样子写回去（`doc/slices.js` 的 `slicesAsRead`）：每一步、基线和此刻的文档都换，不成一步。之后 `keepSlices` 的 0.5% 从写回的这个区域算起，不从只在读时修过的那个算。
+- 换来另一种形状的渲染件时（RAW 换渲染件），`setPhoto` 把拖过的区域照它在新画板上读到的样子写回去（`doc/slices.js` 的 `slicesAsRead`）：每一步、基线和此刻的文档都换，不成一步。之后 `keepSlices` 的 0.5% 从写回的这个区域算起，不从原来存着、只在读时修整的那个算。
 - 拆图工具里图层锁定，切的是整张画板的成品（8.9）。
 
 ### 3.4 图层共有的字段与位置
@@ -1088,7 +1088,7 @@ Executor = {
 条件（R2 实现的，`render/sharpRoute.js` 的 `sharpArgsOf`）：有 `processAndSave`、有文件；计划里除照片外没有画出来的节点（不透明度 0 的蒙层也算画出来，107、111 靠它走画布；整个在画板外的画板节点不算，C6）；底色不画（`canvasActive({ pad, aspect, mockup })` 为假：设了比例就走画布；三样都没有时 `style` 不画、也不挡 sharp）；没有调色（`grade`）；导出解析成照片的原生像素（`board.export.scale` 是 native，或 factor 1）、没有相机；`plan.shrink` 为 1；切的框有采样网格（`lattice` 不为 null，框超出照片的走画布，K6）。这正是「打开照片、裁剪转向拉直、保存」的常见情况。这时 sharp 适配器从 `ImagePlan.source.sharp` 推出 `processAndSave` 的 `{ transform: { quarterTurns, freeAngle, flipX, flipY, crop, lattice }, quality, metadataPath }`，主进程执行：`rotate(90q).flop()`（与 EXIF 复合后，方向按 `orientationOf`，4.5），有角度时照旧 raw 往返、`rotate(angle)`、`extract`。
 - 带 `lattice: { expected }` 时主进程按文件自己的尺寸调 `sharpLattice`（`electron/ipc/saveFile.js` 的 `latticeOfFile`），和渲染端给的 `expected` 不一致就记 `[process-and-save] lattice mismatch: …` 并用自己的；转过的文件尺寸或外接框和网格对不上时也记 mismatch，退回今天的取整。`expected` 在源不是文件自己的像素（预览档）时为 null。不带 `lattice` 的调用（`crop_assets`、`saveGeometry`）照旧今天的取整；拆图 R3 起带（下面）。覆盖的两条路（`electron/ipc/overwrite.js` 的 `{ transform }`、`{ bytes }`）也带 `lattice` 和 `quality`。
 - `metadataPath`：读 EXIF、XMP 的文件和读像素的不是同一个时给（RAW 的渲染件，C7），只读它的 EXIF 并进去；读不到记 `[process-and-save] no EXIF read from …`，照存。
-- 16 位、没有色彩配置的 RGB 和灰度照片（sharp 的 `space` 是 `rgb16`、`grey16`）：`buildRegionPipeline` 先 `pipelineColourspace("srgb")`，按 sRGB 转，和编辑器看到的一样（R3 起）。之前 libvips 把它当成别的色彩空间，存出来颜色偏。带配置的照片和 CMYK 照旧。经 `processAndSave` 的另存为都跟着变，MCP 的 `crop_assets` 也是；切片走同一条管线，也一样。
+- 16 位、没有色彩配置的 RGB 和灰度照片（sharp 的 `space` 是 `rgb16`、`grey16`）：`buildRegionPipeline` 先 `pipelineColourspace("srgb")`，按 sRGB 转，和编辑器看到的一样（R3 起）。之前 libvips 把 16 位的 RGB 当成别的色彩空间，没拉直的存出来颜色偏；灰度的、拉直过的（先经 PNG 往返）本来就对，存出来不变（12-07 拿合成的 16 位 PNG 直接对 sharp 试过；灰度的没有测试）。带配置的照片和 CMYK 照旧。经 `processAndSave` 的另存为都跟着变，MCP 的 `crop_assets` 也是；切片走同一条管线，也一样。覆盖也经 `buildRegionPipeline`，但 16 位的照片不让覆盖（9.7），不受影响。
 - 「导出是 native」这一条留着：U2 的「长边 2048」不走 sharp（只在导出解析成原生、没有相机时给参数）。
 
 切片（R3）在同样的条件下走 `processAndSavePanels`（`sharpArgsOf(plan, { method: "processAndSavePanels", … })`，计划是原尺寸的导出目标）：
@@ -1463,9 +1463,9 @@ viewMatrix(view, layout, stageSize) => Affine  // fit(stage, A 或 W) ∘ zoom/p
 - R3 加的（已做）：
   - 后门 `getSplitState()` 改成 `{ aspectKey, count, isAutoCount, auto, rect, rectPx, boardRect, board, windows, picture, custom, outputDir, subfolder, resolvedOutputDir, exporting }`：`rect` 照旧 `{ x, y, width, height }`，现在是画板归一化、读时修整过的（3.3），所以留白改了一点时它也跟着变一点，断言「区域没变」要比 `getDocument()` 里存的切片和 `auto`；`auto` 说区域是不是默认的；`board` 是原尺寸的画板整数尺寸，`windows` 是每片在它上面的 `{ left, top, width, height }`（面板、头部读的就是它）；`boardRect` 是画板在舞台上的框；`picture` 是舞台图的 `{ status, generation }`；`custom` 照旧 `{ width, height }`。`splitImageRect` 删了。
   - 新后门 `lastSplitExport()`：上一次导出的 `{ route: "sharp" | "canvas", paths, windows, board, smaller }`，`windows` 和 `board` 是文件切在上面的那一套格子（sharp 路是主进程的）；导出中和导出前是 null。`getState()` 多一个 `layersLocked`（`locksLayers(tool)`）。后门 `setTool` 只换工具，不跑 `selectTool` 的副作用（进拆图时不落下攒着的图层步骤）；要像点工具栏那样进拆图用 `openTool("split")`。
-  - testid：底栏的重置 `split-reset`（「重置为全高」链接和它的 testid 删了）；舞台图 `data-split-picture="ready|drawing|failed"`、`data-split-picture-gen`。`split-blocked` 和拦截提示删了。
+  - testid：底栏的重置 `split-reset`（「重置为全高」链接和它的 testid 删了）；舞台图 `data-split-picture="ready|drawing|failed"`、`data-split-picture-gen`；舞台图画好之前的占位 `data-split-placeholder`（8.9）。`split-blocked` 和拦截提示删了。
   - 文案（en、zh-CN）：`split.resetRegion` 改成「重置区域」/ "Reset region"；新加 `split.doneSmaller`「已导出 {{count}} 张，每张 {{size}}」、`split.notReady`「还有资源没加载完，没有导出。请稍后再试。」、`layers.lockedInSplit`「切图时图层锁定」；删 `split.layersBlocked`。
-  - e2e：新 spec `164-split-artboard`（19 条）；33、128、129、136 和网页 03 改过或加了用例（第 11 节 R3）。
+  - e2e：新 spec `164-split-artboard`（21 条：C5 时 19 条，审阅后的修复加了占位和手柄、16 位两条）；33、128、129、136 和网页 03 改过或加了用例（第 11 节 R3）。
 - 还没做的：`insert-text`、`insert-frame`、`insert-sticker`、`insert-image`、`insert-shape`（U6）。
 - 所有新文案进 `src/i18n/locales/en/` 和 `zh-CN/`（功能自己的文案在 `features/*/renderer/locales/`）；中文不用破折号；`.afcatalog` 说「文件夹」。
 
@@ -1937,13 +1937,14 @@ recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不�
 ### R3 拆图变成画板切片（`feat/r3-slices`，已做完；F16 收尾、F12 的拆图缩略图、N5、N11、N13、N17，F17、F18、N9 的拆图部分）
 - 依赖：R2。
 - 产品负责人 2026-12-06 对计划说「按建议写进去」（D1 到 D7，D5 答「按原尺寸」），12-07 答了另三问，都是推荐项（D8 到 D10）；十件见 13.3 末尾。D5 有一处例外待他确认（解码失败的超大照片，读数不是文件的整数，下面第 7 条）。
-- 落地：一个 PR，C0 到 C5 六个提交；88 个文件，主进程改了，拉下来要重启 dev。
+- 落地：一个 PR，C0 到 C5 六个提交，加审阅后的两个修复提交和它们的文档；代码 90 个文件（不算文档，C0 到 C4 是 88 个），主进程改了，拉下来要重启 dev。
   - C0（6e6d174f）参照和帮手，用户看不见：新 spec `164-split-artboard` 的第一条（裸照片切出的片拼起来就是另存为那一块，逐字节，读文件不读导出的描述）；`e2e/helpers/slices.js`；后门 `getSplitState()` 加 `board`、`windows`，新 `lastSplitExport()`。计划写的 163 在 #555 合并时被 `163-video-share-hover` 占了，所以是 164。
   - C1（1dd06cf3）文档的纯函数，还没有调用者：`doc/slices.js`（`initialSlices`、`resolveSlices`、`sliceWindows`、`keepSlices`、四个命令）；`shared/splitGeometry.mjs` 加 `windowsOf`、`windowsTile`；`checkSlices` 查新形状，新代码 `slices-count`；`SLICE_ASPECT_KEYS` 挪进 `shared/editDocument.mjs`；历史的 `applyDoc`；`isWholeCrop` 从 `doc/legacy.js` 挪到 `doc/slices.js`。
   - C2（5f20e7af）引擎，还没有调用者：计划的导出目标加 `native`，删 `LATER.slice`；`sharpArgsOf` 收 `method`；`encodeOutput`、`encodeCanvas` 收 `rect`；`saveDocument` 的 `target.slices`（`saveSlices`）；主进程 `processAndSavePanels` 带 `count` 时走新的 `cutSlices`，元数据读一次（`readSourceParts`，`host.js` 加这个键）。
   - C3（07bc65a7）切换：拆图写文档的切片，舞台是渲染计划画的整张画板（`useSplitPicture`、`SplitPicture.jsx`），缩略图从它切，导出经 `saveDocument`；头部、面板读文件的整数；`push` 接上 0.5% 规则；删 v1 的 `split` 槽、`docFromLegacy` 的旧切片、`validateDoc` 的 `transition`、主进程旧的只按区域切的分支、「重置为全高」链接；改写 33、128、129、136；164 加两条路切同一批窗口、奇数宽的片、长边 2048 时照样原尺寸（裸照片）、留白改 0.27% 和过 0.5%、拖出画板边、画布上限、缩略图、解码失败、RAW 加 LUT 换渲染件。
   - C4（c2c63ad9）解锁和锁定：`editorTools.locksLayers`、`editsLayers` 一个闸；进拆图先 `flushLayerCommit`；行能选、眼睛和锁按不动；拖文件进来不接；删拦截（`split.layersBlocked`、`splitBlockedBy`、`split-blocked`）；`getState().layersLocked`。164 加锁、带模板和文字的 Enter 导出、拖进来、模板加长边 2048、LUT 和文字贴纸蒙层深度、⌘S 和 ⇧⌘S、解码失败加文字、等 logo、主线程不读回；33 的 Enter 用例改成带文字导出、HEIC 带一行字；网页 03 查下载的片里有字。
   - C5 文档：本文的状态段、3.3、3.10、3.13、6.1、6.5、8.1、8.2、8.9、8.11、8.13、8.14、第 11 节、13.3；review 的 F12、F16、F17、F18、N5、N9、N11、N13、N17 和几处结论；性能评估的 B6；`docs/split-carousel-plan.md`、`docs/lut-plan.md` 过时的说法；`docs/developer-setup.md` 的后门表。
+  - 审阅后的修复（f7ec4a35、c40ff3ff）：16 位照片的颜色（`buildRegionPipeline` 的 `pipelineColourspace("srgb")`，`cutSlices` 在 `raw()` 前 `withMetadata`，6.5）；按住区域时撤销、重做照算，没松手被打断的拖动成一步（`useSplitTool` 的 `stillOwn`、`commitCutOff`，8.13）；换来另一种形状的渲染件时拖过的区域照读到的样子写回（`slicesAsRead`，3.3）；舞台图画好之前的占位（8.9）；区域框、裁剪框和共用的手柄加深色细线（`resizeHandles.jsx`）；导出等完 `ready` 用那时渲染的 `buildSave`。164 加占位和手柄、16 位两条，RAW 那条加查画板换了尺寸、片带 RAW 的 EXIF；129 拉直那条加查默认框居中，底栏的重置按名字点；单测在 `useSplitTool.test.js`、`editHistory.slices.test.js`、`slices.test.js`、`editorView.test.js`、`useSplitExport.test.js`、`saveFile.test.js`。
 - 和这一条原来写的不同的地方：
   1. 舞台是一张渲染计划画的图（导出目标加 `native`、缩到舞台框的设备像素），不是 DOM 的图层；锁是构造出来的：舞台上没有图层的 DOM，不用给画布加闸。R4 有了 `view` 目标以后换 `state/useSplitPicture.js` 里这一个调用就行（R4 条目）。
   2. 比例里没有「自由」：五个预设加自定义（D6）。「有模板实例或留白时默认整张画板」照 D8 读成「取框的范围是整张画板」，框照比例取最大居中的，边框可能切掉一点（3.3）。
@@ -1964,7 +1965,7 @@ recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不�
   4. 164 锁的那条用后门 `setLayersPanel` 展开面板，进拆图前攒着的那一步用打字造；眼睛和锁是 `aria-disabled`，spec 用强制点击查它不响应；拖文件进来的那条查是谁处理了 `dragover`；等 logo 的那条照 140:873 的做法拦住 logo 再放开（logo 的暗度 0.757、平均差 0.011）；⌘S、⇧⌘S 那条换掉 `showSaveDialog` 查 ⇧⌘S 问的是存哪；33 的 HEIC 那条只比上面 30% 的行（字在下面）。
   5. M2 的大窗口：2560 × 1440 里裁到 30% 的 1 亿像素照片第一次进拆图 p95 约 290 ms（门槛 250 ms），只有第一次进那一下；换整张解码的图的门槛（预览画出来不到一半）没收紧，交给产品负责人看（8.9）。
 - 测试（C5 时）：单测 Python 787、`test:electron` 1181（跳过 1）、vitest 221 个文件 5233 条；本地 e2e 见 PR 说明（基线 29 个 spec 385 过、1 个已知偶发；C3、C4 各跑受影响的 spec，默认窗口、1024 × 684、展开图层面板、网页 dev）。Windows 交给 CI（M1 的 Windows 一半看 `windows-checks` 的 `test:electron`，33、129、164 看 `windows-e2e` 的分片）。
-- 行为：拆图切整张画板（裁剪、拉直、LUT、留白、模板、机模、图层、深度都在），永远按原尺寸；不再因图层、留白禁用，有图层时 Enter 也导出；拆图里图层锁定（D1 到 D3）；区域出不了画板，边缘的片可能往里挪 1 px（N9：R3 之前截短 1 px，现在宽度不变）；头部和面板读文件的整数；RAW 的切片带 RAW 的 EXIF；走画布的切片在 worker 里编码，WebP 不超过 24 MP 只编一次；变小了提示；拖过的区域按 0.5% 规则在那一步换回默认；RAW 换渲染件后拖过的区域不再被换回默认（N5）。
+- 行为：拆图切整张画板（裁剪、拉直、LUT、留白、模板、机模、图层、深度都在），永远按原尺寸；不再因图层、留白禁用，有图层时 Enter 也导出；拆图里图层锁定（D1 到 D3）；区域出不了画板，边缘的片可能往里挪 1 px（N9：R3 之前截短 1 px，现在宽度不变）；头部和面板读文件的整数；RAW 的切片带 RAW 的 EXIF；走画布的切片在 worker 里编码，WebP 不超过 24 MP 只编一次；变小了提示；拖过的区域按 0.5% 规则在那一步换回默认；RAW 换渲染件后拖过的区域不再被换回默认（N5）。审阅后的修复：舞台图画好之前先放照片在画板上的占位；按住区域时撤销、重做照算，没松手被打断的拖动成一步；区域框、裁剪框和手柄加深色细线；16 位、没有色彩配置的 RGB 照片没拉直的另存为不再偏色，经 `processAndSave` 的都是，MCP 的 `crop_assets` 也是（6.5）。
 
 ### R4 预览底图走计划（F13 的画布部分、F19、F31 的预览侧）
 - 依赖：R2。
