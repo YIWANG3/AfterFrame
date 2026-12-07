@@ -38,6 +38,19 @@ SIMILAR_VIEW_MAX = 200
 # are the same picture by construction, not a duplicate worth showing.
 VISUAL_ASSET_TYPES = ("image", "raw")
 
+# How many photos find_similar reads and compares at a time (see
+# _similar_in_chunks).
+SIMILAR_CHUNK_ROWS = 2048
+
+# Every photo of one kind that can be compared: on disk, with a hash. In this
+# order the index is built and find_similar reads, so the first print either
+# meets is the same one.
+_COMPARABLE_ROWS_SQL = """
+    SELECT v.asset_id, v.phash, v.embedding, v.embedding_model, v.dup_group
+    FROM asset_visual v JOIN assets ON assets.asset_id = v.asset_id
+    WHERE assets.asset_type = ? AND assets.exists_on_disk = 1 AND v.phash IS NOT NULL
+"""
+
 
 def replace_asset_visual(
     connection: sqlite3.Connection,
@@ -119,14 +132,7 @@ class VisualIndex:
     import of thousands stays linear."""
 
     def __init__(self, connection: sqlite3.Connection, asset_type: str, *, embedding_model: str | None = None) -> None:
-        rows = connection.execute(
-            """
-            SELECT v.asset_id, v.phash, v.embedding, v.embedding_model, v.dup_group
-            FROM asset_visual v JOIN assets ON assets.asset_id = v.asset_id
-            WHERE assets.asset_type = ? AND assets.exists_on_disk = 1 AND v.phash IS NOT NULL
-            """,
-            (asset_type,),
-        ).fetchall()
+        rows = connection.execute(_COMPARABLE_ROWS_SQL, (asset_type,)).fetchall()
         # Only vectors from one model compare; the first seen wins unless asked.
         model = embedding_model or next((row["embedding_model"] for row in rows if row["embedding"] is not None), None)
         self.embedding_model = model
@@ -209,23 +215,7 @@ class VisualIndex:
         if vector is not None:
             embedded_positions = np.nonzero(self._embedded_at[: self._n] >= 0)[0]
             distances[embedded_positions] = distances_to_all(self._embeddings[self._embedded_at[embedded_positions]], vector)
-        # Three tiers, each nearest first: hash duplicates, then by print, then by hash.
-        tier = np.where(hamming <= DUPLICATE_MAX_HAMMING, 0, np.where(np.isfinite(distances), 1, 2))
-        within = np.where(tier == 1, distances, hamming.astype(np.float32))
-        order = np.lexsort((within, tier))
-        if close_only:
-            close = (tier == 0) | (distances <= SIMILAR_MAX_DISTANCE)
-            order = order[close[order]]
-        results = []
-        for row in order:
-            row = int(row)
-            if row == index:
-                continue
-            distance = round(float(distances[row]), 4) if np.isfinite(distances[row]) else None
-            results.append({"asset_id": self.ids[row], "distance": distance, "hamming": int(hamming[row])})
-            if len(results) >= limit:
-                break
-        return results
+        return _ranked(self.ids, hamming, distances, index, limit, close_only=close_only)
 
     def duplicates_of(self, phash: int, embedding: np.ndarray | None) -> list[int]:
         """Positions of the photos that look the same as one with this hash
@@ -245,17 +235,107 @@ class VisualIndex:
         return [int(row) for row in close[keep]]
 
 
+def _ranked(ids: list[str], hamming: np.ndarray, distances: np.ndarray, own: int | None, limit: int, *, close_only: bool) -> list[dict]:
+    """VisualIndex.similar's answer from each photo's distances to the one
+    asked about (at position `own`, left out): three tiers, each nearest
+    first: hash duplicates, then by print, then by hash."""
+    tier = np.where(hamming <= DUPLICATE_MAX_HAMMING, 0, np.where(np.isfinite(distances), 1, 2))
+    within = np.where(tier == 1, distances, hamming.astype(np.float32))
+    order = np.lexsort((within, tier))
+    if close_only:
+        close = (tier == 0) | (distances <= SIMILAR_MAX_DISTANCE)
+        order = order[close[order]]
+    results = []
+    for row in order:
+        row = int(row)
+        if row == own:
+            continue
+        distance = round(float(distances[row]), 4) if np.isfinite(distances[row]) else None
+        results.append({"asset_id": ids[row], "distance": distance, "hamming": int(hamming[row])})
+        if len(results) >= limit:
+            break
+    return results
+
+
+def _similar_in_chunks(connection: sqlite3.Connection, asset_id: str, asset_type: str, limit: int, *, close_only: bool = False) -> list[dict]:
+    """VisualIndex(connection, asset_type).similar(asset_id, limit,
+    close_only=…), read SIMILAR_CHUNK_ROWS photos at a time: the same photos,
+    in the same order, with the same numbers.
+
+    find-similar is asked on every click (the Inspector's strip) and for every
+    page of the look-alikes view, in the resident process that answers the
+    grid. Built whole each time, the index made three arrays of every photo's
+    print, about 34 MB each at 11,000 photos. While the visual job adds prints,
+    each answer needed a little more than the one before; macOS's malloc kept
+    the freed blocks it could not reuse, and the process reached 2.3 GB
+    (docs/review/2026-12-05-前后台资源争用梳理.md, C4). Here the prints pass
+    through one buffer of SIMILAR_CHUNK_ROWS rows; what grows with the
+    library is one number or two per photo."""
+    own = connection.execute(
+        """
+        SELECT v.phash, v.embedding, v.embedding_model
+        FROM asset_visual v JOIN assets ON assets.asset_id = v.asset_id
+        WHERE v.asset_id = ? AND assets.asset_type = ? AND assets.exists_on_disk = 1 AND v.phash IS NOT NULL
+        """,
+        (asset_id, asset_type),
+    ).fetchone()
+    if own is None:
+        return []
+    own_hash = from_signed(own["phash"])
+    model = None  # as in VisualIndex: the first print met decides which compare
+    query = None  # the photo's own print, when it is by that model
+    ids: list[str] = []
+    own_position = None
+    hamming_parts: list[np.ndarray] = []
+    distance_parts: list[np.ndarray] = []
+    buffer = None
+    cursor = connection.execute(_COMPARABLE_ROWS_SQL, (asset_type,))
+    while rows := cursor.fetchmany(SIMILAR_CHUNK_ROWS):
+        start = len(ids)
+        hashes = np.fromiter((from_signed(row["phash"]) for row in rows), dtype=np.uint64, count=len(rows))
+        hamming_parts.append(hamming_to_all(hashes, own_hash))
+        blobs: list[bytes] = []
+        at: list[int] = []
+        for offset, row in enumerate(rows):
+            ids.append(row["asset_id"])
+            if row["asset_id"] == asset_id:
+                own_position = start + offset
+            if row["embedding"] is None:
+                continue
+            if model is None:
+                model = row["embedding_model"]
+                if own["embedding"] is not None and own["embedding_model"] == model:
+                    query = unpack_embedding(own["embedding"])
+            if row["embedding_model"] == model:
+                blobs.append(row["embedding"])
+                at.append(offset)
+        distances = np.full(len(rows), np.inf, dtype=np.float32)
+        if query is not None and blobs:
+            if buffer is None:
+                buffer = np.empty((SIMILAR_CHUNK_ROWS, len(query)), dtype=np.float32)
+            block = buffer[: len(blobs)]
+            block[...] = np.frombuffer(b"".join(blobs), dtype="<f2").reshape(len(blobs), len(query))
+            # distances_to_all's sum, in place: (print - query)², summed per row.
+            np.subtract(block, query, out=block)
+            np.multiply(block, block, out=block)
+            distances[at] = np.sqrt(np.add.reduce(block, axis=1))
+        distance_parts.append(distances)
+    if not ids:
+        return []
+    return _ranked(ids, np.concatenate(hamming_parts), np.concatenate(distance_parts), own_position, limit, close_only=close_only)
+
+
 def find_similar(connection: sqlite3.Connection, asset_id: str, *, limit: int = 24, close_only: bool = False) -> list[dict]:
-    """The photos most like `asset_id`, nearest first (VisualIndex.similar).
-    `close_only`: only those that look like the same scene (see
-    visual.SIMILAR_MAX_DISTANCE), so fewer than `limit`, or none."""
+    """The photos most like `asset_id`, nearest first (VisualIndex.similar,
+    read in chunks: _similar_in_chunks). `close_only`: only those that look
+    like the same scene (see visual.SIMILAR_MAX_DISTANCE), so fewer than
+    `limit`, or none."""
     row = connection.execute("SELECT asset_type FROM assets WHERE asset_id = ?", (asset_id,)).fetchone()
     if row is None or row["asset_type"] not in VISUAL_ASSET_TYPES:
         return []
-    index = VisualIndex(connection, row["asset_type"])
     if not close_only:
-        return index.similar(asset_id, limit)
-    candidates = index.similar(asset_id, SIMILAR_VIEW_MAX, close_only=True)
+        return _similar_in_chunks(connection, asset_id, row["asset_type"], limit)
+    candidates = _similar_in_chunks(connection, asset_id, row["asset_type"], SIMILAR_VIEW_MAX, close_only=True)
     together = _taken_together(connection, asset_id, [entry["asset_id"] for entry in candidates])
     close = [
         entry for entry in candidates

@@ -9,6 +9,7 @@ import stat
 import sys
 import tempfile
 import textwrap
+import tracemalloc
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -18,7 +19,10 @@ from PIL import Image, ImageDraw
 
 from media_workspace.catalog import ensure_catalog
 from media_workspace.db import connect, init_db, list_image_assets, summary, upsert_image_asset, upsert_registry
+from media_workspace.db import visual as db_visual
 from media_workspace.db.visual import (
+    VisualIndex,
+    _similar_in_chunks,
     count_duplicate_assets,
     find_similar,
     list_duplicate_groups,
@@ -388,6 +392,88 @@ class VisualMigrationTest(unittest.TestCase):
 
         self.assertEqual(connection.execute("SELECT schema_version FROM catalog_info").fetchone()[0], SCHEMA_VERSION)
         self.assertEqual(connection.execute("SELECT COUNT(*) FROM asset_visual").fetchone()[0], 0)
+
+
+class FindSimilarInChunksTest(unittest.TestCase):
+    """find_similar reads the prints a chunk at a time instead of building the
+    whole index per call (docs/review/2026-12-05-前后台资源争用梳理.md, C4)."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.catalog = ensure_catalog(Path(self.directory.name) / "demo.afcatalog")
+        self.connection = connect(self.catalog.root / "catalog.sqlite3")
+        self.addCleanup(self.connection.close)
+        init_db(self.connection)
+
+    def add(self, number: int) -> str:
+        stem = f"photo_{number:04d}"
+        candidate = ImageCandidate(
+            asset_id=stem, path=Path(self.directory.name) / f"{stem}.jpg", stem=stem, normalized_stem=stem,
+            stem_key=stem, extension=".jpg", fingerprint=f"fp-{stem}", file_size=1,
+            modified_time="2026-01-01T00:00:00", capture_time="2026-01-01T00:00:00", rating=None,
+            camera_make=None, camera_model="X", lens_model=None, software=None, iso=100, aperture=2.0,
+            shutter_speed=0.004, focal_length=35.0, flash=None, white_balance=None, color_space=None,
+            lens_specification=None, gps_latitude=None, gps_longitude=None, width=640, height=480,
+        )
+        upsert_image_asset(self.connection, candidate, commit=False)
+        return stem
+
+    def test_chunks_answer_as_the_whole_index_does(self):
+        rng = np.random.default_rng(5)
+        scene_print = rng.standard_normal(16).astype(np.float32)
+        base_hash = int(rng.integers(0, 2**62))
+        ids = []
+        for number in range(23):
+            asset_id = self.add(number)
+            ids.append(asset_id)
+            # Near-duplicates by hash, and photos close by print (within the
+            # strip's limit), among photos unlike any other.
+            phash = base_hash ^ (0b101 << number) if number in (1, 2, 6, 13) else int(rng.integers(0, 2**62))
+            if number in (4, 7, 8, 14, 15):
+                vector = scene_print + rng.standard_normal(16).astype(np.float32) * 0.05
+            else:
+                vector = rng.standard_normal(16).astype(np.float32)
+            # The first photo has no print, so the model is decided further
+            # down, by the first print met; prints by another model don't compare.
+            model = None if number in (0, 3, 10, 17) else ("fp-other" if number in (5, 12, 19) else "fp-main")
+            replace_asset_visual(self.connection, asset_id, phash=phash, embedding=vector if model else None, embedding_model=model)
+        self.connection.execute("UPDATE assets SET exists_on_disk = 0 WHERE asset_id = 'photo_0009'")
+        self.connection.commit()
+
+        answered = 0
+        # Chunks of 3: 22 photos on disk, so a short chunk at the end.
+        with patch.object(db_visual, "SIMILAR_CHUNK_ROWS", 3):
+            for asset_id in ids:
+                for close_only in (False, True):
+                    whole = VisualIndex(self.connection, "image").similar(asset_id, 200, close_only=close_only)
+                    chunks = _similar_in_chunks(self.connection, asset_id, "image", 200, close_only=close_only)
+                    self.assertEqual(chunks, whole, (asset_id, close_only))
+                    answered += any(entry["distance"] is not None for entry in chunks)
+        self.assertGreater(answered, 10, "distances by print were compared")
+        self.assertEqual(_similar_in_chunks(self.connection, "photo_0009", "image", 200), [], "off disk: not compared")
+
+    def test_a_look_up_holds_a_chunk_of_prints_not_every_one(self):
+        count, width = 1500, 768
+        rng = np.random.default_rng(6)
+        for number in range(count):
+            replace_asset_visual(
+                self.connection, self.add(number), phash=int(rng.integers(0, 2**62)),
+                embedding=rng.standard_normal(width).astype(np.float32), embedding_model="fp-main",
+            )
+        self.connection.commit()
+        every_print = count * width * 4  # each print as float32, all at once: 4.6 MB
+        with patch.object(db_visual, "SIMILAR_CHUNK_ROWS", 128):
+            tracemalloc.start()
+            try:
+                held = tracemalloc.get_traced_memory()[0]
+                tracemalloc.reset_peak()
+                similar = find_similar(self.connection, "photo_0007", limit=24)
+                peak = tracemalloc.get_traced_memory()[1] - held
+            finally:
+                tracemalloc.stop()
+        self.assertEqual(len(similar), 24)
+        self.assertLess(peak, every_print / 2, f"peak {peak / 1e6:.1f} MB")
 
 
 if __name__ == "__main__":
