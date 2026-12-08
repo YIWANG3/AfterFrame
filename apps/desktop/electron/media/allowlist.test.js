@@ -74,6 +74,12 @@ test("a server's check resolves the asked path and the roots on disk, never in s
   fs.writeFileSync(photo, "x");
   const linked = path.join(dir, "linked");
   fs.symlinkSync(path.join(dir, "Shoot"), linked);
+  const extra = path.join(dir, "Extra");
+  const extraPhoto = path.join(extra, "b.jpg");
+  fs.mkdirSync(extra);
+  fs.writeFileSync(extraPhoto, "x");
+  const linkedExtra = path.join(dir, "linked-extra");
+  fs.symlinkSync(extra, linkedExtra);
   const inStep = [];
   const realpathSyncNative = fs.realpathSync.native;
   const statSync = fs.statSync;
@@ -87,8 +93,9 @@ test("a server's check resolves the asked path and the roots on disk, never in s
     });
     assert.equal(await gate.isAllowedMediaPathLoaded(path.join(linked, "a.jpg")), true, "through a symlink to a file root");
     assert.equal(await gate.isAllowedMediaPathLoaded(path.join(dir, "elsewhere.jpg")), false);
-    gate.addAllowedMediaDir(linked);
-    assert.equal(await gate.isAllowedMediaPathLoaded(path.join(dir, "Shoot", "b.jpg")), true, "addAllowedMediaDir resolves symlinks off the main thread");
+    assert.equal(await gate.isAllowedMediaPathLoaded(extraPhoto), false);
+    gate.addAllowedMediaDir(linkedExtra);
+    assert.equal(await gate.isAllowedMediaPathLoaded(extraPhoto), true, "addAllowedMediaDir resolves symlinks off the main thread");
     assert.deepEqual(inStep, []);
   } finally {
     fs.realpathSync.native = realpathSyncNative;
