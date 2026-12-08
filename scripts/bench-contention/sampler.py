@@ -90,7 +90,7 @@ def classify_process(pid: int, root_pid: int, nice: int, args: str, serve_order:
         return "video-tool"
     if "exiftool" in args:
         return "exiftool"
-    if "media_workspace" in args or "afterframe-sidecar" in args:
+    if "media_workspace" in args or "media-workspace" in args or "afterframe-sidecar" in args:
         if " run-import-job" in args:
             return "job-import"
         if " run-visual-job" in args:
