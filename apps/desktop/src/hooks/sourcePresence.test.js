@@ -283,4 +283,27 @@ describe("single-flight source check queue", () => {
     await p;
     expect(calls.map((c) => c.assetIds)).toEqual([["a"]]);
   });
+
+  it("stays usable after a synchronous no-op drain when all requested cards are already fresh", async () => {
+    const presence = createSourcePresence();
+    const asked = [];
+    let applied = 0;
+    const queue = createSourceCheckQueue({
+      presence,
+      checkSources: async ({ assetIds }) => {
+        asked.push(assetIds);
+        return Object.fromEntries(assetIds.map((id) => [id, answer(id, "present")]));
+      },
+      apply: () => { applied += 1; },
+    });
+
+    await queue.askGrid(["a"]);
+    // Everything is fresh, so drain finishes synchronously without awaiting.
+    await queue.askGrid(["a"]);
+    // After a user Refresh (forget), subsequent checks must still run.
+    presence.forget();
+    await queue.askGrid(["a"]);
+    expect(asked).toEqual([["a"], ["a"]]);
+    expect(applied).toBe(2);
+  });
 });

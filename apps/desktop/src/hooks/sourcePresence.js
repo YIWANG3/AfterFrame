@@ -94,6 +94,7 @@ export function detailSourceToAsk(presence, detail, now = Date.now()) {
 // photo takes precedence over a queued grid batch; if the in-flight batch
 // already answered for that photo, it is not asked a second time.
 export function createSourceCheckQueue({ presence, checkSources, apply }) {
+  let running = false;
   let inflight = null;
   let inFlightDetailId = null;
   let nextDetail = null;
@@ -101,8 +102,9 @@ export function createSourceCheckQueue({ presence, checkSources, apply }) {
   let generation = 0;
 
   function drain() {
-    if (inflight || !checkSources) return inflight || Promise.resolve();
-    inflight = (async () => {
+    if (running || !checkSources) return inflight || Promise.resolve();
+    running = true;
+    const promise = (async () => {
       try {
         while (nextDetail || nextGrid) {
           const gen = generation;
@@ -131,10 +133,12 @@ export function createSourceCheckQueue({ presence, checkSources, apply }) {
         }
       } finally {
         inFlightDetailId = null;
+        running = false;
         inflight = null;
       }
     })();
-    return inflight;
+    if (running) inflight = promise;
+    return promise;
   }
 
   return {

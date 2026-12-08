@@ -18,7 +18,7 @@ const { launchApp, closeApp, byImagePath, importThroughToolbar, galleryCards } =
 const { createDiskImage, attachDiskImage, detachDiskImage } = require("./helpers/disk-image");
 const { writeUniqueJpeg } = require("./helpers/images");
 
-const STAT_DELAY_MS = 800;
+const STAT_DELAY_MS = 1_500;
 
 test.describe("check-sources coalescing on a slow network share", () => {
   test.skip(process.platform !== "darwin", "mounts a disk image with hdiutil");
@@ -120,19 +120,24 @@ test.describe("check-sources coalescing on a slow network share", () => {
     const checks = burst.filter((entry) => entry.command === "check-sources");
     const folderCalls = burst.filter((entry) => entry.command === "list-folders");
     const maxFolderQueueWaitMs = Math.max(0, ...folderCalls.map((entry) => entry.totalMs - entry.ranMs));
+    const maxQueued = Math.max(0, ...checks.map((entry) => entry.queued));
 
-    // Before the fix: 6 rapid clicks fired 6 separate check-sources calls
-    // (~4.8 s queued), pushing list-folders past 4 s of queue wait.
+    // Before the fix: 6 rapid clicks fired 6-7 separate check-sources calls
+    // (queued up to 7), pushing list-folders past 4-9 s of queue wait.
     // After the fix: at most 1 renderer check-sources is in flight at a time,
-    // so intermediate clicks are dropped (<= 3 checks total, including any
-    // grid batch) and list-folders waits behind at most one running check.
+    // so intermediate clicks are dropped (<= 3 checks total, max queued <= 2)
+    // and list-folders waits behind at most one running check.
     expect(
       checks.length,
       `check-sources calls during 6-click burst (expected <= 3): ${JSON.stringify(burst)}`,
     ).toBeLessThanOrEqual(3);
     expect(
+      maxQueued,
+      `sources lane queue depth during 6-click burst (expected <= 2): ${JSON.stringify(burst)}`,
+    ).toBeLessThanOrEqual(2);
+    expect(
       maxFolderQueueWaitMs,
       `list-folders queue wait ms (wall=${folderWallMs}ms): ${JSON.stringify(burst)}`,
-    ).toBeLessThan(STAT_DELAY_MS * 2.5);
+    ).toBeLessThan(STAT_DELAY_MS * 2);
   });
 });
