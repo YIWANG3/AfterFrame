@@ -7,6 +7,7 @@ const { deleteFromDisk } = require("../deleteFromDisk");
 const { transferFiles } = require("../fileTransfer");
 const { createRevealer } = require("../revealFiles");
 const { selectInExplorer } = require("../revealWindows");
+const originals = require("../media/originalFiles");
 
 function register({ ipcMain, shell, dialog, BrowserWindow, platform, nativeBin, commands, media: { addAllowedMediaDir }, catalog: { state: getCatalogState }, getUserDataPath, t }) {
   const fs = require("node:fs");
@@ -20,7 +21,7 @@ function register({ ipcMain, shell, dialog, BrowserWindow, platform, nativeBin, 
   // selected.
   let fileDragAddon;
   const reveal = createRevealer({
-    shell, platform, exists: (file) => fs.existsSync(file),
+    shell, platform, exists: originals.exists,
     loadAddon: () => {
       if (fileDragAddon === undefined) {
         fileDragAddon = null;

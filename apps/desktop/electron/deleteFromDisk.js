@@ -16,11 +16,11 @@
 // it. When the sidecar can't say, the paths the renderer sent are trashed and
 // every photo leaves the catalog, as before.
 
-const fs = require("node:fs");
+const originals = require("./media/originalFiles");
 
 const UNREACHABLE = new Set(["offline", "unknown"]);
 
-async function deleteFromDisk({ commands, assetIds, paths = [], trashItem, exists = fs.existsSync }) {
+async function deleteFromDisk({ commands, assetIds, paths = [], trashItem, exists = originals.exists }) {
   const ids = [...new Set((assetIds || []).filter(Boolean))];
   if (!ids.length) return { deleted: [], trashed: 0, failed: [], offline: [] };
   const pairs = (await commands.rawPairFiles(ids).catch(() => [])) || [];
@@ -33,7 +33,7 @@ async function deleteFromDisk({ commands, assetIds, paths = [], trashItem, exist
   let trashed = 0;
   const failed = [];
   const trash = async (file) => {
-    if (!exists(file)) return true;
+    if (!(await exists(file))) return true;
     try {
       await trashItem(file);
       trashed += 1;

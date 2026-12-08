@@ -11,8 +11,8 @@
 // startDrag doesn't give it. Windows, and a Mac build without the addon, use
 // startDrag.
 
-const fs = require("node:fs");
 const path = require("node:path");
+const originals = require("../media/originalFiles");
 
 // Electron starts one NSDraggingItem per file, every one carrying the same
 // icon at the same frame. macOS draws them all, so a 68-file drag stacks 68
@@ -53,9 +53,11 @@ function register({
     return addon;
   }
 
-  ipcMain.handle("workspace:native-drag", (event, payload) => {
-    const files = (Array.isArray(payload?.files) ? payload.files : [])
-      .filter((p) => typeof p === "string" && p && fs.existsSync(p));
+  ipcMain.handle("workspace:native-drag", async (event, payload) => {
+    const candidates = (Array.isArray(payload?.files) ? payload.files : [])
+      .filter((p) => typeof p === "string" && p);
+    const present = await Promise.all(candidates.map((p) => originals.exists(p)));
+    const files = candidates.filter((_p, index) => present[index]);
     if (!files.length) return { ok: false, reason: "no-files" };
 
     // macOS requires a drag icon. Prefer the item's preview (RAW originals

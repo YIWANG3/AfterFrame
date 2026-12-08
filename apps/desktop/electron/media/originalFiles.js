@@ -41,10 +41,28 @@ async function statOrNull(file) {
   }
 }
 
+async function exists(file) {
+  return Boolean(await statOrNull(file));
+}
+
+async function isFile(file) {
+  return Boolean((await statOrNull(file))?.isFile());
+}
+
+async function isDirectory(file) {
+  return Boolean((await statOrNull(file))?.isDirectory());
+}
+
+// fs.promises.readdir, rejecting as it does.
+async function readdir(dir, options) {
+  await e2eDelay(dir);
+  return fs.promises.readdir(dir, options);
+}
+
 // fs.promises.realpath (realpath(3), as fs.realpathSync.native), rejecting as it does.
 async function realpath(file) {
   await e2eDelay(file);
   return fs.promises.realpath(file);
 }
 
-module.exports = { stat, statOrNull, realpath, onOtherVolume };
+module.exports = { stat, statOrNull, exists, isFile, isDirectory, readdir, realpath, onOtherVolume };

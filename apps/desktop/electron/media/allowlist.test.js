@@ -87,6 +87,8 @@ test("a server's check resolves the asked path and the roots on disk, never in s
     });
     assert.equal(await gate.isAllowedMediaPathLoaded(path.join(linked, "a.jpg")), true, "through a symlink to a file root");
     assert.equal(await gate.isAllowedMediaPathLoaded(path.join(dir, "elsewhere.jpg")), false);
+    gate.addAllowedMediaDir(linked);
+    assert.equal(await gate.isAllowedMediaPathLoaded(path.join(dir, "Shoot", "b.jpg")), true, "addAllowedMediaDir resolves symlinks off the main thread");
     assert.deepEqual(inStep, []);
   } finally {
     fs.realpathSync.native = realpathSyncNative;

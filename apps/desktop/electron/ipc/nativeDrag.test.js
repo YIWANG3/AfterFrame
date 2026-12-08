@@ -47,20 +47,20 @@ function dragHandler({ platform = "darwin", addon, file }) {
   return { calls, drag: (files = [file, file]) => handler({ sender }, { files }) };
 }
 
-test("macOS drags through the addon: every file, one unfaded icon at half its pixel size", (t) => {
+test("macOS drags through the addon: every file, one unfaded icon at half its pixel size", async (t) => {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "af-drag-")), "a.jpg");
   fs.writeFileSync(file, "x");
   t.after(() => fs.rmSync(path.dirname(file), { recursive: true, force: true }));
   const { calls, drag } = dragHandler({ file, addon: (c) => ({ start: (options) => c.start.push(options) }) });
-  assert.deepEqual(drag(), { ok: true, count: 2 });
+  assert.deepEqual(await drag(), { ok: true, count: 2 });
   assert.equal(calls.startDrag.length, 0);
   assert.equal(calls.piled, 0, "the icon isn't faded for a pile");
   const [{ handle, files, icon, width, height }] = calls.start;
   assert.deepEqual({ files, width, height, icon: icon.toString(), handle: handle.length }, { files: [file, file], width: 96, height: 64, icon: "png", handle: 8 });
-  assert.deepEqual(drag([]), { ok: false, reason: "no-files" });
+  assert.deepEqual(await drag([]), { ok: false, reason: "no-files" });
 });
 
-test("without the addon, off macOS, or when it throws, the drag is Electron's startDrag", (t) => {
+test("without the addon, off macOS, or when it throws, the drag is Electron's startDrag", async (t) => {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "af-drag-")), "a.jpg");
   fs.writeFileSync(file, "x");
   t.after(() => fs.rmSync(path.dirname(file), { recursive: true, force: true }));
@@ -70,7 +70,7 @@ test("without the addon, off macOS, or when it throws, the drag is Electron's st
   t.after(() => { console.warn = warn; });
   for (const options of [{ addon: null }, { platform: "win32", addon: broken }, { addon: broken }]) {
     const { calls, drag } = dragHandler({ file, ...options });
-    assert.deepEqual(drag(), { ok: true, count: 2 });
+    assert.deepEqual(await drag(), { ok: true, count: 2 });
     assert.deepEqual(calls.startDrag, [{ files: [file, file], icon: "piled" }]);
   }
 });

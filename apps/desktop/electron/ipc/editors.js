@@ -6,6 +6,7 @@ const os = require("os");
 const path = require("path");
 const fs = require("fs");
 const { execFile, spawn } = require("child_process");
+const originals = require("../media/originalFiles");
 
 // Built-in editors to auto-detect, matched against the .app bundle name on
 // macOS and the Start menu shortcut's name on Windows (case-insensitive
@@ -163,9 +164,12 @@ function register({ ipcMain }) {
   // Open the given files in the app (by .app path on macOS, .exe on Windows).
   // macOS `open -a` launches the app (or brings it forward) with all files as
   // arguments — multi-select opens them together.
-  ipcMain.handle("app:open-in-editor", (_event, filePaths, appPath) => {
-    const files = (filePaths || []).map(String).filter(Boolean).filter((p) => fs.existsSync(p));
-    if (!files.length || !appPath) return Promise.resolve({ ok: false });
+  ipcMain.handle("app:open-in-editor", async (_event, filePaths, appPath) => {
+    if (!appPath) return { ok: false };
+    const candidates = (filePaths || []).map(String).filter(Boolean);
+    const present = await Promise.all(candidates.map((p) => originals.exists(p)));
+    const files = candidates.filter((_p, index) => present[index]);
+    if (!files.length) return { ok: false };
     if (process.platform === "win32") return openOnWindows(String(appPath), files);
     return new Promise((resolve) => {
       execFile("open", ["-a", String(appPath), ...files], (err) => {

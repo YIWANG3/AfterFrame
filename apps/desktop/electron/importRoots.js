@@ -5,18 +5,19 @@
 // image root and sit in the roots list forever. What is dropped here still
 // reaches the import, whose summary reports it as skipped.
 
-const fs = require("node:fs");
+const originals = require("./media/originalFiles");
 const { isImportable } = require("../shared/formats.mjs");
 
-function importableRoots(paths, { statSync = fs.statSync } = {}) {
-  return paths.filter((targetPath) => {
+async function importableRoots(paths, { stat = originals.stat } = {}) {
+  const flags = await Promise.all(paths.map(async (targetPath) => {
     try {
-      if (statSync(targetPath).isDirectory()) return true;
+      if ((await stat(targetPath)).isDirectory()) return true;
     } catch {
       return true; // gone, or unreadable: the sidecar reports that itself
     }
     return isImportable(targetPath);
-  });
+  }));
+  return paths.filter((_targetPath, index) => flags[index]);
 }
 
 module.exports = { importableRoots };
