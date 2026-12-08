@@ -274,11 +274,13 @@ export default function App() {
     }
   });
 
+  const peopleJobActive = workspace.jobs.some((job) => job.jobType === "people_index");
   const peopleGroups = usePeopleGroups({
     pushToast,
     enabled: viewMode === "people" || viewMode === "discover",
     catalogKey: workspace.info?.catalogPath || null,
     settingsOpen,
+    peopleJobActive,
   });
 
   // Warm the Discover page in the background: its data depends only on the

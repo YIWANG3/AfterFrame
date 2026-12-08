@@ -4,11 +4,14 @@ const { createImportPipeline } = require("./pipeline");
 
 // A catalog's jobs as the sidecar answers for them, and what the pipeline
 // asked of it and of the starters.
-function setup({ settings = {}, jobs = [], pending = [], annotationCount = 3, canIndex = true, hasProvider = true, importBusy = false } = {}) {
+function setup({ settings = {}, jobs = [], pending = [], annotationCount = 3, canIndex = true, hasProvider = true, importBusy = false, sweepEveryMs, sweepSoonMs } = {}) {
   const state = { jobs: [...jobs], pending: pending.map((item) => ({ followups: {}, ...item })), importBusy };
-  const calls = { paused: [], resumed: [], marked: [], people: [], annotation: [], imports: [], started: [], announced: [] };
+  const calls = { listActive: 0, paused: [], resumed: [], marked: [], people: [], annotation: [], imports: [], started: [], announced: [] };
   const commands = {
-    listActiveJobs: async () => state.jobs.map((job) => ({ ...job })),
+    listActiveJobs: async () => {
+      calls.listActive += 1;
+      return state.jobs.map((job) => ({ ...job }));
+    },
     pauseJob: async (jobId, options) => {
       calls.paused.push([jobId, options]);
       const job = state.jobs.find((row) => row.job_id === jobId);
@@ -57,6 +60,8 @@ function setup({ settings = {}, jobs = [], pending = [], annotationCount = 3, ca
     getCatalogPath: () => "/demo.afcatalog",
     announce: (jobId, jobType) => calls.announced.push([jobId, jobType]),
     log: { warn() {} },
+    ...(sweepEveryMs != null ? { sweepEveryMs } : {}),
+    ...(sweepSoonMs != null ? { sweepSoonMs } : {}),
   });
   return { pipeline, state, calls };
 }
@@ -234,4 +239,31 @@ test("no catalog, no sweep", async () => {
     readAppSettings: () => ({}), getCatalogPath: () => null, log: { warn() { throw new Error("no warning expected"); } },
   });
   await pipeline.sweep();
+});
+
+test("an idle sweep queries listActiveJobs once and disarms its timer until work arrives", async () => {
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const { pipeline, calls, state } = setup({ sweepEveryMs: 35, sweepSoonMs: 5 });
+  try {
+    pipeline.start();
+    await wait(140);
+    // One startup sweep, one listActiveJobs query (not two), and no periodic ticks while idle.
+    assert.equal(calls.listActive, 1);
+
+    // While a job is active, the periodic sweep stays armed (for an unseen exit).
+    state.jobs = [{ job_id: "import-old", job_type: "import", status: "running" }];
+    pipeline.importStarted();
+    await wait(120);
+    assert.ok(calls.listActive >= 3, `expected periodic sweeps while busy, got ${calls.listActive}`);
+
+    // Once idle again, one final sweep disarms the timer.
+    state.jobs = [];
+    pipeline.jobExited();
+    await wait(50);
+    const settled = calls.listActive;
+    await wait(140);
+    assert.equal(calls.listActive, settled, "no further sweeps once idle");
+  } finally {
+    pipeline.stop();
+  }
 });

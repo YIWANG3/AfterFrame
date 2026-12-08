@@ -6,7 +6,7 @@ import api from "../api";
 // PeopleInspector. Corrections patch the list in place — resorting only
 // happens on load(), so naming a person never makes their tile jump away
 // under the cursor.
-export default function usePeopleGroups({ pushToast, enabled, catalogKey, settingsOpen = false }) {
+export default function usePeopleGroups({ pushToast, enabled, catalogKey, settingsOpen = false, peopleJobActive = false }) {
   const { t } = useTranslation("nav");
   const [groups, setGroups] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -15,13 +15,17 @@ export default function usePeopleGroups({ pushToast, enabled, catalogKey, settin
   const [selectedId, setSelectedId] = useState(null);
   const [scan, setScan] = useState({ active: false, progress: 0, result: null });
   const scanWasActive = useRef(false);
+  const generationRef = useRef(0);
   // Face-model state (app-level, not per-catalog). null = unknown.
   const [modelState, setModelState] = useState(null);
+
+  useEffect(() => () => { generationRef.current += 1; }, []);
 
   // People are per-catalog state. Switching catalogs must drop everything —
   // group ids, names and cover paths from the old library are meaningless
   // (and their previews unreadable) in the new one.
   useEffect(() => {
+    generationRef.current += 1;
     setGroups([]);
     setLoaded(false);
     setFailed(false);
@@ -50,41 +54,52 @@ export default function usePeopleGroups({ pushToast, enabled, catalogKey, settin
     if (enabled && !loaded && !loading) void load();
   }, [enabled, loaded, loading, load]);
 
-  // One poll loop owns scan state: while the people view is open we check the
-  // background job, and the moment an active run finishes the wall reloads.
-  useEffect(() => {
-    if (!enabled) return undefined;
-    let cancelled = false;
-    let ticks = 0;
-    async function poll() {
-      try {
-        const status = await api.getPeopleIndexStatus();
-        if (cancelled || !status) return;
-        const active = !!status.active;
-        setScan({ active, progress: Number(status.progress) || 0, result: status.result || null });
-        // The job re-clusters periodically mid-scan; refresh the wall every
-        // few ticks so newly found people appear while it runs.
-        ticks += 1;
-        if (active && ticks % 5 === 0) void load();
-        if (scanWasActive.current && !active) {
-          // A silent failure looks identical to "scan changed nothing" — say why.
-          if (status.status === "failed") {
-            pushToast?.({
-              title: t("people.scanFailed"),
-              message: status.error || "",
-              ttl: 8000,
-              tone: "error",
-            });
-          }
-          void load();
+  const pollStatus = useCallback(async ({ reloadWall = false } = {}) => {
+    const generation = generationRef.current;
+    try {
+      const status = await api.getPeopleIndexStatus();
+      if (generation !== generationRef.current || !status) return;
+      const active = !!status.active;
+      setScan({ active, progress: Number(status.progress) || 0, result: status.result || null });
+      // The job re-clusters periodically mid-scan; refresh the wall every
+      // few ticks so newly found people appear while it runs.
+      if (active && reloadWall) void load();
+      if (scanWasActive.current && !active) {
+        // A silent failure looks identical to "scan changed nothing" — say why.
+        if (status.status === "failed") {
+          pushToast?.({
+            title: t("people.scanFailed"),
+            message: status.error || "",
+            ttl: 8000,
+            tone: "error",
+          });
         }
-        scanWasActive.current = active;
-      } catch { /* job status is advisory */ }
-    }
-    void poll();
-    const timer = setInterval(poll, 2000);
-    return () => { cancelled = true; clearInterval(timer); };
-  }, [enabled, load, pushToast, t]);
+        void load();
+      }
+      scanWasActive.current = active;
+    } catch { /* job status is advisory */ }
+  }, [load, pushToast, t]);
+
+  // Check scan status once on entering the view, switching catalogs, closing
+  // Settings (a scan may have started there), or when the job poller sees a
+  // people job start or end. No timer runs while idle (review C3).
+  useEffect(() => {
+    if (!enabled || settingsOpen) return undefined;
+    if (peopleJobActive) scanWasActive.current = true;
+    void pollStatus();
+    return undefined;
+  }, [enabled, catalogKey, settingsOpen, peopleJobActive, pollStatus]);
+
+  // Poll every 2 s only while a scan is actually active.
+  useEffect(() => {
+    if (!enabled || (!scan.active && !peopleJobActive)) return undefined;
+    let ticks = 0;
+    const timer = setInterval(() => {
+      ticks += 1;
+      void pollStatus({ reloadWall: ticks % 5 === 0 });
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [enabled, scan.active, peopleJobActive, pollStatus]);
 
   const patch = useCallback((groupId, changes) => {
     setGroups((current) => current.map((group) => (
@@ -142,10 +157,12 @@ export default function usePeopleGroups({ pushToast, enabled, catalogKey, settin
   const startScan = useCallback(() => run(async () => {
     const status = await api.startPeopleIndex();
     if (status) {
-      scanWasActive.current = !!status.active;
-      setScan({ active: !!status.active, progress: Number(status.progress) || 0, result: status.result || null });
+      const active = !!status.active;
+      scanWasActive.current = active;
+      setScan({ active, progress: Number(status.progress) || 0, result: status.result || null });
+      if (!active && status.status === "succeeded") void load();
     }
-  }, t("people.scanFailed")), [run, t]);
+  }, t("people.scanFailed")), [load, run, t]);
 
   const refreshModelState = useCallback(async () => {
     try {
