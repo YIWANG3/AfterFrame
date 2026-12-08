@@ -308,7 +308,8 @@ function createTaskStarters({
   async function startWatchedScanTask(dirs) {
     const list = [...new Set((Array.isArray(dirs) ? dirs : []).map(String).filter(Boolean))];
     const current = await latestJobStatus("watched_scan");
-    if (current.running || !list.length) return current;
+    if (current.running) return { ...current, alreadyRunning: true };
+    if (!list.length) return current;
     const job = await createJob("watched_scan", { dirs: list }, { priority: PRIORITY.auto });
     launchSidecarJob(jobArgv.watchedScanJob({ jobId: job.job_id }));
     return formatJobStatus(job);

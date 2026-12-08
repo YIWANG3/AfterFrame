@@ -4,13 +4,13 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const { photosOfSidecar, register, importTargets, hasSubfolder } = require("./watcher");
+const { photosOfSidecar, register, importTargets, hasSubfolder, mountRootsOf } = require("./watcher");
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const fdDir = process.platform === "darwin" ? "/dev/fd" : process.platform === "linux" ? "/proc/self/fd" : null;
 const openFds = () => fs.readdirSync(fdDir).length;
 
-function setup(t, { changedMedia, verifyMedia, heldOriginals } = {}) {
+function setup(t, { changedMedia, verifyMedia, heldOriginals, watchedDirs, mountRoots, mountDebounceMs, mountPollMs, isDirAsync } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-watch-"));
   const watched = path.join(root, "Trips");
   const catalogPath = path.join(watched, "My.afcatalog");
@@ -19,24 +19,34 @@ function setup(t, { changedMedia, verifyMedia, heldOriginals } = {}) {
   const sent = [];
   const present = [];
   const changed = [];
-  const channels = { "workspace:watched-import": sent, "workspace:watched-present": present, "workspace:catalog-changed": changed };
+  const available = [];
+  const channels = {
+    "workspace:watched-import": sent,
+    "workspace:watched-present": present,
+    "workspace:catalog-changed": changed,
+    "workspace:watched-dirs-available": available,
+  };
   const handlers = {};
   const api = register({
     ipcMain: { handle: (name, fn) => { handlers[name] = fn; } },
     getMainWindow: () => ({ webContents: { isDestroyed: () => false, send: (channel, payload) => channels[channel].push(payload) } }),
     catalog: { path: () => catalogPath },
-    readCatalogSettings: () => ({ integrations: { watchedDirs: [watched] } }),
+    readCatalogSettings: () => ({ integrations: { watchedDirs: watchedDirs ? watchedDirs(root, watched) : [watched] } }),
     updateCatalogSettings: async () => {},
     changedMedia,
     verifyMedia,
     heldOriginals,
     quietPeriodMs: 200,
+    ...(mountRoots ? { mountRoots } : {}),
+    ...(mountDebounceMs !== undefined ? { mountDebounceMs } : {}),
+    ...(mountPollMs !== undefined ? { mountPollMs } : {}),
+    ...(isDirAsync ? { isDirAsync } : {}),
   });
   t.after(() => {
     api.stop();
     fs.rmSync(root, { recursive: true, force: true });
   });
-  return { api, root, watched, catalogPath, sent, present, changed };
+  return { api, root, watched, catalogPath, sent, present, changed, available };
 }
 
 test("watching a folder holds a handle per folder, not per file (#130)", { skip: !fdDir }, async (t) => {
@@ -278,4 +288,71 @@ test("a folder moved out of a synced folder has its photos checked", async (t) =
   await waitFor(() => changed.length > 0);
   const under = calls.filter((call) => call.under).map((call) => path.basename(call.under));
   assert.deepEqual(under, ["Shoot"]);
+});
+
+test("mountRootsOf picks removable/network mount parents only", () => {
+  assert.deepEqual(mountRootsOf(["/Volumes/NAS/Exports", "/Users/me/Photos"], "darwin"), ["/Volumes"]);
+  assert.deepEqual(mountRootsOf(["/Users/me/Photos"], "darwin"), []);
+  assert.deepEqual(mountRootsOf(["/mnt/nas/Photos", "/run/media/alice/Card/DCIM"], "linux").sort(), ["/mnt", "/run/media/alice"]);
+  assert.deepEqual(mountRootsOf(["D:\\Photos", "\\\\nas\\share\\Exports"], "win32"), []);
+});
+
+test("a watched folder whose volume mounts after start begins watching and notifies catch-up", async (t) => {
+  let mountDir;
+  let lateDir;
+  const { api, sent, available } = setup(t, {
+    watchedDirs: (root) => {
+      mountDir = path.join(root, "Volumes");
+      fs.mkdirSync(mountDir, { recursive: true });
+      lateDir = path.join(mountDir, "NAS", "Exports");
+      return [lateDir];
+    },
+    mountRoots: () => [mountDir],
+    mountDebounceMs: 40,
+    mountPollMs: 0,
+  });
+  api.start();
+  await sleep(200);
+  assert.deepEqual(available, []);
+
+  // Volume mounts later: mount root watcher fires, attaches fs.watch, and notifies renderer.
+  fs.mkdirSync(lateDir, { recursive: true });
+  await waitFor(() => available.length > 0);
+  assert.deepEqual(available, [[lateDir]]);
+
+  // Live watch is now active on the late-mounted dir.
+  await sleep(200);
+  const photo = path.join(lateDir, "DSC_9001.jpg");
+  fs.writeFileSync(photo, "jpeg");
+  await waitFor(() => sent.length > 0);
+  assert.deepEqual(sent.flat().map((p) => fs.realpathSync(p)), [fs.realpathSync(photo)]);
+});
+
+test("fallback poll catches an offline folder without a mount root, and disarms once online", async (t) => {
+  let lateDir;
+  let checks = 0;
+  const { api, available } = setup(t, {
+    watchedDirs: (root) => {
+      lateDir = path.join(root, "OfflineDrive", "Exports");
+      return [lateDir];
+    },
+    mountRoots: () => [],
+    mountPollMs: 40,
+    isDirAsync: async (p) => {
+      checks += 1;
+      try { return (await fs.promises.stat(p)).isDirectory(); } catch { return false; }
+    },
+  });
+  api.start();
+  await waitFor(() => checks >= 2);
+  assert.deepEqual(available, []);
+
+  fs.mkdirSync(lateDir, { recursive: true });
+  await waitFor(() => available.length > 0);
+  assert.deepEqual(available, [[lateDir]]);
+
+  // Once every watched dir is online, the poll timer disarms (no idle checks).
+  const afterOnline = checks;
+  await sleep(160);
+  assert.equal(checks, afterOnline);
 });

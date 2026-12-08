@@ -98,6 +98,13 @@ contextBridge.exposeInMainWorld("mediaWorkspace", {
     ipcRenderer.on("workspace:watched-present", listener);
     return () => ipcRenderer.removeListener("workspace:watched-present", listener);
   },
+  // Watched folders on a volume that mounted after startup (or reconnected):
+  // their fs.watch is now live and the renderer runs a catch-up watched_scan.
+  onWatchedDirsAvailable: (callback) => {
+    const listener = (_event, dirs) => callback(dirs);
+    ipcRenderer.on("workspace:watched-dirs-available", listener);
+    return () => ipcRenderer.removeListener("workspace:watched-dirs-available", listener);
+  },
   // Copy Files To… / Move Files To… under way: {done, total}.
   onTransferProgress: (callback) => {
     const listener = (_event, progress) => callback(progress);

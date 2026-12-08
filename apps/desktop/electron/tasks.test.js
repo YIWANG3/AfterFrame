@@ -113,7 +113,7 @@ test("the watched-folder catch-up runs as a job of its own, listed below the use
   // One still going (from before the app was last quit, say) is the one to follow.
   latest = { job_id: "w0", job_type: "watched_scan", status: "running", payload: { dirs: ["/Volumes/NAS/Exports"] } };
   const following = await tasks.startWatchedScanTask(["/Volumes/NAS/Exports"]);
-  assert.deepEqual([following.jobId, following.running, created.length, launched.length], ["w0", true, 1, 1]);
+  assert.deepEqual([following.jobId, following.running, following.alreadyRunning, created.length, launched.length], ["w0", true, true, 1, 1]);
 
   // No watched folders: nothing to start.
   latest = null;
