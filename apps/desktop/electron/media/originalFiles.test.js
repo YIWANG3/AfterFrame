@@ -26,7 +26,13 @@ test("a stat, a realpath, and no stat for a file that isn't there", async () => 
     fs.writeFileSync(file, "four");
     assert.equal((await originals.stat(file)).size, 4);
     assert.equal((await originals.statOrNull(file)).size, 4);
+    assert.equal(await originals.exists(file), true);
+    assert.equal(await originals.isFile(file), true);
+    assert.equal(await originals.isDirectory(file), false);
+    assert.equal(await originals.isDirectory(dir), true);
+    assert.deepEqual((await originals.readdir(dir)).sort(), ["a.jpg"]);
     assert.equal(await originals.statOrNull(path.join(dir, "gone.jpg")), null);
+    assert.equal(await originals.exists(path.join(dir, "gone.jpg")), false);
     await assert.rejects(originals.stat(path.join(dir, "gone.jpg")), { code: "ENOENT" });
     fs.symlinkSync(file, path.join(dir, "link.jpg"));
     assert.equal(await originals.realpath(path.join(dir, "link.jpg")), file);

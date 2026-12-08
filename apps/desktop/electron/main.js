@@ -248,7 +248,7 @@ const { startImportTask } = tasks;
 async function registerRoots(rootType, paths) {
   // A dropped file the catalog doesn't import is no root (the import's
   // summary counts it as skipped); folders are, whatever they hold.
-  const uniquePaths = importableRoots([...new Set((paths || []).filter(Boolean))]);
+  const uniquePaths = await importableRoots([...new Set((paths || []).filter(Boolean))]);
   if (!uniquePaths.length) {
     return [];
   }

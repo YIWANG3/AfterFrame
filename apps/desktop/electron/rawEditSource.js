@@ -12,6 +12,7 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
+const originals = require("./media/originalFiles");
 
 // Renders kept: enough to go back to the last few RAWs, not a second library.
 const CACHE_KEEP = 6;
@@ -103,7 +104,8 @@ function createRawEditSource({ commands, getUserDataPath, addAllowedMediaDir, si
    */
   async function rawEditSource(options) {
     const rawPath = options?.path ? String(options.path) : "";
-    if (!rawPath || !fs.existsSync(rawPath)) return null;
+    const rawStat = rawPath ? await originals.statOrNull(rawPath) : null;
+    if (!rawStat) return null;
     const hdPath = options?.hdPath ? String(options.hdPath) : "";
     if (!options?.neutral && hdPath && fs.existsSync(hdPath)) {
       const hdSize = await sizeOf(hdPath);
@@ -111,7 +113,7 @@ function createRawEditSource({ commands, getUserDataPath, addAllowedMediaDir, si
     }
     if (!getUserDataPath) return hdPath ? { path: hdPath, full: false } : null;
     const dir = path.join(getUserDataPath(), "raw-edit-cache");
-    const target = path.join(dir, cacheName(rawPath, fs.statSync(rawPath)));
+    const target = path.join(dir, cacheName(rawPath, rawStat));
     let renderer;
     if (fs.existsSync(target)) {
       const now = new Date();
@@ -168,7 +170,7 @@ function createRawEditSource({ commands, getUserDataPath, addAllowedMediaDir, si
     const hdPath = raw.image_preview_hd_path || raw.preview_hd_path || null;
     // On a drive that is not there: its HD preview, as the editor edits it from then
     // (useRawEditSource).
-    if (!fs.existsSync(raw.image_path)) {
+    if (!(await originals.exists(raw.image_path))) {
       if (hdPath && fs.existsSync(hdPath)) return { path: hdPath, source: "hd", error: "the RAW file is not on disk" };
       throw new Error(`${raw.image_path}: the RAW file is not on disk, and it has no HD preview`);
     }

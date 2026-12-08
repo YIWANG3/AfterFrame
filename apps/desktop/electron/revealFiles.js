@@ -76,7 +76,10 @@ function createRevealer({ shell, platform, exists, loadAddon, selectInExplorer, 
   return async function reveal(paths) {
     const addon = platform === "darwin" ? loadAddon() : null;
     const selectsMany = platform === "win32" ? typeof selectInExplorer === "function" : typeof addon?.reveal === "function";
-    const plan = planReveal(paths, { platform, exists, selectsMany });
+    const candidates = [...new Set((Array.isArray(paths) ? paths : [paths]).filter((p) => typeof p === "string" && p))];
+    const presentFlags = await Promise.all(candidates.map((file) => exists(file)));
+    const present = candidates.filter((_file, index) => presentFlags[index]);
+    const plan = planReveal(present, { platform, selectsMany, exists: () => true });
     if (log) appendFile(log, `${JSON.stringify({ requested: Array.isArray(paths) ? paths : [paths], ...plan })}\n`);
     if (!plan) return false;
     if (log) return true;

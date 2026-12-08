@@ -237,12 +237,10 @@ test("a map of a photo of another shape than the one on screen is refused, and n
 // An overwrite that turns nothing and crops nothing: the same shape, so only
 // the key tells the photo the tool read from the one it was asked about.
 test("a map of a photo that was replaced while it was made is refused, and not kept", async (t) => {
-  let replaced = false;
-  const at = setup(t, { rendition: () => (replaced ? { ...PHOTO, renditionKey: "r2" } : PHOTO) });
-  at.gate = new Promise((resolve) => { setImmediate(() => { replaced = true; resolve(); }); });
+  let calls = 0;
+  const at = setup(t, { rendition: () => (++calls === 1 ? PHOTO : { ...PHOTO, renditionKey: "r2" }) });
   assert.match(await failure(at.compute()), /photo changed/);
   assert.deepEqual(at.files(), []);
-  at.gate = null;
   assert.equal((await at.compute()).renditionKey, "r2", "and the next one is of the new photo");
 });
 

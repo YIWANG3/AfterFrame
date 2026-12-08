@@ -18,6 +18,7 @@ const { createCompiledModelCache } = require("./compiledModelCache");
 const { modelFiles } = require("./modelFiles");
 const { isCompletePng, pngSize, readPngText, withPngText } = require("./pngText");
 const { pruneToBudget, touch } = require("../media/cacheBudget");
+const originals = require("../media/originalFiles");
 const { d4Dims, d4FromExif } = require("../../shared/editGeometry.mjs");
 
 // Depth maps kept, the most recently used first (review 2026-11-27): one is a
@@ -220,7 +221,7 @@ function register({
     }
     const sourcePath = String(options?.sourcePath || "");
     if (!sourcePath) throw new Error("Missing source path");
-    if (!fs.existsSync(sourcePath)) throw new Error(`Source not found: ${sourcePath}`);
+    if (!(await originals.exists(sourcePath))) throw new Error(`Source not found: ${sourcePath}`);
     const force = !!options?.force;
     const checkOnly = !!options?.checkOnly;
 

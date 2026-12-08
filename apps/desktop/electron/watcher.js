@@ -261,9 +261,10 @@ function isDir(p) {
   try { return fs.statSync(p).isDirectory(); } catch { return false; }
 }
 
-function hasSubfolder(p) {
+async function hasSubfolder(p) {
   try {
-    return fs.readdirSync(p, { withFileTypes: true }).some((entry) => entry.isDirectory() && !entry.name.startsWith("."));
+    const entries = await originals.readdir(p, { withFileTypes: true });
+    return entries.some((entry) => entry.isDirectory() && !entry.name.startsWith("."));
   } catch { return false; }
 }
 
@@ -443,7 +444,7 @@ function register({
   async function addWatchedDir(dir) {
     const d = String(dir || "");
     const catalogPath = catalog.path();
-    if (catalogPath && d && isDir(d)) {
+    if (catalogPath && d && (await originals.isDirectory(d))) {
       await catalog.update((s) => {
         const cur = s?.integrations?.watchedDirs || [];
         const next = cur.includes(d) ? cur : [...cur, d];
@@ -472,10 +473,18 @@ function register({
   ipcMain.handle("app:remove-watched-dir", (_e, dir) => removeWatchedDir(dir));
 
   // For the contextual "add to watched?" toast: which of these paths are dirs.
-  ipcMain.handle("app:stat-dirs", (_e, paths) => (paths || []).map(String).filter(isDir));
+  ipcMain.handle("app:stat-dirs", async (_e, paths) => {
+    const list = (paths || []).map(String);
+    const flags = await Promise.all(list.map((p) => originals.isDirectory(p)));
+    return list.filter((_p, index) => flags[index]);
+  });
   // A folder dropped on the sidebar asks whether to keep its subfolders only
   // when it has some: which of these folders hold a folder (not a hidden one).
-  ipcMain.handle("app:dirs-with-subfolders", (_e, paths) => (paths || []).map(String).filter(hasSubfolder));
+  ipcMain.handle("app:dirs-with-subfolders", async (_e, paths) => {
+    const list = (paths || []).map(String);
+    const flags = await Promise.all(list.map((p) => hasSubfolder(p)));
+    return list.filter((_p, index) => flags[index]);
+  });
 
   return { start: rebuild, rebuild, stop: close, watchedDirs, addWatchedDir, removeWatchedDir };
 }
