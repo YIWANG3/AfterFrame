@@ -24,6 +24,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const originals = require("./media/originalFiles");
 
 // Media we care about (image / video / RAW): what the import takes, from the
 // format registry. The sidecar re-filters; this only avoids triggering on junk.
@@ -56,11 +57,25 @@ const QUIET_MS = 3000;
 // would make one argv/IPC argument per file (tens of thousands after copying
 // a card into a watched folder).
 const MAX_FILES_PER_IMPORT = 500;
+// Debounce mount root bursts (e.g. /Volumes on macOS) so a newly mounted
+// filesystem finishes settling before we stat and attach fs.watch.
+const MOUNT_DEBOUNCE_MS = 300;
+// Fallback poll while configured watched dirs are offline (e.g. Windows drive
+// letters, UNC shares, or slow SMB trees). Disarmed whenever every watched dir
+// is online so idle CPU stays 0%.
+const MOUNT_POLL_MS = 10_000;
 
 const keepAll = async (paths) => ({ changed: paths });
 const checkNone = async () => null;
+const defaultIsDirAsync = async (p) => Boolean((await originals.statOrNull(p))?.isDirectory());
 
-let watchers = [];
+const activeWatchers = new Map(); // dir -> FSWatcher
+const missingDirs = new Set(); // configured watched dirs not currently on disk
+let mountWatchers = [];
+let mountDebounceTimer = null;
+let mountPollTimer = null;
+let reconciling = false;
+let reconcilePending = null; // null | { checkActive: boolean }
 let getWindow = () => null;
 let catalog = { path: () => null, read: () => ({}), update: async () => {}, changed: keepAll, verify: checkNone };
 const pending = new Set();
@@ -71,6 +86,30 @@ let flushTimer = null;
 let generation = 0;
 let quietMs = QUIET_MS;
 let isTakingIn = () => false;
+let mountConfig = {
+  roots: (dirs) => mountRootsOf(dirs, process.platform),
+  debounceMs: MOUNT_DEBOUNCE_MS,
+  pollMs: MOUNT_POLL_MS,
+  isDirAsync: defaultIsDirAsync,
+};
+
+// Parent mount directories whose non-recursive fs.watch signals a drive or
+// network share arriving/leaving without polling. Empty when every watched
+// folder lives on the system disk (or on Windows, which relies on mountPollMs
+// only while a watched folder is absent).
+function mountRootsOf(dirs, platform = process.platform) {
+  const roots = new Set();
+  for (const raw of dirs || []) {
+    const dir = String(raw || "");
+    if (platform === "darwin") {
+      if (/^\/Volumes\/[^/]+(?:\/|$)/.test(dir)) roots.add("/Volumes");
+    } else if (platform === "linux") {
+      const m = /^(\/(?:mnt|media)|\/run\/media\/[^/]+)(?:\/|$)/.exec(dir);
+      if (m) roots.add(m[1]);
+    }
+  }
+  return [...roots];
+}
 
 function sameCatalog(left, right) {
   if (!left || !right) return left === right;
@@ -233,34 +272,150 @@ function watchedDirs(catalogPath = catalog.path()) {
 }
 
 function close() {
-  for (const watcher of watchers) {
-    try { watcher.close(); } catch { /* already closed */ }
-  }
-  watchers = [];
-}
-
-// (Re)build one recursive watcher per valid watched dir.
-function rebuild() {
   generation += 1;
   pending.clear();
   pendingDirs.clear();
   if (flushTimer) clearTimeout(flushTimer);
   flushTimer = null;
+  if (mountDebounceTimer) clearTimeout(mountDebounceTimer);
+  mountDebounceTimer = null;
+  if (mountPollTimer) clearInterval(mountPollTimer);
+  mountPollTimer = null;
+  reconcilePending = null;
+  for (const watcher of activeWatchers.values()) {
+    try { watcher.close(); } catch { /* already closed */ }
+  }
+  activeWatchers.clear();
+  missingDirs.clear();
+  for (const watcher of mountWatchers) {
+    try { watcher.close(); } catch { /* already closed */ }
+  }
+  mountWatchers = [];
+}
+
+function syncMountPoll(eventGeneration, catalogPath) {
+  if (eventGeneration !== generation || !sameCatalog(catalog.path(), catalogPath)) return;
+  if (missingDirs.size > 0 && mountConfig.pollMs > 0) {
+    if (!mountPollTimer) {
+      mountPollTimer = setInterval(() => {
+        void reconcileVolumes(eventGeneration, catalogPath, { checkActive: false });
+      }, mountConfig.pollMs);
+      mountPollTimer.unref?.();
+    }
+  } else if (mountPollTimer) {
+    clearInterval(mountPollTimer);
+    mountPollTimer = null;
+  }
+}
+
+function attachDir(dir, eventGeneration, catalogPath) {
+  try {
+    const watcher = fs.watch(dir, { recursive: true, persistent: false }, (_event, relative) => (
+      onChange(dir, relative, eventGeneration, catalogPath)
+    ));
+    watcher.on("error", (err) => {
+      console.warn("[watcher] error:", dir, err?.message || err);
+      if (eventGeneration !== generation || !sameCatalog(catalog.path(), catalogPath)) return;
+      try { watcher.close(); } catch { /* already closed */ }
+      if (activeWatchers.get(dir) === watcher) activeWatchers.delete(dir);
+      missingDirs.add(dir);
+      syncMountPoll(eventGeneration, catalogPath);
+    });
+    activeWatchers.set(dir, watcher);
+    return true;
+  } catch (err) {
+    console.warn("[watcher] can't watch", dir, err?.message || err);
+    return false;
+  }
+}
+
+function scheduleReconcile(eventGeneration, catalogPath) {
+  if (eventGeneration !== generation || !sameCatalog(catalog.path(), catalogPath)) return;
+  if (mountDebounceTimer) clearTimeout(mountDebounceTimer);
+  mountDebounceTimer = setTimeout(() => {
+    mountDebounceTimer = null;
+    void reconcileVolumes(eventGeneration, catalogPath, { checkActive: true });
+  }, mountConfig.debounceMs);
+  mountDebounceTimer.unref?.();
+}
+
+async function reconcileVolumes(eventGeneration, catalogPath, { checkActive = false } = {}) {
+  if (eventGeneration !== generation || !sameCatalog(catalog.path(), catalogPath)) return;
+  if (reconciling) {
+    reconcilePending = { checkActive: Boolean(reconcilePending?.checkActive || checkActive) };
+    return;
+  }
+  reconciling = true;
+  let nextCheckActive = checkActive;
+  try {
+    for (;;) {
+      if (eventGeneration !== generation || !sameCatalog(catalog.path(), catalogPath)) return;
+      if (nextCheckActive && activeWatchers.size > 0) {
+        const active = [...activeWatchers.entries()];
+        const stillThere = await Promise.all(active.map(([dir]) => mountConfig.isDirAsync(dir)));
+        if (eventGeneration !== generation || !sameCatalog(catalog.path(), catalogPath)) return;
+        for (let i = 0; i < active.length; i += 1) {
+          if (stillThere[i]) continue;
+          const [dir, watcher] = active[i];
+          if (activeWatchers.get(dir) !== watcher) continue;
+          try { watcher.close(); } catch { /* already closed */ }
+          activeWatchers.delete(dir);
+          missingDirs.add(dir);
+        }
+      }
+
+      const appeared = [];
+      if (missingDirs.size > 0) {
+        const candidates = [...missingDirs];
+        const present = await Promise.all(candidates.map((dir) => mountConfig.isDirAsync(dir)));
+        if (eventGeneration !== generation || !sameCatalog(catalog.path(), catalogPath)) return;
+        for (let i = 0; i < candidates.length; i += 1) {
+          if (!present[i]) continue;
+          const dir = candidates[i];
+          if (!missingDirs.has(dir) || activeWatchers.has(dir)) continue;
+          if (attachDir(dir, eventGeneration, catalogPath)) {
+            missingDirs.delete(dir);
+            appeared.push(dir);
+          }
+        }
+      }
+
+      syncMountPoll(eventGeneration, catalogPath);
+      if (appeared.length) send("workspace:watched-dirs-available", appeared, catalogPath);
+
+      if (!reconcilePending) break;
+      nextCheckActive = reconcilePending.checkActive;
+      reconcilePending = null;
+    }
+  } finally {
+    reconciling = false;
+  }
+}
+
+// (Re)build one recursive watcher per valid watched dir, and monitor mount
+// roots for folders on volumes that are not connected yet (or later eject).
+function rebuild() {
   close();
   const catalogPath = catalog.path();
-  const dirs = watchedDirs(catalogPath).filter(isDir);
+  const dirs = watchedDirs(catalogPath);
   const eventGeneration = generation;
   for (const dir of dirs) {
+    if (isDir(dir) && attachDir(dir, eventGeneration, catalogPath)) continue;
+    missingDirs.add(dir);
+  }
+  for (const root of mountConfig.roots(dirs)) {
+    if (!isDir(root)) continue;
     try {
-      const watcher = fs.watch(dir, { recursive: true, persistent: false }, (_event, relative) => (
-        onChange(dir, relative, eventGeneration, catalogPath)
+      const watcher = fs.watch(root, { recursive: false, persistent: false }, () => (
+        scheduleReconcile(eventGeneration, catalogPath)
       ));
-      watcher.on("error", (err) => console.warn("[watcher] error:", dir, err?.message || err));
-      watchers.push(watcher);
+      watcher.on("error", (err) => console.warn("[watcher] mount root error:", root, err?.message || err));
+      mountWatchers.push(watcher);
     } catch (err) {
-      console.warn("[watcher] can't watch", dir, err?.message || err);
+      console.warn("[watcher] can't watch mount root", root, err?.message || err);
     }
   }
+  syncMountPoll(eventGeneration, catalogPath);
 }
 
 function register({
@@ -271,11 +426,17 @@ function register({
   verifyMedia = commands ? (options) => commands.verifyAssets(options) : checkNone,
   heldOriginals = null,
   quietPeriodMs = QUIET_MS,
+  platform = process.platform,
+  mountRoots = (dirs) => mountRootsOf(dirs, platform),
+  mountDebounceMs = MOUNT_DEBOUNCE_MS,
+  mountPollMs = MOUNT_POLL_MS,
+  isDirAsync = defaultIsDirAsync,
 }) {
   getWindow = getMainWindow;
   catalog = { path: getCatalogPath, read: readCatalogSettings, update: updateCatalogSettings, changed: changedMedia, verify: verifyMedia };
   quietMs = quietPeriodMs;
   isTakingIn = heldOriginals ? heldOriginals.isTakingIn : () => false;
+  mountConfig = { roots: mountRoots, debounceMs: mountDebounceMs, pollMs: mountPollMs, isDirAsync };
 
   // Named (not inline in the handlers) so the MCP maintain_library tool can
   // manage watched dirs through the same code path as the settings UI.
@@ -319,4 +480,4 @@ function register({
   return { start: rebuild, rebuild, stop: close, watchedDirs, addWatchedDir, removeWatchedDir };
 }
 
-module.exports = { photosOfSidecar, register, importTargets, hasSubfolder };
+module.exports = { photosOfSidecar, register, importTargets, hasSubfolder, mountRootsOf };

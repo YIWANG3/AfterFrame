@@ -326,14 +326,28 @@ export default function App() {
   // a sidecar request, because on a network share the listing takes a
   // minute and more: as a request it timed out every time and held up the
   // grid while it ran (docs/review/2026-12-05-前后台资源争用梳理.md, A1).
-  useCatalogCatchUp(readyCatalogKey, async () => {
-    const dirs = await api.getWatchedDirs?.();
-    if (!dirs?.length) return;
+  // Watched directories that mounted while another watched_scan was already
+  // running wait here so they get their own catch-up pass once it finishes.
+  const pendingWatchedCatchUpRef = useRef(new Set());
+  const runWatchedCatchUpRef = useRef(null);
+  runWatchedCatchUpRef.current = async (dirs) => {
+    const list = [...new Set((dirs || []).filter(Boolean))];
+    if (!list.length) return;
     if (!api.has("startWatchedScan")) {
-      workspaceRef.current.addImagesFromPaths(dirs, { auto: true });
+      workspaceRef.current.addImagesFromPaths(list, { auto: true });
       return;
     }
-    followJob("watched_scan")(await api.startWatchedScan(dirs));
+    const status = await api.startWatchedScan(list);
+    if (status?.alreadyRunning) {
+      for (const dir of list) pendingWatchedCatchUpRef.current.add(dir);
+    }
+    followJob("watched_scan")(status);
+  };
+  useCatalogCatchUp(readyCatalogKey, async () => {
+    pendingWatchedCatchUpRef.current.clear();
+    const dirs = await api.getWatchedDirs?.();
+    if (!dirs?.length) return;
+    await runWatchedCatchUpRef.current?.(dirs);
   });
 
   // Discover entries open the gallery as a clean destination: no inherited
@@ -652,15 +666,23 @@ export default function App() {
       } else if (fin.status === "failed") {
         pushToast?.({ title: t("annotationFailed"), message: chatgptErrorMessage(t, fin.error) || t("jobFailed"), ttl: 7000, tone: "error" });
       }
-    } else if (fin.jobType === "watched_scan" && fin.status === "succeeded") {
-      // The synced folders' catch-up (with the catalog catch-ups above) found
-      // files that landed in them while the app was closed: imported now, as
-      // the folders' own imports are. An unchanged library found nothing,
-      // and nothing is said.
-      const newFiles = fin.result?.new_files || [];
-      if (newFiles.length) {
-        pushToast?.({ title: t("watchedCatchUpTitle", { count: newFiles.length }), message: t("watchedCatchUpMsg"), ttl: 5000 });
-        workspace.addImagesFromPaths(importTargets(newFiles), { auto: true });
+    } else if (fin.jobType === "watched_scan") {
+      if (fin.status === "succeeded") {
+        // The synced folders' catch-up (with the catalog catch-ups above) found
+        // files that landed in them while the app was closed: imported now, as
+        // the folders' own imports are. An unchanged library found nothing,
+        // and nothing is said.
+        const newFiles = fin.result?.new_files || [];
+        if (newFiles.length) {
+          pushToast?.({ title: t("watchedCatchUpTitle", { count: newFiles.length }), message: t("watchedCatchUpMsg"), ttl: 5000 });
+          workspace.addImagesFromPaths(importTargets(newFiles), { auto: true });
+        }
+      }
+      // If a watched folder mounted while this catch-up ran, scan it now.
+      if (pendingWatchedCatchUpRef.current.size) {
+        const queued = [...pendingWatchedCatchUpRef.current];
+        pendingWatchedCatchUpRef.current.clear();
+        void runWatchedCatchUpRef.current?.(queued);
       }
     } else if (fin.status === "failed" && fin.jobType === "import" && unavailableImportSource(fin.error)) {
       // A folder of the import isn't there, or its drive went during it
@@ -710,6 +732,16 @@ export default function App() {
   useEffect(() => {
     if (!api.has("onWatchedImport")) return undefined;
     return api.onWatchedImport((paths) => externalImportRef.current?.(paths, { auto: true }));
+  }, []);
+  const diskFoldersRefreshRef = useRef(null);
+  diskFoldersRefreshRef.current = () => { void diskFolders.refresh(); };
+  useEffect(() => {
+    if (!api.has("onWatchedDirsAvailable")) return undefined;
+    return api.onWatchedDirsAvailable((dirs) => {
+      if (!dirs?.length) return;
+      void runWatchedCatchUpRef.current?.(dirs);
+      diskFoldersRefreshRef.current?.();
+    });
   }, []);
   const catalogPath = workspace.info?.catalogPath;
 
