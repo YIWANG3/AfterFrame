@@ -7,8 +7,18 @@
 const path = require("node:path");
 const fs = require("node:fs");
 const http = require("node:http");
+const { pipeline } = require("node:stream");
 const { videoMime } = require("../../shared/formats.mjs");
 const originals = require("./originalFiles");
+
+// pipeline, not .pipe: each side's end takes the other down. A read error (the
+// file turned into a folder, a share dropped mid-stream) cuts the response; with
+// .pipe it was an uncaught exception in the main process. A player that gives up
+// on a range (a seek, a hover that moved on) closes the file; with .pipe the read
+// stream sat paused and kept its descriptor open.
+function pipeFile(stream, res) {
+  pipeline(stream, res, () => {});
+}
 
 // Starts listening on an ephemeral port right away; port() is 0 until then.
 function createMediaHttpServer({ allowlist }) {
@@ -34,10 +44,10 @@ function createMediaHttpServer({ allowlist }) {
           "Content-Range": `bytes ${start}-${end}/${stat.size}`,
           "Accept-Ranges": "bytes",
         });
-        fs.createReadStream(filePath, { start, end }).pipe(res);
+        pipeFile(fs.createReadStream(filePath, { start, end }), res);
       } else {
         res.writeHead(200, { "Content-Type": mime, "Content-Length": stat.size, "Accept-Ranges": "bytes" });
-        fs.createReadStream(filePath).pipe(res);
+        pipeFile(fs.createReadStream(filePath), res);
       }
     } catch {
       try { res.writeHead(500).end(); } catch { /* ignore */ }
