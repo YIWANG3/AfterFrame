@@ -8,9 +8,10 @@
 // once on open and polls only while a scan is actually active.
 
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, galleryCards, lacks } = require("./helpers/app");
 
 test.describe("idle views do not keep polling the sidecar", () => {
+  test.skip(lacks("people"), "people recognition is macOS-only for now (electron/capabilities.js)");
   let ctx;
   const trace = []; // { at, command }
 
