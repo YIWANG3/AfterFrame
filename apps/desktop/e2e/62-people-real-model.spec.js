@@ -16,10 +16,12 @@
 // and every later one loads that.
 
 const { test, expect } = require("@playwright/test");
-const { execFile, execFileSync } = require("node:child_process");
+const { execFile, execFileSync, spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const readline = require("node:readline");
+const sharp = require("sharp");
 const { launchApp, closeApp, collectCoverage, galleryCards } = require("./helpers/app");
 
 const MODEL = path.resolve(__dirname, "..", "native", "FaceEmbedding.mlpackage", "Manifest.json");
@@ -220,5 +222,83 @@ test.describe("people-worker and the compiled model", () => {
     expect(passed(await run(["--model", path.dirname(MODEL), "--self-test"]))).toBe(true);
 
     expect(compiledInTemp().filter((name) => !tempBefore.has(name))).toEqual([]);
+  });
+
+  // C2 (docs/review/2026-12-05-前后台资源争用梳理.md): a serving worker used
+  // to climb past 2 GB over a scan because each photo left autoreleased
+  // Vision/CoreImage surfaces behind, copied the RGBA buffer to hash it, and
+  // allocated a fresh buffer per photo size that macOS malloc kept as dirty
+  // empty blocks. With an autoreleasepool per request and one fixed scratch
+  // buffer, footprint stays flat across photos of varying sizes.
+  test("a serving worker's memory stays flat across many photos of varying sizes", async () => {
+    test.setTimeout(180_000);
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-worker-mem-"));
+    const compiled = path.join(dir, "face.mlmodelc");
+    const source = path.join(PEOPLE_IMAGES, "group_rooftop.jpg");
+    const photos = [];
+    for (let i = 0; i < 30; i += 1) {
+      const width = 2400 + i * 50;
+      const height = 1800 + i * 37;
+      const file = path.join(dir, `size_${String(i).padStart(2, "0")}_${width}x${height}.jpg`);
+      await sharp(source).resize(width, height, { fit: "fill" }).jpeg({ quality: 85 }).toFile(file);
+      photos.push(file);
+    }
+    // Half transparent: catches stale bytes left in a reused pixel buffer.
+    const transparent = path.join(dir, "alpha.png");
+    const raw = Buffer.alloc(320 * 240 * 4, 0);
+    for (let y = 0; y < 120; y += 1) {
+      for (let x = 0; x < 320; x += 1) {
+        const at = (y * 320 + x) * 4;
+        raw[at] = 200; raw[at + 1] = 100; raw[at + 2] = 50; raw[at + 3] = 255;
+      }
+    }
+    await sharp(raw, { raw: { width: 320, height: 240, channels: 4 } }).png().toFile(transparent);
+
+    const footprintOf = (pid) => {
+      const script = [
+        "import ctypes, ctypes.util, json, sys",
+        "class R(ctypes.Structure):",
+        "    _fields_ = [('uuid', ctypes.c_uint8 * 16)] + [(f'f{i}', ctypes.c_uint64) for i in range(36)]",
+        "r = R()",
+        "assert ctypes.CDLL(ctypes.util.find_library('proc')).proc_pid_rusage(int(sys.argv[1]), 4, ctypes.byref(r)) == 0",
+        "print(json.dumps({'mb': round(r.f7 / 1048576, 1), 'peak_mb': round(r.f28 / 1048576, 1)}))",
+      ].join("\n");
+      return JSON.parse(execFileSync("python3", ["-c", script, String(pid)], { encoding: "utf8" }));
+    };
+
+    const feedWorker = async (files, { measure = false } = {}) => {
+      const child = spawn(WORKER, ["--model", path.dirname(MODEL), "--compiled-model", compiled, "--serve"], {
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      const lines = readline.createInterface({ input: child.stdout });
+      const nextLine = () => new Promise((resolve, reject) => {
+        const onLine = (line) => { child.off("exit", onExit); resolve(line); };
+        const onExit = (code) => { lines.off("line", onLine); reject(new Error(`worker exited early (${code})`)); };
+        lines.once("line", onLine);
+        child.once("exit", onExit);
+      });
+      const answers = [];
+      try {
+        for (let i = 0; i < files.length; i += 1) {
+          child.stdin.write(`${JSON.stringify({ id: String(i), asset_path: files[i] })}\n`);
+          answers.push(JSON.parse(await nextLine()));
+        }
+        const mem = measure ? footprintOf(child.pid) : null;
+        return { answers, mem };
+      } finally {
+        lines.close();
+        child.stdin.end();
+        await new Promise((resolve) => child.once("close", resolve));
+      }
+    };
+
+    const baseline = await feedWorker([transparent]);
+    expect(baseline.answers[0].ok).toBe(true);
+    const { answers, mem } = await feedWorker([...photos, transparent], { measure: true });
+    expect(answers.every((entry) => entry.ok)).toBe(true);
+    expect(answers[0].faces.length).toBeGreaterThanOrEqual(2);
+    expect(answers.at(-1).input_hash, "reused pixel buffer cleared before a transparent image").toBe(baseline.answers[0].input_hash);
+    expect(mem.mb, `worker footprint after 30 varied photos: ${mem.mb} MB (peak ${mem.peak_mb} MB)`).toBeLessThan(550);
+    expect(mem.peak_mb, `worker peak footprint: ${mem.peak_mb} MB`).toBeLessThan(750);
   });
 });

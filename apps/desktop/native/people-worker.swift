@@ -164,8 +164,43 @@ private struct Point {
     let y: Double
 }
 
+/// Reusable RGBA pixel buffer owned by the single-threaded --serve loop.
+/// A worker processes one photo at a time, and images in a library have
+/// thousands of distinct dimensions. Allocating a fresh [UInt8] per photo
+/// (plus copying it into Data for SHA-256) creates varying large allocations
+/// that macOS malloc retains as dirty "Malloc Large (empty)" blocks. One
+/// calloc'd buffer sized for the 4096×4096 cap only faults in the pages each
+/// photo touches and never churns large malloc blocks.
+private final class PixelScratch {
+    static let defaultCapacity = maxAnalysisPixelSize * maxAnalysisPixelSize * 4
+    private var pointer: UnsafeMutableRawPointer?
+    private var capacity = 0
+
+    func baseAddress(for byteCount: Int) throws -> UnsafeMutableRawPointer {
+        guard byteCount > 0 else { throw WorkerError.invalidImageBuffer }
+        let needed = max(byteCount, Self.defaultCapacity)
+        if pointer == nil || capacity < needed {
+            if let existing = pointer { free(existing) }
+            guard let allocated = calloc(1, needed) else {
+                pointer = nil
+                capacity = 0
+                throw WorkerError.invalidImageBuffer
+            }
+            pointer = allocated
+            capacity = needed
+        }
+        return pointer!
+    }
+
+    deinit {
+        if let existing = pointer { free(existing) }
+    }
+}
+
+/// Read-only view of the current photo's RGBA pixels inside `PixelScratch`.
+/// Valid only for the duration of one `analyze` call.
 private struct ImageBuffer {
-    let pixels: [UInt8]
+    let pixels: UnsafePointer<UInt8>
     let width: Int
     let height: Int
     let inputHash: String
@@ -535,7 +570,8 @@ private let minimumFacePixelSize = 48.0
 
 private func canonicalImage(at path: String) throws -> CGImage {
     let url = URL(fileURLWithPath: path)
-    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+    let noCache: [CFString: Any] = [kCGImageSourceShouldCache: false]
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, noCache as CFDictionary) else {
         throw WorkerError.unreadableImage(path)
     }
     let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
@@ -550,6 +586,7 @@ private func canonicalImage(at path: String) throws -> CGImage {
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceThumbnailMaxPixelSize: maxAnalysisPixelSize,
             kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCache: false,
         ]
         guard let scaled = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
             throw WorkerError.unreadableImage(path)
@@ -557,7 +594,7 @@ private func canonicalImage(at path: String) throws -> CGImage {
         return scaled
     }
 
-    guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+    guard let image = CGImageSourceCreateImageAtIndex(source, 0, noCache as CFDictionary) else {
         throw WorkerError.unreadableImage(path)
     }
     let orientation = (properties?[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
@@ -569,33 +606,37 @@ private func canonicalImage(at path: String) throws -> CGImage {
     return canonical
 }
 
-private func makeBuffer(_ image: CGImage) throws -> ImageBuffer {
+private func makeBuffer(_ image: CGImage, scratch: PixelScratch) throws -> ImageBuffer {
     let width = image.width
     let height = image.height
-    var pixels = [UInt8](repeating: 0, count: width * height * 4)
-    let rendered = pixels.withUnsafeMutableBytes { rawBuffer -> Bool in
-        guard let context = CGContext(
-            data: rawBuffer.baseAddress,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: width * 4,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
-        ) else { return false }
-        // CGBitmapContext memory already stores row 0 as the top scanline, so an
-        // identity CTM keeps the buffer upright — the same top-left space the
-        // converted Vision boxes/landmarks use. Adding a vertical flip here would
-        // make the alignment sample mirrored pixels while the landmarks still
-        // point at the upright image, which destroys the embeddings.
-        context.interpolationQuality = .high
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        return true
+    let (pixelCount, pixelsOverflow) = width.multipliedReportingOverflow(by: height)
+    let (byteCount, bytesOverflow) = pixelCount.multipliedReportingOverflow(by: 4)
+    guard width > 0, height > 0, !pixelsOverflow, !bytesOverflow else {
+        throw WorkerError.invalidImageBuffer
     }
-    guard rendered else { throw WorkerError.invalidImageBuffer }
-    let digest = SHA256.hash(data: Data(pixels))
+    let base = try scratch.baseAddress(for: byteCount)
+    guard let context = CGContext(
+        data: base,
+        width: width,
+        height: height,
+        bitsPerComponent: 8,
+        bytesPerRow: width * 4,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+    ) else { throw WorkerError.invalidImageBuffer }
+    // CGBitmapContext memory already stores row 0 as the top scanline, so an
+    // identity CTM keeps the buffer upright — the same top-left space the
+    // converted Vision boxes/landmarks use. Adding a vertical flip here would
+    // make the alignment sample mirrored pixels while the landmarks still
+    // point at the upright image, which destroys the embeddings.
+    // Clear the active rectangle first so transparent pixels never read bytes
+    // left in the scratch buffer by the previous photo.
+    context.clear(CGRect(x: 0, y: 0, width: width, height: height))
+    context.interpolationQuality = .high
+    context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    let digest = SHA256.hash(data: UnsafeRawBufferPointer(start: base, count: byteCount))
     let inputHash = digest.map { String(format: "%02x", $0) }.joined()
-    return ImageBuffer(pixels: pixels, width: width, height: height, inputHash: inputHash)
+    return ImageBuffer(pixels: base.assumingMemoryBound(to: UInt8.self), width: width, height: height, inputHash: inputHash)
 }
 
 private func sampleRGBA(_ buffer: ImageBuffer, atX x: Double, y: Double) -> (UInt8, UInt8, UInt8, UInt8) {
@@ -955,10 +996,10 @@ private func detectAnimals(in image: CGImage, model: PetModel) throws -> [Animal
     return animals
 }
 
-private func analyze(request: Request, model: ArcFaceModel, petModel: PetModel?) -> Response {
+private func analyze(request: Request, model: ArcFaceModel, petModel: PetModel?, scratch: PixelScratch) -> Response {
     do {
         let image = try canonicalImage(at: request.assetPath)
-        let buffer = try makeBuffer(image)
+        let buffer = try makeBuffer(image, scratch: scratch)
         let facesSkipped = request.knownInputHash == buffer.inputHash
         let animalsSkipped = petModel != nil && request.knownPetInputHash == buffer.inputHash
         let faces: [Face] = facesSkipped ? [] : try detectFaces(in: image).compactMap { observation in
@@ -1071,13 +1112,18 @@ do {
     } else if let modelURL = arguments.modelURL {
         let model = try ArcFaceModel(modelURL: modelURL, compiledURL: arguments.compiledModelURL)
         let petModel = try arguments.petModelURL.map { try PetModel(modelURL: $0, compiledURL: arguments.petCompiledModelURL) }
+        let scratch = PixelScratch()
         while let line = readLine(strippingNewline: true) {
             guard !line.isEmpty else { continue }
-            do {
-                let request = try JSONDecoder().decode(Request.self, from: Data(line.utf8))
-                writeJSON(analyze(request: request, model: model, petModel: petModel), to: output)
-            } catch {
-                writeJSON(Response.failure(id: "", error.localizedDescription), to: output)
+            // Drain Vision, CoreImage and ImageIO autoreleased objects (including
+            // IOSurfaces) after each photo instead of holding them until exit.
+            autoreleasepool {
+                do {
+                    let request = try JSONDecoder().decode(Request.self, from: Data(line.utf8))
+                    writeJSON(analyze(request: request, model: model, petModel: petModel, scratch: scratch), to: output)
+                } catch {
+                    writeJSON(Response.failure(id: "", error.localizedDescription), to: output)
+                }
             }
         }
     }
