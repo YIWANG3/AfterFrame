@@ -383,14 +383,22 @@ async function main() {
         return false;
       };
       const obs = new MutationObserver(() => {
-        if (check()) { clearTimeout(timer); obs.disconnect(); }
+        if (check()) { clearTimeout(timer); obs.disconnect(); window.__benchCancelWait = null; }
       });
-      const timer = setTimeout(() => { obs.disconnect(); reject(new Error("timeout:inspector:60000ms")); }, 60_000);
+      const timer = setTimeout(() => { obs.disconnect(); window.__benchCancelWait = null; reject(new Error("timeout:inspector:60000ms")); }, 60_000);
+      window.__benchCancelWait = () => { clearTimeout(timer); obs.disconnect(); resolve(-1); };
       obs.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-path"] });
     }), [chosen.path, prevDown]);
-    await locator.click({ timeout: 10_000 });
+    // Prevent unhandled rejection if locator.click() throws before we await waitInspector.
+    waitInspector.catch(() => {});
+    try {
+      await locator.click({ timeout: 5_000 });
+    } catch (err) {
+      await w.evaluate(() => window.__benchCancelWait?.()).catch(() => {});
+      throw err;
+    }
     const ms = await waitInspector;
-    return { ok: true, ms };
+    return { ok: ms >= 0, ms };
   }
 
   async function probeClick() {
@@ -418,7 +426,14 @@ async function main() {
       const res = await timedCardClick(chosen);
       recordProbe("click", { ms: res.ms, video: chosen.video, ok: res.ok, ...(res.error ? { error: res.error } : {}) });
     } catch (err) {
-      recordProbe("click", { ms: 60_000, video: chosen.video, ok: false, error: String(err.message || err).slice(0, 120) });
+      const msg = String(err.message || err).slice(0, 120);
+      // If the virtualized card left the DOM before Playwright clicked it,
+      // skip rather than counting a fake 60 s Inspector timeout.
+      if (msg.includes("locator.click:")) {
+        recordProbe("click_skip", { video: chosen.video, error: msg });
+      } else {
+        recordProbe("click", { ms: 60_000, video: chosen.video, ok: false, error: msg });
+      }
     }
   }
 
@@ -561,6 +576,13 @@ async function main() {
 
   // ── Phase runner ──────────────────────────────────────────────────────────
   let activeNet = null;
+  // Always cancel background jobs before closing so detached job runners
+  // (import, verify, people) do not outlive the benchmark.
+  const cleanup = async () => {
+    activeNet?.stop();
+    activeNet = null;
+    await cancelActiveJobs(null).catch(() => {});
+  };
   try {
     for (const phase of opts.phases) {
       const durMs = (durations[phase] || 60) * 1000;
@@ -576,8 +598,9 @@ async function main() {
             const st = await w.evaluate(() => window.mediaWorkspace.getWatchedScanStatus().catch(() => null));
             if (st && !st.running && st.status && !scanLogged) {
               scanLogged = true;
-              recordEvent("watched_scan_done", { status: st.status, result: st.result });
-              console.log("[bench] watched_scan done:", JSON.stringify(st.result));
+              const summary = st.result ? { ...st.result, new_files: Array.isArray(st.result.new_files) ? st.result.new_files.length : st.result.new_files } : null;
+              recordEvent("watched_scan_done", { status: st.status, result: summary });
+              console.log("[bench] watched_scan done:", JSON.stringify(summary));
             }
             return scanLogged && Date.now() >= minEnd;
           },
@@ -726,7 +749,7 @@ async function main() {
       recordEvent("phase_end", { name: phase });
     }
   } finally {
-    activeNet?.stop();
+    await cleanup();
     try { sampler.kill("SIGTERM"); } catch { /* ignore */ }
     await app.close().catch(() => {});
     eventsStream.end();
