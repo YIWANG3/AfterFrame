@@ -8,7 +8,7 @@ import useCollections from "./useCollections";
 import useAssetMutations from "./useAssetMutations";
 import useImportPipeline from "./useImportPipeline";
 import { usePref } from "./usePref";
-import { askDetailSource, createSourcePresence, detailWithSeenSource } from "./sourcePresence";
+import { createSourceCheckQueue, createSourcePresence, detailWithSeenSource } from "./sourcePresence";
 import { createRefreshGate } from "./refreshGate";
 import { adoptLegacyPref, bool, intIn, oneOf, readPref, writePref } from "../utils/prefs";
 import { isEmptyValue,
@@ -64,7 +64,17 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
   // in view, and a refreshed page keeps what was seen.
   const sourcePresenceRef = useRef(null);
   if (!sourcePresenceRef.current) sourcePresenceRef.current = createSourcePresence();
-  const sourceCheckRef = useRef({ running: false, next: null });
+  const sourceCheckQueueRef = useRef(null);
+  if (!sourceCheckQueueRef.current) {
+    sourceCheckQueueRef.current = createSourceCheckQueue({
+      presence: sourcePresenceRef.current,
+      checkSources: api.has("checkSources") ? (options) => api.checkSources(options) : null,
+      apply: () => {
+        setItems((current) => sourcePresenceRef.current.overlay(current));
+        setDetail((current) => (current ? detailWithSeenSource(sourcePresenceRef.current, current) : current));
+      },
+    });
+  }
   const [detail, setDetail] = useState(null);
   // What the Inspector shows right now, for code that runs after an await.
   const detailRef = useRef(null);
@@ -364,8 +374,7 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
   // comes without it checked (source_pending, db/detail.py), so a click
   // doesn't wait on a network share. What the grid last saw of that original
   // stands in (detailWithSeenSource), and when that is stale it is asked
-  // about now, the Inspector and its card following the answer
-  // (askDetailSource).
+  // through the shared single-flight source check queue (sourcePresence.js).
   function refreshShownDetail() {
     const assetId = detailRef.current?.asset_id;
     if (!assetId) return;
@@ -373,10 +382,9 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
       .then((payload) => {
         if (!payload) return;
         setDetail((current) => (current?.asset_id === payload.asset_id ? detailWithSeenSource(sourcePresenceRef.current, payload) : current));
-        void askDetailSource(sourcePresenceRef.current, payload, api.has("checkSources") ? (options) => api.checkSources(options) : null, () => {
-          setItems((current) => sourcePresenceRef.current.overlay(current));
-          setDetail((current) => (current?.asset_id === payload.asset_id ? detailWithSeenSource(sourcePresenceRef.current, current) : current));
-        });
+        if (detailRef.current?.asset_id === payload.asset_id) {
+          void sourceCheckQueueRef.current.askDetail(payload);
+        }
       })
       .catch(() => {});
   }
@@ -385,6 +393,7 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
     const requestId = ++detailRequestRef.current;
     if (!assetId) {
       setDetail(null);
+      void sourceCheckQueueRef.current.askDetail(null);
       return;
     }
     const startedAt = Date.now();
@@ -392,10 +401,7 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
     if (Date.now() - startedAt > 1000) console.warn(`[detail] ${assetId} took ${Date.now() - startedAt}ms`);
     if (requestId === detailRequestRef.current) {
       setDetail(detailWithSeenSource(sourcePresenceRef.current, payload));
-      void askDetailSource(sourcePresenceRef.current, payload, api.has("checkSources") ? (options) => api.checkSources(options) : null, () => {
-        setItems((current) => sourcePresenceRef.current.overlay(current));
-        setDetail((current) => (current?.asset_id === payload.asset_id ? detailWithSeenSource(sourcePresenceRef.current, current) : current));
-      });
+      void sourceCheckQueueRef.current.askDetail(payload);
     }
   }
 
@@ -571,28 +577,10 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
   };
 
   // The grid asks whether the originals of the cards in view are there
-  // (Gallery, as it scrolls). One request at a time, the latest cards next;
-  // cards with a fresh answer aren't asked again.
-  const checkSources = useCallback(async (assetIds) => {
-    if (!api.has("checkSources")) return; // the web build has no originals to ask about
-    const queue = sourceCheckRef.current;
-    queue.next = assetIds;
-    if (queue.running) return;
-    queue.running = true;
-    try {
-      while (queue.next) {
-        const wanted = sourcePresenceRef.current.stale(queue.next);
-        queue.next = null;
-        if (!wanted.length) continue;
-        const states = await Promise.resolve(api.checkSources({ assetIds: wanted })).catch(() => null);
-        if (!states) continue;
-        sourcePresenceRef.current.remember(states);
-        setItems((current) => sourcePresenceRef.current.overlay(current));
-      }
-    } finally {
-      queue.running = false;
-    }
-  }, []);
+  // (Gallery, as it scrolls). Shares the single-flight queue with Inspector
+  // checks so rapid clicking and scrolling never pile up stale requests in
+  // the sources lane.
+  const checkSources = useCallback((assetIds) => sourceCheckQueueRef.current.askGrid(assetIds), []);
 
   // Agent write tools (MCP update_assets / manage_collections) mutated the
   // catalog out-of-band — refresh the affected views. Ref pattern so the IPC
@@ -1031,6 +1019,7 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
     installLoadedScope(fresh);
     setItems([]);
     setDetail(null);
+    sourceCheckQueueRef.current.clear();
     setBrowserReady(false);
     setBrowserLoading(false);
     setBrowserOffset(0);
@@ -1052,6 +1041,7 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
   useEffect(() => {
     if (!selectedAssetId) {
       setDetail(null);
+      void sourceCheckQueueRef.current.askDetail(null);
       return;
     }
     void loadDetail(selectedAssetId);

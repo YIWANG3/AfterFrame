@@ -85,12 +85,83 @@ export function detailSourceToAsk(presence, detail, now = Date.now()) {
   return Boolean(detail?.source_pending && detail.asset_id && presence.stale([detail.asset_id], now).length);
 }
 
-// Asks check-sources about it when that is so, then calls `apply` with the
-// answer remembered (the card and the Inspector lay it over their rows).
-export async function askDetailSource(presence, detail, checkSources, apply) {
-  if (!checkSources || !detailSourceToAsk(presence, detail)) return;
-  const states = await Promise.resolve(checkSources({ assetIds: [detail.asset_id] })).catch(() => null);
-  if (!states) return;
-  presence.remember(states);
-  apply();
+// Single-flight, latest-only coordinator for renderer check-sources calls
+// (both the Inspector's selected photo and the cards in view).
+//
+// Only one check-sources IPC is ever in flight at a time, so rapid clicking
+// across photos on a slow network share can't stack dozens of stale checks in
+// the sources lane ahead of list-folders. Between calls, the latest Inspector
+// photo takes precedence over a queued grid batch; if the in-flight batch
+// already answered for that photo, it is not asked a second time.
+export function createSourceCheckQueue({ presence, checkSources, apply }) {
+  let inflight = null;
+  let inFlightDetailId = null;
+  let nextDetail = null;
+  let nextGrid = null;
+  let generation = 0;
+
+  function drain() {
+    if (inflight || !checkSources) return inflight || Promise.resolve();
+    inflight = (async () => {
+      try {
+        while (nextDetail || nextGrid) {
+          const gen = generation;
+          let wanted = null;
+          let detailId = null;
+          if (nextDetail) {
+            const detail = nextDetail;
+            nextDetail = null;
+            if (detailSourceToAsk(presence, detail)) {
+              wanted = [detail.asset_id];
+              detailId = detail.asset_id;
+            }
+          } else if (nextGrid) {
+            const ids = nextGrid;
+            nextGrid = null;
+            const stale = presence.stale(ids);
+            if (stale.length) wanted = stale;
+          }
+          if (!wanted) continue;
+          inFlightDetailId = detailId;
+          const states = await Promise.resolve(checkSources({ assetIds: wanted })).catch(() => null);
+          inFlightDetailId = null;
+          if (!states || gen !== generation) continue;
+          presence.remember(states);
+          apply();
+        }
+      } finally {
+        inFlightDetailId = null;
+        inflight = null;
+      }
+    })();
+    return inflight;
+  }
+
+  return {
+    askGrid(assetIds) {
+      if (!checkSources || !assetIds?.length) return Promise.resolve();
+      nextGrid = assetIds;
+      return drain();
+    },
+    askDetail(detail) {
+      if (!checkSources) return Promise.resolve();
+      if (!detailSourceToAsk(presence, detail)) {
+        // Switching to a live-checked photo or closing the Inspector drops any
+        // previously queued detail check.
+        nextDetail = null;
+        return inflight || Promise.resolve();
+      }
+      if (inFlightDetailId === detail.asset_id) {
+        nextDetail = null;
+        return inflight || Promise.resolve();
+      }
+      nextDetail = detail;
+      return drain();
+    },
+    clear() {
+      generation += 1;
+      nextDetail = null;
+      nextGrid = null;
+    },
+  };
 }

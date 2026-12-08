@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  ABSENT_TTL_MS, PRESENT_TTL_MS, applySourceState, askDetailSource, createSourcePresence, detailSourceToAsk, detailWithSeenSource,
+  ABSENT_TTL_MS, PRESENT_TTL_MS, applySourceState, createSourceCheckQueue, createSourcePresence, detailSourceToAsk, detailWithSeenSource,
   sourceFields,
 } from "./sourcePresence";
 
@@ -116,17 +116,28 @@ describe("the Inspector's photo, its original off the system disk", () => {
   });
 });
 
-describe("asking about the Inspector's photo's original", () => {
+describe("single-flight source check queue", () => {
+  const deferred = () => {
+    let resolve;
+    let reject;
+    const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+  };
+
   it("asks once nothing fresh is known, remembers the answer and applies it", async () => {
     const presence = createSourcePresence();
     const asked = [];
-    const checkSources = async ({ assetIds }) => { asked.push(assetIds); return { a: answer("a", "offline") }; };
     let applied = 0;
-    await askDetailSource(presence, row("a", { source_pending: true }), checkSources, () => { applied += 1; });
+    const queue = createSourceCheckQueue({
+      presence,
+      checkSources: async ({ assetIds }) => { asked.push(assetIds); return { a: answer("a", "offline") }; },
+      apply: () => { applied += 1; },
+    });
+    await queue.askDetail(row("a", { source_pending: true }));
     expect([asked, applied]).toEqual([[["a"]], 1]);
     expect(detailWithSeenSource(presence, row("a", { source_pending: true }))).toMatchObject({ source_offline: true });
     // Fresh now: not asked again.
-    await askDetailSource(presence, row("a", { source_pending: true }), checkSources, () => { applied += 1; });
+    await queue.askDetail(row("a", { source_pending: true }));
     expect([asked.length, applied]).toEqual([1, 1]);
   });
 
@@ -134,9 +145,142 @@ describe("asking about the Inspector's photo's original", () => {
     const presence = createSourcePresence();
     let applied = 0;
     const apply = () => { applied += 1; };
-    await askDetailSource(presence, row("a", { source_pending: false }), async () => { throw new Error("asked"); }, apply);
-    await askDetailSource(presence, row("a", { source_pending: true }), null, apply);
-    await askDetailSource(presence, row("a", { source_pending: true }), async () => { throw new Error("sidecar"); }, apply);
+    await createSourceCheckQueue({ presence, checkSources: async () => { throw new Error("asked"); }, apply })
+      .askDetail(row("a", { source_pending: false }));
+    await createSourceCheckQueue({ presence, checkSources: null, apply })
+      .askDetail(row("a", { source_pending: true }));
+    await createSourceCheckQueue({ presence, checkSources: async () => { throw new Error("sidecar"); }, apply })
+      .askDetail(row("a", { source_pending: true }));
     expect(applied).toBe(0);
+  });
+
+  it("coalesces rapid clicks to latest-only with at most one check-sources in flight", async () => {
+    const presence = createSourcePresence();
+    const calls = [];
+    let applied = 0;
+    const queue = createSourceCheckQueue({
+      presence,
+      checkSources: ({ assetIds }) => {
+        const d = deferred();
+        calls.push({ assetIds, ...d });
+        return d.promise;
+      },
+      apply: () => { applied += 1; },
+    });
+
+    const p1 = queue.askDetail(row("a", { source_pending: true }));
+    // Rapid clicks while `a` is still in flight: b, c, d are superseded by e.
+    queue.askDetail(row("b", { source_pending: true }));
+    queue.askDetail(row("c", { source_pending: true }));
+    queue.askDetail(row("d", { source_pending: true }));
+    const p5 = queue.askDetail(row("e", { source_pending: true }));
+
+    expect(calls.map((c) => c.assetIds)).toEqual([["a"]]);
+    calls[0].resolve({ a: answer("a", "present") });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(calls.map((c) => c.assetIds)).toEqual([["a"], ["e"]]);
+    calls[1].resolve({ e: answer("e", "missing") });
+    await Promise.all([p1, p5]);
+
+    expect(calls.map((c) => c.assetIds)).toEqual([["a"], ["e"]]);
+    expect(applied).toBe(2);
+    expect(detailWithSeenSource(presence, row("e", { source_pending: true }))).toMatchObject({ exists_on_disk: false });
+  });
+
+  it("gives the latest Inspector photo priority over a queued grid batch, and skips re-asking when the grid already answered it", async () => {
+    const presence = createSourcePresence();
+    const calls = [];
+    const queue = createSourceCheckQueue({
+      presence,
+      checkSources: ({ assetIds }) => {
+        const d = deferred();
+        calls.push({ assetIds, ...d });
+        return d.promise;
+      },
+      apply: () => {},
+    });
+
+    // Grid check for [a, b] starts first; while running, user clicks `b` and grid scrolls to [c, d].
+    const p = queue.askGrid(["a", "b"]);
+    queue.askDetail(row("b", { source_pending: true }));
+    queue.askGrid(["c", "d"]);
+    expect(calls.map((c) => c.assetIds)).toEqual([["a", "b"]]);
+
+    // First batch answers both a and b -> b is now fresh, so the queue moves straight to [c, d].
+    calls[0].resolve({ a: answer("a", "present"), b: answer("b", "missing") });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(calls.map((c) => c.assetIds)).toEqual([["a", "b"], ["c", "d"]]);
+
+    // While [c, d] is running, user clicks `x` and grid updates to [e, f]: `x` runs before [e, f].
+    queue.askGrid(["e", "f"]);
+    queue.askDetail(row("x", { source_pending: true }));
+    calls[1].resolve({ c: answer("c", "present"), d: answer("d", "present") });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(calls.map((c) => c.assetIds)).toEqual([["a", "b"], ["c", "d"], ["x"]]);
+
+    calls[2].resolve({ x: answer("x", "offline") });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(calls.map((c) => c.assetIds)).toEqual([["a", "b"], ["c", "d"], ["x"], ["e", "f"]]);
+    calls[3].resolve({ e: answer("e", "present"), f: answer("f", "present") });
+    await p;
+  });
+
+  it("drops a queued detail check when switching to a live-checked photo or clearing on catalog switch", async () => {
+    const presence = createSourcePresence();
+    const calls = [];
+    let applied = 0;
+    const queue = createSourceCheckQueue({
+      presence,
+      checkSources: ({ assetIds }) => {
+        const d = deferred();
+        calls.push({ assetIds, ...d });
+        return d.promise;
+      },
+      apply: () => { applied += 1; },
+    });
+
+    const p1 = queue.askDetail(row("a", { source_pending: true }));
+    queue.askDetail(row("b", { source_pending: true }));
+    // Switching to a live photo cancels the queued check for `b`.
+    queue.askDetail(row("local", { source_pending: false }));
+    calls[0].resolve({ a: answer("a", "present") });
+    await p1;
+    expect(calls.map((c) => c.assetIds)).toEqual([["a"]]);
+    expect(applied).toBe(1);
+
+    // clear() ignores an in-flight answer from the previous catalog and drops pending work.
+    const p2 = queue.askDetail(row("c", { source_pending: true }));
+    queue.askGrid(["d"]);
+    queue.clear();
+    calls[1].resolve({ c: answer("c", "offline") });
+    await p2;
+    expect(calls.map((c) => c.assetIds)).toEqual([["a"], ["c"]]);
+    expect(applied).toBe(1);
+    expect(presence.stale(["c"])).toEqual(["c"]);
+  });
+
+  it("does not re-queue the same detail photo while its own check is already in flight", async () => {
+    const presence = createSourcePresence();
+    const calls = [];
+    const queue = createSourceCheckQueue({
+      presence,
+      checkSources: ({ assetIds }) => {
+        const d = deferred();
+        calls.push({ assetIds, ...d });
+        return d.promise;
+      },
+      apply: () => {},
+    });
+
+    const p = queue.askDetail(row("a", { source_pending: true }));
+    // Periodic refresh asks about the same photo before its check finishes (even if it returns unknown).
+    queue.askDetail(row("a", { source_pending: true }));
+    calls[0].resolve({ a: answer("a", "unknown") });
+    await p;
+    expect(calls.map((c) => c.assetIds)).toEqual([["a"]]);
   });
 });
