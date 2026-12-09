@@ -434,8 +434,16 @@ class PreviewService:
         force_paths: list[Path] | None = None,
         analyze_colors: bool = True,
         analyze_visual: bool = True,
+        paths_are_files: bool = False,
     ) -> dict[str, int]:
-        rows = list_assets_for_preview(connection, asset_type=asset_type, kind=kind, limit=limit, paths=paths)
+        rows = list_assets_for_preview(
+            connection,
+            asset_type=asset_type,
+            kind=kind,
+            limit=limit,
+            paths=paths,
+            paths_are_files=paths_are_files,
+        )
         # The thumbnail is the look-alike sample and the colour sample too
         # (its hash, on a Mac its feature print, and its palette). They are
         # read in the render threads next to the renders, while the file is
@@ -487,7 +495,9 @@ class PreviewService:
         # Split rows into skip vs work
         to_render = []
         for row in rows:
-            row_force = force or str(Path(row["canonical_path"]).resolve()) in forced
+            # Skip Path.resolve() when nothing is forced: on a network share
+            # resolving every unchanged photo's path costs a round trip each.
+            row_force = force or (bool(forced) and str(Path(row["canonical_path"]).resolve()) in forced)
             if row["existing_relative_path"] and row["existing_status"] == "ready" and not row_force and self._preview_on_disk(row["asset_id"], kind):
                 # A preview from before colours existed: read its colours now.
                 if colors_apply(row["asset_type"]) and not row["has_colors"]:
