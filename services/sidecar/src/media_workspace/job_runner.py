@@ -996,6 +996,7 @@ def run_import_job(
                         connection, kind="preview", paths=paths, force_paths=changed,
                         analyze_colors=analyze_colors,
                         progress_callback=lambda _update: _check_cancel(connection, job_id),
+                        paths_are_files=True,
                     ))
 
             resolve_result = resolve_image_batch(

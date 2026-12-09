@@ -3,8 +3,10 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import sys
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -87,32 +89,89 @@ def _content_changed(previous: tuple[str, int, str] | None, fingerprint: str, fi
     return previous is not None and previous != (str(fingerprint), int(file_size), str(modified_time))
 
 
-def unchanged_asset_id(connection, path: Path) -> str | None:
+class _UnsetType:
+    pass
+
+
+_UNSET = _UnsetType()
+_STAT_WORKERS = 8
+_STAT_CHUNK_SIZE = 256
+_STAT_PARALLEL_MIN = 16
+
+
+def _stat_or_none(path: Path) -> os.stat_result | None:
+    try:
+        return path.stat()
+    except OSError:
+        return None
+
+
+def _sidecar_for(path: Path, sidecars_by_dir: dict[Path, dict[str, Path]] | None) -> Path | None:
+    """The XMP sidecar beside `path`, answered from the directory listing when
+    `path.parent` was already walked — avoiding four negative `stat` round
+    trips per photo on a network share where no sidecars exist."""
+    if sidecars_by_dir is None or path.parent not in sidecars_by_dir:
+        return sidecar_path(path)
+    dir_sidecars = sidecars_by_dir[path.parent]
+    if not dir_sidecars:
+        return None
+    lower_map: dict[str, Path] | None = None
+    case_insensitive = os.name == "nt" or sys.platform == "darwin"
+    for stem in (path.with_suffix(""), path):
+        for extension in (".xmp", ".XMP"):
+            exact = dir_sidecars.get(stem.name + extension)
+            if exact is not None:
+                return exact
+        if case_insensitive:
+            if lower_map is None:
+                lower_map = {name.lower(): p for name, p in dir_sidecars.items()}
+            matched = lower_map.get((stem.name + ".xmp").lower())
+            if matched is not None:
+                return matched
+    return None
+
+
+def unchanged_asset_id(
+    connection,
+    path: Path,
+    *,
+    stat_result: os.stat_result | None | _UnsetType = _UNSET,
+    known_row: Row | None | _UnsetType = _UNSET,
+    sidecars_by_dir: dict[Path, dict[str, Path]] | None = None,
+) -> str | None:
     """The asset this file is when the catalog holds it as it is on disk:
     present, the same size and mtime, its XMP sidecar as it was (Lightroom
     re-rates a RAW by writing only the sidecar). An import has nothing to
     read in such a file; a watched folder doesn't import it at all
     (watched.changed_media). None for anything else, unreadable files too."""
-    try:
-        stat = path.stat()
-    except OSError:
-        return None
-    known = connection.execute(
-        """
-        SELECT assets.asset_id, assets.file_size, assets.modified_time, assets.exists_on_disk,
-               json_extract(assets.metadata_json, '$.sidecar_modified_time') AS sidecar_modified_time
-        FROM asset_files
-        JOIN assets ON assets.asset_id = asset_files.asset_id
-        WHERE asset_files.path = ?
-        LIMIT 1
-        """,
-        (str(path),),
-    ).fetchone()
+    if isinstance(known_row, _UnsetType):
+        known: Row | None = connection.execute(
+            """
+            SELECT assets.asset_id, assets.file_size, assets.modified_time, assets.exists_on_disk,
+                   json_extract(assets.metadata_json, '$.sidecar_modified_time') AS sidecar_modified_time
+            FROM asset_files
+            JOIN assets ON assets.asset_id = asset_files.asset_id
+            WHERE asset_files.path = ?
+            LIMIT 1
+            """,
+            (str(path),),
+        ).fetchone()
+    else:
+        known = known_row
     if known is None or int(known["exists_on_disk"]) != 1:
         return None
+    if isinstance(stat_result, _UnsetType):
+        try:
+            stat = path.stat()
+        except OSError:
+            return None
+    else:
+        if stat_result is None:
+            return None
+        stat = stat_result
     if int(stat.st_size) != int(known["file_size"] or 0) or iso_mtime(path, stat) != str(known["modified_time"] or ""):
         return None
-    sidecar = sidecar_path(path)
+    sidecar = _sidecar_for(path, sidecars_by_dir)
     if (iso_mtime(sidecar) if sidecar is not None else None) != known["sidecar_modified_time"]:
         return None
     return str(known["asset_id"])
@@ -539,6 +598,8 @@ def rematch_unchanged_image(
     refresh: bool = False,
     *,
     commit: bool = True,
+    resolved: bool = False,
+    has_raw_sources: bool | None = None,
 ) -> MatchDecision | None:
     """Match a photo the catalog holds as it is on disk (unchanged_asset_id)
     against the RAW sources again, from what the catalog stores about it
@@ -546,12 +607,14 @@ def rematch_unchanged_image(
     fingerprint, the same decision resolve_image makes, so a RAW source
     added since the photo was imported still binds it. None when the
     catalog doesn't hold what matching reads; resolve_image reads it."""
-    export = stored_image_candidate(connection, image_path.resolve(), asset_id)
+    path = image_path if resolved else image_path.resolve()
+    export = stored_image_candidate(connection, path, asset_id)
     if export is None:
         return None
     return _match_image(
         connection, export, asset_id, thresholds or Thresholds(), refresh,
         commit=commit, content_changed=False, claimed=False,
+        resolved=True, has_raw_sources=has_raw_sources,
     )
 
 
@@ -565,11 +628,13 @@ def _match_image(
     commit: bool,
     content_changed: bool,
     claimed: bool,
+    resolved: bool = False,
+    has_raw_sources: bool | None = None,
 ) -> MatchDecision:
     """Score the photo against the RAW sources and record the decision. A
     manually confirmed match stands, and so does an automatic one unless
     `refresh`."""
-    existing = get_registry(connection, export.path)
+    existing = get_registry(connection, export.path, resolved=resolved)
     preexisting = existing is not None
 
     def _decision_from_registry(row: Row) -> MatchDecision:
@@ -595,8 +660,25 @@ def _match_image(
     if existing and not refresh and existing["match_status"] == "auto_bound":
         return _decision_from_registry(existing)
 
+    if (
+        has_raw_sources is False
+        and not content_changed
+        and not claimed
+        and existing is not None
+        and existing["match_status"] == "unmatched"
+        and existing["raw_asset_id"] is None
+        and float(existing["score"] or 0.0) == 0.0
+        and existing["candidate_json"] == "[]"
+        and existing["feature_vector_json"] == "{}"
+    ):
+        return _decision_from_registry(existing)
+
     # What the user said is not this photo's RAW is never offered again.
-    ranked = rank_candidates(connection, export, rejected=rejected_raw_sources(connection, image_asset_id))
+    ranked = (
+        []
+        if has_raw_sources is False
+        else rank_candidates(connection, export, rejected=rejected_raw_sources(connection, image_asset_id))
+    )
     top = ranked[0] if ranked else None
     if top and top["score"] >= thresholds.auto_bind:
         status = "auto_bound"
@@ -734,122 +816,220 @@ def resolve_image_batch(
     absent = [image_dir for image_dir in image_dirs if not os.path.exists(image_dir)]
     if require_sources and absent:
         raise ImportSourceUnavailable(absent[0])
+    sidecars_by_dir: dict[Path, dict[str, Path]] = {}
+    symlinks: set[Path] = set()
     walks = [
-        (image_dir, [] if image_dir in absent else list(iter_image_files([image_dir.resolve()], skipped, strict=True)))
+        (
+            image_dir,
+            []
+            if image_dir in absent
+            else list(
+                iter_image_files(
+                    [image_dir.resolve()],
+                    skipped,
+                    strict=True,
+                    sidecars_by_dir=sidecars_by_dir,
+                    symlinks=symlinks,
+                )
+            ),
+        )
         for image_dir in image_dirs
     ]
     total = sum(len(files) for _, files in walks)
     report_progress(progress_callback, phase="resolve_images", processed=0, total=total, status_counts=counts)
 
+    known_rows: dict[str, Row] | None = None
+    if skip_unchanged:
+        known_rows = {
+            str(row["path"]): row
+            for row in connection.execute(
+                """
+                SELECT asset_files.path, assets.asset_id, assets.file_size, assets.modified_time,
+                       assets.exists_on_disk,
+                       json_extract(assets.metadata_json, '$.sidecar_modified_time') AS sidecar_modified_time
+                FROM asset_files
+                JOIN assets ON assets.asset_id = asset_files.asset_id
+                WHERE assets.exists_on_disk = 1
+                """
+            )
+        }
+    has_raw_sources = connection.execute("SELECT 1 FROM raw_metadata_cache LIMIT 1").fetchone() is not None
+    has_raw_assets = connection.execute("SELECT 1 FROM assets WHERE asset_type = 'raw' LIMIT 1").fetchone() is not None
+
     # Whether each file is as the catalog holds it, asked once: by ExifTool's
     # read-ahead (an unchanged file isn't read) or else by the loop.
     unchanged: dict[Path, str | None] = {}
+    stat_pool: ThreadPoolExecutor | None = None
+    stat_cache: dict[Path, os.stat_result | None] = {}
+    active_files: list[Path] = []
+    file_positions: dict[Path, int] = {}
+    next_stat_idx = 0
+
+    def prefetch_stat(path: Path) -> os.stat_result | None | _UnsetType:
+        nonlocal next_stat_idx, stat_pool
+        if not known_rows:
+            return _UNSET
+        if path in stat_cache:
+            return stat_cache.pop(path)
+        start = max(next_stat_idx, file_positions.get(path, next_stat_idx))
+        if start >= len(active_files):
+            return _UNSET
+        end = min(len(active_files), start + _STAT_CHUNK_SIZE)
+        to_stat = [candidate for candidate in active_files[start:end] if str(candidate) in known_rows]
+        next_stat_idx = end
+        if len(to_stat) >= _STAT_PARALLEL_MIN:
+            if stat_pool is None:
+                stat_pool = ThreadPoolExecutor(max_workers=_STAT_WORKERS, thread_name_prefix="unchanged-stat")
+            for candidate, stat_res in zip(to_stat, stat_pool.map(_stat_or_none, to_stat), strict=True):
+                stat_cache[candidate] = stat_res
+            return stat_cache.pop(path, _UNSET)
+        return _UNSET
+
+    def check_unchanged(path: Path) -> str | None:
+        if not skip_unchanged:
+            return None
+        row = known_rows.get(str(path)) if known_rows is not None else _UNSET
+        if row is None:
+            return None
+        stat_res = prefetch_stat(path) if row is not _UNSET else _UNSET
+        return unchanged_asset_id(
+            connection,
+            path,
+            stat_result=stat_res,
+            known_row=row,
+            sidecars_by_dir=sidecars_by_dir,
+        )
+
+    def resolved_file(path: Path) -> Path:
+        # Walked non-symlink files live under image_dir.resolve() and are
+        # already canonical; skipping resolve() avoids per-file SMB round trips.
+        if path not in symlinks and path.parent in sidecars_by_dir:
+            return path
+        return path.resolve()
 
     def wanted(path: Path) -> bool:
         if is_video(path):
             return False
         if skip_unchanged:
-            unchanged[path] = unchanged_asset_id(connection, path)
+            unchanged[path] = check_unchanged(path)
             return unchanged[path] is None
         return True
 
-    for image_dir, files in walks:
-        # A folder is a root whatever it holds; a lone file only when it is
-        # one the catalog imports (a dropped .docx was registered as a root).
-        if persist_roots and (image_dir.is_dir() or image_dir.suffix.lower() in MEDIA_EXTENSIONS):
-            upsert_catalog_root(connection, "image", image_dir.resolve(), commit=False)
-        # Metadata is read one file at a time below; ExifTool reads the next
-        # few meanwhile.
-        for path in exiftool.read_ahead(files, wanted=wanted):
-            if respect_tombstones or validate_sources:
-                if _is_tombstoned(connection, tombstones, path):
-                    processed += 1
-                    skipped_deleted += 1
-                    report_progress(progress_callback, phase="resolve_images", processed=processed, total=total, status_counts=counts)
-                    continue
-            elif str(path) in tombstones:
-                tombstones.pop(str(path), None)
-                connection.execute("DELETE FROM deleted_files WHERE path = ?", (str(path),))
-            if respect_tombstones or validate_sources:
-                try:
-                    validate_source_ready(path)
-                except SourceNotReadyError:
-                    # Do not index a first-time partial auto-export: without a
-                    # preview, the gallery would otherwise render the partial
-                    # original. A later watcher change retries once writing resumes.
-                    processed += 1
-                    deferred_files += 1
-                    report_progress(progress_callback, phase="resolve_images", processed=processed, total=total, status_counts=counts)
-                    continue
-            kind = formats.kind_of(path)
-            known_asset_id = unchanged.pop(path) if path in unchanged else (
-                unchanged_asset_id(connection, path) if skip_unchanged else None
-            )
-            decision: MatchDecision | None = None
-            if known_asset_id is not None and kind == "image":
-                decision = rematch_unchanged_image(
-                    connection,
-                    path.resolve(),
-                    known_asset_id,
-                    thresholds=thresholds,
-                    refresh=refresh,
-                    commit=False,
+    try:
+        for image_dir, files in walks:
+            active_files = files
+            file_positions = {p: idx for idx, p in enumerate(files)} if known_rows else {}
+            next_stat_idx = 0
+            stat_cache.clear()
+            # A folder is a root whatever it holds; a lone file only when it is
+            # one the catalog imports (a dropped .docx was registered as a root).
+            if persist_roots and (image_dir.is_dir() or image_dir.suffix.lower() in MEDIA_EXTENSIONS):
+                upsert_catalog_root(connection, "image", image_dir.resolve(), commit=False)
+            # Metadata is read one file at a time below; ExifTool reads the next
+            # few meanwhile.
+            for path in exiftool.read_ahead(files, wanted=wanted):
+                if respect_tombstones or validate_sources:
+                    if _is_tombstoned(connection, tombstones, path):
+                        processed += 1
+                        skipped_deleted += 1
+                        report_progress(progress_callback, phase="resolve_images", processed=processed, total=total, status_counts=counts)
+                        continue
+                elif str(path) in tombstones:
+                    tombstones.pop(str(path), None)
+                    connection.execute("DELETE FROM deleted_files WHERE path = ?", (str(path),))
+                kind = formats.kind_of(path)
+                known_asset_id = unchanged.pop(path) if path in unchanged else (
+                    check_unchanged(path) if skip_unchanged else None
                 )
+                resolved = resolved_file(path)
+                decision: MatchDecision | None = None
+                if known_asset_id is not None and kind == "image":
+                    decision = rematch_unchanged_image(
+                        connection,
+                        resolved,
+                        known_asset_id,
+                        thresholds=thresholds,
+                        refresh=refresh,
+                        commit=False,
+                        resolved=True,
+                        has_raw_sources=has_raw_sources,
+                    )
+                    if decision is None:
+                        # The catalog doesn't hold what matching reads: read it.
+                        known_asset_id = None
+                if known_asset_id is not None and decision is None:
+                    if kind != "video" and (has_raw_assets or kind == "raw") and pair_asset(connection, known_asset_id):
+                        raw_pairs_made += 1
+                    registry = get_registry(connection, resolved, resolved=True)
+                    if registry is not None:
+                        counts.setdefault(registry["match_status"], 0)
+                        counts[registry["match_status"]] += 1
+                    already_in_catalog += 1
+                    batch.append(resolved)
+                    processed += 1
+                    if batch_callback and (len(batch) >= IMPORT_BATCH_SIZE or time.monotonic() - last_flush >= IMPORT_BATCH_SECONDS):
+                        flush()
+                    report_progress(progress_callback, phase="resolve_images", processed=processed, total=total, status_counts=counts)
+                    continue
                 if decision is None:
-                    # The catalog doesn't hold what matching reads: read it.
-                    known_asset_id = None
-            if known_asset_id is not None and decision is None:
-                if kind != "video" and pair_asset(connection, known_asset_id):
+                    # Only check source completeness when the file will actually
+                    # be read (new, modified, or missing-then-returned): opening
+                    # every unchanged JPEG to check its EOI turns a watched-folder
+                    # re-scan over SMB from seconds into tens of minutes.
+                    if respect_tombstones or validate_sources:
+                        try:
+                            validate_source_ready(path)
+                        except SourceNotReadyError:
+                            # Do not index a first-time partial auto-export: without a
+                            # preview, the gallery would otherwise render the partial
+                            # original. A later watcher change retries once writing resumes.
+                            processed += 1
+                            deferred_files += 1
+                            report_progress(progress_callback, phase="resolve_images", processed=processed, total=total, status_counts=counts)
+                            continue
+                    try:
+                        decision = _index_file(connection, path, kind, thresholds=thresholds, refresh=refresh)
+                    except OSError as error:
+                        # The folder lists it but it can't be read: no permission,
+                        # gone since the walk, or a name a network drive lists
+                        # and won't open (a decomposed "ã" over SMB). It is left
+                        # out and named in the summary, and the import goes on.
+                        # A folder that went too ends it: the drive was unmounted
+                        # or dropped off the network ("Socket is not connected"),
+                        # which os.path.exists answers False to, where
+                        # Path.exists would raise an error of its own.
+                        if not os.path.exists(image_dir):
+                            raise ImportSourceUnavailable(image_dir) from error
+                        unreadable.append(str(path))
+                        processed += 1
+                        report_progress(progress_callback, phase="resolve_images", processed=processed, total=total, status_counts=counts)
+                        continue
+                    if kind == "raw":
+                        has_raw_assets = True
+                        has_raw_sources = True
+                if kind != "video" and (has_raw_assets or kind == "raw") and pair_asset(connection, decision.image_asset_id):
                     raw_pairs_made += 1
-                registry = get_registry(connection, path)
-                if registry is not None:
-                    counts.setdefault(registry["match_status"], 0)
-                    counts[registry["match_status"]] += 1
-                already_in_catalog += 1
-                batch.append(path.resolve())
+                counts.setdefault(decision.status, 0)
+                counts[decision.status] += 1
+                # A claimed file was not in the catalog under this path, but it
+                # is not new either: its record came along.
+                if decision.claimed:
+                    claimed_moved += 1
+                elif decision.preexisting:
+                    already_in_catalog += 1
+                if decision.content_changed:
+                    changed_paths.append(str(resolved))
+                    batch_changed.append(resolved)
+                batch.append(resolved)
                 processed += 1
                 if batch_callback and (len(batch) >= IMPORT_BATCH_SIZE or time.monotonic() - last_flush >= IMPORT_BATCH_SECONDS):
                     flush()
+                elif processed % RESOLVE_BATCH_COMMIT_SIZE == 0:
+                    connection.commit()
                 report_progress(progress_callback, phase="resolve_images", processed=processed, total=total, status_counts=counts)
-                continue
-            if decision is None:
-                try:
-                    decision = _index_file(connection, path, kind, thresholds=thresholds, refresh=refresh)
-                except OSError as error:
-                    # The folder lists it but it can't be read: no permission,
-                    # gone since the walk, or a name a network drive lists
-                    # and won't open (a decomposed "ã" over SMB). It is left
-                    # out and named in the summary, and the import goes on.
-                    # A folder that went too ends it: the drive was unmounted
-                    # or dropped off the network ("Socket is not connected"),
-                    # which os.path.exists answers False to, where
-                    # Path.exists would raise an error of its own.
-                    if not os.path.exists(image_dir):
-                        raise ImportSourceUnavailable(image_dir) from error
-                    unreadable.append(str(path))
-                    processed += 1
-                    report_progress(progress_callback, phase="resolve_images", processed=processed, total=total, status_counts=counts)
-                    continue
-            if kind != "video" and pair_asset(connection, decision.image_asset_id):
-                raw_pairs_made += 1
-            counts.setdefault(decision.status, 0)
-            counts[decision.status] += 1
-            # A claimed file was not in the catalog under this path, but it
-            # is not new either: its record came along.
-            if decision.claimed:
-                claimed_moved += 1
-            elif decision.preexisting:
-                already_in_catalog += 1
-            if decision.content_changed:
-                changed_paths.append(str(path.resolve()))
-                batch_changed.append(path.resolve())
-            batch.append(path.resolve())
-            processed += 1
-            if batch_callback and (len(batch) >= IMPORT_BATCH_SIZE or time.monotonic() - last_flush >= IMPORT_BATCH_SECONDS):
-                flush()
-            elif processed % RESOLVE_BATCH_COMMIT_SIZE == 0:
-                connection.commit()
-            report_progress(progress_callback, phase="resolve_images", processed=processed, total=total, status_counts=counts)
+    finally:
+        if stat_pool is not None:
+            stat_pool.shutdown(wait=False, cancel_futures=True)
 
     flush()
 
@@ -1052,7 +1232,14 @@ def _drive_went(folder: Path, error: OSError) -> bool:
     return error.errno in source_presence.OFFLINE_ERRNOS or not os.path.exists(folder)
 
 
-def iter_image_files(image_paths: list[Path], skipped: dict[str, Counter[str]] | None = None, *, strict: bool = False):
+def iter_image_files(
+    image_paths: list[Path],
+    skipped: dict[str, Counter[str]] | None = None,
+    *,
+    strict: bool = False,
+    sidecars_by_dir: dict[Path, dict[str, Path]] | None = None,
+    symlinks: set[Path] | None = None,
+):
     """The files an import of `image_paths` (folders or files) takes, in
     order. Hidden and system files are passed over silently; every other file
     outside the registry is counted in `skipped` (new_skip_counts()) when one
@@ -1078,12 +1265,18 @@ def iter_image_files(image_paths: list[Path], skipped: dict[str, Counter[str]] |
             if take(image_path):
                 yield image_path
             continue
-        for path in _files_under(image_path, strict=strict):
+        for path in _files_under(image_path, strict=strict, sidecars_by_dir=sidecars_by_dir, symlinks=symlinks):
             if not is_ignored_path(path) and take(path):
                 yield path
 
 
-def _files_under(folder: Path, *, strict: bool = False) -> list[Path]:
+def _files_under(
+    folder: Path,
+    *,
+    strict: bool = False,
+    sidecars_by_dir: dict[Path, dict[str, Path]] | None = None,
+    symlinks: set[Path] | None = None,
+) -> list[Path]:
     """Every file under `folder`, sorted as `sorted(folder.rglob("*"))` would
     sort them, told apart from folders by the listing itself. Asking each
     path (rglob + is_file) cost a stat a file: on a network drive that is a
@@ -1095,19 +1288,28 @@ def _files_under(folder: Path, *, strict: bool = False) -> list[Path]:
     files: list[Path] = []
     pending = [folder]
     while pending:
+        current = pending.pop()
         try:
-            with os.scandir(pending.pop()) as entries:
+            with os.scandir(current) as entries:
                 listed = list(entries)
         except OSError as error:
             if strict and _drive_went(folder, error):
                 raise ImportSourceUnavailable(folder) from error
             continue
+        dir_sidecars: dict[str, Path] | None = {} if sidecars_by_dir is not None else None
         for entry in listed:
             try:
                 if entry.is_dir(follow_symlinks=False):
                     pending.append(Path(entry.path))
                 elif entry.is_file():
-                    files.append(Path(entry.path))
+                    entry_path = Path(entry.path)
+                    files.append(entry_path)
+                    if symlinks is not None and entry.is_symlink():
+                        symlinks.add(entry_path)
+                    if dir_sidecars is not None and entry.name.lower().endswith(".xmp"):
+                        dir_sidecars[entry.name] = entry_path
             except OSError:
                 continue
+        if sidecars_by_dir is not None and dir_sidecars is not None:
+            sidecars_by_dir[current] = dir_sidecars
     return sorted(files)
