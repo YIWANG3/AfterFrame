@@ -12,7 +12,7 @@ const { test, expect } = require("@playwright/test");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { launchApp, closeApp, byImagePath, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, callTool, byImagePath, galleryCards } = require("./helpers/app");
 const { writeUniqueJpeg } = require("./helpers/images");
 
 test.describe("watched folder re-import skips reading unchanged files", () => {
@@ -38,14 +38,18 @@ test.describe("watched folder re-import skips reading unchanged files", () => {
 
     ctx = await launchApp({ testName: "reimport-unchanged-no-read" });
     await expect(galleryCards(ctx.window).first()).toBeVisible({ timeout: 15_000 });
-    await ctx.window.evaluate(
-      (dir) => window.mediaWorkspace.startImport({ mode: "processed_only", imageDirs: [dir] }),
-      exportsDir,
-    );
+    let initial = await callTool(ctx.mcpPort, "import_directory", { image_dirs: [exportsDir] });
+    const deadline = Date.now() + 60_000;
+    while (!initial.done && initial.job_id && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      const job = await callTool(ctx.mcpPort, "get_job_status", { job_id: initial.job_id });
+      initial = { ...initial, done: !job.running, status: job.status, error: job.error };
+    }
+    expect(initial.status, JSON.stringify(initial)).toBe("succeeded");
+    await expect.poll(async () => (await importStatus())?.running, { timeout: 30_000 }).toBe(false);
     for (const file of unchangedFiles) {
       await expect(card(file)).toBeVisible({ timeout: 30_000 });
     }
-    await expect.poll(async () => (await importStatus())?.running, { timeout: 30_000 }).toBe(false);
   });
 
   test.afterAll(async () => {
