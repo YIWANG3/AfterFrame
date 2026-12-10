@@ -243,7 +243,7 @@ class LargeCatalogQueriesTest(unittest.TestCase):
         # Check all sort orders and pagination offset.
         by_name = list_image_assets(self.connection, "all", sort="name-asc")
         self.assertEqual([r["asset_id"] for r in by_name], ["img_a", "img_b", "img_c"])
-        self.assertEqual(by_name[0]["raw_path"], "/raw/raw_a.cr3")
+        self.assertEqual(by_name[0]["raw_path"], str(Path("/raw/raw_a.cr3")))
         self.assertEqual(by_name[0]["preview_relative_path"], "previews/a.jpg")
         self.assertEqual(by_name[0]["set_item_count"], 2)
         self.assertEqual(by_name[1]["set_item_count"], 2)
