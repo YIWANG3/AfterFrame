@@ -9,7 +9,7 @@ import sqlite3
 from pathlib import Path
 
 from ..source_presence import gone, probe, probe_all, verify_all
-from .browse import count_image_assets
+from .browse import count_summary_views
 from .locations import delete_asset_location
 from .resource_sets import get_resource_set_for_asset
 
@@ -762,62 +762,56 @@ def delete_image_asset_from_catalog(
 
 
 def summary(connection: sqlite3.Connection) -> dict[str, int]:
+    # Count assets directly from `assets` (covered by idx_assets_type_exists)
+    # instead of three separate COUNT(DISTINCT asset_files.asset_id) JOINs:
+    # every asset has a primary asset_files row (enforced by upserts and
+    # _backfill_asset_files), and the 3-way join scanned hundreds of MB on
+    # catalogs with 100k+ indexed RAW sources.
+    by_type = {
+        row[0]: int(row[1])
+        for row in connection.execute(
+            "SELECT asset_type, COUNT(*) FROM assets WHERE exists_on_disk = 1 GROUP BY asset_type"
+        ).fetchall()
+    }
+    previews = {
+        row[0]: int(row[1])
+        for row in connection.execute(
+            "SELECT kind, COUNT(*) FROM preview_entries WHERE status = 'ready' AND kind IN ('preview', 'preview-hd') GROUP BY kind"
+        ).fetchall()
+    }
+    by_match = {
+        row[0]: int(row[1])
+        for row in connection.execute(
+            "SELECT match_status, COUNT(*) FROM image_lookup_registry GROUP BY match_status"
+        ).fetchall()
+    }
+    raw_cache_row = connection.execute(
+        """
+        SELECT
+            COALESCE(SUM(CASE WHEN metadata_level != 'full' OR enrichment_status != 'done' THEN 1 ELSE 0 END), 0),
+            COALESCE(SUM(CASE WHEN metadata_level = 'full' AND enrichment_status = 'done' THEN 1 ELSE 0 END), 0)
+        FROM raw_metadata_cache
+        """
+    ).fetchone()
+    # All Assets, Rated, Look-alikes and Recently Added share the same base
+    # view scope (including HIDDEN_RAW_CLAUSE) in one pass.
+    views = count_summary_views(connection)
     return {
-        "assets": connection.execute(
-            """
-            SELECT COUNT(DISTINCT asset_files.asset_id)
-            FROM asset_files
-            JOIN assets ON assets.asset_id = asset_files.asset_id
-            WHERE assets.exists_on_disk = 1
-            """
-        ).fetchone()[0],
-        "raw_assets": connection.execute(
-            """
-            SELECT COUNT(DISTINCT asset_files.asset_id)
-            FROM asset_files
-            JOIN assets ON assets.asset_id = asset_files.asset_id
-            WHERE assets.asset_type = 'raw' AND assets.exists_on_disk = 1
-            """
-        ).fetchone()[0],
-        "image_assets": connection.execute(
-            """
-            SELECT COUNT(DISTINCT asset_files.asset_id)
-            FROM asset_files
-            JOIN assets ON assets.asset_id = asset_files.asset_id
-            WHERE assets.asset_type = 'image' AND assets.exists_on_disk = 1
-            """
-        ).fetchone()[0],
-        # What All Assets shows: exports and the RAW files and videos
-        # imported as photos, missing ones included.
-        "browse_assets": count_image_assets(connection, "all"),
-        "roots": connection.execute("SELECT COUNT(*) FROM catalog_roots WHERE is_active = 1").fetchone()[0],
-        "preview_ready": connection.execute(
-            "SELECT COUNT(*) FROM preview_entries WHERE kind = 'preview' AND status = 'ready'"
-        ).fetchone()[0],
-        "preview_hd_ready": connection.execute(
-            "SELECT COUNT(*) FROM preview_entries WHERE kind = 'preview-hd' AND status = 'ready'"
-        ).fetchone()[0],
-        "pending_matches": connection.execute(
-            "SELECT COUNT(*) FROM image_lookup_registry WHERE match_status = 'pending_confirmation'"
-        ).fetchone()[0],
-        "confirmed_matches": connection.execute(
-            "SELECT COUNT(*) FROM image_lookup_registry WHERE match_status IN ('auto_bound', 'manual_confirmed')"
-        ).fetchone()[0],
-        "unmatched_images": connection.execute(
-            "SELECT COUNT(*) FROM image_lookup_registry WHERE match_status = 'unmatched'"
-        ).fetchone()[0],
-        "raw_fast_only": connection.execute(
-            "SELECT COUNT(*) FROM raw_metadata_cache WHERE metadata_level != 'full' OR enrichment_status != 'done'"
-        ).fetchone()[0],
-        "raw_enriched": connection.execute(
-            "SELECT COUNT(*) FROM raw_metadata_cache WHERE metadata_level = 'full' AND enrichment_status = 'done'"
-        ).fetchone()[0],
-        # The sidebar's Rated / Look-alikes / Recently Added: the same WHERE
-        # as the grid they open, so the RAW of a merged RAW+JPG pair is no
-        # more counted here than it is shown there.
-        "rated_count": count_image_assets(connection, "rated"),
-        "lookalike_count": count_image_assets(connection, "lookalikes"),
-        "recently_added_count": count_image_assets(connection, "recent"),
+        "assets": sum(by_type.values()),
+        "raw_assets": by_type.get("raw", 0),
+        "image_assets": by_type.get("image", 0),
+        "browse_assets": views["browse_assets"],
+        "roots": int(connection.execute("SELECT COUNT(*) FROM catalog_roots WHERE is_active = 1").fetchone()[0]),
+        "preview_ready": previews.get("preview", 0),
+        "preview_hd_ready": previews.get("preview-hd", 0),
+        "pending_matches": by_match.get("pending_confirmation", 0),
+        "confirmed_matches": by_match.get("auto_bound", 0) + by_match.get("manual_confirmed", 0),
+        "unmatched_images": by_match.get("unmatched", 0),
+        "raw_fast_only": int(raw_cache_row[0]),
+        "raw_enriched": int(raw_cache_row[1]),
+        "rated_count": views["rated_count"],
+        "lookalike_count": views["lookalike_count"],
+        "recently_added_count": views["recently_added_count"],
     }
 
 
