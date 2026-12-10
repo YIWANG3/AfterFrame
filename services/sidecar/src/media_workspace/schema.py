@@ -175,12 +175,18 @@ SCHEMA_STATEMENTS = [
     """,
     "CREATE INDEX IF NOT EXISTS idx_roots_type ON catalog_roots(root_type)",
     "CREATE INDEX IF NOT EXISTS idx_assets_type ON assets(asset_type)",
+    # Covers summary()'s asset_type counts over exists_on_disk = 1 without
+    # scanning the assets table (which grows to hundreds of MB with RAW sources).
+    "CREATE INDEX IF NOT EXISTS idx_assets_type_exists ON assets(asset_type, exists_on_disk)",
     "CREATE INDEX IF NOT EXISTS idx_assets_stem_key ON assets(stem_key)",
     "CREATE INDEX IF NOT EXISTS idx_assets_fingerprint ON assets(fingerprint)",
     "CREATE INDEX IF NOT EXISTS idx_asset_links_parent ON asset_links(parent_asset_id)",
     "CREATE INDEX IF NOT EXISTS idx_asset_links_child ON asset_links(child_asset_id)",
     "CREATE INDEX IF NOT EXISTS idx_raw_cache_stem_key ON raw_metadata_cache(stem_key)",
     "CREATE INDEX IF NOT EXISTS idx_raw_cache_capture_time ON raw_metadata_cache(capture_time)",
+    # Covers summary()'s raw_fast_only / raw_enriched counts without reading the
+    # full raw_metadata_cache table on catalogs with 100k+ RAW sources.
+    "CREATE INDEX IF NOT EXISTS idx_raw_cache_enrichment ON raw_metadata_cache(metadata_level, enrichment_status)",
     "CREATE INDEX IF NOT EXISTS idx_registry_status ON image_lookup_registry(match_status)",
     # browse_collection and origin-binding lookups join on image_asset_id
     "CREATE INDEX IF NOT EXISTS idx_registry_image_asset ON image_lookup_registry(image_asset_id)",
