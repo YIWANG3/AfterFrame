@@ -1186,18 +1186,27 @@ export default function App() {
     try {
       const assetIds = own.map((photo) => photo.asset_id);
       let failed = 0;
+      let permanentFailed = 0;
+      let permanentlyDeleted = 0;
+      let trashed = 0;
       if (choice === "library") await workspaceRef.current.deleteImageAssets(assetIds);
       if (choice === "trash") {
         const result = await workspaceRef.current.deleteImageAssetsFromDisk(assetIds, own.map((photo) => photo.path).filter(Boolean));
         failed = result?.failed?.length || 0;
-        // Photos on a drive that isn't connected stayed (the delete said so,
-        // #518): so does the folder that holds them.
-        if (result?.offline?.length) return false;
+        permanentFailed = result?.permanentFailed || 0;
+        permanentlyDeleted = result?.permanentlyDeleted || 0;
+        trashed = result?.trashed || 0;
+        // Photos on an offline drive or a cancelled permanent-delete stayed:
+        // keep the folder that holds them too.
+        if (result?.offline?.length || result?.cancelled) {
+          if (failed) pushToast({ title: t(permanentFailed ? "diskDeletePermanentFailed" : "diskDeleteFailed", { count: failed }), tone: "error", ttl: 5000 });
+          return false;
+        }
       }
       for (const id of rootIds) await workspaceRef.current.deleteCollection(id);
-      if (failed) pushToast({ title: t("diskDeleteFailed", { count: failed }), tone: "error", ttl: 5000 });
+      if (failed) pushToast({ title: t(permanentFailed ? "diskDeletePermanentFailed" : "diskDeleteFailed", { count: failed }), tone: "error", ttl: 5000 });
       else if (choice === "library") pushToast({ title: tNav("folders.deletedFromLibrary", { count: assetIds.length }), ttl: 4000 });
-      else if (choice === "trash") pushToast({ title: tNav("folders.deletedToTrash", { count: assetIds.length }), ttl: 4000 });
+      else if (choice === "trash") pushToast({ title: tNav(permanentlyDeleted && !trashed ? "folders.deletedPermanently" : "folders.deletedToTrash", { count: assetIds.length }), ttl: 4000 });
       return true;
     } catch (error) {
       pushToast({ title: tNav("folders.deleteFailed"), message: String(error?.message || error), tone: "error", ttl: 7000 });
@@ -1240,10 +1249,10 @@ export default function App() {
       const paths = rejected.map((row) => row.image_path).filter(Boolean);
       const result = await workspaceRef.current.deleteImageAssetsFromDisk(ids, paths);
       if (result?.failed?.length) {
-        pushToast({ title: t("diskDeleteFailed", { count: result.failed.length }), tone: "error", ttl: 5000 });
-      } else if (!result?.offline?.length) {
+        pushToast({ title: t(result.permanentFailed ? "diskDeletePermanentFailed" : "diskDeleteFailed", { count: result.failed.length }), tone: "error", ttl: 5000 });
+      } else if (!result?.offline?.length && !result?.cancelled) {
         // (Photos whose drive isn't connected stayed; the delete said so.)
-        pushToast({ title: t("rejected.trashed", { count: ids.length }), ttl: 4000 });
+        pushToast({ title: t(result?.permanentlyDeleted && !result?.trashed ? "rejected.deletedPermanently" : "rejected.trashed", { count: ids.length }), ttl: 4000 });
       }
     }
   }
