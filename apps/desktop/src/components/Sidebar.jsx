@@ -513,10 +513,11 @@ export default function Sidebar({
         {/* Three sections: smart collections (saved filters), collections (a
             tree the user arranges) and folders on disk, top to bottom unless
             the user dragged them into another order by their headings. Each
-            is as tall as its rows, up to a share of the sidebar, and scrolls
-            inside past that; when together they don't fit, each gives way in
-            proportion and scrolls inside, but keeps its first rows in view
-            (sidebarSectionFloors.js). The sidebar itself never scrolls. */}
+            is as tall as its rows when everything fits; when together they
+            don't fit, short sections keep all their rows, a lone long section
+            expands to the foot of the sidebar, and competing long sections
+            share the remaining space evenly while keeping their first rows in
+            view (sidebarSectionFloors.js). The sidebar itself never scrolls. */}
         {arrangeSections({
         smartCollections: !hidden.has("smartCollections") && <SmartCollections
           headingProps={{ ...hideMenu("smartCollections", t("sidebar.smartCollections")), ...reorder.handle("sections", "smartCollections") }}
@@ -524,7 +525,6 @@ export default function Sidebar({
           collections={collections}
           activeId={featureViewMode || peopleMode || discoverMode || foldersMode || tagsMode || statsMode ? null : activeSmartCollectionId}
           view={folderView}
-          grow={!foldersOpen}
           onOpen={onOpenSmartCollection}
           onEditRules={onEditSmartCollection}
           onRename={onRenameCollection}
@@ -538,7 +538,7 @@ export default function Sidebar({
         <div
           {...reorder.item("sections", "collections")}
           className={[
-            foldersOpen ? "flex max-h-[45%] min-h-0 shrink flex-col" : "shrink-0",
+            foldersOpen ? "flex min-h-0 shrink flex-col" : "shrink-0",
             // The highlight shows where a Finder drop lands: the whole section.
             // Drawn on top, so a selected row's fill doesn't cover its sides;
             // it reaches into the gap above as far as the heading's own gap

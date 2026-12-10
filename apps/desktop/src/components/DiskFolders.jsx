@@ -51,7 +51,7 @@ export default function DiskFolders({ folders, watchedDirs, activePath, onOpen, 
   return (
     <div
       className={[
-        !open ? "shrink-0" : "flex max-h-[45%] min-h-0 shrink flex-col",
+        !open ? "shrink-0" : "flex min-h-0 shrink flex-col",
         dropActive ? "relative after:pointer-events-none after:absolute after:inset-x-0 after:-top-1.5 after:bottom-0 after:z-10 after:rounded-md after:ring-1 after:ring-inset after:ring-accent/45" : "",
       ].join(" ")}
       data-disk-folders="true"

@@ -443,8 +443,9 @@ test("demoting a photo below a view's rating condition takes it out of the grid 
   await rate(second, "5");
 });
 
-// The sidebar's two sections share its height. Open, the smart collections
-// take at most two fifths of it and scroll inside; the folders keep the rest.
+// The sidebar's sections share its height dynamically (sidebarSectionFloors.js).
+// With many smart collections and short sections below, smart collections expand
+// into what the others leave and scroll inside while keeping every section in view.
 test("with many smart collections their section keeps to its share and the collections follow right under it", async () => {
   const tool = (name, args) => mcpCall(mcpPort, "tools/call", { name, arguments: args })
     .then((result) => JSON.parse(result.content[0].text));
@@ -454,31 +455,33 @@ test("with many smart collections their section keeps to its share and the colle
   }
   await expect(smartRow("Bulk 23")).toBeAttached();
   const section = window.locator("[data-smart-collections]");
-  const nav = await window.locator("aside nav").boundingBox();
+  const nav = window.locator("aside nav");
+  const diskFolders = window.locator("[data-disk-folders]");
   const sectionBox = await section.boundingBox();
-  expect(sectionBox.height).toBeLessThanOrEqual(nav.height * 0.4 + 1);
   // The rows overflow the section and scroll inside it.
   const list = section.locator("[data-smart-collections-list]");
   expect(await list.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
-  // The collections below still show their rows, right under it: each
-  // section is as tall as its rows, no taller (the collections used to
-  // stretch to the foot of the sidebar).
+  // The collections below still show their rows, right under it, and the
+  // sections fill down to the foot of the sidebar without overflowing it.
   const snapshot = window.locator("[data-collection-id]").filter({ hasText: "Five stars (snapshot)" });
   await expect(snapshot).toBeVisible();
   const collections = window.locator("[data-sidebar-folders]");
   expect((await collections.boundingBox()).y - (sectionBox.y + sectionBox.height)).toBeLessThanOrEqual(24);
-  // A short window (the CI runner's screen): the smart collections keep to
-  // their share and scroll inside it; the sidebar scrolls to the rest.
+  const fitsNav = async () => {
+    const [navBox, lastBox] = await Promise.all([nav.boundingBox(), diskFolders.boundingBox()]);
+    return Math.abs((navBox.y + navBox.height) - (lastBox.y + lastBox.height));
+  };
+  await expect.poll(fitsNav).toBeLessThanOrEqual(2);
+  // A short window (the CI runner's screen): the smart collections shrink to
+  // fit the shorter sidebar, scroll inside, and keep the collections in view.
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1000, 560));
-  // (The CI runner's screen may already be this short: the sidebar's height
-  // then doesn't change, and the share is measured against what it is.)
-  const shortNav = window.locator("aside nav");
-  await expect.poll(async () => (await section.boundingBox()).height <= (await shortNav.boundingBox()).height * 0.4 + 1).toBe(true);
+  const shortWinHeight = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getContentSize()[1]);
+  await expect.poll(async () => (await nav.boundingBox()).height).toBeLessThan(shortWinHeight);
+  await expect.poll(fitsNav).toBeLessThanOrEqual(2);
   expect(await list.evaluate((el) => el.clientHeight > 0 && el.scrollHeight > el.clientHeight)).toBe(true);
-  await snapshot.scrollIntoViewIfNeeded();
   await expect(snapshot).toBeInViewport();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1000, 760));
-  await expect.poll(async () => (await section.boundingBox()).height).toBeLessThanOrEqual(nav.height * 0.4 + 1);
+  await expect.poll(fitsNav).toBeLessThanOrEqual(2);
   for (const id of made) await tool("manage_collections", { action: "delete", collection_id: id });
   await expect(smartRow("Bulk 00")).toHaveCount(0);
 });
