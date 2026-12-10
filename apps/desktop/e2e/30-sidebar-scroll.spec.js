@@ -1,5 +1,9 @@
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp } = require("./helpers/app");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { launchApp, closeApp, importThroughToolbar } = require("./helpers/app");
+const { writeUniqueJpeg } = require("./helpers/images");
 
 test("folders scroll independently inside the rounded sidebar", async () => {
   const ctx = await launchApp({ testName: "sidebar-scroll" });
@@ -150,12 +154,16 @@ test("a folded section gives back its room at once", async () => {
     await page.reload();
     await expect(page.locator("[data-smart-collection]")).toHaveCount(12);
     const nav = page.locator("aside.border-r nav");
-    // Each section's room under its heading, and the floor it was given.
+    // Each section's room under its heading, and the floor/cap it was given.
     const boxes = () => nav.evaluate((el) => Object.fromEntries(
       [["smart", "[data-smart-collections]"], ["collections", "[data-sidebar-folders]"], ["folders", "[data-disk-folders]"]].map(([name, sel]) => {
         const root = el.querySelector(`:scope > ${sel}`);
         const heading = root.firstElementChild.getBoundingClientRect();
-        return [name, { extra: Math.round(root.getBoundingClientRect().bottom - heading.bottom), floor: root.style.minHeight }];
+        return [name, {
+          extra: Math.round(root.getBoundingClientRect().bottom - heading.bottom),
+          floor: root.style.minHeight,
+          cap: root.style.maxHeight,
+        }];
       }),
     ));
     // Open, the smart section holds rows under its heading.
@@ -164,9 +172,9 @@ test("a folded section gives back its room at once", async () => {
     for (const [toggle, name] of [["smart", "smart"], ["diskFolders", "folders"]]) {
       await page.locator(`[data-sidebar-section-toggle='${toggle}']`).click();
       await expect(page.locator(`[data-sidebar-section-toggle='${toggle}']`)).toHaveAttribute("aria-expanded", "false");
-      // Folded: nothing under the heading and no floor left on it, with
+      // Folded: nothing under the heading and no floor/cap left on it, with
       // nothing else in the sidebar changing to put it right.
-      expect((await boxes())[name], `${name} folded`).toEqual({ extra: 0, floor: "" });
+      expect((await boxes())[name], `${name} folded`).toEqual({ extra: 0, floor: "", cap: "" });
     }
     // The collections heading sits right under the folded smart section.
     const gap = await nav.evaluate((el) => {
@@ -181,5 +189,96 @@ test("a folded section gives back its room at once", async () => {
     await expect.poll(async () => (await boxes()).smart.extra).toBeGreaterThan(20);
   } finally {
     await closeApp(ctx.app, ctx.userDataDir);
+  }
+});
+
+// Without static 40%/45% caps, a lone overflowing section (such as an expanded
+// Folders tree on a tall window or with other sections folded/short) expands
+// all the way to the foot of the sidebar instead of leaving dead space below
+// it. When two long sections compete, they share the remaining space evenly.
+test("a lone long section expands to the foot of the sidebar, and competing long sections share evenly", async () => {
+  test.setTimeout(150_000);
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-sidebar-expand-")));
+  const photosDir = path.join(root, "Photos");
+  for (let i = 0; i < 22; i += 1) {
+    const dir = path.join(photosDir, `${2005 + i} Export`);
+    fs.mkdirSync(dir, { recursive: true });
+    await writeUniqueJpeg(path.join(dir, `p_${i}.jpg`), { width: 16, height: 16 });
+  }
+  // An empty catalog so the disk folder tree holds only Photos/ and never
+  // collapses under a shared ancestor with the checkout's seeded fixtures.
+  const ctx = await launchApp({ testName: "sidebar-expand", catalogFixture: "empty" });
+  const page = ctx.window;
+  try {
+    await expect(page.getByTestId("sidebar-folder-scroll")).toBeVisible();
+    await importThroughToolbar(ctx.app, page, [photosDir]);
+    await expect.poll(
+      () => page.evaluate(() => window.mediaWorkspace.getImportStatus().then((s) => !!s?.running)),
+      { timeout: 90_000, intervals: [250] },
+    ).toBe(false);
+    // Hide the extra entries above so the sections share most of <nav>'s
+    // height even on CI's 684pt screen — well above the old 45% cap.
+    const ABOVE = ["recent", "rated", "lookalikes", "discover", "stickers", "people", "tags", "stats"];
+    await page.evaluate((list) => localStorage.setItem("afterframe.pref.sidebar.hidden", JSON.stringify(list)), ABOVE);
+    await ctx.app.evaluate(({ BrowserWindow }, height) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      win.setMinimumSize(900, 600);
+      win.setSize(1080, height);
+    }, process.platform === "win32" ? 716 : 680);
+    await page.reload();
+
+    const css = (value) => value.replace(/[\\"]/g, "\\$&");
+    const nav = page.locator("aside.border-r nav");
+    const foldersSection = page.locator("[data-disk-folders]");
+    const collectionsSection = page.locator("[data-sidebar-folders]");
+
+    // Expand Photos in Folders: 22 subfolders overflow, while Smart Collections
+    // and Collections are empty/short, so Folders expands past 45% all the way
+    // to the foot of <nav>.
+    const photosToggle = page.locator(`[data-disk-folder-toggle="${css(photosDir)}"]`);
+    await expect(photosToggle).toBeAttached({ timeout: 15_000 });
+    await photosToggle.dispatchEvent("click");
+    await expect(page.locator(`[data-disk-folder="${css(path.join(photosDir, "2026 Export"))}"]`)).toBeAttached();
+
+    await expect.poll(async () => {
+      const [navBox, foldersBox] = await Promise.all([nav.boundingBox(), foldersSection.boundingBox()]);
+      return foldersBox.height > navBox.height * 0.55
+        && Math.abs((navBox.y + navBox.height) - (foldersBox.y + foldersBox.height)) <= 2;
+    }).toBe(true);
+    const singleNavBox = await nav.boundingBox();
+    const singleFoldersBox = await foldersSection.boundingBox();
+    expect(await page.locator("[data-disk-folders-list]").evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+
+    // Folding Smart Collections and Collections gives Folders even more room,
+    // still anchored cleanly at the foot of <nav>.
+    await page.locator("[data-sidebar-section-toggle='smart']").click();
+    await page.locator("[data-sidebar-section-toggle='folders']").click();
+    await expect.poll(async () => (await foldersSection.boundingBox()).height).toBeGreaterThan(singleFoldersBox.height + 30);
+    const aloneFoldersBox = await foldersSection.boundingBox();
+    expect(Math.abs((singleNavBox.y + singleNavBox.height) - (aloneFoldersBox.y + aloneFoldersBox.height))).toBeLessThanOrEqual(2);
+
+    // Now unfold Collections and populate 40 collections (far more rows than
+    // Folders' 23): both overflowing sections share the remaining space evenly
+    // instead of the longer one crushing the shorter one down to its floor.
+    await page.locator("[data-sidebar-section-toggle='folders']").click();
+    await page.evaluate(async () => {
+      for (let i = 0; i < 40; i += 1) {
+        await window.mediaWorkspace.createCollection(`Share ${String(i).padStart(2, "0")}`, "manual");
+      }
+    });
+    await page.reload();
+    await expect(page.getByTestId("sidebar-folder-scroll").getByRole("button", { name: /Share 39/ })).toBeAttached();
+    await expect(photosToggle).toBeAttached({ timeout: 15_000 });
+    await photosToggle.dispatchEvent("click");
+    await expect(page.locator(`[data-disk-folder="${css(path.join(photosDir, "2026 Export"))}"]`)).toBeAttached();
+    await expect.poll(async () => {
+      const [cBox, fBox] = await Promise.all([collectionsSection.boundingBox(), foldersSection.boundingBox()]);
+      return Math.abs(cBox.height - fBox.height);
+    }).toBeLessThanOrEqual(4);
+    const finalFoldersBox = await foldersSection.boundingBox();
+    expect(Math.abs((singleNavBox.y + singleNavBox.height) - (finalFoldersBox.y + finalFoldersBox.height))).toBeLessThanOrEqual(2);
+  } finally {
+    await closeApp(ctx.app, ctx.userDataDir);
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
