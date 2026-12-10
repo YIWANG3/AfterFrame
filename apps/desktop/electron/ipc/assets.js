@@ -222,11 +222,14 @@ function register({ ipcMain, shell, dialog, BrowserWindow, platform, nativeBin, 
 
   // Delete from disk: the originals to the OS trash (recoverable), then the
   // photos out of the catalog; never a photo whose drive isn't connected, nor
-  // one whose file the Trash refused (../deleteFromDisk.js).
+  // one whose file the Trash refused (../deleteFromDisk.js). With `permanent:
+  // true` (only after the renderer's second confirmation when a volume lacks
+  // Trash support, e.g. SMB/NAS), unlinks the originals directly.
   ipcMain.handle("workspace:delete-image-assets-from-disk", async (_event, payload) => deleteFromDisk({
     commands,
     assetIds: payload?.assetIds,
     paths: payload?.paths,
+    permanent: Boolean(payload?.permanent),
     trashItem: (file) => shell.trashItem(file),
   }));
 }

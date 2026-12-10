@@ -15,6 +15,7 @@
 //   selectedAssetIdRef, setSelectedAssetId, setBrowserOffset   the deletes
 
 import api from "../api";
+import { confirm } from "../components/confirm";
 import { invalidateTags } from "../components/annotation/tagStore";
 import { scopeSelectsByFlag, scopeSelectsByRating, scopeSelectsByTag } from "./workspaceLogic";
 import {
@@ -177,24 +178,66 @@ export default function useAssetMutations(bridgeRef) {
   // trashes the files first, so no tombstone is written (a trashed file can't
   // reappear in a watched dir). Paths are resolved by the caller (it has them).
   // A photo whose drive isn't connected is left alone, file and record, and
-  // so is one whose file the Trash refused (electron/deleteFromDisk.js): the
-  // loaded views keep those, and the first are named here (#518).
+  // so is one whose file the Trash refused (electron/deleteFromDisk.js): when
+  // the volume doesn't support Trash (e.g. an SMB/NAS share), offer an
+  // explicit second confirmation to permanently delete those originals.
   async function deleteImageAssetsFromDisk(assetIds, paths) {
     const targetIds = uniqueIds(assetIds);
     if (!targetIds.length) return null;
-    const result = await api.deleteImageAssetsFromDisk(targetIds, paths || []);
-    const offline = result?.offline || [];
-    forgetDeleted(deletedFromDisk(result, targetIds));
-    if (offline.length) {
+    const notifyOffline = (offlineIds) => {
+      if (!offlineIds?.length) return;
       const { t, pushToast } = bridgeRef.current;
       pushToast?.({
-        title: t("diskDeleteOffline", { count: offline.length }),
+        title: t("diskDeleteOffline", { count: offlineIds.length }),
         message: t("diskDeleteOfflineMsg"),
         tone: "error",
         ttl: 7000,
       });
+    };
+
+    const first = await api.deleteImageAssetsFromDisk(targetIds, paths || []);
+    forgetDeleted(deletedFromDisk(first, targetIds));
+    notifyOffline(first?.offline);
+
+    const unsupportedIds = uniqueIds(first?.trashUnsupported);
+    if (!unsupportedIds.length) return first;
+
+    const unsupportedPaths = first?.trashUnsupportedPaths || [];
+    const unsupportedPathSet = new Set(unsupportedPaths);
+    const otherFailed = (first?.failed || []).filter((entry) => !unsupportedPathSet.has(entry?.path));
+    const { t } = bridgeRef.current;
+    const approved = await confirm({
+      title: t("diskDeletePermanentTitle"),
+      message: t("diskDeletePermanentMsg", { count: unsupportedIds.length }),
+      detail: t("diskDeletePermanentDetail"),
+      confirmLabel: t("diskDeletePermanentConfirm"),
+      cancelLabel: t("cancel"),
+      danger: true,
+    });
+    if (!approved) {
+      return {
+        ...first,
+        failed: otherFailed,
+        permanentFailed: 0,
+        cancelled: true,
+      };
     }
-    return result;
+
+    const second = await api.deleteImageAssetsFromDisk(unsupportedIds, unsupportedPaths, { permanent: true });
+    forgetDeleted(deletedFromDisk(second, unsupportedIds));
+    notifyOffline(second?.offline);
+    const secondFailed = second?.failed || [];
+    return {
+      deleted: [...(first?.deleted || []), ...(second?.deleted || [])],
+      trashed: Number(first?.trashed || 0),
+      permanentlyDeleted: Number(second?.permanentlyDeleted || 0),
+      failed: [...otherFailed, ...secondFailed],
+      permanentFailed: secondFailed.length,
+      offline: [...(first?.offline || []), ...(second?.offline || [])],
+      trashUnsupported: [],
+      trashUnsupportedPaths: [],
+      cancelled: false,
+    };
   }
 
   return {

@@ -237,9 +237,9 @@ export default function useDiskFolders({ workspaceRef, pushToast, refreshKey, bu
         pushToast?.({ title: t("diskFolders.removed", { count: ids.length }), ttl: 4000 });
       } else {
         const result = await workspaceRef.current.deleteImageAssetsFromDisk(ids, photos.map((photo) => photo.image_path).filter(Boolean));
-        if (result?.failed?.length) pushToast?.({ title: tApp("diskDeleteFailed", { count: result.failed.length }), tone: "error", ttl: 5000 });
+        if (result?.failed?.length) pushToast?.({ title: tApp(result.permanentFailed ? "diskDeletePermanentFailed" : "diskDeleteFailed", { count: result.failed.length }), tone: "error", ttl: 5000 });
         // (Photos whose drive isn't connected stayed; the delete said so, #518.)
-        else if (!result?.offline?.length) pushToast?.({ title: t("diskFolders.trashed", { count: ids.length }), ttl: 4000 });
+        else if (!result?.offline?.length && !result?.cancelled) pushToast?.({ title: t(result?.permanentlyDeleted && !result?.trashed ? "diskFolders.deletedPermanently" : "diskFolders.trashed", { count: ids.length }), ttl: 4000 });
       }
       // The folder on screen is gone from the tree: back to the library.
       if (chosen.some((folder) => isWithin(workspaceRef.current.activeFolderPath, folder.path))) workspaceRef.current.clearCollection();

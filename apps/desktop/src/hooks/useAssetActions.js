@@ -52,7 +52,7 @@ export default function useAssetActions({ workspaceRef, itemById, pushToast }) {
     const result = await workspaceRef.current.deleteImageAssetsFromDisk(list, paths);
     if (result?.failed?.length) {
       pushToast?.({
-        title: t("diskDeleteFailed", { count: result.failed.length }),
+        title: t(result.permanentFailed ? "diskDeletePermanentFailed" : "diskDeleteFailed", { count: result.failed.length }),
         tone: "error",
         ttl: 5000,
       });
