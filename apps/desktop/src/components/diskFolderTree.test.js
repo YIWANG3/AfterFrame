@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ancestorsOf, canHideLevel, folderName, hasChildren, isSynced, isWithin, syncedBy, visibleRows, withHiddenLevels } from "./diskFolderTree";
+import { ancestorsOf, canHideLevel, folderName, hasChildren, isSynced, isWithin, showsAutoSync, syncedBy, visibleRows, withHiddenLevels } from "./diskFolderTree";
 
 const folder = (path, parent, volume = "") => ({ path, name: folderName(path), parent, volume, direct: 1, total: 1, exists: true });
 
@@ -35,6 +35,22 @@ describe("disk folders", () => {
     expect(syncedBy("/Users/me/2024/Tokyo/Day 2", ["/Users/me", "/Users/me/2024"])).toBe("/Users/me/2024");
     expect(syncedBy("/Users/me/2024 copy", ["/Users/me/2024"])).toBeNull();
     expect(syncedBy("/x", undefined)).toBeNull();
+  });
+
+  it("shows the synced folder icon only on watched roots (or top visible rows when the watched folder sits above the tree)", () => {
+    const watched = ["/Users/me/2024"];
+    // Watched root shows it; children under it keep a plain folder icon.
+    expect(showsAutoSync(TREE[0], watched)).toBe(true);
+    expect(showsAutoSync(TREE[1], watched)).toBe(false);
+    expect(showsAutoSync(TREE[3], watched)).toBe(false);
+    // When the watched folder sits above the visible tree (folded away or hidden as a level), the top visible row shows it.
+    expect(showsAutoSync(TREE[0], ["/Users/me"])).toBe(true);
+    expect(showsAutoSync(TREE[1], ["/Users/me"])).toBe(false);
+    // A child explicitly watched on its own also shows it.
+    expect(showsAutoSync(TREE[2], ["/Users/me/2024", "/Users/me/2024/Tokyo"])).toBe(true);
+    // Unwatched folders never show it.
+    expect(showsAutoSync(TREE[0], [])).toBe(false);
+    expect(showsAutoSync(null, watched)).toBe(false);
   });
 
   it("knows a folder's ancestors and whether it has children", () => {

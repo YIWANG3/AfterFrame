@@ -30,6 +30,18 @@ export function syncedBy(path, watchedDirs = []) {
   return covering.sort((a, b) => String(b).length - String(a).length)[0] || null;
 }
 
+// In the sidebar tree, the watched root (or the highest visible folder when
+// the watched folder sits above the tree, e.g. folded away or hidden as a
+// level) carries the synced-folder icon; folders under an already-synced
+// parent keep a plain folder icon so expanding a watched root does not repeat
+// the mark on every child row.
+export function showsAutoSync(folder, watchedDirs = []) {
+  if (!folder) return false;
+  const by = syncedBy(folder.path, watchedDirs);
+  if (!by) return false;
+  return isWithin(by, folder.path) || !isSynced(folder.parent, watchedDirs);
+}
+
 // The folders the given one holds directly.
 export function childrenOf(folders, path) {
   return (folders || []).filter((folder) => folder.parent === path);
