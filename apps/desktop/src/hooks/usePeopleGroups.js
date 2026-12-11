@@ -138,6 +138,19 @@ export default function usePeopleGroups({ pushToast, enabled, catalogKey, settin
     if (target?.group_id) patch(target.group_id, { face_count: target.face_count, name: target.name, state: target.state });
   }, t("people.mergeFailed")), [patch, remove, run, t]);
 
+  const mergeMany = useCallback((sourceGroupIds, targetGroupId, toastTitle) => run(async () => {
+    const ids = [...new Set(sourceGroupIds)].filter((id) => id && id !== targetGroupId);
+    if (!ids.length) return null;
+    let target = null;
+    for (const sourceGroupId of ids) {
+      target = await api.mergePeopleGroups({ sourceGroupId, targetGroupId });
+      remove(sourceGroupId);
+      if (target?.group_id) patch(target.group_id, { face_count: target.face_count, name: target.name, state: target.state });
+    }
+    if (toastTitle) pushToast?.({ title: toastTitle, ttl: 3500 });
+    return target;
+  }, t("people.mergeFailed")), [patch, pushToast, remove, run, t]);
+
   // "Delete" is intentionally a persistent ignore, not a destructive erase.
   // The sidecar keeps the group's memberships as a user decision, so future
   // clustering passes skip these faces instead of recreating the same group.
@@ -203,6 +216,7 @@ export default function usePeopleGroups({ pushToast, enabled, catalogKey, settin
     select: setSelectedId,
     rename,
     merge,
+    mergeMany,
     deleteGroup,
     deleteGroups,
     scan,
