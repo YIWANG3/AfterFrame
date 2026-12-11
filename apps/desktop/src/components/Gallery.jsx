@@ -61,6 +61,7 @@ export default function Gallery({
   importRunning = false,
   onEdit,
   onOpenWith,
+  onManageEditors,
   editors,
   onCompare,
   onCollage,
@@ -616,7 +617,8 @@ export default function Gallery({
           onReveal={() => onReveal?.(contextMenu.assetIds || [contextMenu.item.asset_id])}
           onShowInAllAssets={onShowInAllAssets}
           onFindSimilar={onFindSimilar}
-          editors={editors}
+          editors={editors?.filter((ed) => !ed.hidden)}
+          onManageEditors={onManageEditors}
           onOpenWith={(appPath) => onOpenWith?.(contextMenu.assetIds || [contextMenu.item.asset_id], appPath)}
           onEdit={onEdit}
           onCompare={onCompare}

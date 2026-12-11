@@ -239,8 +239,12 @@
   },
   "integrations": {
     "editorsTitle": "外部编辑器",
-    "editorsSubtitle": "自动探测到的图片编辑器,可在画廊右键 →「打开方式」中使用。",
-    "noEditors": "未探测到支持的编辑器。",
+    "editorsSubtitle": "选择右键「打开方式」里显示的应用。移除应用只会将它从菜单中隐藏，不会卸载。",
+    "noEditors": "还没有可用的应用。",
+    "addEditor": "添加应用…",
+    "removeEditor": "从菜单移除 {{name}}",
+    "restoreEditor": "恢复 {{name}}",
+    "editorsError": "无法更新列表，请检查应用是否可用后重试。",
     "mcpTitle": "AI 智能体 (MCP)",
     "mcpSubtitle": "AfterFrame 在本机运行一个 MCP 服务,让 Claude Code 等智能体可以搜索、整理和编辑这个图库。只接受来自本机的连接。",
     "mcpStatus": {

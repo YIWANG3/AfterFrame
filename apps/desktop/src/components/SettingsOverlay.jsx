@@ -56,6 +56,8 @@ const rememberedTab = () => readPref(TAB_PREF, "general", oneOf(TABS.map((entry)
 export default function SettingsOverlay({
   open,
   initialTab = null,
+  editors,
+  onEditorsChange,
   onClose,
   theme,
   setTheme,
@@ -143,7 +145,7 @@ export default function SettingsOverlay({
                 {tab === "library" && (
                   <LibrarySettings info={info} summary={summary} onSwitchCatalog={onSwitchCatalog} onClose={onClose} />
                 )}
-                {tab === "integrations" && <IntegrationsSettings />}
+                {tab === "integrations" && <IntegrationsSettings editors={editors} onEditorsChange={onEditorsChange} />}
                 {tab === "about" && <AboutSettings />}
               </>
             );
