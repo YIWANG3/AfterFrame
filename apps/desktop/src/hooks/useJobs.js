@@ -72,10 +72,14 @@ export default function useJobs(bridgeRef) {
     } else if (meta.jobType === "visual") {
       if (!cancelled) bridge.visualReady?.();
     } else if (meta.jobType === "verify") {
-      // Missing badges and the Missing view follow what it found: a full
-      // refresh, as the toolbar's, so the cards in view ask about their
-      // originals again too (a drive that isn't connected, say).
-      if (!cancelled) await bridge.refreshAll();
+      // Missing badges and the Missing view follow what it found. The cards
+      // in view ask about their originals again too, as after the toolbar's
+      // Refresh (a drive that isn't connected, say), but the place is kept:
+      // the job runs while the user browses on, and a full refresh put the
+      // grid back at its top with the first photo selected. In a view of
+      // missing originals that kept place is browsed again from the flags
+      // Verify just wrote, without checking the disk once more.
+      if (!cancelled) await bridge.refreshAll({ preserveView: true, recheckSources: true });
     } else if (meta.jobType === "orientation") {
       // The shapes reach the grid: the orientation filter and the layouts.
       if (!cancelled) await bridge.refreshAll({ preserveView: true });

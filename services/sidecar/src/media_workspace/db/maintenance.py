@@ -20,6 +20,7 @@ def verify_assets(
     scope: str = "all",
     under: str | None = None,
     paths: list[str] | None = None,
+    asset_ids: list[str] | None = None,
     catalog_root: Path | None = None,
     commit: bool = True,
     patient: bool = False,
@@ -45,6 +46,8 @@ def verify_assets(
     scope: 'all' | 'image' | 'raw'. `under`: only the files in that folder on
     disk and below (a folder's Sync, db/folders.py). `paths`: only the assets
     whose original is one of these (a synced folder's watcher saw them go).
+    `asset_ids`: only these assets (the Missing view's Remove, which checks
+    the photos it is about to remove first, patiently).
 
     A missing record whose file was copied elsewhere and imported first (a
     move between disks) takes its copy's place (fold_copies): it is then
@@ -64,19 +67,32 @@ def verify_assets(
         clause, clause_params = folder_clause(under)
         conditions.append(clause.replace("assets.", ""))
         params.extend(clause_params)
+    metrics = {"checked": 0, "present": 0, "missing": 0, "offline": 0, "unchecked": 0, "newly_missing": 0, "recovered": 0, "folded": 0}
     if paths is not None:
         if not paths:
-            return {"checked": 0, "present": 0, "missing": 0, "offline": 0, "unchecked": 0, "newly_missing": 0, "recovered": 0, "folded": 0}
+            return metrics
         conditions.append(f"canonical_path IN ({','.join('?' * len(paths))})")
         params.extend(paths)
-    where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+    where = " AND ".join(conditions)
 
-    rows = connection.execute(
-        f"SELECT asset_id, canonical_path, exists_on_disk FROM assets {where}",
-        params,
-    ).fetchall()
+    if asset_ids is None:
+        rows = connection.execute(
+            f"SELECT asset_id, canonical_path, exists_on_disk FROM assets {'WHERE ' + where if where else ''}",
+            params,
+        ).fetchall()
+    else:
+        # A whole lost drive's worth of ids: a few hundred to a statement,
+        # below SQLite's limit on bound values.
+        ids = list(dict.fromkeys(str(asset_id) for asset_id in asset_ids if asset_id))
+        rows = []
+        for start in range(0, len(ids), 500):
+            chunk = ids[start:start + 500]
+            clause = f"asset_id IN ({','.join('?' * len(chunk))})"
+            rows.extend(connection.execute(
+                f"SELECT asset_id, canonical_path, exists_on_disk FROM assets WHERE {clause}{' AND ' + where if where else ''}",
+                [*chunk, *params],
+            ).fetchall())
 
-    metrics = {"checked": 0, "present": 0, "missing": 0, "offline": 0, "unchecked": 0, "newly_missing": 0, "recovered": 0, "folded": 0}
     missing: list[str] = []
     was_missing: set[str] = set()
     files = [str(row["canonical_path"]) for row in rows if row["canonical_path"]]

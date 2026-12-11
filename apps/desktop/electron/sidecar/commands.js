@@ -236,10 +236,15 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
     // ── Missing-original handling ────────────────────────────────────────
     // `under`: only the files in that folder on disk and below (a folder's
     // Sync). `paths`: only the assets whose original is one of these files.
-    verifyAssets({ scope = "all", under = null, paths = null } = {}) {
+    // `assetIds`: only these photos; `patient`: wait for a slow share rather
+    // than leave a file that didn't answer as it was (the Missing view's
+    // Remove, which checks what it is about to remove).
+    verifyAssets({ scope = "all", under = null, paths = null, assetIds = null, patient = false } = {}) {
       const argv = ["verify-assets", "--scope", String(scope)];
       if (under) argv.push("--under", String(under));
       for (const file of paths || []) argv.push("--path", String(file));
+      for (const id of assetIds || []) argv.push("--asset-id", String(id));
+      if (patient) argv.push("--patient");
       return callJson(argv);
     },
 
