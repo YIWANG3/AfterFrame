@@ -122,6 +122,7 @@ contextBridge.exposeInMainWorld("mediaWorkspace", {
     assetIds,
     paths,
     permanent: Boolean(options?.permanent),
+    files: options?.files || null,
   }),
   onMenuAction: (callback) => {
     const listener = (_event, action) => callback(action);
