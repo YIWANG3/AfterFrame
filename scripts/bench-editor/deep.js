@@ -1,5 +1,6 @@
 // Targeted measurements for the review's findings. SECTIONS=a,b,... node deep.js
-//  cost   : main-thread time per input event (CDP Performance metrics), 1x and 4x CPU throttle
+//  cost   : main-thread time per input event (CDP Performance metrics), 1x and 4x CPU throttle;
+//           STEM (p45), REPS (1)
 //  save   : save phases and peak memory, native vs canvas path, 45 MP (FORMAT=webp|png, default jpg)
 //  angle  : native save of a straightened photo vs the canvas path (correctness)
 //  heic   : first HEIC view stalls main?; HEIC split export
@@ -7,7 +8,8 @@
 //  close  : memory held after closing the editor
 //  drags  : main-thread time per event of the frame's and the layers' pointer drags (R4's I1,
 //           I4 to I6, ST), with the stage's draws and the readbacks; STEM (p45), REPS (1)
-//  thumbs : the Frame tool's template thumbnails with the depth on and a text behind (V6)
+//  thumbs : the Frame tool's template thumbnails with the depth on and a text behind (V6);
+//           a rep after the first is of thumbnails made already: one rep a launch
 // Not in the default SECTIONS: drags, thumbs.
 const fs = require("node:fs");
 const os = require("node:os");
@@ -128,8 +130,10 @@ async function main() {
     }
 
     if (SECTIONS.includes("cost")) {
-      await openRow(window, row("p45"));
-      for (const rate of [1, 4]) {
+      await openRow(window, row(STEM));
+      // Each rate's numbers REPS times, then their median (of the keys that are numbers).
+      const costRuns = { 1: [], 4: [] };
+      for (let rep = 0; rep < REPS; rep++) for (const rate of [1, 4]) {
         await cdp.send("Emulation.setCPUThrottlingRate", { rate });
         await window.evaluate(() => window.__afterframeTest.setTool("crop"));
         await pause(600);
@@ -180,7 +184,15 @@ async function main() {
         out.frameWheelZoomOut = await cost(cdp, window, async () => { for (let i = 0; i < 60; i++) { await window.mouse.wheel(0, 40); await pause(8); } }, 60);
         await window.evaluate(() => window.__afterframeTest.clearFramePreset());
         await pause(600);
-        for (const [k, v] of Object.entries(out)) console.log(`cost x${rate}`, k, fmt(v));
+        for (const [k, v] of Object.entries(out)) console.log(`cost x${rate}`, REPS > 1 ? `rep ${rep + 1}/${REPS}` : "", k, fmt(v));
+        costRuns[rate].push(out);
+      }
+      if (REPS > 1) {
+        for (const rate of [1, 4]) {
+          for (const k of Object.keys(costRuns[rate][0])) {
+            if (costRuns[rate].every((o) => o[k] && typeof o[k] === "object" && !Array.isArray(o[k]))) console.log(`cost x${rate}`, "median", k, fmt(medianOf(costRuns[rate].map((o) => o[k]))));
+          }
+        }
       }
       await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
       await closeEd(window);
@@ -321,13 +333,19 @@ async function segment(label, { cdp, window }, fn, events) {
   return runs;
 }
 
+// The renderer's and the GPU process's memory now (workingSetSize, MB).
+async function memory(app) {
+  const m = await metrics(app);
+  return { tabMB: m.filter((x) => x.type === "Tab").map((x) => x.mb), gpuMB: m.filter((x) => x.type === "GPU").map((x) => x.mb) };
+}
+
 // A range input dragged back and forth over half its width, from a fifth of the way in.
 async function sliderDrag(window, testId) {
   const sb = await window.getByTestId(testId).boundingBox();
   await wiggle(window, { x: sb.x + sb.width * 0.2, y: sb.y + sb.height / 2 }, sb.width * 0.5, 0, 1);
 }
 
-async function drags({ window, cdp, row, userDataDir }) {
+async function drags({ app, window, cdp, row, userDataDir }) {
   const api = (name, ...args) => window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
   const seg = (label, fn, events = 120) => segment(label, { cdp, window }, fn, events);
   writeLuts(userDataDir);
@@ -372,19 +390,43 @@ async function drags({ window, cdp, row, userDataDir }) {
     }
     await pause(600);
     await seg(`lut-strength-drag${id ? `-${id}` : ""}`, () => sliderDrag(window, "lut-strength"));
+    // At rest, with the LUT on (R4's MEM, the steady one): the renderer's and the GPU
+    // process's memory.
+    await pause(1500);
+    console.log("drags", `mem-at-rest${id ? `-${id}` : ""}-lut`, fmt(await memory(app)));
   }
   await frame(null);
 
-  // A text dragged about on the photo.
+  // A template's text dragged about on the artboard (bar-id's): the photo's own text is
+  // cost's textDrag.
+  await frame("bar-id");
   await api("setTool", "text");
-  await pause(400);
-  await api("addTextLayer", "AfterFrame 2026");
   await pause(800);
-  const text = (await state(window)).layers.at(-1);
+  const text = (await state(window)).layers.find((l) => l.type === "text" && l.fromPreset && l.text);
+  if (!text) throw new Error("bar-id has no words on this photo (make-photos.js gives them a camera)");
+  const at0 = text && { x: text.x, y: text.y };
   await seg("text-drag", async () => {
     const b = await window.locator(`[data-editor-layer-wrapper='${text.id}']`).boundingBox();
-    await wiggle(window, { x: b.x + b.width / 2, y: b.y + b.height / 2 }, 140, 70, 1);
+    await wiggle(window, { x: b.x + b.width / 2, y: b.y + b.height / 2 }, 140, 20, 1);
   });
+  // The drag comes back to where it began: that it is the text that is dragged, by one
+  // 40 px to the right, untimed, then undone.
+  {
+    const b = await window.locator(`[data-editor-layer-wrapper='${text.id}']`).boundingBox();
+    const from = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+    await window.mouse.move(from.x, from.y);
+    await window.mouse.down();
+    for (let i = 1; i <= 10; i++) { await window.mouse.move(from.x + 4 * i, from.y); await pause(16); }
+    await window.mouse.up();
+    await pause(500);
+    const moved = (await state(window)).layers.find((l) => l.id === text.id);
+    console.log("drags", "text-drag", "template text", text.id, "40 px right:", JSON.stringify(at0), "->", JSON.stringify(moved && { x: moved.x, y: moved.y }));
+    await api("undo");
+    await pause(500);
+  }
+  await frame(null);
+  await api("setTool", "text");
+  await pause(400);
 
   // Three stickers of 600 × 600 with an outline of 64: one dragged, made larger by a
   // corner, and the view wheeled in to 5 and to 20 times.
@@ -422,6 +464,9 @@ async function drags({ window, cdp, row, userDataDir }) {
       }
     }, 60);
     console.log("drags", `sticker-outline-wheel-${times}x`, "events", events, "zoom", (await state(window)).viewTransform?.scale, runs.length);
+    // Zoomed in (R4's ST): the renderer's and the GPU process's memory, once settled.
+    await pause(1500);
+    console.log("drags", `sticker-outline-mem-${times}x`, fmt(await memory(app)));
     // Back out to where it was.
     for (let i = 0; i < 400 && ((await state(window)).viewTransform?.scale ?? 1) > 1.01; i++) { await window.mouse.wheel(0, 40); await pause(8); }
     await pause(600);

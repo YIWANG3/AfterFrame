@@ -1,6 +1,7 @@
 // Open and save timings for big photos, in a throwaway catalog.
 // STEMS=p24,p45,p12,p100 REPS=5 node open-save.js (STEMS: the photos, p24, p45 and p12
-// if not given)
+// if not given). TOOL=frame: the editor goes to that tool as it opens (it opens in Crop),
+// and the photo's picture is first drawn there.
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -9,6 +10,7 @@ const { launchApp, closeApp, callTool } = helpers;
 
 const REPS = Number(process.env.REPS || 3);
 const STEMS = (process.env.STEMS || "p24,p45,p12").split(",").filter(Boolean);
+const TOOL = process.env.TOOL || null;
 
 (async () => {
   const importDir = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-perfphotos-"));
@@ -28,7 +30,7 @@ const STEMS = (process.env.STEMS || "p24,p45,p12").split(",").filter(Boolean);
       const row = pick(stem);
       if (!row) { console.log("no row", stem); continue; }
       for (let i = 0; i < REPS; i++) {
-        const r = await window.evaluate(async (item) => {
+        const r = await window.evaluate(async ([item, tool]) => {
           const perf = window.__perf;
           perf.start();
           const t0 = performance.now();
@@ -41,7 +43,10 @@ const STEMS = (process.env.STEMS || "p24,p45,p12").split(",").filter(Boolean);
             const tick = () => {
               const api = window.__afterframeTest;
               const now = performance.now();
-              if (!marks.mounted && typeof api.getPreviewReady === "function") marks.mounted = now - t0;
+              if (!marks.mounted && typeof api.getPreviewReady === "function") {
+                marks.mounted = now - t0;
+                if (tool) api.setTool(tool);
+              }
               if (!marks.preview && api.getPreviewReady?.()) marks.preview = now - t0;
               if (!marks.edit && api.getEditReady?.()) marks.edit = now - t0;
               // The stage's picture of the photo first drawn (getPlanCanvas().draws up).
@@ -59,7 +64,7 @@ const STEMS = (process.env.STEMS || "p24,p45,p12").split(",").filter(Boolean);
             .filter((e) => e.startTime >= t0 - 1)
             .map((e) => `${decodeURIComponent(e.name).split("/").slice(-2).join("/").slice(-50)} ${Math.round(e.startTime - t0)}→${Math.round(e.responseEnd - t0)}ms ${Math.round((e.encodedBodySize || e.transferSize || 0) / 1024)}KB`);
           return { ...marks, ...s, res };
-        }, row);
+        }, [row, TOOL]);
         const m = await metrics(app);
         const renderer = m.filter((x) => x.type === "Tab").map((x) => x.mb);
         const gpu = m.filter((x) => x.type === "GPU").map((x) => x.mb);

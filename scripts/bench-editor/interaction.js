@@ -1,13 +1,14 @@
 // Frame timings while dragging, zooming and scrubbing in the editor, on a big
 // photo imported into a throwaway catalog. node interaction.js [stem]
 // REPS: each segment that many times, with the median printed after (1 if not given).
-// WINDOW=2560x1440: the app's window that size first (what the screen allows).
+// WINDOW=2560x1440: the app's window that size first; where the screen is smaller than
+// that, the page's viewport is (CDP's device metrics, at the screen's pixel density).
 // Each segment also says how many times the stage's picture of the photo was drawn
 // (getPlanCanvas().draws) and the main-thread GPU readbacks (lib.js readbacks) in it.
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { DESKTOP, PHOTOS, helpers, installSampler, sample, metrics, counted, medianOf, fmt } = require("./lib");
+const { DESKTOP, PHOTOS, helpers, installSampler, sample, metrics, counted, planDraws, medianOf, fmt } = require("./lib");
 const { launchApp, closeApp, callTool } = helpers;
 const { captureElement } = require(path.join(DESKTOP, "e2e/helpers/screenshot.js"));
 const sharp = require(path.join(DESKTOP, "node_modules/sharp"));
@@ -49,17 +50,30 @@ const state = (w) => w.evaluate(() => window.__afterframeTest.getState());
 const api = (w, name, ...args) => w.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
 
 // The app's window resized to [w, h], laid out at it: what it came to, in px of the page.
+// A window is no taller than the screen's work area (macOS): short of the size, the
+// page's viewport is made that size instead, at the screen's pixel density, as a window
+// that large would lay it out (`emulated`).
 async function sizeWindow(app, window, [w, h]) {
   const win = await app.browserWindow(window);
   await win.evaluate((bw, size) => { bw.setMinimumSize(400, 300); bw.setSize(...size); }, [w, h]);
-  await window.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-  return window.evaluate(() => ({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio }));
+  const settle = () => window.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await settle();
+  const page = () => window.evaluate(() => ({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio }));
+  const got = await page();
+  if (got.width >= w && got.height >= h) return got;
+  const cdp = await window.context().newCDPSession(window);
+  await cdp.send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: got.dpr, mobile: false });
+  await settle();
+  return { ...(await page()), emulated: true, window: got };
 }
 
-// The photo's crop set to the middle `share` of it, as one step (the test api's document).
-async function cropTo(window, share) {
+// The photo's crop set to the middle `share` of it, and straightened by `angle` degrees,
+// as one step (the test api's document).
+async function cropTo(window, share, angle = 0) {
   const doc = await api(window, "getDocument");
-  doc.artboards[0].children.find(({ id }) => id === "photo").geometry.crop = { cx: 0.5, cy: 0.5, w: share, h: share };
+  const { geometry } = doc.artboards[0].children.find(({ id }) => id === "photo");
+  geometry.crop = { cx: 0.5, cy: 0.5, w: share, h: share };
+  geometry.angle = angle;
   await api(window, "loadDocument", doc);
 }
 
@@ -237,28 +251,52 @@ async function windowSegments({ app, window, record, timed, api, openPhoto, wigg
   await api(window, "setTool", "text");
   await pause(800);
 
-  // The window made smaller and larger again, 30 steps each way, a frame apart.
+  // The window made smaller and larger again, 30 steps each way, a frame apart, in a
+  // frame (blur-card): the artboard is stretched, and drawn at its new size once still.
+  await api(window, "setTool", "frame");
+  await pause(600);
+  await api(window, "applyFramePreset", "blur-card");
+  await pause(1500);
+  await api(window, "setTool", "text");
+  await pause(800);
+  // Smaller, still for half a second, larger again, still: `draws` counts the ones once
+  // still too, so the draws while it changed and after it stopped are printed apart, for
+  // each way (back at the size it began at, nothing need be drawn again).
   await record("window-resize", async () => {
     const win = await app.browserWindow(window);
     const [w, h] = await win.evaluate((bw) => bw.getSize());
+    const ways = [];
     for (const sign of [-1, 1]) {
+      const d0 = await planDraws(window);
       for (let i = 1; i <= 30; i++) {
         const k = sign < 0 ? i / 30 : 1 - i / 30;
         await win.evaluate((bw, size) => bw.setSize(...size), [Math.round(w - 300 * k), Math.round(h - 180 * k)]);
         await window.evaluate(() => new Promise((r) => requestAnimationFrame(r)));
       }
+      const during = (await planDraws(window)) - d0;
+      await pause(500);
+      ways.push(`${sign < 0 ? "smaller" : "larger"}: ${during} while, ${(await planDraws(window)) - d0 - during} once still`);
     }
+    console.log("window-resize", "draws", ways.join("; "));
   });
+  await api(window, "setTool", "frame");
+  await pause(600);
+  await api(window, "clearFramePreset");
+  await api(window, "setTool", "text");
   await pause(600);
 
   // From a crop of 30 % let go of (the crop tool left for the text tool) to the sharp
-  // raster on the stage (planTier "roi"), with the main process's and the GPU's memory
-  // at their highest, read every 50 ms.
-  await timed("window-roi", async () => {
+  // raster on the stage (planTier "roi"), with the renderer's and the GPU process's memory
+  // at their highest, read every 50 ms. The photo is opened again each time: the rasters
+  // made are kept while it is open (useRoiRaster's store), and the same crop again would
+  // be one of them. ROI_ANGLE=7 straightens it as well (R4's P0 (c)).
+  const roiAngle = Number(process.env.ROI_ANGLE || 0);
+  await timed(`window-roi${roiAngle ? `-angle${roiAngle}` : ""}`, async () => {
+    await openPhoto();
+    await pause(1500);
     await api(window, "setTool", "crop");
     await pause(600);
-    const before = await api(window, "getDocument");
-    await cropTo(window, 0.3);
+    await cropTo(window, 0.3, roiAngle);
     await api(window, "waitForRender");
     await pause(600);
     const peaks = { Tab: 0, GPU: 0 };
@@ -280,10 +318,14 @@ async function windowSegments({ app, window, record, timed, api, openPhoto, wigg
     polling = false;
     await poll;
     const roiMs = Math.round(await window.evaluate(() => window.__roiMs));
-    await api(window, "loadDocument", before);
     await pause(600);
-    return { roiMs, longestTask: out.longestTask, p95: out.p95, over33: out.over33, draws, readbacks: readbacks.total, peakTabMB: peaks.Tab, peakGpuMB: peaks.GPU };
+    const loaf = out.loaf.map((l) => `${l.dur}ms(block ${l.block}, render ${l.render})`).join(" ; ");
+    return { roiMs, longestTask: out.longestTask, longtasks: out.longtasks, p95: out.p95, over33: out.over33, draws, readbacks: readbacks.total, peakTabMB: peaks.Tab, peakGpuMB: peaks.GPU, loaf };
   });
+  // The whole photo again for what follows.
+  await cropTo(window, 1, 0);
+  await api(window, "waitForRender");
+  await pause(600);
 
   // From a tool's button to the first frame with the stage's picture settled again, and
   // how many frames in between had none (getPlanCanvas().settled false).
@@ -312,13 +354,19 @@ async function windowSegments({ app, window, record, timed, api, openPhoto, wigg
     });
   }
 
-  // The split tool's region moved about.
+  // The split tool's region moved about: the stage picture is not drawn again for it
+  // (its data-split-picture-gen stays; R4's I7).
   await api(window, "setTool", "split");
   await window.waitForSelector("[data-split-picture='ready']", { timeout: 30000 }).catch(() => {});
   await pause(600);
+  const splitGen = () => window.evaluate(() => document.querySelector("[data-split-picture-gen]")?.getAttribute("data-split-picture-gen") ?? null);
   await record("split-region-drag", async () => {
+    const gen0 = await splitGen();
     const r = await window.getByTestId("split-region").boundingBox();
     await wiggle(window, { x: r.x + r.width / 2, y: r.y + r.height / 2 }, 40, 20);
+    await pause(300);
+    const gen1 = await splitGen();
+    console.log("split-region-drag", "data-split-picture-gen", gen0, "->", gen1);
   });
 
   // Into the split tool on the photo just opened (the stage's picture is the photo's, kept
