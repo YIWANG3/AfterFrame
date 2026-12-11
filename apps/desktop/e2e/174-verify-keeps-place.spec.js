@@ -66,17 +66,25 @@ test.describe("the end of Verify Files", () => {
     }
     // Near the end, above the seeded photos (imported first, so last): two
     // of the copies on screen, one to select and one whose file goes (after
-    // its card was seen with it there). Never a committed fixture.
-    await scroller().evaluate((el) => { el.scrollTop = el.scrollHeight - el.clientHeight - 800; });
-    await w().waitForTimeout(300);
-    const onScreen = await w().evaluate(() => {
+    // its card was seen with it there). Never a committed fixture. How far
+    // up that is depends on the window (two columns on the Windows runner).
+    const copiesOnScreen = () => w().evaluate(() => {
       const view = document.querySelector("[data-testid='gallery-scroll']").getBoundingClientRect();
       return [...document.querySelectorAll("[data-gallery-item='true']")]
         .filter((card) => (card.dataset.imagePath || "").includes("clone-images"))
         .filter((card) => { const box = card.getBoundingClientRect(); return box.top >= view.top && box.bottom <= view.bottom; })
         .map((card) => card.dataset.assetId);
     });
-    expect(onScreen.length, "copies on screen").toBeGreaterThan(1);
+    let onScreen = [];
+    let up = 0;
+    await expect.poll(async () => {
+      onScreen = await copiesOnScreen();
+      if (onScreen.length < 2) {
+        up += 300;
+        await scroller().evaluate((el, by) => { el.scrollTop = el.scrollHeight - el.clientHeight - by; }, up);
+      }
+      return onScreen.length;
+    }, { message: "copies on screen", timeout: 20_000 }).toBeGreaterThan(1);
     [selectedId, goneId] = onScreen.slice(-2);
     gonePath = await cardById(goneId).getAttribute("data-image-path");
     expect(gonePath).toContain("clone-images");
