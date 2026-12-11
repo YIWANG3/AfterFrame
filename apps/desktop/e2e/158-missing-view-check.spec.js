@@ -4,8 +4,10 @@
 // process that answers the grid and the Inspector: tens of seconds on a
 // network share, every click waiting. The page now comes from what the
 // catalog last knew at once; the check runs in the background, its bar says
-// so meanwhile, and the view follows when it is over. An agent's search for
-// missing originals still checks first.
+// so meanwhile, and the view follows when it is over. The bar's actions wait
+// for it: until then a file put back is still shown, and Remove All would
+// have removed it (173). An agent's search for missing originals still
+// checks first.
 //
 // The share is a disk image mounted under /Volumes (hdiutil), and
 // AFTERFRAME_E2E_SOURCE_STAT_DELAY_MS makes each stat of a file on it slow.
@@ -85,6 +87,8 @@ test.describe("the Missing view on a slow network share", () => {
     await w().locator(".app-toolbar button[title='Refresh']").click();
     await expect(checking()).toBeVisible({ timeout: 5_000 });
     await expect(checking()).toHaveText("Checking files on disk…");
+    await expect(bar().getByRole("button", { name: "Remove All from Library…" })).toBeDisabled();
+    await expect(bar().getByRole("button", { name: "Relink All from Folder…" })).toBeDisabled();
     // What the catalog last knew, while the check runs.
     await expect(card(files[2])).toBeVisible();
 
@@ -107,7 +111,8 @@ test.describe("the Missing view on a slow network share", () => {
     await expect(card(files[1])).toBeVisible({ timeout: 15_000 });
     await expect(card(files[2])).toBeVisible();
     await expect(checking()).toHaveCount(0);
-    await expect(bar()).toContainText("Relink All from Folder…");
+    await expect(bar().getByRole("button", { name: "Relink All from Folder…" })).toBeEnabled();
+    await expect(bar().getByRole("button", { name: "Remove All from Library…" })).toBeEnabled();
     const sweep = sweeps.find((entry) => entry.at > refreshedAt);
     expect(sweep, "the check of the library").toBeTruthy();
     expect(sweep.lane).toBe("background");

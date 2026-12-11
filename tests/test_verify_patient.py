@@ -167,6 +167,27 @@ class PatientVerifyTest(unittest.TestCase):
         self.assertEqual((get_job(self.connection, job_id) or {})["status"], "cancelled")
         self.assertEqual(self.flags(), [1, 1])
 
+    def test_the_missing_views_remove_checks_just_its_photos_and_waits_for_the_share(self) -> None:
+        # All three flagged missing by an earlier check; the first and third
+        # came back since, the second didn't. Remove checks the first two.
+        paths = self.photos(3)
+        self.connection.execute("UPDATE assets SET exists_on_disk = 0")
+        self.connection.commit()
+        paths[1].unlink()
+        ids = [row[0] for row in self.connection.execute("SELECT asset_id FROM assets ORDER BY canonical_path")]
+        self.slow_share(0.3)
+        with mock.patch.object(source_presence, "VERIFY_BUDGET_S", 0.05):
+            result = verify_assets(self.connection, asset_ids=[ids[0], ids[1]], patient=True)
+        self.assertEqual(
+            (result["checked"], result["present"], result["missing"], result["recovered"], result["unchecked"]), (2, 1, 1, 1, 0),
+        )
+        self.assertEqual(self.flags(), [1, 0, 0])
+        self.assertEqual(verify_assets(self.connection, asset_ids=[])["checked"], 0)
+        args = cli._get_parser().parse_args(
+            ["--catalog", str(self.catalog.root), "verify-assets", "--asset-id", ids[0], "--asset-id", ids[1], "--patient"],
+        )
+        self.assertEqual((args.asset_id, args.patient), ([ids[0], ids[1]], True))
+
     def test_the_app_can_create_and_look_up_the_job(self) -> None:
         for argv in (["create-job", "--job-type", "verify"], ["latest-job", "--job-type", "verify"], ["run-verify-job", "--job-id", "j"]):
             args = cli._get_parser().parse_args(["--catalog", str(self.catalog.root), *argv])

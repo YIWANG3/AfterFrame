@@ -35,7 +35,10 @@
     "mismatch_other": "{{count}} same-named files didn't match, not linked",
     "inUse_one": "{{count}} is already in the library as another item",
     "inUse_other": "{{count}} are already in the library as other items",
-    "failed": "Couldn't relink"
+    "failed": "Couldn't relink",
+    "removeFailed": "Couldn't remove",
+    "allBack_one": "Its file is back on disk: nothing to remove",
+    "allBack_other": "Their files are back on disk: nothing to remove"
   },
   "toolbar": {
     "closeSearch": "Close search",

@@ -553,21 +553,27 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
   // background (verify-assets, the sidecar's background lane), one sweep at
   // a time, and the view is browsed again when the sweep changed anything:
   // a file put back leaves it, one deleted since comes in. `missingChecking`
-  // shows on its bar meanwhile.
-  const [missingChecking, setMissingChecking] = useState(false);
+  // shows on its bar meanwhile (and the bar's actions wait for it).
+  const [missingChecks, setMissingChecks] = useState(0);
+  const missingChecking = missingChecks > 0;
+  // A check of the disk found originals gone or back: the counts, the
+  // filter's options and a view of missing originals follow.
+  const followMissingCheck = async (result) => {
+    const changed = (result?.newly_missing || 0) + (result?.recovered || 0) + (result?.folded || 0) > 0;
+    if (!changed) return false;
+    bumpCatalogRevision();
+    void api.getSummary().then((next) => next && setSummary(next)).catch(() => {});
+    loadFacetValues();
+    if (scopeShowsMissingOnly(scopeRef.current)) await loadBrowser({ scope: scopeRef.current, preserveView: true });
+    return true;
+  };
   const sweepMissingRef = useRef(null);
   sweepMissingRef.current = async () => {
-    setMissingChecking(true);
+    setMissingChecks((count) => count + 1);
     try {
-      const result = await Promise.resolve(api.verifyAssets({})).catch(() => null);
-      const changed = (result?.newly_missing || 0) + (result?.recovered || 0) + (result?.folded || 0) > 0;
-      if (!changed) return;
-      bumpCatalogRevision();
-      void api.getSummary().then((next) => next && setSummary(next)).catch(() => {});
-      loadFacetValues();
-      if (scopeShowsMissingOnly(scopeRef.current)) await loadBrowser({ scope: scopeRef.current, preserveView: true });
+      await followMissingCheck(await Promise.resolve(api.verifyAssets({})).catch(() => null));
     } finally {
-      setMissingChecking(false);
+      setMissingChecks((count) => count - 1);
     }
   };
   const missingSweepRef = useRef(null);
@@ -575,6 +581,33 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
   const requestMissingSweep = () => {
     if (api.has("verifyAssets")) missingSweepRef.current.request();
   };
+
+  // Of these photos of a view of missing originals, the ones still missing:
+  // the Missing view's Remove asks before it confirms. The view shows what
+  // the last check found, and a file put back since is still in it, so each
+  // original is checked again now, waiting for a slow share rather than
+  // going by the old answer; one that is back leaves the view and is left
+  // out. A file on a drive that isn't connected, or that never answered,
+  // stays as the catalog has it.
+  async function stillMissing(assetIds) {
+    const ids = [...new Set((assetIds || []).filter(Boolean))];
+    if (!ids.length || !api.has("verifyAssets")) return ids;
+    setMissingChecks((count) => count + 1);
+    try {
+      await followMissingCheck(await api.verifyAssets({ assetIds: ids, patient: true }));
+      // The catalog's word on each, now: not the view on screen, which may
+      // be another by the time a slow share has answered.
+      const missing = new Set();
+      for (let at = 0; at < ids.length; at += 500) {
+        const chunk = ids.slice(at, at + 500);
+        const rows = await api.browseImages({ status: "missing", ids: chunk, limit: chunk.length, offset: 0 });
+        for (const row of rows || []) missing.add(row.asset_id);
+      }
+      return ids.filter((id) => missing.has(id));
+    } finally {
+      setMissingChecks((count) => count - 1);
+    }
+  }
 
   // The grid asks whether the originals of the cards in view are there
   // (Gallery, as it scrolls). Shares the single-flight queue with Inspector
@@ -967,7 +1000,9 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
   // explicit when the caller has just changed it (switchCatalog) — the
   // rendered value would still be the old one. Every browse supersedes the
   // one before it, so there is no "force": a refresh always refetches.
-  async function refreshAll({ preserveView = false, browse = true, scope: explicitScope = null } = {}) {
+  // `recheckSources`: with preserveView, ask about the originals in view
+  // again all the same (the end of Verify Files, which keeps the place).
+  async function refreshAll({ preserveView = false, browse = true, scope: explicitScope = null, recheckSources = false } = {}) {
     // A reveal in flight (show_in_app, a related photo) is loading the place
     // it shows. Browsing now would supersede it and leave its selection
     // undone, while the agent was told the photo is shown (an import's
@@ -982,7 +1017,7 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
     // A full refresh (the toolbar's Refresh, a relink, an import's end): ask
     // about the originals in view again too (a drive plugged back in, a file
     // put back or deleted).
-    if (browse && !preserveView) sourcePresenceRef.current.forget();
+    if (browse && (!preserveView || recheckSources)) sourcePresenceRef.current.forget();
     // Issue the browse first: it is the answer the user is waiting for, and
     // the sidecar is serial.
     const browsing = browse ? loadBrowser({ scope: target, preserveView: preserveView || afterReveal }) : Promise.resolve();
@@ -1178,8 +1213,10 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
     facetScope: facetScopeOf(scope),
     // Only photos whose original is missing: the relink / remove bar's views.
     showsMissingOnly: scopeShowsMissingOnly(scope),
-    // Such a view's check of the disk is running (requestMissingSweep).
+    // Such a view's check of the disk is running (requestMissingSweep, or
+    // stillMissing before a Remove).
     missingChecking,
+    stillMissing,
     activeSmartCollectionId: scope.smartCollectionId,
     // Filter bar: "Save as smart collection" when there is something to save,
     // "Update" when an open smart collection's conditions were changed.
