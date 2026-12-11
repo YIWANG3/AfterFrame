@@ -5,7 +5,8 @@
 // later among the photo's layers is drawn over what is earlier, and on the artboard what
 // the user put there is drawn over the template's lines; a row dragged turns each round.
 // Then the panel: its rows; hiding, locking, naming, ordering, deleting, copying and
-// pasting a row, and which of those is something to overwrite; the outlines on the stage;
+// pasting a row, and which of those is something to overwrite; the artboard fitted to the
+// stage with a camera's template hidden or shown; the outlines on the stage;
 // which tool a row picked leaves open (U2's question 1: Properties where the tool can't
 // edit it); Escape; beside the stage in CI's window, collapsed and remembered, the wheel,
 // ⌘ click, the keys and where their focus goes.
@@ -119,6 +120,19 @@ async function drag(from, to) {
 async function rendered() {
   await call("waitForRender");
   return state();
+}
+
+// The artboard as the stage draws it (outputRect), fitted as the view fits it: 94 % of the
+// stage the long way, about the middle the photo is placed at (128's expectFitted). → it.
+async function expectFitted(what) {
+  await expect.poll(async () => {
+    const { outputRect: r, stageBounds, placement } = await rendered();
+    return {
+      fill: Math.round(Math.max(r.width / stageBounds.width, r.height / stageBounds.height) * 1000) / 1000,
+      off: Math.round(Math.hypot(r.x + r.width / 2 - placement.centerX, r.y + r.height / 2 - placement.centerY)),
+    };
+  }, { message: `fitted: ${what}`, timeout: 5_000 }).toEqual({ fill: 0.94, off: 0 });
+  return (await state()).outputRect;
 }
 
 // `count` steps further than before `edit`.
@@ -694,6 +708,80 @@ test("the camera's template hidden: saved without its camera, as its row says; s
   const again = await save();
   expect([again.width, again.height]).toEqual([withCamera.width, withCamera.height]);
   await expect(size).toContainText(`${again.width} × ${again.height}`);
+});
+
+// The view is fitted by the edit's margins and the stage draws the layout's: hidden, the
+// camera's body is in neither, or the artboard was fitted too small and off the middle.
+test("the camera's template hidden or shown by its eye, ⇧⌘H, an undo or a redo: the artboard fitted to the stage; so it is by a double click, a smaller window, the panel collapsed and opened", async () => {
+  test.setTimeout(120_000);
+  await open("frame");
+  await step(() => call("applyFramePreset", "camera-screen"));
+  await expect(window().locator("[data-frame-mockup-controls]")).toHaveCount(1, { timeout: 15_000 });
+  const eye = () => instanceRow().getByTestId("layer-visibility");
+  const shown = async () => (await instanceNow()).visible;
+  const withCamera = await expectFitted("with the camera");
+
+  await step(() => eye().click());
+  expect(await shown()).toBe(false);
+  const without = await expectFitted("hidden by its eye");
+  expect(Math.abs(without.width / without.height - withCamera.width / withCamera.height), "another shape without the body").toBeGreaterThan(0.02);
+  await step(() => call("undo"), -1);
+  expect(await shown()).toBe(true);
+  await expectFitted("its hiding undone");
+  await step(() => call("redo"));
+  expect(await shown()).toBe(false);
+  await expectFitted("its hiding redone");
+
+  // Moved by a sideways wheel, and fitted again by a double click.
+  const at = await viewport().boundingBox();
+  const { placement } = await rendered();
+  const middle = { x: at.x + placement.centerX, y: at.y + placement.centerY };
+  await window().mouse.move(middle.x, middle.y);
+  await window().mouse.wheel(60, 0);
+  await expect.poll(async () => Math.round(Math.abs((await state()).outputRect.x - without.x))).toBeGreaterThan(20);
+  await window().mouse.dblclick(middle.x, middle.y);
+  await expectFitted("a double click");
+
+  // In a smaller window, and in the one there was.
+  const win = await ctx.app.browserWindow(window());
+  const was = await win.evaluate((w) => ({ size: w.getSize(), minimum: w.getMinimumSize() }));
+  const { stageBounds: before } = await rendered();
+  try {
+    await win.evaluate((w, [width, height]) => {
+      w.setMinimumSize(800, 480);
+      w.setSize(width, height);
+    }, [was.size[0], was.size[1] - 120]);
+    await expect.poll(async () => (await state()).stageBounds.height).toBeLessThan(before.height - 60);
+    await expectFitted("a smaller window");
+  } finally {
+    await win.evaluate((w, { size, minimum }) => {
+      w.setMinimumSize(...minimum);
+      w.setSize(...size);
+    }, was);
+  }
+  await expect.poll(async () => Math.abs((await state()).stageBounds.height - before.height)).toBeLessThan(2);
+  await expectFitted("the window as it was");
+
+  await collapseButton().click();
+  await expect.poll(async () => (await state()).layersPanel.shown).toBe(false);
+  await expectFitted("the layers panel collapsed");
+  await openButton().click();
+  await expect.poll(async () => (await state()).layersPanel.shown).toBe(true);
+  await expectFitted("the layers panel opened");
+
+  // ⇧⌘H on its row shows it and hides it; its eye shows it again.
+  await instanceRow().click();
+  await expect.poll(selected).toEqual(["frame"]);
+  await step(() => press("ControlOrMeta+Shift+KeyH"));
+  expect(await shown()).toBe(true);
+  await expectFitted("shown by ⇧⌘H");
+  await step(() => press("ControlOrMeta+Shift+KeyH"));
+  expect(await shown()).toBe(false);
+  await expectFitted("hidden by ⇧⌘H");
+  await step(() => eye().click());
+  expect(await shown()).toBe(true);
+  const again = await expectFitted("shown by its eye");
+  for (const key of ["x", "y", "width", "height"]) expect(Math.abs(again[key] - withCamera[key]), key).toBeLessThan(1);
 });
 
 test("locked by its button or ⇧⌘L: not picked or moved on the canvas; selected, unlocked and deleted from its row", async () => {
