@@ -43,6 +43,7 @@ import DiscoverView, { prefetchDiscover } from "./components/DiscoverView";
 import FilterBar from "./components/FilterBar";
 import FilterGroupsDialog from "./components/FilterGroupsDialog";
 import { filtersWith, refinementCount } from "./hooks/workspaceLogic";
+import { diskDeleteSummary } from "./hooks/assetMutationLogic";
 import MapDrawer from "./components/map/MapDrawer";
 import MapResizeHandle from "./components/map/MapResizeHandle";
 // The feature modules' library views (features/<id>/manifest.mjs
@@ -89,6 +90,10 @@ const COMPACT_THUMB_SIZE = 132;
 // Reveal in Finder on photos from more folders than this asks first: Finder
 // opens a window for each.
 const REVEAL_CONFIRM_FOLDERS = 10;
+// What a Delete from Disk of a collection's photos, or of the rejected ones,
+// says it did (diskDeleteSummary): to the Trash, deleted for good, or both.
+const DELETED_FOLDER_TOAST = { trash: "folders.deletedToTrash", permanent: "folders.deletedPermanently", mixed: "folders.deletedMixed" };
+const DELETED_REJECTED_TOAST = { trash: "rejected.trashed", permanent: "rejected.deletedPermanently", mixed: "rejected.deletedMixed" };
 
 function hasSelfDragMarkers() {
   return window.__mediaWorkspaceDraggingAssetIds != null
@@ -1187,15 +1192,13 @@ export default function App() {
       const assetIds = own.map((photo) => photo.asset_id);
       let failed = 0;
       let permanentFailed = 0;
-      let permanentlyDeleted = 0;
-      let trashed = 0;
+      let summary = null;
       if (choice === "library") await workspaceRef.current.deleteImageAssets(assetIds);
       if (choice === "trash") {
         const result = await workspaceRef.current.deleteImageAssetsFromDisk(assetIds, own.map((photo) => photo.path).filter(Boolean));
         failed = result?.failed?.length || 0;
         permanentFailed = result?.permanentFailed || 0;
-        permanentlyDeleted = result?.permanentlyDeleted || 0;
-        trashed = result?.trashed || 0;
+        summary = diskDeleteSummary(result, assetIds.length);
         // Photos on an offline drive or a cancelled permanent-delete stayed:
         // keep the folder that holds them too.
         if (result?.offline?.length || result?.cancelled) {
@@ -1206,7 +1209,7 @@ export default function App() {
       for (const id of rootIds) await workspaceRef.current.deleteCollection(id);
       if (failed) pushToast({ title: t(permanentFailed ? "diskDeletePermanentFailed" : "diskDeleteFailed", { count: failed }), tone: "error", ttl: 5000 });
       else if (choice === "library") pushToast({ title: tNav("folders.deletedFromLibrary", { count: assetIds.length }), ttl: 4000 });
-      else if (choice === "trash") pushToast({ title: tNav(permanentlyDeleted && !trashed ? "folders.deletedPermanently" : "folders.deletedToTrash", { count: assetIds.length }), ttl: 4000 });
+      else if (choice === "trash") pushToast({ title: tNav(DELETED_FOLDER_TOAST[summary.kind], { count: summary.count, permanent: summary.permanent }), ttl: 4000 });
       return true;
     } catch (error) {
       pushToast({ title: tNav("folders.deleteFailed"), message: String(error?.message || error), tone: "error", ttl: 7000 });
@@ -1252,7 +1255,8 @@ export default function App() {
         pushToast({ title: t(result.permanentFailed ? "diskDeletePermanentFailed" : "diskDeleteFailed", { count: result.failed.length }), tone: "error", ttl: 5000 });
       } else if (!result?.offline?.length && !result?.cancelled) {
         // (Photos whose drive isn't connected stayed; the delete said so.)
-        pushToast({ title: t(result?.permanentlyDeleted && !result?.trashed ? "rejected.deletedPermanently" : "rejected.trashed", { count: ids.length }), ttl: 4000 });
+        const summary = diskDeleteSummary(result, ids.length);
+        pushToast({ title: t(DELETED_REJECTED_TOAST[summary.kind], { count: summary.count, permanent: summary.permanent }), ttl: 4000 });
       }
     }
   }
