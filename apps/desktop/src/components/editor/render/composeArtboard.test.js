@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { readFileSync, writeFileSync } from "node:fs";
+import { env } from "node:process";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { IN_MEMORY, angledLinearGradient, drawScrim } from "./canvasHelpers";
 import {
   averageBlocks, bgBlurPx, clipToPhoto, drawBlurredCover, drawPhotoShadow, paletteFromPixels, paletteGradient,
@@ -222,4 +224,57 @@ describe("a built-in template", () => {
       expect(logs[0]).toEqual(logs[1]);
     });
   }
+});
+
+// ── Today's calls, kept (R4) ────────────────────────────────────────────────
+
+// What composeArtboard draws today, call by call, for each kind of artboard: R4's C3 splits
+// it into the background's, the camera's and the photo's node functions and keeps it as
+// the wrapper that calls them in this order, and the calls stay these, to the last one.
+// The frozen saves (testing/legacySave.js, doc/testing/frozenFrameRender.js) call the live
+// composeArtboard, so this holds their side as well. R4_COMPOSE_UPDATE=1 writes them anew.
+const KEPT = new URL("./testing/composeArtboard.calls.json", import.meta.url);
+const UPDATE = env.R4_COMPOSE_UPDATE === "1";
+const kept = UPDATE ? {} : JSON.parse(readFileSync(KEPT, "utf8"));
+const seen = {};
+afterAll(() => {
+  // A call a line.
+  const kinds = Object.entries(seen).map(([name, log]) => `  ${JSON.stringify(name)}: [\n${log.map((call) => `    ${JSON.stringify(call)}`).join(",\n")}\n  ]`);
+  if (UPDATE) writeFileSync(KEPT, `{\n${kinds.join(",\n")}\n}\n`);
+});
+
+const ROUNDED = STYLES["rounded, with a shadow"];
+const KINDS = {
+  "a colour, rounded, with a shadow": { bg: BACKGROUNDS["a colour"], photoStyle: ROUNDED },
+  // As the stage draws it: the colours given (ArtboardCanvas), and as the save does, read
+  // off the photo.
+  "the photo's colours, given": { bg: BACKGROUNDS["the photo's colours"], palette: { top: "#112233", bottom: "#ddaa44" } },
+  "the photo's colours, read off it": { bg: BACKGROUNDS["the photo's colours"] },
+  "the photo blurred, rounded, with a shadow": { bg: BACKGROUNDS["the photo blurred"], photoStyle: ROUNDED },
+  "on a camera's screen": { bg: BACKGROUNDS["a colour"], mockup: screen },
+  "stacked on a camera, rounded, with a shadow": { bg: BACKGROUNDS["a colour"], mockup: stack, photoStyle: ROUNDED },
+  "no background": {},
+};
+
+describe("composeArtboard's calls, as they are today", () => {
+  for (const [name, { bg, photoStyle = null, mockup = null, palette }] of Object.entries(KINDS)) {
+    it(name, () => {
+      const r = record();
+      const asset = mockup && mockupById(mockup.id);
+      composeArtboard(artboard(r).ctx, {
+        W: 900, H: 700, contentRect: { x: 61.7, y: 80.25, width: 601, height: 399 }, short: 399, photo: r.photo,
+        bg, photoStyle, mockup: asset && { asset, spec: mockup, image: camera.image }, palette,
+      });
+      const log = JSON.parse(JSON.stringify(r.inFull()));
+      seen[name] = log;
+      if (UPDATE) return;
+      expect(log.length).toBeGreaterThan(3);
+      expect(log).toEqual(kept[name]);
+    });
+  }
+
+  it("keeps none it does not make", () => {
+    if (UPDATE) return;
+    expect(Object.keys(kept).sort()).toEqual(Object.keys(KINDS).sort());
+  });
 });

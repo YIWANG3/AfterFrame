@@ -168,6 +168,13 @@ export default function EditorOverlay({
   const imageCanvasRef = useRef(null);
   const roiCanvasRef = useRef(null);
   const roiPaintedRef = useRef(null); // what it shows, for the test api: { gradedId }
+  // How many times the photo's picture on the stage was drawn, and how long the last
+  // draw took: the artboard's, the photo's canvas's and the raster's (the test api's
+  // getPlanCanvas, which the benchmarks read).
+  const planDrawsRef = useRef({ draws: 0, lastDrawMs: null });
+  const countPlanDraw = useCallback((ms) => {
+    planDrawsRef.current = { draws: planDrawsRef.current.draws + 1, lastDrawMs: ms };
+  }, []);
   const artboardRef = useRef(null);
   const editorRootRef = useRef(null);
   const panelRef = useRef(null);
@@ -812,6 +819,7 @@ export default function EditorOverlay({
   useLayoutEffect(() => {
     const canvas = imageCanvasRef.current;
     if (!canvas || !transformedPreview || !hasImageRect) return;
+    const began = performance.now();
     canvas.width = transformedPreview.width;
     canvas.height = transformedPreview.height;
     const context = canvas.getContext("2d");
@@ -822,7 +830,8 @@ export default function EditorOverlay({
       context.drawImage(lutTool.gradedTransformed, 0, 0);
       context.globalAlpha = 1;
     }
-  }, [transformedPreview, hasImageRect, windowActive, framed, lutTool.shown, lutTool.gradedTransformed, lutTool.strength]);
+    countPlanDraw(performance.now() - began);
+  }, [transformedPreview, hasImageRect, windowActive, framed, lutTool.shown, lutTool.gradedTransformed, lutTool.strength, countPlanDraw]);
 
   // The raster over it, and which of the two is seen, in one go: the raster as long
   // as it is graded as the preview is, the preview wherever there is none. Under the
@@ -833,10 +842,16 @@ export default function EditorOverlay({
   const roiReady = !!roi && (!lutTool.shown || !!roiGraded);
   useLayoutEffect(() => {
     const canvas = roiCanvasRef.current;
+    const began = performance.now();
     const painted = !!canvas && roiReady && paintRoi(canvas, frames, roi, roiGraded?.canvas, lutTool.strength);
+    if (painted) countPlanDraw(performance.now() - began);
     roiPaintedRef.current = painted ? { gradedId: roiGraded?.id ?? null } : null;
     if (canvas) canvas.style.visibility = painted ? "" : "hidden";
-    if (imageCanvasRef.current) imageCanvasRef.current.style.visibility = painted ? "hidden" : "";
+    if (imageCanvasRef.current) {
+      imageCanvasRef.current.style.visibility = painted ? "hidden" : "";
+      // Which of the two pictures of the photo the stage shows (the test api's planTier).
+      imageCanvasRef.current.dataset.planTier = painted ? "roi" : "preview";
+    }
     // Of the crop, `frames` only moves the raster (the JSX): what is drawn goes by
     // the turns and mirrors.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1217,6 +1232,9 @@ export default function EditorOverlay({
     orderLayers: (parentId, ids) => layersCommand((doc) => orderSiblings(doc, parentId, ids)),
     stepLayers: stepRows,
     lutTool, stickerTool, sourcePath, imageCanvasRef, roi, roiCanvasRef, roiPaintedRef, frames, artboardRef,
+    // What renderPreviewAt draws from, as the stage does, and getPlanCanvas's count.
+    plain, contentDims, planCamera: mockupAsset ? camera : null, planDrawsRef,
+    docFramed: showsFrame("artboard", outputCanvasOf(editorState.canvas, editLayout)),
     splitToolRef, splitDestRef, splitExportingRef, splitExportRef, splitLastExportRef: splitExport.lastExportRef,
     splitBox, splitPicture, saveBasePath,
     layersPanel: { open: layersPanel === "open", shown: layersShown },
@@ -1692,6 +1710,8 @@ export default function EditorOverlay({
                     photoStyle={editorState.canvas?.photo}
                     mockup={mockupAsset ? camera : null}
                     plain={plain}
+                    stage
+                    onDraw={countPlanDraw}
                   />
                 )}
                 <div
@@ -1717,6 +1737,7 @@ export default function EditorOverlay({
                     {!framed && (
                       <canvas
                         ref={imageCanvasRef}
+                        data-plan-canvas="true"
                         className="absolute block select-none"
                         style={{
                           left: `${windowView.photoRect.x - windowView.contentRect.x}px`,
@@ -1773,6 +1794,7 @@ export default function EditorOverlay({
               >
                 <canvas
                   ref={imageCanvasRef}
+                  data-plan-canvas={tool === "split" ? undefined : "true"}
                   className="absolute block select-none"
                   style={{
                     left: `${screenImageRect.x}px`,

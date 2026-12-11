@@ -4,7 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { validateDoc } from "../../../shared/editDocument.mjs";
-import { geometryFromLegacy, makeFrames } from "../../../shared/editGeometry.mjs";
+import { affine, geometryFromLegacy, makeFrames } from "../../../shared/editGeometry.mjs";
 import { boardOf, photoOf, setNodeFields } from "./doc/commands";
 import { componentFromBuiltin } from "./doc/components";
 import { createEditHistory } from "./doc/editHistory";
@@ -15,7 +15,10 @@ import { EXIF, envOf } from "./doc/testing/todaysFrame";
 import { artboardLayersOf, asWritten, buildEditorTestApi, framedLike, withUnseen } from "./editorTestApi";
 import { FRAME_TEMPLATES } from "./frameTemplates";
 import { getBasePlacement, getStageBounds } from "./imageMath";
+import { lastEncode } from "./render/encodeCanvas";
+import { exportPixelsOf } from "./render/renderPlan";
 import { roiRectInS2n } from "./render/roiRaster";
+import { recorder } from "./render/testing/recordingContext";
 import { editOf, screenCrop } from "./state/cropGestures";
 import { BASE_STATE } from "./state/editorStateModel";
 import { createDefaultLayer } from "./textState";
@@ -730,5 +733,136 @@ describe("the thumbnails made", () => {
     expect([made.getFrameThumbsMade(), made.getLayerThumbsMade()]).toEqual([2, 3]);
     const none = buildEditorTestApi({ ...tools, frameToolRef: ref() });
     expect([none.getFrameThumbsMade(), none.getLayerThumbsMade()]).toEqual([0, 0]);
+  });
+});
+
+describe("the stage's picture of the photo", () => {
+  it("getPlanCanvas is the raster's or the photo's canvas without a frame, with the draws counted", () => {
+    const draws = { planDrawsRef: ref({ draws: 3, lastDrawMs: 2.5 }) };
+    expect(photo(draws).getPlanCanvas()).toEqual({ draws: 3, lastDrawMs: 2.5, tier: "roi", key: "box", settled: true, width: 1200, height: 350 });
+    expect(photo({ ...draws, roiPaintedRef: ref() }).getPlanCanvas())
+      .toEqual({ draws: 3, lastDrawMs: 2.5, tier: "preview", key: null, settled: true, width: 2200, height: 1100 });
+    // The split tool: the photo's canvas is there, hidden.
+    const hidden = photo({ roiPaintedRef: ref(), imageCanvasRef: ref(canvasOf("preview", 2200, 1100, { visibility: "hidden" })) });
+    expect(hidden.getPlanCanvas()).toEqual({ draws: 0, lastDrawMs: null, tier: null, key: null, settled: false, width: null, height: null });
+  });
+
+  it("getPlanCanvas is the artboard as it is drawn in a frame, nothing before it is", () => {
+    expect(artboard().getPlanCanvas()).toEqual({ draws: 0, lastDrawMs: null, tier: "preview", key: "plain", settled: true, width: 1200, height: 1000 });
+    expect(artboard({ ...DRAWN, tier: "roi", settled: false }).getPlanCanvas()).toMatchObject({ tier: "roi", settled: false });
+    expect(artboard(null).getPlanCanvas()).toMatchObject({ tier: null, key: null, settled: false, width: null });
+  });
+
+  it("getState's planTier is the tier the stage shows", () => {
+    const state = (patch) => buildEditorTestApi({
+      lutTool: { testApi: {} }, stickerTool: { testApi: {} }, editorStateRef: ref(BASE_STATE), cropViewRef: ref({ zoom: 1 }),
+      baseSnapshotRef: ref(), layers: [], displayLayers: [], selectedIds: [], historyRef: ref([]), historyIndexRef: ref(0),
+      viewportSize: { width: 0, height: 0 }, ...patch,
+    }).getState().planTier;
+    expect(state({})).toBe(null);
+    expect(state({ imageCanvasRef: ref(canvasOf("preview", 2200, 1100)) })).toBe("preview");
+    expect(state({ imageCanvasRef: ref(canvasOf("preview", 2200, 1100)), roiCanvasRef: ref(canvasOf("raster", 9, 9)), roiPaintedRef: ref({}) })).toBe("roi");
+    expect(state({ artboardRef: ref({ canvas: canvasOf("artboard", 9, 9), drawn: () => ({ ...DRAWN, tier: "roi" }) }) })).toBe("roi");
+  });
+
+  describe("renderPreviewAt", () => {
+    const S1 = { w: 1200, h: 800 };
+    const PREVIEW = { width: 600, height: 400 };
+    const FRAME_ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
+    const TURNED = { ...BASE_STATE, quarterTurns: 1, freeAngle: 7, crop: { cx: 0.5, cy: 0.5, w: 0.5, h: 0.4 } };
+    let rec;
+    beforeEach(() => {
+      rec = recorder();
+      // A canvas the main thread encodes (there is no Worker here): a PNG's first bytes.
+      vi.stubGlobal("document", {
+        createElement: (tag) => Object.assign(rec.document.createElement(tag), {
+          toBlob: (done, type) => done({ type, arrayBuffer: async () => new Uint8Array([137, 80, 78, 71]).buffer }),
+        }),
+      });
+    });
+
+    // The editor on a 1200 × 800 photo with `state`, the preview half as large, in a frame
+    // where `template` is one; `patch` over the handles.
+    function stage({ state = TURNED, template = null, patch = {} } = {}) {
+      let view = { zoom: 1 };
+      const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => FRAME_ENV });
+      edits.setPhoto({ s1: S1, source: { assetId: 7, path: "/a.jpg" } });
+      edits.setBaseline(BASE_STATE);
+      edits.record(state);
+      if (template) edits.applyTemplate(componentFromBuiltin({ id: template }), { exif: EXIF["Canon R5"] });
+      const turned = state.quarterTurns % 2 ? { w: PREVIEW.height, h: PREVIEW.width } : { w: PREVIEW.width, h: PREVIEW.height };
+      const handles = {
+        lutTool: { testApi: {}, shown: false, strength: 1 }, stickerTool: { testApi: {} },
+        edit: edits.live, editRef: { get current() { return edits.live; } },
+        layoutRef: { get current() { return edits.layoutOf(edits.live.doc); } },
+        cropView: view, cropViewRef: { get current() { return view; } },
+        sourceImageRef: ref({ naturalWidth: S1.w, naturalHeight: S1.h, width: S1.w, height: S1.h }), previewSource: PREVIEW,
+        transformedPreview: rec.picture("preview", turned.w, turned.h), normalizedCrop: { x: 0.25, y: 0.3, width: 0.5, height: 0.4 },
+        editorState: edits.state, roiPaintedRef: ref(), docFramed: !!template,
+        frameToolRef: ref({ thumbsMade: () => 2 }), layerThumbsMadeRef: ref(3),
+        plain: { tier: "preview", get: () => rec.picture("plain", 300, 240), palette: () => null }, contentDims: { width: 300, height: 240 },
+        ...patch,
+      };
+      return { api: buildEditorTestApi(handles, () => handles), doc: edits.live.doc, layout: handles.layoutRef.current };
+    }
+    const transforms = () => rec.log.filter(([, method]) => method === "setTransform").map(([, , ...m]) => m);
+    const drawn = () => rec.log.filter(([, method]) => method === "drawImage").map(([, , what, ...at]) => [what, ...at]);
+
+    it("draws the preview through the crop's window and the angle, at the scale of the artboard's own pixels", async () => {
+      const { api, doc, layout } = stage();
+      const board = exportPixelsOf(doc, layout, S1, { native: true });
+      const got = await api.renderPreviewAt(0.5);
+      expect(got).toEqual({ width: Math.round(board.w * 0.5), height: Math.round(board.h * 0.5), png: "iVBORw==" });
+      const frames = makeFrames(geometryFromLegacy(TURNED), { s1: { w: PREVIEW.width, h: PREVIEW.height } });
+      const m = affine.mul(affine.scale(got.width / frames.s3.w, got.height / frames.s3.h), frames.M("S2", "S3"));
+      const [first] = transforms();
+      affine.toCanvas(m).forEach((v, i) => expect(first[i]).toBeCloseTo(v, 9));
+      expect(drawn()).toEqual([["preview", 0, 0]]);
+    });
+
+    it("leaves the stage as it was: the thumbnails made and the saves encoded are as many", async () => {
+      const { api } = stage();
+      const before = [api.getFrameThumbsMade(), api.getLayerThumbsMade(), lastEncode()];
+      await api.renderPreviewAt(0.25);
+      await api.renderPreviewAt(null, { tier: "preview", raw: true });
+      expect([api.getFrameThumbsMade(), api.getLayerThumbsMade(), lastEncode()]).toEqual(before);
+      expect(rec.log.filter(([, method]) => method === "getImageData")).toEqual([]);
+    });
+
+    it("mixes in the LUT as the stage does, at its strength", async () => {
+      const graded = rec.picture("graded", 400, 600);
+      const { api } = stage({ patch: { lutTool: { testApi: {}, shown: true, strength: 0.4, gradedTransformed: graded } } });
+      await api.renderPreviewAt(0.5);
+      expect(drawn()).toEqual([["preview", 0, 0], ["graded", 0, 0]]);
+      expect(rec.log).toContainEqual(["c0.ctx", "globalAlpha", 0.4]);
+    });
+
+    it("raw is the preview's own pixels of what the crop keeps, unscaled and unsmoothed", async () => {
+      const { api } = stage({ state: { ...TURNED, freeAngle: 0 } });
+      const got = await api.renderPreviewAt(null, { tier: "preview", raw: true });
+      // 0.25, 0.3, 0.5, 0.4 of the turned preview, 400 × 600.
+      expect([got.width, got.height]).toEqual([200, 240]);
+      expect(rec.log).toContainEqual(["c0.ctx", "imageSmoothingEnabled", false]);
+      expect(transforms()[0]).toEqual([1, 0, 0, 1, -100, -180]);
+    });
+
+    it("draws the sharp raster where it is asked for, and says so where there is none", async () => {
+      await expect(stage().api.renderPreviewAt(0.5, { tier: "roi" })).rejects.toThrow(/no sharp raster/);
+      const roi = { key: "k", box: { x: 0, y: 0, w: 1200, h: 800 }, scale: 1, size: { w: 1200, h: 800 }, canvas: rec.picture("raster", 1200, 800) };
+      const { api } = stage({ patch: { roi } });
+      await api.renderPreviewAt(0.5, { tier: "roi" });
+      expect(drawn()).toEqual([["raster", 0, 0]]);
+    });
+
+    it("in a frame draws the artboard from the tier it was drawn from, and will not draw another", async () => {
+      const { api, doc, layout } = stage({ template: "bar-id" });
+      const board = exportPixelsOf(doc, layout, S1, { native: true });
+      const got = await api.renderPreviewAt(0.25);
+      expect([got.width, got.height]).toEqual([Math.round(board.w * 0.25), Math.round(board.h * 0.25)]);
+      expect(drawn().map(([what]) => what)).toContain("plain");
+      await expect(api.renderPreviewAt(0.25, { tier: "roi" })).rejects.toThrow(/drawn from the preview tier, not the roi one/);
+      await expect(api.renderPreviewAt(0.25, { tier: "preview", raw: true })).rejects.toThrow(/raw/);
+      await expect(api.renderPreviewAt(0.25, { tier: "sharp" })).rejects.toThrow(/tier is/);
+    });
   });
 });

@@ -1,12 +1,19 @@
 // Frame timings while dragging, zooming and scrubbing in the editor, on a big
 // photo imported into a throwaway catalog. node interaction.js [stem]
+// REPS: each segment that many times, with the median printed after (1 if not given).
+// WINDOW=2560x1440: the app's window that size first (what the screen allows).
+// Each segment also says how many times the stage's picture of the photo was drawn
+// (getPlanCanvas().draws) and the main-thread GPU readbacks (lib.js readbacks) in it.
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { PHOTOS, helpers, installSampler, sample, metrics, fmt } = require("./lib");
+const { DESKTOP, PHOTOS, helpers, installSampler, sample, metrics, counted, medianOf, fmt } = require("./lib");
 const { launchApp, closeApp, callTool } = helpers;
+const { captureElement } = require(path.join(DESKTOP, "e2e/helpers/screenshot.js"));
+const sharp = require(path.join(DESKTOP, "node_modules/sharp"));
 
 const STEM = process.argv[2] || "p45";
+const REPS = Number(process.env.REPS || 1);
 const ONLY = (process.env.ONLY || "").split(",").filter(Boolean);
 const want = (k) => !ONLY.length || ONLY.includes(k);
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -39,6 +46,39 @@ async function wiggle(window, at, dx, dy, rounds = 2, steps = 60) {
 }
 
 const state = (w) => w.evaluate(() => window.__afterframeTest.getState());
+const api = (w, name, ...args) => w.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
+
+// The app's window resized to [w, h], laid out at it: what it came to, in px of the page.
+async function sizeWindow(app, window, [w, h]) {
+  const win = await app.browserWindow(window);
+  await win.evaluate((bw, size) => { bw.setMinimumSize(400, 300); bw.setSize(...size); }, [w, h]);
+  await window.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  return window.evaluate(() => ({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio }));
+}
+
+// The photo's crop set to the middle `share` of it, as one step (the test api's document).
+async function cropTo(window, share) {
+  const doc = await api(window, "getDocument");
+  doc.artboards[0].children.find(({ id }) => id === "photo").geometry.crop = { cx: 0.5, cy: 0.5, w: share, h: share };
+  await api(window, "loadDocument", doc);
+}
+
+// How sharp a picture is: the RMS of its Laplacian, on its luma.
+function laplacianRms({ data, width, height, channels }) {
+  const luma = (x, y) => {
+    const i = (y * width + x) * channels;
+    return 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+  };
+  let sum = 0, n = 0;
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      const l = 4 * luma(x, y) - luma(x - 1, y) - luma(x + 1, y) - luma(x, y - 1) - luma(x, y + 1);
+      sum += l * l;
+      n += 1;
+    }
+  }
+  return n ? Math.sqrt(sum / n) : 0;
+}
 
 async function main() {
   const importDir = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-perfphotos-"));
@@ -46,24 +86,57 @@ async function main() {
   const ctx = await launchApp({ testName: "perf-interaction" });
   const { app, window } = ctx;
   const results = {};
-  const record = async (key, fn, extra = false) => {
+  // A segment `key`, REPS times: its frames and long tasks (sample), the stage's draws and
+  // the readbacks in it; `reset` after each run puts back what it changed, where it does.
+  const record = async (key, fn, extra = false, { reset = null } = {}) => {
     if (!extra && (process.env.SKIPBASE || !want(key))) return;
-    try {
-      results[key] = await sample(window, fn);
-      const s = await state(window).catch(() => null);
-      const brief = s && { tool: s.tool, crop: s.cropRect && [s.cropRect.width, s.cropRect.height].map(Math.round), angle: s.freeAngle, zoom: s.imageZoom && +s.imageZoom.toFixed(3), turns: s.quarterTurns, hist: s.historyLength, layers: s.layers.length, pad: s.canvasPad };
-      console.log(key, fmt(results[key]), "| state", fmt(brief));
-    } catch (e) {
-      console.log(key, "FAILED", e.message.split("\n")[0]);
+    const runs = [];
+    for (let rep = 0; rep < REPS; rep++) {
+      try {
+        const { out, readbacks, draws } = await counted(window, () => sample(window, fn));
+        runs.push({ ...out, draws, readbacks: readbacks.total, readbackKinds: readbacks });
+        const s = await state(window).catch(() => null);
+        const brief = s && { tool: s.tool, crop: s.cropRect && [s.cropRect.width, s.cropRect.height].map(Math.round), angle: s.freeAngle, zoom: s.imageZoom && +s.imageZoom.toFixed(3), turns: s.quarterTurns, hist: s.historyLength, layers: s.layers.length, pad: s.canvasPad, tier: s.planTier };
+        console.log(key, REPS > 1 ? `rep ${rep + 1}/${REPS}` : "", fmt(runs.at(-1)), "| state", fmt(brief));
+        if (reset) await reset();
+      } catch (e) {
+        console.log(key, "FAILED", e.message.split("\n")[0]);
+      }
     }
+    if (runs.length > 1) console.log(key, "median", fmt(medianOf(runs)));
+    results[key] = runs;
+  };
+  // A segment timed by itself: fn() returns its numbers, REPS times, then their median.
+  const timed = async (key, fn) => {
+    if (process.env.SKIPBASE || !want(key)) return;
+    const runs = [];
+    for (let rep = 0; rep < REPS; rep++) {
+      try {
+        runs.push(await fn(rep));
+        console.log(key, REPS > 1 ? `rep ${rep + 1}/${REPS}` : "", fmt(runs.at(-1)));
+      } catch (e) {
+        console.log(key, "FAILED", e.message.split("\n")[0]);
+      }
+    }
+    if (runs.length > 1) console.log(key, "median", fmt(medianOf(runs)));
+    results[key] = runs;
   };
   try {
+    if (process.env.WINDOW) console.log("window", fmt(await sizeWindow(app, window, process.env.WINDOW.split("x").map(Number))));
     await callTool(ctx.mcpPort, "import_directory", { image_dirs: [importDir] });
     await installSampler(window);
     const rows = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 500 }));
     const row = rows.find((r) => r.stem === STEM);
-    await window.evaluate((item) => window.__afterframeTest.openEditor(item), row);
-    await window.waitForFunction(() => window.__afterframeTest.getEditReady?.() === true, null, { timeout: 30000 });
+    const openPhoto = async () => {
+      if (await api(window, "getEditorOpen")) {
+        await api(window, "closeEditor");
+        await window.waitForFunction(() => !window.__afterframeTest.getEditorOpen(), null, { timeout: 10000 });
+        await pause(800);
+      }
+      await window.evaluate((item) => window.__afterframeTest.openEditor(item), row);
+      await window.waitForFunction(() => window.__afterframeTest.getEditReady?.() === true, null, { timeout: 30000 });
+    };
+    await openPhoto();
     await pause(3000);
     await window.evaluate(() => window.__afterframeTest.setTool("crop"));
     await pause(500);
@@ -75,7 +148,9 @@ async function main() {
     const centre = page(r.x + r.width / 2, r.y + r.height / 2);
 
     await record("idle-1s", () => pause(1000));
-    await record("crop-corner-drag", () => drag(window, page(r.x + r.width - 12, r.y + r.height - 12), page(r.x + r.width - 160, r.y + r.height - 120)));
+    await record("crop-corner-drag", () => drag(window, page(r.x + r.width - 12, r.y + r.height - 12), page(r.x + r.width - 160, r.y + r.height - 120)), false, {
+      reset: async () => { await api(window, "undo"); await pause(400); },
+    });
     await pause(400);
     await record("photo-pan", () => wiggle(window, centre, -60, -40));
     await pause(400);
@@ -94,16 +169,21 @@ async function main() {
       await wiggle(window, { x: sb.x + sb.width * 0.2, y: sb.y + sb.height / 2 }, sb.width * 0.5, 0);
     });
     await pause(400);
+    // With a mirror (I2): four quarter turns and Flip H.
     await record("rotate-90-x4", async () => {
       for (let i = 0; i < 4; i++) { await window.getByRole("button", { name: /90° L/ }).click(); await pause(250); }
+      await window.getByRole("button", { name: /Flip H/ }).click(); await pause(250);
     });
     await pause(400);
+    // A mirror (I2), then what is undone and done again is it.
     await record("undo-redo-x6", async () => {
+      await window.getByRole("button", { name: /Flip H/ }).click(); await pause(250);
       for (let i = 0; i < 3; i++) {
         await window.evaluate(() => window.__afterframeTest.undo()); await pause(150);
         await window.evaluate(() => window.__afterframeTest.redo()); await pause(150);
       }
     });
+    await windowSegments({ app, window, record, timed, api, openPhoto, wiggle, pause });
     if (process.env.EXTRA) await require(path.resolve(process.env.EXTRA))({ window, app, record: (k, fn) => record(k, fn, true), drag, wiggle, pause, state, page, box });
     console.log("metrics", fmt(await metrics(app)));
   } finally {
@@ -111,6 +191,199 @@ async function main() {
     fs.rmSync(importDir, { recursive: true, force: true });
   }
   return results;
+}
+
+// The window view (the text tool) and the tools around it, after the crop tool's: R4's
+// I3, T1, W-ROI and S1 (docs/edit-document.md).
+async function windowSegments({ app, window, record, timed, api, openPhoto, wiggle, pause }) {
+  const viewport = () => window.locator("[data-editor-viewport='true']").boundingBox();
+  const middleOf = async () => {
+    const vp = await viewport();
+    const { outputRect: o } = await state(window);
+    return { x: vp.x + o.x + o.width / 2, y: vp.y + o.y + o.height / 2 };
+  };
+  const wheelAt = async (at, dx, dy, n) => {
+    await window.mouse.move(at.x, at.y);
+    for (let i = 0; i < n; i++) { await window.mouse.wheel(dx, dy); await pause(8); }
+  };
+  // Sideways the wheel pans the window view, up and down it zooms (128-done-keeps-history).
+  const panAndWheel = async (suffix) => {
+    await record(`window-pan${suffix}`, async () => {
+      const at = await middleOf();
+      await wheelAt(at, -30, 0, 30);
+      await wheelAt(at, 30, 0, 30);
+    });
+    await pause(400);
+    await record(`window-wheel${suffix}`, async () => {
+      const at = await middleOf();
+      await wheelAt(at, 0, -30, 20);
+      await wheelAt(at, 0, 30, 20);
+    });
+    await pause(400);
+  };
+  await api(window, "setTool", "text");
+  await pause(600);
+  await panAndWheel("");
+  await api(window, "setTool", "frame");
+  await pause(800);
+  await api(window, "applyFramePreset", "blur-card");
+  await pause(1500);
+  await api(window, "setTool", "text");
+  await pause(800);
+  await panAndWheel("-framed");
+  await api(window, "setTool", "frame");
+  await pause(600);
+  await api(window, "clearFramePreset");
+  await api(window, "setTool", "text");
+  await pause(800);
+
+  // The window made smaller and larger again, 30 steps each way, a frame apart.
+  await record("window-resize", async () => {
+    const win = await app.browserWindow(window);
+    const [w, h] = await win.evaluate((bw) => bw.getSize());
+    for (const sign of [-1, 1]) {
+      for (let i = 1; i <= 30; i++) {
+        const k = sign < 0 ? i / 30 : 1 - i / 30;
+        await win.evaluate((bw, size) => bw.setSize(...size), [Math.round(w - 300 * k), Math.round(h - 180 * k)]);
+        await window.evaluate(() => new Promise((r) => requestAnimationFrame(r)));
+      }
+    }
+  });
+  await pause(600);
+
+  // From a crop of 30 % let go of (the crop tool left for the text tool) to the sharp
+  // raster on the stage (planTier "roi"), with the main process's and the GPU's memory
+  // at their highest, read every 50 ms.
+  await timed("window-roi", async () => {
+    await api(window, "setTool", "crop");
+    await pause(600);
+    const before = await api(window, "getDocument");
+    await cropTo(window, 0.3);
+    await api(window, "waitForRender");
+    await pause(600);
+    const peaks = { Tab: 0, GPU: 0 };
+    let polling = true;
+    const poll = (async () => { while (polling) { for (const m of await metrics(app)) if (m.type in peaks) peaks[m.type] = Math.max(peaks[m.type], m.mb); await pause(50); } })();
+    const { out, draws, readbacks } = await counted(window, () => sample(window, () => window.evaluate(async () => {
+      const t0 = performance.now();
+      window.__afterframeTest.setTool("text");
+      await new Promise((resolve, reject) => {
+        const tick = () => {
+          if (window.__afterframeTest.getState().planTier === "roi") return resolve();
+          if (performance.now() - t0 > 20000) return reject(new Error("no sharp raster in 20 s"));
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+      window.__roiMs = performance.now() - t0;
+    })));
+    polling = false;
+    await poll;
+    const roiMs = Math.round(await window.evaluate(() => window.__roiMs));
+    await api(window, "loadDocument", before);
+    await pause(600);
+    return { roiMs, longestTask: out.longestTask, p95: out.p95, over33: out.over33, draws, readbacks: readbacks.total, peakTabMB: peaks.Tab, peakGpuMB: peaks.GPU };
+  });
+
+  // From a tool's button to the first frame with the stage's picture settled again, and
+  // how many frames in between had none (getPlanCanvas().settled false).
+  for (const [from, to] of [["crop", "text"], ["text", "crop"], ["crop", "frame"], ["frame", "crop"]]) {
+    await timed(`tool-switch ${from}-${to}`, async () => {
+      await api(window, "setTool", from);
+      await pause(800);
+      const { out, draws, readbacks } = await counted(window, () => sample(window, () => window.evaluate(async (tool) => {
+        const t0 = performance.now();
+        window.__afterframeTest.setTool(tool);
+        let unsettled = 0;
+        await new Promise((resolve) => {
+          const tick = () => {
+            const plan = window.__afterframeTest.getPlanCanvas?.();
+            if (plan?.settled && window.__afterframeTest.getState().tool === tool) return resolve();
+            unsettled += 1;
+            if (performance.now() - t0 > 10000) return resolve();
+            requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        });
+        window.__switch = { ms: performance.now() - t0, unsettled };
+      }, to)));
+      const { ms, unsettled } = await window.evaluate(() => window.__switch);
+      return { ms: Math.round(ms), unsettledFrames: unsettled, longestTask: out.longestTask, draws, readbacks: readbacks.total };
+    });
+  }
+
+  // The split tool's region moved about.
+  await api(window, "setTool", "split");
+  await window.waitForSelector("[data-split-picture='ready']", { timeout: 30000 }).catch(() => {});
+  await pause(600);
+  await record("split-region-drag", async () => {
+    const r = await window.getByTestId("split-region").boundingBox();
+    await wiggle(window, { x: r.x + r.width / 2, y: r.y + r.height / 2 }, 40, 20);
+  });
+
+  // Into the split tool on the photo just opened (the stage's picture is the photo's, kept
+  // with it): to its picture "ready", and to the first picture of it (the soft one where
+  // there is one: data-split-soft-gen; else data-split-picture-gen), by the generation
+  // moving on from what it was, not by its being > 0 (it is not cleared in a session).
+  // SPLIT_CROP=0.3 cuts the photo to the middle 30 % first; SPLIT_AFTER_TEXT=1 shows it in
+  // the text tool first, to the sharp raster, and reads how sharp the split's picture is.
+  const share = Number(process.env.SPLIT_CROP || 1);
+  const afterText = process.env.SPLIT_AFTER_TEXT === "1";
+  await timed(`split-enter${share < 1 ? `-crop${share}` : ""}${afterText ? "-after-text" : ""}`, async () => {
+    await openPhoto();
+    await pause(1500);
+    if (share < 1) {
+      await cropTo(window, share);
+      await api(window, "waitForRender");
+    }
+    await api(window, "setTool", afterText ? "text" : "crop");
+    if (afterText) await window.waitForFunction(() => window.__afterframeTest.getState().planTier === "roi", null, { timeout: 30000 });
+    await pause(1000);
+    const peaks = { Tab: 0, GPU: 0 };
+    let polling = true;
+    const poll = (async () => { while (polling) { for (const m of await metrics(app)) if (m.type in peaks) peaks[m.type] = Math.max(peaks[m.type], m.mb); await pause(50); } })();
+    const { out, draws, readbacks } = await counted(window, () => sample(window, () => window.evaluate(async () => {
+      const gens = () => {
+        const soft = document.querySelector("[data-split-soft-gen]")?.getAttribute("data-split-soft-gen") ?? null;
+        const picture = document.querySelector("[data-split-picture-gen]")?.getAttribute("data-split-picture-gen") ?? null;
+        return { soft, picture };
+      };
+      const was = gens();
+      const t0 = performance.now();
+      window.__afterframeTest.openTool("split");
+      const marks = {};
+      await new Promise((resolve, reject) => {
+        const tick = () => {
+          const now = gens();
+          const t = performance.now() - t0;
+          if (marks.first == null && ((now.soft !== null && now.soft !== was.soft) || (now.picture !== null && now.picture !== was.picture))) {
+            marks.first = t;
+            marks.firstWasSoft = now.soft !== null && now.soft !== was.soft;
+          }
+          if (document.querySelector("[data-split-picture='ready']")) marks.ready = t;
+          if (marks.ready != null && marks.first != null) return resolve();
+          if (t > 30000) return reject(new Error("the split's picture not ready in 30 s"));
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+      window.__split = marks;
+    })));
+    polling = false;
+    await poll;
+    const marks = await window.evaluate(() => window.__split);
+    const result = {
+      readyMs: Math.round(marks.ready), firstMs: Math.round(marks.first), firstWasSoft: marks.firstWasSoft,
+      longestTask: out.longestTask, draws, readbacks: readbacks.total, peakTabMB: peaks.Tab, peakGpuMB: peaks.GPU,
+    };
+    if (afterText) {
+      // As it is on the screen: a screenshot of the split's picture, its Laplacian RMS.
+      const png = await captureElement(app, window, window.locator("[data-split-picture]"));
+      const { data, info } = await sharp(png).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+      result.laplacianRms = +laplacianRms({ data, width: info.width, height: info.height, channels: info.channels }).toFixed(3);
+    }
+    return result;
+  });
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

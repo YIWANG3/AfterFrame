@@ -585,6 +585,43 @@ test.describe("with the depth section (macOS)", () => {
     await expect(window.locator("[data-depth-map]")).toHaveCount(0);
   });
 
+  test("with margins the depth map stays on the photo: the margins keep their colour", async () => {
+    await fresh({ layers: [] });
+    await hook("openTool", "frame");
+    await hook("setPad", { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 });
+    await window.locator("[data-frame-aspect]").getByRole("button", { name: "4:5", exact: true }).click();
+    await expect.poll(async () => (await state()).canvasAspect).toBe("4:5");
+    await window.locator('[data-bg-color="#ffffff"]').click();
+    await expect.poll(async () => (await state()).canvasBg).toMatchObject({ mode: "solid", color: "#ffffff" });
+    await toDepth();
+    await window.getByText(/Show depth map/i).click();
+    await expect(window.locator("[data-depth-map]")).toBeVisible();
+    await drawn();
+    const s = await state();
+    expect(isFramed(s)).toBe(true);
+    const { outputRect: o, outputContentRect: c } = s;
+    // 4:5 makes the margins above and below the photo tall: half way across each.
+    expect(c.y - o.y).toBeGreaterThan(0.1 * o.height);
+    const above = (c.y - o.y) / 2 / o.height;
+    const below = (c.y + c.height + (o.y + o.height - c.y - c.height) / 2 - o.y) / o.height;
+    const margins = [above, below].flatMap((fy) => [0.15, 0.4, 0.6, 0.85].map((fx) => [fx, fy]));
+    // On the photo, well inside it: near parts light, far ones dark, over grey at 70%.
+    const onPhoto = gridOf(showsIn(o, s)).filter(({ fx, fy }) => {
+      const [cx, cy] = [(o.x + fx * o.width - c.x) / c.width, (o.y + fy * o.height - c.y) / c.height];
+      return cx > 0.03 && cx < 0.97 && cy > 0.03 && cy < 0.97;
+    });
+    expect(onPhoto.length).toBeGreaterThan(20);
+    await expect.poll(async () => {
+      const shown = await captureComposed(app, window);
+      const offColour = margins.filter(([fx, fy]) => shown(fx, fy).some((v) => v < 255 - 8))
+        .map(([fx, fy]) => `the margin at ${fx.toFixed(2)},${fy.toFixed(2)}: ${shown(fx, fy)}`);
+      return [...offColour, ...wrongAt(onPhoto, (fx, fy) => shown(fx, fy)[0] < 128)];
+    }, { timeout: 15_000 }).toEqual([]);
+    await toDepth();
+    await window.getByText(/Show depth map/i).click();
+    await expect(window.locator("[data-depth-map]")).toHaveCount(0);
+  });
+
   // Needs no model: what is on screen is found to be another file first.
   test("a photo replaced on disk while it is open gets no depth, and the panel says to open it again", async () => {
     await fresh({ depth: null });

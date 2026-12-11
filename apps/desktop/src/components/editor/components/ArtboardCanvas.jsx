@@ -50,7 +50,10 @@ function useDevicePixelRatio() {
 //   drawn()  { key, tier, lutId, width, height, content, settled }, null before
 //            anything is: the plain preview drawn, the canvas's size, the photo's rect
 //            on it, and whether it is as large and shows what was last asked of it
-export default function ArtboardCanvas({ rect, contentRect, contentDims, bg, photoStyle, mockup, plain, ref }) {
+// `stage`: it is the stage's picture of the photo (data-plan-canvas, data-plan-tier, as
+// the test api reads them), not the split tool's stand-in; `onDraw(ms)` is told of each
+// draw and how long it took.
+export default function ArtboardCanvas({ rect, contentRect, contentDims, bg, photoStyle, mockup, plain, stage = false, onDraw, ref }) {
   const canvasRef = useRef(null);
   const asset = mockupById(mockup?.id);
   const image = useMockupImage(asset?.id);
@@ -65,6 +68,7 @@ export default function ArtboardCanvas({ rect, contentRect, contentDims, bg, pho
   const drawnRef = useRef(null); // what is on the canvas: { keys, image, key, tier, lutId, content }
   function draw() {
     const canvas = canvasRef.current;
+    const began = performance.now();
     const photo = plain.get();
     if (!canvas || !photo?.width || !(rect.width > 0 && rect.height > 0)) return;
     const { W, H, content } = backing;
@@ -83,6 +87,7 @@ export default function ArtboardCanvas({ rect, contentRect, contentDims, bg, pho
       palette: bg?.mode === "palette" ? plain.palette() : undefined,
     });
     drawnRef.current = { keys, image, key: plain.key, tier: plain.tier, lutId: plain.lutId, content };
+    onDraw?.(performance.now() - began);
   }
 
   const latest = useRef(null);
@@ -128,6 +133,8 @@ export default function ArtboardCanvas({ rect, contentRect, contentDims, bg, pho
       data-frame-mockup={asset ? mockup.id : undefined}
       data-mockup-ready={asset ? String(!!image) : undefined}
       data-artboard-tier={plain.tier ?? undefined}
+      data-plan-canvas={stage ? "true" : undefined}
+      data-plan-tier={stage ? plain.tier ?? undefined : undefined}
       className="pointer-events-none absolute block"
       style={{
         left: `${snap(rect.x)}px`, top: `${snap(rect.y)}px`,

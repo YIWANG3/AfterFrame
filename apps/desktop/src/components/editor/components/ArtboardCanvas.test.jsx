@@ -155,6 +155,20 @@ describe("what is drawn", () => {
     });
   });
 
+  it("as the stage's picture of the photo says so, and which tier it is drawn from, and tells of each draw", async () => {
+    await show({ bg: null });
+    expect(canvas.attributes).not.toHaveProperty("data-plan-canvas");
+    expect(canvas.attributes).not.toHaveProperty("data-plan-tier");
+    const draws = [];
+    await show({ stage: true, onDraw: (ms) => draws.push(ms), plain: { ...plainOf("roi-photo"), tier: "roi" } });
+    expect(canvas.attributes).toMatchObject({ "data-plan-canvas": "true", "data-plan-tier": "roi" });
+    expect(draws).toHaveLength(1);
+    expect(draws[0]).toBeGreaterThanOrEqual(0);
+    await show({ plain: { ...plainOf(null, null), tier: null } });
+    expect(canvas.attributes).not.toHaveProperty("data-plan-tier");
+    expect(draws).toHaveLength(1); // nothing to draw
+  });
+
   it("is nothing while there is no photo, and is there with it", async () => {
     await show({ plain: plainOf(null, null) });
     expect(composed).toEqual([]);

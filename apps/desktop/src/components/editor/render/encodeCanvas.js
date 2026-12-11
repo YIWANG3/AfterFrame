@@ -128,23 +128,26 @@ async function encodeOnMainThread(canvas, mimeType, quality, rect) {
 // the caller releases it. `quality`: 0..1, the editor's where it is not given
 // (encodeQuality), as toBlob takes it. `rect`: { left, top, width, height } in
 // whole pixels inside the canvas, the block of it the file is of; the whole
-// canvas where it is not given.
-export async function encodeCanvas(canvas, mimeType, quality = encodeQuality(mimeType), rect = null) {
+// canvas where it is not given. `count`: false for an encode that is not a save (the
+// test api's renderPreviewAt), which lastEncode() then does not know of.
+export async function encodeCanvas(canvas, mimeType, quality = encodeQuality(mimeType), rect = null, { count = true } = {}) {
+  const counted = (path) => {
+    if (!count) return;
+    encodes += 1;
+    lastPath = path;
+    lastFormat = formatOf(mimeType);
+  };
   if (canUseWorker()) {
     try {
       const bitmap = await snapshotCanvas(canvas, rect);
       const buffer = await encodeInWorker(bitmap, mimeType, quality);
-      encodes += 1;
-      lastPath = "worker";
-      lastFormat = formatOf(mimeType);
+      counted("worker");
       return buffer;
     } catch (error) {
       console.warn("[encodeCanvas] encoding on the main thread instead:", error?.message || error);
     }
   }
   const blob = await encodeOnMainThread(canvas, mimeType, quality, rect);
-  encodes += 1;
-  lastPath = "main";
-  lastFormat = formatOf(mimeType);
+  counted("main");
   return blob.arrayBuffer();
 }

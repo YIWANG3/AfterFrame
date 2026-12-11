@@ -1,5 +1,6 @@
 // Open and save timings for big photos, in a throwaway catalog.
-// node open-save.js
+// STEMS=p24,p45,p12,p100 REPS=5 node open-save.js (STEMS: the photos, p24, p45 and p12
+// if not given)
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -7,6 +8,7 @@ const { PHOTOS, helpers, installSampler, metrics, fmt } = require("./lib");
 const { launchApp, closeApp, callTool } = helpers;
 
 const REPS = Number(process.env.REPS || 3);
+const STEMS = (process.env.STEMS || "p24,p45,p12").split(",").filter(Boolean);
 
 (async () => {
   const importDir = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-perfphotos-"));
@@ -22,7 +24,7 @@ const REPS = Number(process.env.REPS || 3);
     const rows = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 500 }));
     const pick = (stem) => rows.find((r) => r.stem === stem);
     console.log("metrics idle", fmt(await metrics(app)));
-    for (const stem of ["p24", "p45", "p12"]) {
+    for (const stem of STEMS) {
       const row = pick(stem);
       if (!row) { console.log("no row", stem); continue; }
       for (let i = 0; i < REPS; i++) {
@@ -30,6 +32,8 @@ const REPS = Number(process.env.REPS || 3);
           const perf = window.__perf;
           perf.start();
           const t0 = performance.now();
+          // The stage's draws before: the count is the editor's and may carry over.
+          const draws0 = window.__afterframeTest.getPlanCanvas?.()?.draws ?? 0;
           window.__afterframeTest.openEditor(item);
           const marks = {};
           await new Promise((resolve, reject) => {
@@ -40,7 +44,9 @@ const REPS = Number(process.env.REPS || 3);
               if (!marks.mounted && typeof api.getPreviewReady === "function") marks.mounted = now - t0;
               if (!marks.preview && api.getPreviewReady?.()) marks.preview = now - t0;
               if (!marks.edit && api.getEditReady?.()) marks.edit = now - t0;
-              if (marks.edit) return resolve();
+              // The stage's picture of the photo first drawn (getPlanCanvas().draws up).
+              if (!marks.basePainted && (api.getPlanCanvas?.()?.draws ?? 0) > draws0) marks.basePainted = now - t0;
+              if (marks.edit && marks.basePainted) return resolve();
               if (now > deadline) return reject(new Error("open timeout"));
               requestAnimationFrame(tick);
             };

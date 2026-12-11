@@ -23,14 +23,18 @@ import { FRAME_ID, fillFromLegacy, legacyFromDoc } from "./doc/legacy";
 import { photoDoc } from "./doc/photoDoc";
 import { EDITOR_TOOLS } from "./editorTools";
 import { isUserTemplate } from "./frameUserTemplates";
-import { getSourceDimensions } from "./render/canvasHelpers";
+import { mockupById, mockupImageIfLoaded } from "./mockups";
+import { getSourceDimensions, releaseCanvasImage } from "./render/canvasHelpers";
+import { composeArtboard } from "./render/composeArtboard";
+import { mockupRotation } from "./render/mockupLayout";
+import { exportPixelsOf } from "./render/renderPlan";
 import { previewContentRect } from "./render/renderContent";
 import { getBasePlacement, getStageBounds } from "./imageMath";
 import { layerTreeOf } from "./layers/layerTree";
 import { editOf, screenCrop } from "./state/cropGestures";
 import { resolveSplitOutputDir } from "./state/useSplitExport";
-import { lastEncode } from "./render/encodeCanvas";
-import { roiRectInS2n } from "./render/roiRaster";
+import { encodeCanvas, lastEncode } from "./render/encodeCanvas";
+import { roiDisplayMatrix, roiRectInS2n } from "./render/roiRaster";
 import { traceNextSave } from "./render/saveDocument";
 import { adoptTestDepthEngine } from "./render/executors";
 import { loadLayerFonts } from "./render/drawLayers";
@@ -95,6 +99,185 @@ function pixelAt(canvas, fx, fy) {
 // ArtboardCanvas's drawn(), else null.
 function seenArtboard(artboard) {
   return artboard && isSeen(artboard.canvas) ? artboard.drawn() : null;
+}
+
+// ── The photo's picture on the stage ─────────────────────────────────────────
+
+// Which picture of the photo the stage shows: "roi" (the sharp raster) or "preview",
+// null where it shows none of them (the split tool, before the photo is drawn). In a
+// frame, the one the artboard was drawn from.
+function planTierOf(h) {
+  if (h.artboardRef?.current) return seenArtboard(h.artboardRef.current)?.tier ?? null;
+  if (h.roiPaintedRef?.current && isSeen(h.roiCanvasRef?.current)) return "roi";
+  return isSeen(h.imageCanvasRef?.current) ? "preview" : null;
+}
+
+// What getPlanCanvas says of it: how many times it was drawn and how long the last draw
+// took (the artboard, the photo's canvas and the raster are each counted, EditorOverlay's
+// planDrawsRef), the tier, what is drawn (the artboard's key; the raster's without a
+// frame; null for the whole preview, which the photo's canvas holds), whether that is
+// what was last asked of it, and the size of the canvas that shows it.
+function planCanvasOf(h) {
+  const { draws, lastDrawMs } = h.planDrawsRef?.current ?? { draws: 0, lastDrawMs: null };
+  const tier = planTierOf(h);
+  const artboard = h.artboardRef?.current ? seenArtboard(h.artboardRef.current) : null;
+  if (artboard) {
+    const { key, settled, width, height } = artboard;
+    return { draws, lastDrawMs, tier, key, settled, width, height };
+  }
+  const canvas = { roi: h.roiCanvasRef?.current, preview: h.imageCanvasRef?.current }[tier] ?? null;
+  return {
+    draws, lastDrawMs, tier,
+    key: tier === "roi" ? h.roi?.key ?? null : null,
+    settled: !!tier,
+    width: canvas?.width ?? null, height: canvas?.height ?? null,
+  };
+}
+
+// The bytes of a file, as base64: what leaves the page as a string.
+function base64Of(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
+const TIERS = ["auto", "preview", "roi"];
+
+// A canvas of its own, as large, drawn on with the stage's smoothing.
+function targetOf(width, height, smooth = true) {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  ctx.imageSmoothingEnabled = smooth;
+  if (smooth) ctx.imageSmoothingQuality = "high";
+  return { canvas, ctx };
+}
+
+// `picture` on `ctx` through `m` (its px → the target's), and over it at the LUT's
+// strength the copy of it graded, as the stage mixes the two.
+function drawMixed(ctx, m, picture, graded, strength) {
+  ctx.setTransform(...affine.toCanvas(m));
+  ctx.drawImage(picture, 0, 0);
+  if (graded) {
+    ctx.globalAlpha = strength;
+    ctx.drawImage(graded, 0, 0);
+    ctx.globalAlpha = 1;
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+}
+
+// The artboard, as ArtboardCanvas draws it, at W × H: the picture the stage's artboard
+// was drawn from (usePlainPreview's get(), of the tier it picked), the photo where the
+// layout puts it.
+function drawFramedAt(h, W, H) {
+  const layout = h.layoutRef.current;
+  const photo = h.plain?.get();
+  if (!photo?.width || !layout?.photo) throw new Error("renderPreviewAt: the artboard has no picture of the photo yet");
+  const { box } = layout.photo;
+  const kx = W / layout.size.w;
+  const ky = H / layout.size.h;
+  const content = { x: box.x * kx, y: box.y * ky, width: box.w * kx, height: box.h * ky };
+  const { bg, photo: photoStyle } = h.editorState?.canvas ?? {};
+  const mockup = h.planCamera ?? null;
+  const asset = mockupById(mockup?.id);
+  const image = asset ? mockupImageIfLoaded(asset.id) : null;
+  if (asset && !image) throw new Error("renderPreviewAt: the camera's picture has not loaded");
+  const spec = asset && { ...mockup, rotation: mockupRotation(asset, mockup, h.contentDims.width, h.contentDims.height) };
+  const { canvas, ctx } = targetOf(W, H);
+  composeArtboard(ctx, {
+    W, H, contentRect: content, short: Math.min(content.width, content.height), photo,
+    bg, photoStyle, mockup: asset && { asset, spec, image },
+    palette: bg?.mode === "palette" ? h.plain.palette() : undefined,
+  });
+  return canvas;
+}
+
+// The photo without a frame at W × H, from the preview or the sharp raster: cropped and
+// straightened in one draw (the crop's window and the angle: S2, or the raster's px, to
+// S3, then to the target), graded as the stage mixes it.
+function drawPhotoAt(h, W, H, tier) {
+  const { geometry } = photoOf(h.editRef.current.doc);
+  const lut = h.lutTool ?? {};
+  if (tier === "roi") {
+    const graded = lut.shown ? lut.gradedRoi : null;
+    const { width, height } = getSourceDimensions(h.sourceImageRef.current);
+    if (!h.roi?.canvas?.width || (lut.shown && !graded?.canvas?.width) || !width) {
+      throw new Error("renderPreviewAt: there is no sharp raster for the crop to draw from");
+    }
+    const { canvas, ctx } = targetOf(W, H);
+    const frames = makeFrames(geometry, { s1: { w: width, h: height } });
+    const m = affine.mul(affine.scale(W / frames.s3.w, H / frames.s3.h), frames.M("S2n", "S3"), roiDisplayMatrix(frames, h.roi));
+    drawMixed(ctx, m, h.roi.canvas, graded?.canvas ?? null, lut.strength);
+    return canvas;
+  }
+  const base = h.transformedPreview;
+  const { canvas, ctx } = targetOf(W, H);
+  const frames = makeFrames(geometry, { s1: { w: h.previewSource.width, h: h.previewSource.height } });
+  const m = affine.mul(affine.scale(W / frames.s3.w, H / frames.s3.h), frames.M("S2", "S3"));
+  drawMixed(ctx, m, base, previewGraded(base, lut), lut.strength);
+  return canvas;
+}
+
+// The preview graded by the LUT, where the stage shows it so (EditorOverlay's draw of
+// the photo's canvas).
+function previewGraded(base, lut) {
+  const graded = lut.shown ? lut.gradedTransformed : null;
+  return graded && graded.width === base.width && graded.height === base.height ? graded : null;
+}
+
+// The preview's own pixels of what the crop keeps, as the photo's canvas holds them: no
+// scaling and no smoothing, from the whole pixel the content's box begins at (the angle
+// left out).
+function previewPixels(h) {
+  const base = h.transformedPreview;
+  const { x, y, width, height } = previewContentRect(h.normalizedCrop, base.width, base.height, 0);
+  const { canvas, ctx } = targetOf(width, height, false);
+  drawMixed(ctx, affine.translate(-x, -y), base, previewGraded(base, h.lutTool ?? {}), h.lutTool?.strength);
+  return canvas;
+}
+
+// The stage's picture of the photo drawn again on a canvas of its own (renderPreviewAt):
+// the artboard's native lattice times `scale`, no layers. `tier` "auto" is the one the
+// stage shows; another is drawn as asked without a frame, and in a frame must be the one
+// the artboard was drawn from. `raw`: the preview's own pixels (previewPixels), `scale`
+// not used.
+function previewAt(h, scale, { tier, raw }) {
+  if (!TIERS.includes(tier)) throw new Error(`renderPreviewAt: tier is ${TIERS.join(", ")}, not ${JSON.stringify(tier)}`);
+  if (!h.transformedPreview || !h.previewSource) throw new Error("renderPreviewAt: the photo is not decoded yet");
+  const framed = !!h.docFramed;
+  if (raw) {
+    if (framed || tier === "roi") throw new Error("renderPreviewAt: raw is the preview's own pixels, of a photo without a frame");
+    return previewPixels(h);
+  }
+  if (!(scale > 0)) throw new Error(`renderPreviewAt: scale is a number above 0, not ${JSON.stringify(scale)}`);
+  const { width, height } = getSourceDimensions(h.sourceImageRef.current);
+  const board = width && height ? exportPixelsOf(h.editRef.current.doc, h.layoutRef.current, { w: width, h: height }, { native: true }) : null;
+  if (!board) throw new Error("renderPreviewAt: the artboard has no size yet");
+  const W = Math.max(1, Math.round(board.w * scale));
+  const H = Math.max(1, Math.round(board.h * scale));
+  if (framed) {
+    const drawnFrom = h.plain?.tier ?? null;
+    if (tier !== "auto" && tier !== drawnFrom) {
+      throw new Error(`renderPreviewAt: in a frame the artboard is drawn from the ${drawnFrom} tier, not the ${tier} one asked for`);
+    }
+    return drawFramedAt(h, W, H);
+  }
+  const shown = h.roiPaintedRef?.current ? "roi" : "preview";
+  return drawPhotoAt(h, W, H, tier === "auto" ? shown : tier);
+}
+
+async function renderPreviewAt(latest, scale, options) {
+  await renderCaughtUp(latest, "renderPreviewAt");
+  const canvas = previewAt(latest(), scale, options);
+  try {
+    // Not a save: the count of the saves encoded (getLastEncode) stays as it is.
+    const bytes = await encodeCanvas(canvas, "image/png", undefined, null, { count: false });
+    return { width: canvas.width, height: canvas.height, png: base64Of(bytes) };
+  } finally {
+    releaseCanvasImage(canvas);
+  }
 }
 
 // ── What is on the artboard ──────────────────────────────────────────────────
@@ -480,6 +663,8 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
         // The layers panel: `open` as it is remembered (editor.layersPanel), `shown` as it
         // is, collapsed in a window too narrow for it unless its button opened it there.
         layersPanel: { ...h.layersPanel },
+        // Which picture of the photo the stage shows: "roi", "preview", or null (planTierOf).
+        planTier: planTierOf(h),
       };
     },
     // The document of the edit as it is now (shared/editDocument.mjs), a copy of it.
@@ -646,6 +831,16 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // Canvas saves encoded so far, and how the last one was: { count, path:
     // "worker" | "main" } (encodeCanvas).
     getLastEncode: () => lastEncode(),
+    // The stage's picture of the photo: { draws, lastDrawMs, tier, key, settled, width,
+    // height } (planCanvasOf).
+    getPlanCanvas: () => planCanvasOf(h),
+    // The stage's picture of the photo drawn again, once the render has caught up, at
+    // `scale` of the artboard's own pixels (exportPixelsOf, native), with no layers:
+    // { width, height, png } (base64). `tier`: "auto" (what the stage shows), "preview"
+    // or "roi"; `raw`: the preview's own pixels of what the crop keeps (previewAt). Drawn
+    // as the stage draws it today, on a canvas of its own that is let go of after: nothing
+    // on the stage changes, and no save is counted (getLastEncode).
+    renderPreviewAt: (scale, { tier = "auto", raw = false } = {}) => renderPreviewAt(latest, scale, { tier, raw }),
     // LUT tool (docs/lut-plan.md): getLutState, refreshLuts — the hook's own.
     ...h.lutTool.testApi,
     // Sticker tool: getStickerSelection, the part of the photo selected for

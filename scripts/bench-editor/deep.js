@@ -5,14 +5,20 @@
 //  heic   : first HEIC view stalls main?; HEIC split export
 //  reentry: Frame and LUT tool re-entry hitches; LUT grid with 400 LUTs; strength scrub
 //  close  : memory held after closing the editor
+//  drags  : main-thread time per event of the frame's and the layers' pointer drags (R4's I1,
+//           I4 to I6, ST), with the stage's draws and the readbacks; STEM (p45), REPS (1)
+//  thumbs : the Frame tool's template thumbnails with the depth on and a text behind (V6)
+// Not in the default SECTIONS: drags, thumbs.
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { DESKTOP, PHOTOS, helpers, installSampler, sample, metrics, fmt } = require("./lib");
+const { DESKTOP, PHOTOS, helpers, installSampler, sample, metrics, counted, medianOf, fmt } = require("./lib");
 const { launchApp, closeApp, callTool } = helpers;
 const sharp = require(path.join(DESKTOP, "node_modules/sharp"));
 
 const SECTIONS = (process.env.SECTIONS || "cost,save,angle,heic,reentry,close").split(",");
+const STEM = process.env.STEM || "p45";
+const REPS = Number(process.env.REPS || 1);
 // What the save section writes: jpg, or webp, png (the extension picks the encoding).
 const FORMAT = process.env.FORMAT || "jpg";
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -56,6 +62,18 @@ function cubeText(n, f) {
   const rows = [];
   for (let b = 0; b < n; b++) for (let g = 0; g < n; g++) for (let r = 0; r < n; r++) rows.push(f(r / (n - 1), g / (n - 1), b / (n - 1)).map((v) => v.toFixed(6)).join(" "));
   return `TITLE "perf"\nLUT_3D_SIZE ${n}\n${rows.join("\n")}\n`;
+}
+
+// 400 LUTs in the library (NLUT): 380 x 17^3, 15 x 33^3, 5 x 65^3. Once per run.
+function writeLuts(userDataDir) {
+  const lib = path.join(userDataDir, "afterframe", "luts", "Perf Pack");
+  if (fs.existsSync(lib)) return;
+  fs.mkdirSync(lib, { recursive: true });
+  const NL = Number(process.env.NLUT || 400); const sizes = [...Array(NL - 20).fill(17), ...Array(15).fill(33), ...Array(5).fill(65)];
+  sizes.forEach((n, i) => {
+    const k = (i % 20) / 20;
+    fs.writeFileSync(path.join(lib, `L${String(i).padStart(3, "0")}-${n}.cube`), cubeText(n, (r, g, b) => [Math.min(1, r * (1 - k) + g * k), g, Math.min(1, b * (0.8 + k * 0.2))]));
+  });
 }
 
 async function main() {
@@ -228,17 +246,14 @@ async function main() {
     }
 
     if (SECTIONS.includes("reentry")) {
-      // 400 LUTs in the library: 380 x 17^3, 15 x 33^3, 5 x 65^3
-      const lib = path.join(ctx.userDataDir, "afterframe", "luts", "Perf Pack");
-      fs.mkdirSync(lib, { recursive: true });
-      const NL = Number(process.env.NLUT || 400); const sizes = [...Array(NL - 20).fill(17), ...Array(15).fill(33), ...Array(5).fill(65)];
-      sizes.forEach((n, i) => {
-        const k = (i % 20) / 20;
-        fs.writeFileSync(path.join(lib, `L${String(i).padStart(3, "0")}-${n}.cube`), cubeText(n, (r, g, b) => [Math.min(1, r * (1 - k) + g * k), g, Math.min(1, b * (0.8 + k * 0.2))]));
-      });
+      writeLuts(ctx.userDataDir);
       await openRow(window, row("p24"));
       await window.evaluate(() => window.__afterframeTest.refreshLuts?.());
-      const enter = async (tool) => cost(cdp, window, async () => { await window.evaluate((t) => window.__afterframeTest.setTool(t), tool); await pause(2500); });
+      // With the readbacks (lib.js) each costs.
+      const enter = async (tool) => {
+        const { out, readbacks } = await counted(window, () => cost(cdp, window, async () => { await window.evaluate((t) => window.__afterframeTest.setTool(t), tool); await pause(2500); }));
+        return { ...out, readbacks: readbacks.total };
+      };
       const out = {};
       out.frame1 = await enter("frame");
       out.crop1 = await enter("crop");
@@ -253,12 +268,16 @@ async function main() {
       await window.waitForFunction(() => window.__afterframeTest.getLutState().gradedReady, null, { timeout: 15000 }).catch(() => {});
       out.lutFirstGradeMs = Date.now() - t0;
       const sb = await window.getByTestId("lut-strength").boundingBox();
-      out.strengthScrub = await cost(cdp, window, () => wiggle(window, { x: sb.x + sb.width * 0.3, y: sb.y + sb.height / 2 }, sb.width * 0.5, 0, 1), 120);
+      const scrub = await counted(window, () => cost(cdp, window, () => wiggle(window, { x: sb.x + sb.width * 0.3, y: sb.y + sb.height / 2 }, sb.width * 0.5, 0, 1), 120));
+      out.strengthScrub = { ...scrub.out, readbacks: scrub.readbacks.total };
       // arrow browsing: 15 keydowns quickly
       out.arrowKeys = await cost(cdp, window, async () => { for (let i = 0; i < 15; i++) { await window.keyboard.press("ArrowRight"); await pause(30); } await pause(2000); }, 15);
       for (const [k, v] of Object.entries(out)) console.log("reentry", k, fmt(v));
       await closeEd(window);
     }
+
+    if (SECTIONS.includes("drags")) await drags({ app, window, cdp, row: row(STEM), userDataDir: ctx.userDataDir });
+    if (SECTIONS.includes("thumbs")) await thumbs({ window, row: row("p24") });
 
     if (SECTIONS.includes("close")) {
       const tab = async () => (await metrics(app)).filter((m) => m.type === "Tab").map((m) => m.mb)[0];
@@ -284,6 +303,184 @@ async function main() {
     fs.rmSync(importDir, { recursive: true, force: true });
     fs.rmSync(outDir, { recursive: true, force: true });
   }
+}
+
+// ── drags (R4's I1, I4, I5, I6, ST) ─────────────────────────────────────────
+
+// One drag segment REPS times: its cost (main-thread ms per event, frames, long tasks),
+// the stage's draws and the main-thread readbacks; the median after.
+async function segment(label, { cdp, window }, fn, events) {
+  const runs = [];
+  for (let rep = 0; rep < REPS; rep++) {
+    const { out, draws, readbacks } = await counted(window, () => cost(cdp, window, fn, events));
+    runs.push({ ...out, draws, readbacks: readbacks.total });
+    console.log("drags", label, REPS > 1 ? `rep ${rep + 1}/${REPS}` : "", fmt(runs.at(-1)));
+    await pause(400);
+  }
+  if (runs.length > 1) console.log("drags", label, "median", fmt(medianOf(runs)));
+  return runs;
+}
+
+// A range input dragged back and forth over half its width, from a fifth of the way in.
+async function sliderDrag(window, testId) {
+  const sb = await window.getByTestId(testId).boundingBox();
+  await wiggle(window, { x: sb.x + sb.width * 0.2, y: sb.y + sb.height / 2 }, sb.width * 0.5, 0, 1);
+}
+
+async function drags({ window, cdp, row, userDataDir }) {
+  const api = (name, ...args) => window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
+  const seg = (label, fn, events = 120) => segment(label, { cdp, window }, fn, events);
+  writeLuts(userDataDir);
+  await openRow(window, row);
+  await api("refreshLuts");
+  const frame = async (id) => {
+    await api("setTool", "frame");
+    await pause(800);
+    if (id) await api("applyFramePreset", id);
+    else await api("clearFramePreset");
+    await pause(1500);
+  };
+
+  // The frame's: margins, corners, the blur, by the pointer; and the margins by setPad, a
+  // change a frame, as extra-layers-frame.js's pad-scrub-blur-card has it.
+  await frame("blur-card");
+  await seg("pad-drag", async () => {
+    // The linked margins' Top field, a scrubber: one px a step.
+    const field = await window.locator("div[title='Top'] input").boundingBox();
+    await wiggle(window, { x: field.x + field.width / 2, y: field.y + field.height / 2 }, 40, 0, 1);
+  });
+  await seg("pad-scrub-blur-card", async () => {
+    for (let i = 0; i < 120; i++) {
+      const p = 0.02 + 0.08 * Math.abs(Math.sin(i / 20));
+      await window.evaluate((v) => window.__afterframeTest.setPad({ top: v, right: v, bottom: v, left: v }), p);
+      await pause(8);
+    }
+  });
+  await seg("radius-drag", () => sliderDrag(window, "frame-photo-radius"));
+  await seg("bg-blur-drag", () => sliderDrag(window, "frame-bg-blur"));
+  await frame("camera-screen-plain");
+  await seg("mockup-exposure-drag", () => sliderDrag(window, "frame-mockup-exposure"));
+
+  // The LUT's strength, without a frame and on two cards.
+  for (const id of [null, "blur-card", "palette-card"]) {
+    await frame(id);
+    await api("setTool", "lut");
+    await pause(1200);
+    if (!(await api("getLutState")).lut) {
+      await window.locator("[data-lut-cell]").nth(3).click();
+      await window.waitForFunction(() => window.__afterframeTest.getLutState().gradedReady, null, { timeout: 15000 }).catch(() => {});
+    }
+    await pause(600);
+    await seg(`lut-strength-drag${id ? `-${id}` : ""}`, () => sliderDrag(window, "lut-strength"));
+  }
+  await frame(null);
+
+  // A text dragged about on the photo.
+  await api("setTool", "text");
+  await pause(400);
+  await api("addTextLayer", "AfterFrame 2026");
+  await pause(800);
+  const text = (await state(window)).layers.at(-1);
+  await seg("text-drag", async () => {
+    const b = await window.locator(`[data-editor-layer-wrapper='${text.id}']`).boundingBox();
+    await wiggle(window, { x: b.x + b.width / 2, y: b.y + b.height / 2 }, 140, 70, 1);
+  });
+
+  // Three stickers of 600 × 600 with an outline of 64: one dragged, made larger by a
+  // corner, and the view wheeled in to 5 and to 20 times.
+  const png = await sharp({ create: { width: 600, height: 600, channels: 4, background: { r: 40, g: 90, b: 200, alpha: 1 } } })
+    .composite([{ input: Buffer.from('<svg width="600" height="600"><circle cx="300" cy="300" r="220" fill="#f0c020"/></svg>') }]).png().toBuffer();
+  const sticker = `data:image/png;base64,${png.toString("base64")}`;
+  await api("setTestLayers", [0.3, 0.5, 0.7].map((x, i) => ({
+    id: `perf-sticker-${i}`, type: "sticker", stickerPath: sticker, naturalWidth: 600, naturalHeight: 600,
+    scale: 0.2, x, y: 0.5, rotation: 0, opacity: 100, outlineWidth: 64, outlineColor: "#ffffff", outlineOpacity: 100,
+  })));
+  await pause(1200);
+  const one = () => window.locator("[data-editor-layer-wrapper='perf-sticker-1']").boundingBox();
+  await seg("sticker-outline-drag", async () => {
+    const b = await one();
+    await wiggle(window, { x: b.x + b.width / 2, y: b.y + b.height / 2 }, 120, 60, 1);
+  });
+  await seg("sticker-outline-resize", async () => {
+    const b = await one();
+    await window.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+    await pause(300);
+    const handle = await window.locator("[data-selection-handle='resize']").last().boundingBox();
+    await wiggle(window, { x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 }, 80, 80, 1);
+  });
+  const vp = await window.locator("[data-editor-viewport='true']").boundingBox();
+  await window.mouse.move(vp.x + vp.width / 2, vp.y + vp.height / 2);
+  for (const times of [5, 20]) {
+    let events = 0;
+    const runs = await seg(`sticker-outline-wheel-${times}x`, async () => {
+      events = 0;
+      const start = (await state(window)).viewTransform?.scale ?? 1;
+      while (((await state(window)).viewTransform?.scale ?? 1) < start * times && events < 400) {
+        await window.mouse.wheel(0, -40);
+        events += 1;
+        await pause(8);
+      }
+    }, 60);
+    console.log("drags", `sticker-outline-wheel-${times}x`, "events", events, "zoom", (await state(window)).viewTransform?.scale, runs.length);
+    // Back out to where it was.
+    for (let i = 0; i < 400 && ((await state(window)).viewTransform?.scale ?? 1) > 1.01; i++) { await window.mouse.wheel(0, 40); await pause(8); }
+    await pause(600);
+  }
+  await closeEd(window);
+}
+
+// ── thumbs (R4's V6) ──────────────────────────────────────────────────────────
+
+// Into the Frame tool on p24 with a depth field and a text behind the subject on the
+// photo: from the click to the set of template thumbnails made and shown
+// (getFrameThumbsMade() one more: it counts sets, not thumbnails), when each template's
+// came (its <img>, as e2e/125-frame-thumbs-main-thread counts them), the longest task
+// and the long animation frames in between, REPS times.
+async function thumbs({ window, row }) {
+  const api = (name, ...args) => window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
+  // The right half near (as e2e/131-depth-follows-geometry's): a field of 64 × 64.
+  const field = Buffer.alloc(64 * 64);
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) field[y * 64 + x] = x >= 32 ? 255 : 0;
+  const depth = `data:image/png;base64,${(await sharp(field, { raw: { width: 64, height: 64, channels: 1 } }).toColourspace("srgb").png().toBuffer()).toString("base64")}`;
+  const runs = [];
+  for (let rep = 0; rep < REPS; rep++) {
+    await openRow(window, row);
+    await api("setTool", "text");
+    await pause(400);
+    await api("loadTestDepth", depth);
+    // Behind the near half (as 131's text): the depth's occlusion is drawn on every thumbnail.
+    await api("setTestLayers", [{
+      id: "perf-behind", type: "text", text: "MMMMMMMM", x: 0.5, y: 0.5, fontSize: 1500, fontFamily: "Plus Jakarta Sans", fontWeight: 800,
+      align: "center", rotation: 0, fillMode: "solid", fillColor: "#ffcc00", fillOpacity: 100, opacity: 100,
+      bgMode: "none", strokeEnabled: false, strokeWidth: 0, shadow: false, glow: false, zPosition: 0.5,
+    }]);
+    await pause(1500);
+    const made0 = await api("getFrameThumbsMade");
+    const res = await sample(window, () => window.evaluate(async (from) => {
+      const t0 = performance.now();
+      window.__afterframeTest.setTool("frame");
+      const cells = () => document.querySelectorAll("[data-frame-template]").length;
+      const shown = () => document.querySelectorAll("[data-frame-template] img").length;
+      const marks = [];
+      await new Promise((resolve, reject) => {
+        const tick = () => {
+          const t = Math.round(performance.now() - t0);
+          while (marks.length < shown()) marks.push(t);
+          const sets = window.__afterframeTest.getFrameThumbsMade() - from;
+          if (sets >= 1 && cells() > 0 && shown() >= cells()) return resolve();
+          if (performance.now() - t0 > 60000) return reject(new Error(`${shown()} of ${cells()} thumbnails, ${sets} sets, in 60 s`));
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+      window.__thumbs = { ms: performance.now() - t0, templates: cells(), marks };
+    }, made0));
+    const { ms, templates, marks } = await window.evaluate(() => window.__thumbs);
+    runs.push({ ms: Math.round(ms), templates, perTemplateMs: Math.round(ms / templates), longestTask: res.longestTask, longtasks: res.longtasks, p95: res.p95 });
+    console.log("thumbs", REPS > 1 ? `rep ${rep + 1}/${REPS}` : "", fmt(runs.at(-1)), "marks", fmt(marks), "loaf", fmt(res.loaf.map((l) => `${l.dur}ms(block ${l.block})`)));
+    await closeEd(window);
+  }
+  if (runs.length > 1) console.log("thumbs median", fmt(medianOf(runs)));
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

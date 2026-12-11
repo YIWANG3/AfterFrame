@@ -120,8 +120,137 @@ test.describe("Glow and shadow, on screen and in the file", () => {
           }
         }
       }
+      if (layer.type === "text") {
+        // Recorded for R5, not held to anything: where the text lies best, and how high its
+        // ink is on screen and in the file.
+        const { annotations } = test.info();
+        annotations.push({ type: "best offset of the file", description: JSON.stringify(at) });
+        annotations.push({ type: "ink box height, screen and file (px)", description: JSON.stringify({ screen: inkHeight(screen, layer), file: inkHeight(file, layer) }) });
+      }
       // 0.5 to 5; before the file was drawn as the screen, 13 to 33 (2026-12-02).
       expect(best, `file moved by ${at}`).toBeLessThan(layer.type === "text" ? 9 : 6);
+    });
+  }
+
+  // How many rows of a layer's part of a picture have ink on them, the first to the last.
+  const inkHeight = (img, layer) => {
+    const { width, height } = img.info;
+    const x0 = Math.round((layer.x - 1 / 6) * width) + REACH, x1 = Math.round((layer.x + 1 / 6) * width) - REACH;
+    const y0 = (layer.y < 0.5 ? 0 : Math.round(height / 2)) + REACH, y1 = (layer.y < 0.5 ? Math.round(height / 2) : height) - REACH;
+    let top = null, bottom = null;
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const i = (y * width + x) * 3;
+        if ([0, 1, 2].some((c) => Math.abs(img.data[i + c] - 128) > 4)) {
+          top ??= y;
+          bottom = y;
+          break;
+        }
+      }
+    }
+    return top === null ? 0 : bottom - top + 1;
+  };
+});
+
+// A sticker's outline in the saved file is the one the editor shows: as wide, and of the
+// sticker's own picture, whatever size its layer says the picture is (F19). The editor
+// draws it one way (an SVG filter, clipped to a fifth of the sticker past its edge, sized
+// by the layer's natural size) and the file another (the picture stamped round a circle,
+// sized by the picture as it is decoded): R4's C1 makes them one.
+const OUTLINE_FIX = path.join(__dirname, "fixtures", "layer-outline-1600.jpg");
+const OUTLINED = [
+  // A 64 × 64 picture with an outline of 24: wider than the editor's filter reaches.
+  { id: "outline-24", picture: [64, 64], natural: [64, 64], x: 1 / 6, outlineWidth: 24 },
+  // A 256 × 64 picture its layer says is 232 × 40, with an outline of 40.
+  { id: "outline-40-natural-off", picture: [256, 64], natural: [232, 40], x: 3 / 6, outlineWidth: 40 },
+];
+
+test.describe("Sticker outlines, on screen and in the file", () => {
+  let app, window, userDataDir, screen, file, dir;
+  const shots = path.join(SHOTS, "outline");
+
+  test.beforeAll(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "af-layer-outline-"));
+    await sharp({ create: { width: W, height: H, channels: 3, background: "#808080" } }).jpeg({ quality: 95 }).toFile(OUTLINE_FIX);
+    fs.mkdirSync(shots, { recursive: true });
+    ({ app, window, userDataDir } = await launchApp({ testName: "layer-outline-parity" }));
+    await window.evaluate((p) => window.__afterframeTest.openEditor(p), OUTLINE_FIX);
+    await waitForEditor(window, { preview: true });
+    await window.evaluate(() => window.__afterframeTest.setTool("text"));
+    const layers = [];
+    for (const l of OUTLINED) {
+      const [w, h] = l.picture;
+      const picture = "data:image/png;base64," + (await sharp({ create: { width: w, height: h, channels: 4, background: "#303030" } }).png().toBuffer()).toString("base64");
+      layers.push({
+        ...plain, id: l.id, type: "sticker", stickerPath: picture, naturalWidth: l.natural[0], naturalHeight: l.natural[1],
+        scale: 0.08, x: l.x, y: 0.27, outlineWidth: l.outlineWidth, outlineColor: "#ffffff", outlineOpacity: 100,
+      });
+    }
+    await window.evaluate((given) => {
+      window.__afterframeTest.setTestLayers(given);
+      window.__afterframeTest.selectLayers([]);
+    }, layers);
+    for (const l of OUTLINED) await expect(window.locator(`[data-editor-layer-wrapper="${l.id}"]`)).toBeAttached();
+    await window.evaluate(() => window.__afterframeTest.waitForRender());
+
+    const out = path.join(dir, "outlined.png");
+    await window.evaluate((p) => window.__afterframeTest.saveAs(p), out);
+    const toasts = window.getByTestId("toast-card");
+    for (let n = await toasts.count(); n > 0; n = await toasts.count()) {
+      await toasts.first().getByRole("button", { name: "Dismiss" }).click();
+    }
+    const view = window.locator("[data-editor-viewport]");
+    const rect = await window.evaluate(() => window.__afterframeTest.getState().outputRect);
+    const box = await view.boundingBox();
+    const shot = sharp(await captureElement(app, window, view)).removeAlpha();
+    const k = (await shot.metadata()).width / box.width;
+    const at = { left: Math.round(rect.x * k), top: Math.round(rect.y * k), width: Math.round(rect.width * k), height: Math.round(rect.height * k) };
+    const raw = (img) => img.raw().toBuffer({ resolveWithObject: true });
+    screen = await raw(shot.clone().extract(at));
+    file = await raw(sharp(out).removeAlpha().resize(at.width, at.height, { fit: "fill" }));
+    const png = (p) => sharp(p.data, { raw: { width: p.info.width, height: p.info.height, channels: 3 } }).png();
+    await png(screen).toFile(path.join(shots, "screen.png"));
+    await png(file).toFile(path.join(shots, "file.png"));
+    // Each is drawn, on screen and in the file: what the tests below fail on is how.
+    for (const l of OUTLINED) expect(apart(l).drawn, l.id).toBeGreaterThan(400);
+  });
+  test.afterAll(async () => {
+    await closeApp(app, userDataDir);
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(OUTLINE_FIX, { force: true });
+  });
+
+  // As the glow's: the mean difference per pixel either of them draws on, over the
+  // sticker's part of the photo: { mean, drawn }.
+  const MARGIN = 16;
+  const apart = (layer) => {
+    const { width, height } = screen.info;
+    const x0 = Math.round((layer.x - 1 / 6) * width) + MARGIN, x1 = Math.round((layer.x + 1 / 6) * width) - MARGIN;
+    const y0 = MARGIN, y1 = Math.round(height / 2) - MARGIN;
+    let sum = 0, drawn = 0;
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const i = (y * width + x) * 3;
+        let diff = 0, ink = 0;
+        for (let c = 0; c < 3; c++) {
+          diff = Math.max(diff, Math.abs(screen.data[i + c] - file.data[i + c]));
+          ink = Math.max(ink, Math.abs(screen.data[i + c] - 128), Math.abs(file.data[i + c] - 128));
+        }
+        if (ink <= 4) continue;
+        drawn++;
+        sum += diff;
+      }
+    }
+    return { mean: sum / drawn, drawn };
+  };
+
+  for (const layer of OUTLINED) {
+    test(layer.id, async () => {
+      // F19: the editor's outline and the file's are not the same today; C1 makes them one.
+      test.fail();
+      const { mean } = apart(layer);
+      test.info().annotations.push({ type: "mean difference", description: String(mean) });
+      expect(mean).toBeLessThan(6);
     });
   }
 });

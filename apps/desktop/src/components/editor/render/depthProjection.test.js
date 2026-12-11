@@ -10,6 +10,10 @@ import { placeEdit } from "../state/editorView";
 import { photoPoint } from "../../../testing/photoPoint";
 import { SoftCanvas } from "../../../testing/softCanvas";
 import { affine, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { corpusEnv, corpusGroups, marginGroups } from "./testing/saveCorpus";
+import { createTransition } from "../doc/transition";
+import { photoOf } from "../doc/commands";
+import { imageOf, planDocument } from "./renderPlan";
 
 beforeAll(() => {
   vi.stubGlobal("document", { createElement: () => new SoftCanvas() });
@@ -628,3 +632,62 @@ describe("drawDepthField", () => {
     }
   });
 });
+
+// ── Where the depth lies on a file, against the photo (R4) ──────────────────
+
+// A save draws the depth (depthMatrixForOutput) with frames made of the edit as the save
+// before the plan had it, its crop by the corner; the photo it draws with the plan's own
+// matrix (image.source.matrix). Where the two part, the depth is that far off the photo
+// in the file: today, over the corpus (testing/saveCorpus.js, its documents; the agent's
+// recipes are made into documents by the save and are left out), less than a px and a
+// quarter, measured at the corners of the photo's box. R4's C7 draws the depth with the
+// plan's matrix, and these come to nothing: ≤ 1e-9.
+describe("the depth's place in a file against the photo's, over the corpus", () => {
+  it("is off by these, today", () => {
+    const most = { straight: 0, straightened: 0 };
+    let measured = 0, off = 0;
+    const worst = {};
+    const ofDepth = {};
+    const round = (v) => Math.round(v * 1000) / 1000;
+    for (const make of Object.values({ ...corpusGroups(), ...marginGroups() })) {
+      for (const entry of make()) {
+        if (entry.throws) continue;
+        const transition = createTransition({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) });
+        const { sid } = photoOf(entry.doc).source;
+        const sources = { [sid]: { ...entry.s1, downsampled: entry.source === "downsampled" } };
+        const image = imageOf(planDocument(entry.doc, transition.layoutOf(entry.doc), { kind: "export" }, { sources }));
+        if (!image?.source.matrix || !image.place) continue;
+        const { quarterTurns, flipX, flipY, freeAngle, normalizedCrop } = image.source.edit;
+        const frames = makeFrames(geometryFromLegacy({ quarterTurns, flipX, flipY, freeAngle, normalizedCrop }), { s1: entry.s1 });
+        const { x, y, w, h } = image.place;
+        const depth = depthMatrixForOutput({ frames, contentRect: { x, y, width: w, height: h } });
+        const apart = affine.mul(depth, affine.invert(image.source.matrix));
+        const by = Math.max(...[[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map((p) => {
+          const [px, py] = affine.apply(apart, p);
+          return Math.hypot(px - p[0], py - p[1]);
+        }));
+        const kind = freeAngle ? "straightened" : "straight";
+        if (by > most[kind]) [most[kind], worst[kind]] = [by, entry.name];
+        if (entry.depth) ofDepth[entry.name] = round(by);
+        measured += 1;
+        if (by >= 0.1) off += 1;
+      }
+    }
+    expect({ measured, off, most: { straight: round(most.straight), straightened: round(most.straightened) }, worst, ofDepth }).toEqual(TODAY);
+  });
+});
+
+// Measured on R4's C0 (2026-12-11). C7: `most` both ≤ 1e-9, `off` 0, ofDepth all 0.
+const TODAY = {
+  measured: 373,
+  off: 117,
+  most: { straight: 0.747, straightened: 1.159 },
+  worst: { straight: "geometry/o1/q3-flip-a0-fraction", straightened: "layers/depth-behind-straight" },
+  ofDepth: {
+    "layers/depth-behind": 0,
+    "layers/depth-behind-margins": 0,
+    "layers/depth-behind-fractional": 0.489,
+    "layers/depth-behind-fractional-margins": 0.489,
+    "layers/depth-behind-straight": 1.159,
+  },
+};

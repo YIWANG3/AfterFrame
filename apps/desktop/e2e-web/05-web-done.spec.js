@@ -48,7 +48,9 @@ test("Done shows the crop in the Text tool, sharp, and the download is the crop"
   const content = page.locator("[data-editor-photo-pan-hotspot='true']");
   const { width, height } = await content.boundingBox();
   expect(width / height).toBeCloseTo(1, 2);
-  await expect(page.locator("canvas[data-roi]")).toBeVisible({ timeout: 15_000 });
+  // The sharp raster is what the stage shows (getState's planTier: the canvas it was
+  // shown on goes, R4).
+  await expect.poll(() => page.evaluate(() => window.__afterframeTest.getState().planTier), { timeout: 15_000 }).toBe("roi");
 
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Save", exact: true }).click();

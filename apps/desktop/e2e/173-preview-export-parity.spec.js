@@ -1,0 +1,700 @@
+// What the stage shows of the photo is what Save As writes (docs/edit-document.md, R4): the
+// stage's picture of the photo, drawn again by the editor at a size of the spec's choosing
+// (the test api's renderPreviewAt), against the saved file resized to it with lanczos3,
+// in memory, past the screen and its colour management. The layers, the photo part
+// transparent under a LUT (6) and the stage itself (11) are read off the stage or a
+// screenshot. The numbers each test measured go into its annotations.
+//
+// The photos are made here (helpers/parity.js), of low-frequency patterns only, none in
+// e2e/fixtures but the HEIC, which is copied.
+
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { test, expect } = require("@playwright/test");
+const sharp = require("sharp");
+const {
+  launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument, atCiWindow, lacks,
+} = require("./helpers/app");
+const { captureElement, captureComposed } = require("./helpers/screenshot");
+const { readRaw, pixelAt } = require("./helpers/pixels");
+const { registerPhoto } = require("./helpers/slices");
+const {
+  writeBlocks, writeTranslucent, writeGradient, previewRaw, fileRaw, resizedRaw, gridDiff, laplacianRms, discShift, over, meanDiff,
+} = require("./helpers/parity");
+
+const HEIC_FIXTURE = path.resolve(__dirname, "fixtures", "heic", "iphone-style.heic");
+const HEIC_SIZE = { width: 800, height: 533 }; // as 159-save-document has it
+const CANON = { IFD0: { Make: "Canon", Model: "Canon EOS R6m2" }, IFD2: { FNumber: "28/10", ExposureTime: "1/250", ISOSpeedRatings: "400" } };
+
+// 11b, how sharp the stage is against renderPreviewAt, as each platform measured it
+// (Laplacian RMS of the screenshot over that of renderPreviewAt at the same size): fitted,
+// and wheel-zoomed to about 100 %, which is what decides. The test holds a platform to its
+// own number less 0.1; one not measured yet goes by this Mac's until it is.
+// darwin: R4's C0, 2026-12-11, a dev Mac at dpr 2 (1.0087 and 1.0001). win32: not
+// measured yet; CI's are filled in from its first run's annotations.
+const SHARPNESS = {
+  darwin: { fitted: 1.009, hundred: 1.0 },
+};
+const sharpnessOf = (platform) => SHARPNESS[platform] ?? SHARPNESS.darwin;
+
+let ctx;
+let tmp;
+const photos = {};
+const backdoor = (name, ...args) => ctx.window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
+const state = () => backdoor("getState");
+const note = (type, value) => test.info().annotations.push({ type, description: typeof value === "string" ? value : JSON.stringify(value) });
+const round = (v, digits = 3) => Math.round(v * 10 ** digits) / 10 ** digits;
+
+// A JPEG of soft greys with a camera's EXIF: what a template's text reads, and what keeps
+// the screen's colour management out of the comparisons made on a screenshot.
+async function writeGreys(file, { width = 1600, height = 1000, exif = null } = {}) {
+  const buf = Buffer.alloc(width * height * 3);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const v = Math.round(90 + (80 * x) / width + 12 * Math.sin((2 * Math.PI * y) / height));
+      buf.fill(v, (y * width + x) * 3, (y * width + x) * 3 + 3);
+    }
+  }
+  const image = sharp(buf, { raw: { width, height, channels: 3 } });
+  await (exif ? image.withExif(exif) : image).jpeg({ quality: 95 }).toFile(file);
+}
+
+test.beforeAll(async () => {
+  test.setTimeout(240_000);
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-preview-parity-"));
+  ctx = await launchApp({ testName: "preview-export-parity" });
+  const made = {
+    o1: ["o1.jpg", (file) => writeBlocks(file, { width: 1600, height: 1000 })],
+    o3: ["o3.jpg", (file) => writeBlocks(file, { width: 1600, height: 1000, orientation: 3 })],
+    o6: ["o6.jpg", (file) => writeBlocks(file, { width: 1600, height: 1000, orientation: 6 })],
+    o8: ["o8.jpg", (file) => writeBlocks(file, { width: 1600, height: 1000, orientation: 8 })],
+    edited: ["edited.png", (file) => writeBlocks(file, { width: 1600, height: 1000, format: "png" })],
+    margins: ["margins.jpg", (file) => writeBlocks(file, { width: 1600, height: 1000 })],
+    gradient: ["gradient.png", (file) => writeGradient(file)],
+    translucent: ["translucent.png", (file) => writeTranslucent(file)],
+    heic: ["iphone-style.heic", (file) => fs.promises.copyFile(HEIC_FIXTURE, file)],
+    big: ["big.jpg", (file) => writeBlocks(file, { width: 6000, height: 4000 })],
+    greys: ["greys.jpg", (file) => writeGreys(file)],
+    // Larger than the artboard is on screen, which the file of it is saved at (10).
+    camera: ["camera.jpg", (file) => writeGreys(file, { width: 2400, height: 1500, exif: CANON })],
+  };
+  for (const [key, [name, write]] of Object.entries(made)) {
+    photos[key] = path.join(tmp, name);
+    await write(photos[key]);
+    await registerPhoto(ctx.window, photos[key]);
+  }
+  // The frame reads the camera from the catalog's record.
+  await expect.poll(async () => (await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photos.camera))?.image_metadata?.camera_model ?? null, { timeout: 20_000 }).toBeTruthy();
+  if (!lacks("lut")) {
+    // Swapping red and blue is affine: the interpolation reproduces it exactly (67-lut).
+    const pack = path.join(tmp, "Parity Pack");
+    fs.mkdirSync(pack);
+    const rows = [];
+    for (const b of [0, 0.5, 1]) for (const g of [0, 0.5, 1]) for (const r of [0, 0.5, 1]) rows.push([b, g, r].map((v) => v.toFixed(6)).join(" "));
+    fs.writeFileSync(path.join(pack, "Swap RB.cube"), `LUT_3D_SIZE 3\n${rows.join("\n")}\n`);
+    const { imported } = await ctx.window.evaluate((p) => window.mediaWorkspace.importLuts([p]), pack);
+    expect(imported).toHaveLength(1);
+  }
+});
+
+test.afterAll(async () => {
+  await closeApp(ctx?.app, ctx?.userDataDir);
+  if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test.afterEach(async () => {
+  if (await backdoor("getEditorOpen")) await expectSoundDocument(ctx.window);
+});
+
+// ── Steps ────────────────────────────────────────────────────────────────────
+
+// The editor fresh on the photo, in `tool`, rendered. `record`: opened on its catalog
+// record, as the grid opens it, which carries what a template reads (its camera).
+async function open(file, tool = "text", { record = false } = {}) {
+  if (await backdoor("getEditorOpen")) await closeEditor(ctx.window);
+  const item = record ? await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), file) : file;
+  await openEditorOn(ctx.window, item);
+  await openTool(ctx.window, tool);
+  await backdoor("waitForRender");
+}
+
+// The photo's geometry patched ({ orient, angle, crop }), as one step; then through the
+// crop tool and back, as the user's crop comes, which fits the view to it (a document
+// loaded leaves the view as it was, the crop shown at the photo's scale).
+async function setGeometry(patch) {
+  const doc = await backdoor("getDocument");
+  const photo = doc.artboards[0].children.find(({ id }) => id === "photo");
+  Object.assign(photo.geometry, patch);
+  await backdoor("loadDocument", doc);
+  const { tool } = await state();
+  await openTool(ctx.window, "crop");
+  await openTool(ctx.window, tool);
+  await backdoor("waitForRender");
+}
+
+// An export's toast stays over the panel; one may expire as it is clicked.
+async function clearToasts() {
+  const toasts = ctx.window.getByTestId("toast-card");
+  for (let n = await toasts.count(); n > 0; n = await toasts.count()) {
+    await toasts.first().getByRole("button", { name: "Dismiss" }).click({ timeout: 2_000 }).catch(() => {});
+  }
+}
+
+// Save As, to a PNG of its own name.
+async function save(name) {
+  const file = path.join(tmp, `${name.replace(/[^a-z0-9]+/gi, "-")}.png`);
+  await backdoor("saveAs", file);
+  await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);
+  await clearToasts();
+  return file;
+}
+
+// Margins all round, the artboard 4:5, on a background of `mode` (solid: black).
+async function marginsOf(mode) {
+  await openTool(ctx.window, "frame");
+  await backdoor("setPad", { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 });
+  await ctx.window.locator("[data-frame-aspect]").getByRole("button", { name: "4:5", exact: true }).click();
+  await expect.poll(async () => (await state()).canvasAspect).toBe("4:5");
+  if (mode === "solid") await ctx.window.locator('[data-bg-color="#000000"]').click();
+  else await ctx.window.locator(`[data-bg-mode="${mode}"]`).click();
+  await expect.poll(async () => (await state()).canvasBg?.mode ?? "solid").toBe(mode);
+  await expect(ctx.window.locator(`canvas[data-frame-background="${mode}"]`)).toHaveCount(1);
+  await settled();
+}
+
+// A template on, as a click on its thumbnail puts it on.
+async function templateOf(id) {
+  await openTool(ctx.window, "frame");
+  await expect.poll(async () => {
+    await backdoor("applyFramePreset", id);
+    return (await backdoor("getDocument")).artboards[0].children.some((node) => node.id === "frame");
+  }, { timeout: 30_000 }).toBe(true);
+  await settled();
+}
+
+// The stage's picture of the photo drawn, as large as it is shown, of what was asked last.
+async function settled() {
+  await backdoor("waitForRender");
+  await expect.poll(async () => (await backdoor("getPlanCanvas")).settled, { timeout: 10_000 }).toBe(true);
+  await ctx.window.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve)))));
+}
+
+// The LUT on at half strength, in the LUT tool.
+async function halfLut() {
+  await openTool(ctx.window, "lut");
+  await backdoor("refreshLuts");
+  const cell = ctx.window.locator("[data-lut-cell][data-lut-group-key*='|'][data-lut-name='Swap RB']");
+  await expect(cell).toHaveCount(1, { timeout: 10_000 });
+  await cell.click();
+  await expect.poll(async () => (await backdoor("getLutState")).lut?.name).toBe("Swap RB");
+  await expect.poll(async () => (await backdoor("getLutState")).gradedReady, { timeout: 15_000 }).toBe(true);
+  await ctx.window.getByTestId("lut-strength").fill("50");
+  await expect.poll(async () => (await backdoor("getLutState")).lut?.strength).toBe(0.5);
+  await settled();
+}
+
+// renderPreviewAt at `scale` against the file Save As writes, resized to it: their mean
+// difference, held to `most`.
+async function expectParity(label, { scale = 0.5, most = 2, opts = {} } = {}) {
+  const shown = await previewRaw(ctx.window, scale, opts);
+  const file = await save(label);
+  const inFile = await fileRaw(file, shown.width, shown.height);
+  const diff = meanDiff(shown, inFile);
+  note(`${label}: mean difference, renderPreviewAt against the file`, round(diff));
+  expect(diff, label).toBeLessThanOrEqual(most);
+  return { shown, inFile, file };
+}
+
+// ── 1 to 5: the stage's picture against the file ────────────────────────────
+
+const ORIENTED = [1, 3, 6, 8].map((tag) => ({
+  name: `EXIF orientation ${tag}, opened as it is`,
+  photo: `o${tag}`,
+  discs: true,
+}));
+const PARITY = [
+  ...ORIENTED,
+  {
+    name: "turned, mirrored, straightened 7° and cropped, together",
+    photo: "edited",
+    discs: true,
+    setup: () => setGeometry({ orient: { q: 1, flop: true }, angle: 7, crop: { cx: 0.5, cy: 0.5, w: 0.7, h: 0.7 } }),
+  },
+  ...["solid", "palette", "blur"].map((mode) => ({
+    name: `4:5 margins on a ${mode} background`,
+    photo: "margins",
+    most: mode === "blur" ? 3 : 2,
+    setup: () => marginsOf(mode),
+  })),
+  ...["camera-screen-plain", "camera-screen-stack-plain"].map((id) => ({
+    name: `the camera of ${id}`,
+    photo: "margins",
+    scale: 0.25,
+    setup: async () => {
+      await templateOf(id);
+      await expect(ctx.window.locator('canvas[data-mockup-ready="true"]')).toHaveCount(1, { timeout: 15_000 });
+      await settled();
+    },
+  })),
+  {
+    name: "a LUT at half strength on an opaque gradient",
+    photo: "gradient",
+    lut: true,
+    setup: halfLut,
+  },
+];
+
+for (const c of PARITY) {
+  test(`${c.name}: the stage's picture is the file's`, async () => {
+    test.skip(!!c.lut && lacks("lut"), "the LUT tool is macOS-only for now (features/lut/manifest.mjs)");
+    await open(photos[c.photo]);
+    await c.setup?.();
+    await settled();
+    const { shown, inFile } = await expectParity(c.name, { scale: c.scale ?? 0.5, most: c.most ?? 2 });
+    if (c.discs) {
+      const shift = discShift(shown, inFile);
+      note(`${c.name}: the discs, furthest apart (of the picture)`, round(shift, 5));
+      expect(shift).toBeLessThan(0.005);
+    }
+  });
+}
+
+// ── 6: part transparent, under a LUT (N22) ───────────────────────────────────
+
+test("a photo part transparent under a LUT at half strength looks on the stage as in the file", async () => {
+  test.skip(process.platform !== "darwin" || lacks("lut"), "the LUT tool is macOS-only for now");
+  // N22: the stage lays the graded picture over the plain one, which covers more where both
+  // are part transparent; the file adds the two. R4's C4 draws the stage as the file is.
+  test.fail();
+  await open(photos.translucent);
+  await halfLut();
+  const file = await save("translucent-lut");
+  const saved = await readRaw(file);
+  const backdrop = await ctx.window.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--app-bg").trim().split(/\s+/).map(Number));
+  expect(backdrop).toHaveLength(3);
+  const worst = { channel: 0, alpha: 0 };
+  const points = [];
+  for (const fy of [0.2, 0.5, 0.8]) {
+    for (const fx of [0.3, 0.45, 0.6, 0.75]) {
+      const inFile = pixelAt(saved, Math.floor(fx * saved.width), Math.floor(fy * saved.height));
+      expect(inFile[3], `alpha at ${fx}, ${fy}`).toBeGreaterThanOrEqual(64);
+      expect(inFile[3], `alpha at ${fx}, ${fy}`).toBeLessThanOrEqual(224);
+      const onStage = await backdoor("sampleVisiblePixel", fx, fy);
+      const [a, b] = [over(onStage, backdrop), over(inFile, backdrop)];
+      const channel = Math.max(...a.map((v, i) => Math.abs(v - b[i])));
+      const alpha = Math.abs(onStage[3] - inFile[3]);
+      points.push({ at: [fx, fy], stage: onStage, file: inFile, channel: round(channel, 1), alpha });
+      worst.channel = Math.max(worst.channel, channel);
+      worst.alpha = Math.max(worst.alpha, alpha);
+    }
+  }
+  note("over the stage's background: the largest difference of a channel, and of alpha", { channel: round(worst.channel, 1), alpha: worst.alpha });
+  note("each point", points);
+  // Once drawn as the file is: up to 1.4 on the stage's background, 2.6 with the file's own
+  // premultiplied round trip (the plan's probes lutBlendProbe.mjs, n22real.mjs).
+  expect(worst.channel).toBeLessThanOrEqual(4);
+  expect(worst.alpha).toBeLessThanOrEqual(2);
+});
+
+// ── 7: a HEIC ────────────────────────────────────────────────────────────────
+
+test("a HEIC: the stage's picture is what the page draws of it", async () => {
+  await open(photos.heic);
+  const shown = await previewRaw(ctx.window, 1);
+  expect({ width: shown.width, height: shown.height }).toEqual(HEIC_SIZE);
+  // As 159-save-document reads what the editor shows: the media:// render, at its size.
+  const view = await ctx.window.evaluate(async ({ url, size }) => {
+    const image = new Image();
+    image.crossOrigin = "anonymous";
+    image.src = url;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = size.width;
+    canvas.height = size.height;
+    const context = canvas.getContext("2d");
+    context.drawImage(image, 0, 0, size.width, size.height);
+    return Array.from(context.getImageData(0, 0, size.width, size.height).data);
+  }, { url: `media://${photos.heic.split(path.sep).map((segment) => encodeURIComponent(segment)).join("/")}`, size: HEIC_SIZE });
+  const diff = meanDiff(shown, { data: Buffer.from(view), ...HEIC_SIZE });
+  note("mean difference, renderPreviewAt against the page's media:// render", round(diff));
+  expect(diff).toBeLessThan(8);
+});
+
+// ── 8: the sharp raster ──────────────────────────────────────────────────────
+
+// The large photo cut tight, in the Text tool, with the sharp raster shown.
+async function openTight() {
+  await open(photos.big);
+  await setGeometry({ crop: { cx: 0.5, cy: 0.5, w: 0.3, h: 0.3 } });
+  await expect.poll(async () => (await state()).planTier, { timeout: 20_000 }).toBe("roi");
+  await settled();
+}
+
+test("the sharp raster: the stage's picture at its own density is the file's", async () => {
+  await openTight();
+  const { scale } = await backdoor("getRoi");
+  expect(scale).toBeGreaterThan(0);
+  note("the raster's px per photo px", round(scale, 4));
+  await expectParity("the sharp raster", { scale, opts: { tier: "roi" } });
+});
+
+// ── 9: depth ─────────────────────────────────────────────────────────────────
+
+// A depth field of the test's own (131-depth-follows-geometry's): the right half near.
+async function nearOnTheRight() {
+  const size = 64;
+  const px = Buffer.alloc(size * size);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) px[y * size + x] = x >= size / 2 ? 255 : 0;
+  const png = await sharp(px, { raw: { width: size, height: size, channels: 1 } }).toColourspace("srgb").png().toBuffer();
+  return `data:image/png;base64,${png.toString("base64")}`;
+}
+
+test("a layer behind the near half: the stage's picture is the file's, and the layer is where it is in the file", async () => {
+  await open(photos.greys);
+  await backdoor("loadTestDepth", await nearOnTheRight());
+  await settled();
+  const base = await save("depth-base");
+  const shown = await previewRaw(ctx.window, 0.5);
+  const diff = meanDiff(shown, await fileRaw(base, shown.width, shown.height));
+  note("mean difference, renderPreviewAt against the file", round(diff));
+  expect(diff).toBeLessThanOrEqual(2);
+
+  // A dark grey sticker over all of the photo, behind what is near.
+  const square = `data:image/png;base64,${(await sharp({ create: { width: 64, height: 64, channels: 4, background: "#303030" } }).png().toBuffer()).toString("base64")}`;
+  await backdoor("setTestLayers", [{
+    id: "behind", type: "sticker", stickerPath: square, naturalWidth: 64, naturalHeight: 64,
+    scale: 1.7, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 0.5,
+  }]);
+  await backdoor("selectLayers", []);
+  await expect(ctx.window.locator('[data-editor-layer-wrapper="behind"]')).toBeAttached();
+  await settled();
+  const file = await readRaw(await save("depth-layer"));
+  const onScreen = await captureComposed(ctx.app, ctx.window);
+  const at = (fx, fy) => pixelAt(file, Math.floor(fx * file.width), Math.floor(fy * file.height)).slice(0, 3);
+  let worst = 0;
+  const seen = [];
+  for (const [fx, fy, near] of [
+    [0.15, 0.3, false], [0.35, 0.3, false], [0.15, 0.7, false], [0.35, 0.7, false],
+    [0.65, 0.3, true], [0.85, 0.3, true], [0.65, 0.7, true], [0.85, 0.7, true],
+  ]) {
+    const [screen, saved] = [onScreen(fx, fy), at(fx, fy)];
+    // In front of what is far the sticker shows; behind what is near the photo does.
+    expect(saved[0] < 70, `the file at ${fx}, ${fy}: ${saved}`).toBe(!near);
+    const most = Math.max(...screen.map((v, c) => Math.abs(v - saved[c])));
+    seen.push({ at: [fx, fy], near, screen, file: saved });
+    worst = Math.max(worst, most);
+  }
+  note("the screenshot against the file, the largest difference of a channel", worst);
+  note("each point", seen);
+  expect(worst).toBeLessThanOrEqual(24);
+});
+
+// ── 10: a template's text ────────────────────────────────────────────────────
+
+// bar-id on the camera's photo, saved: what the two tests below compare, made once.
+let barId = null;
+async function barIdSaved() {
+  if (barId) return barId;
+  await open(photos.camera, "text", { record: true });
+  await templateOf("bar-id");
+  // Its words read off the photo's record: the camera's model among them (141-text-into-margin).
+  await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model"), { timeout: 15_000 }).toBe(true);
+  await backdoor("selectLayers", []);
+  await ctx.window.evaluate(() => document.fonts.ready.then(() => undefined));
+  await settled();
+  // The file at the artboard's width on screen, in the screen's px (Export size, a width):
+  // the words drawn at one size on both, neither resampled.
+  const view = ctx.window.locator("[data-editor-viewport]");
+  const viewBox = await view.boundingBox();
+  const shot = sharp(await captureElement(ctx.app, ctx.window, view));
+  const kx = (await shot.metadata()).width / viewBox.width;
+  const rect = (await state()).outputRect;
+  const area = { left: Math.round(rect.x * kx), top: Math.round(rect.y * kx), width: Math.round(rect.width * kx), height: Math.round(rect.height * kx) };
+  const doc = await backdoor("getDocument");
+  doc.artboards[0].export.scale = { mode: "width", px: area.width };
+  await backdoor("loadDocument", doc);
+  await settled();
+  const layout = await backdoor("getLayout");
+  const shown = await previewRaw(ctx.window, 0.5);
+  const file = await save("bar-id");
+  expect((await sharp(file).metadata()).width).toBe(area.width);
+  const screen = await toRaw(sharp(await captureElement(ctx.app, ctx.window, view)).extract(area));
+  barId = { layout, shown, file, area, screen };
+  return barId;
+}
+
+test("bar-id: the stage's picture is the file's", async () => {
+  const { layout, shown, file } = await barIdSaved();
+  const inFile = await fileRaw(file, shown.width, shown.height);
+  // The photo's box, a couple of px in: the words are in the margin.
+  const k = shown.width / layout.size.w;
+  const box = {
+    x: Math.ceil(layout.photo.x * k) + 2, y: Math.ceil(layout.photo.y * k) + 2,
+    w: Math.floor(layout.photo.w * k) - 4, h: Math.floor(layout.photo.h * k) - 4,
+  };
+  const base = meanDiff(cropOf(shown, box), cropOf(inFile, box));
+  note("the photo: mean difference, renderPreviewAt against the file", round(base));
+  expect(base).toBeLessThanOrEqual(2);
+});
+
+test("bar-id: its words on screen are the file's", async () => {
+  // On macOS the stage's words (the page's text) and the file's (a canvas's) are as large
+  // and where they are (the offset and the ink's height below), but the file's strokes are
+  // heavier: a third of their ink apart (C0: 37.7 to 45.9). Not the page's font smoothing alone
+  // (antialiased, index.css): with it off they still read 41.5. Not R4's: its annotations
+  // are for R5.
+  test.fail(process.platform === "darwin", "on macOS the file's words are drawn heavier than the page's");
+  const { layout, file, area, screen } = await barIdSaved();
+  // The margin below the photo on screen and in the file: where either has ink, with the
+  // file moved to where the two lie best on each other (123-layer-glow-parity).
+  const saved = await fileRaw(file, area.width, area.height);
+  const photoBottom = Math.round(((layout.photo.y + layout.photo.h) / layout.size.h) * area.height) + 4;
+  const band = { x: 0, y: photoBottom, w: area.width, h: area.height - photoBottom };
+  const paper = pixelAt(saved, 2, area.height - 3).slice(0, 3);
+  const { best, at } = bestInk(screen, saved, band, paper, 16);
+  for (const [name, raw] of [["words on screen", screen], ["words in the file", saved]]) {
+    const part = cropOf(raw, band);
+    const png = await sharp(part.data, { raw: { width: band.w, height: band.h, channels: 4 } }).png().toBuffer();
+    await test.info().attach(name, { body: png, contentType: "image/png" });
+  }
+  note("the words: mean difference where there is ink, at the best offset", round(best, 2));
+  note("the words: the file moved by", at);
+  note("the words: ink box height, screen and file (px of the screen)", { screen: inkHeight(screen, band, paper), file: inkHeight(saved, band, paper) });
+  expect(best, `file moved by ${at}`).toBeLessThan(9);
+});
+
+function cropOf(raw, { x, y, w, h }) {
+  const data = Buffer.alloc(w * h * 4);
+  for (let row = 0; row < h; row++) raw.data.copy(data, row * w * 4, ((y + row) * raw.width + x) * 4, ((y + row) * raw.width + x + w) * 4);
+  return { data, width: w, height: h };
+}
+
+async function toRaw(image) {
+  const { data, info } = await image.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  return { data, width: info.width, height: info.height };
+}
+
+const inkOf = (raw, x, y, paper) => {
+  const i = (y * raw.width + x) * 4;
+  return Math.max(...paper.map((v, c) => Math.abs(raw.data[i + c] - v)));
+};
+
+// Where `a` and `b` differ least over the pixels of `band` either has ink on, `b` moved by
+// up to `reach` px each way: { best, at }. Only the rows with ink on either are gone over.
+function bestInk(a, b, band, paper, reach) {
+  const inked = (raw) => {
+    const ink = new Uint8Array(raw.width * raw.height);
+    for (let y = band.y; y < band.y + band.h; y++) for (let x = band.x; x < band.x + band.w; x++) ink[y * raw.width + x] = inkOf(raw, x, y, paper) > 4 ? 1 : 0;
+    return ink;
+  };
+  const [inkA, inkB] = [inked(a), inked(b)];
+  const rows = [];
+  for (let y = band.y + reach; y < band.y + band.h - reach; y++) {
+    let any = false;
+    for (let x = band.x; x < band.x + band.w && !any; x++) any = inkA[y * a.width + x] || inkB[y * b.width + x];
+    if (any) rows.push(y);
+  }
+  // A row of `a` with no ink of its own is gone over still where `b` moved onto it has some.
+  const near = new Set(rows.flatMap((y) => Array.from({ length: 2 * reach + 1 }, (_, k) => y + k - reach)));
+  const ys = [...near].filter((y) => y >= band.y + reach && y < band.y + band.h - reach).sort((m, n) => m - n);
+  let best = Infinity;
+  let at = [0, 0];
+  for (let dy = -reach; dy <= reach; dy++) {
+    for (let dx = -reach; dx <= reach; dx++) {
+      let sum = 0;
+      let drawn = 0;
+      for (const y of ys) {
+        for (let x = band.x + reach; x < band.x + band.w - reach; x++) {
+          if (!inkA[y * a.width + x] && !inkB[(y + dy) * b.width + x + dx]) continue;
+          const i = (y * a.width + x) * 4;
+          const j = ((y + dy) * b.width + x + dx) * 4;
+          let diff = 0;
+          for (let c = 0; c < 3; c++) diff = Math.max(diff, Math.abs(a.data[i + c] - b.data[j + c]));
+          sum += diff;
+          drawn += 1;
+        }
+      }
+      const mean = drawn ? sum / drawn : Infinity;
+      if (mean < best) [best, at] = [mean, [dx, dy]];
+    }
+  }
+  return { best, at };
+}
+
+// How high the ink in `band` is, top row to bottom row of it.
+function inkHeight(raw, band, paper) {
+  let top = null;
+  let bottom = null;
+  for (let y = band.y; y < band.y + band.h; y++) {
+    for (let x = band.x; x < band.x + band.w; x++) {
+      if (inkOf(raw, x, y, paper) > 24) {
+        top ??= y;
+        bottom = y;
+        break;
+      }
+    }
+  }
+  return top === null ? 0 : bottom - top + 1;
+}
+
+// ── 11: the stage is renderPreviewAt ─────────────────────────────────────────
+
+// The stage's picture of the photo as a screenshot, at the screen's pixels: what is
+// composed (in a frame the artboard, else the content), with a border of 2 px left out.
+async function stageShot() {
+  const s = await state();
+  const pad = s.canvasPad || {};
+  const framed = !!(pad.top || pad.right || pad.bottom || pad.left || s.canvasAspect || s.canvasMockup);
+  const rect = framed ? s.outputRect : s.outputContentRect;
+  const view = ctx.window.locator("[data-editor-viewport]");
+  const box = await view.boundingBox();
+  const shot = sharp(await captureElement(ctx.app, ctx.window, view));
+  const k = (await shot.metadata()).width / box.width;
+  const area = { left: Math.ceil(rect.x * k), top: Math.ceil(rect.y * k), width: Math.floor(rect.width * k) - 1, height: Math.floor(rect.height * k) - 1 };
+  return { raw: await toRaw(shot.extract(area)), area, k, stage: s.stageBounds };
+}
+
+// The screenshot against renderPreviewAt drawn at the screen's size, cell by cell; and
+// renderPreviewAt at a quarter against `quarter` (that of the default window), if given.
+async function expectStageIsPreview(label, { quarter = null } = {}) {
+  await settled();
+  const { raw, area, k, stage } = await stageShot();
+  // Not a sliver: at least a twentieth of the stage, in its own pixels.
+  expect(area.width * area.height, label).toBeGreaterThan(0.05 * stage.width * stage.height * k * k);
+  const { width: boardW } = await previewRaw(ctx.window, 1);
+  const drawn = await resizedRaw(await previewRaw(ctx.window, raw.width / boardW), raw.width, raw.height);
+  const inner = { x: 2, y: 2, w: raw.width - 4, h: raw.height - 4 };
+  const grid = gridDiff(cropOf(raw, inner), cropOf(drawn, inner));
+  note(`${label}: the screenshot against renderPreviewAt, 24 px cells`, { mean: round(grid.mean, 2), max: round(grid.max, 2), size: [raw.width, raw.height] });
+  expect(grid.mean, label).toBeLessThan(4);
+  expect(grid.max, label).toBeLessThan(24);
+  const now = await previewRaw(ctx.window, 0.25);
+  if (quarter) {
+    const diff = meanDiff(now, quarter);
+    note(`${label}: renderPreviewAt(0.25) against the default window's`, round(diff, 3));
+    expect(diff, label).toBeLessThanOrEqual(1);
+  }
+  return now;
+}
+
+// The same, in the window CI's runners give the app with the layers panel open.
+async function inCiWindowToo(label, quarter, more = async () => {}) {
+  await atCiWindow(ctx, async () => {
+    const was = (await state()).layersPanel.open;
+    await backdoor("setLayersPanel", true);
+    try {
+      await expect.poll(async () => (await state()).layersPanel.shown).toBe(true);
+      await settled();
+      await expectStageIsPreview(`${label}, 1024 × 684 with the layers panel`, { quarter });
+      await more();
+    } finally {
+      await backdoor("setLayersPanel", was);
+    }
+  });
+}
+
+test("11a: in a frame, the stage is renderPreviewAt", async () => {
+  test.setTimeout(120_000);
+  await open(photos.o6);
+  await marginsOf("solid");
+  await openTool(ctx.window, "text");
+  const quarter = await expectStageIsPreview("11a");
+  await inCiWindowToo("11a", quarter);
+});
+
+// A view zoomed by the wheel at the middle of the content until the content is shown at
+// about `factor` of what it is.
+async function wheelZoom(factor) {
+  const s = await state();
+  const c = s.outputContentRect;
+  const box = await ctx.window.locator("[data-editor-viewport]").boundingBox();
+  const point = { x: box.x + c.x + c.width / 2, y: box.y + c.y + c.height / 2 };
+  const target = c.width * factor;
+  for (let i = 0; i < 60; i++) {
+    const now = (await state()).outputContentRect.width;
+    if (Math.abs(Math.log(now / target)) < 0.03) break;
+    // The wheel's rule (utils/wheelZoom.js, 109-wheel-zoom): ×e^(0.003 px) an event.
+    const deltaY = Math.max(-80, Math.min(80, -Math.log(target / now) / 0.003));
+    await ctx.window.evaluate(({ p, d }) => {
+      document.elementFromPoint(p.x, p.y).dispatchEvent(new WheelEvent("wheel", {
+        deltaY: d, clientX: p.x, clientY: p.y, bubbles: true, cancelable: true, composed: true,
+      }));
+      return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }, { p: point, d: deltaY });
+  }
+  await settled();
+}
+
+// How sharp the stage is against renderPreviewAt, over the middle of the stage: the
+// screenshot's Laplacian RMS over that of renderPreviewAt drawn at the screen's size, the
+// same part of the content.
+async function sharpness() {
+  const s = await state();
+  const c = s.outputContentRect;
+  const { left, width, height } = s.stageBounds;
+  const view = ctx.window.locator("[data-editor-viewport]");
+  const box = await view.boundingBox();
+  const middle = { x: left + width / 2, y: box.height / 2 };
+  const seen = {
+    x0: Math.max(c.x, middle.x - width / 4), y0: Math.max(c.y, middle.y - height / 4),
+    x1: Math.min(c.x + c.width, middle.x + width / 4), y1: Math.min(c.y + c.height, middle.y + height / 4),
+  };
+  const shot = sharp(await captureElement(ctx.app, ctx.window, view));
+  const k = (await shot.metadata()).width / box.width;
+  const area = {
+    left: Math.ceil(seen.x0 * k), top: Math.ceil(seen.y0 * k),
+    width: Math.floor((seen.x1 - seen.x0) * k) - 1, height: Math.floor((seen.y1 - seen.y0) * k) - 1,
+  };
+  const screen = await toRaw(shot.extract(area));
+  // renderPreviewAt with the content as many px as it has on the screen, cut to the part.
+  const { width: boardW } = await previewRaw(ctx.window, 1);
+  const scale = (c.width * k) / boardW;
+  const drawn = await previewRaw(ctx.window, scale);
+  const kx = drawn.width / c.width;
+  const ky = drawn.height / c.height;
+  const part = {
+    x: Math.round((area.left / k - c.x) * kx), y: Math.round((area.top / k - c.y) * ky),
+    w: Math.min(area.width, drawn.width), h: Math.min(area.height, drawn.height),
+  };
+  part.w = Math.min(part.w, drawn.width - part.x);
+  part.h = Math.min(part.h, drawn.height - part.y);
+  const ofDrawn = cropOf(drawn, part);
+  const ofScreen = cropOf(screen, { x: 0, y: 0, w: part.w, h: part.h });
+  return { ratio: laplacianRms(ofScreen) / laplacianRms(ofDrawn), shown: round((c.width * k) / boardW, 3), size: [part.w, part.h] };
+}
+
+test("11b: without a frame, turned, mirrored, straightened and cropped, the stage is renderPreviewAt, as sharp", async () => {
+  test.setTimeout(120_000);
+  await open(photos.edited);
+  await setGeometry({ orient: { q: 1, flop: true }, angle: 7, crop: { cx: 0.5, cy: 0.5, w: 0.7, h: 0.7 } });
+  await settled();
+  const quarter = await expectStageIsPreview("11b");
+  const fitted = await sharpness();
+  note("11b: sharpness fitted, the screenshot's over renderPreviewAt's", fitted);
+  const wanted = sharpnessOf(process.platform);
+  await wheelZoom((await previewRaw(ctx.window, 1)).width / ((await state()).outputContentRect.width * (await ctx.window.evaluate(() => devicePixelRatio))));
+  const hundred = await sharpness();
+  note("11b: sharpness at about 100 %, the screenshot's over renderPreviewAt's", hundred);
+  expect(fitted.ratio, "fitted").toBeGreaterThan(wanted.fitted - 0.1);
+  expect(hundred.ratio, "at about 100 %").toBeGreaterThan(wanted.hundred - 0.1);
+  await open(photos.edited);
+  await setGeometry({ orient: { q: 1, flop: true }, angle: 7, crop: { cx: 0.5, cy: 0.5, w: 0.7, h: 0.7 } });
+  await inCiWindowToo("11b", quarter);
+});
+
+test("11c: the sharp raster, without a frame and in one, the stage is renderPreviewAt", async () => {
+  test.setTimeout(150_000);
+  await openTight();
+  const quarter = await expectStageIsPreview("11c");
+  await inCiWindowToo("11c", quarter, async () => {
+    await expect.poll(async () => (await state()).planTier, { timeout: 20_000 }).toBe("roi");
+  });
+  await marginsOf("solid");
+  await openTool(ctx.window, "text");
+  await expect.poll(async () => (await state()).planTier, { timeout: 20_000 }).toBe("roi");
+  const framed = await expectStageIsPreview("11c, 4:5 margins");
+  await inCiWindowToo("11c, 4:5 margins", framed, async () => {
+    await expect.poll(async () => (await state()).planTier, { timeout: 20_000 }).toBe("roi");
+  });
+});
