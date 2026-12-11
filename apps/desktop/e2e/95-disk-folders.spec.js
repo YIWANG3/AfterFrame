@@ -153,14 +153,33 @@ test.describe("folders on disk", () => {
     await menuItem("auto-sync").click();
     await expect(folderRow(year).locator("[data-auto-synced]")).toBeVisible({ timeout: 10_000 });
     await expect.poll(() => w().evaluate(() => window.mediaWorkspace.getWatchedDirs()), { timeout: 10_000 }).toContain(year);
-    // The mark is a state, not a button: hovered, it says what it means, and
-    // on a folder inside the watched one, which folder it follows.
-    await expect(folderRow(year).locator("[data-auto-synced]"))
+    // Auto-sync is encoded on the watched root's own left folder icon
+    // (FolderSync, not a trailing RefreshCw that looks clickable). Children
+    // under a visible watched root keep a plain folder icon and carry the
+    // inheritance hint in their row tooltip.
+    const yearMark = folderRow(year).locator("[data-auto-synced]");
+    await expect(yearMark)
       .toHaveAttribute("title", "Synced automatically: new files put in this folder are imported. Right-click to stop.");
+    const yearMarkBox = await yearMark.boundingBox();
+    const yearNameBox = await folderRow(year).getByText("2026", { exact: true }).boundingBox();
+    expect(yearMarkBox.x + yearMarkBox.width).toBeLessThanOrEqual(yearNameBox.x + 1);
     const kyoto = path.join(year, "Kyoto");
     if (!(await folderRow(kyoto).count())) await expand(year);
-    await expect(folderRow(kyoto).locator("[data-auto-synced]"))
-      .toHaveAttribute("title", "Synced automatically with “2026”: new files put here are imported.");
+    await expect(folderRow(kyoto).locator("[data-auto-synced]")).toHaveCount(0);
+    await expect(folderRow(kyoto))
+      .toHaveAttribute("title", `${kyoto}\nSynced automatically with “2026”: new files put here are imported.`);
+
+    // On the manager's Folders tab (no left folder icon), auto-sync renders as
+    // a read-only status pill beside the name.
+    await w().getByTestId("sidebar-more-folders").click();
+    await w().locator("[data-section-more-menu] [data-menu-item='manage']").click();
+    const managerYear = w().locator(`[data-manager-folder="${css(year)}"] [data-auto-synced]`);
+    const managerKyoto = w().locator(`[data-manager-folder="${css(kyoto)}"] [data-auto-synced]`);
+    await expect(managerYear).toHaveText("Auto-sync");
+    await expect(managerYear).toHaveAttribute("title", "Synced automatically: new files put in this folder are imported. Right-click to stop.");
+    await expect(managerKyoto).toHaveText("Auto-sync");
+    await expect(managerKyoto).toHaveAttribute("title", "Synced automatically with “2026”: new files put here are imported.");
+    await w().getByRole("button", { name: /^All Assets/ }).first().click();
 
     const outside = path.join(root, "Osaka");
     fs.mkdirSync(outside);
