@@ -516,6 +516,26 @@ describe("what is hidden", () => {
     expect(idsOf(T.layers(out))).toEqual(["a", "b", "c"]);
   });
 
+  // The view is fitted by the state's margins, and the stage draws the layout's: a camera
+  // the state still had would fit the artboard too small and off the middle.
+  it("a camera's template: no camera in the state, as the layout has none and the whole conversion reads none; shown, the state it had", () => {
+    const { T, doc: shown, blobs } = open({ state: { canvas: { ...CANVAS, mockup: SCREEN } } });
+    const id = frameOf(shown).id;
+    const hidden = deepFreeze(setNodeFields(shown, id, { visible: false }));
+    expect(T.layoutOf(shown).camera).not.toBe(null);
+    expect(T.state(shown).canvas.mockup).toEqual(frameOf(shown).params.mockup);
+    expect(T.layoutOf(hidden).camera).toBe(null);
+    expect(T.state(hidden).canvas.mockup).toBe(null);
+    expect(T.state(hidden)).toEqual(legacyFromDoc(hidden, { s1: S1, blobs, layout: T.layoutOf(hidden) }).state);
+    // The margins, the ratio and the background stay: they are the artboard's.
+    const { mockup: _camera, ...rest } = T.state(shown).canvas;
+    expect(T.state(hidden).canvas).toMatchObject(rest);
+    // No write of it changes the camera, and shown again it is the state there was.
+    expect(T.writeState(hidden, T.state(hidden))).toBe(hidden);
+    expect(T.writeState(hidden, T.state(shown))).toBe(hidden);
+    expect(T.state(setNodeFields(hidden, id, { visible: true }))).toBe(T.state(shown));
+  });
+
   // As commands.hasLayerBehind has it: shown again, it is behind the subject again.
   it("behind the subject keeps the depth mask", () => {
     const { T, doc: made } = open({ layers: [text("a", { zPosition: 0.4 }), text("c")] });

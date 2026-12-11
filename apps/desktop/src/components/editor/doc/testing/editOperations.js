@@ -1128,10 +1128,7 @@ function expectSound({ history, photo, clip, env }, report, fail) {
   // An artboard around a camera is around one.
   const frame = frameOf(live.doc);
   if (frame && live.doc.artboards[0].size.target === frame.id && !frame.params.mockup) fail("an artboard around a camera that is none");
-  // The camera of a template that is hidden is the template's still (transition.partsOf),
-  // and drawn by none.
-  const unseen = (canvas) => ({ ...canvas, scrim: null, ...(frame && !frame.visible ? { mockup: null } : null) });
-  same("converted state", { ...whole.state, canvas: unseen(whole.state.canvas) }, { ...state, canvas: unseen(state.canvas) });
+  same("converted state", { ...whole.state, canvas: { ...whole.state.canvas, scrim: null } }, { ...state, canvas: { ...state.canvas, scrim: null } });
   // A layer behind the subject, hidden or not, has the mask (commands.hasLayerBehind).
   const needsMask = photoOf(live.doc).children.some(({ occlusion }) => occlusion?.mask === "depth") || history.feather !== DEFAULT_FEATHER;
   same("mask", photoOf(live.doc).masks, needsMask ? [{ id: "depth", kind: "depth", v: 1, feather: history.feather, model: null }] : []);

@@ -375,6 +375,12 @@ describe("a document saved at a size in px", () => {
     }
     const transform = { quarterTurns: 0, freeAngle: 0, flipX: false, flipY: false, crop: CROP, lattice: LATTICE };
     expect(api.overwriteOriginal.mock.calls).toEqual([["1", { transform, quality: 92 }], ["1", { transform, quality: 92 }]]);
+    // Saved as a new file too: the editor has the photo's own pixels, so held to them is the file.
+    for (const scale of [{ mode: "long-edge", px: 840 }, { mode: "long-edge", px: 100000 }, { mode: "width", px: 840 }]) {
+      const large = withScale(bare, scale);
+      expect(await saveDocument(large.doc, envOf(large), AS), JSON.stringify(scale)).toMatchObject({ route: "sharp", width: 840, height: 640, smaller: null });
+    }
+    expect(api.processAndSave).toHaveBeenCalledTimes(3);
   });
 
   // The review's truth-1: a smaller picture of the photo (where the whole of it could not be
@@ -392,6 +398,32 @@ describe("a document saved at a size in px", () => {
     for (const scale of [null, { mode: "long-edge", px: 4096 }]) {
       expect(await at(scale)).toMatchObject({ route: "canvas", width: 2200, height: 1467, smaller: { w: 2200, h: 1467 } });
     }
+  });
+
+  // A width or a long edge as large as that smaller picture or larger is held to its size,
+  // which the header says: drawn from it, as nothing but the photo turned and cut too, and
+  // said to be smaller. The main process cut the whole file, 3000 × 2000 of 2200 asked here
+  // (16000 px of a larger photo). Original is still the main process's, of the whole file;
+  // Overwrite is the photo at its own size, whatever size was asked.
+  it("held to a smaller picture of the photo is that picture's size, not the file's", async () => {
+    const s1 = { w: 3000, h: 2000 };
+    const picture = Object.assign(r.picture("photo", 2200, 1467), { downsampled: true });
+    const at = (scale, target = AS) => {
+      const { doc, layout } = edited(s1);
+      const sized = scale ? withScale({ doc }, scale).doc : doc;
+      const sources = { [photoOf(doc).source.sid]: { picture, pixelPath: "/photos/photo.jpg", version: "as loaded" } };
+      return saveDocument(sized, { layout, sources, pictures: layerDrawer(new Map()), grade: () => null }, target);
+    };
+    // A width, which only an agent's document has, as a long edge.
+    for (const scale of [{ mode: "long-edge", px: 2200 }, { mode: "width", px: 2200 }, { mode: "long-edge", px: 4096 }]) {
+      expect(await at(scale), JSON.stringify(scale)).toMatchObject({ route: "canvas", width: 2200, height: 1467, smaller: { w: 2200, h: 1467 } });
+    }
+    expect(await at({ mode: "long-edge", px: 2199 })).toMatchObject({ route: "canvas", width: 2199, height: 1466, smaller: null });
+    expect(api.processAndSave).not.toHaveBeenCalled();
+    expect(await at(null)).toMatchObject({ route: "sharp" });
+    expect(api.processAndSave).toHaveBeenCalledTimes(1);
+    expect(await at({ mode: "long-edge", px: 2200 }, OVER)).toMatchObject({ route: "sharp" });
+    expect(api.overwriteOriginal).toHaveBeenCalledTimes(1);
   });
 });
 
