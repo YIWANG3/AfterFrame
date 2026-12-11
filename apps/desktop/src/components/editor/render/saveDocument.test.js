@@ -375,6 +375,12 @@ describe("a document saved at a size in px", () => {
     }
     const transform = { quarterTurns: 0, freeAngle: 0, flipX: false, flipY: false, crop: CROP, lattice: LATTICE };
     expect(api.overwriteOriginal.mock.calls).toEqual([["1", { transform, quality: 92 }], ["1", { transform, quality: 92 }]]);
+    // Saved as a new file too: the editor has the photo's own pixels, so held to them is the file.
+    for (const scale of [{ mode: "long-edge", px: 840 }, { mode: "long-edge", px: 100000 }, { mode: "width", px: 840 }]) {
+      const large = withScale(bare, scale);
+      expect(await saveDocument(large.doc, envOf(large), AS), JSON.stringify(scale)).toMatchObject({ route: "sharp", width: 840, height: 640, smaller: null });
+    }
+    expect(api.processAndSave).toHaveBeenCalledTimes(3);
   });
 
   // The review's truth-1: a smaller picture of the photo (where the whole of it could not be
