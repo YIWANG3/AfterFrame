@@ -134,6 +134,16 @@ describe("shortcut bindings", () => {
     expect(findConflicts("KeyP", "app.shortcuts", {}, "darwin")).toEqual(["flag.pick"]);
   });
 
+  it("external editing follows the library selection and yields to older bindings", () => {
+    const expected = { id: "photo.openExternal", advance: false };
+    expect(matchBinding("Mod+KeyE", ["library", "gallery"], {}, "darwin")).toEqual(expected);
+    expect(matchBinding("Mod+KeyE", ["library", "lightbox"], {}, "win32")).toEqual(expected);
+    expect(matchBinding("Mod+KeyE", ["editor"], {}, "darwin")).toBeNull();
+    const overrides = { "view.map": ["Mod+KeyE"] };
+    expect(bindingsFor("photo.openExternal", overrides, "darwin")).toEqual([]);
+    expect(matchBinding("Mod+KeyE", ["gallery", "library"], overrides, "darwin")).toEqual({ id: "view.map", advance: false });
+  });
+
   it("Move to Trash's default keys give way to keys the user gave another action", () => {
     const scopes = ["global", "library", "gallery"];
     expect(matchBinding("Shift+Backspace", scopes, {}, "darwin")).toEqual({ id: "photo.trash", advance: false });

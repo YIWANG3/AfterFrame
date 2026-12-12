@@ -1444,6 +1444,15 @@ export default function App() {
         if (!lightboxOpen && !workspace.selectedAssetId) return false;
         openEditor();
         return true;
+      case "photo.openExternal": {
+        if (!api.has("openInEditor")) return false;
+        const ids = shownTargetIds().filter((assetId) => itemById.has(assetId));
+        if (!ids.length) return false;
+        const editor = externalEditors.find((ed) => ed.isDefault && !ed.hidden);
+        if (editor) void handleOpenWith(ids, editor.appPath);
+        else openSettings("integrations");
+        return true;
+      }
       case "photo.compare":
         compareSelected();
         return true;
@@ -1557,6 +1566,10 @@ export default function App() {
     if (viewMode !== "assets") return;
     const hit = matchShortcut(event, lightboxOpen ? ["library", "lightbox"] : ["library", "gallery"]);
     if (hit) {
+      if (hit.id === "photo.openExternal" && event.repeat) {
+        event.preventDefault();
+        return;
+      }
       if (runLibraryShortcut(hit.id, hit.advance)) event.preventDefault();
       return;
     }

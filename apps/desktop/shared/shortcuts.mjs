@@ -52,6 +52,7 @@ export const SHORTCUT_ACTIONS = [
   { id: "photo.addTags", group: "organize", scope: "library", defaults: ["KeyT"] },
   { id: "photo.removeTags", group: "organize", scope: "library", defaults: ["Shift+KeyT"] },
   { id: "photo.edit", group: "organize", scope: "library", defaults: ["KeyE"] },
+  { id: "photo.openExternal", group: "organize", scope: "library", defaults: ["Mod+KeyE"], desktop: true, yields: true },
   { id: "photo.compare", group: "organize", scope: "gallery", defaults: ["KeyC"] },
   { id: "photo.reveal", group: "organize", scope: "library", defaults: ["Mod+Enter"] },
   { id: "photo.delete", group: "organize", scope: "library", defaults: ["Backspace", "Delete"] },
