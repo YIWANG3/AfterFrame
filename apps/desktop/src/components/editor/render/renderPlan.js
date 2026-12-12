@@ -233,7 +233,9 @@ function boardNodesOf(board, photo, layout) {
  *     is its own
  *   measure: a text's width, as resolveArtboard's env has it, by which what is attached to
  *     the photo and wholly off the artboard is left out (boardLayers.offBoardIds); without
- *     it, that is drawn, out of sight. blobs: the document's pixels
+ *     it, that is drawn, out of sight. blobs: the document's pixels. pictureSize: as
+ *     resolveArtboard's env has it, by which a sticker attached to the photo is its
+ *     picture's shape there, as on the stage
  * @returns {object} DocPlan:
  *   target; size { w, h } in px, null where the photo's picture is not known
  *   fill { drawn, bg }: whether the background and the photo's style are drawn (margins, a
@@ -288,7 +290,7 @@ export function planDocument(doc, layout, target, env = {}) {
   }
 
   const { onPhoto, order } = boardNodesOf(board, photo, layout);
-  const away = new Set(frames && env.measure ? offBoardIds(doc, { frames, layout, measure: env.measure, blobs: env.blobs ?? null }) : []);
+  const away = new Set(frames && env.measure ? offBoardIds(doc, { frames, layout, measure: env.measure, blobs: env.blobs ?? null, pictureSize: env.pictureSize }) : []);
   const attached = photo.children.filter(({ visible, id }) => visible && !away.has(id)).map((node) => ({ id: node.id, from: "attached", node }));
   const children = [...onPhoto, ...attached];
   const behind = !thumbnail && children.some(({ node }) => node.occlusion && node.occlusion.z < 1);

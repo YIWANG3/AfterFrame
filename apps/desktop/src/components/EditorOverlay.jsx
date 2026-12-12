@@ -889,6 +889,8 @@ export default function EditorOverlay({
         pictures: layerDrawer(stickerImageCache),
         grade: lutTool.grader,
         measure: layoutMeasureRef.current,
+        // A sticker's picture's shape, which the stage shows it in: what is off the artboard by it.
+        pictureSize: layoutEnvRef.current?.pictureSize,
       },
       photo: { sid, picture: sourceImage, pixelPath },
     };
@@ -941,7 +943,7 @@ export default function EditorOverlay({
   const splitPicture = useSplitPicture({
     open, active: tool === "split", doc: edit.doc, layout: editLayout, box: splitBox,
     dpr: typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1, preview: previewSource, source: sourceImage,
-    env: { depth: depthField, grade: lutTool.grader, pictures: splitPictures, blobs, measure: layoutMeasureRef.current },
+    env: { depth: depthField, grade: lutTool.grader, pictures: splitPictures, blobs, measure: layoutMeasureRef.current, pictureSize: layoutEnvRef.current?.pictureSize },
   });
   const splitExportRef = useRef(null);
   splitExportRef.current = (outputDir = splitOutputDir, subfolder = splitSubfolder) => splitExport.exportSplit({ outputDir, subfolder });

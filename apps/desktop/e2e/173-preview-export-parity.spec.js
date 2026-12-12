@@ -552,23 +552,35 @@ async function stageShot() {
   const shot = sharp(await captureElement(ctx.app, ctx.window, view));
   const k = (await shot.metadata()).width / box.width;
   const area = { left: Math.ceil(rect.x * k), top: Math.ceil(rect.y * k), width: Math.floor(rect.width * k) - 1, height: Math.floor(rect.height * k) - 1 };
-  return { raw: await toRaw(shot.extract(area)), area, k, stage: s.stageBounds };
+  return { raw: await toRaw(shot.extract(area)), area, k, rect, stage: s.stageBounds };
 }
 
 // The screenshot against renderPreviewAt drawn at the screen's size, cell by cell; and
 // renderPreviewAt at a quarter against `quarter` (that of the default window), if given.
+// renderPreviewAt is drawn at the size the stage has on the screen and cut where the
+// screenshot is: not the whole of it stretched onto the cut, which is a pixel narrower
+// and starts up to a pixel in, and would put the photo's edge a pixel off against the
+// margin (at a density of 1, CI's, 25 in a last column of cells 7 px wide).
 async function expectStageIsPreview(label, { quarter = null } = {}) {
   await settled();
-  const { raw, area, k, stage } = await stageShot();
+  const { raw, area, k, rect, stage } = await stageShot();
   // Not a sliver: at least a twentieth of the stage, in its own pixels.
   expect(area.width * area.height, label).toBeGreaterThan(0.05 * stage.width * stage.height * k * k);
   const { width: boardW } = await previewRaw(ctx.window, 1);
-  const drawn = await resizedRaw(await previewRaw(ctx.window, raw.width / boardW), raw.width, raw.height);
+  const full = await previewRaw(ctx.window, (rect.width * k) / boardW);
+  const at = { x: area.left - Math.round(rect.x * k), y: area.top - Math.round(rect.y * k) };
+  let drawn = cropOf(full, {
+    x: Math.max(0, at.x), y: Math.max(0, at.y), w: Math.min(raw.width, full.width - at.x), h: Math.min(raw.height, full.height - at.y),
+  });
+  if (drawn.width !== raw.width || drawn.height !== raw.height) drawn = await resizedRaw(drawn, raw.width, raw.height);
   const inner = { x: 2, y: 2, w: raw.width - 4, h: raw.height - 4 };
   const grid = gridDiff(cropOf(raw, inner), cropOf(drawn, inner));
   note(`${label}: the screenshot against renderPreviewAt, 24 px cells`, { mean: round(grid.mean, 2), max: round(grid.max, 2), size: [raw.width, raw.height] });
-  expect(grid.mean, label).toBeLessThan(4);
-  expect(grid.max, label).toBeLessThan(24);
+  // Lined up, they read a mean of 0.5 and a cell of 3.75 at most (R4's fix step, 2026-12-12:
+  // a density of 1 and 2, the default window and CI's); a pixel off at the photo's edge is
+  // a cell of about 25.
+  expect(grid.mean, label).toBeLessThan(1);
+  expect(grid.max, label).toBeLessThan(8);
   const now = await previewRaw(ctx.window, 0.25);
   if (quarter) {
     const diff = meanDiff(now, quarter);
@@ -701,19 +713,36 @@ test("11c: the sharp raster, without a frame and in one, the stage is renderPrev
 
 // ── 12: back from another tool ───────────────────────────────────────────────
 
+// The stage's canvas before a trip to another tool, marked, and how many times the stage
+// had drawn by then (a count of the whole stage's, which never goes down).
+async function beforeTrip() {
+  await ctx.window.evaluate(() => {
+    const canvas = document.querySelector("canvas[data-plan-canvas]");
+    if (canvas) canvas.dataset.beforeTrip = "true";
+  });
+  return (await backdoor("getPlanCanvas")).draws;
+}
+
 // The stage's picture of the photo, back in a tool from another: drawn, though its canvas
 // is mounted anew (R4's C4: a canvas that kept what it had drawn elsewhere left Crop blank
 // after Split), as large as it has pixels for, and the photo where the photo is on screen.
 // The photo is not cropped nor straightened: the crop box (Crop) and the window (Text) are
-// all of it.
-async function expectDrawnBack(label) {
+// all of it. `before`: beforeTrip()'s; a canvas that is not the one marked then is a new
+// one, and is drawn since.
+async function expectDrawnBack(label, before = null) {
   await settled();
   const shown = ctx.window.locator("canvas[data-plan-canvas]");
   await expect(shown, label).toHaveCount(1);
   await expect(shown, label).toBeVisible();
   const plan = await backdoor("getPlanCanvas");
   note(`${label}: the stage's picture`, plan);
-  expect(plan.draws, label).toBeGreaterThan(0);
+  if (before === null) {
+    expect(plan.draws, label).toBeGreaterThan(0);
+  } else {
+    const kept = (await shown.getAttribute("data-before-trip")) === "true";
+    note(`${label}: the same canvas as before`, kept);
+    if (!kept) expect(plan.draws, `${label}: a new canvas, drawn`).toBeGreaterThan(before);
+  }
   expect(plan.tier, label).not.toBe(null);
   expect(plan.settled, label).toBe(true);
   expect([plan.width, plan.height], label).not.toEqual([300, 150]);
@@ -747,21 +776,74 @@ test("12: back from another tool, the stage's picture is drawn, and the photo is
   for (const [tool, away] of trips) {
     await openTool(ctx.window, tool);
     await settled();
+    const before = await beforeTrip();
     await openTool(ctx.window, away);
     await backdoor("waitForRender");
     await openTool(ctx.window, tool);
-    await expectDrawnBack(`${tool} → ${away} → ${tool}`);
+    await expectDrawnBack(`${tool} → ${away} → ${tool}`, before);
   }
   // In a frame: the artboard's canvas, and the photo's again without one.
   await marginsOf("solid");
   for (const [tool, away] of [["text", "split"], ["text", "crop"], ["frame", "split"]]) {
     await openTool(ctx.window, tool);
     await settled();
+    const before = await beforeTrip();
     await openTool(ctx.window, away);
     await backdoor("waitForRender");
     await openTool(ctx.window, tool);
-    await expectDrawnBack(`in a frame, ${tool} → ${away} → ${tool}`);
+    await expectDrawnBack(`in a frame, ${tool} → ${away} → ${tool}`, before);
   }
   await openTool(ctx.window, "crop");
   await expectDrawnBack("in a frame, back in Crop");
+});
+
+// ── 13: a photo of a few pixels, in a frame ──────────────────────────────────
+
+// Its hit zone, the depth map and the layers are where the layout puts the photo on screen;
+// the stage draws it there too, not on the file's whole pixels, which on a photo of a few
+// px are several of the screen's from there (until R5 puts them all on the plan's).
+test("13: a photo of a few pixels in a frame is drawn where its hit zone is", async () => {
+  test.setTimeout(120_000);
+  for (const [w, h, pad, aspect] of [[41, 27, 0.05, "4:5"], [130, 87, 0.03, null]]) {
+    const label = `${w} × ${h}, margins ${pad}${aspect ? `, ${aspect}` : ""}`;
+    const file = path.join(tmp, `tiny-${w}x${h}.png`);
+    await sharp({ create: { width: w, height: h, channels: 3, background: { r: 220, g: 40, b: 40 } } }).png().toFile(file);
+    await registerPhoto(ctx.window, file);
+    await open(file, "frame");
+    await backdoor("setPad", { top: pad, right: pad, bottom: pad, left: pad });
+    if (aspect) {
+      await ctx.window.locator("[data-frame-aspect]").getByRole("button", { name: aspect, exact: true }).click();
+      await expect.poll(async () => (await state()).canvasAspect).toBe(aspect);
+    }
+    await ctx.window.locator('[data-bg-color="#000000"]').click();
+    await openTool(ctx.window, "text");
+    await expect(ctx.window.locator('canvas[data-frame-background="solid"]')).toHaveCount(1);
+    await settled();
+    const view = ctx.window.locator("[data-editor-viewport]");
+    const box = await view.boundingBox();
+    const zone = await ctx.window.locator("[data-frame-photo]").boundingBox();
+    const board = await ctx.window.locator("canvas[data-plan-canvas]").boundingBox();
+    const shot = await toRaw(sharp(await captureElement(ctx.app, ctx.window, view)));
+    const k = shot.width / box.width;
+    // The red photo on the black artboard: the pixels more than half of it, in the artboard.
+    const edges = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
+    const [bx0, by0] = [Math.max(0, Math.floor((board.x - box.x) * k)), Math.max(0, Math.floor((board.y - box.y) * k))];
+    const [bx1, by1] = [Math.min(shot.width, Math.ceil((board.x - box.x + board.width) * k)), Math.min(shot.height, Math.ceil((board.y - box.y + board.height) * k))];
+    for (let y = by0; y < by1; y++) {
+      for (let x = bx0; x < bx1; x++) {
+        const i = (y * shot.width + x) * 4;
+        if (shot.data[i] <= 110 || shot.data[i + 1] > 60) continue;
+        edges.left = Math.min(edges.left, x);
+        edges.top = Math.min(edges.top, y);
+        edges.right = Math.max(edges.right, x + 1);
+        edges.bottom = Math.max(edges.bottom, y + 1);
+      }
+    }
+    const drawn = { left: edges.left / k, top: edges.top / k, right: edges.right / k, bottom: edges.bottom / k };
+    const hit = { left: zone.x - box.x, top: zone.y - box.y, right: zone.x - box.x + zone.width, bottom: zone.y - box.y + zone.height };
+    const off = Object.fromEntries(Object.keys(hit).map((side) => [side, round(drawn[side] - hit[side], 2)]));
+    note(`${label}: the drawn photo's edges from its hit zone's, css px`, off);
+    // A screen pixel's worth either way, and as much again for the canvas put on the screen's.
+    for (const side of Object.keys(off)) expect(Math.abs(off[side]), `${label}, ${side}`).toBeLessThan(1.5);
+  }
 });

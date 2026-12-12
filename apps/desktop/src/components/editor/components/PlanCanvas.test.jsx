@@ -219,6 +219,29 @@ describe("what is drawn", () => {
     expect(draws).toHaveLength(1); // nothing to draw
   });
 
+  // The plan's place is on the file's whole px; the photo goes where the layout has it on
+  // screen, as its hit zone, the depth map and the layers do (until R5).
+  it("puts the photo where the layout has it on screen, not where the plan rounds it to", async () => {
+    const plan = planOf({ ...props });
+    const rounded = { ...plan, ops: plan.ops.map((op) => (op.op === "image" ? { ...op, place: { ...op.place, y: op.place.y + 44, h: op.place.h - 30 } } : op)) };
+    const { contentDims: _dims, bg: _bg, photoStyle: _style, mockup: _mockup, plain, drawn: _drawn, ...rest } = props;
+    await act(async () => root.render(<PlanCanvas ref={handle} mode="artboard" view={framedViewOf(rounded, { draft: plain })} {...rest} />));
+    expect(last().contentRect).toEqual({ x: 100, y: 100, width: 1000, height: 600 });
+    expect(handle.current.drawn().content).toEqual({ x: 100, y: 100, width: 1000, height: 600 });
+  });
+
+  // R4's 丙 18: a framed plan that threw with none before it to keep is the whole photo's
+  // (usePlanView), nothing around it: the photo is drawn where the layout has it.
+  it("draws the photo where the layout has it on a plan of the photo alone", async () => {
+    const { contentDims: _dims, bg: _bg, photoStyle: _style, mockup: _mockup, plain, drawn: _drawn, ...rest } = props;
+    const alone = planOf({ rect: props.contentRect, contentRect: props.contentRect, drawn: false, bg: null });
+    await act(async () => root.render(<PlanCanvas ref={handle} mode="artboard" view={framedViewOf(alone, { draft: plain })} stage {...rest} />));
+    expect(composed).toHaveLength(1);
+    expect(last()).toMatchObject({ W: 1200, H: 1000, contentRect: { x: 100, y: 100, width: 1000, height: 600 }, photo: expect.objectContaining({ of: "photo" }) });
+    expect(canvas.attributes).toMatchObject({ "data-plan-canvas": "true" });
+    expect(canvas.attributes).not.toHaveProperty("data-frame-background");
+  });
+
   it("is nothing while there is no photo, and is there with it", async () => {
     await show({ plain: plainOf(null, null) });
     expect(composed).toEqual([]);

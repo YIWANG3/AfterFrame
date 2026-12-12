@@ -70,6 +70,15 @@ describe("drawFramed", () => {
     const { place } = imageOf(plan);
     expect(callsOn("c0.ctx").find(([method, what]) => method === "drawImage" && what === "draft").slice(-4)).toEqual([place.x, place.y, place.w, place.h]);
   });
+
+  it("puts the photo where it is told to, the stage's own box of it, and says so", () => {
+    const plan = viewOf("layers/lut-margins", 1);
+    const content = { x: 40.4, y: 39.6, width: 1080.3, height: 680.2 };
+    const backing = { W: 1200, H: Math.round((1200 * plan.size.h) / plan.size.w) };
+    const went = drawFramed(r.document.createElement("canvas").getContext("2d"), { plan, draft: r.picture("draft", 30, 20), backing, content });
+    expect(went).toEqual(content);
+    expect(callsOn("c0.ctx").find(([method, what]) => method === "drawImage" && what === "draft").slice(-4)).toEqual([content.x, content.y, content.width, content.height]);
+  });
 });
 
 describe("drawPhotoBacking", () => {

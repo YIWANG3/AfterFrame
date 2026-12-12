@@ -21,15 +21,18 @@ import { imageOf } from "./renderPlan";
  *   palette: a palette background's colours, given (丙 9): not read off the draft
  *   camera: { asset, spec, image } with its rotation settled, or null
  *   backing: { W, H } the canvas's px, the plan's size where it is not given
+ *   content: { x, y, width, height } where the photo goes in the backing's px, where it is
+ *     not the plan's place: the stage's, where the layout has it on screen (its hit zone,
+ *     the depth map and the layers are there, not on the file's whole px, until R5)
  * @returns {{ x, y, width, height }} where the photo went, in the backing's px
  */
-export function drawFramed(ctx, { plan, draft, palette, camera = null, backing = null }) {
+export function drawFramed(ctx, { plan, draft, palette, camera = null, backing = null, content = null }) {
   const W = backing?.W ?? plan.size.w;
   const H = backing?.H ?? plan.size.h;
   const { place, style } = imageOf(plan);
   const kx = W / plan.size.w;
   const ky = H / plan.size.h;
-  const contentRect = { x: place.x * kx, y: place.y * ky, width: place.w * kx, height: place.h * ky };
+  const contentRect = content ?? { x: place.x * kx, y: place.y * ky, width: place.w * kx, height: place.h * ky };
   composeArtboard(ctx, {
     W, H, contentRect, short: Math.min(contentRect.width, contentRect.height), photo: draft,
     bg: plan.fill.bg, photoStyle: style, mockup: camera, palette,

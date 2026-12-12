@@ -65,6 +65,18 @@ describe("photoViewOf", () => {
     expect(photoViewOf(entry.doc)).toBe(first);
   });
 
+  // Every editor document's source is "s1": another photo of the same shape, turn and
+  // adjustments is another document all the same, which holds that photo.
+  it("is another for another photo of the same shape, each with its own source", () => {
+    const a = photoDoc({ s1: { w: 6000, h: 4000 }, source: { path: "/a.jpg", assetId: "A" } });
+    const b = photoDoc({ s1: { w: 6000, h: 4000 }, source: { path: "/b.jpg", assetId: "B" } });
+    const [ofA, ofB] = [photoViewOf(a), photoViewOf(b)];
+    expect(ofB).not.toBe(ofA);
+    expect(ofA.doc.sources.s1).toMatchObject({ path: "/a.jpg", assetId: "A" });
+    expect(ofB.doc.sources.s1).toMatchObject({ path: "/b.jpg", assetId: "B" });
+    expect(photoViewOf(a)).toBe(ofA);
+  });
+
   it("is a document the save's plan draws: its export is the photo turned, at its own pixels", () => {
     const entry = named("layers/lut-margins");
     const { doc, layout } = photoViewOf(entry.doc);

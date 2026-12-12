@@ -19,7 +19,7 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { loadMockupImage, mockupImageIfLoaded } from "../mockups";
-import { artboardBacking } from "../render/artboardBacking";
+import { artboardBacking, inSteps } from "../render/artboardBacking";
 import { depthPlacement, drawDepthField } from "../render/depthProjection";
 import { drawFramed, drawPhotoBacking } from "../render/drawView";
 
@@ -83,9 +83,18 @@ function ArtboardCanvas({ rect, contentRect, view, palette = null, stage = false
   const usesPalette = !!palette && plan?.fill.bg?.mode === "palette";
 
   const dpr = useDevicePixelRatio();
-  const backing = artboardBacking({ rect, contentRect: contentRect ?? rect, dpr });
+  const photoRect = contentRect ?? rect;
+  const backing = artboardBacking({ rect, contentRect: photoRect, dpr });
+  // The photo goes where the layout has it on screen (backing.content), as its hit zone, the
+  // depth map and the layers do, not on the file's whole px the plan rounds its place to:
+  // on a photo of a few px those are several of the screen's apart. Until R5 puts them all
+  // on the plan's. Where it is, then, is in what is drawn.
+  const at = [
+    inSteps(photoRect.x - rect.x, rect.width), inSteps(photoRect.y - rect.y, rect.height),
+    inSteps(photoRect.width, rect.width), inSteps(photoRect.height, rect.height),
+  ].join(",");
   const keys = {
-    content: [view.keys.content, usesPalette ? palette.key : ""].join("|"),
+    content: [view.keys.content, at, usesPalette ? palette.key : ""].join("|"),
     size: `${backing.W}x${backing.H}`,
   };
 
@@ -106,7 +115,7 @@ function ArtboardCanvas({ rect, contentRect, view, palette = null, stage = false
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
     const content = drawFramed(ctx, {
-      plan, draft: photo, backing: { W, H },
+      plan, draft: photo, backing: { W, H }, content: backing.content,
       camera: asset && { asset, spec: camera.spec, image },
       palette: usesPalette ? palette.get() : undefined,
     });

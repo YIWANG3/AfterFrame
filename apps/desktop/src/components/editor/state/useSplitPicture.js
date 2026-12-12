@@ -30,10 +30,10 @@ export const withoutSlices = (doc) => (doc ? patchBoard(doc, { slices: null }) :
  * size, made `long` px on its long edge. The preview (downsampled), but where the photo is
  * cropped and the preview's artboard is under half of that, the full-size picture.
  * @param {object} options  long, preview, source (the full-size picture, or null),
- *   measure, blobs
+ *   measure, blobs, pictureSize (the layout's env's, as the save has them)
  * @returns {{ plan, picture } | null}  null without a size
  */
-export function stagePlanOf(doc, layout, { long, preview, source = null, measure = null, blobs = null }) {
+export function stagePlanOf(doc, layout, { long, preview, source = null, measure = null, blobs = null, pictureSize }) {
   if (!doc || !layout || !(long > 0)) return null;
   const { sid } = photoOf(doc).source;
   const planOf = (picture, shrink) => {
@@ -41,7 +41,7 @@ export function stagePlanOf(doc, layout, { long, preview, source = null, measure
     if (!(width > 0 && height > 0)) return null;
     const downsampled = picture === preview || !!picture.downsampled;
     return planDocument(doc, layout, { kind: "export", native: true }, {
-      sources: { [sid]: { w: width, h: height, downsampled } }, shrink, measure, blobs,
+      sources: { [sid]: { w: width, h: height, downsampled } }, shrink, measure, blobs, pictureSize,
     });
   };
   const longOf = (plan) => (plan?.size ? Math.max(plan.size.w, plan.size.h) : 0);
@@ -65,13 +65,15 @@ const sameShape = (size, of) => !!size && !!of && Math.abs((size.w / size.h) / (
  *   box: the artboard's box on the stage ({ width, height }), dpr: device pixels per px
  *   preview, source: the photo's preview and its full-size picture
  *   env: depth (the photo's field, or null), grade (the LUT tool's grader), pictures
- *     (drawLayers.layerDrawer), blobs, measure; mockupImage, draw (canvas2d's run) and
+ *     (drawLayers.layerDrawer), blobs, measure, pictureSize; mockupImage, draw (canvas2d's run) and
  *     release (of a canvas) for the tests
  * @returns {{ canvas, status: "ready"|"drawing"|"failed"|null, generation, size }}  the
  *   canvas is null where there is none of the artboard's shape (a placeholder is shown)
  */
 export function useSplitPicture({ open, active, doc, layout, box, dpr = 1, preview, source, env }) {
-  const { depth = null, grade: grader = null, pictures, blobs = null, measure = null, mockupImage = loadMockupImage, draw = run, release = releaseCanvasImage } = env;
+  const {
+    depth = null, grade: grader = null, pictures, blobs = null, measure = null, pictureSize, mockupImage = loadMockupImage, draw = run, release = releaseCanvasImage,
+  } = env;
   const [shown, setShown] = useState({ canvas: null, status: null, generation: 0, size: null, key: null });
   const keptRef = useRef(null);
   const generationRef = useRef(0);
@@ -126,7 +128,7 @@ export function useSplitPicture({ open, active, doc, layout, box, dpr = 1, previ
     let cancelled = false;
     setShown((now) => ({ ...now, status: "drawing" }));
     (async () => {
-      const made = stagePlanOf(key.bare, key.layout, { long: key.long, preview: key.preview, source: key.source, measure, blobs });
+      const made = stagePlanOf(key.bare, key.layout, { long: key.long, preview: key.preview, source: key.source, measure, blobs, pictureSize });
       if (!made) throw new Error("the artboard has no size to draw");
       const lut = lutToLegacy(imageOf(made.plan).adjust);
       const { canvas } = await draw(made.plan, {

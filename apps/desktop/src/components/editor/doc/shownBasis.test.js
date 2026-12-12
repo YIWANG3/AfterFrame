@@ -266,6 +266,15 @@ describe("what is shown of the same numbers", () => {
     ].map(({ key }) => key);
     expect(new Set(keys).size).toBe(keys.length);
   });
+
+  // The artboard as large, the photo elsewhere on it: its box's corner is in the key.
+  it("is another where the margins go from one side to the other, the artboard as large", () => {
+    const left = on(crop, { top: 0.1, right: 0.1, bottom: 0.1, left: 0.3 });
+    const right = on(crop, { top: 0.1, right: 0.3, bottom: 0.1, left: 0.1 });
+    expect(right).not.toBe(left);
+    expect(right.key).not.toBe(left.key);
+    expect(right.toDisplay([text])[0].x).not.toBeCloseTo(left.toDisplay([text])[0].x, 6);
+  });
 });
 
 describe("the stored numbers' own basis (basisKeyOf)", () => {

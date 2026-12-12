@@ -138,5 +138,24 @@ describe("placedAt", () => {
       const node = placedAt(logoOf, { x: 1.2, y: 1.2 }, size, { measure, pictureSize: (source) => asked.push(source) && decoded });
       expect([node.height, asked]).toEqual([expect.closeTo(0.2 / 3, 12), []]);
     });
+
+    // R4's C1, for handwriting too: its picture's source is the generated file (rawPath,
+    // 1024 × 1024 here), not the cropped ink it is drawn of (600 × 180). Laid out in that
+    // file's shape, as the layout has it (pictureShapeOf), it is put down as wide as it was
+    // put down. Before C1 it came out 180 / 600 of that wide. (R5: a handwriting picture's
+    // shape is the raw file's in pictureShapeOf, placedAt and sizeOf alike.)
+    it("handwriting is as wide as it was put down, in the shape of the file it was generated as", () => {
+      const raw = { w: 1024, h: 1024 };
+      const pictureSize = (source) => (source?.path === "/gen/raw.png" ? raw : null);
+      const shownHw = { ...env, pictureSize };
+      const ink = createStickerLayer({ stickerPath: "data:image/png;base64,AAAA", naturalWidth: 600, naturalHeight: 180 }, {
+        id: "hw", scale: 0.2, handwriting: { rawPath: "/gen/raw.png", text: "hi", fill: { mode: "solid", color: "#000000" } },
+      });
+      const node = placedAt(ink, { x: 0.75, y: 1.2 }, size, { measure, blobs: createBlobStore(), pictureSize });
+      expect(node.source).toEqual({ kind: "file", path: "/gen/raw.png" });
+      expect(node.natural).toEqual({ w: 600, h: 180 });
+      expect(node.height).toBeCloseTo(0.2, 12);
+      expect(affine.bbox(resolveArtboard(docOf([node]), shownHw).boxes[node.id].quad).w).toBeCloseTo(0.2, 12);
+    });
   });
 });

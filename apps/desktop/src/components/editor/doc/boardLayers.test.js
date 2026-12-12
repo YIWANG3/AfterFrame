@@ -4,6 +4,7 @@ import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { apart, elementFields, isLayer, isOffBoard, layersOnBoard, offBoardIds, placedFields } from "./boardLayers";
 import { boardOf, photoOf, setBoardChildren, setNodeFields } from "./commands";
 import { componentOf, patchOverride, placedOf } from "./frameCommands";
+import { createStickerLayer } from "../textState";
 import { resolveArtboard } from "./layout";
 import { CANON, UNKNOWN_CAMERA, builtin, framed, openBoard, ownLogo, ownSticker, ownText, userTemplate } from "./testing/boardEdit";
 import { EXIF, envOf, measure, stubbedDocument } from "./testing/todaysFrame";
@@ -395,6 +396,22 @@ describe("what is changed of what the user put there", () => {
 
     it("without the picture's size, has the height of the shape it says, as it had", () => {
       expect(changed(shown(), "cat", { scale: 0.08 }).height).toBeCloseTo((0.08 * WIDTH) / 3, 12);
+    });
+
+    // Handwriting's picture is the file it was generated as (rawPath, 1024 × 1024 here),
+    // not the cropped ink it is drawn of (600 × 180): resized, it reads back the width it
+    // was given, as the layout lays it out in that file's shape (R4's C1; before it, it
+    // shrank to 180 / 600 of that).
+    it("handwriting resized reads back the width it was given, in the shape of the file it was generated as", () => {
+      const raw = { w: 1024, h: 1024 };
+      const ink = createStickerLayer({ stickerPath: "data:ink", naturalWidth: 600, naturalHeight: 180 }, {
+        id: "hw", x: 0.3, y: 1.06, scale: 0.05, handwriting: { rawPath: "/gen/raw.png", text: "hi", fill: { mode: "solid", color: "#000000" } },
+      });
+      const edit = framed("bar-full", { env: { pictureSize: (source) => (source?.path === "/gen/raw.png" ? raw : null) } }).add(ink);
+      expect(edit.layer("hw").scale).toBeCloseTo(0.05, 12);
+      edit.change("hw", { scale: 0.08 });
+      expect(edit.layer("hw").scale).toBeCloseTo(0.08, 12);
+      expect(placedOf(edit.doc).find(({ id }) => id === "hw").height).toBeCloseTo(0.08 * WIDTH, 12);
     });
   });
 

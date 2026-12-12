@@ -3,11 +3,12 @@
 // memory for that (R2's C9). A save's canvases are as they were.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { affine, legacyFromGeometry } from "../../../../../shared/editGeometry.mjs";
+import { affine, legacyFromGeometry, makeFrames } from "../../../../../shared/editGeometry.mjs";
 import { photoOf } from "../../doc/commands";
 import { createTransition } from "../../doc/transition";
 import { getNormalizedCrop } from "../../imageMath";
 import { layerDrawer } from "../drawLayers";
+import { pickPicture } from "../pickPicture";
 import { previewContent, previewContentRect } from "../renderContent";
 import { imageOf, planDocument } from "../renderPlan";
 import { corpusEnv, corpusGroups, layerGroups } from "../testing/saveCorpus";
@@ -237,5 +238,45 @@ describe("prepare and paint", () => {
         expect(painted.filter(([on, method]) => on === "c0.ctx" && method === "drawImage"), at).toEqual([["c0.ctx", "drawImage", made, 0, 0]]);
       }
     }
+  });
+
+  // R4's 丙 13: a layer of the geometry and one before the LUT have no LUT in their plan, and
+  // are not graded though the picture they are given has its graded copy (pickPicture's,
+  // the LUT shown): the LUT thumbnails, the sticker tool's subject.
+  it("draw a layer of the geometry and one before the LUT ungraded, from a picture that has its graded copy", async () => {
+    const of = byName("layers/lut-margins");
+    const frames = makeFrames(photoOf(of.doc).geometry, { s1: of.s1 });
+    const turned = photoOf(of.doc).geometry.orient.q % 2 ? [400, 600] : [600, 400];
+    const picture = pickPicture({
+      preview: r.picture("preview", 600, 400), gradedPreview: r.picture("gradedPreview", 600, 400), gradedId: "lut-1",
+      transformedPreview: r.picture("transformedPreview", ...turned), gradedTransformed: r.picture("gradedTransformed", ...turned),
+      lutShown: true, frames,
+    });
+    expect(picture.graded).toBeTruthy();
+    for (const target of [{ stage: "geometry" }, { stage: "before-lut", maxEdge: 280 }]) {
+      r.log.length = 0;
+      const plan = planOf(of, { kind: "layer", ...target });
+      expect(imageOf(plan).adjust, target.stage).toEqual([]);
+      const canvas = document.createElement("canvas");
+      expect(paint(plan, await prepare(plan, {}), canvas.getContext("2d"), { picture }), target.stage).toEqual({ fallback: false });
+      const drawn = r.log.filter(([, method]) => method === "drawImage").map(([on, , what]) => [on, what]);
+      expect(drawn, target.stage).toEqual([[`${r.nameOf(canvas)}.ctx`, "preview"]]);
+    }
+  });
+
+  // A plain layer's cut is in px of the turned preview of its tier's size: of the raster, or
+  // of a preview of another size, it would be another part of the photo.
+  it("refuse to cut a plain layer of the raster, or of a picture of another size than its tier", async () => {
+    const of = byName("layers/text-plain");
+    const plan = planOf(of, { kind: "layer", stage: "plain", tier: { w: 600, h: 400 } });
+    const assets = await prepare(plan, {});
+    const ctx = document.createElement("canvas").getContext("2d");
+    const raster = r.picture("raster", 1800, 900);
+    const asRoi = { base: raster, tier: "roi", turned: { base: raster, graded: null, size: { w: 1800, h: 900 } }, lower: null };
+    expect(() => paint(plan, assets, ctx, { picture: asRoi })).toThrow(/plain layer/);
+    const larger = r.picture("larger", 1200, 800);
+    const otherSize = { base: larger, tier: "preview", turned: { base: larger, graded: null, size: { w: 1200, h: 800 } }, lower: null };
+    expect(() => paint(plan, assets, ctx, { picture: otherSize })).toThrow(/plain layer/);
+    expect(r.log.filter(([, method]) => method === "drawImage")).toEqual([]);
   });
 });

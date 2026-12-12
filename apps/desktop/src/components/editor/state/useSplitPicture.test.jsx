@@ -9,7 +9,11 @@ import { componentFromBuiltin } from "../doc/components";
 import { createEditHistory } from "../doc/editHistory";
 import { resolveArtboard } from "../doc/layout";
 import { setSliceCount, setSliceRegion } from "../doc/slices";
+import { framed } from "../doc/testing/boardEdit";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
+import { photoOf } from "../doc/commands";
+import { drawOrder } from "../render/renderPlan";
+import { createStickerLayer } from "../textState";
 import { stagePlanOf, useSplitPicture } from "./useSplitPicture";
 
 const taken = vi.hoisted(() => ({ count: 0 }));
@@ -74,6 +78,24 @@ describe("what it is drawn from", () => {
     const doc = opened();
     expect(stagePlanOf(doc, layoutOf(doc), { long: 0, preview: PREVIEW })).toBeNull();
     expect(stagePlanOf(doc, layoutOf(doc), { long: 100, preview: { width: 0, height: 0 } })).toBeNull();
+  });
+
+  // As the save leaves it out (saveDocument.test.js): an old library sticker attached to the
+  // photo, wholly under the artboard in its file's shape (112 × 192), a third on it in the
+  // shape its entry says (40 × 120).
+  it("leaves out what is wholly off the artboard in its picture's shape, as the save does", () => {
+    const onLibrary = (source) => (source?.kind === "library" ? { w: 112, h: 192 } : null);
+    const edit = framed("bar-full", { s1: S1, env: { pictureSize: onLibrary } });
+    edit.margins({ bottom: 0.6 });
+    const { size, photo: { box } } = edit.board.layoutOf(edit.doc);
+    const y = (size.h - box.y) / box.h + (0.05 * (192 / 112) * 1.5) / 2 + 0.005;
+    edit.attach(createStickerLayer({ stickerPath: `/library/${"0123456789".repeat(4)}.png`, naturalWidth: 40, naturalHeight: 120 }, { id: "old", x: 0.5, y, scale: 0.05 }));
+    expect(photoOf(edit.doc).children.map(({ id }) => id)).toEqual(["old"]);
+    const planned = (more) => stagePlanOf(edit.doc, edit.board.layoutOf(edit.doc), {
+      long: 1000, preview: PREVIEW, source: SOURCE, measure: (words) => words.length, blobs: edit.blobs, ...more,
+    }).plan;
+    expect(drawOrder(planned({ pictureSize: onLibrary }))).not.toContain("old");
+    expect(drawOrder(planned({}))).toContain("old");
   });
 });
 

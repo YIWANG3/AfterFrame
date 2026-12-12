@@ -19,8 +19,8 @@ const kept = new Map();
  * The photo of `doc` turned and mirrored as it is, uncut and upright (the whole crop, no
  * angle, nothing out past it), with its adjustments; on an artboard that hugs it, without
  * margins, a ratio, a camera or anything on it. Laid out as it is: there is nothing to
- * measure. The same object for the same turn, mirror, picture shape, adjustments and
- * source.
+ * measure. The same object for the same turn, mirror, adjustments and source (its file and
+ * shape: the document it returns holds it, and every editor document's source is "s1").
  * @param {object} doc  the edit's
  * @returns {{ doc, layout, key }}
  */
@@ -29,14 +29,17 @@ export function photoViewOf(doc) {
   const { sid } = photo.source;
   const source = doc.sources[sid];
   const { orient } = photo.geometry;
-  const key = JSON.stringify([sid, orient.q, !!orient.flop, source?.s1Aspect ?? null, photo.adjustments, photo.process ?? null]);
+  const board = boardOf(doc);
+  const key = JSON.stringify([
+    board.id, board.name ?? null, photo.id, photo.name ?? null, photo.source, source ?? null,
+    orient.q, !!orient.flop, photo.adjustments, photo.process ?? null,
+  ]);
   const known = kept.get(key);
   if (known) {
     kept.delete(key);
     kept.set(key, known);
     return known;
   }
-  const board = boardOf(doc);
   const view = createDoc({
     sources: { [sid]: source },
     artboards: [createArtboard({

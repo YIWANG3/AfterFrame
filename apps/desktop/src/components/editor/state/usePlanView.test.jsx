@@ -136,7 +136,23 @@ describe("in a frame", () => {
     expect(view.failed).toBe(false);
   });
 
-  it("with none to keep is nothing, and does not throw", async () => {
+  // R4's 丙 18: with no good plan to keep, the whole photo's at its own size, which the stage
+  // draws where the layout has the photo (PlanCanvas): not an empty stage.
+  it("with none to keep is the whole photo's plan at its own size, and says so once", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    planning.throws = (doc) => doc === entry.doc;
+    await show();
+    const alone = photoViewOf(entry.doc);
+    expect(view.plan).toEqual(planDocument(alone.doc, alone.layout, { kind: "view", scale: 1 }, { sources: { [sid]: entry.s1 } }));
+    expect(view).toMatchObject({ mode: "artboard", failed: true, ready: true, camera: null });
+    expect(view.plan.fill.drawn).toBe(false);
+    expect(view.keys.content).toBe(framedKeyOf(view.plan, "plain|1", null));
+    await show({ s1: { w: entry.s1.w + 1, h: entry.s1.h } });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain("the photo alone");
+  });
+
+  it("where the whole photo's throws too, is nothing, and does not throw", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     planning.throws = () => true;
     await show();

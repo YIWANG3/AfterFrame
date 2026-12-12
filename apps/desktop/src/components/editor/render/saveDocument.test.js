@@ -41,6 +41,7 @@ const { setShown } = await import("../doc/layerCommands");
 const { boxToPx } = await import("../../../../shared/editGeometry.mjs");
 const { windowsOf } = await import("../../../../shared/splitGeometry.mjs");
 const { edgeGroups } = await import("./testing/saveCorpus");
+const { framed } = await import("../doc/testing/boardEdit");
 
 // A 1200 × 800 photo cropped to 840 × 640, as is (`bare`), with a text, with a LUT.
 const bare = sourceGroups().read().find(({ name }) => name === "source/changed-bare");
@@ -201,6 +202,31 @@ describe("a document with more on it than the photo", () => {
     expect(api.saveImage).not.toHaveBeenCalled();
     expect(api.overwriteOriginal).not.toHaveBeenCalled();
     expect(api.processAndSave).not.toHaveBeenCalled();
+  });
+
+  // An old library sticker attached to the photo: its entry says 40 × 120, its file is
+  // 112 × 192, the shape the stage shows it in. Its picture wholly under the artboard, the
+  // shape it says a third on it: the save goes by the picture, as the stage does.
+  it("leaves out a sticker attached to the photo that is wholly off the artboard in its picture's shape", async () => {
+    const s1 = { w: 6000, h: 4000 };
+    const onLibrary = (source) => (source?.kind === "library" ? { w: 112, h: 192 } : null);
+    const edit = framed("bar-full", { s1, env: { pictureSize: onLibrary } });
+    edit.margins({ bottom: 0.6 });
+    const { size, photo: { box } } = edit.board.layoutOf(edit.doc);
+    const y = (size.h - box.y) / box.h + (0.05 * (192 / 112) * 1.5) / 2 + 0.005;
+    edit.attach(createStickerLayer({ stickerPath: `/library/${"0123456789".repeat(4)}.png`, naturalWidth: 40, naturalHeight: 120 }, { id: "old", x: 0.5, y, scale: 0.05 }));
+    const { sid } = photoOf(edit.doc).source;
+    const saved = async (more) => {
+      const drawn = [];
+      const pictures = { loadLayerPictures: async () => {}, drawLayersToCtx: (ctx, w, h, layers) => drawn.push(...layers.map(({ id }) => id)) };
+      await saveDocument(edit.doc, {
+        layout: edit.board.layoutOf(edit.doc), sources: { [sid]: { picture: r.picture("photo", s1.w, s1.h), pixelPath: "/photos/photo.jpg", version: "as loaded" } },
+        blobs: edit.blobs, pictures, measure: (words) => words.length, ...more,
+      }, AS);
+      return drawn;
+    };
+    expect(await saved({ pictureSize: onLibrary })).not.toContain("old");
+    expect(await saved({})).toContain("old");
   });
 
   it("is not saved without the photo's picture, nor written over the photo from a smaller one", async () => {

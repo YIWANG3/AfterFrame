@@ -259,6 +259,28 @@ describe("a document's render plan", () => {
         }
       });
     }
+
+    // The corpus saves every document at the photo's own size; one saved at a width or a long
+    // edge is seen at the photo's own size all the same, not at the size it is saved at.
+    it("is the photo's own size times its scale, of a document saved at a width or a long edge", () => {
+      for (const name of ["layers/lut-margins", "frame/bar-id/3x2", "frame/camera-screen/3x2/screen"]) {
+        const entry = named(name);
+        const layout = transitionOf(entry).layoutOf(entry.doc);
+        const sources = sourcesOf(entry);
+        for (const scale of [{ mode: "width", px: 1080 }, { mode: "long-edge", px: 900 }]) {
+          const doc = patchBoard(entry.doc, { export: { ...boardOf(entry.doc).export, scale } });
+          const saved = planDocument(doc, layout, EXPORT, { sources });
+          for (const k of [1, 0.37]) {
+            const at = `${name}, ${scale.mode} ${scale.px}, at ${k}`;
+            const { target: _view, encode: _none, ...drawn } = planDocument(doc, layout, { kind: "view", scale: k }, { sources });
+            const { target: _export, encode: _file, ...asExported } = planDocument(doc, layout, { kind: "export", native: true }, { sources, shrink: k });
+            expect(drawn, at).toEqual(asExported);
+            // A document for which that is another size than it is saved at.
+            if (k === 1) expect(drawn.size, at).not.toEqual(saved.size);
+          }
+        }
+      }
+    });
   });
 
   // A layer alone (R4's 丙 13): the photo's picture, at three stages, and nothing else.

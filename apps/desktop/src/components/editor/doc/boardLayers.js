@@ -51,13 +51,14 @@ export function isOffBoard(layout, id) {
 }
 
 /** Is nothing of a v1 text or sticker attached to the photo on the artboard? Where the photo
- *  puts it (quadOfLayer), by its words as they are shown and as they are typed: the history
- *  lays the artboard out without what is attached (boardTransition.layoutOf), so it has no
- *  box there to go by (isOffBoard). A wash covers the photo. */
-export function isAttachedOffBoard(layer, { frames, layout, measure }) {
+ *  puts it (quadOfLayer), by its words as they are shown and as they are typed, a sticker
+ *  by its picture's shape where `pictureSize` has it: the history lays the artboard out
+ *  without what is attached (boardTransition.layoutOf), so it has no box there to go by
+ *  (isOffBoard). A wash covers the photo. */
+export function isAttachedOffBoard(layer, { frames, layout, measure, pictureSize, blobs }) {
   if (!layout?.photo || typeof measure !== "function" || (layer.type !== "text" && layer.type !== "sticker")) return false;
   const board = quadOfBox({ x: 0, y: 0, ...layout.size });
-  const ctx = { frames, layout, measure };
+  const ctx = { frames, layout, measure, pictureSize, blobs };
   const typed = layer.type === "text" && layer.textCase ? { ...layer, textCase: null } : layer;
   return apart(quadOfLayer(layer, ctx), board) && apart(quadOfLayer(typed, ctx), board);
 }
@@ -70,14 +71,16 @@ export function isAttachedOffBoard(layer, { frames, layout, measure }) {
  * @param {object} ctx
  *   frames: makeFrames() of the photo, at any size; layout: resolveArtboard's of the
  *   document, with what is attached or without it; measure: a text's width, as
- *   resolveArtboard's env has it; blobs: the document's pixels */
-export function offBoardIds(doc, { frames, layout, measure, blobs }) {
+ *   resolveArtboard's env has it; blobs: the document's pixels; pictureSize: the env's, a
+ *   sticker's picture's size as decoded, which it is the shape of where it is given (the
+ *   layout's and the stage's: pictureShapeOf) */
+export function offBoardIds(doc, { frames, layout, measure, blobs, pictureSize }) {
   const board = doc.artboards[0];
   const photo = board.children.find(({ id }) => id === board.driver);
   const placed = board.children.filter((node) => isLayer(node) && isOffBoard(layout, node.id));
   const attached = (photo?.children ?? []).filter((node) => (layout.boxes[node.id]
     ? isOffBoard(layout, node.id)
-    : isAttachedOffBoard(legacyFromAttached(node, frames, { blobs }), { frames, layout, measure })));
+    : isAttachedOffBoard(legacyFromAttached(node, frames, { blobs }), { frames, layout, measure, pictureSize, blobs })));
   return [...placed, ...attached].map(({ id }) => id);
 }
 
@@ -102,10 +105,11 @@ export const quadOfBox = (box) => affine.quad(affine.identity(), box);
 
 /** The corners of what a v1 text or picture is drawn in on the artboard, in R, turned as it
  *  is: the words as they are shown, in capitals where they are (the layout measures them as
- *  they are typed, 4.7), and not what a background, an outline or a shadow draws past them. */
-export function quadOfLayer(layer, { frames, layout, measure }) {
+ *  they are typed, 4.7), a sticker in its picture's shape where `pictureSize` has it (as the
+ *  stage shows it), and not what a background, an outline or a shadow draws past them. */
+export function quadOfLayer(layer, { frames, layout, measure, pictureSize, blobs }) {
   const shown = layer.type === "text" ? { ...layer, text: applyTextCase(layer.text, layer.textCase) } : layer;
-  return boxAbout(centreOnBoard(layer, frames, boardBox(layout)), sizeOf(shown, { frames, measure }), layer.rotation).quad;
+  return boxAbout(centreOnBoard(layer, frames, boardBox(layout)), sizeOf(shown, { frames, measure, pictureSize, blobs }), layer.rotation).quad;
 }
 
 // The directions of its sides, by the longer one: words that were deleted have no width.
@@ -222,10 +226,11 @@ function sizeOf(layer, { frames, measure, pictureSize, blobs }) {
 
 // A sticker's shape, as the layout has it (pictureShapeOf): its picture's, decoded, where
 // `pictureSize` is given and has it, else the size it was put there with. A logo's is
-// the logo's, which that is.
+// the logo's, which that is. Pixels of its own are known by the store they are in: without
+// it, the size it was put there with.
 function stickerShape(layer, { pictureSize, blobs }) {
   const natural = { w: layer.naturalWidth, h: layer.naturalHeight };
-  if (!pictureSize || layer.logoRef) return natural;
+  if (!pictureSize || layer.logoRef || (!blobs && String(layer.stickerPath).startsWith("data:"))) return natural;
   return pictureShapeOf({ source: pictureFromLegacy(layer, blobs).source, natural }, { pictureSize });
 }
 

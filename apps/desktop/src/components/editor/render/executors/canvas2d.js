@@ -162,8 +162,10 @@ const usable = (picture) => !!picture?.base?.width && (!picture.graded || !!pict
  *   layers: whether the nodes over the photo are drawn
  *   picture: what a view or a layer alone is drawn from, pickPicture's: { base, graded,
  *     toS1, turned, lower }; where it has been let go of, the one under it (`lower`), and
- *     `fallback` says so. A plain layer is cut of its `turned` picture
- *   strength: the LUT's, 0..1; the plan's LUT's where not given
+ *     `fallback` says so. A plain layer is cut of its `turned` picture, which is the
+ *     preview's, of the size of the plan's tier: of any other it throws
+ *   strength: the LUT's, 0..1; the plan's LUT's where not given. A layer of the geometry or
+ *     before the LUT is not graded, whatever is given
  *   palette: a palette background's colours, given (R4's 丙 9)
  *   camera: the camera's picture, where prepare() did not load it (the stage's own)
  * @returns {{ fallback: boolean }} whether the picture under the one asked for was drawn, or
@@ -178,9 +180,11 @@ export function paint(plan, assets, ctx, { layers: withLayers = true, picture = 
   } else {
     const shown = usable(picture) ? picture : usable(picture?.lower) ? picture.lower : null;
     fallback = shown !== picture;
-    const at = strength ?? lutStrengthOf(image);
+    // A layer before its LUT, or of its geometry, is not graded, whatever the picture has.
+    const ungraded = plan.target.kind === "layer" && plan.target.stage !== "plain";
+    const at = ungraded ? 0 : strength ?? lutStrengthOf(image);
     if (shown) {
-      if (plan.target.kind === "layer" && plan.target.stage === "plain") paintPlain(ctx, image, shown, at);
+      if (plan.target.kind === "layer" && plan.target.stage === "plain") paintPlain(ctx, plan, image, shown, at);
       else if (plan.fill.drawn) paintFramed(ctx, plan, image, shown, { strength: at, palette, camera, cameraImage: cameraImage ?? assets.cameraImage, attrs: assets.attrs });
       else paintPhoto(ctx, shown, image, { strength: at });
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -229,9 +233,15 @@ function paintFramed(ctx, plan, image, picture, { strength, palette, camera, cam
 }
 
 // A layer as it is seen: cut of the turned picture as the preview cuts it (previewContent,
-// usePlainPreview's layoutPlain), not through a matrix.
-function paintPlain(ctx, image, picture, strength) {
-  const { base, graded } = picture.turned;
+// usePlainPreview's layoutPlain), not through a matrix. The cut is in px of the turned
+// preview its tier is the size of: of the raster, or of another size, it would be another
+// part of the photo.
+function paintPlain(ctx, plan, image, picture, strength) {
+  const { base, graded } = picture.turned ?? {};
+  const { tier } = plan.target;
+  if (picture.tier === "roi" || base?.width !== tier.w || base?.height !== tier.h) {
+    throw new RangeError("canvas2d: a plain layer is cut of the turned preview its tier is the size of");
+  }
   const cut = previewContent({ base, graded, strength, rect: image.source.cut, freeAngle: image.source.edit.freeAngle });
   ctx.drawImage(cut, 0, 0);
   releaseCanvasImage(cut);

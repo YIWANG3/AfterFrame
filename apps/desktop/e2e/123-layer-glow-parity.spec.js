@@ -225,12 +225,39 @@ test.describe("Sticker outlines, on screen and in the file", () => {
   // and the photo's edge can lie on half a device pixel (top 99.25 at a scale of 2),
   // which the crop rounds. A pixel off on every edge is more than a thin sticker's
   // whole difference: 7.2 against 2.9 for outline-40-natural-off (2026-12-11).
+  // Where the screen has fewer pixels than the file (a density of 1, CI's), one sample
+  // a pixel skips most of the file and its outline's edges alias (7.67 at 1024 × 684):
+  // each pixel there is the mean of the file over all of it covers (3.66).
   const inScreenPixels = async (out, rect, at, k) => {
     const { data, info } = await sharp(out).removeAlpha().raw().toBuffer({ resolveWithObject: true });
     const [w, h] = [info.width, info.height];
     const sx = (rect.width * k) / w, sy = (rect.height * k) / h;
     const clamp = (v, most) => Math.max(0, Math.min(most, v));
     const pixels = Buffer.alloc(at.width * at.height * 3);
+    if (sx < 1 || sy < 1) {
+      // The file's pixels a screen pixel from `a` to a + 1 covers, and what share of it each.
+      const span = (a, origin, s, n) => {
+        const u0 = (a - origin) / s, u1 = (a + 1 - origin) / s;
+        const out = [];
+        for (let u = Math.floor(u0); u < Math.ceil(u1); u++) {
+          const c = Math.min(u + 1, u1) - Math.max(u, u0);
+          if (c > 0) out.push([clamp(u, n - 1), c / (u1 - u0)]);
+        }
+        return out;
+      };
+      const cols = Array.from({ length: at.width }, (_, i) => span(at.left + i, rect.x * k, sx, w));
+      for (let j = 0; j < at.height; j++) {
+        const rows = span(at.top + j, rect.y * k, sy, h);
+        for (let i = 0; i < at.width; i++) {
+          for (let c = 0; c < 3; c++) {
+            let sum = 0;
+            for (const [y, wy] of rows) for (const [x, wx] of cols[i]) sum += data[(y * w + x) * 3 + c] * wy * wx;
+            pixels[(j * at.width + i) * 3 + c] = Math.round(sum);
+          }
+        }
+      }
+      return { data: pixels, info: { width: at.width, height: at.height, channels: 3 } };
+    }
     for (let j = 0; j < at.height; j++) {
       const v = clamp((at.top + j + 0.5 - rect.y * k) / sy - 0.5, h - 1);
       const y0 = Math.floor(v), y1 = Math.min(h - 1, y0 + 1), ay = v - y0;
@@ -271,11 +298,12 @@ test.describe("Sticker outlines, on screen and in the file", () => {
     return { mean: sum / drawn, drawn };
   };
 
-  // At 1024 × 684 with the layers panel open, outline-40-natural-off reads 10.6 (R4's C1
-  // to C4; the default and CI windows pass). As R4's C2 found it, Chromium puts the
-  // sticker's <img> and the outline's canvas under it on device pixels each on its own,
-  // and on that stage they land a pixel apart, which on a thin sticker is most of what is
-  // drawn. R5 draws the layers from the plan, on one canvas, which ends it. Only there.
+  // At 1024 × 684 with the layers panel open, outline-40-natural-off reads 10.4 to 10.6
+  // (R4's C1 to C4, at a density of 2; the default window, and CI's at 1, pass). As R4's
+  // C2 found it, Chromium puts the sticker's <img> and the outline's canvas under it on
+  // device pixels each on its own, and on that stage they land a pixel apart, which on a
+  // thin sticker is most of what is drawn. R5 draws the layers from the plan, on one
+  // canvas, which ends it. Only there.
   const narrowWithPanel = process.env.AFTERFRAME_E2E_WINDOW === "1024x684" && process.env.AFTERFRAME_E2E_LAYERS_PANEL === "open";
   for (const layer of OUTLINED) {
     test(layer.id, async () => {

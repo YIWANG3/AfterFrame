@@ -110,7 +110,8 @@ export function usePlanView({ mode, active = true, doc, layout, s1, draft = null
   const sid = doc && photoOf(doc).source.sid;
   const photoView = active && !framed && doc ? photoViewOf(doc) : null;
   // The last good plan, and whether a failure was told of: a plan that throws (a photo off
-  // its lattice, past the limits) leaves the stage as it was (丙 18).
+  // its lattice, past the limits, a group) leaves the stage as it was; before there was a
+  // good one, the stage draws the whole photo's plan (丙 18).
   const goodRef = useRef({ artboard: null, photo: null, warned: false });
   const planned = useMemo(() => {
     if (!active || !doc || !s1 || (framed && !layout)) return { plan: null, failed: false };
@@ -128,9 +129,15 @@ export function usePlanView({ mode, active = true, doc, layout, s1, draft = null
   const good = goodRef.current;
   let { plan } = planned;
   if (planned.failed) {
-    if (!good.warned) console.warn("[plan] the stage keeps its last plan:", planned.error?.message || planned.error);
+    // With no last plan, the whole photo's at its own size: in a frame it is drawn where the
+    // layout has the photo (PlanCanvas's contentRect), and the stage is not empty.
+    const last = good[mode];
+    plan = last ?? safePhotoPlan(photoView ?? (doc ? photoViewOf(doc) : null), sid, s1);
+    if (!good.warned) {
+      const what = last ? "the stage keeps its last plan" : "the stage draws the photo alone";
+      console.warn(`[plan] ${what}:`, planned.error?.message || planned.error);
+    }
     good.warned = true;
-    plan = good[mode] ?? (framed || !photoView ? null : safePhotoPlan(photoView, sid, s1));
   } else if (plan) {
     good[mode] = plan;
   }
@@ -146,6 +153,7 @@ export function usePlanView({ mode, active = true, doc, layout, s1, draft = null
 
 // photoView's plan at the photo's own size, or null where even that throws.
 function safePhotoPlan(photoView, sid, s1) {
+  if (!photoView || !s1) return null;
   try {
     return planDocument(photoView.doc, photoView.layout, { kind: "view", scale: 1 }, { sources: { [sid]: { w: s1.w, h: s1.h } } });
   } catch {
