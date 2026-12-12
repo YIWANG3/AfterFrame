@@ -9,7 +9,7 @@
 import { createShapeLayer } from "../../../../shared/editDocument.mjs";
 import { cropFits, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { hasPad } from "../imageMath";
-import { normalizeScrim } from "../render/canvasHelpers";
+import { normalizeScrim, parseCssColor } from "../render/canvasHelpers";
 import { createDefaultLayer, createStickerLayer, FONT_OPTIONS } from "../textState";
 import { attachedFromLegacy, isOnPhoto, placedFromLegacy } from "./legacyLayers";
 import { photoDoc } from "./photoDoc";
@@ -105,7 +105,15 @@ function layerFromSpec(spec, id, stickerSize) {
       const known = FONT_OPTIONS.find((font) => font.family === spec.font || font.label === spec.font);
       layer.fontFamily = known ? known.family : String(spec.font);
     }
-    if (spec.color) layer.fillColor = String(spec.color);
+    if (spec.color) {
+      // add_text also takes short hex and hex with alpha. The editor
+      // stores the fill's alpha independently of the whole layer's.
+      const color = String(spec.color);
+      if (/^#[0-9a-f]{3,4}$|^#[0-9a-f]{8}$/i.test(color)) {
+        const { hex, opacity } = parseCssColor(color.length === 5 ? color.replace(/[0-9a-f]/gi, "$&$&") : color);
+        Object.assign(layer, { fillColor: hex, fillOpacity: opacity * 100 });
+      } else layer.fillColor = color;
+    }
     if (spec.bold != null) Object.assign(layer, { bold: !!spec.bold, fontWeight: spec.bold ? 700 : 400 });
     if (spec.italic != null) layer.italic = !!spec.italic;
     if (spec.outline) Object.assign(layer, { strokeEnabled: true, strokeColor: spec.outline.color || "#000000", strokeWidth: Number(spec.outline.width ?? 2) });
