@@ -250,7 +250,10 @@ export function galleryInfoLabel(item) {
   const { width, height } = displaySize(item);
   const dimensions = width && height ? `${width} × ${height}` : null;
   const sizeLabel = formatBytes(imageMeta.file_size || imageMeta.size_bytes);
-  if (item.asset_type === "audio") return [imageMeta.artist, sizeLabel].filter(Boolean).join(" · ");
+  if (item.asset_type === "audio") {
+    const format = fileName(item.image_path).split(".").pop()?.toUpperCase();
+    return [imageMeta.artist, format, sizeLabel].filter(Boolean).join(" · ");
+  }
   return [dimensions, sizeLabel].filter(Boolean).join(" · ");
 }
 

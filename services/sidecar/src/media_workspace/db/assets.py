@@ -277,7 +277,9 @@ def upsert_clip_asset(
         "sidecar_modified_time": sidecar_modified_time,
     }
     if asset_type == "audio":
-        asset_metadata.update(title=metadata.get("title"), artist=metadata.get("artist"), has_audio=True)
+        asset_metadata.update(
+            title=metadata.get("title"), artist=metadata.get("artist"), has_audio=True, has_cover=bool(metadata.get("has_cover"))
+        )
     _upsert_asset_row(
         connection, asset_type,
         _AssetFile(asset_id, path, stem, normalized_stem, stem_key, extension, fingerprint, file_size, modified_time),
@@ -582,10 +584,18 @@ def list_assets_for_preview(
         LEFT JOIN preview_entries
             ON preview_entries.asset_id = assets.asset_id
            AND preview_entries.kind = ?
-        WHERE assets.exists_on_disk = 1 AND assets.asset_type != 'audio'
+        WHERE assets.exists_on_disk = 1
         """
     ]
     params: list[object] = [kind]
+    if kind != "preview":
+        query.append("AND assets.asset_type != 'audio'")
+    elif asset_type in (None, "audio"):
+        # A track needs a thumbnail only for embedded art. Include old
+        # catalogs (no flag yet) and covers just removed by a tag editor.
+        query.append("""AND (assets.asset_type != 'audio'
+                         OR COALESCE(json_extract(assets.metadata_json, '$.has_cover'), 1)
+                         OR preview_entries.status = 'ready')""")
     if asset_type:
         query.append("AND assets.asset_type = ?")
         params.append(asset_type)

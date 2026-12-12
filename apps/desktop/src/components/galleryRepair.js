@@ -64,10 +64,9 @@ export function awaitingThumbnail(item) {
     || !browserDecodesOriginal(item.image_path);
 }
 
-// A collection or Discover tile has space for one image. Leave the
-// fallback icon in place when its first item is a recording.
+// A collection or Discover tile can show embedded art, never the recording.
 export function coverImagePath(item) {
-  if (item?.asset_type === "audio") return null;
+  if (item?.asset_type === "audio") return item.preview_path || null;
   return item?.preview_path || item?.image_path || null;
 }
 
@@ -75,7 +74,7 @@ export function coverImagePath(item) {
 // thumbnail is on the way, if that is something a card may load (see
 // awaitingThumbnail); else nothing.
 export function cardImagePath(item) {
-  if (item?.asset_type === "audio") return null;
+  if (item?.asset_type === "audio") return item.preview_path || null;
   if (item?.preview_path) return item.preview_path;
   if (!item?.image_path || item.exists_on_disk === false || item.source_local === false) return null;
   return item.image_path;

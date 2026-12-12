@@ -32,6 +32,35 @@ function writeTrack(file, seconds) {
   fs.writeFileSync(file, wav);
 }
 
+// Add an ID3v2.3 APIC frame to a playable PCM WAV. No encoder, ffmpeg or
+// additional audio fixture is needed on either desktop platform.
+function embedCover(file, jpeg) {
+  const data = Buffer.concat([Buffer.from("\0image/jpeg\0\x03\0"), jpeg]);
+  const frame = Buffer.alloc(10);
+  frame.write("APIC");
+  frame.writeUInt32BE(data.length, 4);
+  const tag = Buffer.alloc(10);
+  tag.write("ID3\x03");
+  const size = frame.length + data.length;
+  for (let i = 0; i < 4; i++) tag[9 - i] = (size >>> (i * 7)) & 0x7f;
+  const chunk = Buffer.alloc(8);
+  chunk.write("id3 ");
+  chunk.writeUInt32LE(tag.length + size, 4);
+  const wav = Buffer.concat([fs.readFileSync(file), chunk, tag, frame, data, Buffer.alloc(size % 2)]);
+  wav.writeUInt32LE(wav.length - 8, 4);
+  fs.writeFileSync(file, wav);
+}
+
+async function expectArt(container, source) {
+  const art = container.locator("[data-audio-artwork] img");
+  await expect(art).toBeVisible();
+  await expect.poll(() => art.evaluate((img) => img.naturalWidth)).toBeGreaterThan(0);
+  const path = (await art.getAttribute("src")).split("?")[0];
+  expect(path).toMatch(/\.jpg$/i);
+  if (source) expect(path).toBe(source);
+  return path;
+}
+
 test("filter a mixed shoot, seek on the waveform and audition music while viewing photos", async () => {
   test.setTimeout(120_000);
   const ctx = await launchApp({ testName: "audio", catalogFixture: "empty" });
@@ -40,6 +69,7 @@ test("filter a mixed shoot, seek on the waveform and audition music while viewin
   try {
     writeTrack(path.join(dir, "Morning.WAV"), 60);
     writeTrack(path.join(dir, "Sundown.wav"), 40);
+    embedCover(path.join(dir, "Sundown.wav"), fs.readFileSync(path.join(__dirname, "fixtures/test-image.jpg")));
     fs.copyFileSync(path.join(__dirname, "fixtures/test-image.jpg"), path.join(dir, "Morning.jpg"));
     fs.writeFileSync(path.join(dir, "Damaged.mp3"), "unreadable recording");
     await expect(page.locator("[data-toolbar-search]")).toBeVisible({ timeout: 15_000 });
@@ -56,6 +86,13 @@ test("filter a mixed shoot, seek on the waveform and audition music while viewin
     await expect(gallery).toHaveCount(4, { timeout: 15_000 });
     await expect(track.getByText("1:00")).toBeVisible();
     await expect(track.locator("img, [data-preview-pending]")).toHaveCount(0);
+    await expect(track.locator(".lucide-music")).toBeVisible();
+    await expect(track.locator("[data-audio-artwork]")).toHaveText("");
+    await expect(track.getByText("Morning", { exact: true })).toBeVisible();
+    const sundown = page.locator('[data-gallery-item][data-image-path$="Sundown.wav"]');
+    const cover = await expectArt(sundown);
+    await sundown.click();
+    await expectArt(page.locator("[data-inspector-variant]"), cover);
     await track.click();
     await expect(player).toHaveCount(0);
     await page.keyboard.press("4");
@@ -98,11 +135,16 @@ test("filter a mixed shoot, seek on the waveform and audition music while viewin
     await pause.click();
     await player.getByRole("button", { name: "Play", exact: true }).click();
     await expect(pause).toBeVisible();
-    await clickLightboxControl(page, page.locator('button[title="Sundown.wav"]'));
-    await expect(page.locator("[data-lightbox-viewport] img")).toHaveCount(0);
+    const stripTrack = page.locator('button[title="Sundown.wav"]');
+    await clickLightboxControl(page, stripTrack);
+    await expectArt(stripTrack, cover);
+    await expectArt(page.locator("[data-lightbox-viewport]"), cover);
+    await expect(player.locator("img")).toHaveCount(0);
+    await expect(player.locator(".lucide-music")).toBeVisible();
     await expect(player).toContainText("Morning.WAV");
     await page.getByRole("button", { name: /Play or pause/ }).click();
     await expect(player).toContainText("Sundown.wav");
+    await expectArt(player, cover);
     await expect(pause).toBeVisible();
     await page.keyboard.press("Escape");
     await track.dblclick();

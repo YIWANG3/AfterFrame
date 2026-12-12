@@ -29,5 +29,10 @@ describe("audio previews", () => {
     expect(cardImagePath(track)).toBeNull();
     expect(coverImagePath(track)).toBeNull();
     expect(buildLightboxSources(track)).toEqual({ baseSources: [], detailPath: null });
+    const album = { ...track, preview_path: "/previews/cover.jpg" };
+    expect(cardImagePath(album)).toBe(album.preview_path);
+    expect(coverImagePath(album)).toBe(album.preview_path);
+    expect(awaitingThumbnail(album)).toBe(false);
+    expect(buildLightboxSources(album)).toEqual({ baseSources: [], detailPath: null });
   });
 });

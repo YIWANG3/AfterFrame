@@ -31,6 +31,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+from .formats import AUDIO_EXTENSIONS
 from .platform_tools import IS_MAC, IS_WINDOWS, is_frozen
 from .processes import end_with_this_process, no_window
 
@@ -82,12 +83,8 @@ TAGS = [
 ]
 _COMMON_ARGS = [
     "-json",
-    "-G1",  # keys are "Group:Tag": the same tag in EXIF, a maker note and XMP
     "-a",
     "-m",
-    # Stop at the image data: a CR3's metadata is 3.8 MB read, not 23. Not
-    # -fast2, which drops maker notes (Nikon lens names, Canon colour space).
-    "-fast",
     "-charset",
     "filename=utf8",  # Windows: non-ASCII paths
     "-api",
@@ -167,12 +164,21 @@ class _Process:
         self._process.stdout.close()
         self._lines.put(None)
 
-    def read(self, path: Path, timeout: float) -> list[dict[str, Any]]:
+    def read(self, path: Path, timeout: float, *, artwork: bool = False) -> list[dict[str, Any]]:
         assert self._process.stdin is not None
         self._sequence += 1
         ready = f"{{ready{self._sequence}}}".encode()
+        # Keep binary data out of normal metadata and read-ahead. For tracks
+        # with multiple pictures, group 4 pairs each Picture with its own type.
+        # Stop at image data for photos, but a WAV may put its cover *after*
+        # the samples. -fast2 would drop camera maker notes.
+        options = "-G1\n-fast\n"
+        if path.suffix.lower() in AUDIO_EXTENSIONS:
+            options = "-G1:4\n-Picture\n-PictureType#\n-CoverArt\n"
+            if artwork:
+                options += "-b\n"
         try:
-            self._process.stdin.write(f"{path}\n-execute{self._sequence}\n".encode())
+            self._process.stdin.write(f"{options}{path}\n-execute{self._sequence}\n".encode())
             self._process.stdin.flush()
         except OSError as error:  # it exited
             raise ExifToolError(f"ExifTool isn't running: {error}") from error
@@ -217,7 +223,7 @@ class ExifTool:
         for _ in range(size):
             self._idle.put(None)  # started on first use
 
-    def read(self, path: Path, timeout: float = REQUEST_TIMEOUT_SECONDS) -> dict[str, Any]:
+    def read(self, path: Path, timeout: float = REQUEST_TIMEOUT_SECONDS, *, artwork: bool = False) -> dict[str, Any]:
         """The file's tags as {"Group:Tag": value}; {} for a file ExifTool
         can't read. Raises ExifToolError when ExifTool itself fails."""
         if "\n" in str(path) or "\r" in str(path):  # one argument per line
@@ -228,7 +234,7 @@ class ExifTool:
                 if process is not None:
                     process.close()
                 process = _Process(self._command)
-            records = process.read(path.resolve(), timeout)
+            records = process.read(path.resolve(), timeout, artwork=artwork)
         except Exception:
             if process is not None:
                 process.close()

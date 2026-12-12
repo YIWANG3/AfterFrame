@@ -4,10 +4,11 @@
 
 import { memo, useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Unlink, Unplug, ScanFace, Flag, FlagOff, Music2, Play } from "lucide-react";
+import { Unlink, Unplug, ScanFace, Flag, FlagOff, AudioLines, Play } from "lucide-react";
 import api from "../api";
 import { fileName, formatDuration, galleryInfoLabel, localFileUrl } from "../utils/format";
 import PreviewImage from "./PreviewImage";
+import AudioArtwork from "./AudioArtwork";
 import { awaitingThumbnail, cardImagePath } from "./galleryRepair";
 import { CAPTION_HEIGHT } from "./galleryLayout";
 
@@ -115,6 +116,7 @@ const GalleryCard = memo(function GalleryCard({
   // Video hover-scrub: lazily fetch a keyframe filmstrip on first hover, then
   // map cursor-x → frame so dragging across the card scrubs the clip.
   const isVideo = item.asset_type === "video";
+  const duration = item.image_metadata?.duration;
   const [hoverFrames, setHoverFrames] = useState(null);
   // Natural aspect of the loaded preview: in contain mode (justified) the
   // drawn photo can be smaller than the cell, and the selection frame must
@@ -236,11 +238,16 @@ const GalleryCard = memo(function GalleryCard({
         onMouseLeave={isVideo ? onVideoLeave : undefined}
       >
         {isAudio ? (
-          <div className="flex h-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-accent/15 to-chrome px-3 text-center" title={t("audio.audition")}>
-            <Music2 className="h-1/4 max-h-10 w-auto shrink-0 text-accent" />
-            <div className="w-full truncate text-[12px] font-medium text-text">{item.image_metadata?.title || item.stem}</div>
-            <div className="max-w-full truncate text-[10px] uppercase tracking-wider text-muted">{title.split(".").pop()}</div>
-          </div>
+          <AudioArtwork
+            item={item}
+            title={t("audio.audition")}
+            className="h-full w-full"
+            fit={fit}
+            eager={false}
+            scrollRootRef={containerRef}
+            revision={bustToken}
+            onNaturalSize={onNaturalSize}
+          />
         ) : awaiting ? (
           <div className="flex h-full w-full items-center justify-center text-[11px] text-muted" data-preview-pending={importRunning ? "true" : undefined}>
             {importRunning ? t("gallery.previewPending") : t("gallery.noPreview")}
@@ -311,10 +318,11 @@ const GalleryCard = memo(function GalleryCard({
             {t("gallery.rawPair")}
           </div>
         ) : null}
-        {isVideo || (isAudio && item.image_metadata?.duration) ? (
+        {isVideo || (isAudio && (cardPath || duration)) ? (
           <div className="pointer-events-none absolute bottom-1.5 right-1.5 flex items-center gap-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-white">
-            <Play className="h-2.5 w-2.5 fill-current" />
-            {formatDuration(item.image_metadata?.duration)}
+            {isVideo && <Play className="h-2.5 w-2.5 fill-current" />}
+            {isAudio && cardPath && <AudioLines size={12} />}
+            {isVideo || duration ? formatDuration(duration) : null}
           </div>
         ) : null}
       </div>
@@ -327,7 +335,7 @@ const GalleryCard = memo(function GalleryCard({
               selected ? "text-text" : "text-text/92",
             ].join(" ")}
           >
-            {title}
+            {isAudio ? item.image_metadata?.title || item.stem || title : title}
           </div>
           <div className={`mt-0.5 truncate text-[10px] leading-[1.3] ${selected ? "text-muted" : "text-muted2"}`}>
             {galleryInfoLabel(item)}

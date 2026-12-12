@@ -161,6 +161,7 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 ### Audio
 
 - Import MP3, WAV, FLAC, M4A, AAC and Ogg recordings on desktop. Under Filters → Add filter, choose Media type → Audio. Search by track title or artist, rate tracks and save them alongside photos in collections.
+- Embedded album covers appear in the gallery, inspector, lightbox and player. Tracks without artwork use a music note icon.
 - Double-click a track or press Space to listen. Click the waveform to seek while browsing photos. Long or remote recordings use a plain seek bar. Drag the original into a video editor when you have a shortlist.
 
 ### AI Repaint (BYOK)

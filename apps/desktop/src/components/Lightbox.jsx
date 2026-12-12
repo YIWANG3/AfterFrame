@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Flag, FlagOff, ImageOff, Info, Music2, Minus, Monitor, Pencil, Pin, Plus, Star, SwatchBook, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Flag, FlagOff, ImageOff, Info, Minus, Monitor, Pencil, Pin, Plus, Star, SwatchBook, X } from "lucide-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { clamp, displaySize, fileName, localFileUrl, httpMediaUrl } from "../utils/format";
@@ -12,6 +12,7 @@ import api from "../api";
 import { shortcutLabel, useShortcuts } from "../shortcuts/store";
 import { Button, Z } from "../ui";
 import { LayerScope, useLayer } from "../ui/layers";
+import AudioArtwork from "./AudioArtwork";
 import PreviewImage from "./PreviewImage";
 import LargeImageLayer from "./lightbox/LargeImageLayer";
 import { drawsOnGpu } from "./lightbox/largeImage";
@@ -157,7 +158,9 @@ function Filmstrip({ items, index, onPick, hidden }) {
             ].join(" ")}
             title={fileName(item.image_path) || item.stem}
           >
-            {src ? (
+            {item.asset_type === "audio" ? (
+              <AudioArtwork item={item} className="h-full w-full" fit="cover" eager={Math.abs(i - index) <= STRIP_EAGER} />
+            ) : src ? (
               <PreviewImage
                 src={localFileUrl(src, item.modified_time)}
                 alt=""
@@ -166,7 +169,7 @@ function Filmstrip({ items, index, onPick, hidden }) {
               />
             ) : (
               <span className="flex h-full w-full items-center justify-center text-muted">
-                {item.asset_type === "audio" ? <Music2 size={18} /> : <ImageOff size={14} data-filmstrip-placeholder="true" />}
+                <ImageOff size={14} data-filmstrip-placeholder="true" />
               </span>
             )}
           </button>
@@ -1006,7 +1009,7 @@ export default function Lightbox({
         {isAudio ? (
           <button type="button" className="absolute inset-0 flex flex-col items-center justify-center gap-4 text-white"
             onPointerDown={(event) => event.stopPropagation()} onClick={() => onAudition?.(currentItem)}>
-            <Music2 size={48} />
+            <AudioArtwork item={currentItem} className="h-[min(52vh,56vw,512px)] aspect-square overflow-hidden rounded-lg" />
             <span>{currentItem.image_metadata?.title || title}</span>
             <span className="text-sm text-white/70">{t("audio.toggle")}</span>
           </button>

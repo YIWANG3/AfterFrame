@@ -1084,6 +1084,12 @@ def run_import_job(
                     progress_callback=preview_progress, paths=image_dirs,
                     force_paths=thumbnail_force_paths,
                 ),
+                # Embedded album art shares the thumbnail cache, never the HD tier.
+                preview_service.generate_batch(
+                    connection, kind="preview", asset_type="audio",
+                    progress_callback=preview_progress, paths=image_dirs,
+                    force_paths=thumbnail_force_paths,
+                ),
                 # RAW: the 512 thumbnail only. Its HD tier is made when something
                 # needs it (the lightbox, editor or collage asks for it), not for
                 # every RAW on a drive.

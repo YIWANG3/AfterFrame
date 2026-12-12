@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Pause, Play, Volume1, VolumeX, X } from "lucide-react";
 import { fileName, formatDuration, httpMediaUrl, localFileUrl } from "../utils/format";
 import { Z } from "../ui";
+import AudioArtwork from "./AudioArtwork";
 import { peakPath } from "./audioWaveform";
 import "./audioPlayer.css";
 
@@ -113,6 +114,7 @@ function Track({ item, ref, volume, onVolume, onClose }) {
         disabled={error} aria-label={t(playing ? "audio.pause" : "audio.play")}>
         {playing ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" />}
       </button>
+      <AudioArtwork item={item} className="h-9 w-9 shrink-0 overflow-hidden rounded-md" fit="cover" />
       <div className="min-w-0 basis-1/5" title={fileName(item.image_path)}>
         <div className="truncate text-[12px] font-medium">{name}</div>
         <div className="truncate text-[11px] text-muted">{meta.artist || (meta.title ? fileName(item.image_path) : "")}</div>

@@ -1,10 +1,12 @@
 """Standalone audio follows the catalog lifecycle without photo processing."""
 from __future__ import annotations
 
+import base64
 import json
 import tempfile
 import unittest
 import wave
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -14,6 +16,7 @@ from PIL import Image
 from media_workspace import audio, cli, db, formats
 from media_workspace.catalog import ensure_catalog
 from media_workspace.db.stats import catalog_stats
+from media_workspace.preview_service import PreviewService
 from media_workspace.reverse_lookup import resolve_image_batch
 
 
@@ -23,6 +26,7 @@ class AudioTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         root = Path(temp.name).resolve()
         catalog = ensure_catalog(root / "test.afcatalog")
+        self.catalog = catalog
         self.conn = db.connect(catalog.db_path)
         self.addCleanup(self.conn.close)
         db.init_db(self.conn)
@@ -66,6 +70,61 @@ class AudioTest(unittest.TestCase):
         self.assertEqual(stats["formats"]["audio"], 1)
         self.assertEqual(stats["storage"]["by_kind"]["audio"], moved.stat().st_size)
 
+    def test_prefer_front_over_back_cover_and_never_follow_links(self):
+        with patch("media_workspace.exiftool.shared") as pool:
+            read = pool.return_value.read
+            read.return_value = {
+                "ID3v2_4:Copy1:Picture": "base64:" + base64.b64encode(b"back").decode(),
+                "ID3v2_4:Copy1:PictureType": 4,
+                "ID3v2_4:Picture": "base64:" + base64.b64encode(b"front").decode(),
+                "ID3v2_4:PictureType": 3,
+            }
+            self.assertEqual(audio.cover_bytes(self.track), b"front")
+            read.return_value = {"ItemList:CoverArt": "https://example.invalid/front.jpg"}
+            self.assertIsNone(audio.cover_bytes(self.track))
+            read.return_value = {"ItemList:CoverArt": "base64:!invalid!"}
+            self.assertIsNone(audio.cover_bytes(self.track))
+        with patch("media_workspace.exiftool.read", return_value={"FLAC:Picture": "(Binary data 15000000 bytes, use -b option to extract)"}):
+            self.assertNotIn("has_cover", audio.probe(self.track))
+
+    def test_cover_cache_replaces_art_and_drops_removed_or_damaged_art(self):
+        previews = PreviewService(self.catalog)
+        tags = {"ItemList:CoverArt": "(Binary data 800 bytes, use -b option to extract)"}
+        with patch("media_workspace.exiftool.read", return_value=tags):
+            resolve_image_batch(self.conn, [self.track])
+        row, = db.list_assets_for_preview(self.conn)
+        self.assertTrue(json.loads(row["metadata_json"])["has_cover"])
+        self.assertFalse(db.list_assets_for_preview(self.conn, kind="preview-hd"))
+        self.assertFalse(db.list_assets_for_annotation(self.conn, asset_ids=[row["asset_id"]]))
+        path = previews.output_path(row["asset_id"], "preview")
+        original = self.track.read_bytes()
+        for color, channel in [("red", 0), ("blue", 2)]:
+            image = BytesIO()
+            Image.new("RGB", (900, 900), color).save(image, "PNG")
+            with patch("media_workspace.audio.cover_bytes", return_value=image.getvalue()) as extract:
+                result = previews.generate_batch(self.conn, "preview", force_paths=[self.track])
+                self.assertEqual(result["generated"], 1)
+                self.assertEqual(previews.generate_batch(self.conn, "preview")["skipped"], 1)
+                extract.assert_called_once_with(self.track)
+            with Image.open(path) as thumbnail:
+                self.assertEqual((thumbnail.format, thumbnail.size), ("JPEG", (512, 512)))
+                self.assertGreater(thumbnail.getpixel((0, 0))[channel], 240)
+        self.assertEqual(self.track.read_bytes(), original)
+        with patch("media_workspace.audio.cover_bytes", return_value=b"damaged") as extract:
+            result = previews.generate_batch(self.conn, "preview", force_paths=[self.track])
+            self.assertEqual((result["failed"], result["skipped"]), (0, 1))
+            self.assertEqual(previews.generate_batch(self.conn, "preview")["skipped"], 1)
+            extract.assert_called_once()
+        self.assertFalse(path.exists())
+        with patch("media_workspace.audio.cover_bytes", return_value=image.getvalue()):
+            self.assertEqual(previews.generate_batch(self.conn, "preview", force=True)["generated"], 1)
+        with patch("media_workspace.exiftool.read", return_value={}):
+            resolve_image_batch(self.conn, [self.track])
+        self.assertEqual(previews.generate_batch(self.conn, "preview", force_paths=[self.track])["failed"], 0)
+        self.assertFalse(path.exists())
+        track, = db.list_image_assets(self.conn, "all")
+        self.assertIsNone(track["preview_relative_path"])
+
     def test_all_formats_are_browsable_even_if_tags_are_unreadable(self):
         for ext in formats.AUDIO_EXTENSIONS - {".wav"}:
             (self.folder / ("broken" + ext)).write_bytes(b"bad track")
@@ -91,6 +150,22 @@ class AudioTest(unittest.TestCase):
             patch("media_workspace.ffmpeg_video._probe_json", return_value={"streams": streams}),
         ):
             self.assertEqual(audio.probe(self.folder / "song.mp3")["duration"], 90.5)
+
+    def test_picture_reported_only_by_ffprobe_is_copied_without_decoding_video(self):
+        path = self.folder / "song.ogg"
+        streams = [{"codec_type": "audio", "duration": "7"}, {"codec_type": "video", "disposition": {"attached_pic": 1}}]
+        with (
+            patch("media_workspace.exiftool.shared", return_value=None),
+            patch("media_workspace.ffmpeg_video.find_tools", return_value=("ffmpeg", "ffprobe")),
+            patch("media_workspace.ffmpeg_video._probe_json", return_value={"streams": streams}),
+            patch("media_workspace.ffmpeg_video._run", return_value=b"cover") as run,
+        ):
+            self.assertEqual(audio.probe(path), {"duration": 7, "has_cover": True})
+            self.assertEqual(audio.cover_bytes(path), b"cover")
+            args = run.call_args.args[0]
+            self.assertIn("0:v:disp:attached_pic", args)
+            self.assertIn("copy", args)
+            self.assertIn("-protocol_whitelist", args)
 
     def test_title_and_artist_are_searchable_and_tag_duration_must_be_finite(self):
         tags = {"RIFF:Title": "  Nightfall  ", "RIFF:Artist": "Sea Breeze", "Other:Duration": "NaN"}

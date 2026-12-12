@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import api from "../api";
 import { useTranslation } from "react-i18next";
-import { Star, Music2, Copy, AlertTriangle, Link2, UserRoundX, UserRoundPen, Images, Flag, FlagOff, ScanSearch } from "lucide-react";
+import { Star, Copy, AlertTriangle, Link2, UserRoundX, UserRoundPen, Images, Flag, FlagOff, ScanSearch } from "lucide-react";
 import { shortcutLabel, useShortcuts } from "../shortcuts/store";
 import { fileName, formatDuration, escapePathLabel, formatBytes, formatTimestamp, localFileUrl, formatShutterSpeed, formatAperture, formatFocalLength, formatISO, displaySize } from "../utils/format";
+import AudioArtwork from "./AudioArtwork";
 import AnnotationsSection from "./AnnotationsSection";
 import TagsSection from "./TagsSection";
 import DescriptionSection from "./DescriptionSection";
@@ -572,8 +573,8 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
         {lightbox ? null : (
           <>
-            <div className="relative mb-4 flex h-[200px] items-center justify-center overflow-hidden">
-              {isAudio ? <Music2 className="h-16 w-16 text-accent" /> : previewPath ? (
+            <div className={`relative mb-4 flex h-[200px] items-center justify-center overflow-hidden ${isAudio ? "mx-auto aspect-square max-w-full" : ""}`}>
+              {isAudio ? <AudioArtwork item={detail} className="h-full w-full overflow-hidden rounded-md" /> : previewPath ? (
                 <div className="relative max-h-full max-w-full">
                   <img src={localFileUrl(previewPath)} alt={detail.stem} className="max-h-[200px] max-w-full object-contain" draggable={false} />
                   {/* The img box hugs the rendered image (auto size + max constraints),
