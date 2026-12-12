@@ -700,7 +700,7 @@
       "noLenses": "这里的照片都没有记录镜头。",
       "otherCameras_other": "另有 {{count}} 台相机，共 {{photos}} 张。",
       "withoutCamera_other": "{{formatted}} 张照片没有记录相机。",
-      "withoutLens_other": "{{formatted}} 张照片没有记录镜头——手机和定焦镜头相机常常不写。通过「添加 RAW 来源」登记的 RAW 要运行「元数据补全」才会读全。"
+      "withoutLens_other": "{{formatted}} 张照片没有记录镜头信息。手机和定焦镜头相机通常不记录这项信息。通过「添加 RAW 来源」登记的 RAW 要运行「元数据补全」才会读全。"
     },
     "habits": {
       "title": "拍摄习惯",

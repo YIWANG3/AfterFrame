@@ -37,9 +37,8 @@ what a pull request needs before it can be merged.
    because the behaviour is meant to change, update the spec, keep its intent
    where it still applies, and explain the change in the pull request. Don't
    delete assertions just to make CI pass.
-5. **Every UI string goes in both languages**:
-   `apps/desktop/src/i18n/locales/en/` and `zh-CN/`. In Chinese copy, don't
-   use `——`, and an `.afcatalog` is a 文件夹 (folder), not a 文件 (file).
+5. **Localize UI strings.** [Locale tests](apps/desktop/src/i18n/locales.test.js)
+   check English and Chinese keys and Chinese copy across the app.
 6. **Show visible changes.** Add a screenshot or a short recording for UI
    changes, in the dark and light themes if colours or glass are involved.
 
@@ -53,9 +52,8 @@ what a pull request needs before it can be merged.
 
 ## Commit messages
 
-Follow the style in the history: `feat(lightbox): …`, `fix(import): …`,
-`test(folders): …`, `docs: …`. The subject says what the user gets, in plain
-words.
+Describe what the user gets in plain words. CI checks the PR title
+(`fix(import): resume after reconnecting`, `docs: explain setup`).
 
 ## Easy to break
 

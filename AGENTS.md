@@ -16,7 +16,7 @@ repository. People: start with [CONTRIBUTING.md](CONTRIBUTING.md).
 - Don't change a default or an established behaviour without saying so
   explicitly in the pull request.
 - One change per branch, branched from `main`. Don't stack branches.
-- Every UI string goes in `apps/desktop/src/i18n/locales/en/` and `zh-CN/`.
+- Localize UI strings. See `apps/desktop/src/i18n/locales.test.js`.
 
 ## Map
 
@@ -41,11 +41,9 @@ npm run test:e2e                 # the whole e2e suite, one worker (~30 min)
 cd apps/desktop && npm run build && npx playwright test --workers=3   # the same in ~9 min
 ```
 
-The specs launch the built renderer (`apps/desktop/dist/`), so rebuild after
-every renderer change before running them. Each launches its own Electron app
-with a throwaway user-data directory and MCP port, so they can run side by
-side (`--workers=3`); the ones that use the system clipboard run one at a
-time in their own project (`playwright.config.js`).
+`launchApp` checks the built renderer in `apps/desktop/dist/`. Each spec
+gets a separate Electron app, user-data directory and MCP port. Clipboard
+specs run one at a time in their own project (`playwright.config.js`).
 
 ## Gotchas
 
